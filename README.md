@@ -8,10 +8,6 @@
   A language for creating reliable software in elegant codebases
 </em></p>
 
-<p><em>
-  Solve problems with code, not frameworks.
-</em></p>
-
 </div>
 
 > [!WARNING]
@@ -29,13 +25,18 @@
 
 </div>
 
-Moth is a small, statically typed and opinionated programming language. 
+Moth is a programming language focused on reliability, memory safety and readability. 
 
-The goal is to provide everything you need for modern, memory safe apps. Designed from the ground up to work elegantly within one language and build system.
+The goal is to provide everything you need for modern software workflows.
+This means high local reasoning, low complexity and strict trust-worthy control flow.
 
-Web development is the current focus. The home-grown HTML project builder creates static web pages using core compiler tooling.
+Modern agentic workflows require programmers to do more reading, reasoning about architecture and for more trust to be placed on the correctness of AI generated code. Moth is a strict, opinionated language that enforces predictable constraints on code with high local reasoning and ergonomics. 
 
-<p><a href="https://nyejames.github.io/moth/">The documentation site</a> was created using this language and toolchain. Check it out for code examples and to familiarise yourself with the basics.</p>
+The goal is to be the ideal language to write by hand or for agents to collaborate on. 
+
+Web development is the current focus. The built-in HTML project builder creates static web pages using core compiler tooling.
+
+<p><a href="https://nyejames.github.io/moth/">The documentation site</a> was created using Moth. Check out <a href="https://nyejames.github.io/moth/docs/">Moth's documentation</a> for more info.</p>
 
 </br>
 
@@ -43,22 +44,30 @@ Web development is the current focus. The home-grown HTML project builder create
 
 </br>
 
-## Moth  🤝  Markdown
+## Simple, but expressive
 
 </div>
 
-Square brackets construct text, collections and maps. A receiving type tells Moth when to keep individual Strings as elements.
+Square brackets construct text, collections and maps. These are called Templates, and they are one of Moth's many powerful features.
 
-```moth
+```rust
 names [String] = ["Priya", "Rob"]
 greetings [String] = [loop names |name|:
     [: Hello, [name]!]
 ]
+
+-- Output the HTML page
+[$md:
+    # Greetings Website
+
+    **List of hellos:**
+    [greetings]
+]
 ```
 
-Each iteration contributes one greeting. The inner brackets construct the String. The outer brackets collect both results. The [language basics](./docs/docs/language-overview/@entry.moth) and [cheatsheet](./docs/docs/cheatsheet/moth-language-cheatsheet.mtf) describe the target syntax on this branch.
+Each iteration contributes one greeting. The inner brackets construct the String. The outer brackets collect both results. The [language basics](./docs/docs/language-overview/@entry.moth) and [cheatsheet](./docs/docs/cheatsheet/moth-language-cheatsheet.mtf) describe the final design.
 
-Moth's custom flavor of Markdown can live inside normal templates, so content can capture values, compose styles and fold straight into HTML at compile time.
+Moth's custom flavour of Markdown can live inside normal templates, so content can capture values, compose styles and fold straight into HTML at compile time. Note the $md directive in the example above.
 
 This makes content-heavy pages quick to build and easy to format. 
 
@@ -113,19 +122,21 @@ This compiles the project using the command-selected builder and writes output t
 
 - First-class string templates powerful enough to act as a small compile-time markup engine. They support built-in Markdown, formatting, slots and runtime fragment insertion.
 
-- Readable and consistent syntax. Unique but quick to learn.
+- Readable and consistent syntax with high local reasoning and few keywords.
 
-- Fast, modular tooling for short feedback loops and quick development builds (currently needs a lot more optimisation work).
+- Fast, modular tooling for short feedback loops and quick development builds.
 
-- Built-in hot reloading development server.
+- Clear and helpful diagnostic feedback loops. Built-in hot reloading development server.
 
-- A small static type system plus borrow validation for memory-safe code that's free of data races and iterator invalidation by default.
+- A powerful static type system plus borrow validation for code that's free of data races and iterator invalidation by default.
+
+- Errors as values and an implicit failure system that prevents panics and enforces predictable runtime behaviour.
 
 - **Safe automatic memory management**, with access safety and lifetime topology proven statically rather than delegated to a collector. Full-memory-control backends produce release builds with no tracing garbage collector, using inferred regions, declared regions and selective retained-edge counting where needed. You write no lifetime annotations, reference types or move syntax in your code.
 
-- A backend-neutral frontend. Wasm as the main, platform-agnostic workhorse output target (Wasm backend in development).
+- Tooling and build system are tightly integrated and provide everything you need for most projects right out of the box.
 
-- **As few dependencies as possible**. A language project shouldn't need a PhD dissertation for a lockfile.
+- **As few compiler and build system dependencies as possible**. A language project shouldn't need a PhD dissertation for a lockfile. Notable dependencies are Wasmtime, rayon and serde. Smaller libraries are avoided where possible and will be gradually pruned over time. 
 
 <br>
 
@@ -144,6 +155,13 @@ Coding agents are increasingly becoming a part of coding workflows.
 Moth is designed for developers focused on the final design and implementation requirements while agents handle the busy work.
 
 This isn't a language for LLMs only, its a language for human creativity with the churn automated away as much as possible.
+
+Moth aims to make human code review as straightforward as possible, reducing the number of assumptions you have to make about possible correctness issues.
+
+Moth is strict about project structure, code formatting and handling errors which pushes coding agents towards more readable and more reliable code.
+
+The constraints system helps checkpoint your code with rules about behaviour. Directives such as $infallible mark functions as unable to fail or panic at runtime, backed by Moth's static analysis.
+
 
 > [!NOTE]
 > See [HUMANS.md](./HUMANS.md) for way too much elaboration about this.
@@ -185,8 +203,8 @@ This isn't a language for LLMs only, its a language for human creativity with th
 
 </div>
 
-Here is the current <a href="https://nyejames.github.io/moth/docs/progress/">progress matrix</a>.
+The compiler already has broad frontend, backend and build-system tooling in place but is not semantically stable yet.
 
-The compiler already has broad frontend, backend and build-system tooling in place.
+Work is still iterating on parts of the syntax and features, and a fully supported Wasm backend is the next major roadmap goal.
 
 <br>
