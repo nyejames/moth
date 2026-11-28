@@ -12,10 +12,10 @@ use crate::compiler_frontend::public_call_summary::{CallField, FunctionReturnAli
 use crate::compiler_frontend::tests::external_package_support::default_external_package_registry;
 use crate::compiler_frontend::tests::hir_fixture_support::{PreparedHirFixture, lower_hir};
 use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
+use crate::timing::measure_test_wall_clock;
 use rustc_hash::FxHashMap;
 use std::convert::Infallible;
 use std::path::Path;
-use std::time::Instant;
 
 #[test]
 fn entry_identity_presentations_respect_transitive_equality() {
@@ -381,18 +381,19 @@ fn measure_sparse_index_from_generated_hir() {
 
             // Parse source text with the harness's synthetic module identity.
             // The on-disk family names are never interpreted as Moth identifiers.
-            let started = Instant::now();
-            let (ast, mut paths, mut strings) = parse_single_file_ast(&source);
-            let packages = default_external_package_registry(&mut strings);
-            let parse_time = started.elapsed();
-            let started = Instant::now();
-            let hir = lower_hir(ast, &mut strings, &mut paths, &packages);
-            let hir_time = started.elapsed();
-            let started = Instant::now();
-            let mut checker =
-                BorrowChecker::new(&hir, &hir.type_environment, &packages, &paths, &strings);
-            let indexes = build_sparse_index_for_test(&mut checker).unwrap();
-            let builder_time = started.elapsed();
+            let ((ast, mut paths, mut strings, packages), parse_time) = measure_test_wall_clock!({
+                let (ast, paths, mut strings) = parse_single_file_ast(&source);
+                let packages = default_external_package_registry(&mut strings);
+                (ast, paths, strings, packages)
+            });
+            let (hir, hir_time) =
+                measure_test_wall_clock!(lower_hir(ast, &mut strings, &mut paths, &packages));
+            let mut checker;
+            let (indexes, builder_time) = measure_test_wall_clock!({
+                checker =
+                    BorrowChecker::new(&hir, &hir.type_environment, &packages, &paths, &strings);
+                build_sparse_index_for_test(&mut checker).unwrap()
+            });
 
             let mut work = IndexCounts::default();
             let mut ports = 0;

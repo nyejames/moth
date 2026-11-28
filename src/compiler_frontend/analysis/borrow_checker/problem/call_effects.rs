@@ -13,10 +13,15 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::external_packages::{
     CallTarget, ExternalAccessKind, ExternalReturnAlias,
 };
-use crate::compiler_frontend::hir::expressions::HirExpressionKind;
+use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
+use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
 use crate::compiler_frontend::hir::ids::HirValueId;
-use crate::compiler_frontend::hir::statements::HirLocalDestination;
+use crate::compiler_frontend::hir::statements::{
+    HirLocalDestination, HirStatementKind, HirWriteTarget,
+};
+use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
+use crate::compiler_frontend::hir::utils::collect_structural_blocks;
 #[cfg(test)]
 use crate::compiler_frontend::public_call_summary::CallField;
 use crate::compiler_frontend::public_call_summary::typed::{
@@ -200,7 +205,9 @@ impl<'a> FunctionProblemBuilder<'a> {
             }
             if let Some(function) = local {
                 let accesses = self.local_parameter_accesses(function, argument_count)?;
-                let opaque_stores = accesses.contains(&AccessKind::Exclusive);
+                let opaque_stores = accesses.contains(&AccessKind::Exclusive)
+                    && (!results.is_empty()
+                        || !self.proves_only_scalar_stores(function, args, &accesses)?);
                 return Ok((
                     accesses,
                     CallResultProvenance::Unknown(CallResultUnknownReason::MissingSummary),
@@ -285,6 +292,58 @@ impl<'a> FunctionProblemBuilder<'a> {
             ),
         };
         Ok((accesses, provenance, opaque_stores))
+    }
+
+    /// A summary-less, resultless call can still prove that it only changes scalar
+    /// payloads in existing cells. Leave any delegated or graph-changing effect opaque.
+    fn proves_only_scalar_stores(
+        &self,
+        function: &HirFunction,
+        args: &[HirValueId],
+        accesses: &[AccessKind],
+    ) -> Result<bool, InfrastructureFailure> {
+        let Some(types) = self.type_environment else {
+            return Ok(false);
+        };
+        for (&argument, &access) in args.iter().zip(accesses) {
+            if access == AccessKind::Exclusive
+                && classify_hir_type(self.module.expressions.expression(argument).ty, types)?
+                    .has_in_place_mutation_surface()
+            {
+                return Ok(false);
+            }
+        }
+        Ok(collect_structural_blocks(self.module, function.entry)
+            .into_iter()
+            .all(|id| {
+                self.module.block(id).is_some_and(|block| {
+                    !matches!(
+                        block.terminator,
+                        HirTerminator::Invoke {
+                            operation: HirFallibleOperation::Call { .. }
+                                | HirFallibleOperation::MapOp { .. },
+                            ..
+                        } | HirTerminator::NeverCall { .. }
+                    ) && block
+                        .statements
+                        .iter()
+                        .all(|statement| match statement.kind {
+                            HirStatementKind::Call { .. }
+                            | HirStatementKind::MapOp { .. }
+                            | HirStatementKind::PushRuntimeFragment { .. } => false,
+                            HirStatementKind::Write {
+                                target: target @ HirWriteTarget::AssignPlace(_),
+                                value,
+                            } => {
+                                let value = self.module.expressions.expression(value);
+                                value.value_kind == ValueKind::Const
+                                    || matches!(value.kind, HirExpressionKind::FixedScalar(_))
+                                    || target.is_direct_self_update_of(value)
+                            }
+                            _ => true,
+                        })
+                })
+            }))
     }
 }
 

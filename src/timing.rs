@@ -177,6 +177,19 @@ pub(crate) fn emit_bench_counter_line(name: &'static str, value: f64, output_sup
     }
 }
 
+/// Probe the benchmark-counter channel before accumulating a counter.
+#[macro_export]
+#[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+macro_rules! timing_counters_active {
+    () => {{ $crate::timing::enabled::runtime::counters_active() }};
+}
+
+#[macro_export]
+#[cfg(all(feature = "benchmark_counters", not(feature = "timers")))]
+macro_rules! timing_counters_active {
+    () => {{ $crate::timing::current_counter_output_mode().emits_bench_counter_lines() }};
+}
+
 /// Record one benchmark counter observation at a production call site.
 ///
 /// Counter storage requires both `timers` and `benchmark_counters`. In every
@@ -199,6 +212,19 @@ macro_rules! counter_observation {
 // ---------------------------------------------------------------------------
 //  Timing facade macros
 // ---------------------------------------------------------------------------
+
+/// Probe whether the current command collects a typed metric, without starting a clock.
+#[macro_export]
+#[cfg(feature = "timers")]
+macro_rules! timing_metric_active {
+    ($metric:expr $(,)?) => {{ $crate::timing::enabled::runtime::metric_active($metric) }};
+}
+
+#[macro_export]
+#[cfg(not(feature = "timers"))]
+macro_rules! timing_metric_active {
+    ($metric:expr $(,)?) => {{ false }};
+}
 
 /// Time one expression and record a stable metric.
 ///
@@ -451,6 +477,19 @@ macro_rules! capture_command_duration {
 macro_rules! capture_command_duration {
     ($metric:expr, $start:expr $(,)?) => {{ $start.elapsed() }};
 }
+
+/// Measure an explicitly requested test operation without using the production collector.
+#[cfg(test)]
+macro_rules! measure_test_wall_clock {
+    ($expression:expr $(,)?) => {{
+        let start = ::std::time::Instant::now();
+        let value = $expression;
+        (value, start.elapsed())
+    }};
+}
+
+#[cfg(test)]
+pub(crate) use measure_test_wall_clock;
 
 // ---------------------------------------------------------------------------
 //  Shared test-serialization lock

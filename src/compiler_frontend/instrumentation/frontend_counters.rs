@@ -628,13 +628,9 @@ mod detailed {
         {
             test_counter_capture_active()
         }
-        #[cfg(all(not(test), feature = "timers"))]
+        #[cfg(not(test))]
         {
-            crate::timing::enabled::runtime::counters_active()
-        }
-        #[cfg(all(not(test), not(feature = "timers")))]
-        {
-            crate::timing::current_counter_output_mode().emits_bench_counter_lines()
+            crate::timing_counters_active!()
         }
     }
 

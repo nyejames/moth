@@ -1747,7 +1747,11 @@ fn boracle_oracle_whole_receiver_reserves_through_nested_get_and_activates_at_pu
             else {
                 panic!("a completed get observation does not overlap push activation: {outcome:?}");
             };
-            assert!(report.loans.conflicts().is_empty());
+            assert!(
+                report.loans.conflicts().is_empty(),
+                "unexpected static conflicts: {:?}",
+                report.loans.conflicts()
+            );
             let reservation = trace
                 .capabilities
                 .iter()

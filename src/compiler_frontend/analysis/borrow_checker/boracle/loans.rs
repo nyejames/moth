@@ -331,6 +331,11 @@ fn access_conflict_overlap(
         return Ok(None);
     };
     let structural_overlap = access_place.overlap(loan_place);
+    // A definition writes the binding's own slot, not the referent carried by
+    // the value it installs. An unrelated temporary cannot invalidate a hold.
+    if access.definition && structural_overlap == PlaceOverlap::Disjoint {
+        return Ok(None);
+    }
     let origin_overlap = origins
         .relations()
         .query_overlap(access_origins, &loan.origins)?;
@@ -1310,26 +1315,20 @@ impl EventGraph {
         loan: &LoanFact,
         target_event: EventId,
     ) -> Option<UseId> {
-        let mut candidates = loan
-            .uses
+        if loan.until_event == Some(target_event) {
+            // The argument's authored use keeps its loan through the effect.
+            return loan.uses.first().copied();
+        }
+        loan.uses
             .iter()
             .copied()
             .filter(|use_id| {
-                self.event_by_use
-                    .get(use_id)
-                    .is_some_and(|event| *event != target_event)
+                self.event_by_use.get(use_id).is_some_and(|&use_event| {
+                    use_event != target_event
+                        && self.reaches_without_kill(problem, target_event, use_event, &loan.kills)
+                })
             })
-            .filter(|use_id| {
-                self.reaches_without_kill(
-                    problem,
-                    target_event,
-                    self.event_by_use[use_id],
-                    &loan.kills,
-                )
-            })
-            .collect::<Vec<_>>();
-        candidates.sort_by_key(|use_id| use_id.raw());
-        candidates.into_iter().next()
+            .min_by_key(|use_id| use_id.raw())
     }
 
     fn reaches_before_barrier(
