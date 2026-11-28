@@ -222,7 +222,9 @@ impl<'a> HirValidator<'a> {
             HirStatementKind::PushRuntimeFragment { vec_local, .. } => {
                 self.require_statement_local(*vec_local, block_id)?;
             }
-            HirStatementKind::MapOp { result: None, .. } | HirStatementKind::Expr(_) => {}
+            HirStatementKind::MapOp { result: None, .. }
+            | HirStatementKind::Expr(_)
+            | HirStatementKind::ReserveCallOperand { .. } => {}
         }
 
         Ok(())
@@ -236,6 +238,20 @@ impl<'a> HirValidator<'a> {
         let anchor = Some(HirLocation::Statement(statement.id));
         self.validate_statement_local_destinations(&statement.kind, block_id)?;
         match &statement.kind {
+            HirStatementKind::ReserveCallOperand { key, operand } => {
+                self.validate_expression(*operand, anchor)?;
+                if self
+                    .module
+                    .side_table
+                    .call_operands()
+                    .at_stage(statement.id)
+                    .is_none_or(|stage| stage.key != *key)
+                {
+                    return Err(
+                        self.error_with_hir("ReserveCallOperand is missing its matching stage")
+                    );
+                }
+            }
             HirStatementKind::Write { target, value } => {
                 let target_type = match target {
                     HirWriteTarget::DefineLocal(local) => {

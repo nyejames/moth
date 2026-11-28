@@ -35,13 +35,18 @@ use crate::compiler_frontend::hir::failure_facts::{
     HirFastUseProvenance, HirSkippedSourceEvidence,
 };
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionOriginLookup};
-use crate::compiler_frontend::hir::hir_side_table::{HirLocation, HirSideTable};
+use crate::compiler_frontend::hir::hir_side_table::{
+    CallOperandDispatch, CallOperandEdge, CallOperandStageKind, CallOperandSuccessor, HirLocation,
+    HirSideTable,
+};
 use crate::compiler_frontend::hir::ids::{
     BlockId, ChoiceId, FieldId, FunctionId, HirNodeId, LocalId, RegionId, StructId,
 };
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::regions::HirRegion;
+use crate::compiler_frontend::hir::statements::{CallOperandSiteId, HirStatement};
 use crate::compiler_frontend::hir::terminators::HirTerminator;
+use crate::compiler_frontend::hir::utils::try_for_each_call_operand_successor;
 use crate::compiler_frontend::hir::validation::validate_hir_module;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::module_metadata::{HirLoweringMetadata, HirLoweringResult};
@@ -142,6 +147,88 @@ pub(crate) enum LoopExitPolicy {
     Statement,
     /// A runtime template loop keeps the ordinary two-way header.
     Template,
+}
+
+#[derive(Clone)]
+enum CallOperandSites {
+    Inline {
+        sites: [CallOperandSiteId; 4],
+        len: usize,
+    },
+    Spilled(Vec<CallOperandSiteId>),
+}
+
+impl Default for CallOperandSites {
+    fn default() -> Self {
+        Self::Inline {
+            sites: [CallOperandSiteId(0); 4],
+            len: 0,
+        }
+    }
+}
+
+impl CallOperandSites {
+    fn as_slice(&self) -> &[CallOperandSiteId] {
+        match self {
+            Self::Inline { sites, len } => &sites[..*len],
+            Self::Spilled(sites) => sites,
+        }
+    }
+
+    fn push(&mut self, site: CallOperandSiteId) {
+        match self {
+            Self::Inline { sites, len } if *len < sites.len() => {
+                sites[*len] = site;
+                *len += 1;
+            }
+            Self::Inline { sites, .. } => {
+                let mut spilled = Vec::with_capacity(sites.len() * 2);
+                spilled.extend_from_slice(sites);
+                spilled.push(site);
+                *self = Self::Spilled(spilled);
+            }
+            Self::Spilled(sites) => sites.push(site),
+        }
+    }
+
+    fn truncate(&mut self, len: usize) {
+        match self {
+            Self::Inline { len: old, .. } => *old = (*old).min(len),
+            Self::Spilled(sites) => sites.truncate(len),
+        }
+    }
+}
+
+#[derive(Default)]
+struct BlockCallOperandSites {
+    entry: CallOperandSites,
+    tail: Option<CallOperandSites>,
+}
+
+impl BlockCallOperandSites {
+    fn at_tail(&self) -> &[CallOperandSiteId] {
+        self.tail.as_ref().unwrap_or(&self.entry).as_slice()
+    }
+
+    fn tail_mut(&mut self) -> &mut CallOperandSites {
+        self.tail.get_or_insert_with(|| self.entry.clone())
+    }
+}
+
+fn leaving_call_operand_sites(
+    source: &[CallOperandSiteId],
+    destination: &[CallOperandSiteId],
+) -> CallOperandSites {
+    let retained = source
+        .iter()
+        .zip(destination)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut leaving = CallOperandSites::default();
+    for &site in source[retained..].iter().rev() {
+        leaving.push(site);
+    }
+    leaving
 }
 
 #[cfg(test)]
@@ -251,6 +338,11 @@ pub struct HirBuilder<'a> {
     current_block: Option<BlockId>,
     current_region: Option<RegionId>,
     pub(super) loop_targets: Vec<LoopTargets>,
+    // Lexical prefixes define destinations; emitted prefixes also include starts buffered
+    // in statements that were lowered before the enclosing call needed to materialise.
+    open_call_operand_sites: CallOperandSites,
+    block_call_operand_sites: FxHashMap<BlockId, BlockCallOperandSites>,
+    has_call_operand_stages: bool,
 
     /// The runtime fragment vec local inside the compiler-owned entry, if currently lowering it.
     /// Set when entering the compiler-owned entry and cleared on leave.
@@ -470,6 +562,9 @@ impl<'a> HirBuilder<'a> {
             current_block: None,
             current_region: None,
             loop_targets: vec![],
+            open_call_operand_sites: CallOperandSites::default(),
+            block_call_operand_sites: FxHashMap::default(),
+            has_call_operand_stages: false,
             entry_fragment_vec_local: None,
             active_value_block_target: None,
             active_catch_handler: None,
@@ -805,9 +900,22 @@ impl<'a> HirBuilder<'a> {
     }
 
     pub(super) fn push_block(&mut self, block: HirBlock) {
+        if !self.open_call_operand_sites.as_slice().is_empty() {
+            self.block_call_operand_sites.insert(
+                block.id,
+                BlockCallOperandSites {
+                    entry: self.open_call_operand_sites.clone(),
+                    tail: None,
+                },
+            );
+        }
         let index = self.module.blocks.len();
         self.block_index_by_id.insert(block.id, index);
         self.module.blocks.push(block);
+    }
+
+    pub(super) fn discard_block_call_operand_sites(&mut self, block: BlockId) {
+        self.block_call_operand_sites.remove(&block);
     }
 
     pub(super) fn push_function(&mut self, function: HirFunction) {
@@ -831,6 +939,156 @@ impl<'a> HirBuilder<'a> {
                 handler,
                 owner,
             });
+        }
+    }
+
+    pub(super) fn call_operand_scope_depth(&self) -> usize {
+        self.open_call_operand_sites.as_slice().len()
+    }
+
+    pub(super) fn open_call_operand_scope(&mut self, site: CallOperandSiteId) {
+        self.has_call_operand_stages = true;
+        self.open_call_operand_sites.push(site);
+    }
+
+    pub(super) fn restore_call_operand_scope_depth(&mut self, depth: usize) {
+        self.open_call_operand_sites.truncate(depth);
+    }
+
+    pub(super) fn bind_call_operand_dispatch(
+        &mut self,
+        site: Option<CallOperandSiteId>,
+        dispatch: CallOperandDispatch,
+    ) -> Result<(), InfrastructureFailure> {
+        if let Some(site) = site {
+            self.side_table
+                .call_operands_mut()
+                .set_dispatch(site, dispatch)?;
+        }
+        Ok(())
+    }
+
+    fn call_operand_entry_prefix(&self, block: Option<BlockId>) -> &[CallOperandSiteId] {
+        block
+            .and_then(|block| self.block_call_operand_sites.get(&block))
+            .map_or(&[], |sites| sites.entry.as_slice())
+    }
+
+    fn call_operand_tail_prefix(&self, block: BlockId) -> &[CallOperandSiteId] {
+        self.block_call_operand_sites
+            .get(&block)
+            .map_or(&[], BlockCallOperandSites::at_tail)
+    }
+
+    pub(super) fn note_emitted_call_operand_statement(
+        &mut self,
+        block: BlockId,
+        statement: &HirStatement,
+    ) -> Result<(), InfrastructureFailure> {
+        if !self.has_call_operand_stages {
+            return Ok(());
+        }
+        if let Some(stage) = self.side_table.call_operands().at_stage(statement.id) {
+            let site = stage.key.site;
+            let sites = self.block_call_operand_sites.entry(block).or_default();
+            if sites.at_tail().last() != Some(&site) {
+                sites.tail_mut().push(site);
+            }
+            return Ok(());
+        }
+
+        if let Some(site) = self
+            .side_table
+            .call_operands()
+            .at_dispatch(CallOperandDispatch::Statement(statement.id))
+            && let Some(sites) = self.block_call_operand_sites.get_mut(&block)
+        {
+            let prefix = sites.at_tail();
+            if prefix.last() == Some(&site) {
+                let retained = prefix.len() - 1;
+                sites.tail_mut().truncate(retained);
+            }
+        }
+        let prefix = self.call_operand_tail_prefix(block);
+        if prefix.is_empty() || !statement.kind.has_implicit_failure() {
+            return Ok(());
+        }
+
+        // Call records capture their handler before buffering. The tail prefix instead follows
+        // emission order, including any newly inserted starts ahead of the buffered statement.
+        let handler = self
+            .catch_protected_calls
+            .binary_search_by_key(&statement.id, |record| record.statement)
+            .ok()
+            .map(|index| self.catch_protected_calls[index].handler.block);
+        let exits = leaving_call_operand_sites(prefix, self.call_operand_entry_prefix(handler));
+        if !exits.as_slice().is_empty() {
+            self.side_table
+                .call_operands_mut()
+                .note_implicit_failure_exits(statement.id, exits.as_slice())?;
+        }
+        Ok(())
+    }
+
+    fn note_call_operand_terminator_exits(
+        &mut self,
+        block: BlockId,
+        terminator: &HirTerminator,
+    ) -> Result<(), InfrastructureFailure> {
+        if !self.has_call_operand_stages {
+            return Ok(());
+        }
+        let block_sites = &self.block_call_operand_sites;
+        let schedule = self.side_table.call_operands_mut();
+        let prefix = block_sites
+            .get(&block)
+            .map_or(&[][..], BlockCallOperandSites::at_tail);
+        let prefix = match prefix.split_last() {
+            Some((&last, rest))
+                if schedule.at_dispatch(CallOperandDispatch::Terminator(block)) == Some(last) =>
+            {
+                rest
+            }
+            _ => prefix,
+        };
+        if prefix.is_empty() {
+            return Ok(());
+        }
+        let mut record_exits = |successor, target: Option<BlockId>| {
+            let target_prefix = target
+                .and_then(|target| block_sites.get(&target))
+                .map_or(&[][..], |sites| sites.entry.as_slice());
+            let exits = leaving_call_operand_sites(prefix, target_prefix);
+            if !exits.as_slice().is_empty() {
+                schedule.set_exits(
+                    CallOperandEdge {
+                        source: block,
+                        successor,
+                    },
+                    exits.as_slice(),
+                )?;
+            }
+            Ok(())
+        };
+        match terminator {
+            HirTerminator::NeverCall { .. }
+            | HirTerminator::Return(_)
+            | HirTerminator::ReturnError(_)
+            | HirTerminator::RuntimeFailure { .. }
+            | HirTerminator::AssertFailure { .. } => {
+                record_exits(CallOperandSuccessor::Terminal, None)
+            }
+            HirTerminator::Jump { .. }
+            | HirTerminator::If { .. }
+            | HirTerminator::Invoke { .. }
+            | HirTerminator::Match { .. }
+            | HirTerminator::Break { .. }
+            | HirTerminator::Continue { .. }
+            | HirTerminator::Uninitialized => {
+                try_for_each_call_operand_successor(terminator, |successor, target| {
+                    record_exits(successor, Some(target))
+                })
+            }
         }
     }
 
@@ -946,6 +1204,7 @@ impl<'a> HirBuilder<'a> {
         self.current_function = Some(function_id);
         self.locals_by_name.clear();
         self.loop_targets.clear();
+        self.open_call_operand_sites.truncate(0);
         self.set_current_block(entry_block)
     }
 
@@ -956,6 +1215,7 @@ impl<'a> HirBuilder<'a> {
         self.locals_by_name.clear();
         self.loop_targets.clear();
         self.entry_fragment_vec_local = None;
+        self.open_call_operand_sites.truncate(0);
     }
 
     pub(super) fn with_temporary_local_bindings<T>(
@@ -1035,6 +1295,7 @@ impl<'a> HirBuilder<'a> {
             HirTerminator::Invoke { id, span, .. } => Some((*id, *span)),
             _ => None,
         };
+        self.note_call_operand_terminator_exits(block_id, &terminator)?;
         {
             let block = self.block_mut_by_id_or_error(block_id)?;
             if !Self::is_placeholder_terminator(&block.terminator) {
@@ -1089,4 +1350,33 @@ fn record_hir_counters(module: &HirModule) {
         .map(|block| block.statements.len())
         .sum();
     add_frontend_counter(FrontendCounter::HirStatementCount, statement_count);
+
+    let schedule = module.side_table.call_operands();
+    if schedule.is_empty() {
+        return;
+    }
+    let mut counts = [0; 4];
+    for (_, site) in schedule.sites() {
+        for stage in site.stages() {
+            counts[match stage.kind {
+                CallOperandStageKind::ProjectedPin => 0,
+                CallOperandStageKind::SharedPin => 1,
+                CallOperandStageKind::Whole => 2,
+                CallOperandStageKind::Value | CallOperandStageKind::FreshMutableValue => 3,
+            }] += 1;
+        }
+    }
+    for (counter, count) in [
+        FrontendCounter::HirAuthoredProjectedPins,
+        FrontendCounter::HirAuthoredSharedPins,
+        FrontendCounter::HirAuthoredWholeStarts,
+        FrontendCounter::HirAuthoredStagedValues,
+    ]
+    .into_iter()
+    .zip(counts)
+    {
+        if count != 0 {
+            add_frontend_counter(counter, count);
+        }
+    }
 }

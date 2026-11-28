@@ -16,7 +16,7 @@ use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::expressions::HirExpressionKind;
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnContract};
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
-use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
+use crate::compiler_frontend::hir::hir_side_table::{CallOperandStageKind, HirLocalOriginKind};
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, HirValueId, LocalId, RegionId};
 use crate::compiler_frontend::hir::module::{BlockIdRemap, HirModule};
 use crate::compiler_frontend::hir::numeric::HirNumericOperands;
@@ -47,6 +47,40 @@ pub(super) use return_alias::ProjectedSupport;
 
 type ReturnAliasIndices = FxHashMap<FunctionId, return_alias::SparseFunction>;
 type DisplacedSupportSchemas = FxHashMap<FunctionId, return_alias::DisplacedSupportSchema>;
+
+pub(super) fn scoped_operand_holders(module: &HirModule) -> FxHashSet<LocalId> {
+    let schedule = module.side_table.call_operands();
+    let scoped_pin = |kind| {
+        matches!(
+            kind,
+            CallOperandStageKind::ProjectedPin | CallOperandStageKind::SharedPin
+        )
+    };
+    if !schedule
+        .sites()
+        .any(|(_, site)| site.stages().any(|stage| scoped_pin(stage.kind)))
+    {
+        return FxHashSet::default();
+    }
+    module
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| {
+            let HirStatementKind::Write {
+                target: HirWriteTarget::DefineLocal(local),
+                ..
+            } = statement.kind
+            else {
+                return None;
+            };
+            schedule
+                .at_stage(statement.id)
+                .is_some_and(|stage| scoped_pin(stage.kind))
+                .then_some(local)
+        })
+        .collect()
+}
 
 struct SummaryIndices<'a> {
     current: &'a ReturnAliasIndices,
@@ -1640,6 +1674,7 @@ fn collect_statement_defined_locals(statement: &HirStatement, visitor: &mut impl
             visit_destination(in_range_result);
         }
         HirStatementKind::Write { .. }
+        | HirStatementKind::ReserveCallOperand { .. }
         | HirStatementKind::Expr(_)
         | HirStatementKind::PushRuntimeFragment { .. } => {}
     }
@@ -1650,49 +1685,54 @@ fn collect_statement_loaded_locals(
     statement: &HirStatement,
     visitor: &mut impl FnMut(LocalId),
 ) {
+    let mut reads = |value| collect_expression_loaded_locals(expressions, value, visitor);
+
     match &statement.kind {
         HirStatementKind::Write { target, value } => {
             if let HirWriteTarget::AssignPlace(place) = target {
                 for index in expressions.place_index_values(*place) {
-                    collect_expression_loaded_locals(expressions, index, visitor);
+                    reads(index);
                 }
             }
-            collect_expression_loaded_locals(expressions, *value, visitor);
+            reads(*value);
+        }
+        HirStatementKind::ReserveCallOperand { operand, .. } => {
+            collect_expression_loaded_locals(expressions, *operand, visitor);
         }
         HirStatementKind::Call { args, .. } => {
             for arg in expressions.values(*args) {
-                collect_expression_loaded_locals(expressions, *arg, visitor);
+                reads(*arg);
             }
         }
         HirStatementKind::MapOp { receiver, args, .. } => {
-            collect_expression_loaded_locals(expressions, *receiver, visitor);
+            reads(*receiver);
             for arg in expressions.values(*args) {
-                collect_expression_loaded_locals(expressions, *arg, visitor);
+                reads(*arg);
             }
         }
         HirStatementKind::NumericOp { operands, .. } => match operands {
             HirNumericOperands::Unary { operand } => {
-                collect_expression_loaded_locals(expressions, *operand, visitor);
+                reads(*operand);
             }
             HirNumericOperands::Binary { left, right } => {
-                collect_expression_loaded_locals(expressions, *left, visitor);
-                collect_expression_loaded_locals(expressions, *right, visitor);
+                reads(*left);
+                reads(*right);
             }
         },
         HirStatementKind::RangeCandidate {
             current, step, end, ..
         } => {
-            collect_expression_loaded_locals(expressions, *current, visitor);
-            collect_expression_loaded_locals(expressions, *step, visitor);
-            collect_expression_loaded_locals(expressions, *end, visitor);
+            reads(*current);
+            reads(*step);
+            reads(*end);
         }
         HirStatementKind::FormatFloat { source, .. }
         | HirStatementKind::ValidateFloat { source, .. }
         | HirStatementKind::FastStoreConversion { source, .. } => {
-            collect_expression_loaded_locals(expressions, *source, visitor);
+            reads(*source);
         }
         HirStatementKind::Expr(expression) => {
-            collect_expression_loaded_locals(expressions, *expression, visitor);
+            reads(*expression);
         }
         HirStatementKind::LoopStepFailure { .. } => {}
         HirStatementKind::PushRuntimeFragment { vec_local, value } => {
@@ -1731,6 +1771,7 @@ fn collect_statement_written_locals(statement: &HirStatement, visitor: &mut impl
         HirStatementKind::FormatFloat { result, .. }
         | HirStatementKind::ValidateFloat { result, .. } => visitor(result.local()),
         HirStatementKind::MapOp { result: None, .. }
+        | HirStatementKind::ReserveCallOperand { .. }
         | HirStatementKind::Expr(_)
         | HirStatementKind::PushRuntimeFragment { .. } => {}
     }

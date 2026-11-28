@@ -3214,6 +3214,7 @@ fn collect_statement_values(
             }
             collect_expression_values(expressions, *value, out);
         }
+        HirStatementKind::ReserveCallOperand { .. } => {}
         HirStatementKind::Call { args, .. } => {
             for argument in expressions.values(*args) {
                 collect_expression_values(expressions, *argument, out);
@@ -3734,4 +3735,93 @@ fn unequal_depth_diamond_merges_both_roots_in_one_merge_visit() {
     let summary = &report.analysis.function_summaries[&start];
     assert_eq!(summary.reachable_blocks, 5);
     assert_eq!(summary.worklist_iterations, 5);
+}
+
+#[test]
+fn cold_and_stabilized_facts_match_with_an_abandoning_exit() {
+    use crate::compiler_frontend::analysis::borrow_checker::{
+        check_borrows, seed_call_summaries, stabilize_call_metadata,
+    };
+    use crate::compiler_frontend::hir::hir_side_table::{CallOperandEdge, CallOperandSuccessor};
+
+    let fixture = PreparedHirFixture::new(
+        r#"
+observe |target ~I32, number I32| -> I32:
+    return target + number
+;
+later |number I32| -> I32, Error!:
+    if number is 0:
+        return! Error("later")
+    ;
+    return number
+;
+probe |slot ~I32, number I32| -> I32:
+    result = observe(~slot, later(number)) catch then 0
+    return result
+;
+"#,
+    );
+    let module = &fixture.hir;
+    let schedule = module.side_table.call_operands();
+    let (error_adapter, site) = module
+        .blocks
+        .iter()
+        .filter_map(|block| match &block.terminator {
+            HirTerminator::Invoke { failure, .. } => Some(*failure),
+            _ => None,
+        })
+        .find_map(|error_adapter| {
+            // The Invoke feeds an edge-local error slot. The adapter leaves the outer call
+            // scope when it forwards that slot to the catch handler.
+            let exits = schedule.exits(CallOperandEdge {
+                source: error_adapter,
+                successor: CallOperandSuccessor::Jump,
+            });
+            exits.first().map(|&site| (error_adapter, site))
+        })
+        .expect("the nested invoke's error adapter abandons the outer operands");
+    let reservation = schedule
+        .site(site)
+        .unwrap()
+        .stages()
+        .next()
+        .expect("the abandoning edge closes a staged operand")
+        .statement;
+
+    let cold = run_prepared_borrow_checker(&fixture).expect("cold validation");
+    assert!(cold.analysis.statement_facts.contains_key(&reservation));
+    assert!(cold.analysis.terminator_facts.contains_key(&error_adapter));
+
+    let projection = fixture.type_projection();
+    let mut stabilized = seed_call_summaries(module, &fixture.paths, &fixture.strings)
+        .expect("declaration contracts");
+    stabilize_call_metadata(
+        module,
+        &module.type_environment,
+        &fixture.packages,
+        &fixture.paths,
+        &fixture.strings,
+        &projection,
+        &mut stabilized,
+        None,
+    )
+    .expect("call metadata stabilizes");
+    let refreshed = check_borrows(
+        module,
+        &module.type_environment,
+        &fixture.packages,
+        &fixture.paths,
+        &fixture.strings,
+        (stabilized.analysis.public_call_summaries, &projection),
+    )
+    .expect("validation against stabilized contracts");
+    assert_eq!(
+        cold.analysis.statement_facts,
+        refreshed.analysis.statement_facts
+    );
+    assert_eq!(
+        cold.analysis.terminator_facts,
+        refreshed.analysis.terminator_facts
+    );
+    assert_eq!(cold.analysis.value_facts, refreshed.analysis.value_facts);
 }

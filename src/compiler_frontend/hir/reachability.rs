@@ -900,6 +900,7 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
             RuntimeFeatureUseCollector::new(self.index.hir, self.owner_function);
 
         match &statement.kind {
+            HirStatementKind::ReserveCallOperand { .. } => {}
             // Expressions and calls: recurse into sub-expressions only.
             HirStatementKind::Write { target, value } => {
                 if let HirWriteTarget::AssignPlace(place) = target {

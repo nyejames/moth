@@ -1586,6 +1586,192 @@ fn boracle_oracle_call_argument_interval_extends_to_call_effect() {
 }
 
 #[test]
+fn boracle_oracle_call_argument_reservation_conflicts_at_later_copy_source() {
+    for copy_first in [false, true] {
+        let mut fixture = Fixture::new(2);
+        let parent = fixture.place(0, []);
+        let slot = fixture.place(0, [ProjectionElem::Field(0)]);
+        let independent_copy = fixture.place(1, []);
+        fixture.fresh(parent);
+        let call = CallId::new(0);
+        fixture.parts.calls.push(Call {
+            id: call,
+            label: "ordered-copy".to_string(),
+            opaque_stores: false,
+        });
+        let exclusive =
+            |fixture: &mut Fixture| fixture.call_argument_at(call, 0, slot, AccessKind::Exclusive);
+        let copied = |fixture: &mut Fixture| {
+            let read = fixture.access_event(slot, UseKind::Read, false);
+            fixture.copy(independent_copy, slot);
+            let (_, argument) =
+                fixture.call_argument_at(call, 1, independent_copy, AccessKind::Shared);
+            (read, argument)
+        };
+        let ((issue, first), (read, second)) = if copy_first {
+            let copied = copied(&mut fixture);
+            (exclusive(&mut fixture), copied)
+        } else {
+            (exclusive(&mut fixture), copied(&mut fixture))
+        };
+        let effect = fixture.event(EventKind::CallEffect(CallEffect {
+            call,
+            arguments: Box::new([first, second]),
+            results: Box::new([]),
+        }));
+        let post_effect = fixture.access_event(slot, UseKind::Read, false);
+        let problem = fixture.finish();
+        assert!(matches!(
+            problem.events()[read.index()].kind,
+            EventKind::Access { .. }
+        ));
+        let trace = if copy_first {
+            let OracleOutcome::CompleteSafe {
+                executions: 1,
+                trace,
+            } = run(problem)
+            else {
+                panic!("reading the copy source first must be safe");
+            };
+            trace
+        } else {
+            conflict_trace(run(problem))
+        };
+        let capability = trace
+            .capabilities
+            .iter()
+            .find(|capability| {
+                capability.issue_event == issue
+                    && capability.source == CapabilitySource::CallArgument(call)
+            })
+            .expect("the exclusive argument should issue its reservation");
+        let capability_id = trace.entries[capability.issue_index].issued_capabilities[0];
+        assert_eq!(trace.entries[capability.interval_end()].event, effect);
+        for event in [read, post_effect] {
+            let access = trace
+                .entries
+                .iter()
+                .find(|entry| entry.event == event)
+                .and_then(|entry| entry.access.as_ref())
+                .expect("the trace should preserve the ordinary read");
+            assert!(!access.exercised.contains(&capability_id));
+        }
+        if !copy_first {
+            let conflict = trace.conflict.expect("the later copy read should conflict");
+            assert_eq!(conflict.access_event, read);
+            assert_eq!(conflict.capability_id, capability_id);
+            assert_eq!(conflict.capability_issue, capability.issue_index);
+            assert_eq!(conflict.capability_kind, AccessKind::Exclusive);
+        }
+    }
+}
+
+#[test]
+fn boracle_oracle_whole_receiver_reserves_through_nested_get_and_activates_at_push() {
+    for (carry_lookup, write_kind) in [
+        (false, None),
+        (true, None),
+        (false, Some(false)),
+        (false, Some(true)),
+    ] {
+        let mut fixture = Fixture::new(4);
+        let values = fixture.place(0, []);
+        let lookup = fixture.place(1, []);
+        let computed = fixture.place(2, []);
+        let index = fixture.place(3, []);
+        fixture.fresh(values);
+        let push = CallId::new(0);
+        let get = CallId::new(1);
+        for (id, label) in [(push, "push"), (get, "get")] {
+            fixture.parts.calls.push(Call {
+                id,
+                label: label.to_owned(),
+                opaque_stores: false,
+            });
+        }
+        let (reserved, receiver) =
+            fixture.call_argument_with_phase(push, 0, values, AccessKind::Exclusive, true);
+        let write = write_kind.map(|projected| {
+            let target = if projected {
+                fixture.place(0, [ProjectionElem::FixedIndex(0)])
+            } else {
+                values
+            };
+            fixture.access_event(target, UseKind::Write, !projected)
+        });
+        let (_, getter) = fixture.call_argument_at(get, 0, values, AccessKind::Shared);
+        fixture.fresh(index);
+        let (_, key) = fixture.call_argument_at(get, 1, index, AccessKind::Shared);
+        fixture.call_effect_result(
+            get,
+            vec![getter, key],
+            lookup,
+            CallResultProvenance::AliasParams(Box::new([0])),
+        );
+        fixture.binding_write(BindingDestination::Define(lookup));
+        fixture.access(lookup, UseKind::Read, false);
+        fixture.fresh(computed);
+        let (issued, pushed) = fixture.call_argument_at(
+            push,
+            1,
+            if carry_lookup { lookup } else { computed },
+            AccessKind::Shared,
+        );
+        let activated = fixture.event(EventKind::CallEffect(CallEffect {
+            call: push,
+            arguments: Box::new([receiver, pushed]),
+            results: Box::new([]),
+        }));
+        let after = fixture.access_event(values, UseKind::Write, false);
+        let problem = fixture.finish();
+        let report = super::super::BoracleSolver::solve(&problem).unwrap();
+        let outcome = run(problem);
+        if let Some(expected) = write.or(carry_lookup.then_some(activated)) {
+            let trace = conflict_trace(outcome);
+            let witness = trace
+                .conflict
+                .as_ref()
+                .expect("the incompatible access needs a witness");
+            assert_eq!(witness.access_event, expected);
+            let conflicting = &trace.capabilities[witness.capability_id.raw() as usize];
+            assert_eq!(
+                conflicting.issue_event,
+                if carry_lookup { issued } else { reserved }
+            );
+            assert_eq!(report.loans.conflicts()[0].access_event, expected);
+        } else {
+            let OracleOutcome::CompleteSafe {
+                executions: 1,
+                trace,
+            } = outcome
+            else {
+                panic!("a completed get observation does not overlap push activation: {outcome:?}");
+            };
+            assert!(report.loans.conflicts().is_empty());
+            let reservation = trace
+                .capabilities
+                .iter()
+                .find(|cap| cap.source == CapabilitySource::CallReservation(push))
+                .unwrap();
+            let reservation_id = trace.entries[reservation.issue_index].issued_capabilities[0];
+            let activation = trace
+                .entries
+                .iter()
+                .find(|entry| entry.event == activated)
+                .unwrap();
+            let post_access = trace
+                .entries
+                .iter()
+                .find(|entry| entry.event == after)
+                .and_then(|entry| entry.access.as_ref())
+                .unwrap();
+            assert!(!post_access.exercised.contains(&reservation_id));
+            assert_eq!(activation.activations.as_ref(), [reservation_id]);
+        }
+    }
+}
+
+#[test]
 fn boracle_oracle_call_argument_ends_at_call_effect_before_later_storage_access() {
     let mut fixture = Fixture::new(2);
     let argument_place = fixture.place(0, []);
@@ -3472,15 +3658,9 @@ fn boracle_oracle_exercise_capabilities_skip_expired_call_argument() {
         .expect("the loan capability should issue");
 
     let post_effect = effect_index + 3;
-    let exercised = exercise_capabilities(
-        &problem,
-        &mut state,
-        argument_place,
-        &target,
-        post_effect,
-        None,
-    )
-    .expect("the live loan should stay exercisable past the call effect");
+    let exercised =
+        exercise_capabilities(&problem, &mut state, argument_place, &target, post_effect)
+            .expect("the live loan should stay exercisable past the call effect");
     assert_eq!(
         exercised.as_ref(),
         &[loan_capability],
@@ -3575,12 +3755,14 @@ fn boracle_oracle_call_effect_ceiling_clamps_dragged_call_argument_interval() {
             kind: AccessKind::Shared,
             target: target.clone(),
             definition: false,
+            reservation: false,
             exercised: Box::new([]),
         }),
         issued_capabilities: Box::new([]),
+        activations: Box::new([]),
         ended_capabilities: Box::new([]),
     };
-    let scan = find_interval_conflict(&[dragged_entry], &state.capabilities)
+    let scan = find_interval_conflict(&problem, &[dragged_entry], &state.capabilities)
         .expect("the fixture should not hold an undecidable pair");
     assert!(
         scan.is_none(),
@@ -3811,6 +3993,7 @@ fn boracle_call_argument_origins_follow_event_order_at_a_shared_point() {
     let argument = CallArgument {
         place: argument_place,
         access: AccessKind::Shared,
+        reserve_then_activate: false,
         use_id,
     };
     fixture.event_at(
@@ -5471,7 +5654,7 @@ fn boracle_oracle_concurrent_capabilities_from_same_source_are_all_exercised() {
         )
         .expect("the second capability should issue");
 
-    let exercised = exercise_capabilities(&problem, &mut state, place, &target, 2, None)
+    let exercised = exercise_capabilities(&problem, &mut state, place, &target, 2)
         .expect("live capabilities should be exercisable");
     assert_eq!(exercised.as_ref(), &[first, second]);
     assert_eq!(
@@ -5941,6 +6124,17 @@ impl Fixture {
         place: PlaceId,
         access: AccessKind,
     ) -> (EventId, CallArgument) {
+        self.call_argument_with_phase(call, index, place, access, false)
+    }
+
+    fn call_argument_with_phase(
+        &mut self,
+        call: CallId,
+        index: u32,
+        place: PlaceId,
+        access: AccessKind,
+        reserve_then_activate: bool,
+    ) -> (EventId, CallArgument) {
         let use_id = UseId::new(self.parts.uses.len() as u32);
         let point = self.new_point();
         let kind = match access {
@@ -5957,6 +6151,7 @@ impl Fixture {
         let argument = CallArgument {
             place,
             access,
+            reserve_then_activate,
             use_id,
         };
         let event_id = self.event_at(

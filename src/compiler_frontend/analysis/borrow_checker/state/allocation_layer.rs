@@ -9,6 +9,7 @@
 //!      for exactly the values that were stored by reference, and costs nothing for a function
 //!      that never stores one.
 
+use super::HeldOperandRow;
 use super::{
     AddressSet, BindingAlt, BindingRow, BindingSpec, BindingTarget, BorrowState, BoundaryBinding,
     CapturedRoutes, CapturedValue, CellId, Coverage, DependencySet, EntryFamilies, FamilyMember,
@@ -16,8 +17,10 @@ use super::{
     RootSet, SmallSet, StoreReceipt, TypedStore, TypedWrite, ValueAlt, ValueAlternatives,
     ValueKind, WrapperAge, WrapperId, remap_invoke_capture, remap_value_alternatives,
 };
+use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::AccessFootprint;
 use crate::compiler_frontend::analysis::borrow_checker::types::LocalMode;
 use crate::compiler_frontend::hir::ids::BlockId;
+use crate::compiler_frontend::hir::statements::CallOperandSiteId;
 use crate::compiler_frontend::instrumentation::{
     FrontendCounter, add_frontend_counter, increment_frontend_counter,
 };
@@ -1017,6 +1020,77 @@ enum CellPublication {
     Replace,
 }
 
+type FamilyResets = BTreeSet<(AllocId, FieldKey)>;
+
+/// Keep existing sparse family-reset tracking inline. Only a live operand scope needs a box.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+enum AllocationExtras {
+    #[default]
+    None,
+    Resets(FamilyResets),
+    Holding(Box<HoldingOperands>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct HoldingOperands {
+    resets: Option<FamilyResets>,
+    rows: Vec<HeldOperandRow>,
+}
+
+const _: () = assert!(size_of::<AllocationExtras>() <= size_of::<Option<FamilyResets>>());
+
+impl AllocationExtras {
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::None => true,
+            Self::Resets(resets) => resets.is_empty(),
+            Self::Holding(_) => false,
+        }
+    }
+
+    fn held_rows(&self) -> &[HeldOperandRow] {
+        match self {
+            Self::Holding(held) => &held.rows,
+            _ => &[],
+        }
+    }
+
+    fn held_rows_mut(&mut self) -> &mut Vec<HeldOperandRow> {
+        if !matches!(self, Self::Holding(_)) {
+            let resets = match std::mem::take(self) {
+                Self::None => None,
+                Self::Resets(resets) => Some(resets),
+                Self::Holding(_) => unreachable!(),
+            };
+            *self = Self::Holding(Box::new(HoldingOperands {
+                resets,
+                rows: Vec::new(),
+            }));
+        }
+        let Self::Holding(held) = self else {
+            unreachable!("created operand storage")
+        };
+        &mut held.rows
+    }
+
+    fn close_site(&mut self, site: CallOperandSiteId) {
+        if let Self::Holding(held) = self {
+            held.rows.retain(|row| row.operand.key.site != site);
+            if held.rows.is_empty() {
+                *self = held.resets.take().map_or(Self::None, Self::Resets);
+            }
+        }
+    }
+
+    fn family_resets_mut(&mut self) -> Option<&mut FamilyResets> {
+        match self {
+            Self::None => None,
+            Self::Resets(resets) => Some(resets),
+            Self::Holding(held) => held.resets.as_mut(),
+        }
+    }
+}
+
 /// Explicit heap and slot contents, plus the sparse wrapper relation.
 #[derive(Debug, Clone)]
 pub(in super::super) struct AllocationLayer {
@@ -1028,7 +1102,7 @@ pub(in super::super) struct AllocationLayer {
     /// Exceptional contents, by cell; dependency-free allocation edges stay compact.
     contents: BTreeMap<CellId, ValueAlternatives>,
     dependency_cells: usize,
-    family_resets: Option<BTreeSet<(AllocId, FieldKey)>>,
+    extras: AllocationExtras,
     cells_by_base: FxHashMap<AllocBase, BTreeSet<CellId>>,
     wrappers: Vec<BindingRow>,
     wrapper_users: BTreeSet<(WrapperId, WrapperId)>,
@@ -1050,7 +1124,7 @@ impl PartialEq for AllocationLayer {
         self.edges.groups == other.edges.groups
             && self.bound == other.bound
             && self.contents == other.contents
-            && self.family_resets == other.family_resets
+            && self.extras == other.extras
             && self.wrappers == other.wrappers
             && self.observations == other.observations
             && self.detached == other.detached
@@ -1067,7 +1141,7 @@ impl Hash for AllocationLayer {
         self.edges.groups.hash(hasher);
         self.bound.hash(hasher);
         self.contents.hash(hasher);
-        self.family_resets.hash(hasher);
+        self.extras.hash(hasher);
         self.wrappers.hash(hasher);
         self.observations.hash(hasher);
         self.detached.hash(hasher);
@@ -1087,7 +1161,7 @@ impl AllocationLayer {
             bound_by_base: BTreeSet::new(),
             contents: BTreeMap::new(),
             dependency_cells: 0,
-            family_resets: None,
+            extras: AllocationExtras::None,
             cells_by_base: FxHashMap::default(),
             wrappers: Vec::new(),
             wrapper_users: BTreeSet::new(),
@@ -1104,11 +1178,23 @@ impl AllocationLayer {
         }
     }
 
+    pub(super) fn held_rows(&self) -> &[HeldOperandRow] {
+        self.extras.held_rows()
+    }
+
+    pub(super) fn held_rows_mut(&mut self) -> &mut Vec<HeldOperandRow> {
+        self.extras.held_rows_mut()
+    }
+
+    pub(super) fn close_operand_site(&mut self, site: CallOperandSiteId) {
+        self.extras.close_site(site);
+    }
+
     fn is_empty(&self) -> bool {
         self.edges.is_empty()
             && self.bound.is_empty()
             && self.contents.is_empty()
-            && self.family_resets.as_ref().is_none_or(BTreeSet::is_empty)
+            && self.extras.is_empty()
             && self.wrappers.is_empty()
             && self.observations.is_empty()
             && self.detached.is_empty()
@@ -2118,7 +2204,7 @@ impl AllocationLayer {
         replacement: impl Fn(AllocBase) -> Option<AllocBase>,
     ) {
         let mut table = self.table.borrow_mut();
-        if let Some(resets) = &mut self.family_resets {
+        if let Some(resets) = self.extras.family_resets_mut() {
             // Ageing can merge with a prior occurrence that did not execute the reset.
             if let Some(base) = only {
                 if let Some(groups) = self.edges.by_base.get(&base) {
@@ -2413,7 +2499,7 @@ fn compact_alternatives(values: impl IntoIterator<Item = StoredValue>) -> ValueA
 }
 
 /// Graph content only. Its alternatives say nothing about the cells that supplied them.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(in super::super) struct ResolvedPlace {
     pub ids: Vec<AllocId>,
     /// Empty uses ordinary allocation identity. Otherwise these names retain path occurrence.
@@ -2459,6 +2545,43 @@ impl ResolvedPlace {
         } else {
             self.coverage
         }
+    }
+
+    fn sort_capture_ids(&mut self) {
+        self.ids.sort_unstable();
+        self.ids.dedup();
+        self.views.sort_unstable();
+        self.views.dedup();
+    }
+
+    fn join_capture(&mut self, incoming: &Self) {
+        if !self.views.is_empty() || !incoming.views.is_empty() {
+            if self.views.is_empty() {
+                self.views.extend_from_slice(&self.ids);
+            }
+            self.views.extend_from_slice(if incoming.views.is_empty() {
+                &incoming.ids
+            } else {
+                &incoming.views
+            });
+        }
+        self.ids.extend_from_slice(&incoming.ids);
+        self.sort_capture_ids();
+        self.layer_only |= incoming.layer_only;
+        self.readonly |= incoming.readonly;
+        self.readonly_source = self
+            .readonly_source
+            .into_iter()
+            .chain(incoming.readonly_source)
+            .min();
+        if incoming.coverage == Coverage::Partial {
+            self.coverage = Coverage::Partial;
+        }
+        self.may_be_absent |= incoming.may_be_absent;
+        merge_alternatives(
+            &mut self.alternatives,
+            incoming.alternatives.iter().cloned(),
+        );
     }
 }
 
@@ -2575,7 +2698,150 @@ impl AllocationRetirement {
     }
 }
 
+impl AccessFootprint {
+    fn join_capture(&mut self, incoming: &Self) {
+        debug_assert_eq!(self.usage, incoming.usage);
+        self.address.join_capture(&incoming.address);
+        for &cell in incoming.traversal.as_slice() {
+            self.traversal.insert(cell);
+        }
+        if incoming.traversal_coverage == Coverage::Partial {
+            self.traversal_coverage = Coverage::Partial;
+        }
+        match (&mut self.content, &incoming.content) {
+            (Some(content), Some(incoming)) => content.join_capture(incoming),
+            (None, Some(incoming)) => self.content = Some(incoming.clone()),
+            _ => {}
+        }
+    }
+}
+
+impl HeldOperandRow {
+    fn cells(&self) -> impl Iterator<Item = CellId> + '_ {
+        self.operand.access.iter().flat_map(|access| {
+            access
+                .address
+                .cells()
+                .iter()
+                .chain(access.traversal.as_slice())
+                .copied()
+                .chain(
+                    access
+                        .address
+                        .retained_routes()
+                        .iter()
+                        .map(|(cell, _)| *cell),
+                )
+        })
+    }
+
+    fn names_wrapper(&self, wrapper: WrapperId) -> bool {
+        self.wrappers.as_slice().contains(&wrapper)
+            || self.cells().any(|cell| cell == CellId::Slot(wrapper))
+    }
+
+    fn visit_allocations(&self, mut visit: impl FnMut(AllocId)) {
+        for cell in self.cells() {
+            if let CellId::Projected(holder, _) = cell {
+                visit(holder);
+            }
+        }
+        if let Some(access) = &self.operand.access {
+            for (_, deps) in access.address.retained_routes() {
+                for dep in deps {
+                    dep.entries.as_slice().iter().copied().for_each(&mut visit);
+                }
+            }
+            if let Some(content) = &access.content {
+                content
+                    .ids
+                    .iter()
+                    .chain(&content.views)
+                    .copied()
+                    .for_each(&mut visit);
+                for value in &content.alternatives {
+                    if let ValueKind::Allocation(value) = value.kind {
+                        visit(value.id);
+                    }
+                    for dep in &value.deps {
+                        dep.entries.as_slice().iter().copied().for_each(&mut visit);
+                    }
+                }
+            }
+        }
+    }
+
+    fn refresh_presentation(&mut self) {
+        self.operand.presentation = match self.wrappers.as_slice() {
+            [wrapper] if self.has_wrapper_on_all_paths => Some(*wrapper),
+            _ => None,
+        };
+    }
+
+    fn join(&mut self, incoming: &Self) {
+        self.on_all_paths &= incoming.on_all_paths;
+        self.has_wrapper_on_all_paths &= incoming.has_wrapper_on_all_paths;
+        for &wrapper in incoming.wrappers.as_slice() {
+            self.wrappers.insert(wrapper);
+        }
+        self.refresh_presentation();
+        if self.operand.actor != incoming.operand.actor {
+            self.operand.actor = None;
+        }
+        self.operand.issue = self
+            .operand
+            .issue
+            .into_iter()
+            .chain(incoming.operand.issue)
+            .min();
+        self.operand.start_order = self.operand.start_order.min(incoming.operand.start_order);
+        match (&mut self.operand.access, &incoming.operand.access) {
+            (Some(access), Some(incoming)) => access.join_capture(incoming),
+            (None, Some(incoming)) => self.operand.access = Some(incoming.clone()),
+            _ => {}
+        }
+    }
+}
+
 impl BorrowState {
+    fn remap_held_operands(
+        &mut self,
+        wrapper: impl Fn(WrapperId) -> WrapperId,
+        rename: impl Fn(AllocBase) -> Option<AllocBase>,
+    ) {
+        let AllocationExtras::Holding(held) = &mut self.layer.extras else {
+            return;
+        };
+        let table = &self.layer.table;
+        let allocation = |id| {
+            let mut table = table.borrow_mut();
+            if id != AllocId::EMPTY
+                && let Some(base) = rename(table.base(id))
+            {
+                table.rebase(id, base, false)
+            } else {
+                id
+            }
+        };
+        for row in &mut held.rows {
+            row.wrappers.remap(&wrapper);
+            row.refresh_presentation();
+            if let Some(access) = &mut row.operand.access {
+                access.address.remap_capture(&wrapper, allocation);
+                access
+                    .traversal
+                    .remap(|cell| cell.remap(&wrapper, allocation));
+                if let Some(content) = &mut access.content {
+                    for id in content.ids.iter_mut().chain(&mut content.views) {
+                        *id = allocation(*id);
+                    }
+                    content.sort_capture_ids();
+                    remap_value_alternatives(&mut content.alternatives, &allocation);
+                }
+            }
+        }
+    }
+
     pub(super) fn binding_row(&self, wrapper: WrapperId) -> Option<&BindingRow> {
         self.layer
             .wrappers
@@ -4409,7 +4675,52 @@ impl BorrowState {
         local_mutable: &[bool],
         keys: impl IntoIterator<Item = FieldKey>,
     ) -> PlaceResolution {
-        let binding = self.resolve_wrapper(WrapperId::current(local), false, local_mutable);
+        self.resolve_place_from_wrapper(WrapperId::current(local), local_mutable, keys)
+    }
+
+    pub(in super::super) fn resolve_place_wrapper(
+        &self,
+        wrapper: WrapperId,
+        local_mutable: &[bool],
+    ) -> PlaceResolution {
+        self.resolve_place_from_wrapper(wrapper, local_mutable, [])
+    }
+
+    pub(in super::super) fn resolve_place_wrappers(
+        &self,
+        wrappers: &[WrapperId],
+        local_mutable: &[bool],
+    ) -> Option<PlaceResolution> {
+        let (&first, remaining) = wrappers.split_first()?;
+        let mut joined = self.resolve_place_wrapper(first, local_mutable);
+        for &wrapper in remaining {
+            let next = self.resolve_place_wrapper(wrapper, local_mutable);
+            joined.address.join_capture(&next.address);
+            for &origin in next.projected_origins.as_slice() {
+                joined.projected_origins.insert(origin);
+            }
+            joined.permission.wrapper_readonly_source = joined
+                .permission
+                .wrapper_readonly_source
+                .into_iter()
+                .chain(next.permission.wrapper_readonly_source)
+                .min();
+            // Whole-wrapper resolution has no traversed projection or holder permission yet.
+            if joined.base_owner != next.base_owner {
+                joined.base_owner = None;
+            }
+        }
+        Some(joined)
+    }
+
+    fn resolve_place_from_wrapper(
+        &self,
+        wrapper: WrapperId,
+        local_mutable: &[bool],
+        keys: impl IntoIterator<Item = FieldKey>,
+    ) -> PlaceResolution {
+        let local = wrapper.local;
+        let binding = self.resolve_wrapper(wrapper, false, local_mutable);
         let mut address = binding.addresses;
         let base_owner = match address.definite() {
             Some(CellId::Slot(slot)) => Some(slot),
@@ -4901,7 +5212,7 @@ impl BorrowState {
         new_state: LocalState,
         order: OrderKey,
     ) -> AllocationRetirement {
-        let retirement = if self.layer.is_empty() || self.can_rebind_uninitialised(local_index) {
+        let retirement = if self.layer_is_empty() || self.can_rebind_uninitialised(local_index) {
             AllocationRetirement {
                 local: local_index,
                 order,
@@ -4979,6 +5290,20 @@ impl BorrowState {
     }
 
     fn has_explicit_root_references(&self, local: usize) -> bool {
+        let held = self.layer.held_rows();
+        if !held.is_empty() {
+            let table = self.layer.table.borrow();
+            let names =
+                |id| id != AllocId::EMPTY && table.base(id) == AllocBase::Root(local as u32);
+            let current = WrapperId::current(local);
+            if held.iter().any(|row| {
+                let mut named = false;
+                row.visit_allocations(|id| named |= names(id));
+                named || row.names_wrapper(current)
+            }) {
+                return true;
+            }
+        }
         if self.detached_holders(local).next().is_some() {
             return true;
         }
@@ -5255,6 +5580,15 @@ impl BorrowState {
         local: usize,
         order: OrderKey,
     ) -> AllocationRetirement {
+        self.retire_binding_storage(local, order, false)
+    }
+
+    fn retire_binding_storage(
+        &mut self,
+        local: usize,
+        order: OrderKey,
+        wrapper: bool,
+    ) -> AllocationRetirement {
         let observers = self
             .value_root_users
             .range((local, 0)..=(local, usize::MAX))
@@ -5267,9 +5601,12 @@ impl BorrowState {
             .collect::<BTreeSet<_>>();
         self.freeze_slot_observers(observers.into_iter(), |roots| roots.contains(local));
         let root = AllocBase::Root(local as u32);
-        self.layer.rename_bases(Some(root), |base| {
-            (base == AllocBase::Root(local as u32)).then_some(AllocBase::Old(local as u32, order))
-        });
+        let rename = |base| (base == root).then_some(AllocBase::Old(local as u32, order));
+        self.layer.rename_bases(Some(root), rename);
+        self.remap_held_operands(
+            |slot| slot.retired(|index| wrapper && index == local),
+            rename,
+        );
         self.invalidate_observations(
             &[CellId::Slot(WrapperId::current(local))],
             Coverage::Complete,
@@ -5281,7 +5618,7 @@ impl BorrowState {
         AllocationRetirement {
             local,
             order,
-            wrapper: false,
+            wrapper,
         }
     }
 
@@ -5292,11 +5629,18 @@ impl BorrowState {
         order: OrderKey,
     ) -> AllocationRetirement {
         let current = WrapperId::current(local);
-        if self.locals[local].init != Init::No && self.has_link_to(current, true) {
+        if self.locals[local].init != Init::No
+            && (self.has_link_to(current, true)
+                || self
+                    .layer
+                    .held_rows()
+                    .iter()
+                    .any(|row| row.names_wrapper(current)))
+        {
             self.materialize_prior(current);
         }
         self.invalidate_observation_routes([current]);
-        let retirement = self.retire_slot_value(local, order);
+        let retirement = self.retire_binding_storage(local, order, true);
         self.age_wrappers([local], |index| index == local);
         self.remove_current_row(local);
         while let Some(&key) = self
@@ -5308,10 +5652,7 @@ impl BorrowState {
             self.locals[key.1].derived_from_roots.remove(local);
             self.derivation_users.remove(&key);
         }
-        AllocationRetirement {
-            wrapper: true,
-            ..retirement
-        }
+        retirement
     }
 
     fn invalidate_observation_routes(&mut self, retired: impl IntoIterator<Item = WrapperId>) {
@@ -5448,14 +5789,24 @@ impl BorrowState {
     }
 
     pub(in super::super) fn track_family_resets(&mut self) {
-        self.layer.family_resets.get_or_insert_default();
+        match &mut self.layer.extras {
+            extras @ AllocationExtras::None => *extras = AllocationExtras::Resets(BTreeSet::new()),
+            AllocationExtras::Resets(_) => {}
+            AllocationExtras::Holding(held) => {
+                held.resets.get_or_insert_default();
+            }
+        }
     }
 
     pub(in super::super) fn family_was_reset(&self, holder: AllocId, key: FieldKey) -> bool {
-        self.layer
-            .family_resets
-            .as_ref()
-            .is_some_and(|resets| resets.contains(&(holder, key)))
+        match &self.layer.extras {
+            AllocationExtras::None => false,
+            AllocationExtras::Resets(resets) => resets.contains(&(holder, key)),
+            AllocationExtras::Holding(held) => held
+                .resets
+                .as_ref()
+                .is_some_and(|resets| resets.contains(&(holder, key))),
+        }
     }
 
     pub(in super::super) fn publish_family_members(
@@ -5471,7 +5822,7 @@ impl BorrowState {
         let definite_receiver = coverage == Coverage::Complete
             && matches!(receivers, [receiver] if self.alloc_singular(*receiver));
         let exact = replace == Replacement::Must && definite_receiver;
-        if exact && let Some(resets) = &mut self.layer.family_resets {
+        if exact && let Some(resets) = self.layer.extras.family_resets_mut() {
             resets.insert((receivers[0], key));
         }
         if members.is_empty() && replace == Replacement::May {
@@ -6687,8 +7038,10 @@ impl BorrowState {
 
     /// Join sparse facts from the pre-join inputs, then publish the merged local facts.
     pub(in super::super) fn join_in_place(&mut self, other: &Self) -> bool {
+        let held_changed = (self.has_held_call_operands() || other.has_held_call_operands())
+            && self.join_held_operands(other);
         let mut changed = self.join_layer(other);
-        if let Some(resets) = &mut self.layer.family_resets {
+        if let Some(resets) = self.layer.extras.family_resets_mut() {
             let old_len = resets.len();
             resets.retain(|&(holder, key)| other.family_was_reset(holder, key));
             changed |= resets.len() != old_len;
@@ -6702,7 +7055,42 @@ impl BorrowState {
         if routing_changed && !self.layer.observations.is_empty() {
             self.rebuild_observation_routes();
         }
-        changed || routing_changed
+        changed || routing_changed || held_changed
+    }
+
+    fn join_held_operands(&mut self, other: &Self) -> bool {
+        let right = other.layer.held_rows();
+        if self.layer.held_rows() == right {
+            return false;
+        }
+        let left = self.layer.held_rows_mut();
+        let mut changed = false;
+        let mut index = 0;
+        for incoming in right {
+            let key = incoming.operand.key;
+            while index < left.len() && left[index].operand.key < key {
+                changed |= std::mem::replace(&mut left[index].on_all_paths, false);
+                index += 1;
+            }
+            if index < left.len() && left[index].operand.key == key {
+                let row = &mut left[index];
+                if row != incoming {
+                    let before = row.clone();
+                    row.join(incoming);
+                    changed |= *row != before;
+                }
+            } else {
+                let mut incoming = incoming.clone();
+                incoming.on_all_paths = false;
+                left.insert(index, incoming);
+                changed = true;
+            }
+            index += 1;
+        }
+        for row in &mut left[index..] {
+            changed |= std::mem::replace(&mut row.on_all_paths, false);
+        }
+        changed
     }
 
     fn join_layer(&mut self, other: &Self) -> bool {
@@ -7022,7 +7410,7 @@ impl BorrowState {
             self.invalidate_observation_routes(retired);
         }
         // First capture all departing slot payloads in the pre-edge allocation coordinates.
-        if !self.layer.wrappers.is_empty() {
+        if !self.layer.wrappers.is_empty() || self.has_held_call_operands() {
             let reached = self.reachable_wrappers(|local| visible.contains(local));
             let mut reached: Vec<_> = reached
                 .into_iter()
@@ -7050,11 +7438,12 @@ impl BorrowState {
         self.freeze_slot_observers(observers.into_iter(), |roots| {
             roots.has_members_outside(visible)
         });
-        if self.layer.is_empty() {
+        if self.layer_is_empty() {
             return;
         }
-        self.layer
-            .rename_bases(None, |base| departed_base(base, visible));
+        let rename = |base| departed_base(base, visible);
+        self.layer.rename_bases(None, rename);
+        self.remap_held_operands(|wrapper| wrapper.retired(retires), rename);
         let retired: BTreeSet<_> = self
             .layer
             .wrapper_users
@@ -7097,16 +7486,23 @@ impl BorrowState {
     }
 
     fn reachable_wrappers(&self, live_name: impl Fn(usize) -> bool) -> FxHashSet<WrapperId> {
-        self.reachable_from(
-            self.layer
-                .wrappers
-                .iter()
-                .filter_map(|row| {
-                    (row.wrapper.age == WrapperAge::Current && live_name(row.wrapper.local))
-                        .then_some(row.wrapper)
-                })
-                .collect(),
-        )
+        let mut roots: Vec<_> = self
+            .layer
+            .wrappers
+            .iter()
+            .filter_map(|row| {
+                (row.wrapper.age == WrapperAge::Current && live_name(row.wrapper.local))
+                    .then_some(row.wrapper)
+            })
+            .collect();
+        for row in self.layer.held_rows() {
+            roots.extend(row.wrappers.as_slice());
+            roots.extend(row.cells().filter_map(|cell| match cell {
+                CellId::Slot(slot) => Some(slot),
+                CellId::Projected(..) => None,
+            }));
+        }
+        self.reachable_from(roots)
     }
 
     fn reachable_from(&self, mut pending: Vec<WrapperId>) -> FxHashSet<WrapperId> {
@@ -7192,6 +7588,9 @@ impl BorrowState {
             }
         }
         live.extend(self.layer.projected_holders());
+        for row in self.layer.held_rows() {
+            row.visit_allocations(|id| live.push(id));
+        }
         live.extend(
             self.layer
                 .bound
@@ -7229,9 +7628,13 @@ impl BorrowState {
             }
         };
         if !self.layer.sharing.is_empty() {
+            let held = self.layer.extras.held_rows();
             let sharing = &mut self.layer.sharing;
             let mut live_views = FxHashSet::default();
             let mut visit: Vec<AllocId> = sharing.bindings.iter().map(|&(_, view)| view).collect();
+            for row in held {
+                row.visit_allocations(|id| visit.push(id));
+            }
             for &(holder, _) in sharing.projections.keys() {
                 if has_reached_ancestor(&table, holder) {
                     visit.push(holder);

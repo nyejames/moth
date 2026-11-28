@@ -369,9 +369,17 @@ probe |slot ~I32, holder ~Cell| -> !:
     };
     assert_eq!(*target, CallTarget::Local(function("stop")));
     assert!(terminator_targets(&block.terminator).is_empty());
-    let [acquire, prelude] = block.statements.as_slice() else {
-        panic!("only the projected acquisition and the nested call precede dispatch");
+    let [reserve, acquire, prelude] = block.statements.as_slice() else {
+        panic!("only the whole start, projected acquisition and nested call precede dispatch");
     };
+    let HirStatementKind::ReserveCallOperand { key, operand } = reserve.kind else {
+        panic!("expected the whole marker before the projected acquisition");
+    };
+    assert_eq!(key.abi_slot, 0);
+    let reserved = module.expressions.expression(operand);
+    assert_eq!(reserved.value_kind, ValueKind::Place);
+    assert!(matches!(reserved.kind, HirExpressionKind::Load(place)
+        if place.root == probe.params[0] && place.projections.is_empty()));
     let HirStatementKind::Write {
         target: HirWriteTarget::DefineLocal(pin),
         value,
@@ -844,14 +852,20 @@ fn never_receiver_method_lowers_the_receiver_to_argument_slot_zero() {
     assert_eq!(receiver.value_kind, ValueKind::Place);
     assert!(matches!(receiver.kind, HirExpressionKind::Load(place)
         if place.root == module.functions[run.0 as usize].params[0] && place.projections.is_empty()));
-    assert_eq!(
-        block.statements.len(),
-        1,
-        "only the fresh argument is materialised"
-    );
+    let [reserve, fresh] = block.statements.as_slice() else {
+        panic!("expected a check-only receiver start before the sole materialisation");
+    };
+    let HirStatementKind::ReserveCallOperand { key, operand } = reserve.kind else {
+        panic!("expected the original whole receiver before the fresh argument");
+    };
+    assert_eq!(key.abi_slot, 0);
+    assert_eq!(operand, args[0]);
     let HirExpressionKind::Load(place) = &module.expressions.expression(args[1]).kind else {
         panic!("the fresh mutable argument loads its hidden local");
     };
+    assert!(matches!(fresh.kind, HirStatementKind::Write {
+        target: HirWriteTarget::DefineLocal(local), ..
+    } if local == place.root));
     let origin = module
         .side_table
         .local_origin(place.root)

@@ -1,6 +1,8 @@
 //! Focused tests for explicit HIR jump destination transfer.
 
-use crate::compiler_frontend::analysis::borrow_checker::engine::BorrowChecker;
+use crate::compiler_frontend::analysis::borrow_checker::engine::{
+    BorrowChecker, ForwardEdgeSource,
+};
 use crate::compiler_frontend::analysis::borrow_checker::state::{
     BindingSpec, BorrowState, CapturedValue, CellId, Coverage, FieldKey, ReceiverDependency,
     RootSet, StoredValue, TypedStore, ValueAlt, ValueKind, WrapperId,
@@ -166,9 +168,15 @@ return source_a
     }
     state.initialize_parameter(slot_source_index);
 
-    let jump = module.blocks[entry.0 as usize].terminator.clone();
+    let edge = ForwardEdgeSource {
+        function: function_id,
+        block: entry,
+        terminator: &module.blocks[entry.0 as usize].terminator,
+        view: (&layout).into(),
+        order: 0,
+    };
     checker
-        .apply_jump_argument_transfer(function_id, (&layout).into(), &jump, entry, 0, &mut state)
+        .apply_jump_argument_transfer(&edge, entry, &[], &mut state)
         .expect("explicit local destinations should transfer");
 
     for (destination, expected_root, excluded_root) in [
@@ -232,7 +240,12 @@ return source_a
     state.bind_detached_holders(source_b_index, [old_a]);
 
     checker
-        .apply_jump_argument_transfer(function_id, (&layout).into(), &jump, entry, 1, &mut state)
+        .apply_jump_argument_transfer(
+            &ForwardEdgeSource { order: 1, ..edge },
+            entry,
+            &[],
+            &mut state,
+        )
         .expect("the parallel jump should transport pre-edge allocations");
 
     let (observed_a, observed_b) = (
@@ -287,11 +300,13 @@ return source_a
     };
     let observations = checker
         .apply_jump_argument_transfer(
-            function_id,
-            (&layout).into(),
-            &same_slot,
+            &ForwardEdgeSource {
+                terminator: &same_slot,
+                order: 3,
+                ..edge
+            },
             entry,
-            3,
+            &[],
             &mut state,
         )
         .expect("same-slot jump should transfer");

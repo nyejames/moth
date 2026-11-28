@@ -677,3 +677,17 @@ fn fast_range_guards_and_ordinal_never_join_the_private_failure_lane() {
         "the unrelated escaping call still uses the inferred lane"
     );
 }
+
+#[test]
+fn installer_moves_dispatch_without_allocating_an_empty_schedule() {
+    let mut fixture = LaneFixture::new(
+        "double |value I32| -> I32:\n    return value * 2\n;\n\
+         recover |value I32| -> I32:\n    return double(value) catch then -1\n;\n",
+    );
+    assert!(fixture.hir.side_table.call_operands().is_empty());
+    fixture.install_with_receipt();
+    assert!(
+        fixture.hir.side_table.call_operands().is_empty(),
+        "an unchanged capture-free rewrite must not allocate a schedule"
+    );
+}

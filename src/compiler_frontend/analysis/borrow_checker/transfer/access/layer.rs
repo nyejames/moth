@@ -276,20 +276,17 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn option_edge_is_pos
     state: &BorrowState,
     expressions: &HirExpressionStore,
     term: &HirTerminator,
-    successor: BlockId,
+    edge_index: usize,
 ) -> bool {
     let HirTerminator::Match { scrutinee, arms } = term else {
         return true;
     };
-    if arms.iter().any(|arm| {
-        arm.body == successor
-            && !matches!(
-                arm.pattern,
-                HirPattern::OptionPresent
-                    | HirPattern::OptionValue { .. }
-                    | HirPattern::OptionRelational { .. }
-            )
-    }) {
+    if !matches!(
+        arms[edge_index].pattern,
+        HirPattern::OptionPresent
+            | HirPattern::OptionValue { .. }
+            | HirPattern::OptionRelational { .. }
+    ) {
         return true;
     }
     let expression = expressions.expression(*scrutinee);

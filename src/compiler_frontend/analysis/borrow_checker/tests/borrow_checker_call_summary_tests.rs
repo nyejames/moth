@@ -4728,3 +4728,101 @@ probe |ready Bool| -> I32:
             .expect("the clear-only error outcome cannot carry either old or new score");
     }
 }
+
+#[test]
+fn cold_and_refresh_scope_receipts_match_for_each_outcome() {
+    use crate::compiler_frontend::external_packages::CallTarget;
+    use crate::compiler_frontend::hir::hir_side_table::{
+        CallOperandCallee, CallOperandEdge, CallOperandSuccessor,
+    };
+    use crate::compiler_frontend::hir::terminators::HirTerminator;
+    use crate::compiler_frontend::public_call_summary::FunctionReturnAliasSummary;
+
+    let cases = [
+        ("success_only", "probe |n I32| -> I32:\n    return n\n;\n"),
+        (
+            "failure_only",
+            "probe |n I32| -> I32, Error!:\n    return! Error(\"no\")\n;\n",
+        ),
+        (
+            "both",
+            "probe |n I32| -> I32, Error!:\n    if n is 0:\n        return! Error(\"no\")\n    ;\n    return n\n;\n",
+        ),
+        ("pending", "probe |n I32| -> I32:\n    return probe(n)\n;\n"),
+    ];
+    for (name, source) in cases {
+        let mut fixture = PreparedHirFixture::new(source);
+        let probe = fixture
+            .hir
+            .functions
+            .iter()
+            .find(|function| {
+                fixture
+                    .hir
+                    .side_table
+                    .function_name_path(function.id)
+                    .is_some_and(|path| {
+                        fixture
+                            .paths
+                            .component(path)
+                            .is_some_and(|component| fixture.strings.resolve(component) == "probe")
+                    })
+            })
+            .expect(name)
+            .id;
+        let invoke = fixture.hir.blocks.iter().find_map(|block| {
+            matches!(block.terminator, HirTerminator::Invoke { .. }).then_some(block.id)
+        });
+        if let Some(invoke) = invoke {
+            let site = fixture
+                .hir
+                .side_table
+                .call_operands_mut()
+                .insert_site(
+                    probe,
+                    CallOperandCallee::Callable(CallTarget::Local(probe)),
+                    1,
+                    None,
+                )
+                .expect("synthetic abandoning site");
+            fixture
+                .hir
+                .side_table
+                .call_operands_mut()
+                .set_exits(
+                    CallOperandEdge {
+                        source: invoke,
+                        successor: CallOperandSuccessor::InvokeFailure,
+                    },
+                    &[site],
+                )
+                .expect("failure exit");
+        }
+        let cold = summarize_prepared_call_allocations(&fixture).expect(name);
+        let mut refresh =
+            seed_call_summaries(&fixture.hir, &fixture.paths, &fixture.strings).expect(name);
+        stabilize_call_metadata(
+            &fixture.hir,
+            &fixture.hir.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+            &fixture.type_projection(),
+            &mut refresh,
+            None,
+        )
+        .expect(name);
+        let receipt = |summary: &FunctionReturnAliasSummary| match summary {
+            FunctionReturnAliasSummary::Pending => None,
+            FunctionReturnAliasSummary::Known(facts) => {
+                Some((facts.success.can_return(), facts.error.can_return()))
+            }
+        };
+        assert_eq!(
+            receipt(&cold.analysis.public_call_summaries[&probe].return_alias),
+            receipt(&refresh.analysis.public_call_summaries[&probe].return_alias),
+            "{name}",
+        );
+        run_prepared_borrow_checker(&fixture).expect(name);
+    }
+}

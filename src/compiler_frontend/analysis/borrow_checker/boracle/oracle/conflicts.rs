@@ -11,7 +11,7 @@ use super::state::{
 };
 use super::traces::{RuntimeConflictWitness, TraceEntry};
 use crate::compiler_frontend::analysis::borrow_checker::problem::{
-    AccessKind, BorrowProblem, CallId, Place, PlaceId, ProjectionElem,
+    AccessKind, BorrowProblem, EventKind, Place, PlaceId, ProjectionElem,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -33,9 +33,8 @@ pub(crate) fn exercise_capabilities(
     problem: &BorrowProblem,
     state: &mut OracleState,
     place_id: PlaceId,
-    _target: &RuntimeAccessTarget,
+    target: &RuntimeAccessTarget,
     event_index: usize,
-    excluded_call: Option<CallId>,
 ) -> Result<Box<[RuntimeCapabilityId]>, InfrastructureFailure> {
     let place = problem.places().get(place_id.index()).ok_or_else(|| {
         InfrastructureFailure::internal(
@@ -53,65 +52,25 @@ pub(crate) fn exercise_capabilities(
         ));
     }
 
-    let capability_ids = state.capabilities.keys().copied().collect::<Vec<_>>();
     let mut exercised = Vec::new();
-    for capability_id in capability_ids {
-        let (covered, covered_through_surviving_holder, _source, ended, end_reason, post_call) = {
-            let capability = state.capabilities.get(&capability_id).ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::BorrowChecking,
-                    "Boracle oracle lost a capability row",
-                )
-            })?;
-            // An open invocation withholds its own argument capabilities from sibling arguments.
-            // Once its effect is recorded, `post_call` below keeps that capability out of later
-            // exercises.
-            let excluded = excluded_call.is_some_and(|call| {
-                capability.call_effect_index.is_none()
-                    && matches!(
-                        capability.source,
-                        CapabilitySource::CallArgument(source_call) if source_call == call
-                    )
-            });
-            // The reference gives a call-argument loan an until-event at CallEffect. A later
-            // access is legal but cannot exercise that ended loan, so do not advance
-            // `last_exercised` and leave a misleading trace that the interval cap hides.
-            let post_call = matches!(capability.source, CapabilitySource::CallArgument(_))
-                && capability
-                    .call_effect_index
-                    .is_some_and(|call_effect_index| event_index > call_effect_index);
-            let mut covered = false;
-            let mut covered_through_surviving_holder = false;
-            if !excluded {
-                for holder_id in &capability.holders {
-                    if !holder_covers_place(problem, *holder_id, place) {
-                        continue;
-                    }
-                    covered = true;
-                    if !capability.retired_holders.contains(holder_id) {
-                        covered_through_surviving_holder = true;
-                    }
-                }
-            }
-            (
-                covered,
-                covered_through_surviving_holder,
-                capability.source,
-                capability
-                    .explicit_end
-                    .is_some_and(|explicit_end| event_index > explicit_end),
-                capability.end_reason,
-                post_call,
-            )
-        };
-        if post_call {
+    for (&capability_id, capability) in &state.capabilities {
+        // An invocation reservation protects the target, but grants no caller authority.
+        if capability.source.invocation().is_some() {
             continue;
+        }
+        let mut covered = false;
+        let mut covered_through_surviving_holder = false;
+        for holder_id in &capability.holders {
+            if holder_covers_place(problem, *holder_id, place) {
+                covered = true;
+                covered_through_surviving_holder |= !capability.retired_holders.contains(holder_id);
+            }
         }
         if !covered {
             continue;
         }
-        if ended {
-            match end_reason {
+        if capability.explicit_end.is_some_and(|end| event_index > end) {
+            match capability.end_reason {
                 Some(CapabilityEndReason::HolderRetired) if !covered_through_surviving_holder => {
                     continue;
                 }
@@ -129,9 +88,9 @@ pub(crate) fn exercise_capabilities(
                         state,
                         problem,
                         capability_id,
-                        _source,
+                        capability.source,
                         place,
-                        _target,
+                        target,
                     ) =>
                 {
                     continue;
@@ -156,6 +115,9 @@ pub(crate) fn exercise_capabilities(
                 }
             }
         }
+        exercised.push(capability_id);
+    }
+    for &capability_id in &exercised {
         let capability = state.capabilities.get_mut(&capability_id).ok_or_else(|| {
             InfrastructureFailure::internal(
                 CompilerStage::BorrowChecking,
@@ -163,7 +125,6 @@ pub(crate) fn exercise_capabilities(
             )
         })?;
         capability.last_exercised = event_index;
-        exercised.push(capability_id);
     }
     Ok(exercised.into_boxed_slice())
 }
@@ -180,6 +141,43 @@ fn holder_covers_place(problem: &BorrowProblem, holder_id: PlaceId, place: &Plac
         })
 }
 
+/// A shared actual can carry a borrow of a different target from the wrapper it presents.
+pub(crate) fn carried_shared_targets(
+    problem: &BorrowProblem,
+    state: &OracleState,
+    argument: PlaceId,
+    primary: RuntimeCapabilityId,
+    issue_index: usize,
+) -> Vec<RuntimeAccessTarget> {
+    let place = &problem.places()[argument.index()];
+    let primary = &state.capabilities[&primary];
+    let mut targets = Vec::new();
+    for capability in state.capabilities.values() {
+        if capability.kind != AccessKind::Shared
+            || capability.source.invocation().is_some()
+            || capability
+                .explicit_end
+                .is_some_and(|end| end <= issue_index)
+            || capability.target == primary.target && capability.path == primary.path
+            || !capability.holders.iter().any(|&holder| {
+                !capability.retired_holders.contains(&holder)
+                    && (holder_covers_place(problem, holder, place)
+                        || holder_covers_place(
+                            problem,
+                            argument,
+                            &problem.places()[holder.index()],
+                        ))
+            })
+        {
+            continue;
+        }
+        let target = capability.target();
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
+    }
+    targets
+}
 fn capability_covers_place(
     problem: &BorrowProblem,
     capability: &RuntimeCapability,
@@ -243,6 +241,7 @@ pub(crate) fn dynamic_targets_overlap(
 }
 
 pub(crate) fn find_interval_conflict(
+    problem: &BorrowProblem,
     entries: &[TraceEntry],
     capabilities: &BTreeMap<RuntimeCapabilityId, RuntimeCapability>,
 ) -> Result<Option<RuntimeConflictWitness>, OracleLimitReason> {
@@ -252,41 +251,122 @@ pub(crate) fn find_interval_conflict(
     // inconclusive. The retained reason is the first in this deterministic iteration order.
     let mut undecidable: Option<OracleLimitReason> = None;
     for entry in entries {
-        let Some(access) = entry.access.as_ref() else {
-            continue;
-        };
-        for (capability_id, capability) in capabilities {
-            if access.exercised.contains(capability_id) {
-                continue;
-            }
-            let interval_end = capability.interval_end();
-            if entry.index < capability.issue_index || entry.index > interval_end {
-                continue;
-            }
-            if access.kind == AccessKind::Shared && capability.kind == AccessKind::Shared {
-                continue;
-            }
-            match dynamic_targets_overlap(&access.target, &capability.target()) {
-                DynamicOverlap::Disjoint => continue,
-                DynamicOverlap::Undecidable => {
-                    if undecidable.is_none() {
-                        undecidable = Some(OracleLimitReason::UndecidableOverlap {
-                            left: access.target.clone(),
-                            right: capability.target(),
-                        });
-                    }
+        if let Some(access) = &entry.access {
+            for (&id, capability) in capabilities {
+                let reservation = matches!(capability.source, CapabilitySource::CallReservation(_));
+                if access.exercised.contains(&id)
+                    || entry.index < capability.issue_index
+                    || entry.index > capability.conflict_end()
+                    || access.kind == AccessKind::Shared
+                        && (capability.kind == AccessKind::Shared || reservation)
+                    || access.reservation && capability.kind == AccessKind::Shared
+                {
+                    continue;
                 }
-                DynamicOverlap::Overlap => {
-                    return Ok(Some(RuntimeConflictWitness {
-                        access_event: entry.event,
-                        access_index: entry.index,
-                        capability_id: *capability_id,
-                        capability_issue: capability.issue_index,
-                        access_kind: access.kind,
-                        capability_kind: capability.kind,
-                        access_target: access.target.clone(),
-                        capability_target: capability.target(),
-                    }));
+                if let Some(witness) = check_overlap(
+                    entry,
+                    access.kind,
+                    &access.target,
+                    id,
+                    capability,
+                    &mut undecidable,
+                    (reservation || access.reservation)
+                        && capability
+                            .holders
+                            .iter()
+                            .any(|&holder| whole_prefix(problem, access.place, holder)),
+                ) {
+                    return Ok(Some(witness));
+                }
+            }
+        }
+        for &id in &entry.issued_capabilities {
+            let issued = &capabilities[&id];
+            let acquisition =
+                issued.kind == AccessKind::Exclusive && issued.source.invocation().is_none();
+            let carried = issued.kind == AccessKind::Shared
+                && issued.source.invocation().is_some()
+                && entry
+                    .access
+                    .as_ref()
+                    .is_some_and(|access| !access.exercised.contains(&id));
+            if !acquisition && !carried {
+                continue;
+            }
+            let target = issued.target();
+            let acquired = if acquisition {
+                match problem
+                    .events()
+                    .get(entry.event.index())
+                    .map(|event| &event.kind)
+                {
+                    Some(
+                        EventKind::ExclusiveAlias { source, .. }
+                        | EventKind::ExclusiveAliasFromPlace { source, .. },
+                    ) => Some(*source),
+                    Some(EventKind::LoanIssue { loan }) => {
+                        Some(problem.loans()[loan.index()].place)
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            for (&id, earlier) in capabilities {
+                if earlier.issue_index >= entry.index
+                    || earlier.conflict_end() < entry.index
+                    || if acquisition {
+                        !matches!(earlier.source, CapabilitySource::CallReservation(_))
+                    } else {
+                        !matches!(earlier.source, CapabilitySource::CallArgument(_))
+                            || earlier.kind != AccessKind::Exclusive
+                    }
+                {
+                    continue;
+                }
+                if let Some(witness) = check_overlap(
+                    entry,
+                    issued.kind,
+                    &target,
+                    id,
+                    earlier,
+                    &mut undecidable,
+                    acquired.is_some_and(|place| {
+                        earlier
+                            .holders
+                            .iter()
+                            .any(|&holder| whole_prefix(problem, place, holder))
+                    }),
+                ) {
+                    return Ok(Some(witness));
+                }
+            }
+        }
+        for &id in &entry.activations {
+            let activated = &capabilities[&id];
+            let target = activated.target();
+            for (&id, capability) in capabilities {
+                if capability.kind != AccessKind::Shared
+                    || capability.issue_index >= entry.index
+                    || capability.conflict_end() < entry.index
+                {
+                    continue;
+                }
+                if let Some(witness) = check_overlap(
+                    entry,
+                    AccessKind::Exclusive,
+                    &target,
+                    id,
+                    capability,
+                    &mut undecidable,
+                    activated.holders.iter().any(|&whole| {
+                        capability
+                            .holders
+                            .iter()
+                            .any(|&holder| whole_prefix(problem, whole, holder))
+                    }),
+                ) {
+                    return Ok(Some(witness));
                 }
             }
         }
@@ -294,5 +374,49 @@ pub(crate) fn find_interval_conflict(
     match undecidable {
         Some(reason) => Err(reason),
         None => Ok(None),
+    }
+}
+
+fn whole_prefix(problem: &BorrowProblem, left: PlaceId, right: PlaceId) -> bool {
+    let left = &problem.places()[left.index()];
+    let right = &problem.places()[right.index()];
+    left.root == right.root && left.projections.is_empty() != right.projections.is_empty()
+}
+
+fn check_overlap(
+    entry: &TraceEntry,
+    kind: AccessKind,
+    target: &RuntimeAccessTarget,
+    id: RuntimeCapabilityId,
+    capability: &RuntimeCapability,
+    undecidable: &mut Option<OracleLimitReason>,
+    whole_prefix: bool,
+) -> Option<RuntimeConflictWitness> {
+    let capability_target = capability.target();
+    match if whole_prefix {
+        DynamicOverlap::Overlap
+    } else {
+        dynamic_targets_overlap(target, &capability_target)
+    } {
+        DynamicOverlap::Disjoint => None,
+        DynamicOverlap::Undecidable => {
+            if undecidable.is_none() {
+                *undecidable = Some(OracleLimitReason::UndecidableOverlap {
+                    left: target.clone(),
+                    right: capability_target,
+                });
+            }
+            None
+        }
+        DynamicOverlap::Overlap => Some(RuntimeConflictWitness {
+            access_event: entry.event,
+            access_index: entry.index,
+            capability_id: id,
+            capability_issue: capability.issue_index,
+            access_kind: kind,
+            capability_kind: capability.kind,
+            access_target: target.clone(),
+            capability_target,
+        }),
     }
 }

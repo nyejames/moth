@@ -197,6 +197,8 @@ impl<'hir> JsEmitter<'hir> {
                 self.emit_validate_float_statement(*source, *result)?;
             }
 
+            HirStatementKind::ReserveCallOperand { .. } => {}
+
             HirStatementKind::Expr(expression) => {
                 let expression = self.lower_expr(*expression)?;
                 self.emit_line(&format!("{expression};"));

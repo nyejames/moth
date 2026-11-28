@@ -28,6 +28,9 @@ use crate::compiler_frontend::hir::expression_store::{HirExpressionStore, HirPro
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirMapOp, ValueKind};
 use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
+use crate::compiler_frontend::hir::hir_side_table::{
+    CallOperandDispatch, CallOperandEdge, CallOperandSuccessor,
+};
 use crate::compiler_frontend::hir::ids::{
     BlockId, FieldId, FunctionId, HirValueId, LocalId, RegionId,
 };
@@ -112,6 +115,7 @@ struct SparseTransferIndex {
     postdom_jumps: Vec<FxHashMap<BlockId, BlockId>>,
     structural_barriers: BTreeSet<usize>,
     acyclic_entry: Option<BlockId>,
+    scheduled_positions: FxHashMap<BlockId, Box<[usize]>>,
     blocks: FxHashMap<BlockId, SparseBlockOrders>,
 }
 
@@ -132,6 +136,7 @@ impl SparseTransferIndex {
                 .iter()
                 .map(|id| &checker.module.blocks[checker.block_index_by_id[id]])
         };
+        let schedule = checker.call_operand_schedule(snapshot.function.id);
         let mut locals: Vec<_> = blocks().flat_map(|block| &block.locals).collect();
         locals.sort_unstable_by_key(|local| local.id.0);
         let mut result = Self {
@@ -164,10 +169,12 @@ impl SparseTransferIndex {
             acyclic_entry: Some(snapshot.function.entry),
             blocks: FxHashMap::default(),
             ranks: Rc::default(),
+            scheduled_positions: FxHashMap::default(),
             postdom_jumps: Vec::new(),
             structural_barriers: BTreeSet::new(),
         };
         let mut prior_statements = 0;
+        let mut scoped_edge_sources = Vec::new();
         for (block_index, block) in blocks().enumerate() {
             // The preceding blocks each contribute one terminator in addition to their statements.
             let first_order = (prior_statements + block_index) as OrderKey;
@@ -241,6 +248,42 @@ impl SparseTransferIndex {
             operands.push(slots.into_boxed_slice());
             let successors = result.successors.entry(block.id).or_default();
             for_each_terminator_target(&block.terminator, |next| successors.push(next));
+            if let Some(schedule) = schedule {
+                let mut scheduled: Vec<_> = block
+                    .statements
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(position, statement)| {
+                        (schedule.at_stage(statement.id).is_some()
+                            || schedule
+                                .at_dispatch(CallOperandDispatch::Statement(statement.id))
+                                .is_some())
+                        .then_some(position)
+                    })
+                    .collect();
+                if !schedule
+                    .exits(CallOperandEdge {
+                        source: block.id,
+                        successor: CallOperandSuccessor::Terminal,
+                    })
+                    .is_empty()
+                    || schedule
+                        .at_dispatch(CallOperandDispatch::Terminator(block.id))
+                        .is_some()
+                {
+                    scheduled.push(block.statements.len());
+                }
+                if (0..successors.len())
+                    .any(|index| !schedule.successor_exits(block.id, index).is_empty())
+                {
+                    scoped_edge_sources.push(block.id);
+                }
+                if !scheduled.is_empty() {
+                    result
+                        .scheduled_positions
+                        .insert(block.id, scheduled.into_boxed_slice());
+                }
+            }
             for &next in successors.iter() {
                 result.predecessors.entry(next).or_default().push(block.id);
                 let target_region = checker.module.blocks[checker.block_index_by_id[&next]].region;
@@ -305,6 +348,12 @@ impl SparseTransferIndex {
                 result.structural_barriers.insert(result.ranks[&block.id]);
             }
         }
+        result.structural_barriers.extend(
+            scoped_edge_sources
+                .into_iter()
+                .chain(result.scheduled_positions.keys().copied())
+                .map(|block| result.ranks[&block]),
+        );
         let cfg = SparseCfg::new(checker, snapshot, |_| false, false, &mut 0);
         result.recurring = Rc::new(cyclic_blocks(&result.successors));
         if result.recurring.is_empty() {
@@ -1007,7 +1056,7 @@ impl SparseFunction {
         checker: &BorrowChecker<'_>,
         function: &HirFunction,
     ) -> Result<typed::TypedCallAllocationFacts, BorrowCheckError> {
-        let context = checker.transfer_context();
+        let context = checker.transfer_context(function.id);
         let mut lanes = [Vec::new(), Vec::new()];
         let mut may_retain = BTreeSet::new();
         let mut roles = Vec::new();
@@ -1634,7 +1683,7 @@ impl SparseFunction {
             state.initialize_entry_binding(index, spec);
         }
         state.track_family_resets();
-        let context = checker.transfer_context();
+        let context = checker.transfer_context(function.id);
         let capture = |state: &BorrowState, parameter: usize, path: &[CallField]| {
             let local = function.params[parameter];
             capture_local_value_port(
@@ -1718,6 +1767,15 @@ impl SparseFunction {
             let rank = coordinates.ranks[&block];
             barriers.insert(rank);
             for &position in positions.iter() {
+                for &local in &coordinates.blocks[&block].operands[position] {
+                    let last = locals.entry(local).or_insert(rank);
+                    *last = (*last).min(rank);
+                }
+            }
+        }
+        for (&block, positions) in &coordinates.scheduled_positions {
+            let rank = coordinates.ranks[&block];
+            for &position in positions {
                 for &local in &coordinates.blocks[&block].operands[position] {
                     let last = locals.entry(local).or_insert(rank);
                     *last = (*last).min(rank);
@@ -1921,7 +1979,17 @@ impl ProjectedSupport<'_> {
             .map(Box::as_ref)
             .unwrap_or_default();
         let count = orders.statements.len();
-        let transfer_terminator = positions.last() == Some(&count);
+        let selected_terminator = positions.last() == Some(&count);
+        let scheduled = if coordinates.scheduled_positions.is_empty() {
+            &[][..]
+        } else {
+            coordinates
+                .scheduled_positions
+                .get(&block)
+                .map(Box::as_ref)
+                .unwrap_or_default()
+        };
+        let scheduled_terminator = scheduled.last() == Some(&count);
         SparseBlockView {
             operations: OperationView {
                 local_ids: &self.local_ids,
@@ -1934,13 +2002,19 @@ impl ProjectedSupport<'_> {
                 entry_roots: self.entry_roots.as_ref(),
             },
             statement_orders: &orders.statements,
-            statement_positions: if transfer_terminator {
+            statement_positions: if selected_terminator {
                 &positions[..positions.len() - 1]
             } else {
                 positions
             },
+            scheduled_positions: if scheduled_terminator {
+                &scheduled[..scheduled.len() - 1]
+            } else {
+                scheduled
+            },
             terminator_order: orders.terminator,
-            transfer_terminator,
+            transfer_terminator: selected_terminator,
+            scheduled_terminator,
             structural_calls: &orders.structural_calls,
             structural_terminator: orders.structural_terminator,
             call_components: self.function.call_components.get(&(self.support, block)),
@@ -2326,7 +2400,9 @@ impl<'a> Snapshot<'a> {
                 self.collect_update(site, *candidate_result);
                 self.collect_update(site, *in_range_result);
             }
-            _ => {}
+            HirStatementKind::ReserveCallOperand { .. }
+            | HirStatementKind::Expr(_)
+            | HirStatementKind::PushRuntimeFragment { .. } => {}
         }
     }
 

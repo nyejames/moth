@@ -36,8 +36,10 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::functions::HirFunction;
+use crate::compiler_frontend::hir::hir_side_table::CallOperandSchedule;
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, HirValueId, LocalId, RegionId};
 use crate::compiler_frontend::hir::module::HirModule;
+use crate::compiler_frontend::hir::statements::CallOperandSiteId;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::hir::utils::try_for_each_terminator_target;
 #[cfg(feature = "benchmark_counters")]
@@ -58,11 +60,12 @@ use std::rc::Rc;
 #[path = "transfer/tests/invoke_edge_tests.rs"]
 mod invoke_edge_tests;
 
-struct ForwardEdgeSource<'a> {
-    function: FunctionId,
-    block: &'a HirBlock,
-    view: EdgeTransferView<'a>,
-    order: OrderKey,
+pub(super) struct ForwardEdgeSource<'a> {
+    pub(super) function: FunctionId,
+    pub(super) block: BlockId,
+    pub(super) terminator: &'a HirTerminator,
+    pub(super) view: EdgeTransferView<'a>,
+    pub(super) order: OrderKey,
 }
 
 pub(super) struct SparseEvaluation {
@@ -220,6 +223,8 @@ pub(super) struct BorrowChecker<'a> {
     // One frontend-owned local call contract used by transfer and retained for semantic consumers.
     pub(super) public_call_summaries: FxHashMap<FunctionId, PublicCallSummary>,
     pub(super) local_types: FxHashMap<LocalId, TypeId>,
+    scoped_operand_holders: FxHashSet<LocalId>,
+    scheduled_functions: FxHashSet<FunctionId>,
     #[cfg(feature = "detailed_timers")]
     pub(super) timing: Option<super::transfer::BorrowTiming>,
     #[cfg(test)]
@@ -275,6 +280,13 @@ impl<'a> BorrowChecker<'a> {
             region_parent_by_id: FxHashMap::default(),
             public_call_summaries: FxHashMap::default(),
             local_types: FxHashMap::default(),
+            scoped_operand_holders: super::metadata::scoped_operand_holders(module),
+            scheduled_functions: module
+                .side_table
+                .call_operands()
+                .sites()
+                .map(|(_, site)| site.owner)
+                .collect(),
             #[cfg(feature = "detailed_timers")]
             timing: None,
             #[cfg(test)]
@@ -321,7 +333,16 @@ impl<'a> BorrowChecker<'a> {
         self
     }
 
-    pub(super) fn transfer_context(&self) -> BorrowTransferContext<'_> {
+    pub(super) fn call_operand_schedule(
+        &self,
+        function: FunctionId,
+    ) -> Option<&CallOperandSchedule> {
+        (!self.scheduled_functions.is_empty() && self.scheduled_functions.contains(&function))
+            .then(|| self.module.side_table.call_operands())
+    }
+
+    pub(super) fn transfer_context(&self, function: FunctionId) -> BorrowTransferContext<'_> {
+        let schedule = self.call_operand_schedule(function);
         BorrowTransferContext {
             external_package_registry: self.external_package_registry,
             public_call_summaries: &self.public_call_summaries,
@@ -332,6 +353,9 @@ impl<'a> BorrowChecker<'a> {
             structs: &self.module.structs,
             choices: &self.module.choices,
             expressions: &self.module.expressions,
+            call_operands: schedule,
+            scoped_operand_holders: (schedule.is_some() && !self.scoped_operand_holders.is_empty())
+                .then_some(&self.scoped_operand_holders),
             type_environment: self.type_environment,
             type_projection: self.type_projection,
             diagnostics: BorrowDiagnostics::new(self.module, self.path_fork, self.string_table),
@@ -403,7 +427,7 @@ impl<'a> BorrowChecker<'a> {
         let layout = self.build_function_layout(function, &reachable_blocks)?;
         let visible_locals_by_block = &layout.visible_locals_by_block;
 
-        let transfer_context = self.transfer_context();
+        let transfer_context = self.transfer_context(function.id);
 
         let mut in_states: FxHashMap<BlockId, BorrowState> = FxHashMap::default();
         let mut out_states: FxHashMap<BlockId, BorrowState> = FxHashMap::default();
@@ -578,8 +602,8 @@ impl<'a> BorrowChecker<'a> {
             #[cfg(not(test))]
             let reverse_delivery = false;
             let successors = &layout.block_successors[&block_id];
+            let invoked = matches!(block.terminator, HirTerminator::Invoke { .. });
             let mut feasible = InlineVec::Empty;
-
             for index in 0..successors.len() {
                 let edge_index = if reverse_delivery {
                     successors.len() - 1 - index
@@ -592,11 +616,7 @@ impl<'a> BorrowChecker<'a> {
                 if let Some(probe) = &self.forward_probe {
                     probe.borrow_mut().deliveries.push(edge);
                 }
-                let invoke_lane = if matches!(&block.terminator, HirTerminator::Invoke { .. }) {
-                    Some([&invoke.success, &invoke.error][edge_index])
-                } else {
-                    None
-                };
+                let invoke_lane = invoked.then(|| [&invoke.success, &invoke.error][edge_index]);
                 if block_stats.diverges
                     || invoke_lane.is_some_and(|lane| lane.unreachable)
                     || !super::transfer::access::option_edge_is_possible(
@@ -604,7 +624,7 @@ impl<'a> BorrowChecker<'a> {
                         &output_state,
                         &self.module.expressions,
                         &block.terminator,
-                        successor,
+                        edge_index,
                     )
                 {
                     observations.edges.remove(&edge);
@@ -614,11 +634,11 @@ impl<'a> BorrowChecker<'a> {
                     }
                     continue;
                 }
-                feasible.push((edge_index, successor, invoke_lane.is_some()));
+                feasible.push((edge_index, successor));
             }
             let mut output = Some(output_state);
             let mut remaining = feasible.len();
-            for (edge_index, successor, is_invoke) in feasible {
+            for (edge_index, successor) in feasible {
                 let edge = (block_id, edge_index);
                 remaining -= 1;
 
@@ -627,7 +647,7 @@ impl<'a> BorrowChecker<'a> {
                 } else {
                     clone_validation_state(output.as_ref().expect("shared output"))
                 };
-                let mut lane = is_invoke.then_some(if edge_index == 0 {
+                let mut lane = invoked.then_some(if edge_index == 0 {
                     &mut invoke.success
                 } else {
                     &mut invoke.error
@@ -645,11 +665,13 @@ impl<'a> BorrowChecker<'a> {
                 let mut edge_observations = self.apply_forward_edge(
                     &ForwardEdgeSource {
                         function: function.id,
-                        block,
+                        block: block.id,
+                        terminator: &block.terminator,
                         view: EdgeTransferView::from(&layout),
                         order: layout.terminator_order_or_unknown(block_id),
                     },
                     successor,
+                    transfer_context.call_operand_edge_exits(block_id, edge_index),
                     lane.as_deref(),
                     captured,
                     &mut successor_input,
@@ -989,14 +1011,16 @@ impl<'a> BorrowChecker<'a> {
                 let view = support.block_view(block_id);
                 let source = ForwardEdgeSource {
                     function: function.id,
-                    block,
+                    block: block.id,
+                    terminator: &block.terminator,
                     view: EdgeTransferView {
                         operations: view.operations,
                     },
                     order: view.terminator_order,
                 };
-                let transfer_terminator =
-                    view.transfer_terminator || view.structural_terminator.is_some();
+                let transfer_terminator = view.transfer_terminator
+                    || view.scheduled_terminator
+                    || view.structural_terminator.is_some();
                 for (state, invoke) in
                     transfer_sparse_block(context, view, block, state, &mut result.retained)?
                 {
@@ -1018,6 +1042,7 @@ impl<'a> BorrowChecker<'a> {
                         .or_default()
                         .insert(Rc::clone(&state), false);
                     self.transfer_sparse_successors(
+                        context,
                         &source,
                         transfer_terminator.then_some(&invoke),
                         state,
@@ -1046,7 +1071,12 @@ impl<'a> BorrowChecker<'a> {
         support: &super::metadata::ProjectedSupport<'_>,
     ) -> Result<FxHashMap<BlockId, Rc<BorrowState>>, BorrowCheckError> {
         Ok(self
-            .evaluate_sparse_support(&self.transfer_context(), function, entry, support)?
+            .evaluate_sparse_support(
+                &self.transfer_context(function.id),
+                function,
+                entry,
+                support,
+            )?
             .exits
             .into_iter()
             .map(|(block, states)| {
@@ -1062,20 +1092,24 @@ impl<'a> BorrowChecker<'a> {
 
     fn transfer_sparse_successors(
         &self,
+        context: &BorrowTransferContext<'_>,
         source: &ForwardEdgeSource<'_>,
         terminator_effects: Option<&InvokeTransfer>,
         state: Rc<BorrowState>,
         support: &super::metadata::ProjectedSupport<'_>,
         mut deliver: impl FnMut(BlockId, Rc<BorrowState>),
     ) -> Result<(), BorrowCheckError> {
-        let terminator = &source.block.terminator;
+        let terminator = source.terminator;
         let mut lanes = terminator_effects
             .filter(|_| matches!(terminator, HirTerminator::Invoke { .. }))
             .map(|invoke| [&invoke.success, &invoke.error].into_iter());
         let jump_rebinds = terminator_effects.is_some()
             && matches!(terminator, HirTerminator::Jump { args, .. } if !args.is_empty());
         let mut feasible = InlineVec::Empty;
+        let mut edge_index = 0;
         try_for_each_terminator_target(terminator, |successor| {
+            let index = edge_index;
+            edge_index += 1;
             let lane = lanes.as_mut().and_then(Iterator::next);
             if lane.is_some_and(|lane| lane.unreachable) {
                 return Ok(());
@@ -1085,27 +1119,28 @@ impl<'a> BorrowChecker<'a> {
                 &state,
                 &self.module.expressions,
                 terminator,
-                successor,
+                index,
             ) {
                 return Ok(());
             }
-            feasible.push((successor, lane));
+            feasible.push((index, successor, lane));
             Ok::<_, BorrowCheckError>(())
         })?;
         let mut remaining = feasible.len();
         let mut state = Some(state);
-        for (successor, lane) in feasible {
+        for (index, successor, lane) in feasible {
             remaining -= 1;
             let state = if remaining == 0 {
                 state.take().expect("last sparse edge owns its state")
             } else {
                 Rc::clone(state.as_ref().expect("shared sparse output"))
             };
+            let exits = context.call_operand_edge_exits(source.block, index);
             let mut deliver = |mut incoming: Rc<BorrowState>| {
                 let target = support.continuation(successor);
                 match (
                     support.visibility(successor),
-                    support.replay_visibility(source.block.id, target),
+                    support.replay_visibility(source.block, target),
                 ) {
                     (Some(lexical), Some(mut replay)) => {
                         replay.intersect_with(lexical);
@@ -1136,6 +1171,7 @@ impl<'a> BorrowChecker<'a> {
                     .filter_map(|&local| source.view.operations.index_of(local))
                     .collect();
                 replay_captured_sparse_support(
+                    exits,
                     source.view,
                     Cow::Borrowed(batch),
                     &outcomes,
@@ -1159,10 +1195,13 @@ impl<'a> BorrowChecker<'a> {
                     self.apply_forward_edge(
                         source,
                         successor,
+                        exits,
                         lane,
                         None,
                         Rc::make_mut(&mut incoming),
                     )?;
+                } else if incoming.has_call_operand_exits(exits) {
+                    Rc::make_mut(&mut incoming).close_call_operand_sites(exits);
                 }
                 deliver(incoming);
             }
@@ -1174,18 +1213,20 @@ impl<'a> BorrowChecker<'a> {
         &self,
         source: &ForwardEdgeSource<'_>,
         successor: BlockId,
+        exits: &[CallOperandSiteId],
         invoke: Option<&super::transfer::InvokeLaneTransfer>,
         captured: Option<Cow<'_, CapturedCallBatch<MatchedLane>>>,
         state: &mut BorrowState,
     ) -> Result<ValueObservations, BorrowCheckError> {
         let ForwardEdgeSource {
-            function,
+            terminator,
             block,
             view,
             order,
+            ..
         } = *source;
-        let terminator = &block.terminator;
         if let Some(lane) = invoke {
+            state.close_call_operand_sites(exits);
             if let Some(batch) = captured
                 && let HirTerminator::Invoke {
                     success_results,
@@ -1210,7 +1251,7 @@ impl<'a> BorrowChecker<'a> {
             let operations = view.operations;
             let fresh = lane.operations.is_empty()
                 && !state.layer_is_empty()
-                && !state.block_may_repeat(block.id, operations.block_successors);
+                && !state.block_may_repeat(block, operations.block_successors);
             Ok(apply_invoke_edge_transfer(
                 view,
                 terminator,
@@ -1226,26 +1267,33 @@ impl<'a> BorrowChecker<'a> {
                 state,
             ))
         } else {
-            self.apply_jump_argument_transfer(function, view, terminator, successor, order, state)
+            self.apply_jump_argument_transfer(source, successor, exits, state)
         }
     }
 
     pub(super) fn apply_jump_argument_transfer(
         &self,
-        function_id: FunctionId,
-        view: EdgeTransferView<'_>,
-        terminator: &HirTerminator,
+        source: &ForwardEdgeSource<'_>,
         successor: BlockId,
-        order: OrderKey,
+        exits: &[CallOperandSiteId],
         successor_input: &mut BorrowState,
     ) -> Result<ValueObservations, BorrowCheckError> {
+        let ForwardEdgeSource {
+            function,
+            terminator,
+            view,
+            order,
+            ..
+        } = *source;
         let layout = view.operations;
         let mut observations = ValueObservations::default();
         let HirTerminator::Jump { target, args } = terminator else {
+            successor_input.close_call_operand_sites(exits);
             return Ok(observations);
         };
 
         if *target != successor || args.is_empty() {
+            successor_input.close_call_operand_sites(exits);
             return Ok(observations);
         }
 
@@ -1299,7 +1347,7 @@ impl<'a> BorrowChecker<'a> {
             })
             .collect::<Result<Vec<_>, BorrowCheckError>>()?;
 
-        let successor_block = self.block_by_id_or_error(successor, function_id)?;
+        let successor_block = self.block_by_id_or_error(successor, function)?;
         let destination_indices = args
             .iter()
             .map(|argument| {
@@ -1343,6 +1391,7 @@ impl<'a> BorrowChecker<'a> {
                 );
             }
         }
+        successor_input.close_call_operand_sites(exits);
 
         if !successor_input.layer_is_empty()
             || destination_states
@@ -1552,6 +1601,7 @@ fn merge_value_facts(
 
 /// Replay a matched outcome onto a support before another operation reads its effects.
 pub(super) fn replay_captured_sparse_support(
+    exits: &[CallOperandSiteId],
     view: EdgeTransferView<'_>,
     batch: Cow<'_, CapturedCallBatch<MatchedLane>>,
     outcomes: &[usize],
@@ -1577,15 +1627,20 @@ pub(super) fn replay_captured_sparse_support(
                     && post.result_views.is_none()
             })
         {
+            if state.has_call_operand_exits(exits) {
+                Rc::make_mut(&mut state).close_call_operand_sites(exits);
+            }
             deliver(state);
             return Ok(());
         }
+        let incoming = Rc::make_mut(&mut state);
+        incoming.close_call_operand_sites(exits);
         apply_captured_call_batch_from(
             view,
             batch,
             outcomes.iter().copied(),
             order,
-            Rc::make_mut(&mut state),
+            incoming,
             #[cfg(feature = "detailed_timers")]
             timing,
         )?;
@@ -1635,6 +1690,8 @@ pub(super) fn replay_captured_sparse_support(
         } else {
             Rc::clone(base.as_ref().expect("shared replay input"))
         };
+        let incoming = Rc::make_mut(&mut branch);
+        incoming.close_call_operand_sites(exits);
         apply_captured_call_batch_from(
             view,
             Cow::Owned(CapturedCallBatch {
@@ -1650,7 +1707,7 @@ pub(super) fn replay_captured_sparse_support(
             }),
             outcomes.iter().copied(),
             order,
-            Rc::make_mut(&mut branch),
+            incoming,
             #[cfg(feature = "detailed_timers")]
             timing,
         )?;

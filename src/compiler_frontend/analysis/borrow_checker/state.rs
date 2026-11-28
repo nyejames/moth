@@ -3,12 +3,14 @@
 //! This module owns the dense local indexing and abstract state representation used by the
 //! forward transfer engine.
 
+use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::HeldCallOperand;
 use crate::compiler_frontend::analysis::borrow_checker::types::LocalMode;
 #[cfg(any(test, feature = "show_borrow_checker"))]
 use crate::compiler_frontend::analysis::borrow_checker::types::{
     BorrowStateSnapshot, LocalBorrowSnapshot,
 };
 use crate::compiler_frontend::hir::ids::{BlockId, HirNodeId, LocalId};
+use crate::compiler_frontend::hir::statements::{CallOperandKey, CallOperandSiteId};
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -168,7 +170,7 @@ impl<T: Copy + Ord> SmallSet<T> {
 }
 
 /// An operand capture, with address evidence independent of its value provenance.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct AddressSet {
     cells: SmallSet<CellId>,
     pub coverage: Coverage,
@@ -285,19 +287,44 @@ impl AddressSet {
         self
     }
 
+    fn join_capture(&mut self, incoming: &Self) {
+        if incoming.coverage == Coverage::Partial {
+            self.coverage = Coverage::Partial;
+        }
+        self.all_candidates_known &= incoming.all_candidates_known;
+        if self.definite != incoming.definite {
+            self.definite = None;
+        }
+        for &cell in incoming.cells() {
+            self.cells.insert(cell);
+        }
+        self.routes.extend_from_slice(&incoming.routes);
+        self.routes.sort_unstable();
+        self.routes.dedup();
+    }
+
     pub(super) fn remap_allocations(
         &mut self,
         state: &BorrowState,
         retirement: AllocationRetirement,
     ) {
-        let remap_id = |mut id| {
-            retirement.remap_id(state, &mut id);
-            id
-        };
-        let remap_cell = |cell: CellId| cell.remap(|slot| retirement.remap_wrapper(slot), remap_id);
+        self.remap_capture(
+            |slot| retirement.remap_wrapper(slot),
+            |mut id| {
+                retirement.remap_id(state, &mut id);
+                id
+            },
+        );
+    }
+
+    fn remap_capture(
+        &mut self,
+        wrapper: impl Fn(WrapperId) -> WrapperId,
+        allocation: impl Fn(AllocId) -> AllocId,
+    ) {
+        let remap_cell = |cell: CellId| cell.remap(&wrapper, &allocation);
         self.cells.remap(remap_cell);
-        remap_routes(&mut self.routes, remap_cell, remap_id);
-        // A definite destination was already a singleton; a prior slot is never exact.
+        remap_routes(&mut self.routes, remap_cell, &allocation);
         if self.definite.is_some() {
             self.definite = match self.cells() {
                 [CellId::Slot(slot)] if !slot.is_singleton() => None,
@@ -1368,6 +1395,14 @@ impl FunctionLayout {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct HeldOperandRow {
+    operand: HeldCallOperand,
+    wrappers: SmallSet<WrapperId>,
+    on_all_paths: bool,
+    has_wrapper_on_all_paths: bool,
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct BorrowState {
     // One lattice state per function-local index.
@@ -1404,6 +1439,76 @@ fn index_roots(map: &mut BTreeSet<(usize, usize)>, owner: usize, roots: &RootSet
 }
 
 impl BorrowState {
+    pub(super) fn held_call_operands(&self) -> impl Iterator<Item = &HeldCallOperand> + '_ {
+        self.layer.held_rows().iter().map(|row| &row.operand)
+    }
+
+    pub(super) fn has_held_call_operands(&self) -> bool {
+        !self.layer.held_rows().is_empty()
+    }
+
+    pub(super) fn hold_call_operand(&mut self, operand: HeldCallOperand) {
+        let rows = self.layer.held_rows_mut();
+        let index = rows
+            .binary_search_by_key(&operand.key, |row| row.operand.key)
+            .expect_err("a verified call operand cannot start twice");
+        let wrappers = operand.presentation.into_iter().collect();
+        let has_wrapper_on_all_paths = operand.presentation.is_some();
+        rows.insert(
+            index,
+            HeldOperandRow {
+                operand,
+                wrappers,
+                on_all_paths: true,
+                has_wrapper_on_all_paths,
+            },
+        );
+    }
+
+    pub(super) fn held_call_operand(&self, key: CallOperandKey) -> Option<&HeldCallOperand> {
+        self.held_call_operand_row(key)
+            .filter(|row| row.on_all_paths)
+            .map(|row| &row.operand)
+    }
+
+    pub(super) fn held_call_operand_wrappers(&self, key: CallOperandKey) -> &[WrapperId] {
+        self.held_call_operand_row(key)
+            .filter(|row| row.on_all_paths)
+            .map_or(&[], |row| row.wrappers.as_slice())
+    }
+
+    pub(super) fn held_call_operand_conflict_wrappers(&self, key: CallOperandKey) -> &[WrapperId] {
+        self.held_call_operand_row(key)
+            .map_or(&[], |row| row.wrappers.as_slice())
+    }
+
+    fn held_call_operand_row(&self, key: CallOperandKey) -> Option<&HeldOperandRow> {
+        let rows = self.layer.held_rows();
+        let index = rows
+            .binary_search_by_key(&key, |row| row.operand.key)
+            .ok()?;
+        rows.get(index)
+    }
+
+    pub(super) fn close_call_operand_site(&mut self, site: CallOperandSiteId) {
+        self.layer.close_operand_site(site);
+    }
+
+    pub(super) fn close_call_operand_sites(&mut self, sites: &[CallOperandSiteId]) {
+        for &site in sites {
+            self.close_call_operand_site(site);
+        }
+    }
+
+    pub(super) fn has_call_operand_exits(&self, sites: &[CallOperandSiteId]) -> bool {
+        !sites.is_empty()
+            && self
+                .layer
+                .held_rows()
+                .iter()
+                .any(|row| sites.contains(&row.operand.key.site))
+    }
+
     #[cfg(feature = "benchmark_counters")]
     pub(super) fn validation_row_count(&self) -> usize {
         self.locals.len()

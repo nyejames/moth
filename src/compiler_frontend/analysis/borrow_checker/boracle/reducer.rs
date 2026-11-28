@@ -990,6 +990,7 @@ fn remap_call_argument(
     Some(CallArgument {
         place: place(argument.place)?,
         access: argument.access,
+        reserve_then_activate: argument.reserve_then_activate,
         use_id: mapped(use_map, argument.use_id.index())?,
     })
 }
@@ -2210,9 +2211,10 @@ fn render_aggregate_field(field: &AggregateField) -> String {
 
 fn render_call_argument(argument: &CallArgument) -> String {
     format!(
-        "CallArgument {{ place: {}, access: {}, use_id: {} }}",
+        "CallArgument {{ place: {}, access: {}, reserve_then_activate: {}, use_id: {} }}",
         render_place_id(argument.place),
         render_access_kind(argument.access),
+        argument.reserve_then_activate,
         render_use_id(argument.use_id)
     )
 }

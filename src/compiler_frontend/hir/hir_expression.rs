@@ -42,7 +42,7 @@ use crate::compiler_frontend::datatypes::ids::TypeId as FrontendTypeId;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::external_packages::CallTarget;
-use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
+use crate::compiler_frontend::hir::blocks::HirLocal;
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::expressions::{
     HirExpression, HirExpressionKind, HirMapEntry, HirVariantCarrier, HirVariantField,
@@ -1337,6 +1337,7 @@ impl<'a> HirBuilder<'a> {
                     call_target,
                     &[source],
                     prelude,
+                    None,
                     &[cast.target_type_id],
                     span,
                 )?;
@@ -1482,8 +1483,11 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         statement: HirStatement,
     ) -> Result<(), HirConstructionFailure> {
-        let block = self.current_block_mut_or_error()?;
-        block.statements.push(statement);
+        let block = self.current_block_id_or_error()?;
+        self.note_emitted_call_operand_statement(block, &statement)?;
+        self.block_mut_by_id_or_error(block)?
+            .statements
+            .push(statement);
         Ok(())
     }
 
@@ -1615,16 +1619,6 @@ impl<'a> HirBuilder<'a> {
     // -------------------------
     //  Expression Construction
     // -------------------------
-
-    // WHAT: returns mutable access to the active block or a structured lowering error.
-    // WHY: most expression helpers need to append locals or statements, and failing early
-    //      produces clearer diagnostics than assuming block state exists.
-    pub(crate) fn current_block_mut_or_error(
-        &mut self,
-    ) -> Result<&mut HirBlock, HirConstructionFailure> {
-        let block_id = self.current_block_id_or_error()?;
-        Ok(self.block_mut_by_id_or_error(block_id)?)
-    }
 
     // WHAT: allocates one HIR expression node with its identity and typing metadata attached.
     // WHY: centralizing expression construction keeps IDs, source mappings, and value kinds

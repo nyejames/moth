@@ -12,12 +12,13 @@ use crate::compiler_frontend::analysis::borrow_checker::types::{
     AccessKind, OptionalTransferStatus, ValueAccessClassification, ValueBorrowFact,
 };
 use crate::compiler_frontend::hir::ids::{HirValueId, LocalId};
+use crate::compiler_frontend::hir::statements::CallOperandKey;
 use crate::compiler_frontend::source::SourceSpan;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;
 
 /// The terminal operation. A projection's prefixes are always observed, not replaced.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(in super::super) enum PlaceUse {
     Read,
     Acquire,
@@ -48,7 +49,7 @@ impl PlaceUse {
 }
 
 /// Cell identities and graph alternatives stay separate, including when one is empty.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(in super::super) struct AccessFootprint {
     pub address: AddressSet,
     pub traversal: SmallSet<CellId>,
@@ -79,6 +80,16 @@ impl AccessFootprint {
         }
         None
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(in super::super) struct HeldCallOperand {
+    pub key: CallOperandKey,
+    pub access: Option<AccessFootprint>,
+    pub actor: Option<usize>,
+    pub presentation: Option<WrapperId>,
+    pub issue: Option<SourceSpan>,
+    pub start_order: i32,
 }
 
 /// Identity is the stored occurrence, not the allocation it happens to hold.
@@ -581,6 +592,15 @@ pub(super) struct AccessReservation {
     pub footprint: AccessFootprint,
     pub actor: Option<usize>,
     pub span: Option<SourceSpan>,
+    pub operand_order: Option<usize>,
+    pub whole_reservation: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ReservationIndex {
+    First,
+    Slot(usize),
+    Place(usize),
 }
 
 #[derive(Debug)]
@@ -588,6 +608,10 @@ pub(super) struct StatementAccessTracker {
     first: Option<AccessReservation>,
     slots: FxHashMap<usize, AccessReservation>,
     places: Vec<AccessReservation>,
+    pub operand_key: Option<CallOperandKey>,
+    pub operand_order: Option<usize>,
+    pub transient_operand_reads: bool,
+    pub reserving_whole: bool,
     pub(super) shared_roots: RootSet,
     pub(super) mutable_roots: RootSet,
     /// Roots whose storage this statement writes, separate from roots it accesses exclusively.
@@ -600,6 +624,10 @@ impl StatementAccessTracker {
             first: None,
             slots: FxHashMap::default(),
             places: Vec::new(),
+            operand_key: None,
+            operand_order: None,
+            transient_operand_reads: false,
+            reserving_whole: false,
             shared_roots: RootSet::empty(root_count),
             mutable_roots: RootSet::empty(root_count),
             written_roots: RootSet::empty(root_count),
@@ -612,36 +640,87 @@ impl StatementAccessTracker {
         footprint: &AccessFootprint,
         mut overlaps: impl FnMut(&AccessReservation) -> bool,
     ) -> Option<&AccessReservation> {
-        if let Some(first) = self.first.as_ref().filter(|first| overlaps(first)) {
+        let first = self.first.as_ref()?;
+        if overlaps(first) {
             return Some(first);
         }
         if let Some(slot) = footprint.implicit_slot() {
-            if let Some(other) = self.slots.get(&slot).filter(|other| overlaps(other)) {
-                return Some(other);
+            let indexed = self.slots.get(&slot).filter(|other| overlaps(other));
+            let mut places = self.places.iter().filter(|other| overlaps(other));
+            if self.operand_order.is_some() {
+                return indexed
+                    .into_iter()
+                    .chain(places)
+                    .min_by_key(|other| other.operand_order);
             }
-        } else if let Some(other) = self.slots.values().find(|other| overlaps(other)) {
-            return Some(other);
+            return indexed.or_else(|| places.next());
         }
-        self.places.iter().find(|other| overlaps(other))
+        if self.operand_order.is_some() || self.transient_operand_reads {
+            return self
+                .slots
+                .values()
+                .chain(&self.places)
+                .filter(|other| overlaps(other))
+                .min_by_key(|other| other.operand_order);
+        }
+        self.slots
+            .values()
+            .find(|other| overlaps(other))
+            .or_else(|| self.places.iter().find(|other| overlaps(other)))
     }
 
-    pub(super) fn reserve(&mut self, reservation: AccessReservation) {
+    pub(super) fn reserve(&mut self, reservation: AccessReservation) -> ReservationIndex {
         if self.first.is_none() {
             self.first = Some(reservation);
+            ReservationIndex::First
         } else if let Some(slot) = reservation.footprint.implicit_slot() {
             match self.slots.entry(slot) {
                 Entry::Vacant(entry) => {
                     entry.insert(reservation);
+                    ReservationIndex::Slot(slot)
+                }
+                Entry::Occupied(entry)
+                    if reservation.operand_order.is_some()
+                        || entry.get().whole_reservation != reservation.whole_reservation =>
+                {
+                    // Each actual needs its own row for activation and optional transfer.
+                    self.places.push(reservation);
+                    ReservationIndex::Place(self.places.len() - 1)
                 }
                 Entry::Occupied(mut entry) => {
                     if reservation.footprint.usage.kind() == AccessKind::Mutable {
                         entry.insert(reservation);
                     }
+                    ReservationIndex::Slot(slot)
                 }
             }
         } else {
             self.places.push(reservation);
+            ReservationIndex::Place(self.places.len() - 1)
         }
+    }
+
+    pub(super) fn reservation(&self, index: ReservationIndex) -> &AccessReservation {
+        match index {
+            ReservationIndex::First => self.first.as_ref().expect("first access reserved"),
+            ReservationIndex::Slot(slot) => &self.slots[&slot],
+            ReservationIndex::Place(place) => &self.places[place],
+        }
+    }
+
+    pub(super) fn replace_footprint(
+        &mut self,
+        index: ReservationIndex,
+        footprint: AccessFootprint,
+    ) -> AccessFootprint {
+        let reservation = match index {
+            ReservationIndex::First => self.first.as_mut().expect("first access reserved"),
+            ReservationIndex::Slot(slot) => {
+                self.slots.get_mut(&slot).expect("slot access reserved")
+            }
+            ReservationIndex::Place(place) => &mut self.places[place],
+        };
+        std::mem::replace(&mut reservation.footprint, footprint)
     }
 
     pub(super) fn reservations(&self) -> impl Iterator<Item = &AccessReservation> {
@@ -655,6 +734,10 @@ impl StatementAccessTracker {
         self.first = None;
         self.slots.clear();
         self.places.clear();
+        self.operand_key = None;
+        self.operand_order = None;
+        self.transient_operand_reads = false;
+        self.reserving_whole = false;
     }
 
     pub(super) fn report(&mut self, roots: &RootSet, access: AccessKind) {

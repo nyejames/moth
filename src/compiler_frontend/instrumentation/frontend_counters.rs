@@ -96,6 +96,10 @@ pub(crate) enum FrontendCounter {
     HirBlockCount,
     HirStatementCount,
     HirFunctionCount,
+    HirAuthoredProjectedPins,
+    HirAuthoredSharedPins,
+    HirAuthoredWholeStarts,
+    HirAuthoredStagedValues,
     // Dense store allocation observations, recorded at the final structural freeze.
     #[cfg_attr(not(feature = "benchmark_counters"), allow(dead_code))]
     EstimatedHirExpressions,
@@ -427,6 +431,10 @@ mod detailed {
     static HIR_BLOCK_COUNT: AtomicUsize = AtomicUsize::new(0);
     static HIR_STATEMENT_COUNT: AtomicUsize = AtomicUsize::new(0);
     static HIR_FUNCTION_COUNT: AtomicUsize = AtomicUsize::new(0);
+    static HIR_AUTHORED_PROJECTED_PINS: AtomicUsize = AtomicUsize::new(0);
+    static HIR_AUTHORED_SHARED_PINS: AtomicUsize = AtomicUsize::new(0);
+    static HIR_AUTHORED_WHOLE_STARTS: AtomicUsize = AtomicUsize::new(0);
+    static HIR_AUTHORED_STAGED_VALUES: AtomicUsize = AtomicUsize::new(0);
     static ESTIMATED_HIR_EXPRESSIONS: AtomicUsize = AtomicUsize::new(0);
     static ESTIMATED_HIR_VALUE_ITEMS: AtomicUsize = AtomicUsize::new(0);
     static HIR_EXPRESSION_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -735,6 +743,10 @@ mod detailed {
             FrontendCounter::HirBlockCount,
             FrontendCounter::HirStatementCount,
             FrontendCounter::HirFunctionCount,
+            FrontendCounter::HirAuthoredProjectedPins,
+            FrontendCounter::HirAuthoredSharedPins,
+            FrontendCounter::HirAuthoredWholeStarts,
+            FrontendCounter::HirAuthoredStagedValues,
             FrontendCounter::EstimatedHirExpressions,
             FrontendCounter::EstimatedHirValueItems,
             FrontendCounter::HirExpressionCount,
@@ -1040,6 +1052,10 @@ mod detailed {
             FrontendCounter::HirStatementCount => &HIR_STATEMENT_COUNT,
 
             FrontendCounter::HirFunctionCount => &HIR_FUNCTION_COUNT,
+            FrontendCounter::HirAuthoredProjectedPins => &HIR_AUTHORED_PROJECTED_PINS,
+            FrontendCounter::HirAuthoredSharedPins => &HIR_AUTHORED_SHARED_PINS,
+            FrontendCounter::HirAuthoredWholeStarts => &HIR_AUTHORED_WHOLE_STARTS,
+            FrontendCounter::HirAuthoredStagedValues => &HIR_AUTHORED_STAGED_VALUES,
             FrontendCounter::EstimatedHirExpressions => &ESTIMATED_HIR_EXPRESSIONS,
             FrontendCounter::EstimatedHirValueItems => &ESTIMATED_HIR_VALUE_ITEMS,
             FrontendCounter::HirExpressionCount => &HIR_EXPRESSION_COUNT,
@@ -1495,6 +1511,10 @@ mod detailed {
             FrontendCounter::HirStatementCount => "hir_statement_count",
 
             FrontendCounter::HirFunctionCount => "hir_function_count",
+            FrontendCounter::HirAuthoredProjectedPins => "hir_authored_projected_pins",
+            FrontendCounter::HirAuthoredSharedPins => "hir_authored_shared_pins",
+            FrontendCounter::HirAuthoredWholeStarts => "hir_authored_whole_starts",
+            FrontendCounter::HirAuthoredStagedValues => "hir_authored_staged_values",
             FrontendCounter::EstimatedHirExpressions => "estimated_hir_expressions",
             FrontendCounter::EstimatedHirValueItems => "estimated_hir_value_items",
             FrontendCounter::HirExpressionCount => "hir_expression_count",

@@ -319,6 +319,12 @@ impl<'a> HirDisplayContext<'a> {
         expressions: &HirExpressionStore,
     ) -> String {
         match kind {
+            HirStatementKind::ReserveCallOperand { key, operand } => format!(
+                "reserve_call_operand {}:{} {}",
+                key.site.0,
+                key.abi_slot,
+                self.render_expression(expressions, *operand),
+            ),
             HirStatementKind::Write { target, value } => {
                 let target = match target {
                     HirWriteTarget::DefineLocal(local) => {

@@ -2045,6 +2045,7 @@ fn alias_params_call_parts(parameter_indices: Vec<usize>) -> BorrowProblemParts 
                     argument: CallArgument {
                         place: PlaceId::new(0),
                         access: super::super::problem::AccessKind::Shared,
+                        reserve_then_activate: false,
                         use_id: UseId::new(0),
                     },
                 },
@@ -2058,6 +2059,7 @@ fn alias_params_call_parts(parameter_indices: Vec<usize>) -> BorrowProblemParts 
                     arguments: vec![CallArgument {
                         place: PlaceId::new(0),
                         access: super::super::problem::AccessKind::Shared,
+                        reserve_then_activate: false,
                         use_id: UseId::new(0),
                     }]
                     .into_boxed_slice(),
@@ -2146,6 +2148,7 @@ fn uninitialized_argument_alias_params_problem() -> BorrowProblem {
                     argument: CallArgument {
                         place: PlaceId::new(0),
                         access: super::super::problem::AccessKind::Shared,
+                        reserve_then_activate: false,
                         use_id: UseId::new(0),
                     },
                 },
@@ -2159,6 +2162,7 @@ fn uninitialized_argument_alias_params_problem() -> BorrowProblem {
                     arguments: vec![CallArgument {
                         place: PlaceId::new(0),
                         access: super::super::problem::AccessKind::Shared,
+                        reserve_then_activate: false,
                         use_id: UseId::new(0),
                     }]
                     .into_boxed_slice(),
@@ -2267,6 +2271,7 @@ fn partial_argument_alias_params_problem() -> BorrowProblem {
                     argument: CallArgument {
                         place: PlaceId::new(0),
                         access: AccessKind::Shared,
+                        reserve_then_activate: false,
                         use_id: UseId::new(0),
                     },
                 },
@@ -2281,6 +2286,7 @@ fn partial_argument_alias_params_problem() -> BorrowProblem {
                     argument: CallArgument {
                         place: PlaceId::new(1),
                         access: AccessKind::Shared,
+                        reserve_then_activate: false,
                         use_id: UseId::new(1),
                     },
                 },
@@ -2295,11 +2301,13 @@ fn partial_argument_alias_params_problem() -> BorrowProblem {
                         CallArgument {
                             place: PlaceId::new(0),
                             access: AccessKind::Shared,
+                            reserve_then_activate: false,
                             use_id: UseId::new(0),
                         },
                         CallArgument {
                             place: PlaceId::new(1),
                             access: AccessKind::Shared,
+                            reserve_then_activate: false,
                             use_id: UseId::new(1),
                         },
                     ]
@@ -2657,11 +2665,13 @@ fn same_call_conflict_problem() -> BorrowProblem {
     let first_argument = CallArgument {
         place: PlaceId::new(0),
         access: AccessKind::Shared,
+        reserve_then_activate: false,
         use_id: UseId::new(0),
     };
     let second_argument = CallArgument {
         place: PlaceId::new(0),
         access: AccessKind::Exclusive,
+        reserve_then_activate: false,
         use_id: UseId::new(1),
     };
     BorrowProblem::new(with_return_terminator(BorrowProblemParts {

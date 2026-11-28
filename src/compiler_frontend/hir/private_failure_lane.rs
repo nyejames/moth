@@ -10,14 +10,12 @@ use std::collections::VecDeque;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
-use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::datatypes::numeric_operators::numeric_failure_codes;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalPackageRegistry};
 use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
@@ -31,7 +29,6 @@ use crate::compiler_frontend::hir::ids::{
     BlockId, FunctionId, HirNodeId, HirValueId, LocalId, RegionId,
 };
 use crate::compiler_frontend::hir::module::{BlockIdRemap, HirModule};
-use crate::compiler_frontend::hir::numeric::NumericFailureMode;
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{
     HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
@@ -111,6 +108,11 @@ pub(in crate::compiler_frontend) fn install_private_failure_lanes(
     installer.install_return_lanes()?;
     installer.rewrite_bodies()?;
     installer.retarget_implicit_conversion_failures()?;
+    installer
+        .hir
+        .side_table
+        .call_operands_mut()
+        .finish_implicit_failure_installation();
     installer.narrow_entry_return()?;
     installer.prune_unrouted_catch_handlers(&handler_records);
     let mut receipt = installer.receipt;
@@ -251,23 +253,7 @@ impl LaneInstaller<'_> {
         let statement = &self.hir.blocks[block_id.0 as usize].statements[index];
         match &statement.kind {
             HirStatementKind::Call { target, .. } => self.target_uses_private_lane(target),
-            HirStatementKind::NumericOp { failure_mode, .. }
-            | HirStatementKind::FormatFloat { failure_mode, .. }
-            | HirStatementKind::ValidateFloat { failure_mode, .. } => {
-                // Only `Trap` delivery is recoverable-by-lane-installation. Fast arithmetic and
-                // fast range guards use `Fatal`, so the lane never reads their semantics.
-                Ok(self.lane_functions.contains(&function_id)
-                    && *failure_mode == NumericFailureMode::Trap
-                    && statement_has_implicit_failure(&statement.kind))
-            }
-            HirStatementKind::LoopStepFailure { semantics, .. } => {
-                // A fast guard is `Fatal`, so it is never lane-eligible; an ordinary statement
-                // guard traps and here becomes a recoverable lane producer.
-                Ok(self.lane_functions.contains(&function_id)
-                    && !semantics.is_fast()
-                    && statement_has_implicit_failure(&statement.kind))
-            }
-            _ => Ok(false),
+            kind => Ok(self.lane_functions.contains(&function_id) && kind.has_implicit_failure()),
         }
     }
 
@@ -445,6 +431,10 @@ impl LaneInstaller<'_> {
         self.hir
             .side_table
             .move_terminator_location(block_id, success);
+        self.hir
+            .side_table
+            .call_operands_mut()
+            .split_producer(statement.id, block_id, success);
         self.hir.blocks[block_id.0 as usize].terminator = HirTerminator::Invoke {
             id: statement.id,
             span: statement.span,
@@ -595,9 +585,11 @@ impl LaneInstaller<'_> {
                     )
                 })
                 .collect::<FxHashSet<_>>();
-            self.hir
-                .side_table
-                .retain_live_locals_and_statements(&live_locals, &live_statements);
+            self.hir.side_table.retain_live_locals_and_statements(
+                &live_locals,
+                &live_statements,
+                &remove,
+            );
         }
     }
 
@@ -814,31 +806,6 @@ impl LaneInstaller<'_> {
     ) -> Result<HirValueId, HirConstructionFailure> {
         self.append_expression(HirExpressionKind::Load(HirPlace::local(local)), ty, region)
     }
-}
-
-/// Arithmetic statements contain only implicit causes. Other checked statements carry a
-/// range cause or a fixed integrity-guard code, whose classification owns lane eligibility.
-fn statement_has_implicit_failure(kind: &HirStatementKind) -> bool {
-    // Semantically discharged operations have no failure edge, so they never become lane
-    // producers; the `Trap` guard in `producer_at` agrees by construction.
-    if let HirStatementKind::NumericOp { failure_mode, .. } = kind
-        && *failure_mode == NumericFailureMode::Infallible
-    {
-        return false;
-    }
-    let code = match kind {
-        // A numeric operation is a lane producer only for its shared code set. Binary-float
-        // negation and exact `Dec` arithmetic carry no codes, so their traps stay traps
-        // even inside an inferred-lane function reached through an escaping call.
-        HirStatementKind::NumericOp { op, .. } => {
-            return !numeric_failure_codes(op.operator, op.domain).is_empty();
-        }
-        HirStatementKind::LoopStepFailure { cause, .. } => cause.builtin_error_code(),
-        HirStatementKind::FormatFloat { .. } => BuiltinErrorCode::FloatFormatInvariant,
-        HirStatementKind::ValidateFloat { .. } => BuiltinErrorCode::FloatBoundaryNonFinite,
-        _ => return false,
-    };
-    code.is_implicit_failure()
 }
 
 fn private_lane_functions(

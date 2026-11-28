@@ -31,6 +31,10 @@ impl<'a> CallSemantics<'a> {
         (0..self.arg_len).map(move |index| call.arg_effect(index))
     }
 
+    pub(super) fn arg_effect(&self, index: usize) -> ArgEffect {
+        self.call.arg_effect(index)
+    }
+
     pub(super) fn returns(&self) -> CallReturns<'a> {
         self.call.returns()
     }

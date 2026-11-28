@@ -450,7 +450,8 @@ impl<'hir> JsEmitter<'hir> {
                     || self.expression_uses_maps(*step)
                     || self.expression_uses_maps(*end)
             }
-            HirStatementKind::LoopStepFailure { .. } => false,
+            HirStatementKind::LoopStepFailure { .. }
+            | HirStatementKind::ReserveCallOperand { .. } => false,
         }
     }
 
@@ -656,7 +657,7 @@ fn collect_statement_cast_policies(
             collect_expression_cast_policies(hir, *step, policies);
             collect_expression_cast_policies(hir, *end, policies);
         }
-        HirStatementKind::LoopStepFailure { .. } => {}
+        HirStatementKind::LoopStepFailure { .. } | HirStatementKind::ReserveCallOperand { .. } => {}
     }
 }
 

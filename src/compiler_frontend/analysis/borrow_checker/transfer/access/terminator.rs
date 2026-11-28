@@ -56,8 +56,8 @@ pub(in super::super) fn transfer_terminator_operation(
     use super::statement::{read_statement_operands, transfer_invoke, transfer_never_call};
 
     match terminator {
-        HirTerminator::Jump { .. }
-        | HirTerminator::RuntimeFailure { .. }
+        HirTerminator::Jump { args, .. } => input.read_jump_arguments(args)?,
+        HirTerminator::RuntimeFailure { .. }
         | HirTerminator::Break { .. }
         | HirTerminator::Continue { .. } => {}
         HirTerminator::If { condition, .. } => read_statement_operands(input, [*condition])?,

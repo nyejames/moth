@@ -28,6 +28,29 @@ use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use rustc_hash::FxHashSet;
 
 impl HirValidator<'_> {
+    pub(super) fn local_call_target(
+        &self,
+        target: &CallTarget,
+    ) -> Option<crate::compiler_frontend::hir::ids::FunctionId> {
+        match target {
+            CallTarget::Local(function) => Some(*function),
+            CallTarget::Generated(identity) => self
+                .module
+                .function_ids_by_generated
+                .get(identity.as_ref())
+                .copied(),
+            CallTarget::ModulePrivate(identity) => self
+                .module
+                .function_ids_by_private_origin
+                .get(identity)
+                .copied(),
+            CallTarget::CrossModule(identity) => {
+                self.module.function_ids_by_origin.get(identity).copied()
+            }
+            CallTarget::External(_) => None,
+        }
+    }
+
     pub(super) fn builtin_error_type(&self) -> Result<TypeId, InfrastructureFailure> {
         self.type_environment
             .type_id_for_canonical_identity(&CanonicalTypeIdentity::Builtin(
@@ -125,23 +148,7 @@ impl HirValidator<'_> {
             }
             return Ok(None);
         }
-        let local_function_id = match target {
-            CallTarget::Local(function_id) => Some(*function_id),
-            CallTarget::Generated(identity) => self
-                .module
-                .function_ids_by_generated
-                .get(identity.as_ref())
-                .copied(),
-            CallTarget::ModulePrivate(identity) => self
-                .module
-                .function_ids_by_private_origin
-                .get(identity)
-                .copied(),
-            CallTarget::CrossModule(identity) => {
-                self.module.function_ids_by_origin.get(identity).copied()
-            }
-            CallTarget::External(_) => None,
-        };
+        let local_function_id = self.local_call_target(target);
         let Some(function_id) = local_function_id else {
             let contract = self
                 .module
@@ -228,23 +235,7 @@ impl HirValidator<'_> {
             self.validate_expression(*arg, anchor)?;
         }
 
-        let local_function_id = match target {
-            CallTarget::Local(function_id) => Some(*function_id),
-            CallTarget::Generated(identity) => self
-                .module
-                .function_ids_by_generated
-                .get(identity.as_ref())
-                .copied(),
-            CallTarget::ModulePrivate(identity) => self
-                .module
-                .function_ids_by_private_origin
-                .get(identity)
-                .copied(),
-            CallTarget::CrossModule(identity) => {
-                self.module.function_ids_by_origin.get(identity).copied()
-            }
-            CallTarget::External(_) => None,
-        };
+        let local_function_id = self.local_call_target(target);
 
         if let Some(function_id) = local_function_id {
             let function = self
@@ -480,14 +471,7 @@ impl HirValidator<'_> {
             .type_environment
             .map_shape(self.expression_row(receiver)?.ty)
             .ok_or_else(|| self.error_with_hir("Map operation receiver must have a map type"))?;
-        let op = match op {
-            HirMapOp::Get => MapBuiltinOp::Get,
-            HirMapOp::Contains => MapBuiltinOp::Contains,
-            HirMapOp::Set => MapBuiltinOp::Set,
-            HirMapOp::Remove => MapBuiltinOp::Remove,
-            HirMapOp::Clear => MapBuiltinOp::Clear,
-            HirMapOp::Length => MapBuiltinOp::Length,
-        };
+        let op = map_builtin_op(op);
         let rule = op.rule(
             shape.key_type,
             shape.value_type,
@@ -653,5 +637,16 @@ impl HirValidator<'_> {
                 crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar::Number(scale),
             )?,
         })
+    }
+}
+
+pub(super) fn map_builtin_op(op: HirMapOp) -> MapBuiltinOp {
+    match op {
+        HirMapOp::Get => MapBuiltinOp::Get,
+        HirMapOp::Contains => MapBuiltinOp::Contains,
+        HirMapOp::Set => MapBuiltinOp::Set,
+        HirMapOp::Remove => MapBuiltinOp::Remove,
+        HirMapOp::Clear => MapBuiltinOp::Clear,
+        HirMapOp::Length => MapBuiltinOp::Length,
     }
 }

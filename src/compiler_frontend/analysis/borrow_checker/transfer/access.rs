@@ -1056,14 +1056,14 @@ fn run_shared_read_steps(
             } => match &expressions.expression(expression_id).kind {
                 HirExpressionKind::Load(place) => {
                     let place_roots =
-                        check_shared_place_read(env, expression_id, place, value_span)?;
+                        check_shared_place_read(env, Some(expression_id), place, value_span)?;
                     roots.union_with(&place_roots);
                     record_shared_read_classification(env, expression_id, roots);
                 }
 
                 HirExpressionKind::Copy(place) => {
                     let place_roots =
-                        check_shared_place_read(env, expression_id, place, value_span)?;
+                        check_shared_place_read(env, Some(expression_id), place, value_span)?;
                     roots.union_with(&place_roots);
                     // WHY: a direct copy records only its own roots and skips classification
                     // from the accumulated roots.
@@ -1086,7 +1086,7 @@ fn run_shared_read_steps(
 /// WHY: `Load` and `Copy` share this access check, so the walk keeps one copy of it.
 fn check_shared_place_read(
     env: &mut SharedReadEnv<'_, '_>,
-    expression: HirValueId,
+    expression: Option<HirValueId>,
     place: &HirPlace,
     value_span: Option<SourceSpan>,
 ) -> Result<RootSet, BorrowCheckError> {
@@ -1103,7 +1103,10 @@ fn check_shared_place_read(
     let heap = if place.projections.is_empty() {
         actor_index_hint.is_some_and(|actor| env.layout.local_has_in_place_mutation_surface[actor])
     } else {
-        layer::is_heap_value(env.context, expression)?
+        layer::is_heap_value(
+            env.context,
+            expression.expect("projected read has a HIR value"),
+        )?
     };
     let mut check = AccessCheckContext {
         context: env.context,

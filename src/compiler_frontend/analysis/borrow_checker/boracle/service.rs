@@ -5,13 +5,14 @@
 //! WHY: source-mode orchestration belongs to the compiler boundary; the CLI should select typed
 //!       options and print the resulting report without rebuilding frontend stages.
 
-use super::super::problem::from_hir;
+use super::super::problem::{BorrowProblem, ProblemExtractionError, from_hir};
 use super::{BoracleReport, BoracleSolver, OracleBounds, compare_reference_and_experiments};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::hir::functions::HirFunction;
 
 use crate::compiler_frontend::hir::module::HirModule;
+use crate::compiler_frontend::hir::statements::CallOperandSiteId;
 use crate::compiler_frontend::module_compilation::BoracleModuleInput;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use std::collections::BTreeSet;
@@ -236,7 +237,7 @@ pub(crate) struct BoracleServiceOptions {
 #[derive(Debug)]
 pub(crate) struct BoracleFunctionReport {
     pub(crate) function_id: u32,
-    pub(crate) problem: super::super::problem::BorrowProblem,
+    pub(crate) problem: BorrowProblem,
     pub(crate) report: BoracleReport,
 }
 
@@ -248,7 +249,7 @@ pub(crate) struct BoracleFunctionReport {
 #[derive(Debug)]
 struct BoracleFunctionProblem {
     function_id: u32,
-    problem: super::super::problem::BorrowProblem,
+    problem: Result<BorrowProblem, CallOperandSiteId>,
 }
 
 /// Typed reports for every HIR function in one source module.
@@ -256,6 +257,7 @@ struct BoracleFunctionProblem {
 pub(crate) struct BoracleModuleReport {
     pub(crate) rule_selection: BoracleRuleSelection,
     pub(crate) functions: Box<[BoracleFunctionReport]>,
+    unsupported_operand_scopes: Box<[(u32, CallOperandSiteId)]>,
 }
 
 impl BoracleModuleReport {
@@ -320,6 +322,23 @@ fn ordered_hir_functions<'module>(
     Ok(functions)
 }
 
+fn extract_function_problem(
+    input: &BoracleModuleInput,
+    function: &HirFunction,
+) -> Result<Result<BorrowProblem, CallOperandSiteId>, InfrastructureFailure> {
+    match from_hir(
+        &input.hir,
+        function,
+        None,
+        Some(input.external_package_registry.as_ref()),
+        Some(&input.type_environment),
+    ) {
+        Ok(problem) => Ok(Ok(problem)),
+        Err(ProblemExtractionError::UnsupportedCallOperandScope { site }) => Ok(Err(site)),
+        Err(ProblemExtractionError::Infrastructure(error)) => Err(error),
+    }
+}
+
 fn build_hir_module_problems(
     input: &BoracleModuleInput,
     rule_selection: &BoracleRuleSelection,
@@ -328,16 +347,9 @@ fn build_hir_module_problems(
 
     let mut problems = Vec::with_capacity(functions.len());
     for function in functions {
-        let problem = from_hir(
-            &input.hir,
-            function,
-            None,
-            Some(input.external_package_registry.as_ref()),
-            Some(&input.type_environment),
-        )?;
         problems.push(BoracleFunctionProblem {
             function_id: function.id.0,
-            problem,
+            problem: extract_function_problem(input, function)?,
         });
     }
 
@@ -350,14 +362,15 @@ fn solve_hir_module_parts(
 ) -> Result<BoracleModuleReport, InfrastructureFailure> {
     let functions = ordered_hir_functions(&input.hir, rule_selection)?;
     let mut reports = Vec::with_capacity(functions.len());
+    let mut unsupported_operand_scopes = Vec::new();
     for function in functions {
-        let problem = from_hir(
-            &input.hir,
-            function,
-            None,
-            Some(input.external_package_registry.as_ref()),
-            Some(&input.type_environment),
-        )?;
+        let problem = match extract_function_problem(input, function)? {
+            Ok(problem) => problem,
+            Err(site) => {
+                unsupported_operand_scopes.push((function.id.0, site));
+                continue;
+            }
+        };
         let report = BoracleSolver::solve_with_rule_selection(&problem, rule_selection.clone())?;
         reports.push(BoracleFunctionReport {
             function_id: function.id.0,
@@ -369,6 +382,7 @@ fn solve_hir_module_parts(
     Ok(BoracleModuleReport {
         rule_selection: rule_selection.clone(),
         functions: reports.into_boxed_slice(),
+        unsupported_operand_scopes: unsupported_operand_scopes.into_boxed_slice(),
     })
 }
 
@@ -416,11 +430,24 @@ fn render_differential_module_report(
     } in problems
     {
         output.push_str(&format!("\nfunction {function_id}\n"));
-        let comparison = compare_reference_and_experiments(problem, OracleBounds::default())?;
-        output.push_str(&comparison.report_dump());
+        match problem {
+            Ok(problem) => {
+                let comparison =
+                    compare_reference_and_experiments(problem, OracleBounds::default())?;
+                output.push_str(&comparison.report_dump());
+            }
+            Err(site) => append_unsupported_operand_scope(&mut output, site),
+        }
     }
 
     Ok(output)
+}
+
+fn append_unsupported_operand_scope(output: &mut String, site: CallOperandSiteId) {
+    output.push_str(&format!(
+        "unsupported = UnsupportedCallOperandScope {{ site: {} }}\n",
+        site.0
+    ));
 }
 
 fn render_module_report(
@@ -436,9 +463,22 @@ fn render_module_report(
         &module_report.rule_selection,
     );
 
+    let mut unsupported = module_report.unsupported_operand_scopes.iter().peekable();
     for function in module_report.functions() {
+        while let Some(&&(function_id, site)) = unsupported.peek() {
+            if function_id >= function.function_id {
+                break;
+            }
+            output.push_str(&format!("\nfunction {function_id}\n"));
+            append_unsupported_operand_scope(&mut output, site);
+            unsupported.next();
+        }
         output.push_str(&format!("\nfunction {}\n", function.function_id));
         output.push_str(&render_dump(&function.problem, &function.report, dump));
+    }
+    for &(function_id, site) in unsupported {
+        output.push_str(&format!("\nfunction {function_id}\n"));
+        append_unsupported_operand_scope(&mut output, site);
     }
 
     output

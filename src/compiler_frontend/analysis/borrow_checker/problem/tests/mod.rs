@@ -22,7 +22,10 @@ use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirMapOp, ValueKind};
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnContract};
-use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
+use crate::compiler_frontend::hir::hir_side_table::{
+    CallOperandCallee, CallOperandDispatch, CallOperandEdge, CallOperandStage,
+    CallOperandStageKind, CallOperandSuccessor, HirLocalOriginKind,
+};
 use crate::compiler_frontend::hir::ids::{
     BlockId as HirBlockId, FunctionId, HirNodeId, HirValueId, LocalId, RegionId,
 };
@@ -31,7 +34,7 @@ use crate::compiler_frontend::hir::operators::HirBinOp;
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::regions::HirRegion;
 use crate::compiler_frontend::hir::statements::{
-    HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
+    CallOperandKey, HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
 };
 use crate::compiler_frontend::hir::terminators::{
     HirFallibleOperation, HirJumpArgument, HirTerminator, RuntimeFailureKind,
@@ -338,7 +341,7 @@ fn borrow_problem_rejects_granular_argument_without_call_effect() {
 }
 
 #[test]
-fn borrow_problem_rejects_granular_arguments_in_declared_order_only() {
+fn borrow_problem_accepts_granular_arguments_in_authored_not_abi_order() {
     let mut parts = two_argument_call_parts();
     parts.uses[0].point = PointId::new(2);
     parts.uses[1].point = PointId::new(1);
@@ -361,8 +364,17 @@ fn borrow_problem_rejects_granular_arguments_in_declared_order_only() {
         argument: first_argument,
     };
 
-    let error = BorrowProblem::new(parts).expect_err("CFG argument order must be semantic order");
+    BorrowProblem::new(parts).expect("a non-ABI permutation must retain its original event order");
+}
 
+#[test]
+fn borrow_problem_rejects_duplicate_granular_abi_slots() {
+    let mut parts = two_argument_call_parts();
+    let EventKind::CallArgument { index, .. } = &mut parts.events[1].kind else {
+        panic!("second argument event must exist");
+    };
+    *index = 0;
+    let error = BorrowProblem::new(parts).expect_err("one ABI slot cannot be filled twice");
     assert!(
         error
             .message
@@ -804,6 +816,9 @@ fn borrow_problem_hir_extractor_rejects_duplicate_jump_destinations() {
     let (module, function) = jump_argument_fixture(vec![duplicate, duplicate]);
     let error = from_hir(&module, &function, None, None, None)
         .expect_err("an edge cannot define one destination more than once");
+    let super::ProblemExtractionError::Infrastructure(error) = error else {
+        panic!("duplicate jump destinations must remain infrastructure failures");
+    };
 
     assert!(matches!(error.kind, InfrastructureFailureKind::Internal));
     assert!(error.message.contains("destination"));
@@ -2994,6 +3009,7 @@ fn granular_call_parts() -> super::BorrowProblemParts {
     let argument = CallArgument {
         place: PlaceId::new(0),
         access: AccessKind::Shared,
+        reserve_then_activate: false,
         use_id: UseId::new(0),
     };
     super::BorrowProblemParts {
@@ -3068,11 +3084,13 @@ fn two_argument_call_parts() -> super::BorrowProblemParts {
     let first_argument = CallArgument {
         place: PlaceId::new(0),
         access: AccessKind::Shared,
+        reserve_then_activate: false,
         use_id: UseId::new(0),
     };
     let second_argument = CallArgument {
         place: PlaceId::new(1),
         access: AccessKind::Shared,
+        reserve_then_activate: false,
         use_id: UseId::new(1),
     };
     super::BorrowProblemParts {
@@ -3284,4 +3302,605 @@ fn hir_never_call_fixture() -> (HirModule, HirFunction) {
         return_contract: HirFunctionReturnContract::Never,
     };
     (module, function)
+}
+
+#[cfg(feature = "boracle")]
+#[test]
+fn borrow_problem_hir_extractor_issues_markerless_operands_in_authored_order() {
+    use crate::compiler_frontend::analysis::borrow_checker::boracle::{
+        BoracleSolver, OracleBounds, OracleOutcome, execute_bounded,
+    };
+    use crate::compiler_frontend::hir::utils::{
+        collect_reachable_blocks, for_each_terminator_target,
+    };
+
+    for (name, declarations, parameters, body, arguments, copy_slot) in [
+        (
+            "whole_then_copy",
+            "",
+            "target ~I32, number I32",
+            "    slot ~= 2\n",
+            "~slot, copy slot",
+            1,
+        ),
+        (
+            "projected_then_copy",
+            "Pair = |left I32, right I32|\n",
+            "target ~I32, number I32",
+            "    pair ~= Pair(2, 4)\n",
+            "~pair.left, copy pair.left",
+            1,
+        ),
+        (
+            "copy_then_whole_positional",
+            "",
+            "number I32, target ~I32",
+            "    slot ~= 2\n",
+            "copy slot, ~slot",
+            0,
+        ),
+    ] {
+        let source = format!(
+            "{declarations}observe |{parameters}| -> I32:\n    return target + number\n;\n\
+             probe || -> I32:\n{body}    return observe({arguments})\n;\n\
+             ~[:[probe()]]\n"
+        );
+        let input = lower_boracle_source(&source);
+        let module = &input.hir;
+        let (block, dispatch, callee) = module
+            .blocks
+            .iter()
+            .find_map(|block| {
+                block.statements.iter().find_map(|statement| {
+                    let HirStatementKind::Call {
+                        target: CallTarget::Local(callee),
+                        args,
+                        ..
+                    } = &statement.kind
+                    else {
+                        return None;
+                    };
+                    let args = module.expressions.values(*args);
+                    if args.len() != 2
+                        || !matches!(
+                            module.expressions.expression(args[copy_slot]).kind,
+                            HirExpressionKind::Copy(_)
+                        )
+                    {
+                        return None;
+                    }
+                    Some((block.id, statement.id, *callee))
+                })
+            })
+            .unwrap_or_else(|| panic!("{name}: expected a markerless call with a residual copy"));
+        assert!(
+            module
+                .side_table
+                .call_operands()
+                .at_dispatch(CallOperandDispatch::Statement(dispatch))
+                .is_none(),
+            "{name}: an identity-order call with no prelude does not need a schedule"
+        );
+        let function = module
+            .functions
+            .iter()
+            .find(|function| {
+                collect_reachable_blocks(function.entry, |id, visit| {
+                    let block = module.blocks.iter().find(|block| block.id == id).unwrap();
+                    for_each_terminator_target(&block.terminator, visit);
+                    Ok::<_, std::convert::Infallible>(())
+                })
+                .unwrap()
+                .contains(&block)
+            })
+            .unwrap();
+        let summaries = FxHashMap::from_iter([(
+            callee,
+            no_store_call_summary(
+                (0..2).map(|slot| {
+                    if slot == copy_slot {
+                        PublicCallParameterAccess::Shared
+                    } else {
+                        PublicCallParameterAccess::Mutable
+                    }
+                }),
+                true,
+            ),
+        )]);
+        let problem = from_hir(
+            module,
+            function,
+            Some(&summaries),
+            Some(input.external_package_registry.as_ref()),
+            Some(&input.type_environment),
+        )
+        .unwrap();
+        assert_eq!(problem.calls().len(), 1, "{name}");
+        let call = &problem.calls()[0];
+        assert!(
+            !call.opaque_stores,
+            "{name}: the selected effect must be supported"
+        );
+        let issues = problem
+            .events()
+            .iter()
+            .filter_map(|event| match &event.kind {
+                EventKind::CallArgument {
+                    call: id,
+                    index,
+                    argument,
+                } if *id == call.id => Some((event.id, *index, argument)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let [(first, 0, first_arg), (second, 1, second_arg)] = issues.as_slice() else {
+            panic!("{name}: expected exactly both ABI slots in positional order");
+        };
+        let (exclusive, exclusive_arg, copied, copied_arg) = if copy_slot == 0 {
+            (second, second_arg, first, first_arg)
+        } else {
+            (first, first_arg, second, second_arg)
+        };
+        assert_eq!(exclusive_arg.access, AccessKind::Exclusive, "{name}");
+        assert_eq!(
+            exclusive_arg.reserve_then_activate,
+            name != "projected_then_copy",
+            "{name}"
+        );
+        assert_eq!(copied_arg.access, AccessKind::Shared, "{name}");
+        let (copy_event, source_place) = problem
+            .events()
+            .iter()
+            .find_map(|event| match event.kind {
+                EventKind::Copy {
+                    source,
+                    destination,
+                    ..
+                } if destination.place() == copied_arg.place => Some((event.id, source)),
+                _ => None,
+            })
+            .expect("the copy argument must use its independent destination");
+        assert_eq!(source_place, exclusive_arg.place, "{name}");
+        let read = problem
+            .events()
+            .iter()
+            .find(|event| {
+                matches!(event.kind, EventKind::Access { use_id }
+                if event.id < copy_event
+                    && problem.uses()[use_id.index()].place == source_place
+                    && problem.uses()[use_id.index()].kind == UseKind::Read)
+            })
+            .expect("expected the ordinary copy-source access");
+        let effect = problem
+            .events()
+            .iter()
+            .find_map(|event| match &event.kind {
+                EventKind::CallEffect(effect) if effect.call == call.id => Some((event.id, effect)),
+                _ => None,
+            })
+            .expect("the dispatch retains its CallEffect");
+        assert!(
+            effect.1.arguments.iter().eq([*first_arg, *second_arg]),
+            "{name}: CallEffect arguments must match the authored issues in ABI order",
+        );
+        assert!(*copied < effect.0 && *exclusive < effect.0, "{name}");
+        assert!(read.id < copy_event && copy_event < *copied, "{name}");
+        let reference = BoracleSolver::solve(&problem).unwrap();
+        let outcome = execute_bounded(&problem, OracleBounds::default()).unwrap();
+        if name != "projected_then_copy" {
+            if copy_slot == 0 {
+                assert!(*copied < *exclusive, "{name}");
+            } else {
+                assert!(*exclusive < read.id, "{name}");
+            }
+            assert!(reference.loans.conflicts().is_empty(), "{name}");
+            assert!(
+                matches!(outcome, OracleOutcome::CompleteSafe { .. }),
+                "{name}: {outcome:?}"
+            );
+        } else {
+            assert!(*exclusive < read.id, "{name}");
+            assert_eq!(
+                reference.loans.conflicts()[0].access_event,
+                read.id,
+                "{name}"
+            );
+            let OracleOutcome::RuntimeConflict { trace } = outcome else {
+                panic!("{name}: expected a copy-source conflict, got {outcome:?}");
+            };
+            let conflict = trace
+                .conflict
+                .as_ref()
+                .expect("the conflict must name its access");
+            assert_eq!(conflict.access_event, read.id, "{name}");
+            let capability = &trace.capabilities[conflict.capability_id.raw() as usize];
+            assert_eq!(capability.issue_event, *exclusive, "{name}");
+            assert!(
+                !trace.entries[conflict.access_index]
+                    .access
+                    .as_ref()
+                    .unwrap()
+                    .exercised
+                    .contains(&conflict.capability_id),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "boracle")]
+fn lower_boracle_source(
+    source: &str,
+) -> crate::compiler_frontend::module_compilation::BoracleModuleInput {
+    use crate::build_system::build::{BuildBootstrap, bootstrap_project_build};
+    use crate::build_system::create_project_modules::compile_single_file_boracle;
+    use crate::compiler_frontend::build_config::BuildConfigInputSet;
+    use crate::compiler_frontend::compiler_errors::CompilationOutcome;
+    use crate::projects::html_project::html_project_builder::HtmlProjectBuilder;
+
+    let directory = tempfile::tempdir().unwrap();
+    let entry = directory.path().join("main.moth");
+    std::fs::write(&entry, source).unwrap();
+    let BuildBootstrap {
+        config,
+        style_directives,
+        mut frontend_surface,
+        mut string_table,
+        ..
+    } = bootstrap_project_build(
+        &HtmlProjectBuilder::new(),
+        entry,
+        &BuildConfigInputSet::new(),
+    )
+    .unwrap_or_else(|_| panic!("Boracle fixture bootstrap failed"));
+    match compile_single_file_boracle(
+        &config,
+        &style_directives,
+        &mut frontend_surface,
+        &mut string_table,
+    )
+    .unwrap()
+    {
+        CompilationOutcome::Success { value, .. } => value,
+        CompilationOutcome::Diagnosed(_) => panic!("Boracle fixture did not lower:\n{source}"),
+    }
+}
+
+fn no_store_call_summary(
+    accesses: impl IntoIterator<Item = PublicCallParameterAccess>,
+    returns_scalar: bool,
+) -> PublicCallSummary {
+    use crate::compiler_frontend::public_call_summary::typed::ScalarSource;
+
+    let mut post = Post::default();
+    if returns_scalar {
+        post.results.push((
+            0,
+            ValueRef {
+                source: ValueSource::Scalar(ScalarSource::Independent),
+                access: PathAccess {
+                    restriction: None,
+                    derived_from: None,
+                },
+                dependencies: Vec::new(),
+            },
+        ));
+    }
+    PublicCallSummary {
+        parameters: accesses
+            .into_iter()
+            .map(|access| PublicCallParameterSummary {
+                access,
+                mutation: PublicCallMutationEffect::NoWrite,
+                transfer_effect: PublicCallTransferEffect::MayConsume,
+            })
+            .collect(),
+        return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            support_count: 1,
+            success: returning_post(post),
+            ..Default::default()
+        })),
+        escapes_builtin_failure: false,
+        uses_fast_semantics: false,
+        may_trap: false,
+        may_fail: false,
+    }
+}
+
+#[cfg(feature = "boracle")]
+#[test]
+fn borrow_problem_activation_rejects_anonymous_lookup_argument_on_call_and_invoke() {
+    use crate::compiler_frontend::analysis::borrow_checker::boracle::{
+        BoracleSolver, OracleBounds, OracleOutcome, execute_bounded,
+    };
+    use crate::compiler_frontend::public_call_summary::typed::ScalarSource;
+
+    for invoke in [false, true] {
+        let region = RegionId(0);
+        let values = LocalId(0);
+        let lookup = LocalId(1);
+        let error = LocalId(2);
+        let mut expressions = HirExpressionStore::default();
+        let receiver = load_expression(&mut expressions, values, region);
+        let anonymous = hir_expression(
+            &mut expressions,
+            HirExpressionKind::Load(HirPlace::local(lookup)),
+            builtin_type_ids::fixed_scalar(FixedScalar::I32),
+            ValueKind::RValue,
+            region,
+        );
+        let get_args = expressions.append_values(&[receiver], None).unwrap();
+        let outer_args = expressions
+            .append_values(&[receiver, anonymous], None)
+            .unwrap();
+        let returns = expressions.append_values(&[receiver], None).unwrap();
+        let getter = FunctionId(10);
+        let outer = FunctionId(11);
+        let dispatch = HirNodeId(1);
+        let mut statements = vec![HirStatement {
+            id: HirNodeId(0),
+            span: None,
+            kind: HirStatementKind::Call {
+                target: CallTarget::Local(getter),
+                args: get_args,
+                results: vec![HirLocalDestination::Define(lookup)],
+            },
+        }];
+        let terminator = if invoke {
+            HirTerminator::Invoke {
+                id: dispatch,
+                span: None,
+                operation: HirFallibleOperation::Call {
+                    target: CallTarget::Local(outer),
+                    args: outer_args,
+                },
+                success: HirBlockId(1),
+                success_results: Vec::new(),
+                failure: HirBlockId(2),
+                error_result: error,
+            }
+        } else {
+            statements.push(HirStatement {
+                id: dispatch,
+                span: None,
+                kind: HirStatementKind::Call {
+                    target: CallTarget::Local(outer),
+                    args: outer_args,
+                    results: Vec::new(),
+                },
+            });
+            HirTerminator::Return(returns)
+        };
+        let mut blocks = vec![HirBlock {
+            id: HirBlockId(0),
+            region,
+            statements,
+            terminator,
+            locals: vec![
+                hir_local(values, region),
+                hir_local(lookup, region),
+                hir_local(error, region),
+            ],
+        }];
+        if invoke {
+            for id in [HirBlockId(1), HirBlockId(2)] {
+                blocks.push(HirBlock {
+                    id,
+                    region,
+                    locals: Vec::new(),
+                    statements: Vec::new(),
+                    terminator: HirTerminator::Return(returns),
+                });
+            }
+        }
+        let module =
+            module_with_blocks(blocks, vec![HirRegion::lexical(region, None)], expressions);
+        let mut function = function_for(HirBlockId(0));
+        function.params.push(values);
+        let mut get_summary = no_store_call_summary([PublicCallParameterAccess::Shared], false);
+        get_summary.return_alias =
+            FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+                ports: vec![EntryPort::Value {
+                    parameter: 0,
+                    path: Box::new([]),
+                }],
+                support_count: 1,
+                success: returning_post(Post {
+                    results: vec![(
+                        0,
+                        ValueRef {
+                            source: ValueSource::Scalar(ScalarSource::EntryValue(PortId(0))),
+                            access: PathAccess {
+                                restriction: None,
+                                derived_from: None,
+                            },
+                            dependencies: Vec::new(),
+                        },
+                    )],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }));
+        let summaries = FxHashMap::from_iter([
+            (getter, get_summary),
+            (
+                outer,
+                no_store_call_summary(
+                    [
+                        PublicCallParameterAccess::Mutable,
+                        PublicCallParameterAccess::Shared,
+                    ],
+                    false,
+                ),
+            ),
+        ]);
+        let problem = from_hir(&module, &function, Some(&summaries), None, None).unwrap();
+        let activations = problem
+            .events()
+            .iter()
+            .filter_map(|event| match &event.kind {
+                EventKind::CallEffect(effect) if effect.arguments.len() == 2 => {
+                    assert!(effect.arguments[0].reserve_then_activate);
+                    assert_eq!(effect.arguments[1].access, AccessKind::Shared);
+                    assert!(!problem.calls()[effect.call.index()].opaque_stores);
+                    Some(event.id)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(activations.len(), if invoke { 2 } else { 1 });
+        let report = BoracleSolver::solve(&problem).unwrap();
+        let conflicts = report.loans.conflicts();
+        assert!(!conflicts.is_empty());
+        assert!(
+            conflicts
+                .iter()
+                .all(|witness| activations.contains(&witness.access_event))
+        );
+        let outcome = execute_bounded(&problem, OracleBounds::default()).unwrap();
+        let OracleOutcome::RuntimeConflict { trace } = outcome else {
+            panic!("lookup must still be carried at activation (invoke={invoke}): {outcome:?}");
+        };
+        let witness = trace.conflict.as_ref().unwrap();
+        assert!(activations.contains(&witness.access_event));
+        assert_eq!(witness.access_kind, AccessKind::Exclusive);
+        assert_eq!(witness.capability_kind, AccessKind::Shared);
+    }
+}
+
+#[test]
+fn borrow_problem_hir_extractor_issues_staged_whole_at_anchor_or_declines_abandonment() {
+    for abandons in [false, true] {
+        let (mut module, function) = hir_never_call_fixture();
+        let HirTerminator::NeverCall { target, args } = &module.blocks[0].terminator else {
+            unreachable!()
+        };
+        let operand = module.expressions.values(*args)[0];
+        let schedule = module.side_table.call_operands_mut();
+        let site = schedule
+            .insert_site(
+                function.id,
+                CallOperandCallee::Callable(target.clone()),
+                1,
+                None,
+            )
+            .unwrap();
+        let key = CallOperandKey { site, abi_slot: 0 };
+        let anchor = HirNodeId(0);
+        schedule
+            .insert_stage(CallOperandStage {
+                key,
+                statement: anchor,
+                kind: CallOperandStageKind::Whole,
+                presentation: operand,
+            })
+            .unwrap();
+        let block = &mut module.blocks[0];
+        block.locals[0].mutable = true;
+        block.statements.push(HirStatement {
+            id: anchor,
+            span: None,
+            kind: HirStatementKind::ReserveCallOperand { key, operand },
+        });
+        if abandons {
+            block.terminator = HirTerminator::RuntimeFailure {
+                message: "abandon operand evaluation".to_owned(),
+                cause: None,
+                kind: RuntimeFailureKind::Conversion,
+            };
+            schedule
+                .set_exits(
+                    CallOperandEdge {
+                        source: block.id,
+                        successor: CallOperandSuccessor::Terminal,
+                    },
+                    &[site],
+                )
+                .unwrap();
+        } else {
+            schedule
+                .set_dispatch(site, CallOperandDispatch::Terminator(block.id))
+                .unwrap();
+            block.statements.push(HirStatement {
+                id: HirNodeId(1),
+                span: None,
+                kind: HirStatementKind::Call {
+                    target: CallTarget::Local(FunctionId(2)),
+                    args: crate::compiler_frontend::hir::expression_store::HirValueRange::empty(),
+                    results: Vec::new(),
+                },
+            });
+        }
+        let summaries = FxHashMap::from_iter([(
+            FunctionId(1),
+            no_store_call_summary([PublicCallParameterAccess::Mutable], false),
+        )]);
+        let result = from_hir(&module, &function, Some(&summaries), None, None);
+        if abandons {
+            assert!(matches!(
+                result,
+                Err(super::ProblemExtractionError::UnsupportedCallOperandScope { site: found })
+                    if found == site
+            ));
+            #[cfg(feature = "boracle")]
+            {
+                use crate::compiler_frontend::analysis::borrow_checker::boracle::{
+                    BoracleDump, BoracleRuleSelection, BoracleServiceOptions, run_hir_module,
+                };
+                use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+                use crate::compiler_frontend::module_compilation::BoracleModuleInput;
+
+                let function_id = function.id.0;
+                module.functions.push(function);
+                let input = BoracleModuleInput {
+                    hir: module,
+                    type_environment: TypeEnvironment::new(),
+                    external_package_registry: std::sync::Arc::new(ExternalPackageRegistry::new()),
+                    source_path: "abandon.moth".into(),
+                };
+                for dump in [BoracleDump::Problem, BoracleDump::Differential] {
+                    let output = run_hir_module(
+                        &input,
+                        BoracleServiceOptions {
+                            dump,
+                            rule_selection: BoracleRuleSelection::default(),
+                        },
+                    )
+                    .unwrap();
+                    assert!(output.ends_with(&format!(
+                        "\nfunction {function_id}\nunsupported = UnsupportedCallOperandScope {{ site: {} }}\n",
+                        site.0,
+                    )), "{output}");
+                    assert!(!output.contains("CompleteSafe"), "{output}");
+                }
+            }
+        } else {
+            let problem = result.expect("same-block reservation can be represented");
+            let issues = problem
+                .events()
+                .iter()
+                .filter(|event| matches!(event.kind, EventKind::CallArgument { index: 0, .. }))
+                .collect::<Vec<_>>();
+            assert_eq!(issues.len(), 1);
+            assert_eq!(issues[0].source.hir_node, Some(anchor));
+            let effects = problem
+                .events()
+                .iter()
+                .filter_map(|event| match &event.kind {
+                    EventKind::CallEffect(effect) => Some((event.id, effect)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let [(nested_event, nested), (own_event, own)] = effects.as_slice() else {
+                panic!("the two distinct dispatches must each publish their effect");
+            };
+            let EventKind::CallArgument { call, .. } = issues[0].kind else {
+                unreachable!()
+            };
+            assert_ne!(nested.call, call);
+            assert_eq!(own.call, call);
+            assert!(issues[0].id < *nested_event && nested_event < own_event);
+            assert!(!problem.calls()[0].opaque_stores);
+        }
+    }
 }

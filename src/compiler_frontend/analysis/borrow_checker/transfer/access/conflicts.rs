@@ -11,14 +11,14 @@ use crate::compiler_frontend::analysis::borrow_checker::state::{
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::{
     AccessFootprint, AccessReservation, Demand, ObservationBoundary, ObservationCheckpoint,
-    PlaceUse, StatementAccessTracker, ValueObservations, matching_carriers,
+    PlaceUse, ReservationIndex, StatementAccessTracker, ValueObservations, matching_carriers,
     visit_observed_carriers,
 };
 use crate::compiler_frontend::analysis::borrow_checker::types::{AccessKind, LocalMode};
 use crate::compiler_frontend::compiler_messages::{
     BorrowAccessKind, DiagnosticPlace, InvalidMutableAccessReason,
 };
-use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
+use crate::compiler_frontend::hir::hir_side_table::{CallOperandStageKind, HirLocalOriginKind};
 use crate::compiler_frontend::hir::ids::BlockId;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::source::SourceSpan;
@@ -863,16 +863,12 @@ pub(super) fn check_access(
     Ok(())
 }
 
-/// Call reservations are validated individually, but the call executes after all operands.
-pub(super) fn check_call_access(
-    check: &mut AccessCheckContext<'_, '_>,
-    roots: &RootSet,
-    access: AccessFootprint,
+pub(super) fn validate_call_access(
+    check: &AccessCheckContext<'_, '_>,
+    access: &AccessFootprint,
     source: Option<&PlaceResolution>,
 ) -> Result<(), BorrowCheckError> {
-    validate_access(check, &access, source, BORROW_ACCESS, true)?;
-    publish_access(check, roots, access);
-    Ok(())
+    validate_access(check, access, source, BORROW_ACCESS, true)
 }
 
 pub(super) fn record_call_observations(
@@ -989,43 +985,46 @@ fn mutation_checkpoint(
     })
 }
 
-/// A successful optimisation probe publishes the checked reservation; a failed probe
-/// never mutates statement facts or emits its transfer-only diagnostic.
+/// An optimisation probe may upgrade the report, not the callee's declared access.
 pub(super) fn probe_mutable_access(
     check: &mut AccessCheckContext<'_, '_>,
     roots: &RootSet,
-    mut reservation: AccessFootprint,
+    access: &mut AccessFootprint,
     source: Option<&PlaceResolution>,
     policy: MutableAccessPolicy,
-) -> Result<Option<AccessFootprint>, BorrowCheckError> {
-    let usage = reservation.usage;
-    reservation.usage = usage.for_transfer_probe();
-    let result = validate_access(check, &reservation, source, policy, true);
-    reservation.usage = usage;
+) -> Result<bool, BorrowCheckError> {
+    let usage = access.usage;
+    access.usage = usage.for_transfer_probe();
+    let result = validate_access(check, access, source, policy, true);
+    access.usage = usage;
     match result {
         Ok(()) => {
-            // The optional transfer is exclusive, but the callee receives only its declared access.
             check.tracker.report(roots, AccessKind::Mutable);
-            publish_access(check, roots, reservation);
-            Ok(None)
+            Ok(true)
         }
-        Err(BorrowCheckError::Diagnostic(_)) => Ok(Some(reservation)),
+        Err(BorrowCheckError::Diagnostic(_)) => Ok(false),
         Err(error) => Err(error),
     }
 }
 
-fn publish_access(
+pub(super) fn publish_access(
     check: &mut AccessCheckContext<'_, '_>,
     roots: &RootSet,
     footprint: AccessFootprint,
-) {
+) -> Option<ReservationIndex> {
     check.stats.conflicts_checked += 1;
     check.tracker.report(roots, footprint.usage.kind());
-    check.tracker.reserve(AccessReservation {
-        footprint,
-        actor: check.actor_index_hint,
-        span: check.span,
-    });
+    if !check.tracker.transient_operand_reads {
+        Some(check.tracker.reserve(AccessReservation {
+            footprint,
+            actor: check.actor_index_hint,
+            span: check.span,
+            operand_order: check.tracker.operand_order,
+            whole_reservation: check.tracker.reserving_whole,
+        }))
+    } else {
+        None
+    }
 }
 
 fn validate_access(
@@ -1035,9 +1034,23 @@ fn validate_access(
     policy: MutableAccessPolicy,
     call_argument: bool,
 ) -> Result<(), BorrowCheckError> {
+    if check.context.call_operands.is_none() {
+        return validate_access_in_scope::<false>(check, access, source, policy, call_argument);
+    }
+    validate_access_in_scope::<true>(check, access, source, policy, call_argument)
+}
+
+fn validate_access_in_scope<const SCOPED: bool>(
+    check: &AccessCheckContext<'_, '_>,
+    access: &AccessFootprint,
+    source: Option<&PlaceResolution>,
+    policy: MutableAccessPolicy,
+    call_argument: bool,
+) -> Result<(), BorrowCheckError> {
     let actor = check.actor_index_hint;
     let kind = access.usage.kind();
     let mutable = kind == AccessKind::Mutable;
+    let reserving_whole = check.tracker.reserving_whole;
     let activity = AliasActivityContext {
         layout: check.layout,
         block_id: check.block_id,
@@ -1069,6 +1082,10 @@ fn validate_access(
         if Some(local) == actor
             || mode == LocalMode::UNINIT
             || derivation.is_some_and(|roots| roots.contains(local))
+            || SCOPED
+                && check
+                    .context
+                    .is_scoped_operand_holder(check.layout.local_ids[local])
         {
             return false;
         }
@@ -1076,7 +1093,7 @@ fn validate_access(
             && check.layout.local_mutable[local]
             && !matches!(diagnostics.local_origin_kind(check.layout.local_ids[local]),
                 Some(kind) if kind != HirLocalOriginKind::User);
-        if !mutable && !source_alias {
+        if (!mutable || reserving_whole) && !source_alias {
             return false;
         }
         let active = is_local_active_for_alias_conflict(
@@ -1292,9 +1309,20 @@ fn validate_access(
         }
         return Err(reject_mutation(candidate));
     }
+    if SCOPED && check.state.has_held_call_operands() {
+        validate_held_access(check, access, source)?;
+    }
     if let Some(existing) = check.tracker.conflict(access, |existing| {
+        if check.tracker.operand_order.is_some()
+            && check.tracker.operand_order == existing.operand_order
+        {
+            return false;
+        }
         let prior = &existing.footprint;
         let prior_writable = writable(prior);
+        if reserving_whole && !prior_writable || existing.whole_reservation && !mutable {
+            return false;
+        }
         !(policy.allow_prior_shared && !prior_writable)
             && (overlap(check.state, access, prior) != Overlap::No
                 || call_argument
@@ -1327,6 +1355,120 @@ fn validate_access(
         ));
     }
     Ok(())
+}
+
+#[cold]
+fn validate_held_access(
+    check: &AccessCheckContext<'_, '_>,
+    access: &AccessFootprint,
+    source: Option<&PlaceResolution>,
+) -> Result<(), BorrowCheckError> {
+    let kind = access.usage.kind();
+    let mutable = kind == AccessKind::Mutable;
+    let actor = check.actor_index_hint;
+    let operand = check.tracker.operand_key;
+    let reserving_whole = check.tracker.reserving_whole;
+    let diagnostics = &check.context.diagnostics;
+    let describe = |index: usize| diagnostics.local_place(check.layout.local_ids[index]);
+    let place = || actor.map_or(DiagnosticPlace::Unknown, describe);
+    let existing = check
+        .state
+        .held_call_operands()
+        .filter(|held| Some(held.key) != operand)
+        .filter(|held| {
+            let Some(prior) = &held.access else {
+                return false;
+            };
+            if reserving_whole && !writable(prior)
+                || !mutable
+                    && check
+                        .context
+                        .call_operands
+                        .and_then(|schedule| schedule.stage_for_slot(held.key))
+                        .is_some_and(|stage| stage.kind == CallOperandStageKind::Whole)
+            {
+                return false;
+            }
+            if overlap(check.state, access, prior) != Overlap::No {
+                return true;
+            }
+            // The tracked pin's binding still carries the typed rebound-holder route.
+            !mutable
+                && writable(prior)
+                && actor.is_some_and(|actor| {
+                    source.is_some_and(|source| {
+                        source.route.projected
+                            || source.address.cells().iter().any(|cell| {
+                                matches!(cell, CellId::Slot(slot)
+                                    if !slot.is_call_owned() && slot.local == actor)
+                            })
+                    }) && check
+                        .state
+                        .held_call_operand_conflict_wrappers(held.key)
+                        .iter()
+                        .any(|&wrapper| {
+                            check
+                                .context
+                                .is_scoped_operand_holder(check.layout.local_ids[wrapper.local])
+                                && check
+                                    .state
+                                    .resolve_place_wrapper(wrapper, &check.layout.local_mutable)
+                                    .projected_holder_route(actor)
+                                    .is_some_and(|isolated| {
+                                        !holder_routes_separate(
+                                            check.state,
+                                            access,
+                                            prior,
+                                            actor,
+                                            isolated,
+                                        )
+                                    })
+                        })
+                })
+        })
+        .min_by_key(|held| (held.start_order, held.key));
+    let Some(existing) = existing else {
+        return Ok(());
+    };
+    let prior = existing
+        .access
+        .as_ref()
+        .expect("only accesses overlap")
+        .usage
+        .kind();
+    let holder = check
+        .state
+        .held_call_operand_conflict_wrappers(existing.key)
+        .first()
+        .map(|wrapper| wrapper.local)
+        .filter(|&local| {
+            check
+                .context
+                .is_scoped_operand_holder(check.layout.local_ids[local])
+        })
+        .or(existing.actor)
+        .map(describe);
+    let same_site = operand.is_some_and(|current| current.site == existing.key.site);
+    Err(if !mutable || same_site && prior == AccessKind::Shared {
+        diagnostics.shared_mutable_conflict(
+            place(),
+            borrow_access_kind(prior),
+            borrow_access_kind(kind),
+            holder,
+            existing.issue,
+            check.span,
+        )
+    } else if same_site {
+        diagnostics.multiple_mutable_borrows(place(), holder, existing.issue, check.span)
+    } else {
+        diagnostics.invalid_mutable_access(
+            place(),
+            InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+            holder,
+            existing.issue,
+            check.span,
+        )
+    })
 }
 
 /// A read through the recorded holder occurrence is conservative across a rebind unless

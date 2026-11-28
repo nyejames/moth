@@ -9,7 +9,8 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) mod call_results;
 
 use super::super::call_semantics::{TypedContinuation, classify_typed_continuation};
 use super::conflicts::{
-    OperandAccessIndex, Overlap, check_call_access, overlap, record_call_observations,
+    OperandAccessIndex, Overlap, overlap, publish_access, record_call_observations,
+    validate_call_access,
 };
 use super::layer::needs_layer_store_capture;
 use super::*;
@@ -21,7 +22,7 @@ use crate::compiler_frontend::analysis::borrow_checker::state::{
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics::CallReturns;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::{
-    Demand, selected_members,
+    Demand, HeldCallOperand, ReservationIndex, selected_members,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{
     CapturedCallBatch, CapturedDestination, CapturedDetachment, InlineVec, InvokeLane,
@@ -30,9 +31,15 @@ use crate::compiler_frontend::analysis::borrow_checker::transfer::{
 use crate::compiler_frontend::builtins::CollectionBuiltinOp;
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::expressions::HirMapOp;
+use crate::compiler_frontend::hir::hir_side_table::{
+    CallOperandCallee, CallOperandDispatch, CallOperandSchedule, CallOperandSite, CallOperandStage,
+    CallOperandStageKind,
+};
 use crate::compiler_frontend::hir::ids::{HirValueId, LocalId};
 use crate::compiler_frontend::hir::numeric::HirNumericOperands;
-use crate::compiler_frontend::hir::statements::HirWriteTarget;
+use crate::compiler_frontend::hir::statements::{
+    CallOperandKey, CallOperandSiteId, HirWriteTarget,
+};
 use crate::compiler_frontend::hir::terminators::HirFallibleOperation;
 use crate::compiler_frontend::public_call_summary::typed::{SupportId, TypedCallAllocationFacts};
 use std::borrow::Cow;
@@ -62,6 +69,8 @@ mod typed_argument_tests {
             structs: &module.structs,
             choices: &module.choices,
             expressions: &module.expressions,
+            call_operands: None,
+            scoped_operand_holders: None,
             type_environment: &types,
             typed_call_cache: Default::default(),
             #[cfg(feature = "detailed_timers")]
@@ -124,9 +133,11 @@ mod typed_argument_tests {
                 account_typed_call_arguments(
                     &mut input,
                     &mut CallActuals::new(&args),
-                    facts,
-                    CallStorage::User,
-                    true,
+                    TypedCallArguments {
+                        facts,
+                        site: None,
+                        on_edge: true,
+                    },
                     |_| false,
                     |argument, effect, retains| executed.push((argument, effect, retains)),
                 )
@@ -225,6 +236,8 @@ mod typed_argument_tests {
             structs: &module.structs,
             choices: &module.choices,
             expressions: &module.expressions,
+            call_operands: None,
+            scoped_operand_holders: None,
             type_environment: &types,
             typed_call_cache: Default::default(),
             #[cfg(feature = "detailed_timers")]
@@ -277,6 +290,7 @@ mod typed_argument_tests {
             &mut CallActuals::new(&args),
             Some(HirLocalDestination::Define(receiving)),
             CallStorage::Get,
+            None,
         )
         .unwrap()
         .expect("populated lookup can return");
@@ -337,7 +351,7 @@ pub(crate) fn transfer_statement(
                 value_facts: value_fact_buffer,
             }),
         ),
-        &statement.kind,
+        statement,
     )?;
 
     check_aggregate_transfers(
@@ -361,31 +375,48 @@ pub(crate) fn transfer_statement(
 
 pub(in super::super) fn transfer_statement_operation(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
-    kind: &HirStatementKind,
+    statement: &HirStatement,
 ) -> Result<(), BorrowCheckError> {
     let expressions = input.context.expressions;
-    match kind {
+    match &statement.kind {
         HirStatementKind::Write { target, value } => {
+            if let Some(stage) = input
+                .context
+                .call_operands
+                .and_then(|schedule| schedule.at_stage(statement.id))
+            {
+                return transfer_staged_definition(input, *stage, target, *value);
+            }
             transfer_statement_write(input, target, *value)
+        }
+        HirStatementKind::ReserveCallOperand { key, operand } => {
+            acquire_whole_call_operand(input, *key, *operand)
         }
         HirStatementKind::Call {
             target,
             args,
             results,
-        } => transfer_immediate_call(input, target, expressions.values(*args), results),
+        } => {
+            let site = input.dispatch_site(CallOperandDispatch::Statement(statement.id));
+            transfer_immediate_call(input, target, expressions.values(*args), results, site)
+        }
         HirStatementKind::MapOp {
             op,
             receiver,
             args,
             result,
-        } => transfer_call_arguments_and_result(
-            input,
-            &map_call_arguments(*op, *receiver, expressions.values(*args)),
-            result.iter().copied(),
-            CallReturns::Fresh,
-            CallResultTransfer::Immediate,
-            CallStorage::for_map_op(*op),
-        ),
+        } => {
+            let site = input.dispatch_site(CallOperandDispatch::Statement(statement.id));
+            transfer_call_arguments_and_result(
+                input,
+                &map_call_arguments(*op, *receiver, expressions.values(*args)),
+                result.iter().copied(),
+                CallReturns::Fresh,
+                CallResultTransfer::Immediate,
+                CallStorage::for_map_op(*op),
+                site,
+            )
+        }
         HirStatementKind::FormatFloat { source, result, .. }
         | HirStatementKind::ValidateFloat { source, result, .. }
         | HirStatementKind::FastStoreConversion { source, result, .. } => transfer_plain_operation(
@@ -434,6 +465,270 @@ pub(in super::super) fn transfer_statement_operation(
             read_statement_operands(input, [*value])
         }
     }
+}
+
+fn stage_operand_usage(
+    input: &CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    key: CallOperandKey,
+) -> Result<PlaceUse, BorrowCheckError> {
+    let site = input
+        .context
+        .call_operands
+        .and_then(|schedule| schedule.site(key.site))
+        .ok_or_else(|| {
+            input
+                .context
+                .diagnostics
+                .internal_error("Missing call operand site")
+        })?;
+    let slot = key.abi_slot as usize;
+    let (storage, effect) = match &site.callee {
+        CallOperandCallee::Callable(target) => (
+            CallStorage::for_target(target),
+            resolve_call_semantics(input.context, target, site.arity as usize)?.arg_effect(slot),
+        ),
+        CallOperandCallee::Map(op) => (CallStorage::for_map_op(*op), map_slot_effect(*op, slot)),
+    };
+    Ok(storage.argument_usage(slot, effect))
+}
+
+fn acquire_whole_call_operand(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    key: CallOperandKey,
+    operand: HirValueId,
+) -> Result<(), BorrowCheckError> {
+    let expressions = input.context.expressions;
+    let HirExpressionKind::Load(place) = &expressions.expression(operand).kind else {
+        return Err(input
+            .context
+            .diagnostics
+            .internal_error("Whole call operand is not a place"));
+    };
+    let issue = input
+        .context
+        .diagnostics
+        .value_error_span(operand, input.location);
+    let usage = stage_operand_usage(input, key)?;
+    let mut resolved = resolve_place(input.view, input.state, expressions, place);
+    let plan = prepare_place_access(input, operand, place, issue, usage, resolved.as_mut())?;
+    let wrapper = plan.actor.map(WrapperId::current);
+    let held = prepare_held_operand(
+        input,
+        key,
+        wrapper,
+        issue,
+        operand,
+        Some(plan),
+        resolved.as_ref(),
+    )?;
+    input.state.hold_call_operand(held);
+    Ok(())
+}
+
+fn transfer_staged_definition(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    stage: CallOperandStage,
+    target: &HirWriteTarget,
+    value: HirValueId,
+) -> Result<(), BorrowCheckError> {
+    let HirWriteTarget::DefineLocal(holder) = target else {
+        return Err(input
+            .context
+            .diagnostics
+            .internal_error("Staged call operand is not a definition"));
+    };
+    let local = input.view.index_of(*holder).ok_or_else(|| {
+        input
+            .context
+            .diagnostics
+            .internal_error("Missing staged call operand local")
+    })?;
+    let usage = stage_operand_usage(input, stage.key)?;
+    let expressions = input.context.expressions;
+    let issue = input
+        .context
+        .diagnostics
+        .value_error_span(value, input.location);
+    let presentation = Some(WrapperId::current(local));
+    if matches!(
+        stage.kind,
+        CallOperandStageKind::ProjectedPin | CallOperandStageKind::SharedPin
+    ) {
+        let values = LayerValueContext {
+            context: input.context,
+            view: input.view,
+            block_id: input.block_id,
+            materialise_contents: input.stats.sparse,
+        };
+        let mut assignment = plan_assignment(
+            &values,
+            input.state,
+            &HirPlace::local(*holder),
+            value,
+            true,
+            local,
+        )?;
+        let HirExpressionKind::Load(source) = &expressions.expression(value).kind else {
+            return Err(input
+                .context
+                .diagnostics
+                .internal_error("Call operand pin has no source place"));
+        };
+        if input.validation.is_some() && !source.projections.is_empty() {
+            input
+                .validation
+                .as_mut()
+                .unwrap()
+                .tracker
+                .transient_operand_reads = true;
+            let mut roots = RootSet::empty(input.view.local_count());
+            record_shared_reads_in_place_indices(
+                &mut input.shared_read_env(issue),
+                source,
+                issue,
+                &mut roots,
+            )?;
+            input
+                .validation
+                .as_mut()
+                .unwrap()
+                .tracker
+                .transient_operand_reads = false;
+        }
+        let acquisition = assignment.acquisition.as_mut().ok_or_else(|| {
+            input
+                .context
+                .diagnostics
+                .internal_error("Call operand pin has no alias acquisition")
+        })?;
+        let plan = prepare_place_access(
+            input,
+            value,
+            source,
+            issue,
+            usage,
+            Some(&mut acquisition.resolved),
+        )?;
+        if input.validation.is_some() {
+            record_shared_read_classification(
+                &mut input.shared_read_env(issue),
+                value,
+                &plan.value_roots,
+            );
+        }
+        let held = prepare_held_operand(
+            input,
+            stage.key,
+            presentation,
+            issue,
+            value,
+            Some(plan),
+            Some(&acquisition.resolved),
+        )?;
+        let pristine = first_definition_index(
+            input.view,
+            input.state,
+            input.block_id,
+            input.current_order,
+            || Some(local),
+        );
+        publish_assignment(
+            &values,
+            input.state,
+            &mut input.stats.observations,
+            input.current_order,
+            value,
+            assignment,
+            pristine,
+        )?;
+        input.state.hold_call_operand(held);
+        return Ok(());
+    }
+
+    transfer_statement_write(input, target, value)?;
+    if let Some(validation) = &mut input.validation {
+        validation.tracker.clear_reservations();
+    }
+    let mut resolved = input
+        .state
+        .resolve_place_wrapper(WrapperId::current(local), input.view.local_mutable);
+    let keeps_access = stage.kind == CallOperandStageKind::FreshMutableValue
+        || input.view.local_has_in_place_mutation_surface[local]
+        || input.state.has_dependency_carriers()
+            && resolved.address.cells().iter().any(|&cell| {
+                input
+                    .state
+                    .value_cell(cell)
+                    .iter()
+                    .any(|value| !value.deps.is_empty())
+            });
+    let plan = keeps_access
+        .then(|| {
+            prepare_place_access(
+                input,
+                stage.presentation,
+                &HirPlace::local(*holder),
+                issue,
+                usage,
+                Some(&mut resolved),
+            )
+        })
+        .transpose()?;
+    let held = prepare_held_operand(
+        input,
+        stage.key,
+        presentation,
+        issue,
+        stage.presentation,
+        plan,
+        Some(&resolved),
+    )?;
+    input.state.hold_call_operand(held);
+    Ok(())
+}
+
+fn prepare_held_operand(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    key: CallOperandKey,
+    presentation: Option<WrapperId>,
+    issue: Option<SourceSpan>,
+    expression: HirValueId,
+    plan: Option<CallAccessPlan>,
+    source: Option<&PlaceResolution>,
+) -> Result<HeldCallOperand, BorrowCheckError> {
+    let actor = plan.as_ref().and_then(|plan| plan.actor);
+    if let Some(plan) = &plan
+        && let Some(validation) = &mut input.validation
+    {
+        validation.tracker.operand_key = Some(key);
+        validation.tracker.reserving_whole = input
+            .context
+            .call_operands
+            .and_then(|schedule| schedule.stage_for_slot(key))
+            .is_some_and(|stage| stage.kind == CallOperandStageKind::Whole);
+        let kind = input.context.expressions.expression(expression).value_kind;
+        let location = input.location;
+        let check = call_check_context(input, issue, location, actor);
+        check_call_permission(&check, kind, &plan.access, source)?;
+        validate_call_access(&check, &plan.access, source)?;
+        check.tracker.report(&plan.roots, plan.access.usage.kind());
+        check.stats.conflicts_checked += 1;
+        if check.state.has_dependency_carriers() {
+            check
+                .stats
+                .observations
+                .tail
+                .observe(check.state, &plan.access, false, actor);
+        }
+    }
+    Ok(HeldCallOperand {
+        key,
+        access: plan.map(|plan| plan.access),
+        actor,
+        presentation,
+        issue,
+        start_order: input.current_order,
+    })
 }
 
 fn transfer_statement_write(
@@ -609,6 +904,7 @@ pub(super) fn transfer_invoke(
         .iter()
         .copied()
         .map(HirLocalDestination::Define);
+    let site = input.dispatch_site(CallOperandDispatch::Terminator(input.block_id));
     match operation {
         HirFallibleOperation::Call { target, args } => transfer_target_call(
             input,
@@ -616,6 +912,7 @@ pub(super) fn transfer_invoke(
             context.expressions.values(*args),
             results,
             CallResultTransfer::Edge(*error_result),
+            site,
         ),
         HirFallibleOperation::MapOp { op, receiver, args } => {
             let arguments = map_call_arguments(*op, *receiver, context.expressions.values(*args));
@@ -626,6 +923,7 @@ pub(super) fn transfer_invoke(
                 CallReturns::Fresh,
                 CallResultTransfer::Edge(*error_result),
                 CallStorage::for_map_op(*op),
+                site,
             )
         }
         _ => {
@@ -654,12 +952,14 @@ pub(super) fn transfer_never_call(
     target: &CallTarget,
     args: &[HirValueId],
 ) -> Result<(), BorrowCheckError> {
+    let site = input.dispatch_site(CallOperandDispatch::Terminator(input.block_id));
     transfer_target_call(
         input,
         target,
         args,
         std::iter::empty(),
         CallResultTransfer::Diverges,
+        site,
     )
 }
 
@@ -668,6 +968,7 @@ pub(super) fn transfer_immediate_call(
     target: &CallTarget,
     args: &[HirValueId],
     results: &[HirLocalDestination],
+    site: Option<CallOperandSiteId>,
 ) -> Result<(), BorrowCheckError> {
     let result_transfer = CallResultTransfer::for_call_definition(
         input.view,
@@ -682,6 +983,7 @@ pub(super) fn transfer_immediate_call(
         args,
         results.iter().copied(),
         result_transfer,
+        site,
     )
 }
 
@@ -691,7 +993,33 @@ fn transfer_target_call(
     args: &[HirValueId],
     results: impl Iterator<Item = HirLocalDestination> + Clone,
     result_transfer: CallResultTransfer,
+    site: Option<CallOperandSiteId>,
 ) -> Result<(), BorrowCheckError> {
+    if input.stats.schedule_only {
+        input.consume_schedule_only(site)?;
+        match result_transfer {
+            CallResultTransfer::Diverges => input.stats.diverges = true,
+            CallResultTransfer::Edge(_) => {
+                input.stats.invoke.success.unreachable = !super::super::sparse_structural_call(
+                    input.context,
+                    target,
+                    args.len(),
+                    false,
+                )?;
+                input.stats.invoke.error.unreachable =
+                    !super::super::sparse_structural_call(input.context, target, args.len(), true)?;
+            }
+            CallResultTransfer::Immediate | CallResultTransfer::FirstDefinition(_) => {
+                input.stats.diverges = !super::super::sparse_structural_call(
+                    input.context,
+                    target,
+                    args.len(),
+                    false,
+                )?;
+            }
+        }
+        return Ok(());
+    }
     let semantics = resolve_call_semantics(input.context, target, args.len())?;
     let arguments: InlineVec<_> = args
         .iter()
@@ -707,6 +1035,7 @@ fn transfer_target_call(
             results,
             summary.facts(),
             result_transfer,
+            site,
         );
     }
     transfer_call_arguments_and_result(
@@ -716,6 +1045,7 @@ fn transfer_target_call(
         returns,
         result_transfer,
         CallStorage::for_target(target),
+        site,
     )
 }
 
@@ -735,6 +1065,7 @@ fn transfer_plain_operation<const N: usize>(
         CallReturns::Fresh,
         transfer,
         CallStorage::Plain,
+        None,
     )
 }
 
@@ -746,16 +1077,12 @@ fn map_call_arguments(
     let mut arguments = Vec::with_capacity(args.len() + 1);
     arguments.push(CallArgumentTransfer {
         argument: receiver,
-        effect: if op.requires_mutable_receiver() {
-            ArgEffect::MutableBorrow
-        } else {
-            ArgEffect::SharedBorrow
-        },
+        effect: map_slot_effect(op, 0),
     });
     arguments.extend(args.iter().copied().enumerate().map(|(index, argument)| {
         CallArgumentTransfer {
             argument,
-            effect: map_argument_effect(op, index),
+            effect: map_slot_effect(op, index + 1),
         }
     }));
     arguments
@@ -843,6 +1170,18 @@ impl CallStorage {
     fn reaches_children(self) -> bool {
         matches!(self, Self::User)
     }
+
+    fn argument_usage(self, slot: usize, effect: ArgEffect) -> PlaceUse {
+        let receiver = slot == 0 && !matches!(self, Self::User | Self::Native | Self::Plain);
+        match (effect.may_write(), receiver) {
+            (false, false) => PlaceUse::Read,
+            (false, true) => PlaceUse::ReadEntries,
+            (true, true) => PlaceUse::WriteEntries,
+            (true, false) => PlaceUse::Mutate {
+                deep: self.reaches_children(),
+            },
+        }
+    }
 }
 
 pub(in super::super) struct CallTransferContext<'a, 'module, 'state, 'tracker, 'stats, 'facts> {
@@ -882,6 +1221,63 @@ impl<'a, 'module, 'state, 'tracker, 'stats, 'facts>
             stats,
             validation,
         }
+    }
+
+    fn dispatch_site(&self, dispatch: CallOperandDispatch) -> Option<CallOperandSiteId> {
+        self.context.call_operands?.at_dispatch(dispatch)
+    }
+
+    fn consume_site(&mut self, site: Option<CallOperandSiteId>) {
+        if let Some(site) = site {
+            self.state.close_call_operand_site(site);
+        }
+    }
+
+    fn acquired_operand(&self, key: CallOperandKey) -> Result<&HeldCallOperand, BorrowCheckError> {
+        self.state.held_call_operand(key).ok_or_else(|| {
+            self.context
+                .diagnostics
+                .internal_error("Scheduled call reached dispatch without an acquired operand")
+        })
+    }
+
+    fn consume_schedule_only(
+        &mut self,
+        site: Option<CallOperandSiteId>,
+    ) -> Result<(), BorrowCheckError> {
+        // A projected support tracks this dispatch's lifetime, not its callee effects.
+        // Its state need not supply addressable storage for unselected operands.
+        if let Some(site) = site.and_then(|site| self.context.call_operands?.site(site)) {
+            for stage in site.stages() {
+                self.acquired_operand(stage.key)?;
+            }
+        }
+        self.consume_site(site);
+        Ok(())
+    }
+
+    pub(super) fn read_jump_arguments(
+        &mut self,
+        args: &[crate::compiler_frontend::hir::terminators::HirJumpArgument],
+    ) -> Result<(), BorrowCheckError> {
+        // Payload and dependency reads are captured on the edge, but access is checked
+        // before that edge can release an enclosing operand.
+        if args.is_empty()
+            || self.validation.is_none()
+            || self
+                .state
+                .held_call_operands()
+                .all(|operand| operand.access.is_none())
+        {
+            return Ok(());
+        }
+        let location = self.location;
+        let mut env = self.shared_read_env(location);
+        for argument in args {
+            let place = HirPlace::local(argument.source);
+            check_shared_place_read(&mut env, None, &place, location)?;
+        }
+        Ok(())
     }
 
     pub(super) fn read_match_pattern(&mut self, arm: &HirMatchArm) -> Result<(), BorrowCheckError> {
@@ -942,7 +1338,12 @@ fn transfer_call_arguments_and_result(
     returns: CallReturns<'_>,
     result_transfer: CallResultTransfer,
     storage: CallStorage,
+    site: Option<CallOperandSiteId>,
 ) -> Result<(), BorrowCheckError> {
+    if input.stats.schedule_only {
+        input.consume_schedule_only(site)?;
+        return Ok(());
+    }
     let any_mutable = args.iter().any(CallArgumentTransfer::may_write);
     if any_mutable {
         input.stats.mutable_call_sites += 1;
@@ -966,7 +1367,7 @@ fn transfer_call_arguments_and_result(
     let retains_success = results.clone().next().is_some() && success_lane.retains_result();
     let retains_error = error.is_some() && error_lane.retains_result();
     let mut actuals = CallActuals::new(args);
-    let plans = plan_executed_call_arguments(input, &mut actuals, storage)?;
+    let plans = evaluate_call_operands(input, &mut actuals, storage, site)?;
 
     // Result provenance comes from the argument values, not from every root their evaluation
     // reads. `copy place` reads the source place but produces an independent graph, so a
@@ -996,13 +1397,13 @@ fn transfer_call_arguments_and_result(
 
     if let CallStorage::Store(positions) = storage
         && input.view.entry_roots.is_some()
-        && let Some(receiver) = args.first()
-        && let HirExpressionKind::Load(place) =
-            &input.context.expressions.expression(receiver.argument).kind
-        && let Some(resolved) =
-            resolve_place(input.view, input.state, input.context.expressions, place)
-        && let Some(local) = input.view.index_of(place.root)
-        && writes_entry_storage(input.view, input.state, local, &resolved.address)
+        && let Some(resolved) = actuals.entry_place(input, 0)?
+        && writes_entry_storage(
+            input.view,
+            input.state,
+            resolved.route.local,
+            &resolved.address,
+        )
     {
         for &(index, _) in positions {
             if let Some(arg) = args.get(index) {
@@ -1026,6 +1427,7 @@ fn transfer_call_arguments_and_result(
     }
 
     if matches!(result_transfer, CallResultTransfer::Diverges) {
+        input.consume_site(site);
         return Ok(());
     }
     publish_call_continuations(
@@ -1040,31 +1442,279 @@ fn transfer_call_arguments_and_result(
         &arg_value_roots,
         storage,
         result_transfer,
+        site,
     )
 }
 
-fn plan_executed_call_arguments(
+fn evaluate_call_operands(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     actuals: &mut CallActuals<'_>,
     storage: CallStorage,
-) -> Result<InlineVec<Option<CallAccessPlan>>, BorrowCheckError> {
-    let mut plans = InlineVec::Empty;
-    if input.validation.is_some() {
-        let args = actuals.arguments();
-        for (index, arg) in args.iter().enumerate() {
-            increment_frontend_counter(FrontendCounter::BorrowArgumentPlansScanned);
-            let location = input
-                .context
-                .diagnostics
-                .value_error_span(arg.argument, input.location);
-            plans.push(plan_call_actual(
-                input, actuals, index, arg, location, storage,
-            )?);
+    site_id: Option<CallOperandSiteId>,
+) -> Result<InlineVec<Option<EvaluatedCallOperand>>, BorrowCheckError> {
+    let Some(id) = site_id else {
+        if input.validation.is_none() {
+            return Ok(InlineVec::Empty);
+        }
+        return evaluate_ordered_call_operands::<false>(input, actuals, storage, None);
+    };
+    let schedule = input
+        .context
+        .call_operands
+        .expect("dispatch has a schedule");
+    let site = schedule.site(id).expect("verified dispatch site");
+    evaluate_ordered_call_operands::<true>(input, actuals, storage, Some((schedule, id, site)))
+}
+
+struct EvaluatedCallOperand {
+    index: usize,
+    reservation: ReservationIndex,
+    refreshed: bool,
+    roots: RootSet,
+    value_roots: RootSet,
+    actor: Option<usize>,
+    key: Option<CallOperandKey>,
+    whole_reservation: bool,
+}
+
+impl EvaluatedCallOperand {
+    fn access<'a>(
+        &self,
+        state: &'a BorrowState,
+        tracker: &'a StatementAccessTracker,
+    ) -> &'a AccessFootprint {
+        if self.refreshed {
+            state
+                .held_call_operand(self.key.expect("a refreshed access is staged"))
+                .and_then(|operand| operand.access.as_ref())
+                .expect("the acquisition still owns its original footprint")
+        } else {
+            &tracker.reservation(self.reservation).footprint
         }
     }
-    // Index and copy-source reads evaluated the operands. They are not call loans.
-    if let Some(validation) = &mut input.validation {
-        validation.tracker.clear_reservations();
+}
+
+/// Probe an optional move with the evaluated geometry without copying a positional footprint.
+/// Its own reservation is exempt while the probe runs; restore it before observing the call.
+fn with_evaluated_access<R>(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    plan: &EvaluatedCallOperand,
+    use_access: impl FnOnce(&mut CallTransferContext<'_, '_, '_, '_, '_, '_>, &mut AccessFootprint) -> R,
+) -> R {
+    let reservation = plan.reservation;
+    let tracker = &mut *input.validation.as_mut().unwrap().tracker;
+    if plan.refreshed {
+        let mut access = plan.access(input.state, tracker).clone();
+        return use_access(input, &mut access);
+    }
+    let mut access = tracker.replace_footprint(
+        reservation,
+        AccessFootprint::cells(
+            AddressSet::from_cells([], Coverage::Complete),
+            PlaceUse::Read,
+        ),
+    );
+    let result = use_access(input, &mut access);
+    input
+        .validation
+        .as_mut()
+        .unwrap()
+        .tracker
+        .replace_footprint(reservation, access);
+    result
+}
+
+fn evaluate_ordered_call_operands<const SCHEDULED: bool>(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    actuals: &mut CallActuals<'_>,
+    storage: CallStorage,
+    site: Option<(&CallOperandSchedule, CallOperandSiteId, &CallOperandSite)>,
+) -> Result<InlineVec<Option<EvaluatedCallOperand>>, BorrowCheckError> {
+    let args = actuals.arguments();
+    let location = input.location;
+    let mut plans = InlineVec::Empty;
+    let authored = if SCHEDULED {
+        site.and_then(|(_, _, site)| site.authored_slots())
+    } else {
+        None
+    };
+    // A single direct operand with no enclosing loans activates immediately.
+    let can_reserve_whole = args.len() > 1 || input.state.has_held_call_operands();
+    // Plain operations only read. Without dependency carriers there is no
+    // dispatch checkpoint to consume a retained copy of their footprint.
+    let record_only = !SCHEDULED
+        && matches!(storage, CallStorage::Plain)
+        && !input.state.has_dependency_carriers();
+    let mut activates_whole = false;
+    for (order, positional_arg) in args.iter().enumerate() {
+        let index = if SCHEDULED {
+            authored.map_or(order, |slots| slots[order] as usize)
+        } else {
+            order
+        };
+        let (key, stage, arg) = if SCHEDULED {
+            let (schedule, site, _) = site.expect("scheduled operands have a site");
+            let key = CallOperandKey {
+                site,
+                abi_slot: u32::try_from(index).expect("scheduled ABI slot fits u32"),
+            };
+            (Some(key), schedule.stage_for_slot(key), &args[index])
+        } else {
+            (None, None, positional_arg)
+        };
+        let staged = SCHEDULED && stage.is_some();
+        let issue;
+        let plan = if let Some(stage) = stage {
+            let held = input.acquired_operand(stage.key)?;
+            actuals.install_presentation(input, index, held)?;
+            issue = held.issue;
+            if input.validation.is_some() {
+                held.access.clone().map(|access| {
+                    let empty_roots = || RootSet::empty(input.view.local_count());
+                    let actor = held
+                        .presentation
+                        .map(|wrapper| wrapper.local)
+                        .or(held.actor);
+                    let value_roots =
+                        actor.map_or_else(empty_roots, |local| input.state.effective_roots(local));
+                    let mut roots = if arg.may_write() && access.implicit_slot().is_some() {
+                        empty_roots()
+                    } else {
+                        value_roots.clone()
+                    };
+                    report_place_cells(input.state, &access.address, &mut roots);
+                    CallAccessPlan {
+                        roots,
+                        value_roots,
+                        access,
+                        actor,
+                        whole_reservation: stage.kind == CallOperandStageKind::Whole,
+                    }
+                })
+            } else {
+                None
+            }
+        } else if let Some(validation) = &mut input.validation {
+            issue = input
+                .context
+                .diagnostics
+                .value_error_span(arg.argument, location);
+            if SCHEDULED {
+                validation.tracker.operand_key = None;
+            }
+            validation.tracker.operand_order = Some(order);
+            validation.tracker.transient_operand_reads = true;
+            validation.tracker.reserving_whole = false;
+            increment_frontend_counter(FrontendCounter::BorrowArgumentPlansScanned);
+            let mut plan = evaluate_call_operand(input, actuals, index, arg, issue, storage)?;
+            if let Some(plan) = &mut plan
+                && can_reserve_whole
+                && arg.may_write()
+            {
+                let expression = input.context.expressions.expression(arg.argument);
+                plan.whole_reservation = expression.value_kind == ValueKind::Place
+                    && matches!(&expression.kind, HirExpressionKind::Load(place) if place.projections.is_empty());
+            }
+            input
+                .validation
+                .as_mut()
+                .unwrap()
+                .tracker
+                .transient_operand_reads = false;
+            plan
+        } else {
+            issue = None;
+            None
+        };
+        let evaluated = if let Some(plan) = plan {
+            let tracker = &mut *input.validation.as_mut().unwrap().tracker;
+            if SCHEDULED {
+                tracker.operand_key = key;
+            }
+            tracker.operand_order = Some(order);
+            tracker.reserving_whole = plan.whole_reservation;
+            activates_whole |= plan.whole_reservation;
+            let source = actuals.entry_place(input, index)?;
+            let mut check = call_check_context(input, issue, location, plan.actor);
+            if !staged {
+                let kind = check
+                    .context
+                    .expressions
+                    .expression(arg.argument)
+                    .value_kind;
+                check_call_permission(&check, kind, &plan.access, source.as_deref())?;
+                validate_call_access(&check, &plan.access, source.as_deref())?;
+            }
+            if record_only {
+                check.stats.conflicts_checked += 1;
+                check.tracker.report(&plan.roots, AccessKind::Shared);
+                record_call_argument_fact(
+                    input,
+                    arg.argument,
+                    arg.effect,
+                    plan.roots,
+                    plan.value_roots,
+                    false,
+                );
+                continue;
+            }
+            let mut execution = plan.access;
+            let refreshed = if SCHEDULED
+                && staged
+                && check.state.has_dependency_carriers()
+                && execution.content.is_some()
+                && let Some(source) = source
+            {
+                check
+                    .state
+                    .load_place_content(source, &check.layout.local_mutable, false);
+                execution.content.clone_from(&source.content);
+                true
+            } else {
+                false
+            };
+            let reservation = publish_access(&mut check, &plan.roots, execution)
+                .expect("an actual carries access through dispatch");
+            Some(EvaluatedCallOperand {
+                index,
+                reservation,
+                refreshed,
+                roots: plan.roots,
+                value_roots: plan.value_roots,
+                actor: plan.actor,
+                key,
+                whole_reservation: plan.whole_reservation,
+            })
+        } else {
+            None
+        };
+        if !record_only && (!SCHEDULED || input.validation.is_some()) {
+            plans.push(evaluated);
+        }
+    }
+    if activates_whole {
+        input.validation.as_mut().unwrap().tracker.reserving_whole = false;
+        for (order, plan) in plans.iter().enumerate() {
+            let Some(plan) = plan.as_ref().filter(|plan| plan.whole_reservation) else {
+                continue;
+            };
+            let tracker = &mut *input.validation.as_mut().unwrap().tracker;
+            if SCHEDULED {
+                tracker.operand_key = plan.key;
+            }
+            tracker.operand_order = Some(order);
+            let issue = input
+                .context
+                .diagnostics
+                .value_error_span(args[plan.index].argument, location);
+            let source = actuals.entry_place(input, plan.index)?;
+            let check = call_check_context(input, issue, location, plan.actor);
+            validate_call_access(
+                &check,
+                plan.access(check.state, check.tracker),
+                source.as_deref(),
+            )?;
+        }
     }
     Ok(plans)
 }
@@ -1105,17 +1755,26 @@ fn record_executed_retention(
     });
 }
 
+struct TypedCallArguments<'a> {
+    facts: Option<&'a TypedCallAllocationFacts>,
+    site: Option<CallOperandSiteId>,
+    on_edge: bool,
+}
+
 /// Record argument execution once, not once per feasible continuation. For a
 /// deferred call only operand evaluation is known; no optional transfer is final.
 fn account_typed_call_arguments(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     actuals: &mut CallActuals<'_>,
-    facts: Option<&TypedCallAllocationFacts>,
-    storage: CallStorage,
-    on_edge: bool,
+    call: TypedCallArguments<'_>,
     mut selected_retention: impl FnMut(usize) -> bool,
     mut executed: impl FnMut(HirValueId, Option<ArgEffect>, bool),
 ) -> Result<(), BorrowCheckError> {
+    let TypedCallArguments {
+        facts,
+        site,
+        on_edge,
+    } = call;
     let settled = classify_typed_continuation(
         facts,
         false,
@@ -1123,7 +1782,7 @@ fn account_typed_call_arguments(
         input.validation.is_some(),
         &input.context.diagnostics,
     )?;
-    let plans = plan_executed_call_arguments(input, actuals, storage)?;
+    let plans = evaluate_call_operands(input, actuals, CallStorage::User, site)?;
     let args = actuals.arguments();
     for (index, arg) in args.iter().enumerate() {
         let effect = (!matches!(settled, TypedContinuation::Deferred))
@@ -1139,15 +1798,13 @@ fn account_typed_call_arguments(
             input,
             actuals,
             plans,
-            storage,
+            CallStorage::User,
             |index| facts.executed_may_retain(index) || selected_retention(index),
             on_edge,
         )?;
         if args.iter().any(CallArgumentTransfer::may_write) {
             input.stats.mutable_call_sites += 1;
-            if storage.reaches_children() {
-                input.state.invalidate_detachments();
-            }
+            input.state.invalidate_detachments();
         }
     }
     Ok(())
@@ -1159,6 +1816,7 @@ fn transfer_typed_user_call(
     results: impl Iterator<Item = HirLocalDestination> + Clone,
     facts: Option<&TypedCallAllocationFacts>,
     transfer: CallResultTransfer,
+    site: Option<CallOperandSiteId>,
 ) -> Result<(), BorrowCheckError> {
     use crate::compiler_frontend::public_call_summary::typed::EntryPort;
 
@@ -1236,23 +1894,28 @@ fn transfer_typed_user_call(
     account_typed_call_arguments(
         input,
         &mut actuals,
-        facts,
-        CallStorage::User,
-        error.is_some(),
+        TypedCallArguments {
+            facts,
+            site,
+            on_edge: error.is_some(),
+        },
         |index| retained.as_ref().is_some_and(|slots| slots[index]),
         |_, _, _| {},
     )?;
     let Some(facts) = facts else {
+        input.consume_site(site);
         input.stats.deferred = true;
         input.stats.invoke.success.unreachable = true;
         input.stats.invoke.error.unreachable = true;
         return Ok(());
     };
     if terminal {
+        input.consume_site(site);
         input.stats.diverges = true;
         return Ok(());
     }
-    let mut entries = capture_typed_actuals(input, &mut actuals, &facts.ports)?;
+    let mut entries = capture_typed_actuals(input, &mut actuals, &facts.ports, site)?;
+    input.consume_site(site);
     let parameters: InlineVec<_> = args
         .iter()
         .map(|actual| input.context.expressions.expression(actual.argument).ty)
@@ -1398,6 +2061,7 @@ fn publish_call_continuations(
     arg_value_roots: &[RootSet],
     storage: CallStorage,
     result_transfer: CallResultTransfer,
+    site: Option<CallOperandSiteId>,
 ) -> Result<(), BorrowCheckError> {
     // Capture both lanes against entry storage before either lane installs stores or bindings.
     if matches!(storage, CallStorage::Remove { .. } | CallStorage::Get) {
@@ -1406,6 +2070,7 @@ fn publish_call_continuations(
             actuals,
             continuations.results.clone().next(),
             storage,
+            site,
         )?;
         if let Some(error) = continuations.error {
             let lane = continuations.error_lane;
@@ -1467,6 +2132,7 @@ fn publish_call_continuations(
     }
     let (mut success_ops, error_ops) =
         capture_call_continuations(input, actuals, &continuations, storage)?;
+    input.consume_site(site);
     let CallContinuations {
         results,
         error,
@@ -1581,16 +2247,19 @@ fn capture_call_continuations(
 fn check_call_arguments(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     actuals: &mut CallActuals<'_>,
-    mut plans: InlineVec<Option<CallAccessPlan>>,
+    mut plans: InlineVec<Option<EvaluatedCallOperand>>,
     storage: CallStorage,
     mut retains_argument: impl FnMut(usize) -> bool,
     on_edge: bool,
 ) -> Result<(), BorrowCheckError> {
     let mut operand_index = None;
-    for (arg_index, arg) in actuals.arguments().iter().take(plans.len()).enumerate() {
-        let Some(mut plan) = plans[arg_index].take() else {
+    let location = input.location;
+    for order in 0..plans.len() {
+        let Some(plan) = plans[order].take() else {
             continue;
         };
+        let arg_index = plan.index;
+        let arg = &actuals.arguments()[arg_index];
         let argument_location = input
             .context
             .diagnostics
@@ -1623,29 +2292,34 @@ fn check_call_arguments(
             && (can_move
                 || plan.roots.is_empty()
                 || arg.effect == ArgEffect::MayConsumeShared && plan.roots != plan.value_roots);
-        let conflicts_with_operand = needs_overlap && arg_index + 1 < plans.len() && {
+        let conflicts_with_operand = needs_overlap && order + 1 < plans.len() && {
             increment_frontend_counter(
                 FrontendCounter::BorrowOptionalTransferCandidatesAfterEligibility,
             );
+            let tracker = &*input.validation.as_ref().unwrap().tracker;
             let index = operand_index.get_or_insert_with(|| {
                 OperandAccessIndex::new(
                     plans.len(),
                     plans.iter().enumerate().filter_map(|(position, plan)| {
-                        plan.as_ref().map(|plan| (position, &plan.access))
+                        plan.as_ref()
+                            .map(|plan| (position, plan.access(input.state, tracker)))
                     }),
                 )
             });
-            let usage = plan.access.usage;
-            plan.access.usage = usage.for_transfer_probe();
-            let conflict = index.any_later(input.state, arg_index, &plan.access, |other| {
-                let other = plans[other]
-                    .as_ref()
-                    .expect("later operand remains planned");
-                increment_frontend_counter(FrontendCounter::BorrowOptionalTransferOverlapCalls);
-                overlap(input.state, &plan.access, &other.access) != Overlap::No
-            });
-            plan.access.usage = usage;
-            conflict
+            with_evaluated_access(input, &plan, |input, access| {
+                let usage = access.usage;
+                access.usage = usage.for_transfer_probe();
+                let tracker = &*input.validation.as_ref().unwrap().tracker;
+                let conflict = index.any_later(input.state, order, access, |other| {
+                    let other = plans[other]
+                        .as_ref()
+                        .expect("later operand remains planned");
+                    increment_frontend_counter(FrontendCounter::BorrowOptionalTransferOverlapCalls);
+                    overlap(input.state, access, other.access(input.state, tracker)) != Overlap::No
+                });
+                access.usage = usage;
+                conflict
+            })
         };
         let effect = if retains_argument || conflicts_with_operand {
             fallback_call_argument_effect(arg.effect)
@@ -1663,16 +2337,37 @@ fn check_call_arguments(
                 .value_facts
                 .record_optional_transfer_status(arg.argument, OptionalTransferStatus::Borrow);
         }
-        let resolution = actuals.entry_place(input, arg_index)?;
-        transfer_call_argument_access(
+        let transferred = if can_move && !conflicts_with_operand {
+            let validation = input.validation.as_mut().expect("optional move has a sink");
+            validation.tracker.operand_order = Some(order);
+            validation.tracker.operand_key = plan.key;
+            let source = actuals
+                .entry_place(input, arg_index)?
+                .map(|source| &*source);
+            with_evaluated_access(input, &plan, |input, access| {
+                let mut check = call_check_context(input, argument_location, location, plan.actor);
+                probe_mutable_access(
+                    &mut check,
+                    &plan.roots,
+                    access,
+                    source,
+                    MutableAccessPolicy {
+                        strict_move_exclusivity: true,
+                        ..BORROW_ACCESS
+                    },
+                )
+            })?
+        } else {
+            false
+        };
+        record_call_argument_fact(
             input,
             arg.argument,
             effect,
-            can_move && !conflicts_with_operand,
-            argument_location,
-            plan,
-            resolution.as_deref(),
-        )?;
+            plan.roots,
+            plan.value_roots,
+            transferred,
+        );
     }
     if let Some(validation) = &input.validation
         && input.state.has_dependency_carriers()
@@ -1844,6 +2539,7 @@ fn capture_typed_builtin_element_batch(
     actuals: &mut CallActuals<'_>,
     result: Option<HirLocalDestination>,
     storage: CallStorage,
+    site: Option<CallOperandSiteId>,
 ) -> Result<Option<CapturedCallBatch>, BorrowCheckError> {
     let mut member_reads = Demand::default();
     let receiver = if actuals.entry_place(input, 0)?.is_none() {
@@ -1861,9 +2557,11 @@ fn capture_typed_builtin_element_batch(
                     .all(|&holder| input.state.alloc_group_is_empty(holder, FieldKey::Elem))
         })
     {
+        input.consume_site(site);
         return Ok(None);
     }
     let capture = capture_builtin_element(input, result, storage, &mut member_reads, receiver);
+    input.consume_site(site);
     let mut post = call_results::CapturedPost::default();
     let mut destinations = InlineVec::Empty;
     let mut result_index = None;
@@ -1943,9 +2641,11 @@ struct CallAccessPlan {
     roots: RootSet,
     value_roots: RootSet,
     access: AccessFootprint,
+    actor: Option<usize>,
+    whole_reservation: bool,
 }
 
-fn plan_call_actual(
+fn evaluate_call_operand(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     actuals: &mut CallActuals<'_>,
     index: usize,
@@ -1956,113 +2656,137 @@ fn plan_call_actual(
     let expressions = input.context.expressions;
     let expression = expressions.expression(arg.argument);
     let mut roots = RootSet::empty(input.view.local_count());
-    let layout = input
-        .validation
-        .as_ref()
-        .expect("argument plans always validate")
-        .layout;
-    let mut env = input.shared_read_env(location);
-    let mutable = arg.may_write();
-    let receiver = index == 0
-        && !matches!(
-            storage,
-            CallStorage::User | CallStorage::Native | CallStorage::Plain
-        );
-    let usage = match (mutable, receiver) {
-        (false, false) => PlaceUse::Read,
-        (false, true) => PlaceUse::ReadEntries,
-        (true, true) => PlaceUse::WriteEntries,
-        (true, false) => PlaceUse::Mutate {
-            deep: storage.reaches_children(),
-        },
-    };
+    let usage = storage.argument_usage(index, arg.effect);
     let (place, copy) = match &expression.kind {
         HirExpressionKind::Load(place) => (place, false),
         HirExpressionKind::Copy(place) => (place, true),
         _ => {
-            record_shared_reads_in_expression(&mut env, arg.argument, location, &mut roots)?;
+            let mut env = input.shared_read_env(location);
+            if matches!(
+                &expression.kind,
+                HirExpressionKind::Number(_)
+                    | HirExpressionKind::FixedScalar(_)
+                    | HirExpressionKind::Bool(_)
+                    | HirExpressionKind::Char(_)
+                    | HirExpressionKind::StringLiteral(_)
+                    | HirExpressionKind::StructuralString { .. }
+            ) {
+                record_shared_read_classification(&mut env, arg.argument, &roots);
+            } else {
+                record_shared_reads_in_expression(&mut env, arg.argument, location, &mut roots)?;
+            }
             if !layer::is_heap_value(input.context, arg.argument)? {
                 return Ok(None);
             }
             let value = actuals.root(input, index)?;
             let mut access =
                 AccessFootprint::cells(AddressSet::from_cells([], Coverage::Complete), usage);
-            access.content = Some(ResolvedPlace::from_values(
-                &value.values,
-                value.views.clone(),
-            ));
+            access.content = Some(ResolvedPlace::from_capture(value));
             return Ok(Some(CallAccessPlan {
                 value_roots: roots.clone(),
                 roots,
                 access,
+                actor: None,
+                whole_reservation: false,
             }));
         }
     };
-    record_shared_reads_in_place_indices(&mut env, place, location, &mut roots)?;
-    let value_roots = roots_for_place(
-        layout,
-        input.state,
-        place,
-        location,
-        expression.span,
-        &input.context.diagnostics,
-    )?;
-    let heap = if place.projections.is_empty() {
-        input
-            .view
-            .index_of(place.root)
-            .is_some_and(|local| input.view.local_has_in_place_mutation_surface[local])
-    } else {
-        layer::is_heap_value(input.context, arg.argument)?
-    };
-    let usage = if copy { PlaceUse::Read } else { usage };
-    let resolution = if copy {
+    if !place.projections.is_empty() {
+        record_shared_reads_in_place_indices(
+            &mut input.shared_read_env(location),
+            place,
+            location,
+            &mut roots,
+        )?;
+    }
+    let mut resolution = if copy {
         actuals.entry_copy_source(input, index)?
     } else {
         actuals.entry_place(input, index)?
     };
-    let mut roots = if mutable && !heap && !copy && place.projections.is_empty() {
+    let plan = prepare_place_access(
+        input,
+        arg.argument,
+        place,
+        location,
+        if copy { PlaceUse::Read } else { usage },
+        resolution.as_deref_mut(),
+    )?;
+    if copy {
+        let mut check =
+            call_check_context(input, expression.span.or(location), location, plan.actor);
+        check_access(
+            &mut check,
+            &plan.roots,
+            plan.access,
+            resolution.map(|place| &*place),
+            BORROW_ACCESS,
+        )?;
+        input.validation.as_mut().unwrap().value_facts.record(
+            arg.argument,
+            ValueAccessClassification::SharedRead,
+            &plan.value_roots,
+        );
+        Ok(None)
+    } else {
+        Ok(Some(plan))
+    }
+}
+
+fn prepare_place_access(
+    input: &CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    expression: HirValueId,
+    place: &HirPlace,
+    issue: Option<SourceSpan>,
+    usage: PlaceUse,
+    resolved: Option<&mut PlaceResolution>,
+) -> Result<CallAccessPlan, BorrowCheckError> {
+    let actor = require_place_index(
+        input.view.index_of(place.root),
+        &input.context.diagnostics,
+        place,
+    )?;
+    let value_roots = if let Some(validation) = &input.validation {
+        roots_for_place(
+            validation.layout,
+            input.state,
+            place,
+            input.location,
+            issue,
+            &input.context.diagnostics,
+        )?
+    } else {
+        input.state.effective_roots(actor)
+    };
+    let projected = !place.projections.is_empty();
+    let heap = if projected {
+        layer::is_heap_value(input.context, expression)?
+    } else {
+        input.view.local_has_in_place_mutation_surface[actor]
+    };
+    let mut roots = if usage.kind() == AccessKind::Mutable && !heap && !projected {
         RootSet::empty(input.view.local_count())
     } else {
         value_roots.clone()
     };
-    let access = if let Some(resolution) = resolution {
+    let access = if let Some(resolved) = resolved {
         if heap {
             input
                 .state
-                .load_place_content(resolution, input.view.local_mutable, false);
+                .load_place_content(resolved, input.view.local_mutable, false);
         }
-        report_place_cells(input.state, &resolution.address, &mut roots);
-        let access = footprint(resolution, usage);
-        if copy {
-            let mut check = call_check_context(
-                input,
-                expression.span,
-                location,
-                Some(resolution.route.local),
-            );
-            check_access(&mut check, &roots, access, Some(resolution), BORROW_ACCESS)?;
-            input
-                .validation
-                .as_mut()
-                .expect("validation owns argument checks")
-                .value_facts
-                .record(
-                    arg.argument,
-                    ValueAccessClassification::SharedRead,
-                    &value_roots,
-                );
-            return Ok(None);
-        }
-        access
+        report_place_cells(input.state, &resolved.address, &mut roots);
+        footprint(resolved, usage)
     } else {
         AccessFootprint::cells(AddressSet::from_cells([], Coverage::Partial), usage)
     };
-    Ok(Some(CallAccessPlan {
+    Ok(CallAccessPlan {
         roots,
         value_roots,
         access,
-    }))
+        actor: Some(actor),
+        whole_reservation: false,
+    })
 }
 
 /// Roots of the value an argument expression denotes, separate from roots read to evaluate it.
@@ -2145,25 +2869,21 @@ fn call_check_context<'a, 'module>(
     }
 }
 
-fn transfer_call_argument_access(
-    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
-    argument: HirValueId,
-    effect: ArgEffect,
-    can_move: bool,
-    location: Option<SourceSpan>,
-    plan: CallAccessPlan,
+fn check_call_permission(
+    check: &AccessCheckContext<'_, '_>,
+    value_kind: ValueKind,
+    access: &AccessFootprint,
     source: Option<&PlaceResolution>,
 ) -> Result<(), BorrowCheckError> {
-    let expression = input.context.expressions.expression(argument);
-    let mutable = plan.access.usage.kind() == AccessKind::Mutable;
-    if mutable && let Some(source) = source {
+    if access.usage.kind() == AccessKind::Mutable
+        && let Some(source) = source
+    {
         let actor = source.route.local;
-        let check = call_check_context(input, expression.span, location, Some(actor));
-        if expression.value_kind == ValueKind::Place && !check.layout.local_mutable[actor] {
-            return Err(immutable_cell_error(&check, actor));
+        if value_kind == ValueKind::Place && !check.layout.local_mutable[actor] {
+            return Err(immutable_cell_error(check, actor));
         }
-        if expression.value_kind == ValueKind::Place {
-            check_cell_permission(&check, source)?;
+        if value_kind == ValueKind::Place {
+            check_cell_permission(check, source)?;
         }
         if let Some(content) = &source.content {
             let readonly_origin = content
@@ -2173,42 +2893,29 @@ fn transfer_call_argument_access(
                 .find(|&origin| !check.layout.local_mutable[origin]);
             if content.readonly || readonly_origin.is_some() {
                 return Err(immutable_cell_error(
-                    &check,
+                    check,
                     content.readonly_source.or(readonly_origin).unwrap_or(actor),
                 ));
             }
         }
     }
+    Ok(())
+}
 
+fn record_call_argument_fact(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    argument: HirValueId,
+    effect: ArgEffect,
+    roots: RootSet,
+    value_roots: RootSet,
+    transferred: bool,
+) {
+    let mutable = effect.may_write();
     let optional = matches!(
         effect,
         ArgEffect::MayConsumeShared | ArgEffect::MayConsumeMutable
     );
-    let transferred = {
-        let actor = source.map(|source| source.route.local);
-        let mut check = call_check_context(input, expression.span, location, actor);
-        let fallback = if can_move {
-            probe_mutable_access(
-                &mut check,
-                &plan.roots,
-                plan.access,
-                source,
-                MutableAccessPolicy {
-                    strict_move_exclusivity: true,
-                    ..BORROW_ACCESS
-                },
-            )?
-        } else {
-            Some(plan.access)
-        };
-        if let Some(access) = fallback {
-            check_call_access(&mut check, &plan.roots, access, source)?;
-            false
-        } else {
-            true
-        }
-    };
-    if optional && !plan.roots.is_empty() {
+    if optional && !roots.is_empty() {
         input
             .validation
             .as_mut()
@@ -2221,7 +2928,7 @@ fn transfer_call_argument_access(
                 } else {
                     OptionalTransferStatus::Borrow
                 },
-                &plan.roots,
+                &roots,
             );
     }
     input
@@ -2237,12 +2944,11 @@ fn transfer_call_argument_access(
                 ValueAccessClassification::SharedRead
             },
             if mutable || optional {
-                &plan.roots
+                &roots
             } else {
-                &plan.value_roots
+                &value_roots
             },
         );
-    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2491,8 +3197,15 @@ fn call_result_local_state(
     Ok(state)
 }
 
-fn map_argument_effect(op: HirMapOp, arg_index: usize) -> ArgEffect {
-    if matches!(op, HirMapOp::Set) && matches!(arg_index, 0 | 1) {
+fn map_slot_effect(op: HirMapOp, slot: usize) -> ArgEffect {
+    if slot == 0 {
+        return if op.requires_mutable_receiver() {
+            ArgEffect::MutableBorrow
+        } else {
+            ArgEffect::SharedBorrow
+        };
+    }
+    if matches!(op, HirMapOp::Set) && matches!(slot, 1 | 2) {
         ArgEffect::MayConsumeShared
     } else {
         ArgEffect::SharedBorrow

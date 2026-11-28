@@ -457,6 +457,7 @@ impl ProblemBuilder {
         let argument = CallArgument {
             place: PlaceId::new(0),
             access: AccessKind::Shared,
+            reserve_then_activate: false,
             use_id,
         };
         self.parts.uses.push(Use {

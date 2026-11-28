@@ -185,6 +185,8 @@ pub(crate) struct AggregateField {
 pub(crate) struct CallArgument {
     pub(crate) place: PlaceId,
     pub(crate) access: AccessKind,
+    /// A whole mutable operand reserves against mutation first, then activates at its effect.
+    pub(crate) reserve_then_activate: bool,
     pub(crate) use_id: UseId,
 }
 
@@ -284,6 +286,7 @@ pub(crate) enum EventKind {
     /// The complete [`CallEffect`] remains the result-provenance boundary. Keeping each
     /// argument as its own event gives last-use and conflict witnesses an exact evaluation
     /// boundary without duplicating the call's result metadata.
+    /// A whole reservation activates exclusively immediately before that effect.
     CallArgument {
         call: CallId,
         index: u32,

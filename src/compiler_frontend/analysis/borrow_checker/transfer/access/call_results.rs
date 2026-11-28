@@ -26,7 +26,9 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{ExternalReturnAlias, ExternalReturnSlot};
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
-use crate::compiler_frontend::hir::statements::HirLocalDestination;
+use crate::compiler_frontend::hir::statements::{
+    CallOperandKey, CallOperandSiteId, HirLocalDestination,
+};
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::public_call_summary::{CallField, CallFieldHir};
@@ -154,6 +156,7 @@ pub(super) fn capture_typed_actuals(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     actuals: &mut CallActuals<'_>,
     ports: &[typed::EntryPort],
+    site: Option<CallOperandSiteId>,
 ) -> Result<Vec<EntryCapture>, BorrowCheckError> {
     use typed::EntryPort;
     #[cfg(feature = "detailed_timers")]
@@ -201,43 +204,50 @@ pub(super) fn capture_typed_actuals(
                     place.permission.wrapper_readonly_source.is_none()
                         && !place.permission.holder_readonly,
                 );
-                if !place.route.projected {
-                    let wrapper = WrapperId::current(place.route.local);
-                    if !matches!(port, EntryPort::Immediate(_)) {
-                        capture.wrappers = SmallSet::One(wrapper);
+                let acquired = site.map_or(&[][..], |site| {
+                    input.state.held_call_operand_wrappers(CallOperandKey {
+                        site,
+                        abi_slot: u32::try_from(parameter).expect("scheduled ABI slot fits u32"),
+                    })
+                });
+                let wrapper = WrapperId::current(place.route.local);
+                let wrappers = if acquired.is_empty() && !place.route.projected {
+                    std::slice::from_ref(&wrapper)
+                } else {
+                    acquired
+                };
+                if !wrappers.is_empty() {
+                    let mut coverage = Coverage::Complete;
+                    let mut role = None;
+                    let mut uniform_role = true;
+                    let immediate_port = matches!(port, EntryPort::Immediate(_));
+                    for &wrapper in wrappers {
+                        let binding = input.state.boundary_binding(wrapper);
+                        if binding.coverage == Coverage::Partial {
+                            coverage = Coverage::Partial;
+                        }
+                        for alt in binding.alternatives {
+                            let (alternative, immediate) = match alt.target {
+                                BindingTarget::OwnSlot => (typed::Role::Slot, Some(wrapper)),
+                                BindingTarget::Link(id) => (typed::Role::WholeAlias, Some(id)),
+                                BindingTarget::Projected(..) => (typed::Role::ProjectedAlias, None),
+                            };
+                            uniform_role &= *role.get_or_insert(alternative) == alternative;
+                            if immediate_port && let Some(immediate) = immediate {
+                                capture.wrappers.insert(immediate);
+                            }
+                        }
+                    }
+                    if coverage == Coverage::Complete && uniform_role {
+                        capture.role = role;
+                    }
+                    if immediate_port {
+                        capture.wrapper_coverage = Some(coverage);
+                    } else {
+                        capture.wrappers = wrappers.iter().copied().collect();
                         capture.wrapper_coverage = Some(Coverage::Complete);
                     }
-                    let binding = input.state.boundary_binding(wrapper);
-                    let classify_role = |alt: &BindingAlt| match alt.target {
-                        BindingTarget::OwnSlot => typed::Role::Slot,
-                        BindingTarget::Link(_) => typed::Role::WholeAlias,
-                        BindingTarget::Projected(..) => typed::Role::ProjectedAlias,
-                    };
-                    if binding.coverage == Coverage::Complete {
-                        capture.role =
-                            binding
-                                .alternatives
-                                .first()
-                                .map(classify_role)
-                                .filter(|role| {
-                                    binding
-                                        .alternatives
-                                        .iter()
-                                        .all(|alt| classify_role(alt) == *role)
-                                });
-                    }
-                    if matches!(port, EntryPort::Immediate(_)) {
-                        capture.wrappers =
-                            SmallSet::from_iter(binding.alternatives.iter().filter_map(|alt| {
-                                match alt.target {
-                                    BindingTarget::OwnSlot => Some(wrapper),
-                                    BindingTarget::Link(immediate) => Some(immediate),
-                                    BindingTarget::Projected(..) => None,
-                                }
-                            }));
-                        capture.wrapper_coverage = Some(binding.coverage);
-                    }
-                } else {
+                } else if place.route.projected {
                     capture.role = Some(typed::Role::ProjectedAlias);
                 }
             } else {
@@ -4161,6 +4171,41 @@ impl<'a> CallActuals<'a> {
                 value: None,
             }
         }))
+    }
+
+    pub(super) fn install_presentation(
+        &mut self,
+        input: &CallTransferContext<'_, '_, '_, '_, '_, '_>,
+        index: usize,
+        held: &super::HeldCallOperand,
+    ) -> Result<(), BorrowCheckError> {
+        if !matches!(
+            input
+                .context
+                .expressions
+                .expression(self.args[index].argument)
+                .kind,
+            HirExpressionKind::Load(_)
+        ) {
+            // A wrapped presentation is captured as its ABI value.
+            return Ok(());
+        }
+        let wrappers = input.state.held_call_operand_wrappers(held.key);
+        let place = input
+            .state
+            .resolve_place_wrappers(wrappers, input.view.local_mutable)
+            .ok_or_else(|| {
+                input
+                    .context
+                    .diagnostics
+                    .internal_error("Scheduled place operand has no acquired wrapper")
+            })?;
+        self.entries[index] = Some(CallActual {
+            place: Some(place),
+            is_copy: false,
+            value: None,
+        });
+        Ok(())
     }
 
     pub(super) fn entry_place(

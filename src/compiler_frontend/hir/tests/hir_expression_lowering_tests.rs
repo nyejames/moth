@@ -2029,6 +2029,125 @@ fn preserves_left_to_right_call_prelude_order_in_nested_call_args() {
 }
 
 #[test]
+fn residual_comparison_is_staged_before_later_prelude_and_keeps_whole_argument() {
+    let mut path_fork = super::PathInternerFork::empty();
+    let mut string_table = StringTable::new();
+    let slot_name = super::symbol("slot", &mut path_fork, &mut string_table);
+    let later = super::symbol("later", &mut path_fork, &mut string_table);
+    let outer = super::symbol("outer", &mut path_fork, &mut string_table);
+    let span = None;
+    let mut builder = setup_builder(&mut string_table, &mut path_fork);
+    builder.test_register_function_name(later, FunctionId(1));
+    builder.test_register_function_name(outer, FunctionId(2));
+    register_local(
+        &mut builder,
+        slot_name,
+        LocalId(4),
+        builtin_type_ids::fixed_scalar(FixedScalar::I32),
+        span,
+    );
+
+    let mut expressions = AstExpressionBuilder::new().unwrap();
+    let slot = reference_expr_with_type_id(
+        &mut expressions,
+        slot_name,
+        builtin_type_ids::fixed_scalar(FixedScalar::I32),
+        span,
+        ValueMode::MutableReference,
+    );
+    let compared = int_expr(&mut expressions, &mut builder.module_const_values, 2, span);
+    let comparison = runtime_expr(
+        &mut expressions,
+        &mut builder.module_const_values,
+        vec![
+            runtime_operand_item(slot),
+            runtime_operand_item(compared),
+            runtime_operator_item(Operator::Equality, span),
+        ],
+        builtin_type_ids::BOOL,
+        span,
+        ValueMode::ImmutableOwned,
+        &builder.type_environment,
+    );
+    let later_call = expressions
+        .function_call_with_typed_arguments(
+            later,
+            vec![],
+            vec![builtin_type_ids::fixed_scalar(FixedScalar::I32)],
+            span,
+        )
+        .expect("later call should construct");
+    let call = expressions
+        .function_call_with_typed_arguments(
+            outer,
+            vec![
+                CallArgument::positional(expressions.own(slot), CallAccessMode::Mutable, span)
+                    .with_passing_mode(CallPassingMode::MutablePlace),
+                CallArgument::positional(expressions.own(comparison), CallAccessMode::Shared, span),
+                CallArgument::positional(later_call, CallAccessMode::Shared, span),
+            ],
+            vec![],
+            span,
+        )
+        .expect("outer call should construct");
+
+    let lowered = builder
+        .lower_expression_results(
+            expressions
+                .view_owned(call)
+                .expect("call should have a view"),
+        )
+        .expect("residual comparison lowering should succeed");
+    let [reserve, comparison_def, later_call, dispatch] = &lowered.prelude[..] else {
+        panic!("expected whole start, comparison definition, nested call and dispatch");
+    };
+    let HirStatementKind::ReserveCallOperand { key, operand } = reserve.kind else {
+        panic!("expected the whole marker first");
+    };
+    assert_eq!(key.abi_slot, 0);
+    let reserved = expression_row(&builder, operand);
+    assert_eq!(reserved.value_kind, ValueKind::Place);
+    assert!(matches!(reserved.kind, HirExpressionKind::Load(place)
+        if place.root == LocalId(4) && place.projections.is_empty()));
+
+    let HirStatementKind::Write {
+        target: HirWriteTarget::DefineLocal(comparison_local),
+        value,
+    } = comparison_def.kind
+    else {
+        panic!("expected the comparison definition before the nested call");
+    };
+    assert!(matches!(
+        expression_row(&builder, value).kind,
+        HirExpressionKind::BinOp {
+            op: HirBinOp::Eq,
+            ..
+        }
+    ));
+    let HirStatementKind::Call { target, .. } = &later_call.kind else {
+        panic!("expected the nested call after the comparison");
+    };
+    assert_eq!(*target, CallTarget::Local(FunctionId(1)));
+    let HirStatementKind::Call { target, args, .. } = &dispatch.kind else {
+        panic!("expected dispatch after the staged comparison");
+    };
+    assert_eq!(*target, CallTarget::Local(FunctionId(2)));
+    let args = builder.module.expressions.values(*args);
+    let [whole, comparison, tail] = args else {
+        panic!("expected the original whole argument and two value arguments");
+    };
+    assert_eq!(*whole, operand);
+    let comparison = expression_row(&builder, *comparison);
+    assert_eq!(comparison.value_kind, ValueKind::RValue);
+    assert!(matches!(comparison.kind, HirExpressionKind::Load(place)
+        if place.root == comparison_local && place.projections.is_empty()));
+    assert!(matches!(
+        expression_row(&builder, *tail).kind,
+        HirExpressionKind::Load(_)
+    ));
+}
+
+#[test]
 fn named_call_stages_pins_and_values_in_authored_order_but_passes_abi_slots() {
     let fixture = PreparedHirFixture::new(
         r"Leaf = |item I32|
@@ -2074,6 +2193,8 @@ probe |holder ~Holder, slot ~I32, list {I32}, owner ~I32|:
     let [
         alias_def,
         pin_def,
+        reserve_slot,
+        reserve_alias,
         copy_def,
         fresh_def,
         mark,
@@ -2081,7 +2202,20 @@ probe |holder ~Holder, slot ~I32, list {I32}, owner ~I32|:
         dispatch,
     ] = &block.statements[..]
     else {
-        panic!("expected just the authored alias, three materialisations and three calls");
+        panic!(
+            "expected the authored alias, projected pin, two whole starts, copy, fresh definition and three calls"
+        );
+    };
+    let whole_operand = |statement: &HirStatement, abi_slot, root| {
+        let HirStatementKind::ReserveCallOperand { key, operand } = statement.kind else {
+            panic!("expected a check-only whole start for ABI slot {abi_slot}");
+        };
+        assert_eq!(key.abi_slot, abi_slot);
+        let reserved = module.expressions.expression(operand);
+        assert_eq!(reserved.value_kind, ValueKind::Place);
+        assert!(matches!(reserved.kind, HirExpressionKind::Load(place)
+            if place.root == root && place.projections.is_empty()));
+        operand
     };
     let definition = |statement: &HirStatement| {
         let HirStatementKind::Write {
@@ -2176,6 +2310,8 @@ probe |holder ~Holder, slot ~I32, list {I32}, owner ~I32|:
     };
     assert_eq!(*target, CallTarget::Local(function("consume").id));
     let args = module.expressions.values(*args);
+    assert_eq!(args[1], whole_operand(reserve_slot, 1, slot));
+    assert_eq!(args[6], whole_operand(reserve_alias, 6, alias));
     let expected = [
         (marker, ValueKind::RValue),
         (slot, ValueKind::Place),

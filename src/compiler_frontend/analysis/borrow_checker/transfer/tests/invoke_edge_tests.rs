@@ -1279,3 +1279,67 @@ fn invoke_success_observes_entry_member_and_rebases_lookup_payload() {
         }
     }
 }
+
+#[test]
+fn held_operands_merge_by_outcome_and_survive_retirement() {
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::{
+        AccessFootprint, HeldCallOperand, PlaceUse,
+    };
+    use crate::compiler_frontend::hir::statements::{CallOperandKey, CallOperandSiteId};
+    let key = CallOperandKey {
+        site: CallOperandSiteId(1),
+        abi_slot: 0,
+    };
+    let held = || HeldCallOperand {
+        key,
+        access: Some(AccessFootprint::cells(
+            AddressSet::from_cells([CellId::Slot(WrapperId::current(0))], Coverage::Complete),
+            PlaceUse::Acquire,
+        )),
+        actor: Some(0),
+        presentation: Some(WrapperId::current(0)),
+        issue: None,
+        start_order: 4,
+    };
+    let fresh = || {
+        let mut state = BorrowState::new_uninitialized(2);
+        state.initialize_parameter(0);
+        state.hold_call_operand(held());
+        state
+    };
+    let replay = |mut state: BorrowState, close: bool| {
+        if close {
+            state.close_call_operand_site(key.site);
+        }
+        state
+    };
+    for (close_success, close_failure) in
+        [(false, false), (false, true), (true, false), (true, true)]
+    {
+        let entry = fresh();
+        let mut success = replay(entry.clone(), close_success);
+        let failure = replay(entry, close_failure);
+        success.join_in_place(&failure);
+        assert_eq!(
+            success.held_call_operand(key).is_some(),
+            !close_success && !close_failure,
+            "{close_success}/{close_failure}",
+        );
+        assert_eq!(
+            success.held_call_operands().count(),
+            usize::from(!close_success || !close_failure),
+            "{close_success}/{close_failure}",
+        );
+    }
+    let mut retired = fresh();
+    retired.retire_binding_allocation(0, 9);
+    let held = retired
+        .held_call_operand(key)
+        .expect("retirement does not close");
+    let prior = WrapperId::current(0).retired(|_| true);
+    assert_eq!(held.presentation, Some(prior));
+    assert_eq!(
+        held.access.as_ref().unwrap().address.cells(),
+        &[CellId::Slot(prior)]
+    );
+}

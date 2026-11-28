@@ -7,6 +7,7 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalFunctionId};
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
+use crate::compiler_frontend::hir::hir_side_table::CallOperandCallee;
 use crate::compiler_frontend::hir::terminators::HirFallibleOperation;
 use crate::compiler_frontend::source::SourceSpan;
 
@@ -25,14 +26,20 @@ impl<'a> HirBuilder<'a> {
         error_type_id: TypeId,
         span: &Option<SourceSpan>,
     ) -> Result<EmittedFallibleResults, HirConstructionFailure> {
-        let args = self.lower_invoke_arguments(args, receiver, span)?;
+        let (args, site) = self.lower_invoke_arguments(
+            CallOperandCallee::Callable(CallTarget::External(id)),
+            args,
+            receiver,
+            span,
+        )?;
         let types = self.lower_call_result_types(result_type_ids)?;
         let error = self.lower_type_id(error_type_id)?;
-        let mut results = self.emit_fallible_operation(
+        let mut results = self.emit_fallible_call_operation(
             HirFallibleOperation::Call {
                 target: CallTarget::External(id),
                 args,
             },
+            site,
             &types,
             error,
             span,

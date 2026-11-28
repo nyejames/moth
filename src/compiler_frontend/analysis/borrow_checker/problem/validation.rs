@@ -566,7 +566,6 @@ pub(super) fn validate(problem: &BorrowProblem) -> Result<(), InfrastructureFail
                 call
             )));
         };
-        arguments.sort_by_key(|(_, _, event_id)| event_locations[event_id]);
         if arguments.len() != effect_arguments.len() {
             return Err(internal_failure(format!(
                 "granular argument events for call {:?} do not exactly match its CallEffect",
@@ -582,12 +581,10 @@ pub(super) fn validate(problem: &BorrowProblem) -> Result<(), InfrastructureFail
                 call
             )));
         };
-        for (expected_index, (index, argument, event_id)) in arguments.iter().enumerate() {
-            let expected_index = u32::try_from(expected_index)
-                .map_err(|_| internal_failure("granular call argument index exceeds u32::MAX"))?;
-            if *index != expected_index
-                || effect_arguments.get(expected_index as usize) != Some(argument)
-            {
+        // Sort validation rows, not events: authored evaluation order can differ from ABI order.
+        arguments.sort_unstable_by_key(|(index, _, _)| *index);
+        for (slot, (index, argument, event_id)) in arguments.iter().enumerate() {
+            if *index as usize != slot || effect_arguments.get(slot) != Some(argument) {
                 return Err(internal_failure(format!(
                     "granular argument events for call {:?} do not exactly match its CallEffect",
                     call
@@ -717,6 +714,12 @@ pub(super) fn validate(problem: &BorrowProblem) -> Result<(), InfrastructureFail
                         "call argument use {:?} has an access kind inconsistent with its event",
                         argument.use_id
                     )));
+                }
+                if argument.reserve_then_activate && argument.access != super::AccessKind::Exclusive
+                {
+                    return Err(internal_failure(
+                        "only an exclusive call argument can reserve before activation",
+                    ));
                 }
                 if use_row.point != event.point || use_row.place != argument.place {
                     return Err(internal_failure(format!(

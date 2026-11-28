@@ -901,6 +901,7 @@ fn unknown_provenance_problem() -> BorrowProblem {
                     argument: CallArgument {
                         place: PlaceId::new(0),
                         access: AccessKind::Shared,
+                        reserve_then_activate: false,
                         use_id: UseId::new(0),
                     },
                 },
@@ -914,6 +915,7 @@ fn unknown_provenance_problem() -> BorrowProblem {
                     arguments: vec![CallArgument {
                         place: PlaceId::new(0),
                         access: AccessKind::Shared,
+                        reserve_then_activate: false,
                         use_id: UseId::new(0),
                     }]
                     .into_boxed_slice(),
