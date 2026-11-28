@@ -214,17 +214,8 @@ macro_rules! counter_observation {
 // ---------------------------------------------------------------------------
 
 /// Probe whether the current command collects a typed metric, without starting a clock.
-#[macro_export]
-#[cfg(feature = "timers")]
-macro_rules! timing_metric_active {
-    ($metric:expr $(,)?) => {{ $crate::timing::enabled::runtime::metric_active($metric) }};
-}
-
-#[macro_export]
-#[cfg(not(feature = "timers"))]
-macro_rules! timing_metric_active {
-    ($metric:expr $(,)?) => {{ false }};
-}
+#[cfg(feature = "detailed_timers")]
+pub(crate) use enabled::runtime::metric_active as timing_metric_active;
 
 /// Time one expression and record a stable metric.
 ///
@@ -477,19 +468,6 @@ macro_rules! capture_command_duration {
 macro_rules! capture_command_duration {
     ($metric:expr, $start:expr $(,)?) => {{ $start.elapsed() }};
 }
-
-/// Measure an explicitly requested test operation without using the production collector.
-#[cfg(test)]
-macro_rules! measure_test_wall_clock {
-    ($expression:expr $(,)?) => {{
-        let start = ::std::time::Instant::now();
-        let value = $expression;
-        (value, start.elapsed())
-    }};
-}
-
-#[cfg(test)]
-pub(crate) use measure_test_wall_clock;
 
 // ---------------------------------------------------------------------------
 //  Shared test-serialization lock

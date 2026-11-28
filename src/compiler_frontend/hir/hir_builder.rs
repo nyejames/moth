@@ -35,9 +35,10 @@ use crate::compiler_frontend::hir::failure_facts::{
     HirFastUseProvenance, HirSkippedSourceEvidence,
 };
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionOriginLookup};
+#[cfg(feature = "benchmark_counters")]
+use crate::compiler_frontend::hir::hir_side_table::CallOperandStageKind;
 use crate::compiler_frontend::hir::hir_side_table::{
-    CallOperandDispatch, CallOperandEdge, CallOperandStageKind, CallOperandSuccessor, HirLocation,
-    HirSideTable,
+    CallOperandDispatch, CallOperandEdge, CallOperandSuccessor, HirLocation, HirSideTable,
 };
 use crate::compiler_frontend::hir::ids::{
     BlockId, ChoiceId, FieldId, FunctionId, HirNodeId, LocalId, RegionId, StructId,
@@ -46,9 +47,12 @@ use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::regions::HirRegion;
 use crate::compiler_frontend::hir::statements::{CallOperandSiteId, HirStatement};
 use crate::compiler_frontend::hir::terminators::HirTerminator;
-use crate::compiler_frontend::hir::utils::try_for_each_call_operand_successor;
+use crate::compiler_frontend::hir::utils::{is_terminal, try_for_each_call_operand_successor};
 use crate::compiler_frontend::hir::validation::validate_hir_module;
-use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
+#[cfg(feature = "benchmark_counters")]
+use crate::compiler_frontend::instrumentation::{
+    FrontendCounter, add_frontend_counter, frontend_counters_active,
+};
 use crate::compiler_frontend::module_metadata::{HirLoweringMetadata, HirLoweringResult};
 use crate::compiler_frontend::paths::module_resources::{ModuleResourceTable, ResourceId};
 use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
@@ -858,6 +862,7 @@ impl<'a> HirBuilder<'a> {
             return Err(error.into());
         }
 
+        #[cfg(feature = "benchmark_counters")]
         record_hir_counters(&self.module);
 
         Ok(HirLoweringResult {
@@ -1070,25 +1075,12 @@ impl<'a> HirBuilder<'a> {
             }
             Ok(())
         };
-        match terminator {
-            HirTerminator::NeverCall { .. }
-            | HirTerminator::Return(_)
-            | HirTerminator::ReturnError(_)
-            | HirTerminator::RuntimeFailure { .. }
-            | HirTerminator::AssertFailure { .. } => {
-                record_exits(CallOperandSuccessor::Terminal, None)
-            }
-            HirTerminator::Jump { .. }
-            | HirTerminator::If { .. }
-            | HirTerminator::Invoke { .. }
-            | HirTerminator::Match { .. }
-            | HirTerminator::Break { .. }
-            | HirTerminator::Continue { .. }
-            | HirTerminator::Uninitialized => {
-                try_for_each_call_operand_successor(terminator, |successor, target| {
-                    record_exits(successor, Some(target))
-                })
-            }
+        if is_terminal(terminator) {
+            record_exits(CallOperandSuccessor::Terminal, None)
+        } else {
+            try_for_each_call_operand_successor(terminator, |successor, target| {
+                record_exits(successor, Some(target))
+            })
         }
     }
 
@@ -1340,7 +1332,12 @@ impl<'a> HirBuilder<'a> {
     }
 }
 
+#[cfg(feature = "benchmark_counters")]
 fn record_hir_counters(module: &HirModule) {
+    if !frontend_counters_active() {
+        return;
+    }
+
     add_frontend_counter(FrontendCounter::HirBlockCount, module.blocks.len());
     add_frontend_counter(FrontendCounter::HirFunctionCount, module.functions.len());
 

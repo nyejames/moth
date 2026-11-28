@@ -4731,98 +4731,243 @@ probe |ready Bool| -> I32:
 
 #[test]
 fn cold_and_refresh_scope_receipts_match_for_each_outcome() {
-    use crate::compiler_frontend::external_packages::CallTarget;
-    use crate::compiler_frontend::hir::hir_side_table::{
-        CallOperandCallee, CallOperandEdge, CallOperandSuccessor,
+    use crate::compiler_frontend::analysis::borrow_checker::{
+        engine::BorrowChecker,
+        state::{BorrowState, CellId, WrapperId},
+        transfer::{
+            OperationView, SparseBlockView, facts::ValueFactBuffer, transfer_block,
+            transfer_sparse_block,
+        },
+        types::BorrowCheckReport,
     };
-    use crate::compiler_frontend::hir::terminators::HirTerminator;
-    use crate::compiler_frontend::public_call_summary::FunctionReturnAliasSummary;
+    use crate::compiler_frontend::hir::hir_side_table::{
+        CallOperandCallee, CallOperandDispatch, CallOperandEdge, CallOperandStageKind,
+        CallOperandSuccessor,
+    };
+    use crate::compiler_frontend::hir::terminators::HirFallibleOperation;
+    use crate::compiler_frontend::hir::validate_hir_module;
 
-    let cases = [
-        ("success_only", "probe |n I32| -> I32:\n    return n\n;\n"),
+    for (body, expected) in [
+        ("    return n\n", [true, false]),
+        ("    return! Error(\"no\")\n", [false, true]),
         (
-            "failure_only",
-            "probe |n I32| -> I32, Error!:\n    return! Error(\"no\")\n;\n",
+            "    if n is 0:\n        return! Error(\"no\")\n    ;\n    return n\n",
+            [true, true],
         ),
-        (
-            "both",
-            "probe |n I32| -> I32, Error!:\n    if n is 0:\n        return! Error(\"no\")\n    ;\n    return n\n;\n",
-        ),
-        ("pending", "probe |n I32| -> I32:\n    return probe(n)\n;\n"),
-    ];
-    for (name, source) in cases {
-        let mut fixture = PreparedHirFixture::new(source);
-        let probe = fixture
-            .hir
-            .functions
-            .iter()
-            .find(|function| {
-                fixture
-                    .hir
-                    .side_table
-                    .function_name_path(function.id)
-                    .is_some_and(|path| {
-                        fixture
-                            .paths
-                            .component(path)
-                            .is_some_and(|component| fixture.strings.resolve(component) == "probe")
-                    })
-            })
-            .expect(name)
-            .id;
-        let invoke = fixture.hir.blocks.iter().find_map(|block| {
-            matches!(block.terminator, HirTerminator::Invoke { .. }).then_some(block.id)
-        });
-        if let Some(invoke) = invoke {
-            let site = fixture
-                .hir
-                .side_table
-                .call_operands_mut()
-                .insert_site(
-                    probe,
-                    CallOperandCallee::Callable(CallTarget::Local(probe)),
-                    1,
-                    None,
-                )
-                .expect("synthetic abandoning site");
-            fixture
-                .hir
-                .side_table
-                .call_operands_mut()
-                .set_exits(
-                    CallOperandEdge {
-                        source: invoke,
-                        successor: CallOperandSuccessor::InvokeFailure,
-                    },
-                    &[site],
-                )
-                .expect("failure exit");
+        ("    return later(n)!\n", [false, false]),
+    ] {
+        let source = format!(
+            r#"observe |target ~I32, amount I32| -> I32:
+    return target + amount
+;
+later |n I32| -> I32, Error!:
+{body};
+probe |slot ~I32, n I32| -> I32:
+    result = observe(~slot, later(n)) catch:
+        ~slot = 3
+        then 0
+    ;
+    ~slot = 4
+    return result
+;
+"#
+        );
+        let fixture = PreparedHirFixture::new(&source);
+        let module = &fixture.hir;
+        validate_hir_module(module, &module.type_environment, &fixture.packages).unwrap();
+        let function_index = |name| {
+            module
+                .functions
+                .iter()
+                .position(|function| {
+                    module.side_table.resolve_function_name(
+                        function.id,
+                        &fixture.paths,
+                        &fixture.strings,
+                    ) == Some(name)
+                })
+                .expect("authored function")
+        };
+        let probe_index = function_index("probe");
+        let probe = &module.functions[probe_index];
+        let later = module.functions[function_index("later")].id;
+        let observe = module.functions[function_index("observe")].id;
+        let projection = fixture.type_projection();
+        let make_checker = || {
+            BorrowChecker::new(
+                module,
+                &module.type_environment,
+                &fixture.packages,
+                &fixture.paths,
+                &fixture.strings,
+            )
+            .with_type_projection(&projection)
+        };
+        let mut cold = make_checker();
+        let mut refreshed = make_checker();
+        cold.build_public_call_summaries().unwrap();
+        let mut metadata = seed_call_summaries(module, &fixture.paths, &fixture.strings).unwrap();
+        let pending = expected == [false, false];
+        if pending {
+            // The all-recursive body stabilizes to Known(bottom). Use its declaration seed
+            // at this call so the test exercises the distinct, genuinely unresolved case.
+            assert_eq!(
+                metadata.analysis.public_call_summaries[&later].return_alias,
+                FunctionReturnAliasSummary::Pending
+            );
         }
-        let cold = summarize_prepared_call_allocations(&fixture).expect(name);
-        let mut refresh =
-            seed_call_summaries(&fixture.hir, &fixture.paths, &fixture.strings).expect(name);
         stabilize_call_metadata(
-            &fixture.hir,
-            &fixture.hir.type_environment,
+            module,
+            &module.type_environment,
             &fixture.packages,
             &fixture.paths,
             &fixture.strings,
-            &fixture.type_projection(),
-            &mut refresh,
+            &projection,
+            &mut metadata,
             None,
         )
-        .expect(name);
-        let receipt = |summary: &FunctionReturnAliasSummary| match summary {
-            FunctionReturnAliasSummary::Pending => None,
-            FunctionReturnAliasSummary::Known(facts) => {
-                Some((facts.success.can_return(), facts.error.can_return()))
-            }
+        .unwrap();
+        refreshed.public_call_summaries = metadata.analysis.public_call_summaries;
+        if pending {
+            cold.public_call_summaries
+                .get_mut(&later)
+                .unwrap()
+                .return_alias = FunctionReturnAliasSummary::Pending;
+            refreshed
+                .public_call_summaries
+                .get_mut(&later)
+                .unwrap()
+                .return_alias = FunctionReturnAliasSummary::Pending;
+        }
+
+        let schedule = module.side_table.call_operands();
+        let (producer, success, failure) = module
+            .blocks
+            .iter()
+            .find_map(|block| match &block.terminator {
+                HirTerminator::Invoke {
+                    operation: HirFallibleOperation::Call { target, .. },
+                    success,
+                    failure,
+                    ..
+                } if *target == CallTarget::Local(later) && block.id == probe.entry => {
+                    Some((block, *success, *failure))
+                }
+                _ => None,
+            })
+            .expect("nested invoke in probe");
+        let [site_id] = schedule.exits(CallOperandEdge {
+            source: failure,
+            successor: CallOperandSuccessor::Jump,
+        }) else {
+            panic!("failure adapter must leave the outer call scope");
         };
+        let site = schedule.site(*site_id).unwrap();
         assert_eq!(
-            receipt(&cold.analysis.public_call_summaries[&probe].return_alias),
-            receipt(&refresh.analysis.public_call_summaries[&probe].return_alias),
-            "{name}",
+            site.callee,
+            CallOperandCallee::Callable(CallTarget::Local(observe))
         );
-        run_prepared_borrow_checker(&fixture).expect(name);
+        let stage = site.stages().next().expect("staged whole operand");
+        assert_eq!(stage.kind, CallOperandStageKind::Whole);
+        let Some(CallOperandDispatch::Statement(dispatch)) = site.dispatch else {
+            panic!("expected the outer call's statement dispatch");
+        };
+        let reachable = cold.collect_reachable_blocks(probe).unwrap();
+        let layout = cold.build_function_layout(probe, &reachable).unwrap();
+        let slot = layout.index_of(probe.params[0]).unwrap();
+        let mut entry = BorrowState::new_uninitialized(layout.local_count());
+        for parameter in &probe.params {
+            entry.initialize_parameter(layout.index_of(*parameter).unwrap());
+        }
+        let mut receipts = Vec::new();
+        for checker in [&mut cold, &mut refreshed] {
+            let mut state = entry.independent_test_state();
+            let context = checker.transfer_context(probe.id);
+            let transfer = transfer_block(
+                &context,
+                &layout,
+                producer,
+                &mut state,
+                &mut ValueFactBuffer::new(layout.local_count()),
+            );
+            let held = state
+                .held_call_operand(stage.key)
+                .expect("scope survives nested invoke");
+            assert_eq!(held.actor, Some(slot));
+            assert_eq!(
+                held.access.as_ref().unwrap().address.definite(),
+                Some(CellId::Slot(WrapperId::current(slot))),
+                "{body}"
+            );
+            if pending {
+                assert_infrastructure_error_contains(
+                    &transfer.unwrap_err(),
+                    InfrastructureFailureKind::Internal,
+                    &["Unsolved typed call reached mandatory borrow validation"],
+                );
+                let orders: Vec<_> = producer
+                    .statements
+                    .iter()
+                    .map(|statement| layout.statement_order_or_unknown(statement.id))
+                    .collect();
+                let positions: Vec<_> = (0..orders.len()).collect();
+                let exits = transfer_sparse_block(
+                    &context,
+                    SparseBlockView {
+                        operations: OperationView::from_layout(&layout),
+                        statement_orders: &orders,
+                        statement_positions: &positions,
+                        scheduled_positions: &[],
+                        terminator_order: layout.terminator_order_or_unknown(producer.id),
+                        transfer_terminator: true,
+                        scheduled_terminator: false,
+                        structural_calls: &[],
+                        structural_terminator: None,
+                        call_components: None,
+                    },
+                    producer,
+                    std::rc::Rc::new(entry.independent_test_state()),
+                    &mut Default::default(),
+                )
+                .unwrap();
+                assert!(
+                    exits.is_empty(),
+                    "a pending invoke has no settled successor"
+                );
+                receipts.push((held.clone(), None));
+                continue;
+            }
+            let stats = transfer.unwrap();
+            assert_eq!(
+                [
+                    !stats.invoke.success.unreachable,
+                    !stats.invoke.error.unreachable
+                ],
+                expected,
+                "{body}"
+            );
+            assert!(!stats.deferred, "{body}");
+            let mut report = BorrowCheckReport::default();
+            checker
+                .analyze_function(probe_index, &mut report)
+                .expect("writes after abandonment and after dispatch are both legal");
+            let facts = report.analysis;
+            assert!(facts.statement_facts.contains_key(&stage.statement));
+            assert_eq!(
+                facts.statement_facts.contains_key(&dispatch),
+                expected[0],
+                "{body}"
+            );
+            assert_eq!(
+                [success, failure].map(|block| facts.block_entry_states.contains_key(&block)),
+                expected,
+                "{body}"
+            );
+            receipts.push((
+                held.clone(),
+                Some((stats.statement_facts, stats.terminator_fact)),
+            ));
+        }
+        assert_eq!(receipts[0], receipts[1], "{body}");
     }
 }

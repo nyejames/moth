@@ -93,12 +93,19 @@ pub(crate) enum FrontendCounter {
     PublicFoldedValueConversions,
     HirStaticBoolIfNodes,
     HirRuntimeIfNodes,
+    #[cfg(feature = "benchmark_counters")]
     HirBlockCount,
+    #[cfg(feature = "benchmark_counters")]
     HirStatementCount,
+    #[cfg(feature = "benchmark_counters")]
     HirFunctionCount,
+    #[cfg(feature = "benchmark_counters")]
     HirAuthoredProjectedPins,
+    #[cfg(feature = "benchmark_counters")]
     HirAuthoredSharedPins,
+    #[cfg(feature = "benchmark_counters")]
     HirAuthoredWholeStarts,
+    #[cfg(feature = "benchmark_counters")]
     HirAuthoredStagedValues,
     // Dense store allocation observations, recorded at the final structural freeze.
     #[cfg_attr(not(feature = "benchmark_counters"), allow(dead_code))]
@@ -157,12 +164,19 @@ pub(crate) enum FrontendCounter {
     BorrowMatcherProductVisits,
     #[cfg(feature = "benchmark_counters")]
     BorrowCapturePostVisits,
+    #[cfg(feature = "benchmark_counters")]
     BorrowIndexEntryPorts,
+    #[cfg(feature = "benchmark_counters")]
     BorrowIndexAccessIncidences,
+    #[cfg(feature = "benchmark_counters")]
     BorrowIndexReachIncidences,
+    #[cfg(feature = "benchmark_counters")]
     BorrowIndexSelectorIncidences,
+    #[cfg(feature = "benchmark_counters")]
     BorrowIndexCompatibilityCandidates,
+    #[cfg(feature = "benchmark_counters")]
     BorrowIndexSupportCandidates,
+    #[cfg(feature = "benchmark_counters")]
     BorrowIndexReverseVisits,
     BorrowArgumentPlansScanned,
     BorrowOptionalTransferCandidatesBeforeEligibility,

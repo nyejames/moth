@@ -21,6 +21,8 @@ use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::AccessF
 use crate::compiler_frontend::analysis::borrow_checker::types::LocalMode;
 use crate::compiler_frontend::hir::ids::BlockId;
 use crate::compiler_frontend::hir::statements::CallOperandSiteId;
+#[cfg(feature = "benchmark_counters")]
+use crate::compiler_frontend::instrumentation::add_frontend_counter_lazy;
 use crate::compiler_frontend::instrumentation::{
     FrontendCounter, add_frontend_counter, increment_frontend_counter,
 };
@@ -387,10 +389,10 @@ struct EdgeRows {
 
 impl Clone for EdgeRows {
     fn clone(&self) -> Self {
-        add_frontend_counter(
-            FrontendCounter::BorrowReachIndexMaintenanceRows,
-            self.incidence_row_count(),
-        );
+        #[cfg(feature = "benchmark_counters")]
+        add_frontend_counter_lazy(FrontendCounter::BorrowReachIndexMaintenanceRows, || {
+            self.incidence_row_count()
+        });
         Self {
             groups: self.groups.clone(),
             by_base: self.by_base.clone(),
@@ -405,6 +407,7 @@ impl EdgeRows {
         self.groups.values().flatten()
     }
 
+    #[cfg(feature = "benchmark_counters")]
     fn incidence_row_count(&self) -> usize {
         self.children.len()
             + self.incoming.len()
@@ -512,12 +515,14 @@ impl EdgeRows {
                 *existing != before
             }
             Err(position) => {
-                let moved = if rows.len() == rows.capacity() {
-                    rows.len()
-                } else {
-                    rows.len() - position
-                };
-                add_frontend_counter(FrontendCounter::BorrowPublisherGroupRowsMoved, moved + 1);
+                #[cfg(feature = "benchmark_counters")]
+                add_frontend_counter_lazy(FrontendCounter::BorrowPublisherGroupRowsMoved, || {
+                    if rows.len() == rows.capacity() {
+                        rows.len() + 1
+                    } else {
+                        rows.len() - position + 1
+                    }
+                });
                 rows.insert(position, edge);
                 self.index_edge(table, edge);
                 true
@@ -3470,14 +3475,6 @@ impl BorrowState {
 
     pub(in super::super) fn projected_cell_is_exact(&self, holder: AllocId, key: FieldKey) -> bool {
         matches!(key, FieldKey::Field(_) | FieldKey::Payload { .. }) && self.alloc_singular(holder)
-    }
-
-    pub(in super::super) fn has_captured_projection(&self, holder: AllocId, key: FieldKey) -> bool {
-        !self.layer.edges.group(holder, key).is_empty()
-            || !self
-                .layer
-                .contents(CellId::Projected(holder, key))
-                .is_empty()
     }
 
     fn slot_roots(&self, wrapper: WrapperId) -> &RootSet {

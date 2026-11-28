@@ -1,4 +1,4 @@
-use super::{BorrowChecker, IndexCounts, SparseFunction, build_sparse_index_for_test};
+use super::{BorrowChecker, SparseFunction, build_sparse_index_for_test};
 use crate::compiler_frontend::analysis::borrow_checker::OptionalTransferStatus;
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::functions::HirFunction;
@@ -9,13 +9,9 @@ use crate::compiler_frontend::public_call_summary::typed::{
     Post, TypedCallAllocationFacts, ValueSource,
 };
 use crate::compiler_frontend::public_call_summary::{CallField, FunctionReturnAliasSummary};
-use crate::compiler_frontend::tests::external_package_support::default_external_package_registry;
-use crate::compiler_frontend::tests::hir_fixture_support::{PreparedHirFixture, lower_hir};
-use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
-use crate::timing::measure_test_wall_clock;
+use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
 use rustc_hash::FxHashMap;
 use std::convert::Infallible;
-use std::path::Path;
 
 #[test]
 fn entry_identity_presentations_respect_transitive_equality() {
@@ -368,182 +364,6 @@ choose |target ~Holder, take Bool, step Bool, hidden I32, entry_only I32, incomi
 }
 
 #[test]
-#[ignore = "reads locally generated sparse-index measurement inputs"]
-fn measure_sparse_index_from_generated_hir() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tmp/bc06-review/b2x/measure");
-    for family in ["scalar", "independent", "correlated", "receivers"] {
-        let mut previous = None::<IndexCounts>;
-        for size in [16, 64, 256] {
-            let name = format!("{family}-{size}");
-            let path = root.join(&name).join("@entry.moth");
-            let source = std::fs::read_to_string(&path)
-                .unwrap_or_else(|error| panic!("reading {}: {error}", path.display()));
-
-            // Parse source text with the harness's synthetic module identity.
-            // The on-disk family names are never interpreted as Moth identifiers.
-            let ((ast, mut paths, mut strings, packages), parse_time) = measure_test_wall_clock!({
-                let (ast, paths, mut strings) = parse_single_file_ast(&source);
-                let packages = default_external_package_registry(&mut strings);
-                (ast, paths, strings, packages)
-            });
-            let (hir, hir_time) =
-                measure_test_wall_clock!(lower_hir(ast, &mut strings, &mut paths, &packages));
-            let mut checker;
-            let (indexes, builder_time) = measure_test_wall_clock!({
-                checker =
-                    BorrowChecker::new(&hir, &hir.type_environment, &packages, &paths, &strings);
-                build_sparse_index_for_test(&mut checker).unwrap()
-            });
-
-            let mut work = IndexCounts::default();
-            let mut ports = 0;
-            let mut guards = 0;
-            let mut conditional_supports = 0;
-            let mut conditional_arms = 0;
-            for index in indexes.values() {
-                work += index.counts;
-                ports += index.ports.len();
-                guards += index.guards.len();
-                conditional_supports += index.conditional_supports.len();
-                conditional_arms += index.conditional_arm_count;
-            }
-            let statements = hir
-                .blocks
-                .iter()
-                .map(|block| block.statements.len())
-                .sum::<usize>();
-            eprintln!(
-                "{name}: parse={parse_time:?} lower_hir={hir_time:?} sparse_builder={builder_time:?} hir_functions={} hir_blocks={} hir_statements={statements} ports={ports} guards={guards} conditional_supports={conditional_supports} conditional_arms={conditional_arms} work={work:?}",
-                hir.functions.len(),
-                hir.blocks.len()
-            );
-            assert!(work.blocks <= hir.blocks.len(), "{name}: {work:?}");
-            assert!(work.statements <= statements, "{name}: {work:?}");
-            assert_eq!(work.index_builds, hir.functions.len(), "{name}: {work:?}");
-            if let Some(earlier) = previous {
-                for (label, now, before) in [
-                    ("blocks", work.blocks, earlier.blocks),
-                    ("statements", work.statements, earlier.statements),
-                    ("arguments", work.arguments, earlier.arguments),
-                    ("access", work.access_incidences, earlier.access_incidences),
-                    (
-                        "selector",
-                        work.selector_incidences,
-                        earlier.selector_incidences,
-                    ),
-                    ("reach", work.reach_incidences, earlier.reach_incidences),
-                    (
-                        "compatibility",
-                        work.compatibility_candidates,
-                        earlier.compatibility_candidates,
-                    ),
-                    (
-                        "support",
-                        work.support_candidates,
-                        earlier.support_candidates,
-                    ),
-                    ("reverse", work.reverse_visits, earlier.reverse_visits),
-                ] {
-                    let bound = if family == "receivers" && label != "arguments" {
-                        before
-                    } else {
-                        4 * before
-                    };
-                    assert!(
-                        now <= bound,
-                        "{name}: {label} raw work grew from {before} to {now}"
-                    );
-                }
-            }
-            previous = Some(work);
-
-            let named_index = |name: &str| &indexes[&named_function(&checker, name).id];
-            match family {
-                "scalar" => {
-                    assert_eq!(guards, 0, "{name}");
-                    for index in indexes.values() {
-                        assert!(
-                            index.ports.iter().all(|port| matches!(port,
-                            super::EntryPort::Value { path, .. } if path.is_empty())),
-                            "{name}"
-                        );
-                    }
-                    assert_eq!(work.compatibility_candidates, 0, "{name}");
-                    assert!(work.reverse_visits <= 100 * size, "{name}: {work:?}");
-                }
-                "independent" => {
-                    let index = named_index("choose");
-                    eprintln!(
-                        "  choose: ports={} guarded_tests={} conditional_supports={} conditional_arms={} work={:?}",
-                        index.ports.len(),
-                        index.guards.len(),
-                        index.conditional_supports.len(),
-                        index.conditional_arm_count,
-                        index.counts
-                    );
-                    assert_eq!(index.conditional_supports.len(), size, "{name}");
-                    assert_eq!(index.conditional_arm_count, 2 * size, "{name}");
-                    assert_eq!(index.counts.compatibility_candidates, 0, "{name}");
-                    assert!(index.ports.len() <= 4 * size, "{name}");
-                    assert!(
-                        index.counts.support_candidates <= 16 * size,
-                        "{name}: {:?}",
-                        index.counts
-                    );
-                    assert!(
-                        index.counts.reverse_visits <= 96 * size,
-                        "{name}: {:?}",
-                        index.counts
-                    );
-                }
-                "correlated" => {
-                    let index = named_index("change");
-                    eprintln!(
-                        "  change: ports={} guarded_tests={} conditional_supports={} work={:?}",
-                        index.ports.len(),
-                        index.guards.len(),
-                        index.conditional_supports.len(),
-                        index.counts
-                    );
-                    assert_eq!(index.guards.len(), 1, "{name}");
-                    assert_eq!(index.conditional_supports.len(), 1, "{name}");
-                    assert_eq!(index.counts.compatibility_candidates, size, "{name}");
-                    assert!(index.ports.len() <= 2 * size + 8, "{name}");
-                    assert!(
-                        index.counts.support_candidates <= 24 * size,
-                        "{name}: {:?}",
-                        index.counts
-                    );
-                }
-                "receivers" => {
-                    let index = named_index("forward");
-                    eprintln!(
-                        "  forward: ports={} guarded_tests={} conditional_supports={} work={:?}",
-                        index.ports.len(),
-                        index.guards.len(),
-                        index.conditional_supports.len(),
-                        index.counts
-                    );
-                    assert_eq!(index.guards.len(), 1, "{name}");
-                    assert!(index.ports.len() <= 8, "{name}");
-                    assert!(
-                        index.ports.iter().all(|port| match port {
-                            super::EntryPort::Value { parameter, .. }
-                            | super::EntryPort::Wrapper(parameter)
-                            | super::EntryPort::Immediate(parameter)
-                            | super::EntryPort::Terminal(parameter) => *parameter == 0,
-                            super::EntryPort::Edge(..) => true,
-                        }),
-                        "{name}"
-                    );
-                }
-                _ => unreachable!(),
-            }
-        }
-    }
-}
-
-#[test]
 fn sparse_supports_couple_shared_control_without_merging_independent_diamonds() {
     let source = r#"
 LeftHolder = |items {I32}|
@@ -831,7 +651,7 @@ forward |take Bool| -> !:
             });
             assert!(successors.is_empty());
             let snapshot = super::Snapshot::collect(checker, function).unwrap();
-            let cfg = super::SparseCfg::new(checker, &snapshot, |_| false, false, &mut 0);
+            let cfg = super::SparseCfg::new(checker, &snapshot, |_| false, false, |_| ());
             for call in &snapshot.calls {
                 let index = snapshot
                     .blocks

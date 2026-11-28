@@ -40,6 +40,7 @@ use crate::compiler_frontend::hir::statements::{
 };
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 use crate::compiler_frontend::hir::utils::for_each_terminator_target;
+#[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::frontend_counters::{
     FrontendCounter, add_frontend_counter,
 };
@@ -78,7 +79,6 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseFunction
     #[cfg(test)]
     pub(super) conditional_supports: BTreeSet<SupportId>,
     #[cfg(test)]
-    pub(super) conditional_arm_count: usize,
     pub(super) counts: IndexCounts,
     transfer: Rc<SparseTransferIndex>,
     envelope: BTreeMap<(usize, Box<[CallField]>, DemandKind), SupportId>,
@@ -354,10 +354,20 @@ impl SparseTransferIndex {
                 .chain(result.scheduled_positions.keys().copied())
                 .map(|block| result.ranks[&block]),
         );
-        let cfg = SparseCfg::new(checker, snapshot, |_| false, false, &mut 0);
+        let cfg = SparseCfg::new(
+            checker,
+            snapshot,
+            |_| false,
+            false,
+            #[cfg(any(test, feature = "benchmark_counters"))]
+            |_| (),
+        );
         result.recurring = Rc::new(cyclic_blocks(&result.successors));
         if result.recurring.is_empty() {
-            let parents = cfg.postdominators(&mut 0);
+            let parents = cfg.postdominators(
+                #[cfg(any(test, feature = "benchmark_counters"))]
+                |_| (),
+            );
             let immediate: FxHashMap<_, _> = snapshot
                 .blocks
                 .iter()
@@ -2129,12 +2139,26 @@ pub(super) enum CompatibilityConstraint {
     Reach(Vec<PortId>),
 }
 
+macro_rules! count_index_work {
+    ($count:expr) => {{
+        #[cfg(any(test, feature = "benchmark_counters"))]
+        {
+            $count;
+        }
+    }};
+}
+
+#[cfg(any(test, feature = "benchmark_counters"))]
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct IndexCounts {
+    #[cfg(test)]
     pub(super) blocks: usize,
+    #[cfg(test)]
     pub(super) index_builds: usize,
+    #[cfg(test)]
     pub(super) statements: usize,
     /// HIR operands counted once per snapshot, not probes on every build.
+    #[cfg(test)]
     pub(super) arguments: usize,
     pub(super) access_incidences: usize,
     pub(super) selector_incidences: usize,
@@ -2144,6 +2168,7 @@ pub(super) struct IndexCounts {
     pub(super) reverse_visits: usize,
 }
 
+#[cfg(test)]
 impl std::ops::AddAssign for IndexCounts {
     fn add_assign(&mut self, other: Self) {
         self.blocks += other.blocks;
@@ -2159,6 +2184,7 @@ impl std::ops::AddAssign for IndexCounts {
     }
 }
 
+#[cfg(feature = "benchmark_counters")]
 impl IndexCounts {
     fn record(self, entry_ports: usize) {
         use FrontendCounter::*;
@@ -2244,6 +2270,7 @@ struct Snapshot<'a> {
     definitions: FxHashMap<LocalId, Vec<(IndexedSite, Input)>>,
     aliases: FxHashMap<LocalId, Vec<HirPlace>>,
     calls: Vec<IndexedCall<'a>>,
+    #[cfg(test)]
     counts: IndexCounts,
 }
 
@@ -2256,7 +2283,10 @@ impl<'a> Snapshot<'a> {
         continuation: CallContinuation,
         results: impl IntoIterator<Item = (LocalId, Option<usize>)>,
     ) {
-        self.counts.arguments += args.len();
+        #[cfg(test)]
+        {
+            self.counts.arguments += args.len();
+        }
         let index = self.calls.len();
         self.calls.push(IndexedCall {
             site,
@@ -2280,7 +2310,10 @@ impl<'a> Snapshot<'a> {
         args: &'a [HirValueId],
         result: Option<LocalId>,
     ) {
-        self.counts.arguments += 1 + args.len();
+        #[cfg(test)]
+        {
+            self.counts.arguments += 1 + args.len();
+        }
         self.maps.push((site, op, receiver, args));
         if matches!(op, HirMapOp::Get | HirMapOp::Remove)
             && let Some(local) = result
@@ -2306,6 +2339,7 @@ impl<'a> Snapshot<'a> {
             definitions: FxHashMap::default(),
             aliases: FxHashMap::default(),
             calls: Vec::new(),
+            #[cfg(test)]
             counts: IndexCounts::default(),
         };
         for &id in &blocks {
@@ -2319,8 +2353,11 @@ impl<'a> Snapshot<'a> {
                         .internal_error("Missing block in sparse borrow index")
                 })?;
             let expressions = &checker.module.expressions;
-            result.counts.blocks += 1;
-            result.counts.statements += block.statements.len();
+            #[cfg(test)]
+            {
+                result.counts.blocks += 1;
+                result.counts.statements += block.statements.len();
+            }
             for (position, statement) in block.statements.iter().enumerate() {
                 result.collect_statement((id.0, position), &statement.kind, expressions);
             }
@@ -2441,7 +2478,10 @@ impl<'a> Snapshot<'a> {
     ) {
         match terminator {
             HirTerminator::Jump { args, .. } => {
-                self.counts.arguments += args.len();
+                #[cfg(test)]
+                {
+                    self.counts.arguments += args.len();
+                }
                 for argument in args {
                     self.definitions
                         .entry(argument.destination)
@@ -2527,7 +2567,7 @@ impl Supports {
         kind: IdentityKind,
         ports: &BTreeSet<PortId>,
         nodes: &[usize],
-        counts: &mut IndexCounts,
+        #[cfg(any(test, feature = "benchmark_counters"))] counts: &mut IndexCounts,
         guards: &mut BTreeSet<Predicate>,
         broad: &mut BTreeSet<CompatibilityConstraint>,
     ) {
@@ -2535,8 +2575,11 @@ impl Supports {
             return;
         };
         for &other in ports.iter().skip(1) {
-            counts.compatibility_candidates += 1;
-            counts.support_candidates += 1;
+            #[cfg(any(test, feature = "benchmark_counters"))]
+            {
+                counts.compatibility_candidates += 1;
+                counts.support_candidates += 1;
+            }
             self.couple(nodes[first.0 as usize], nodes[other.0 as usize]);
         }
         match ports.len() {
@@ -2562,6 +2605,7 @@ struct DemandBuilder<'a, 'module> {
     callees: &'a FxHashMap<FunctionId, SparseFunction>,
     field_ordinals: &'a FxHashMap<FieldId, CallField>,
     parameter_indices: FxHashMap<LocalId, usize>,
+    #[cfg(any(test, feature = "benchmark_counters"))]
     counts: IndexCounts,
     supports: Supports,
     sites: BTreeMap<IndexedSite, Vec<usize>>,
@@ -2609,7 +2653,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 .enumerate()
                 .map(|(index, &local)| (local, index))
                 .collect(),
+            #[cfg(any(test, feature = "benchmark_counters"))]
             counts: IndexCounts {
+                #[cfg(test)]
                 index_builds: 1,
                 ..IndexCounts::default()
             },
@@ -2639,7 +2685,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
     }
 
     fn couple(&mut self, left: usize, right: usize) {
-        self.counts.support_candidates += 1;
+        count_index_work!(self.counts.support_candidates += 1);
         self.supports.couple(left, right);
     }
 
@@ -2687,7 +2733,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
     }
 
     fn demand_place(&mut self, mut place: IndexedPlace, mut kind: DemandKind, node: usize) {
-        self.counts.access_incidences += 1;
+        count_index_work!(self.counts.access_incidences += 1);
         let prefix = self.finite_prefix(self.checker.local_types[&place.local], &place.path);
         if prefix != place.path.len() {
             // A recursive layout tail is a typed reach family, not a
@@ -2792,7 +2838,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             return;
         }
         for (index, &selector) in path.iter().enumerate() {
-            self.counts.selector_incidences += 1;
+            count_index_work!(self.counts.selector_incidences += 1);
             let final_cell =
                 kind.writes() && index + 1 == path.len() && !matches!(kind, DemandKind::Reach(_));
             let holder = self.port(
@@ -2857,7 +2903,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 && classify_hir_type(ty, self.checker.type_environment)
                     .is_ok_and(|shape| shape.has_in_place_mutation_surface())
             {
-                self.counts.reach_incidences += 1;
+                count_index_work!(self.counts.reach_incidences += 1);
                 self.wide_reach.entry(ty).or_default().insert(port);
             }
         }
@@ -2870,7 +2916,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         let definitions = self.snapshot.definitions.get(&place.local);
         if let Some(definitions) = definitions {
             for &(site, _) in definitions {
-                self.counts.reverse_visits += 1;
+                count_index_work!(self.counts.reverse_visits += 1);
                 self.sites.entry(site).or_default().push(node);
             }
         }
@@ -2894,7 +2940,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
         if let Some(definitions) = definitions {
             for &(_, source) in definitions {
-                self.counts.reverse_visits += 1;
+                count_index_work!(self.counts.reverse_visits += 1);
                 match source {
                     Input::Value(value) => self.demand_value(value, &place.path, kind, node),
                     Input::Jump(local) => self.demand_place(
@@ -2912,7 +2958,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                         let call = &self.snapshot.calls[call_index];
                         if let Some(effects) = self.sites.get(&call.site) {
                             for &effect in effects {
-                                self.counts.support_candidates += 1;
+                                count_index_work!(self.counts.support_candidates += 1);
                                 self.supports.couple(node, effect);
                             }
                         }
@@ -2965,9 +3011,11 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                                             callee.result_sources.get(&outcome_slot(slot))
                                         })
                                     {
-                                        self.counts.reverse_visits += place.path.len() + 1;
+                                        count_index_work!(
+                                            self.counts.reverse_visits += place.path.len() + 1
+                                        );
                                         for (source, _, tail) in sources.select(&place.path) {
-                                            self.counts.reverse_visits += 1;
+                                            count_index_work!(self.counts.reverse_visits += 1);
                                             if kind.writes()
                                                 && !matches!(kind, DemandKind::Reach(_))
                                                 && tail.is_empty()
@@ -3055,7 +3103,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 unreachable!("only struct constructions have indexed fields");
             };
             let fields = expressions.struct_fields(fields);
-            self.counts.reach_incidences += fields.len();
+            count_index_work!(self.counts.reach_incidences += fields.len());
             fields
                 .iter()
                 .map(|&(field, value)| (self.field_ordinals[&field], value))
@@ -3155,13 +3203,13 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
     fn drain_demands(&mut self) {
         loop {
             while let Some((place, kind, node)) = self.work.pop_front() {
-                self.counts.reverse_visits += 1;
+                count_index_work!(self.counts.reverse_visits += 1);
                 self.visit_place(place, kind, node);
             }
             let Some((value, path, kind, node)) = self.value_work.pop_front() else {
                 break;
             };
-            self.counts.reverse_visits += 1;
+            count_index_work!(self.counts.reverse_visits += 1);
             self.visit_value(value, &path, kind, node);
         }
     }
@@ -3343,7 +3391,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 for (&edge, incidences) in edges {
                     terminals.insert(edge);
                     for &site in incidences {
-                        self.counts.support_candidates += 1;
+                        count_index_work!(self.counts.support_candidates += 1);
                         self.supports.couple(self.port_nodes[edge.0 as usize], site);
                     }
                 }
@@ -3352,6 +3400,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 IdentityKind::Cell,
                 &terminals,
                 &self.port_nodes,
+                #[cfg(any(test, feature = "benchmark_counters"))]
                 &mut self.counts,
                 &mut guards,
                 &mut broad,
@@ -3362,6 +3411,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 IdentityKind::Wrapper,
                 wrappers,
                 &self.port_nodes,
+                #[cfg(any(test, feature = "benchmark_counters"))]
                 &mut self.counts,
                 &mut guards,
                 &mut broad,
@@ -3377,22 +3427,22 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             // An exact selector shared by reads and writes is also a
             // dependency when there is just one observed holder.
             for &site in &first_sites[1..] {
-                self.counts.support_candidates += 1;
+                count_index_work!(self.counts.support_candidates += 1);
                 self.supports.couple(first_site, site);
             }
             if holders.len() == 1 {
                 continue;
             }
             let first_holder = self.port_nodes[first.0 as usize];
-            self.counts.support_candidates += 1;
+            count_index_work!(self.counts.support_candidates += 1);
             self.supports.couple(first_holder, first_site);
             for (&port, sites) in candidates {
-                self.counts.compatibility_candidates += 1;
+                count_index_work!(self.counts.compatibility_candidates += 1);
                 let holder_node = self.port_nodes[port.0 as usize];
-                self.counts.support_candidates += 1;
+                count_index_work!(self.counts.support_candidates += 1);
                 self.supports.couple(first_holder, holder_node);
                 for &site in sites {
-                    self.counts.support_candidates += 1;
+                    count_index_work!(self.counts.support_candidates += 1);
                     self.supports.couple(holder_node, site);
                 }
             }
@@ -3414,16 +3464,16 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             let mut seen = FxHashSet::default();
             remaining.push(ty);
             while let Some(ty) = remaining.pop() {
-                self.counts.reach_incidences += 1;
+                count_index_work!(self.counts.reach_incidences += 1);
                 if !seen.insert(ty) {
                     continue;
                 }
                 if let Some(holders) = self.holders_by_type.get(&ty) {
-                    self.counts.reach_incidences += holders.len();
+                    count_index_work!(self.counts.reach_incidences += holders.len());
                     for (&holder, sites) in holders {
                         compatible.insert(holder);
                         for &site in sites {
-                            self.counts.support_candidates += 1;
+                            count_index_work!(self.counts.support_candidates += 1);
                             self.supports
                                 .couple(self.port_nodes[holder.0 as usize], site);
                         }
@@ -3441,8 +3491,11 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             }
             if let Some(first) = compatible.first() {
                 for port in compatible.iter().skip(1) {
-                    self.counts.compatibility_candidates += 1;
-                    self.counts.support_candidates += 1;
+                    #[cfg(any(test, feature = "benchmark_counters"))]
+                    {
+                        self.counts.compatibility_candidates += 1;
+                        self.counts.support_candidates += 1;
+                    }
                     self.supports.couple(
                         self.port_nodes[first.0 as usize],
                         self.port_nodes[port.0 as usize],
@@ -3485,9 +3538,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 );
                 for demand in related {
                     key.1 = demand;
-                    self.counts.access_incidences += 1;
+                    count_index_work!(self.counts.access_incidences += 1);
                     if let Some(&dependent) = self.local_nodes.get(&key) {
-                        self.counts.support_candidates += 1;
+                        count_index_work!(self.counts.support_candidates += 1);
                         self.supports.couple(node, dependent);
                     }
                 }
@@ -3508,7 +3561,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 Box::<[CallField]>::default(),
             ));
             while let Some((demand, output)) = work.pop() {
-                self.counts.reverse_visits += 1;
+                count_index_work!(self.counts.reverse_visits += 1);
                 let (input_type, input) = match &demand {
                     ResultDemand::Value(value, input) => (expressions.expression(*value).ty, input),
                     ResultDemand::Place(place) => {
@@ -3542,7 +3595,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                             .into_iter()
                             .flatten()
                         {
-                            self.counts.reverse_visits += 1;
+                            count_index_work!(self.counts.reverse_visits += 1);
                             let actual = match input {
                                 Input::Value(value) => {
                                     ResultDemand::Value(value, place.path.clone())
@@ -3573,11 +3626,13 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                                                 callee.result_sources.get(&outcome_slot(slot))
                                             })
                                     {
-                                        self.counts.reverse_visits += place.path.len() + 1;
+                                        count_index_work!(
+                                            self.counts.reverse_visits += place.path.len() + 1
+                                        );
                                         for (source, output_tail, input_tail) in
                                             rows.select(&place.path)
                                         {
-                                            self.counts.reverse_visits += 1;
+                                            count_index_work!(self.counts.reverse_visits += 1);
                                             let actual = ResultDemand::Value(
                                                 call.args[source.parameter],
                                                 join_selectors(&source.input, input_tail),
@@ -3652,7 +3707,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                                     }
                                 } else {
                                     let fields = expressions.struct_fields(*fields);
-                                    self.counts.selector_incidences += fields.len();
+                                    count_index_work!(
+                                        self.counts.selector_incidences += fields.len()
+                                    );
                                     for &(id, child) in fields {
                                         field(self.field_ordinals[&id], child);
                                     }
@@ -3709,7 +3766,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
     fn seal(mut self, transfer: Rc<SparseTransferIndex>) -> SparseFunction {
         let result_sources = self.collect_result_sources();
         self.drain_demands();
-        let (_conditional, _conditional_arm_count) = self.connect_control();
+        #[cfg(test)]
+        let mut conditional = Vec::new();
+        self.connect_control(
+            #[cfg(test)]
+            &mut conditional,
+        );
         self.drain_demands();
         self.connect_local_accesses();
         let (guards, compatibility) = self.connect_compatibility();
@@ -3747,11 +3809,8 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             #[cfg(test)]
             operations.insert(site, supports.into_boxed_slice());
         }
-        let conditional_supports = _conditional.into_iter().map(&mut support_of);
         #[cfg(test)]
-        let conditional_supports = conditional_supports.collect();
-        #[cfg(not(test))]
-        conditional_supports.for_each(drop);
+        let conditional_supports = conditional.into_iter().map(&mut support_of).collect();
         let result_supports = self
             .result_nodes
             .into_iter()
@@ -3814,6 +3873,8 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 }
                 _ => false,
             });
+        #[cfg(feature = "benchmark_counters")]
+        self.counts.record(self.ports.len());
         SparseFunction {
             ports: self.ports,
             port_supports,
@@ -3833,7 +3894,6 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             #[cfg(test)]
             conditional_supports,
             #[cfg(test)]
-            conditional_arm_count: _conditional_arm_count,
             counts: self.counts,
             transfer,
             envelope,
@@ -3842,7 +3902,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
     }
 
-    fn connect_control(&mut self) -> (Vec<usize>, usize) {
+    fn connect_control(&mut self, #[cfg(test)] conditional: &mut Vec<usize>) {
         let cfg = SparseCfg::new(
             self.checker,
             self.snapshot,
@@ -3854,24 +3914,30 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 _ => false,
             },
             true,
-            &mut self.counts.reverse_visits,
+            #[cfg(any(test, feature = "benchmark_counters"))]
+            |count| self.counts.reverse_visits += count,
         );
-        if cfg.may_recur(&mut self.counts.reverse_visits) {
+        if cfg.may_recur(
+            #[cfg(any(test, feature = "benchmark_counters"))]
+            |count| self.counts.reverse_visits += count,
+        ) {
             // Iterations can share a trip count or skip a reconvergence.
             // Couple their state until there is a local recurrence proof.
             let mut sites = self.sites.values().flatten().copied();
             if let Some(first) = sites.next() {
                 for site in sites {
-                    self.counts.support_candidates += 1;
+                    count_index_work!(self.counts.support_candidates += 1);
                     self.supports.couple(first, site);
                 }
-                return (vec![first], 0);
+                #[cfg(test)]
+                conditional.push(first);
             }
-            return (Vec::new(), 0);
+            return;
         }
-        let joins = cfg.postdominators(&mut self.counts.reverse_visits);
-        let mut conditional = Vec::new();
-        let mut arms = 0;
+        let joins = cfg.postdominators(
+            #[cfg(any(test, feature = "benchmark_counters"))]
+            |count| self.counts.reverse_visits += count,
+        );
         let mut reuse = FxHashMap::default();
         let mut seen = vec![0; cfg.successors.len()];
         let mut joined_to_exit = None;
@@ -3901,7 +3967,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 }
                 work.extend_from_slice(successors);
                 while let Some(next) = work.pop() {
-                    self.counts.reverse_visits += 1;
+                    count_index_work!(self.counts.reverse_visits += 1);
                     if next == join
                         || next == cfg.exit
                         || std::mem::replace(&mut seen[next], stamp) == stamp
@@ -3920,8 +3986,8 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             let Some(&first) = affected.first() else {
                 continue;
             };
+            #[cfg(test)]
             conditional.push(first);
-            arms += successors.len();
             for &node in &affected[1..] {
                 self.couple(first, node);
             }
@@ -3953,7 +4019,6 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 }
             }
         }
-        (conditional, arms)
     }
 }
 
@@ -3978,7 +4043,7 @@ impl SparseCfg {
         snapshot: &Snapshot<'_>,
         call_total: impl Fn(&CallTarget) -> bool,
         continuing_only: bool,
-        visits: &mut usize,
+        #[cfg(any(test, feature = "benchmark_counters"))] mut visit: impl FnMut(usize),
     ) -> Self {
         let blocks = &snapshot.blocks;
         let indices: FxHashMap<_, _> = blocks.iter().enumerate().map(|(i, &id)| (id, i)).collect();
@@ -3987,7 +4052,8 @@ impl SparseCfg {
         let mut predecessors = vec![Vec::new(); exit + 1];
         let mut unproved_continuation = vec![false; exit + 1];
         for call in &snapshot.calls {
-            *visits += 1;
+            #[cfg(any(test, feature = "benchmark_counters"))]
+            visit(1);
             if !call_total(call.target)
                 && matches!(
                     call.continuation,
@@ -4022,7 +4088,8 @@ impl SparseCfg {
             // of a sibling continuation. Only the support partition erases it.
             let mut reaches_return = vec![false; exit];
             while let Some(block) = returning.pop() {
-                *visits += 1;
+                #[cfg(any(test, feature = "benchmark_counters"))]
+                visit(1);
                 if !std::mem::replace(&mut reaches_return[block], true) {
                     returning.extend_from_slice(&predecessors[block]);
                 }
@@ -4045,7 +4112,8 @@ impl SparseCfg {
         let mut reaches_exit = vec![false; exit + 1];
         let mut work = vec![exit];
         while let Some(block) = work.pop() {
-            *visits += 1;
+            #[cfg(any(test, feature = "benchmark_counters"))]
+            visit(1);
             if !std::mem::replace(&mut reaches_exit[block], true) {
                 work.extend_from_slice(&predecessors[block]);
             }
@@ -4066,7 +4134,10 @@ impl SparseCfg {
         }
     }
 
-    fn may_recur(&self, visits: &mut usize) -> bool {
+    fn may_recur(
+        &self,
+        #[cfg(any(test, feature = "benchmark_counters"))] mut visit: impl FnMut(usize),
+    ) -> bool {
         let mut inbound: Vec<_> = self.predecessors.iter().map(Vec::len).collect();
         let mut ready: Vec<_> = inbound
             .iter()
@@ -4075,10 +4146,12 @@ impl SparseCfg {
             .collect();
         let mut visited = 0;
         while let Some(node) = ready.pop() {
-            *visits += 1;
+            #[cfg(any(test, feature = "benchmark_counters"))]
+            visit(1);
             visited += 1;
             for &next in &self.successors[node] {
-                *visits += 1;
+                #[cfg(any(test, feature = "benchmark_counters"))]
+                visit(1);
                 inbound[next] -= 1;
                 if inbound[next] == 0 {
                     ready.push(next);
@@ -4088,17 +4161,22 @@ impl SparseCfg {
         visited != self.successors.len()
     }
 
-    fn postdominators(&self, visits: &mut usize) -> Vec<usize> {
+    fn postdominators(
+        &self,
+        #[cfg(any(test, feature = "benchmark_counters"))] mut visit: impl FnMut(usize),
+    ) -> Vec<usize> {
         let mut visited = vec![false; self.exit + 1];
         let mut order = Vec::new();
         let mut stack = vec![(self.exit, false)];
         while let Some((block, finished)) = stack.pop() {
-            *visits += 1;
+            #[cfg(any(test, feature = "benchmark_counters"))]
+            visit(1);
             if finished {
                 order.push(block);
             } else if !std::mem::replace(&mut visited[block], true) {
                 stack.push((block, true));
-                *visits += self.predecessors[block].len();
+                #[cfg(any(test, feature = "benchmark_counters"))]
+                visit(self.predecessors[block].len());
                 stack.extend(
                     self.predecessors[block]
                         .iter()
@@ -4116,8 +4194,11 @@ impl SparseCfg {
         loop {
             let mut changed = false;
             for &block in order.iter().rev().skip(1) {
-                *visits += 1;
-                *visits += self.successors[block].len();
+                #[cfg(any(test, feature = "benchmark_counters"))]
+                {
+                    visit(1);
+                    visit(self.successors[block].len());
+                }
                 let mut known = self.successors[block]
                     .iter()
                     .copied()
@@ -4127,7 +4208,8 @@ impl SparseCfg {
                 };
                 for mut other in known {
                     while common != other {
-                        *visits += 1;
+                        #[cfg(any(test, feature = "benchmark_counters"))]
+                        visit(1);
                         if ranks[common] > ranks[other] {
                             common = parent[common];
                         } else {
@@ -4351,21 +4433,20 @@ impl SparseFunction {
             let mut builder = DemandBuilder::new(checker, snapshot, &fields, indices);
             builder.collect_roots();
             builder.collect_call_roots()?;
-            let mut index = builder.seal(Rc::clone(&transfer_indices[position]));
-            index.counts.record(index.ports.len());
+            let index = builder.seal(Rc::clone(&transfer_indices[position]));
             let id = snapshot.function.id;
             let entry = indices.entry(id);
             let previous = match &entry {
                 Entry::Occupied(entry) => Some(entry.get()),
                 Entry::Vacant(_) => None,
             };
-            if let Some(old) = previous {
-                // Work evidence includes the previous visits, not just the
-                // final reduced graph.
-                index.counts += old.counts;
-            } else {
-                index.counts += snapshot.counts;
-            }
+            #[cfg(test)]
+            let index = {
+                let mut index = index;
+                // Work evidence includes previous builds, not just the final reduced graph.
+                index.counts += previous.map_or(snapshot.counts, |old| old.counts);
+                index
+            };
             let changed = previous.is_none_or(|old| {
                 old.envelope != index.envelope
                     || old.result_sources != index.result_sources

@@ -72,6 +72,18 @@ pub fn try_for_each_terminator_target<E>(
     try_for_each_call_operand_successor(terminator, |_, target| visit(target))
 }
 
+/// Whether execution leaves the function rather than continuing along a CFG edge.
+pub(crate) fn is_terminal(terminator: &HirTerminator) -> bool {
+    matches!(
+        terminator,
+        HirTerminator::Return(_)
+            | HirTerminator::ReturnError(_)
+            | HirTerminator::NeverCall { .. }
+            | HirTerminator::RuntimeFailure { .. }
+            | HirTerminator::AssertFailure { .. }
+    )
+}
+
 /// Visit actual successor occurrences in ABI order, even when their destinations coincide.
 pub(crate) fn try_for_each_call_operand_successor<E>(
     term: &HirTerminator,

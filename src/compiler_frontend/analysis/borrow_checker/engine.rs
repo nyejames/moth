@@ -1830,7 +1830,7 @@ pub(super) fn apply_captured_call_batch_from<P: CapturedPosts>(
         remap_receivers(&mut destinations, &mut detachment, state, retirement);
     }
 
-    let (results, receipt) = P::apply_capture(post, state, layout.local_mutable, order);
+    let (results, receipt) = P::apply_capture(post, state, layout.local_mutable, order)?;
     observations.publish(receipt);
     let mut receiving = results.into_iter();
     let mut detached_result = None;

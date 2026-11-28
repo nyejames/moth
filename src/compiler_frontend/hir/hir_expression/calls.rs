@@ -16,8 +16,7 @@ use crate::compiler_frontend::ast::expressions::call_argument::{
     CallAccessMode, CallArgument, CallPassingMode,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    ArgumentListView, ArgumentView, CallView, ExpressionOperationView, ExpressionStore,
-    ExpressionView,
+    ArgumentListView, ArgumentView, CallView, ExpressionStore, ExpressionView,
 };
 use crate::compiler_frontend::ast::statements::never_call::NeverCall;
 use crate::compiler_frontend::builtins::maps::MapBuiltinOp;
@@ -109,25 +108,11 @@ impl<'a> CallOperand<'a> {
         }
     }
 
-    fn authored_order_key(self, slot: usize, receiver_slot: Option<usize>) -> (u8, usize) {
-        if let Some(ordinal) = self.authored_ordinal() {
-            return (1, ordinal.get() as usize);
+    fn authored_order_key(self, slot: usize) -> (bool, usize) {
+        match self.authored_ordinal() {
+            Some(ordinal) => (false, ordinal.get() as usize),
+            None => (true, slot),
         }
-        // Fallible source methods may carry their receiver as an unmarked ABI argument.
-        // Omitted parameter defaults, unlike that receiver, are folded constant occurrences.
-        if receiver_slot == Some(slot)
-            && matches!(
-                self,
-                Self::Stored(argument)
-                    if !matches!(
-                        argument.value().operation(),
-                        ExpressionOperationView::Constant(_)
-                    )
-            )
-        {
-            return (0, slot);
-        }
-        (2, slot)
     }
 
     fn parts(
@@ -446,9 +431,7 @@ impl<'a> HirBuilder<'a> {
         let offset = usize::from(receiver.is_some());
         let arity = args.len() + offset;
         let receiver = receiver.map(|receiver| (0, CallOperand::Receiver(receiver)));
-        let order_key = |(slot, arg): (usize, CallOperand<'source>)| {
-            arg.authored_order_key(slot, receiver.as_ref().map(|(slot, _)| *slot))
-        };
+        let order_key = |(slot, arg): (usize, CallOperand<'source>)| arg.authored_order_key(slot);
         let mut draft = CallOperandSiteDraft {
             callee: Some(callee),
             arity,

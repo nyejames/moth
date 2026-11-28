@@ -893,7 +893,7 @@ impl CorrelatedResultViews {
                         .children
                         .iter()
                         .any(|&(field, _)| {
-                            state.has_captured_projection(id, field)
+                            state.alloc_group_is_explicit(id, field)
                                 || state.retained_lazy_child(id, field).is_some()
                         });
                     if explicit && seen.insert((child, id)) {
@@ -937,7 +937,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) trait CapturedPosts:
         state: &mut BorrowState,
         mutable: &[bool],
         order: OrderKey,
-    ) -> (Vec<CapturedResult>, PublicationCarriers);
+    ) -> Result<(Vec<CapturedResult>, PublicationCarriers), InfrastructureFailure>;
 }
 
 impl CapturedPosts for CapturedPost {
@@ -954,7 +954,7 @@ impl CapturedPosts for CapturedPost {
         state: &mut BorrowState,
         mutable: &[bool],
         order: OrderKey,
-    ) -> (Vec<CapturedResult>, PublicationCarriers) {
+    ) -> Result<(Vec<CapturedResult>, PublicationCarriers), InfrastructureFailure> {
         if post.has_collisions(state) {
             post.to_mut().weaken_writes();
         }
@@ -986,7 +986,7 @@ impl CapturedPosts for MatchedLane {
         state: &mut BorrowState,
         mutable: &[bool],
         order: OrderKey,
-    ) -> (Vec<CapturedResult>, PublicationCarriers) {
+    ) -> Result<(Vec<CapturedResult>, PublicationCarriers), InfrastructureFailure> {
         if let [stratum] = lane.as_slice()
             && let [component] = stratum.components.as_slice()
             && component.alternatives.len() == 1
@@ -1000,7 +1000,7 @@ impl CapturedPosts for MatchedLane {
                         .expect("a single post was matched"),
                 ),
             };
-            let (mut results, receipt) = CapturedPost::apply_capture(post, state, mutable, order);
+            let (mut results, receipt) = CapturedPost::apply_capture(post, state, mutable, order)?;
             if results.windows(2).any(|pair| pair[0].slot >= pair[1].slot) {
                 // Same slot order and last-write rule as the product merge.
                 results = results
@@ -1010,7 +1010,7 @@ impl CapturedPosts for MatchedLane {
                     .into_values()
                     .collect();
             }
-            return (results, receipt);
+            return Ok((results, receipt));
         }
         join_captured_alternatives(state, lane.into_owned(), |mut stratum, state| {
             weaken_product_collisions(state, &mut stratum.components);
@@ -1022,13 +1022,13 @@ impl CapturedPosts for MatchedLane {
                 let (component_results, changes) =
                     join_captured_alternatives(state, component.alternatives, |post, state| {
                         CapturedPost::apply_post(Cow::Owned(post), state, mutable, order)
-                    });
+                    })?;
                 for result in component_results {
                     results.insert(result.slot, result);
                 }
                 receipt.append(changes);
             }
-            (results.into_values().collect(), receipt)
+            Ok((results.into_values().collect(), receipt))
         })
     }
 }
@@ -1036,20 +1036,24 @@ impl CapturedPosts for MatchedLane {
 fn join_captured_alternatives<T>(
     state: &mut BorrowState,
     alternatives: Vec<T>,
-    mut apply: impl FnMut(T, &mut BorrowState) -> (Vec<CapturedResult>, PublicationCarriers),
-) -> (Vec<CapturedResult>, PublicationCarriers) {
+    mut apply: impl FnMut(
+        T,
+        &mut BorrowState,
+    )
+        -> Result<(Vec<CapturedResult>, PublicationCarriers), InfrastructureFailure>,
+) -> Result<(Vec<CapturedResult>, PublicationCarriers), InfrastructureFailure> {
     let mut alternatives = alternatives.into_iter();
     let Some(first) = alternatives.next() else {
-        return (Vec::new(), PublicationCarriers::default());
+        return Ok((Vec::new(), PublicationCarriers::default()));
     };
     if alternatives.len() == 0 {
         return apply(first, state);
     }
     let base = state.clone();
-    let (mut results, mut receipt) = apply(first, state);
+    let (mut results, mut receipt) = apply(first, state)?;
     for alternative in alternatives {
         let mut branch = base.clone();
-        let (incoming, changes) = apply(alternative, &mut branch);
+        let (incoming, changes) = apply(alternative, &mut branch)?;
         state.join_in_place(&branch);
         receipt.intersect(&changes);
         for source in incoming {
@@ -1066,7 +1070,7 @@ fn join_captured_alternatives<T>(
             }
         }
     }
-    (results, receipt)
+    Ok((results, receipt))
 }
 
 fn same_derivation(left: Option<&CapturedDerivation>, right: Option<&CapturedDerivation>) -> bool {
@@ -2780,7 +2784,7 @@ fn visit_typed_values(
                         .values
                         .iter()
                         .copied()
-                        .filter(|value| state.has_captured_projection(value.id, key))
+                        .filter(|value| state.alloc_group_is_explicit(value.id, key))
                         .collect(),
                     Vec::new(),
                 );
@@ -2845,7 +2849,7 @@ impl CapturedReach {
         state: &mut BorrowState,
         mutable: &[bool],
         order: OrderKey,
-    ) -> (PublicationCarriers, Vec<(usize, CapturedValue)>) {
+    ) -> Result<(PublicationCarriers, Vec<(usize, CapturedValue)>), InfrastructureFailure> {
         let mut opaque = OpaqueInputs {
             scope: self.layout.scope,
             ..Default::default()
@@ -2892,6 +2896,11 @@ impl CapturedReach {
                 && includes(ty)
                 && let Some(address) = &root.address
             {
+                if address.cells().is_empty() && address.may_coverage() == Coverage::Partial {
+                    return Err(allocation_error(
+                        "bounded writable reach has an unknown target cell",
+                    ));
+                }
                 targets
                     .entry(ty)
                     .or_default()
@@ -2920,6 +2929,20 @@ impl CapturedReach {
         }
         let mut visited = FxHashSet::default();
         while let Some((ty, capture, mut ancestry)) = pending.pop() {
+            if capture.values.is_empty()
+                && capture.views.is_empty()
+                && capture
+                    .alternatives
+                    .iter()
+                    .any(|alt| alt.kind == PayloadKind::Unknown)
+                && Self::has_bounded_descendant(&self.layout.types, ty, includes)
+            {
+                // A fresh ID would not describe which existing allocation the
+                // unknown value may alias. Refuse rather than preserve by omission.
+                return Err(allocation_error(
+                    "bounded writable reach has an unknown target allocation",
+                ));
+            }
             let recursive = ancestry.contains(&ty);
             if !recursive {
                 ancestry.push(ty);
@@ -2936,7 +2959,7 @@ impl CapturedReach {
                             .push(CellId::Projected(stored.id, key));
                     }
                     if self.layout.types[&child].allocation
-                        && (!recursive || state.has_captured_projection(stored.id, key))
+                        && (!recursive || state.alloc_group_is_explicit(stored.id, key))
                     {
                         let mut graph = ResolvedPlace::from_values(&[stored], Vec::new());
                         step_graph(state, mutable, &mut graph, key);
@@ -3025,7 +3048,30 @@ impl CapturedReach {
                 (slot, value)
             })
             .collect();
-        (receipt, results)
+        Ok((receipt, results))
+    }
+
+    fn has_bounded_descendant(
+        types: &ReachTypes,
+        root: TypeId,
+        includes: impl Fn(TypeId) -> bool,
+    ) -> bool {
+        let mut pending = vec![root];
+        let mut visited = FxHashSet::default();
+        while let Some(ty) = pending.pop() {
+            if !visited.insert(ty) {
+                continue;
+            }
+            for &(_, child) in &types[&ty].children {
+                if includes(child) {
+                    return true;
+                }
+                if types[&child].allocation {
+                    pending.push(child);
+                }
+            }
+        }
+        false
     }
 
     fn opaque_value(
@@ -3791,7 +3837,7 @@ impl CapturedPost {
         state: &mut BorrowState,
         mutable: &[bool],
         order: OrderKey,
-    ) -> (Vec<CapturedResult>, PublicationCarriers) {
+    ) -> Result<(Vec<CapturedResult>, PublicationCarriers), InfrastructureFailure> {
         Self::apply_post(Cow::Owned(self), state, mutable, order)
     }
 
@@ -3800,7 +3846,7 @@ impl CapturedPost {
         state: &mut BorrowState,
         mutable: &[bool],
         order: OrderKey,
-    ) -> (Vec<CapturedResult>, PublicationCarriers) {
+    ) -> Result<(Vec<CapturedResult>, PublicationCarriers), InfrastructureFailure> {
         let (bindings, edits, mut results, uncertainty, result_views) = match post {
             Cow::Owned(post) => (
                 Cow::Owned(post.bindings),
@@ -3856,7 +3902,7 @@ impl CapturedPost {
                 receipt.append(CapturedEdit::apply(edit, state, order, true));
             }
             if let Some(reach) = reach {
-                let (suffix_receipt, bounded_results) = reach.apply(state, mutable, order);
+                let (suffix_receipt, bounded_results) = reach.apply(state, mutable, order)?;
                 receipt.append(suffix_receipt);
                 suffix_results.extend(bounded_results);
             }
@@ -3879,7 +3925,7 @@ impl CapturedPost {
         if let Some(views) = result_views {
             views.install(state, mutable, order, &mut results);
         }
-        (results, receipt)
+        Ok((results, receipt))
     }
 }
 

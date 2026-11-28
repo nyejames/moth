@@ -742,6 +742,25 @@ pub(in super::super::super) fn overlap(
     overlap_with_detachment(state, a, b, false)
 }
 
+fn reservation_overlap(
+    state: &BorrowState,
+    current: &AccessFootprint,
+    prior: &AccessFootprint,
+    same_call: bool,
+) -> bool {
+    overlap(state, current, prior) != Overlap::No
+        || same_call
+            && writable(current)
+            && writable(prior)
+            && current.address.cells().iter().any(|&left| {
+                prior.address.cells().iter().any(|&right| {
+                    matches!((left, right),
+                        (CellId::Projected(left, a), CellId::Projected(right, b))
+                            if a == b && state.lazy_sibling_holders_may_share(left, right))
+                })
+            })
+}
+
 fn overlap_with_detachment(
     state: &BorrowState,
     a: &AccessFootprint,
@@ -1305,7 +1324,7 @@ fn validate_access_in_scope<const SCOPED: bool>(
         return Err(reject_mutation(candidate));
     }
     if SCOPED && check.state.has_held_call_operands() {
-        validate_held_access(check, access, source)?;
+        validate_held_access(check, access, source, call_argument)?;
     }
     if let Some(existing) = check.tracker.conflict(access, |existing| {
         if check.tracker.operand_order.is_some()
@@ -1319,17 +1338,7 @@ fn validate_access_in_scope<const SCOPED: bool>(
             return false;
         }
         !(policy.allow_prior_shared && !prior_writable)
-            && (overlap(check.state, access, prior) != Overlap::No
-                || call_argument
-                    && mutable
-                    && prior_writable
-                    && access.address.cells().iter().any(|&left| {
-                        prior.address.cells().iter().any(|&right| {
-                            matches!((left, right),
-                                (CellId::Projected(left, a), CellId::Projected(right, b))
-                                    if a == b && check.state.lazy_sibling_holders_may_share(left, right))
-                        })
-                    }))
+            && reservation_overlap(check.state, access, prior, call_argument)
     }) {
         let prior = existing.footprint.usage.kind();
         if mutable && prior == AccessKind::Mutable {
@@ -1357,6 +1366,7 @@ fn validate_held_access(
     check: &AccessCheckContext<'_, '_>,
     access: &AccessFootprint,
     source: Option<&PlaceResolution>,
+    call_argument: bool,
 ) -> Result<(), BorrowCheckError> {
     let kind = access.usage.kind();
     let mutable = kind == AccessKind::Mutable;
@@ -1384,7 +1394,8 @@ fn validate_held_access(
             {
                 return false;
             }
-            if overlap(check.state, access, prior) != Overlap::No {
+            let same_call = call_argument && operand.is_some_and(|key| key.site == held.key.site);
+            if reservation_overlap(check.state, access, prior, same_call) {
                 return true;
             }
             // The tracked pin's binding still carries the typed rebound-holder route.

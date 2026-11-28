@@ -212,7 +212,7 @@ impl BorrowTiming {
         owner: BorrowTimingOwner,
         context: Option<crate::timing::TimingContext>,
     ) -> Option<Self> {
-        crate::timing_metric_active!(
+        crate::timing::timing_metric_active(
             crate::timing::TimingMetric::FrontendBorrowConvergeFirstExtraction,
         )
         .then_some(Self { owner, context })

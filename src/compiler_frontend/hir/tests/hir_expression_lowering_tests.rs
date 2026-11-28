@@ -2331,6 +2331,85 @@ probe |holder ~Holder, slot ~I32, list {I32}, owner ~I32|:
 }
 
 #[test]
+fn fallible_source_method_acquires_receiver_before_authored_arguments() {
+    use crate::compiler_frontend::compiler_messages::DiagnosticBag;
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::InvalidMutableAccessView;
+    use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
+    use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
+    use crate::compiler_frontend::tests::borrow_fixture_support::run_prepared_borrow_checker;
+
+    for (receiver, mode, changed, later_error, rejects) in [
+        ("~bucket.pair", "~", "bucket", false, true),
+        ("bucket.pair", "", "bucket", false, true),
+        ("~bucket.pair", "~", "other", false, false),
+        ("~bucket", "~", "bucket", true, true),
+    ] {
+        let (change_type, initial, replacement, read) = if later_error {
+            ("Pair", "Pair(2, 3)", "Pair(8, 9)", "bucket.left")
+        } else {
+            (
+                "Holder",
+                "Holder(Pair(2, 3))",
+                "Holder(Pair(8, 9))",
+                "bucket.pair.left",
+            )
+        };
+        let (error_slot, later_return) = if later_error {
+            (", Error!", "return! Error(\"abandon\")")
+        } else {
+            ("", "return 4")
+        };
+        let source = format!(
+            r#"Pair = |left I32, right I32|
+Holder = |pair Pair|
+use_pair |this {mode}Pair, amount I32, spare I32 = 0| -> I32, Error!:
+    return this.left + amount + spare
+;
+change |target ~{change_type}| -> I32{error_slot}:
+    ~target = {replacement}
+    {later_return}
+;
+probe || -> I32:
+    bucket ~= {initial}
+    other ~= {initial}
+    result = {receiver}.use_pair(amount = change(~{changed})) catch then 0
+    return result + {read}
+;
+~[:[probe()]]
+"#
+        );
+        let fixture = PreparedHirFixture::new(&source);
+        let result = run_prepared_borrow_checker(&fixture);
+        if !rejects {
+            result.expect("an independent later mutation must succeed");
+            continue;
+        }
+        let draft = result
+            .expect_err("the earlier receiver must block mutation during the later operand")
+            .into_draft_or_infrastructure()
+            .expect("borrow diagnostic");
+        let bag = compact_bag_for_test(DiagnosticBag::from(draft), None);
+        let diagnostic = bag.first().expect("borrow diagnostic");
+        assert!(
+            diagnostic
+                .family_view::<InvalidMutableAccessView>()
+                .is_some()
+        );
+        let operation = format!("change(~{changed})");
+        let start = source.find(&operation).expect("later operation");
+        let end = start + operation.len();
+        assert!(
+            matches!(
+                diagnostic.primary_site(),
+                SiteRef::Local(span) if span.local().inline_range()
+                    .is_some_and(|range| (start..end).contains(&(range.start() as usize)))
+            ),
+            "expected the conflict at {operation}, not the earlier receiver"
+        );
+    }
+}
+
+#[test]
 fn runtime_template_expression_lowers_inline_to_accumulator() {
     let mut path_fork = super::PathInternerFork::empty();
     let mut string_table = StringTable::new();

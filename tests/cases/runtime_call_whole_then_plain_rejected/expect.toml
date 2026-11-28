@@ -9,3 +9,9 @@ path = "input/@entry.moth"
 line = 6
 column = 18
 count = 1
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 6
+column = 24

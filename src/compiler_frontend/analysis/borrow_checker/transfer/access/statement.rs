@@ -186,6 +186,178 @@ mod typed_argument_tests {
     }
 
     #[test]
+    fn unknown_only_referent_reach_refuses_an_unrepresentable_bounded_write() {
+        use crate::compiler_frontend::analysis::borrow_checker::engine::BorrowChecker;
+        use crate::compiler_frontend::canonical_type_identity::{
+            CanonicalBuiltinType, CanonicalTypeIdentity,
+        };
+        use crate::compiler_frontend::public_call_summary::CallField;
+        use crate::compiler_frontend::public_call_summary::typed::{
+            EntryPort, PortId, ReachBound, ReachKind,
+        };
+        use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
+
+        let fixture = PreparedHirFixture::new(
+            r#"Pair = |flags {Bool}|
+edit |item ~Pair|:
+    ~item.flags = {true}
+;
+probe |item ~Pair|:
+    edit(~item)
+;
+"#,
+        );
+        let module = &fixture.hir;
+        let projection = fixture.type_projection();
+        let checker = BorrowChecker::new(
+            module,
+            &module.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+        )
+        .with_type_projection(&projection);
+        let probe = module
+            .functions
+            .iter()
+            .find(|function| {
+                module.side_table.resolve_function_name(
+                    function.id,
+                    &fixture.paths,
+                    &fixture.strings,
+                ) == Some("probe")
+            })
+            .unwrap();
+        let block = &module.blocks[probe.entry.0 as usize];
+        let argument = block
+            .statements
+            .iter()
+            .find_map(|statement| match statement.kind {
+                HirStatementKind::Call { args, .. } => Some(module.expressions.values(args)[0]),
+                _ => None,
+            })
+            .unwrap();
+        let ty = module.expressions.expression(argument).ty;
+        let args = [CallArgumentTransfer {
+            argument,
+            effect: ArgEffect::MutableBorrow,
+        }];
+        let ports = [EntryPort::Value {
+            parameter: 0,
+            path: Box::new([]),
+        }];
+        let reachable = checker.collect_reachable_blocks(probe).unwrap();
+        let layout = checker.build_function_layout(probe, &reachable).unwrap();
+        let local = layout.index_of(probe.params[0]).unwrap();
+        let context = checker.transfer_context(probe.id);
+        let (flags_key, _) =
+            call_results::boundary_child(&context, ty, CallField::Field(0)).unwrap();
+        let flags_type = CanonicalTypeIdentity::Collection {
+            element: Box::new(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool)),
+            fixed_capacity: None,
+        };
+        // The referent bound can write the field but not the root's own slot.
+        for (unknown, target) in [
+            (false, flags_type.clone()),
+            (true, flags_type.clone()),
+            (true, checker.project_type(ty).unwrap()),
+        ] {
+            let writes_flags = target == flags_type;
+            let lane = Lane::Returning(
+                Product::new(vec![Component {
+                    support: SupportId(0),
+                    alternatives: vec![Post {
+                        coverage: TypedCoverage::Unresolved(Footprint::WritableReach(ReachBound {
+                            roots: vec![PortId(0)],
+                            region: ReachKind::Referent,
+                            types: vec![target],
+                        })),
+                        ..Default::default()
+                    }],
+                }])
+                .unwrap(),
+            );
+            let mut state = BorrowState::new_uninitialized(layout.local_count());
+            state.initialize_parameter(local);
+            if unknown {
+                let addresses = state.resolve_cells(local);
+                state.publish_store(
+                    &TypedStore::replace_cells(
+                        addresses,
+                        CapturedValue {
+                            alternatives: vec![ValueAlt::plain(PayloadKind::Unknown)],
+                            ..Default::default()
+                        },
+                    )
+                    .with_explicit_slot_payload(),
+                    0,
+                    None,
+                );
+            }
+            let mut stats = BlockTransferStats::default();
+            let mut input = CallTransferContext::new(
+                &context,
+                OperationView::from_layout(&layout),
+                &mut state,
+                block.id,
+                1,
+                None,
+                &mut stats,
+                None,
+            );
+            let entries = call_results::capture_typed_actuals(
+                &mut input,
+                &mut call_results::CallActuals::new(&args),
+                &ports,
+                None,
+            )
+            .unwrap();
+            assert_eq!(entries[0].writable, Some(true));
+            assert_eq!(entries[0].value.values.is_empty(), unknown);
+            assert!(entries[0].value.views.is_empty());
+            if unknown {
+                assert!(
+                    entries[0]
+                        .value
+                        .alternatives
+                        .iter()
+                        .any(|item| item.kind == PayloadKind::Unknown)
+                );
+            }
+            let before = input.state.clone();
+            let mut matched =
+                call_results::match_call_actuals(&input, &entries, &[ty], &[], &lane, false)
+                    .unwrap();
+            assert_eq!(matched.len(), 1);
+            let mut components = matched.pop().unwrap().components;
+            assert_eq!(components.len(), 1);
+            let mut alternatives = components.pop().unwrap().alternatives;
+            assert_eq!(alternatives.len(), 1);
+            let post = alternatives.pop().unwrap();
+            let publication = post.apply(&mut state, &layout.local_mutable, 1);
+            if unknown && writes_flags {
+                let failure = publication.unwrap_err();
+                assert!(
+                    failure
+                        .message
+                        .ends_with("bounded writable reach has an unknown target allocation")
+                );
+                assert_eq!(state, before);
+            } else {
+                publication.unwrap();
+                if !writes_flags {
+                    assert_eq!(state, before);
+                    continue;
+                }
+                let flags = |state: &BorrowState| {
+                    state.resolve_alloc_path(local, &layout.local_mutable, [flags_key])
+                };
+                assert_ne!(flags(&state).ids, flags(&before).ids);
+            }
+        }
+    }
+
+    #[test]
     fn typed_lookup_captures_a_real_receiver_before_receiving() {
         check_typed_lookup(false);
         check_typed_lookup(true);

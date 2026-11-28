@@ -9,6 +9,8 @@
 //!      path explicit and local, and a retained call resumes through the same constructor the
 //!      completed path uses instead of a second argument parse or a fabricated receiver.
 
+use std::num::NonZeroU32;
+
 use super::ParsedReceiverMethodCall;
 use super::ReceiverAccessMode;
 use super::shared::{TraitSurfaceReceiverMethod, receiver_result_type_ids_for_call};
@@ -144,6 +146,35 @@ fn receiver_hidden_call_argument(
         member_span,
     )
     .with_parameter_slot(ParameterSlot::new(0)))
+}
+
+fn fallible_method_arguments(
+    mut receiver: CallArgument<OwnedExpr>,
+    arguments: Vec<CallArgument<OwnedExpr>>,
+) -> Result<Vec<CallArgument<OwnedExpr>>, InfrastructureFailure> {
+    // The receiver occupies the first authored position even when the error producer
+    // represents it as an ordinary call argument. Defaults have no authored position.
+    receiver.authored_ordinal = Some(NonZeroU32::MIN);
+    let mut operands = Vec::with_capacity(arguments.len() + 1);
+    operands.push(receiver.with_parameter_slot(ParameterSlot::new(0)));
+    for mut argument in arguments {
+        let Some(parameter_slot) = argument.parameter_slot else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Receiver call argument is missing its retained parameter slot",
+            ));
+        };
+        if let Some(ordinal) = argument.authored_ordinal {
+            argument.authored_ordinal = Some(ordinal.checked_add(1).ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Authored call argument ordinal exceeds u32 with receiver",
+                )
+            })?);
+        }
+        operands.push(argument.with_parameter_slot(ParameterSlot::new(parameter_slot.index() + 1)));
+    }
+    Ok(operands)
 }
 
 pub(super) struct SourceReceiverMethodCallInput<'a, 'interner, 'tokens> {
@@ -445,27 +476,13 @@ pub(super) fn parse_source_receiver_method_target_call_typed(
         let receiver_span = expression_builder.view_owned(receiver_expression)?.span();
         let receiver_argument =
             CallArgument::positional(receiver_expression, receiver_access, receiver_span)
-                .with_marker_span(authored_marker_span)
-                .with_parameter_slot(ParameterSlot::new(0));
-        let mut full_arguments = Vec::with_capacity(args.len() + 1);
-        full_arguments.push(receiver_argument);
-        for argument in args {
-            let Some(parameter_slot) = argument.parameter_slot else {
-                return Err(InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "Receiver call argument is missing its retained parameter slot",
-                )
-                .into());
-            };
-            full_arguments
-                .push(argument.with_parameter_slot(ParameterSlot::new(parameter_slot.index() + 1)));
-        }
+                .with_marker_span(authored_marker_span);
         let result_type_ids = call_returns.success().to_vec();
         let value_required = !result_type_ids.is_empty();
         finish_function_call_expression(
             HandledFallibleCall {
                 name: method_path,
-                args: full_arguments,
+                args: fallible_method_arguments(receiver_argument, args)?,
                 result_type_ids,
                 call_span: member_span,
             },
@@ -1253,25 +1270,11 @@ fn receiver_call_expression(
     let receiver_span = expression_builder.view_owned(receiver_expression)?.span();
     let receiver_argument =
         CallArgument::positional(receiver_expression, receiver_access, receiver_span)
-            .with_marker_span(authored_marker_span)
-            .with_parameter_slot(ParameterSlot::new(0));
-    let mut full_arguments = Vec::with_capacity(args.len() + 1);
-    full_arguments.push(receiver_argument);
-    for argument in args {
-        let Some(parameter_slot) = argument.parameter_slot else {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "Receiver call argument is missing its retained parameter slot",
-            )
-            .into());
-        };
-        full_arguments
-            .push(argument.with_parameter_slot(ParameterSlot::new(parameter_slot.index() + 1)));
-    }
+            .with_marker_span(authored_marker_span);
 
     let call = HandledFallibleCall {
         name: method_path,
-        args: full_arguments,
+        args: fallible_method_arguments(receiver_argument, args)?,
         result_type_ids,
         call_span,
     };

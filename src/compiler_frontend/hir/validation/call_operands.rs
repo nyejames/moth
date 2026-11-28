@@ -18,7 +18,7 @@ use crate::compiler_frontend::hir::statements::{
     CallOperandSiteId, HirStatement, HirStatementKind, HirWriteTarget,
 };
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
-use crate::compiler_frontend::hir::utils::try_for_each_call_operand_successor;
+use crate::compiler_frontend::hir::utils::{is_terminal, try_for_each_call_operand_successor};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 
@@ -509,17 +509,6 @@ impl HirValidator<'_> {
 enum Callee<'a> {
     Callable(&'a CallTarget),
     Map(HirMapOp),
-}
-
-fn is_terminal(terminator: &HirTerminator) -> bool {
-    matches!(
-        terminator,
-        HirTerminator::Return(_)
-            | HirTerminator::ReturnError(_)
-            | HirTerminator::NeverCall { .. }
-            | HirTerminator::RuntimeFailure { .. }
-            | HirTerminator::AssertFailure { .. }
-    )
 }
 
 fn validate_stable_local_writes(

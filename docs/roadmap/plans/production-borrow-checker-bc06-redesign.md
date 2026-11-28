@@ -15,9 +15,9 @@ This companion to [BC-06: Relational production provenance](./production-borrow-
 | Slice 1 | The verified cap-free release build is `a08f2d820e3ed`. Its parent `0e95895fd5` is the user-pushed review base, not the Slice 1 checkpoint. |
 | Toolchain | rustc and cargo 1.99.0, Apple M1 Pro, Node v24.21.0 for rendered output |
 | Sessions complete | 1 (Sections 1-2: evidence and witnesses), 2 (Section 3: fact-lifetime ledger), 3 (Section 4: calls and publication), 4 (Sections 5-7: C4 consumption, design choice and implementation sequence) |
-| Last established result | B1 (`f2390602e`) remains the accepted checkpoint. The B2 draft handles the focused fresh-value replacements but still misses caller-visible alias acquisition and stores on mixed complete/unresolved exits. |
-| Next task | Review the [revised capture sequence](#proposed-sequence) before resuming production implementation. No Stage 5 or B2 checkpoint, no release guard and no shared C4 runtime HIR lowering. Preserve both C4 fixture expectations. |
-| Latest evidence | [Retarget and mixed-exit controls](#retarget-and-mixed-exit-controls) pin summary failures. The [Stage 5 architecture review](#stage-5-architecture-review) compares frozen B1, pre-capture B2 and explicit sequencing. |
+| Last established result | Slice 2 (B2) is complete on this branch: canonical place and storage (B2a), typed interprocedural summaries and convergence (B2b), and authored-order call capture with two-phase whole reservations (B2c). The 3,323 original inputs differ from B1 only by explained diagnostics, the approved W7a acceptance and `runtime_call_disjoint_result_fields`. All B1 and Slice 2 witnesses hold. The release guard matched 18/18, and int64 matches B1. |
+| Next task | C4 shared runtime HIR lowering, gated on both checker slices. It owns the two remaining `runtime_call_{fresh_box_forward,identity_fields}_rejected` failures. Mandatory validation of non-slot mutable entry roles remains a pre-existing conformance gap (plan lines 644-655). |
+| Latest evidence | [Call evaluation order](../../docs/functions/calls-and-access.mtf) documents typed overlap and two-phase whole reservations. Corpus cases `runtime_call_*` and `runtime_capture_*` pin the authored-order controls. |
 
 ### Approved B1 correctness differential: canonical permission meet
 

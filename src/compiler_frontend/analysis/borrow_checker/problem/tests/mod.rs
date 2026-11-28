@@ -3306,7 +3306,7 @@ fn hir_never_call_fixture() -> (HirModule, HirFunction) {
 
 #[cfg(feature = "boracle")]
 #[test]
-fn borrow_problem_hir_extractor_issues_markerless_operands_in_authored_order() {
+fn borrow_problem_hir_extractor_keeps_authored_order_and_abi_effect_slots() {
     use crate::compiler_frontend::analysis::borrow_checker::boracle::{
         BoracleSolver, OracleBounds, OracleOutcome, execute_bounded,
     };
@@ -3314,7 +3314,7 @@ fn borrow_problem_hir_extractor_issues_markerless_operands_in_authored_order() {
         collect_reachable_blocks, for_each_terminator_target,
     };
 
-    for (name, declarations, parameters, body, arguments, copy_slot) in [
+    for (name, declarations, parameters, body, arguments, copy_slot, authored, projected) in [
         (
             "whole_then_copy",
             "",
@@ -3322,6 +3322,8 @@ fn borrow_problem_hir_extractor_issues_markerless_operands_in_authored_order() {
             "    slot ~= 2\n",
             "~slot, copy slot",
             1,
+            [0, 1],
+            false,
         ),
         (
             "projected_then_copy",
@@ -3330,6 +3332,8 @@ fn borrow_problem_hir_extractor_issues_markerless_operands_in_authored_order() {
             "    pair ~= Pair(2, 4)\n",
             "~pair.left, copy pair.left",
             1,
+            [0, 1],
+            true,
         ),
         (
             "copy_then_whole_positional",
@@ -3338,6 +3342,28 @@ fn borrow_problem_hir_extractor_issues_markerless_operands_in_authored_order() {
             "    slot ~= 2\n",
             "copy slot, ~slot",
             0,
+            [0, 1],
+            false,
+        ),
+        (
+            "projected_then_copy_named",
+            "Pair = |left I32, right I32|\n",
+            "number I32, target ~I32",
+            "    pair ~= Pair(2, 4)\n",
+            "target = ~pair.left, number = copy pair.left",
+            0,
+            [1, 0],
+            true,
+        ),
+        (
+            "copy_then_projected_named",
+            "Pair = |left I32, right I32|\n",
+            "target ~I32, number I32",
+            "    pair ~= Pair(2, 4)\n",
+            "number = copy pair.left, target = ~pair.left",
+            1,
+            [1, 0],
+            true,
         ),
     ] {
         let source = format!(
@@ -3360,26 +3386,22 @@ fn borrow_problem_hir_extractor_issues_markerless_operands_in_authored_order() {
                     else {
                         return None;
                     };
-                    let args = module.expressions.values(*args);
-                    if args.len() != 2
-                        || !matches!(
-                            module.expressions.expression(args[copy_slot]).kind,
-                            HirExpressionKind::Copy(_)
-                        )
-                    {
-                        return None;
-                    }
-                    Some((block.id, statement.id, *callee))
+                    (module.expressions.values(*args).len() == 2).then_some((
+                        block.id,
+                        statement.id,
+                        *callee,
+                    ))
                 })
             })
-            .unwrap_or_else(|| panic!("{name}: expected a markerless call with a residual copy"));
-        assert!(
-            module
-                .side_table
-                .call_operands()
-                .at_dispatch(CallOperandDispatch::Statement(dispatch))
-                .is_none(),
-            "{name}: an identity-order call with no prelude does not need a schedule"
+            .unwrap_or_else(|| panic!("{name}: expected the two-operand observe dispatch"));
+        let schedule = module
+            .side_table
+            .call_operands()
+            .at_dispatch(CallOperandDispatch::Statement(dispatch));
+        assert_eq!(
+            schedule.is_none(),
+            authored == [0, 1],
+            "{name}: only the named permutation needs an authored order schedule"
         );
         let function = module
             .functions
@@ -3433,22 +3455,24 @@ fn borrow_problem_hir_extractor_issues_markerless_operands_in_authored_order() {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        let [(first, 0, first_arg), (second, 1, second_arg)] = issues.as_slice() else {
-            panic!("{name}: expected exactly both ABI slots in positional order");
+        let [
+            (first, first_slot, first_arg),
+            (second, second_slot, second_arg),
+        ] = issues.as_slice()
+        else {
+            panic!("{name}: expected exactly two operand issue events");
         };
-        let (exclusive, exclusive_arg, copied, copied_arg) = if copy_slot == 0 {
+        assert_eq!([*first_slot, *second_slot], authored, "{name}");
+        let copy_first = *first_slot as usize == copy_slot;
+        let (exclusive, exclusive_arg, copied, copied_arg) = if copy_first {
             (second, second_arg, first, first_arg)
         } else {
             (first, first_arg, second, second_arg)
         };
         assert_eq!(exclusive_arg.access, AccessKind::Exclusive, "{name}");
-        assert_eq!(
-            exclusive_arg.reserve_then_activate,
-            name != "projected_then_copy",
-            "{name}"
-        );
+        assert_eq!(exclusive_arg.reserve_then_activate, !projected, "{name}");
         assert_eq!(copied_arg.access, AccessKind::Shared, "{name}");
-        let (copy_event, source_place) = problem
+        let (copy_event, source_place, copy_anchor) = problem
             .events()
             .iter()
             .find_map(|event| match event.kind {
@@ -3456,14 +3480,46 @@ fn borrow_problem_hir_extractor_issues_markerless_operands_in_authored_order() {
                     source,
                     destination,
                     ..
-                } if destination.place() == copied_arg.place => Some((event.id, source)),
+                } if destination.place() == copied_arg.place => {
+                    Some((event.id, source, event.source.hir_node))
+                }
                 _ => None,
             })
             .expect("the copy argument must use its independent destination");
-        assert_eq!(source_place, exclusive_arg.place, "{name}");
+        let pinned = schedule.is_some_and(|site| {
+            let mut stages = module.side_table.call_operands().site(site).unwrap().stages();
+            let stage = stages.next().expect("the first named operand is staged");
+            assert!(stages.next().is_none(), "{name}");
+            assert_eq!(stage.key.abi_slot, *first_slot, "{name}");
+            let issue = problem
+                .events()
+                .iter()
+                .find(|event| event.id == *first)
+                .unwrap();
+            assert_eq!(issue.source.hir_node, Some(stage.statement), "{name}");
+            if copy_first {
+                assert_eq!(stage.kind, CallOperandStageKind::Value, "{name}");
+                assert_eq!(issue.source.hir_node, copy_anchor, "{name}");
+            } else {
+                assert_eq!(stage.kind, CallOperandStageKind::ProjectedPin, "{name}");
+                assert!(
+                    problem.events().iter().any(|event| {
+                        event.source.hir_node == Some(stage.statement)
+                            && matches!(event.kind, EventKind::ExclusiveAliasFromPlace { source, destination }
+                                if source == source_place && destination.place() == exclusive_arg.place)
+                    }),
+                    "{name}: the pin aliases the same field that the copy reads"
+                );
+            }
+            !copy_first
+        });
+        if !pinned {
+            assert_eq!(source_place, exclusive_arg.place, "{name}");
+        }
         let read = problem
             .events()
             .iter()
+            .rev()
             .find(|event| {
                 matches!(event.kind, EventKind::Access { use_id }
                 if event.id < copy_event
@@ -3479,16 +3535,21 @@ fn borrow_problem_hir_extractor_issues_markerless_operands_in_authored_order() {
                 _ => None,
             })
             .expect("the dispatch retains its CallEffect");
+        let abi_arguments = if authored == [0, 1] {
+            [*first_arg, *second_arg]
+        } else {
+            [*second_arg, *first_arg]
+        };
         assert!(
-            effect.1.arguments.iter().eq([*first_arg, *second_arg]),
+            effect.1.arguments.iter().eq(abi_arguments),
             "{name}: CallEffect arguments must match the authored issues in ABI order",
         );
         assert!(*copied < effect.0 && *exclusive < effect.0, "{name}");
         assert!(read.id < copy_event && copy_event < *copied, "{name}");
         let reference = BoracleSolver::solve(&problem).unwrap();
         let outcome = execute_bounded(&problem, OracleBounds::default()).unwrap();
-        if name != "projected_then_copy" {
-            if copy_slot == 0 {
+        if !projected || copy_first {
+            if copy_first {
                 assert!(*copied < *exclusive, "{name}");
             } else {
                 assert!(*exclusive < read.id, "{name}");

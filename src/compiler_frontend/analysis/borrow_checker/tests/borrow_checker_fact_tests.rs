@@ -925,6 +925,62 @@ fn same_call_projected_arguments_reserve_cells_not_holder_names() {
 }
 
 #[test]
+fn same_call_lazy_sibling_overlap_matches_staged_and_immediate_reservations() {
+    use super::borrow_checker_call_summary_tests::assert_borrow_code_at;
+
+    for tag in ["marker()", "0"] {
+        for (parameter, setup, entry, rejects) in [
+            (
+                "|pair ~Pair|",
+                "",
+                "leaf ~= Leaf(1)\npair ~= Pair(leaf, leaf)\nprobe(~pair)",
+                true,
+            ),
+            (
+                "||",
+                "    pair ~= Pair(Leaf(1), Leaf(2))\n",
+                "probe()",
+                true,
+            ),
+            (
+                "||",
+                "    left ~= Leaf(1)\n    right ~= Leaf(2)\n    pair ~= Pair(left, right)\n",
+                "probe()",
+                false,
+            ),
+        ] {
+            let source = format!(
+                r#"Leaf = |value I32|
+Pair = |left Leaf, right Leaf|
+
+marker || -> I32:
+    return 0
+;
+
+set_both |left ~I32, right ~I32, tag I32|:
+    ~left = 7
+    ~right = 9
+;
+
+probe {parameter}:
+{setup}    set_both(~pair.left.value, ~pair.right.value, {tag})
+;
+
+{entry}
+"#
+            );
+            let result = check_place_access_source(&source);
+            if rejects {
+                let error = result.expect_err("both operands may reserve the same scalar cell");
+                assert_borrow_code_at(error, &source, "~pair.right.value", "MOTH-BORROW-0002");
+            } else {
+                result.expect("distinct leaf allocations can be reserved together");
+            }
+        }
+    }
+}
+
+#[test]
 fn only_a_must_derived_child_can_use_a_live_parent_loan() {
     let source = |body| {
         format!(

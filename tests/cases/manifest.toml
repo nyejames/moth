@@ -24484,3 +24484,31 @@ path = "borrow_pack_then_extract"
 tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
 contract = "language.borrows.successive_calls_retain_scalar_lookup_dependency"
 role = "primary"
+
+[[case]]
+id = "borrow_loop_holder_dies"
+path = "borrow_loop_holder_dies"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.loop_local_constructor_holder_expires"
+role = "primary"
+
+[[case]]
+id = "borrow_loop_backedge_holder_rejected"
+path = "borrow_loop_backedge_holder_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.constructor_holder_survives_loop_backedge"
+role = "primary"
+
+[[case]]
+id = "borrow_inline_ctor_branch_rejected"
+path = "borrow_inline_ctor_branch_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.inline_constructor_child_survives_branch_scope"
+role = "primary"
+
+[[case]]
+id = "borrow_lexical_dynamic_rejected"
+path = "borrow_lexical_dynamic_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.dynamic_child_survives_writer_scope"
+role = "primary"

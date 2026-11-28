@@ -559,7 +559,8 @@ fn weakened_family_coverage_reaches_other_supports_before_publication() {
                         lane.remap(&state, retirement);
                     }
                     let (_, receipt) =
-                        MatchedLane::apply_capture(Cow::Owned(lane), &mut state, &[true; 5], 2);
+                        MatchedLane::apply_capture(Cow::Owned(lane), &mut state, &[true; 5], 2)
+                            .unwrap();
                     assert_eq!(
                         receipt.definite_old.iter().any(|(cell, _)| *cell == target),
                         !collides,
@@ -906,7 +907,9 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
         ..Default::default()
     }]);
     let mut locations_state = state.clone();
-    typed_test_post(&partial_input, &graph_lane).apply(&mut locations_state, &[true; 4], 5);
+    typed_test_post(&partial_input, &graph_lane)
+        .apply(&mut locations_state, &[true; 4], 5)
+        .unwrap();
     let targets = locations_state
         .resolve_alloc_path(0, &[true; 4], [edge])
         .ids;
@@ -916,7 +919,9 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
             && !targets.contains(&outside)
     );
     let mut reach_state = state.clone();
-    typed_test_post(&partial_input, &partial_reach).apply(&mut reach_state, &[true; 4], 5);
+    typed_test_post(&partial_input, &partial_reach)
+        .apply(&mut reach_state, &[true; 4], 5)
+        .unwrap();
     let graph = |id| ResolvedPlace::from_values(&[stored(id)], Vec::new());
     assert!(
         reach_state
@@ -932,7 +937,9 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
             .iter()
             .all(|alt| alt.deps.is_empty())
     );
-    typed_test_post(&input(&[]), &lane).apply(&mut state, &[true; 4], 5);
+    typed_test_post(&input(&[]), &lane)
+        .apply(&mut state, &[true; 4], 5)
+        .unwrap();
     let touched = |id| {
         let graph = graph(id);
         state
@@ -1562,6 +1569,139 @@ value = observe({first}, replace_then_fail(~{later})) catch then 0
         .replace("catch then 0", "catch:\n    ~pair.left = 8\n    then 0\n;");
     check_source(&disjoint)
         .expect("the catch may write a place after the outer scope is abandoned");
+}
+
+#[test]
+fn mixed_dispatch_holds_projected_and_shared_operands_only_on_the_continuing_path() {
+    use crate::compiler_frontend::external_packages::CallTarget;
+    use crate::compiler_frontend::hir::hir_side_table::{
+        CallOperandDispatch, CallOperandStageKind,
+    };
+    use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
+
+    for (formal, actual, expected_stage) in [
+        ("~", "~pair.left", CallOperandStageKind::ProjectedPin),
+        ("", "pair.left", CallOperandStageKind::SharedPin),
+    ] {
+        let source = format!(
+            r#"Pair = |left I32, right I32|
+observe |target {formal}I32, amount I32| -> I32:
+    return target + amount
+;
+later |flag Bool| -> I32, Error!:
+    if flag:
+        return! Error("later")
+    ;
+    return 1
+;
+probe |flag Bool| -> I32:
+    pair ~= Pair(2, 4)
+    result = observe({actual}, later(flag)) catch:
+        ~pair.left = 8
+        then 0
+    ;
+    return result
+;
+"#
+        );
+        let mut fixture = PreparedHirFixture::new(&source);
+        let module = &fixture.hir;
+        let observe = module
+            .functions
+            .iter()
+            .find(|function| {
+                module.side_table.resolve_function_name(
+                    function.id,
+                    &fixture.paths,
+                    &fixture.strings,
+                ) == Some("observe")
+            })
+            .unwrap();
+        let (dispatch_block, dispatch_index, dispatch) = module
+            .blocks
+            .iter()
+            .find_map(|block| {
+                block
+                    .statements
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, statement)| {
+                        matches!(&statement.kind, HirStatementKind::Call { target, .. }
+                            if *target == CallTarget::Local(observe.id))
+                        .then_some((block.id, index, statement.id))
+                    })
+            })
+            .expect("success arm dispatches the outer call");
+        let schedule = module.side_table.call_operands();
+        let site = schedule
+            .at_dispatch(CallOperandDispatch::Statement(dispatch))
+            .and_then(|id| schedule.site(id))
+            .expect("the earlier operand is staged before the fallible operand");
+        let stage = site.stages().find(|stage| stage.key.abi_slot == 0).unwrap();
+        assert_eq!(stage.kind, expected_stage);
+        let write_offset = source.find("pair.left = 8").unwrap();
+        let (handler, write_index) = module
+            .blocks
+            .iter()
+            .find_map(|block| {
+                block
+                    .statements
+                    .iter()
+                    .position(|statement| {
+                        matches!(
+                            statement.kind,
+                            HirStatementKind::Write {
+                                target: HirWriteTarget::AssignPlace(_),
+                                ..
+                            }
+                        )
+                    })
+                    .map(|index| (block.id, index))
+            })
+            .expect("handler writes the captured field after abandoning the call");
+        assert_ne!(handler, dispatch_block);
+        let check = |fixture: &PreparedHirFixture| {
+            validate_hir_module(
+                &fixture.hir,
+                &fixture.hir.type_environment,
+                &fixture.packages,
+            )
+            .expect("mixed-outcome HIR validates");
+            run_prepared_borrow_checker(fixture)
+        };
+        let accepted = check(&fixture).expect("the abandoning arm can write the captured field");
+        for reach in [handler, dispatch_block] {
+            assert!(accepted.analysis.block_entry_states.contains_key(&reach));
+        }
+        assert!(accepted.analysis.statement_facts.contains_key(&dispatch));
+
+        // Move exactly the same write to the continuing arm, before it reloads
+        // the staged operand. The error arm still exits without that dispatch.
+        let write = fixture.hir.blocks[handler.0 as usize]
+            .statements
+            .remove(write_index);
+        fixture.hir.blocks[dispatch_block.0 as usize]
+            .statements
+            .insert(dispatch_index, write);
+        let draft = check(&fixture)
+            .expect_err("the continuing arm still holds the overlapping field")
+            .into_draft_or_infrastructure()
+            .expect("typed borrow diagnostic");
+        let bag = compact_bag_for_test(DiagnosticBag::from(draft), None);
+        let diagnostic = bag.first().unwrap();
+        assert_eq!(
+            diagnostic
+                .family_view::<InvalidMutableAccessView>()
+                .unwrap()
+                .reason,
+            InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+        );
+        assert!(matches!(diagnostic.primary_site(), SiteRef::Local(span)
+        if span.local().inline_range().is_some_and(|range| {
+            ((write_offset - 1)..(write_offset + "pair.left = 8".len()))
+                .contains(&(range.start() as usize))
+        })));
+    }
 }
 
 #[test]
@@ -2469,6 +2609,59 @@ fn check_rejection_at(
                 (line_start..line_end).contains(&(range.start() as usize))
             })
     ));
+}
+
+#[test]
+fn call_wide_lookup_conflicts_require_the_carried_receiver() {
+    for (source, lookup, access) in [
+        (
+            r#"Wrap type T = |value T|
+wrap |value I32| -> Wrap of I32:
+    return Wrap(value)
+;
+peek |target ~{String = I32}, boxed Wrap of I32| -> I32:
+    ~target.clear()
+    return boxed.value
+;
+probe || -> I32, Error!:
+    scores ~= {"k" = 1}
+    other = {"k" = 1}
+    return peek(~scores, wrap(scores.get("k")!))
+;
+"#,
+            "scores.get",
+            "peek(~scores",
+        ),
+        (
+            r#"Bucket = |scores {String = I32}|
+change |scores ~{String = I32}| -> I32:
+    ~scores.clear()
+    return 0
+;
+probe |flag Bool| -> I32, Error!:
+    bucket ~= Bucket({"k" = 1})
+    other = {"k" = 1}
+    score = bucket.scores.get("k")!
+    first, second = if flag:
+        then score, change(~bucket.scores)
+    else
+        then 0, 0
+    ;
+    return first + second
+;
+"#,
+            "bucket.scores.get",
+            "change(~bucket.scores",
+        ),
+    ] {
+        check_rejection(
+            source,
+            access,
+            InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+        );
+        check_source(&source.replace(lookup, "other.get"))
+            .expect("carrying a lookup on an independent receiver is legal");
+    }
 }
 
 #[test]
