@@ -3536,6 +3536,25 @@ impl BorrowState {
         })
     }
 
+    /// Lazy children distinguish paths, not allocations supplied behind the
+    /// holder. Two routes under one holder can reach the same nested storage
+    /// even when each route resolved to a different interned child.
+    pub(in super::super) fn lazy_sibling_holders_may_share(
+        &self,
+        left: AllocId,
+        right: AllocId,
+    ) -> bool {
+        let table = self.layer.table.borrow();
+        let lazy_root = |id| {
+            let (mut parent, _) = table.parent(id)?;
+            while let Some((next, _)) = table.parent(parent) {
+                parent = next;
+            }
+            Some(parent)
+        };
+        lazy_root(left).is_some_and(|left| lazy_root(right) == Some(left))
+    }
+
     pub(in super::super) fn visit_sharing_incidence(
         &self,
         id: AllocId,
@@ -4761,6 +4780,46 @@ impl BorrowState {
 
     pub(in super::super) fn has_dependency_carriers(&self) -> bool {
         self.layer.dependency_cells != 0 || self.layer.route_rows != 0
+    }
+
+    /// A retirement can change carrier identities via the retiring root or either
+    /// occurrence of its slot. Wrapper retirement can also age other routes that
+    /// name that slot. If any such row exists, keep the full carrier snapshot so
+    /// that unchanged carriers remain available as preimages of a coalesced one.
+    pub(in super::super) fn retirement_may_change_carriers(
+        &self,
+        local: usize,
+        retires_wrapper: bool,
+    ) -> bool {
+        if !self.has_dependency_carriers() {
+            return false;
+        }
+        let layer = &self.layer;
+        let root = AllocBase::Root(local as u32);
+        let current = WrapperId::current(local);
+        let slot_has_carrier =
+            |slot| AllocationLayer::carries_dependencies(layer.contents(CellId::Slot(slot)));
+        if layer.cells_by_base.contains_key(&root) || slot_has_carrier(current) {
+            return true;
+        }
+        let prior = current.retired(|_| true);
+        if retires_wrapper && slot_has_carrier(prior) {
+            return true;
+        }
+        if layer.route_rows == 0 {
+            return false;
+        }
+        let lower = WrapperId::current(0);
+        let upper = WrapperId::current(usize::MAX).retired(|_| true);
+        layer
+            .wrappers_by_base
+            .range((root, lower)..=(root, upper))
+            .next()
+            .is_some()
+            || (retires_wrapper
+                && (layer.wrapper_users(current).next().is_some()
+                    || !self.retained_value_routes(current).is_empty()
+                    || !self.retained_value_routes(prior).is_empty()))
     }
 
     fn clear_slot_payload(&mut self, slot: WrapperId) {

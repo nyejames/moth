@@ -612,7 +612,7 @@ fn publish_assignment(
         if first && !captures_old && state.can_publish_first_definition(local) {
             state.update_local_state(local, LocalState::slot(values.view.local_count()));
         } else {
-            let before = observations.before_rekey(state);
+            let before = observations.before_retirement(state, local, true);
             let next = LocalState::slot(values.view.local_count());
             let retirement = if first {
                 let retirement = state.retire_binding_allocation(local, order);
@@ -669,7 +669,7 @@ fn publish_assignment(
                 if state.alloc_origin_local(holder) == Some(local))));
         if !preserve_slot && (!state.layer_is_empty() || !stored.is_empty() || captures_old_holder)
         {
-            let before = observations.before_rekey(state);
+            let before = observations.before_retirement(state, local, false);
             let retirement = state.retire_slot_value(local, order);
             observations.after_retirement(before, state, retirement);
             addresses.remap_allocations(state, retirement);
@@ -696,7 +696,7 @@ fn publish_assignment(
     {
         let mut captured = capture_slot_value(values, state, value, true)?;
         if captured.has_facts() || !state.layer_is_empty() {
-            let before = observations.before_rekey(state);
+            let before = observations.before_retirement(state, wrapper.local, false);
             let retirement = state.retire_slot_value(wrapper.local, order);
             observations.after_retirement(before, state, retirement);
             captured.remap(state, retirement);

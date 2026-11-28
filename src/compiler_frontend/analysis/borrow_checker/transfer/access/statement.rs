@@ -2297,7 +2297,10 @@ fn prepare_call_result_definition(
         input.state.update_local_state(local_index, new_local_state);
         return Ok(());
     }
-    let before = input.stats.observations.before_rekey(input.state);
+    let before = input
+        .stats
+        .observations
+        .before_retirement(input.state, local_index, true);
     let retirement = if !input.view.local_has_in_place_mutation_surface[local_index]
         && !matches!(result_transfer, CallResultTransfer::FirstDefinition(_))
     {
@@ -2424,7 +2427,10 @@ fn apply_immediate_call_operations(
         if let Some(slot) = write.definite_slot
             && input.view.local_has_in_place_mutation_surface[slot]
         {
-            let before = input.stats.observations.before_rekey(input.state);
+            let before = input
+                .stats
+                .observations
+                .before_retirement(input.state, slot, false);
             let retirement = input.state.retire_slot_value(slot, input.current_order);
             input
                 .stats

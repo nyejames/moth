@@ -977,13 +977,20 @@ impl CapturedPosts for MatchedLane {
         mutable: &[bool],
         order: OrderKey,
     ) -> (Vec<CapturedResult>, PublicationCarriers) {
-        if let Cow::Borrowed(lane) = &lane
-            && let [stratum] = lane.as_slice()
+        if let [stratum] = lane.as_slice()
             && let [component] = stratum.components.as_slice()
-            && let [post] = component.alternatives.as_slice()
+            && component.alternatives.len() == 1
         {
-            let (mut results, receipt) =
-                CapturedPost::apply_capture(Cow::Borrowed(post), state, mutable, order);
+            let post = match lane {
+                Cow::Borrowed(lane) => Cow::Borrowed(&lane[0].components[0].alternatives[0]),
+                Cow::Owned(mut lane) => Cow::Owned(
+                    lane.pop()
+                        .and_then(|mut stratum| stratum.components.pop())
+                        .and_then(|mut component| component.alternatives.pop())
+                        .expect("a single post was matched"),
+                ),
+            };
+            let (mut results, receipt) = CapturedPost::apply_capture(post, state, mutable, order);
             if results.windows(2).any(|pair| pair[0].slot >= pair[1].slot) {
                 // Same slot order and last-write rule as the product merge.
                 results = results
@@ -1131,28 +1138,26 @@ fn capture_product(
     selection: Option<&[typed::SupportId]>,
 ) -> Result<Vec<MatchedComponent>, InfrastructureFailure> {
     let mut components = Vec::new();
-    let mut owners = FxHashMap::default();
+    let mut result_owners = FxHashMap::default();
     for component in selected_components(product, selection) {
         let mut alternatives = Vec::with_capacity(component.alternatives.len());
-        for post in &component.alternatives {
+        for (alternative, post) in component.alternatives.iter().enumerate() {
+            // Result ordinals cannot alias through actual substitution. Concrete
+            // storage collisions are checked after capture, where they can weaken.
+            for (slot, _) in &post.results {
+                if result_owners
+                    .insert(*slot, (component.support, alternative))
+                    .is_some_and(|(owner, seen)| owner != component.support || seen == alternative)
+                {
+                    return Err(allocation_error(
+                        "simultaneous typed posts produce the same result",
+                    ));
+                }
+            }
             let mut capture = |presentation: &GuardPresentation<'_, _>| {
                 #[cfg(feature = "benchmark_counters")]
                 add_frontend_counter(FrontendCounter::BorrowCapturePostVisits, 1);
-                let mut locations = FxHashSet::default();
-                let mut captured = capture_typed_post(presentation, post, |location, definite| {
-                    if definite
-                        && location.is_occurrence(input.state())
-                        && (!locations.insert(location)
-                            || owners
-                                .insert(location, component.support)
-                                .is_some_and(|old| old != component.support))
-                    {
-                        return Err(allocation_error(
-                            "typed call updates collide after actual substitution",
-                        ));
-                    }
-                    Ok(())
-                })?;
+                let mut captured = capture_typed_post(presentation, post)?;
                 if (component.alternatives.len() > 1 || !guard.is_empty())
                     && post.coverage == typed::Coverage::Complete
                     && let Some(layout) = presentation.reach_layout()
@@ -1242,6 +1247,39 @@ fn capture_joint_post<I: MatchInput>(
 }
 
 fn weaken_product_collisions(state: &BorrowState, components: &mut [MatchedComponent]) {
+    let mut overlapping = FxHashSet::default();
+    let mut binding_components = components.iter().enumerate().filter(|(_, component)| {
+        component
+            .alternatives
+            .iter()
+            .any(|post| !post.bindings.is_empty())
+    });
+    if let Some(first) = binding_components.next()
+        && let Some(second) = binding_components.next()
+    {
+        let mut owners = FxHashMap::default();
+        for (index, component) in [first, second].into_iter().chain(binding_components) {
+            for binding in component
+                .alternatives
+                .iter()
+                .flat_map(|post| &post.bindings)
+            {
+                if let Some(previous) = owners.insert(binding.target, index)
+                    && previous != index
+                {
+                    overlapping.insert(previous);
+                    overlapping.insert(index);
+                }
+            }
+        }
+    }
+    // Weaken before collecting footprints: this can change family coverage.
+    for index in overlapping.drain() {
+        for post in &mut components[index].alternatives {
+            post.weaken_writes();
+        }
+    }
+
     // A component with no edits or suffix cannot contribute a cross-component write.
     let cross_component = components
         .iter()
@@ -1278,7 +1316,6 @@ fn weaken_product_collisions(state: &BorrowState, components: &mut [MatchedCompo
             writes.extend(post.suffix_write_footprints().map(|write| (index, write)));
         }
     }
-    let mut overlapping = FxHashSet::default();
     visit_write_collisions(
         state,
         &writes,
@@ -1927,29 +1964,9 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn observe_typed_guar
     Ok(meaning)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum ExactLocation {
-    Binding(WrapperId),
-    Cell(CellId),
-    Result(usize),
-}
-
-impl ExactLocation {
-    fn is_occurrence(self, state: &BorrowState) -> bool {
-        match self {
-            Self::Binding(wrapper) | Self::Cell(CellId::Slot(wrapper)) => wrapper.is_singleton(),
-            Self::Cell(CellId::Projected(holder, selector)) => {
-                state.projected_cell_is_exact(holder, selector)
-            }
-            Self::Result(_) => true,
-        }
-    }
-}
-
 fn capture_typed_post(
     input: &impl MatchInput,
     post: &typed::Post,
-    mut observe_write: impl FnMut(ExactLocation, bool) -> Result<(), InfrastructureFailure>,
 ) -> Result<CapturedPost, InfrastructureFailure> {
     use typed::{BindingPost, CellPost, FamilyPost};
     let mut capture = CapturedPost::default();
@@ -2022,7 +2039,6 @@ fn capture_typed_post(
         let unique = target.wrapper_coverage == Some(Coverage::Complete) && earlier.is_empty();
         let mut capture_binding = |wrapper: WrapperId, update, roots| {
             let exact = unique && wrapper.is_singleton();
-            observe_write(ExactLocation::Binding(wrapper), exact)?;
             capture.bindings.push(CapturedBinding {
                 target: wrapper,
                 update,
@@ -2033,18 +2049,14 @@ fn capture_typed_post(
                 },
                 roots,
             });
-            Ok::<(), InfrastructureFailure>(())
         };
         for &wrapper in earlier {
-            capture_binding(wrapper, update.clone(), roots.clone())?;
+            capture_binding(wrapper, update.clone(), roots.clone());
         }
-        capture_binding(last, update, roots)?;
+        capture_binding(last, update, roots);
     }
     for (cell, edit) in &post.cells {
         let address = resolve_writable_cell(input, cell)?;
-        for &cell in address.cells() {
-            observe_write(ExactLocation::Cell(cell), address.definite() == Some(cell))?;
-        }
         let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
         let mut value = CapturedValue::default();
         let mut roots = None;
@@ -2057,6 +2069,36 @@ fn capture_typed_post(
                 value
                     .alternatives
                     .push(ValueAlt::plain(PayloadKind::Absent));
+            }
+        }
+        let state = input.state();
+        if matches!(cell, typed::CellPort::Terminal(_)) && state.has_dependency_carriers() {
+            // Whole-place scalar writes keep lookup loans; projected writes replace
+            // the old payload. A scalar entry witness is not a caller's lookup loan.
+            for alternative in value
+                .alternatives
+                .iter_mut()
+                .filter(|alternative| alternative.kind == PayloadKind::Scalar)
+            {
+                alternative.deps.extend(
+                    address
+                        .cells()
+                        .iter()
+                        .copied()
+                        .filter(|cell| matches!(cell, CellId::Slot(_)))
+                        .flat_map(|cell| state.value_cell(cell))
+                        .flat_map(|old| &old.deps)
+                        .filter(|dependency| {
+                            dependency
+                                .entries
+                                .as_slice()
+                                .iter()
+                                .any(|&id| state.entry_scalar_source(id).is_none())
+                        })
+                        .cloned(),
+                );
+                alternative.deps.sort_unstable();
+                alternative.deps.dedup();
             }
         }
         canonicalise_capture(&mut value);
@@ -2076,12 +2118,6 @@ fn capture_typed_post(
         let holder = resolve_object(input, &family.receiver)?;
         let key = required(input.field(required(holder.ty)?, family.selector))?;
         let (receivers, coverage) = writable_holders(input, holder)?;
-        for &receiver in &receivers {
-            observe_write(
-                ExactLocation::Cell(CellId::Projected(receiver, key)),
-                coverage == Coverage::Complete && receivers.len() == 1,
-            )?;
-        }
         let (FamilyPost::Extend(members) | FamilyPost::ReplaceAll(members)) = edit;
         let replace = match edit {
             FamilyPost::Extend(_) => Replacement::May,
@@ -2103,44 +2139,12 @@ fn capture_typed_post(
         });
     }
     for (slot, descriptor) in &post.results {
-        observe_write(ExactLocation::Result(*slot), true)?;
         let mut result = capture_typed_value(input, descriptor)?;
         result.slot = *slot;
         capture.results.push(result);
     }
     if let typed::Coverage::Unresolved(footprint) = &post.coverage {
-        let unknown = capture_uncertainty(input, footprint)?;
-        for binding in &unknown.bindings {
-            observe_write(ExactLocation::Binding(binding.target), false)?;
-        }
-        for edit in &unknown.edits {
-            match edit {
-                CapturedEdit::Cell(store) => {
-                    for &cell in required(store.captured_cells())? {
-                        observe_write(ExactLocation::Cell(cell), false)?;
-                    }
-                }
-                CapturedEdit::Family { receivers, key, .. } => {
-                    for &holder in receivers {
-                        observe_write(ExactLocation::Cell(CellId::Projected(holder, *key)), false)?;
-                    }
-                }
-            }
-        }
-        let bounded = unknown.reach.as_ref();
-        for (_, address) in bounded.into_iter().flat_map(|reach| &reach.locations) {
-            for &cell in address.cells() {
-                observe_write(ExactLocation::Cell(cell), false)?;
-            }
-        }
-        for (slot, _) in unknown.results.iter().map(|(slot, _)| (slot, ())).chain(
-            bounded
-                .into_iter()
-                .flat_map(|reach| reach.results.iter().map(|(slot, _)| (slot, ()))),
-        ) {
-            observe_write(ExactLocation::Result(*slot), false)?;
-        }
-        capture.uncertainty = Some(unknown);
+        capture.uncertainty = Some(capture_uncertainty(input, footprint)?);
     }
     Ok(capture)
 }

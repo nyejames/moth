@@ -333,6 +333,19 @@ impl ValueObservations {
         }
     }
 
+    pub(in super::super) fn before_retirement(
+        &self,
+        state: &BorrowState,
+        local: usize,
+        retires_wrapper: bool,
+    ) -> Vec<Carrier> {
+        if state.retirement_may_change_carriers(local, retires_wrapper) {
+            matching_carriers(state, |_| true).collect()
+        } else {
+            Vec::new()
+        }
+    }
+
     pub(in super::super) fn after_retirement(
         &mut self,
         before: Vec<Carrier>,
@@ -365,24 +378,22 @@ impl ValueObservations {
             new.rekey(&wrapper, &allocation);
             new.exists_in(state).then_some(new)
         };
-        let Some(first) = before
-            .iter()
-            .map(rekey)
-            .zip(&before)
-            .position(|(new, old)| new.as_ref() != Some(old))
-        else {
+        let Some((first, renamed)) = before.iter().enumerate().find_map(|(index, old)| {
+            let new = rekey(old);
+            (new.as_ref() != Some(old)).then_some((index, new))
+        }) else {
             return;
         };
         // Keep every surviving preimage, including unchanged carriers that coalesced with a
         // renamed one. A carrier introduced by the operation must not flow backwards.
         let mut pairs = Vec::with_capacity(before.len());
-        for (index, old) in before.into_iter().enumerate() {
-            if index < first {
-                pairs.push((old.clone(), old));
-            } else if let Some(new) = rekey(&old) {
-                pairs.push((old, new));
-            }
+        let mut before = before.into_iter();
+        pairs.extend(before.by_ref().take(first).map(|old| (old.clone(), old)));
+        let first_changed = before.next().expect("a changed carrier was found");
+        if let Some(renamed) = renamed {
+            pairs.push((first_changed, renamed));
         }
+        pairs.extend(before.filter_map(|old| rekey(&old).map(|new| (old, new))));
         self.split(ObservationBoundary::Rekey(pairs));
     }
 
@@ -757,18 +768,26 @@ impl ValueFactBuffer {
             self.current_use_values.is_empty(),
             "all value-fact use contexts must be completed before serialization"
         );
-        self.facts.drain().map(move |(value_id, entry)| {
-            (
-                value_id,
-                ValueBorrowFact {
-                    classification: entry.classification,
-                    roots: roots_to_local_ids(layout, &entry.roots),
-                    optional_transfer: entry
-                        .completed_use_transfer
-                        .expect("every buffered value row should have a completed use"),
-                },
-            )
-        })
+        // Bound retained scratch: a large earlier block must not cause small later
+        // blocks to scan and clear its entire hash table on every drain.
+        let oversized = (self.facts.capacity() > self.facts.len().max(32).saturating_mul(4))
+            .then(|| std::mem::take(&mut self.facts));
+        oversized
+            .into_iter()
+            .flatten()
+            .chain(self.facts.drain())
+            .map(move |(value_id, entry)| {
+                (
+                    value_id,
+                    ValueBorrowFact {
+                        classification: entry.classification,
+                        roots: roots_to_local_ids(layout, &entry.roots),
+                        optional_transfer: entry
+                            .completed_use_transfer
+                            .expect("every buffered value row should have a completed use"),
+                    },
+                )
+            })
     }
 
     fn entry_for_current_use(&mut self, value_id: HirValueId) -> &mut BufferedValueFact {

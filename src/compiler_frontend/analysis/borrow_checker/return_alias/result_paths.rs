@@ -912,7 +912,20 @@ fn boundary_cell_alternatives(
                 .retained_edge_groups(holder)
                 .find(|edges| edges[0].key == selector)
             {
-                return edges.iter().map(|edge| edge.value_alternative()).collect();
+                // A scalar field is populated even when its edge denotes no
+                // allocation; a collection member can actually be absent.
+                let scalar_field = scalar && matches!(selector, state::FieldKey::Field(_));
+                return edges
+                    .iter()
+                    .map(|edge| {
+                        let value = edge.value_alternative();
+                        if scalar_field && value.kind == PayloadKind::Absent {
+                            ValueAlt::plain(PayloadKind::Scalar)
+                        } else {
+                            value
+                        }
+                    })
+                    .collect();
             }
         }
     }
@@ -2685,6 +2698,21 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 }
                 self.port(EntryPort::Immediate(param), Some(node));
             }
+            // Even a write-only scalar needs an incoming provenance witness. Without
+            // one, its implicit entry value and a dependency-free replacement look
+            // identical at export, losing the write that kills the caller's old loan.
+            if writable
+                && classify_hir_type(ty, self.checker.type_environment)
+                    .is_ok_and(|shape| !shape.has_in_place_mutation_surface())
+            {
+                self.port(
+                    EntryPort::Value {
+                        parameter: param,
+                        path: Box::default(),
+                    },
+                    Some(node),
+                );
+            }
             return;
         }
         for (index, &selector) in path.iter().enumerate() {
@@ -2730,7 +2758,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     .push(node);
             }
         }
-        if matches!(kind, DemandKind::Value | DemandKind::Reach(_)) {
+        if matches!(kind, DemandKind::Value | DemandKind::Reach(_))
+            || (kind == DemandKind::Cell
+                && path.last().is_some_and(|field| !field.is_collapsed())
+                && classify_hir_type(ty, self.checker.type_environment)
+                    .is_ok_and(|shape| !shape.has_in_place_mutation_surface()))
+        {
             let port = self.port(
                 EntryPort::Value {
                     parameter: param,

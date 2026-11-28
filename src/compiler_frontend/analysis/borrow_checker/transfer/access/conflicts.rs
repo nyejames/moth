@@ -833,7 +833,7 @@ pub(super) fn check_access(
     source: Option<&PlaceResolution>,
     policy: MutableAccessPolicy,
 ) -> Result<(), BorrowCheckError> {
-    validate_access(check, &access, source, policy)?;
+    validate_access(check, &access, source, policy, false)?;
     if check.state.has_dependency_carriers() {
         let terminal = matches!(
             access.usage,
@@ -870,7 +870,7 @@ pub(super) fn check_call_access(
     access: AccessFootprint,
     source: Option<&PlaceResolution>,
 ) -> Result<(), BorrowCheckError> {
-    validate_access(check, &access, source, BORROW_ACCESS)?;
+    validate_access(check, &access, source, BORROW_ACCESS, true)?;
     publish_access(check, roots, access);
     Ok(())
 }
@@ -1000,7 +1000,7 @@ pub(super) fn probe_mutable_access(
 ) -> Result<Option<AccessFootprint>, BorrowCheckError> {
     let usage = reservation.usage;
     reservation.usage = usage.for_transfer_probe();
-    let result = validate_access(check, &reservation, source, policy);
+    let result = validate_access(check, &reservation, source, policy, true);
     reservation.usage = usage;
     match result {
         Ok(()) => {
@@ -1033,6 +1033,7 @@ fn validate_access(
     access: &AccessFootprint,
     source: Option<&PlaceResolution>,
     policy: MutableAccessPolicy,
+    call_argument: bool,
 ) -> Result<(), BorrowCheckError> {
     let actor = check.actor_index_hint;
     let kind = access.usage.kind();
@@ -1292,8 +1293,20 @@ fn validate_access(
         return Err(reject_mutation(candidate));
     }
     if let Some(existing) = check.tracker.conflict(access, |existing| {
-        !(policy.allow_prior_shared && !writable(&existing.footprint))
-            && overlap(check.state, access, &existing.footprint) != Overlap::No
+        let prior = &existing.footprint;
+        let prior_writable = writable(prior);
+        !(policy.allow_prior_shared && !prior_writable)
+            && (overlap(check.state, access, prior) != Overlap::No
+                || call_argument
+                    && mutable
+                    && prior_writable
+                    && access.address.cells().iter().any(|&left| {
+                        prior.address.cells().iter().any(|&right| {
+                            matches!((left, right),
+                                (CellId::Projected(left, a), CellId::Projected(right, b))
+                                    if a == b && check.state.lazy_sibling_holders_may_share(left, right))
+                        })
+                    }))
     }) {
         let prior = existing.footprint.usage.kind();
         if mutable && prior == AccessKind::Mutable {

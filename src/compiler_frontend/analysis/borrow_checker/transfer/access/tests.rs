@@ -153,20 +153,63 @@ fn typed_matcher_selects_equal_distinct_or_partial_predecessor_observations() {
     assert!(!distinct.results[0].value.readonly());
     assert_eq!(partial.len(), 2);
 
-    let colliding = typed::Lane::Returning(product(false));
-    assert!(
-        match_typed_lane(
-            &typed_test_input(
-                &state,
-                &[
-                    typed_test_allocation(first, Coverage::Complete),
-                    typed_test_allocation(first, Coverage::Complete),
-                ],
-            ),
-            &colliding
-        )
-        .is_err()
+    // An unguarded pair can resolve to the same actual as well. It must weaken
+    // rather than reject the substituted storage geometry.
+    let colliding = typed_test_post(
+        &typed_test_input(
+            &state,
+            &[
+                typed_test_allocation(first, Coverage::Complete),
+                typed_test_allocation(first, Coverage::Complete),
+            ],
+        ),
+        &typed::Lane::Returning(product(false)),
     );
+    assert_eq!(colliding.edits.len(), 2);
+}
+
+#[test]
+fn substituted_wrapper_collision_weakens_both_supports() {
+    use typed::{BindingPost, ObjectRef, PortId};
+
+    let (state, _) = parameter_allocations::<2>();
+    let lane = typed::Lane::Returning(
+        typed::Product::new(
+            (0..2)
+                .map(|port| typed::Component {
+                    support: typed::SupportId(port),
+                    alternatives: vec![typed::Post {
+                        bindings: vec![(ObjectRef::Entry(PortId(port)), BindingPost::OwnSlot)],
+                        ..Default::default()
+                    }],
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+
+    for same in [false, true] {
+        let entries = [0, usize::from(!same)].map(|local| EntryCapture {
+            wrappers: SmallSet::One(WrapperId::current(local)),
+            wrapper_coverage: Some(Coverage::Complete),
+            ..Default::default()
+        });
+        let matched = match_typed_lane(&typed_test_input(&state, &entries), &lane).unwrap();
+        let replacement = if same {
+            Replacement::May
+        } else {
+            Replacement::Must
+        };
+        let [stratum] = matched.as_slice() else {
+            panic!("expected one matched stratum");
+        };
+        let [first, second] = stratum.components.as_slice() else {
+            panic!("expected both supports to match");
+        };
+        for component in [first, second] {
+            assert_eq!(component.alternatives[0].bindings[0].replace, replacement);
+        }
+    }
 }
 
 #[test]
@@ -283,14 +326,11 @@ fn typed_matcher_weakens_exact_and_partial_write_collisions_in_both_orders() {
             .collect(),
         ..Default::default()
     }]);
-    assert!(
-        match_typed_lane(
-            &typed_test_input(&state, &[exact.clone(), exact.clone()]),
-            &lane
-        )
-        .is_err()
-    );
-    for entries in [[exact.clone(), partial.clone()], [partial, exact]] {
+    for entries in [
+        [exact.clone(), exact.clone()],
+        [exact.clone(), partial.clone()],
+        [partial, exact],
+    ] {
         let mut replay = state.clone();
         publish_projected_fixture(
             &mut replay,
@@ -436,6 +476,100 @@ fn typed_matcher_weakens_may_sharing_writes_across_supports() {
     )
     .unwrap();
     assert_eq!(strata[0].components.len(), 2);
+}
+
+#[test]
+fn weakened_family_coverage_reaches_other_supports_before_publication() {
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::typed_call::{
+        CapturedPosts, MatchedComponent, MatchedLane, MatchedStratum,
+    };
+    use std::borrow::Cow;
+
+    let (base, [family, other, scalar, filler_one, filler_two]) = parameter_allocations::<5>();
+    let field = |holder| CellId::Projected(holder, FieldKey::Field(0));
+    let target = field(scalar);
+    let address = |cell| AddressSet::from_cells([cell], Coverage::Complete).with_singleton_proof();
+    let old = ValueAlt {
+        kind: ValueKind::Scalar,
+        deps: vec![ReceiverDependency {
+            entries: SmallSet::One(scalar),
+            coverage: Coverage::Complete,
+        }],
+    };
+    let scalar_value = |value| CapturedValue {
+        alternatives: vec![value],
+        ..Default::default()
+    };
+    let cell_write = |holder| {
+        CapturedEdit::Cell(TypedStore::replace_cells(
+            address(field(holder)),
+            scalar_value(ValueAlt::plain(ValueKind::Scalar)),
+        ))
+    };
+    let family_write = |holder| CapturedEdit::Family {
+        receivers: vec![holder],
+        coverage: Coverage::Complete,
+        key: FieldKey::Elem,
+        replace: Replacement::Must,
+        members: Vec::new(),
+    };
+
+    for width in [4, 5] {
+        for reverse in [false, true] {
+            for rekey in [false, true] {
+                for collides in [false, true] {
+                    let mut state = base.clone();
+                    state.publish_store(
+                        &TypedStore::replace_cells(address(target), scalar_value(old.clone())),
+                        0,
+                        None,
+                    );
+                    let mut components = vec![
+                        MatchedComponent {
+                            support: typed::SupportId(0),
+                            alternatives: vec![CapturedPost {
+                                edits: vec![
+                                    family_write(family),
+                                    family_write(if collides { family } else { other }),
+                                ],
+                                ..Default::default()
+                            }],
+                        },
+                        MatchedComponent {
+                            support: typed::SupportId(1),
+                            alternatives: vec![CapturedPost {
+                                edits: [scalar, filler_one, filler_two]
+                                    .into_iter()
+                                    .take(width - 2)
+                                    .map(cell_write)
+                                    .collect(),
+                                ..Default::default()
+                            }],
+                        },
+                    ];
+                    if reverse {
+                        components.reverse();
+                    }
+                    let mut lane: MatchedLane = vec![MatchedStratum {
+                        guard: Vec::new(),
+                        components,
+                    }];
+                    if rekey {
+                        let retirement = state.retire_binding_allocation(0, 1);
+                        lane.remap(&state, retirement);
+                    }
+                    let (_, receipt) =
+                        MatchedLane::apply_capture(Cow::Owned(lane), &mut state, &[true; 5], 2);
+                    assert_eq!(
+                        receipt.definite_old.iter().any(|(cell, _)| *cell == target),
+                        !collides,
+                        "width {width}, reverse {reverse}, rekey {rekey}"
+                    );
+                    assert_eq!(state.value_cell(target).contains(&old), collides);
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -668,6 +802,61 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
         ))],
         ..Default::default()
     };
+
+    // A sibling whose only write is bounded reach can still overlap an exact
+    // projected destination, even though their symbolic ports are distinct.
+    let target = CellId::Projected(original, inside);
+    let address = AddressSet::from_cells([target], Coverage::Complete).with_singleton_proof();
+    let mut sibling_entries = entries.to_vec();
+    sibling_entries.push(EntryCapture {
+        ty: Some(TypeId(2)),
+        address: Some(address.clone()),
+        writable: Some(true),
+        ..Default::default()
+    });
+    let product = typed::Product::new(vec![
+        typed::Component {
+            support: typed::SupportId(0),
+            alternatives: vec![typed::Post {
+                coverage: typed::Coverage::Unresolved(bound.clone()),
+                ..Default::default()
+            }],
+        },
+        typed::Component {
+            support: typed::SupportId(1),
+            alternatives: vec![typed::Post {
+                cells: vec![(CellPort::Terminal(PortId(3)), CellPost::Replace(vec![None]))],
+                ..Default::default()
+            }],
+        },
+    ])
+    .unwrap();
+    let matched = match_typed_lane(
+        &Input {
+            captures: typed_test_input(&state, &sibling_entries),
+            layout: &layout,
+        },
+        &typed::Lane::Returning(product),
+    )
+    .unwrap();
+    let [CapturedEdit::Cell(write)] = matched[0].components[1].alternatives[0].edits.as_slice()
+    else {
+        panic!("the exact sibling should publish one write");
+    };
+    let mut suffix_state = state.clone();
+    suffix_state.publish_store(
+        &TypedStore::replace_cells(address, entries[2].value.clone()),
+        0,
+        None,
+    );
+    assert!(
+        suffix_state
+            .publish_store(write, 1, None)
+            .definite_old
+            .is_empty()
+    );
+    assert_eq!(suffix_state.value_cell(target).len(), 2);
+
     let injected = [(bound, suffix(outside, inside, entries[2].value.clone()))];
     let input = |uncertainty| Input {
         captures: ExplicitMatchInput {
@@ -1963,6 +2152,43 @@ score = scores.get(\"Priya\") catch:
         "scores.set",
         InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
     );
+}
+
+#[test]
+fn scalar_map_lookup_stability_survives_a_call_write_through() {
+    check_rejection(
+        "\
+replace |slot ~I32|:
+    ~slot = 9
+;
+scores ~{String = I32} = {\"k\" = 1}
+score ~= scores.get(\"k\")!
+replace(~score)
+~scores.clear()
+~[:[score]]
+",
+        "scores.clear",
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
+}
+
+#[test]
+fn scalar_map_lookup_stability_ends_after_a_call_replaces_a_fresh_field() {
+    check_source(
+        "\
+Saved = |item I32|
+replace |saved ~Saved|:
+    ~saved.item = 0
+;
+scores ~{String = I32} = {\"k\" = 1}
+value = scores.get(\"k\")!
+saved ~= Saved(value)
+replace(~saved)
+~scores.clear()
+~[:[saved.item]]
+",
+    )
+    .expect("replacing the fresh aggregate's field ends its old payload's lookup loan");
 }
 
 #[test]
@@ -3524,6 +3750,170 @@ observed = {right}
         "left ~= Cell(0)\nright ~= Cell(1)",
     ))
     .expect("the captured projected actuals write through rather than link to the escaped slot");
+}
+
+#[test]
+fn distinct_mutable_parameters_can_forward_projected_cells() {
+    check_source(
+        "Cell = |item I32|\n\
+         seed |first ~I32, second ~I32, marker I32|:\n\
+             local ~= 2\n\
+             ~first = local\n\
+             ~second = first\n\
+         ;\n\
+         probe |left ~Cell, right ~Cell|:\n\
+             seed(~left.item, ~right.item, 0)\n\
+         ;\n\
+         left ~= Cell(0)\n\
+         right ~= Cell(1)\n\
+         probe(~left, ~right)\n\
+         ~[:[left.item]:[right.item]]",
+    )
+    .expect("distinct mutable input aggregates may forward their projected cells");
+}
+
+#[test]
+fn nested_mutable_actuals_cannot_reach_the_same_storage() {
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::MultipleMutableBorrowsView;
+
+    let source = "\
+Cell = |item I32|
+Wrap = |one Cell, two Cell|
+seed |first ~I32, second ~I32|:
+    local ~= 2
+    ~first = local
+    ~second = first
+;
+probe |pair ~Wrap|:
+    seed(~pair.one.item, ~pair.two.item)
+;
+left ~= Cell(0)
+pair ~= Wrap(left, left)
+probe(~pair)
+~[:[pair.one.item]:[pair.two.item]]
+";
+    let draft = check_source(source)
+        .expect_err("both arguments can reach the same storage")
+        .into_draft_or_infrastructure()
+        .expect("typed borrow diagnostic");
+    let bag = compact_bag_for_test(DiagnosticBag::from(draft), None);
+    let diagnostic = bag.first().expect("borrow diagnostic");
+    diagnostic
+        .family_view::<MultipleMutableBorrowsView>()
+        .expect("a simultaneous mutable access conflict");
+    let argument = "~pair.two.item";
+    let second = source.find(argument).expect("second argument");
+    assert!(matches!(
+        diagnostic.primary_site(),
+        SiteRef::Local(span)
+            if span.local().inline_range().is_some_and(|range| {
+                (second..second + argument.len()).contains(&(range.start() as usize))
+            })
+    ));
+}
+
+#[test]
+fn escaping_scalar_call_writes_both_projected_cells() {
+    use crate::compiler_frontend::analysis::borrow_checker::{
+        engine::BorrowChecker,
+        transfer::{facts::ValueFactBuffer, transfer_block},
+    };
+
+    let fixture = PreparedHirFixture::new(
+        "Cell = |item I32|\n\
+         seed |first ~I32, second ~I32, marker I32|:\n\
+             local ~= 2\n\
+             ~first = local\n\
+             ~second = first\n\
+         ;\n\
+         probe |left ~Cell, right ~Cell, left_source {I32}, right_source {I32}|:\n\
+             seed(~left.item, ~right.item, 0)\n\
+         ;",
+    );
+    let module = &fixture.hir;
+    let probe = module
+        .functions
+        .iter()
+        .find(|function| {
+            module
+                .side_table
+                .function_name_path(function.id)
+                .and_then(|path| fixture.paths.component(path))
+                .is_some_and(|name| fixture.strings.resolve(name) == "probe")
+        })
+        .expect("authored probe");
+    let projection = fixture.type_projection();
+    let mut checker = BorrowChecker::new(
+        module,
+        &module.type_environment,
+        &fixture.packages,
+        &fixture.paths,
+        &fixture.strings,
+    )
+    .with_type_projection(&projection);
+    checker.build_public_call_summaries().unwrap();
+    let blocks = checker.collect_reachable_blocks(probe).unwrap();
+    let layout = checker.build_function_layout(probe, &blocks).unwrap();
+    let &[left, right, left_source, right_source] = probe.params.as_slice() else {
+        panic!("expected two destinations and two lookup sources");
+    };
+    let indices =
+        [left, right, left_source, right_source].map(|local| layout.index_of(local).unwrap());
+    let mut state = BorrowState::new_uninitialized(layout.local_count());
+    for &local in &indices {
+        state.initialize_parameter(local);
+    }
+    let left_type = checker.local_types[&left];
+    let cell_layout = module
+        .structs
+        .iter()
+        .find(|layout| layout.frontend_type_id == left_type)
+        .expect("the Cell layout");
+    let field = FieldKey::Field(cell_layout.fields[0].id.0);
+    let projected = |state: &BorrowState, local| {
+        state
+            .resolve_place_path(local, &layout.local_mutable, [field])
+            .address
+            .definite()
+            .expect("an exact projected destination")
+    };
+    let cells = [projected(&state, indices[0]), projected(&state, indices[1])];
+    assert_ne!(cells[0], cells[1]);
+    for (cell, source) in cells.into_iter().zip(&indices[2..]) {
+        let old = ValueAlt {
+            kind: ValueKind::Scalar,
+            deps: vec![ReceiverDependency {
+                entries: SmallSet::One(state.local_alloc_ids(*source).0[0]),
+                coverage: Coverage::Complete,
+            }],
+        };
+        state.publish_store(
+            &TypedStore::replace_cells(
+                AddressSet::from_cells([cell], Coverage::Complete).with_singleton_proof(),
+                CapturedValue {
+                    alternatives: vec![old.clone()],
+                    ..Default::default()
+                },
+            ),
+            0,
+            None,
+        );
+        assert_eq!(state.value_cell(cell), std::slice::from_ref(&old));
+    }
+    let block = checker.block_by_id_or_error(probe.entry, probe.id).unwrap();
+    transfer_block(
+        &checker.transfer_context(),
+        &layout,
+        block,
+        &mut state,
+        &mut ValueFactBuffer::new(layout.local_count()),
+    )
+    .expect("replay the authored projected-actual call");
+
+    for (cell, local) in cells.into_iter().zip(indices) {
+        assert_eq!(projected(&state, local), cell);
+        assert_eq!(state.value_cell(cell), [ValueAlt::plain(ValueKind::Scalar)]);
+    }
 }
 
 #[test]

@@ -104,7 +104,7 @@ pub(crate) use enabled::record_counter;
 #[cfg(feature = "benchmark_counters")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CounterOutputMode {
-    /// Collect counters but print no counter stdout.
+    /// No command collection or stdout; explicit raw sessions may still collect.
     Off,
     /// Stable counter lines plus a concise grouped summary.
     Summary,

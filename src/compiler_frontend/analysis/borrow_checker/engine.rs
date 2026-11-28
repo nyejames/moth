@@ -445,13 +445,7 @@ impl<'a> BorrowChecker<'a> {
         in_states.insert(function.entry, initial_state);
 
         let mut worklist = ForwardWorklist::new(function.entry, &layout.block_successors);
-        // Strictly decreasing RPO ranks prove that all incoming contributions
-        // precede the one visit. FIFO probes instead keep the fixed-point path.
-        let consume_states = layout.block_successors.iter().all(|(block, successors)| {
-            successors
-                .iter()
-                .all(|successor| worklist.ranks[block] > worklist.ranks[successor])
-        });
+        let revisitable_until = worklist.revisitable_until(&layout.block_successors);
         #[cfg(test)]
         if let Some(probe) = &self.forward_probe {
             let probe = probe.borrow();
@@ -459,7 +453,7 @@ impl<'a> BorrowChecker<'a> {
             worklist.reverse_siblings = probe.reverse_siblings;
         }
         #[cfg(test)]
-        let consume_states = consume_states && worklist.fifo.is_none();
+        let use_rank_proof = worklist.fifo.is_none();
 
         let mut summary = FunctionBorrowSummary {
             reachable_blocks: reachable_blocks.len(),
@@ -481,6 +475,10 @@ impl<'a> BorrowChecker<'a> {
                 probe.borrow_mut().dequeues.push(block_id);
             }
             summary.worklist_iterations += 1;
+            let rank = worklist.ranks[&block_id];
+            let consume_states = rank >= revisitable_until.get(rank).copied().unwrap_or(0);
+            #[cfg(test)]
+            let consume_states = use_rank_proof && consume_states;
 
             // Stored inputs are already narrowed to this block's visibility: the entry state and
             // every incoming edge are narrowed before insertion or join, and joining states
@@ -547,7 +545,7 @@ impl<'a> BorrowChecker<'a> {
             observations.record_origins(&block_stats.observations, &output_state);
             let divergence_changed =
                 observations.record_block(block_id, block_stats.observations, block_stats.diverges);
-            let invoke = block_stats.invoke;
+            let mut invoke = block_stats.invoke;
             let previous_invoke = invoke_by_block.get(&block_id);
             let has_invoke_effects = !invoke.is_empty();
             let changed_out = consume_states
@@ -616,11 +614,11 @@ impl<'a> BorrowChecker<'a> {
                     }
                     continue;
                 }
-                feasible.push((edge_index, successor, invoke_lane));
+                feasible.push((edge_index, successor, invoke_lane.is_some()));
             }
             let mut output = Some(output_state);
             let mut remaining = feasible.len();
-            for (edge_index, successor, invoke_lane) in feasible {
+            for (edge_index, successor, is_invoke) in feasible {
                 let edge = (block_id, edge_index);
                 remaining -= 1;
 
@@ -628,6 +626,21 @@ impl<'a> BorrowChecker<'a> {
                     output.take().expect("last edge owns the output")
                 } else {
                     clone_validation_state(output.as_ref().expect("shared output"))
+                };
+                let mut lane = is_invoke.then_some(if edge_index == 0 {
+                    &mut invoke.success
+                } else {
+                    &mut invoke.error
+                });
+                // A single-visit block does not retain its invoke for later comparison.
+                let captured = if consume_states {
+                    lane.as_mut()
+                        .and_then(|lane| lane.typed.take())
+                        .map(Cow::Owned)
+                } else {
+                    lane.as_deref()
+                        .and_then(|lane| lane.typed.as_ref())
+                        .map(Cow::Borrowed)
                 };
                 let mut edge_observations = self.apply_forward_edge(
                     &ForwardEdgeSource {
@@ -637,7 +650,8 @@ impl<'a> BorrowChecker<'a> {
                         order: layout.terminator_order_or_unknown(block_id),
                     },
                     successor,
-                    invoke_lane,
+                    lane.as_deref(),
+                    captured,
                     &mut successor_input,
                 )?;
 
@@ -737,7 +751,7 @@ impl<'a> BorrowChecker<'a> {
             ));
         }
 
-        if !consume_states {
+        if !final_value_facts_by_block.is_empty() {
             // Only merge the last visit to each block. Joins across final contexts are
             // order-independent (classification, sorted root union and transfer status).
             for block_id in &reachable_blocks {
@@ -1142,7 +1156,13 @@ impl<'a> BorrowChecker<'a> {
                                 .any(|&local| operations.index_of(local).is_some()))
                 });
                 if jump_rebinds || changes_outcomes {
-                    self.apply_forward_edge(source, successor, lane, Rc::make_mut(&mut incoming))?;
+                    self.apply_forward_edge(
+                        source,
+                        successor,
+                        lane,
+                        None,
+                        Rc::make_mut(&mut incoming),
+                    )?;
                 }
                 deliver(incoming);
             }
@@ -1155,6 +1175,7 @@ impl<'a> BorrowChecker<'a> {
         source: &ForwardEdgeSource<'_>,
         successor: BlockId,
         invoke: Option<&super::transfer::InvokeLaneTransfer>,
+        captured: Option<Cow<'_, CapturedCallBatch<MatchedLane>>>,
         state: &mut BorrowState,
     ) -> Result<ValueObservations, BorrowCheckError> {
         let ForwardEdgeSource {
@@ -1165,7 +1186,7 @@ impl<'a> BorrowChecker<'a> {
         } = *source;
         let terminator = &block.terminator;
         if let Some(lane) = invoke {
-            if let Some(batch) = &lane.typed
+            if let Some(batch) = captured
                 && let HirTerminator::Invoke {
                     success_results,
                     error_result,
@@ -1178,7 +1199,7 @@ impl<'a> BorrowChecker<'a> {
                     .filter_map(|&local| view.operations.index_of(local));
                 return Ok(apply_captured_call_batch_from(
                     view,
-                    Cow::Borrowed(batch),
+                    batch,
                     outcomes,
                     order,
                     state,
@@ -1329,7 +1350,7 @@ impl<'a> BorrowChecker<'a> {
                 .any(|(_, _, payload, detached)| payload.is_some() || !detached.is_empty())
         {
             for &index in &destination_indices {
-                let before = observations.before_rekey(successor_input);
+                let before = observations.before_retirement(successor_input, index, true);
                 let retirement = successor_input.retire_binding_allocation(index, order);
                 successor_input.update_local_state(index, LocalState::uninit(layout.local_count()));
                 observations.after_retirement(before, successor_input, retirement);
@@ -1410,6 +1431,31 @@ impl ForwardWorklist {
             #[cfg(test)]
             siblings: Vec::new(),
         }
+    }
+
+    fn revisitable_until(&self, successors: &FxHashMap<BlockId, Vec<BlockId>>) -> Vec<usize> {
+        let mut interval_ends = Vec::new();
+        for (source, targets) in successors {
+            let start = self.ranks[source];
+            for target in targets {
+                let end = self.ranks[target];
+                if start <= end {
+                    if interval_ends.is_empty() {
+                        interval_ends.resize(successors.len(), 0);
+                    }
+                    interval_ends[start] = interval_ends[start].max(end + 1);
+                }
+            }
+        }
+        // Once rank r is popped, no higher rank is pending. Outside every back-edge
+        // interval [source, target], no later dequeue at or below r can enqueue r
+        // or anything above it. Thus every contribution to r is already present.
+        let mut end = 0;
+        for interval_end in &mut interval_ends {
+            end = end.max(*interval_end);
+            *interval_end = end;
+        }
+        interval_ends
     }
 
     fn push(&mut self, block: BlockId) {
@@ -1716,7 +1762,7 @@ pub(super) fn apply_captured_call_batch_from<P: CapturedPosts>(
         {
             continue;
         }
-        let before = observations.before_rekey(state);
+        let before = observations.before_retirement(state, index, true);
         if retained {
             state.retain_captured_wrapper(index);
         }
@@ -1741,7 +1787,7 @@ pub(super) fn apply_captured_call_batch_from<P: CapturedPosts>(
             && layout.local_has_in_place_mutation_surface[wrapper.local]
         {
             // Replacing an owned value retires its allocation, not the slot.
-            let before = observations.before_rekey(state);
+            let before = observations.before_retirement(state, wrapper.local, false);
             let retirement = state.retire_slot_value(wrapper.local, order);
             observations.after_retirement(before, state, retirement);
             result.remap(state, retirement);
@@ -1864,7 +1910,7 @@ fn apply_invoke_edge_transfer(
                 edge_state.update_local_state(index, LocalState::uninit(layout.local_count()));
                 continue;
             }
-            let before = observations.before_rekey(edge_state);
+            let before = observations.before_retirement(edge_state, index, true);
             let retirement = if apply_layer_effects {
                 if lane.operations.iter().any(
                     |op| matches!(op, InvokeLayerOp::Store(store) if store.captures_slot(index)),

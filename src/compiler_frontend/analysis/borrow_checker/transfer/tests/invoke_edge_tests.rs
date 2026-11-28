@@ -29,6 +29,89 @@ fn call_batch(post: CapturedPost, destinations: Vec<CapturedDestination>) -> Cap
     }
 }
 
+#[test]
+fn reverse_postorder_consumes_only_stable_regions_around_a_loop() {
+    use super::ForwardWorklist;
+    use rustc_hash::FxHashMap;
+
+    let [entry, header, body, back, exit, tail] =
+        std::array::from_fn(|index| BlockId(index as u32));
+    let successors: FxHashMap<_, _> = [
+        (entry, vec![header]),
+        (header, vec![body, exit]),
+        (body, vec![back]),
+        (back, vec![header]),
+        (exit, vec![tail]),
+        (tail, vec![]),
+    ]
+    .into_iter()
+    .collect();
+    let worklist = ForwardWorklist::new(entry, &successors);
+    let revisitable_until = worklist.revisitable_until(&successors);
+    let can_consume = |block| {
+        let rank = worklist.ranks[&block];
+        rank >= revisitable_until[rank]
+    };
+    for block in [entry, exit, tail] {
+        assert!(can_consume(block));
+    }
+    for block in [header, body, back] {
+        assert!(!can_consume(block));
+    }
+}
+
+#[test]
+fn retirement_skips_carrier_snapshot_only_when_the_carrier_is_unchanged() {
+    use crate::compiler_frontend::analysis::borrow_checker::{
+        state::SmallSet, transfer::facts::ValueObservations,
+    };
+
+    let mut entry = BorrowState::new_uninitialized(3);
+    for index in 0..3 {
+        entry.initialize_parameter(index);
+    }
+    let holder = entry.local_alloc_ids(0).0[0];
+    let cell = CellId::Slot(WrapperId::current(2));
+    entry.publish_store(
+        &TypedStore::replace_cells(
+            AddressSet::from_cells([cell], Coverage::Complete).with_singleton_proof(),
+            CapturedValue {
+                alternatives: vec![ValueAlt {
+                    kind: ValueKind::Scalar,
+                    deps: vec![ReceiverDependency {
+                        entries: SmallSet::One(holder),
+                        coverage: Coverage::Complete,
+                    }],
+                }],
+                ..Default::default()
+            },
+        )
+        .with_explicit_slot_payload(),
+        0,
+        None,
+    );
+
+    for (target, binding, changes_carrier) in [(1, true, false), (0, false, true), (2, true, true)]
+    {
+        let mut state = entry.clone();
+        let mut full = ValueObservations::default();
+        let mut gated = ValueObservations::default();
+        let full_before = full.before_rekey(&state);
+        let gated_before = gated.before_retirement(&state, target, binding);
+        assert_eq!(full_before.len(), 1);
+        assert_eq!(gated_before.is_empty(), !changes_carrier);
+        let retirement = if binding {
+            state.retire_binding_allocation(target, 1)
+        } else {
+            state.retire_slot_value(target, 1)
+        };
+        full.after_retirement(full_before, &state, retirement);
+        gated.after_retirement(gated_before, &state, retirement);
+        assert_eq!(gated, full);
+        assert_eq!(gated.is_empty(), !changes_carrier);
+    }
+}
+
 #[cfg(feature = "detailed_timers")]
 #[test]
 fn selected_invoke_outcome_records_one_attributed_publication() {
