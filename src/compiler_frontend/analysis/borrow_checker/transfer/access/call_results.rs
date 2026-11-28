@@ -157,7 +157,7 @@ pub(super) fn capture_typed_actuals(
     actuals: &mut CallActuals<'_>,
     ports: &[typed::EntryPort],
     site: Option<CallOperandSiteId>,
-) -> Result<Vec<EntryCapture>, BorrowCheckError> {
+) -> Result<InlineVec<EntryCapture>, BorrowCheckError> {
     use typed::EntryPort;
     #[cfg(feature = "detailed_timers")]
     let _capture_timing = input.context.timing.map(|timing| {
@@ -166,7 +166,7 @@ pub(super) fn capture_typed_actuals(
             TimingMetric::FrontendGeneratedBorrowCapture,
         )
     });
-    let mut captured = vec![EntryCapture::default(); ports.len()];
+    let mut captured: InlineVec<_> = ports.iter().map(|_| EntryCapture::default()).collect();
     for (at, port) in ports.iter().enumerate() {
         let (parameter, selectors) = match port {
             EntryPort::Wrapper(index)
@@ -835,7 +835,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct CapturedPost {
     pub bindings: Vec<CapturedBinding>,
     pub edits: Vec<CapturedEdit>,
     pub results: Vec<CapturedResult>,
-    pub uncertainty: Option<CapturedUncertainty>,
+    pub uncertainty: Option<Box<CapturedUncertainty>>,
     pub result_views: Option<CorrelatedResultViews>,
 }
 
@@ -918,13 +918,13 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) type MatchedLane = Ve
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct MatchedStratum {
     #[cfg(test)]
     pub guard: Vec<typed::Literal>,
-    pub components: Vec<MatchedComponent>,
+    pub components: InlineVec<MatchedComponent>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct MatchedComponent {
     pub support: typed::SupportId,
-    pub alternatives: Vec<CapturedPost>,
+    pub alternatives: InlineVec<CapturedPost>,
 }
 
 pub(in crate::compiler_frontend::analysis::borrow_checker) trait CapturedPosts:
@@ -965,8 +965,8 @@ impl CapturedPosts for CapturedPost {
 impl CapturedPosts for MatchedLane {
     fn posts(&self) -> impl Iterator<Item = &CapturedPost> {
         self.iter()
-            .flat_map(|stratum| &stratum.components)
-            .flat_map(|component| &component.alternatives)
+            .flat_map(|stratum| stratum.components.iter())
+            .flat_map(|component| component.alternatives.iter())
     }
 
     fn remap(&mut self, state: &BorrowState, retirement: AllocationRetirement) {
@@ -974,7 +974,7 @@ impl CapturedPosts for MatchedLane {
             for post in stratum
                 .components
                 .iter_mut()
-                .flat_map(|component| &mut component.alternatives)
+                .flat_map(|component| component.alternatives.iter_mut())
             {
                 post.remap(state, retirement);
             }
@@ -988,7 +988,7 @@ impl CapturedPosts for MatchedLane {
         order: OrderKey,
     ) -> Result<(Vec<CapturedResult>, PublicationCarriers), InfrastructureFailure> {
         if let [stratum] = lane.as_slice()
-            && let [component] = stratum.components.as_slice()
+            && let [component] = &*stratum.components
             && component.alternatives.len() == 1
         {
             let post = match lane {
@@ -1035,18 +1035,18 @@ impl CapturedPosts for MatchedLane {
 
 fn join_captured_alternatives<T>(
     state: &mut BorrowState,
-    alternatives: Vec<T>,
+    alternatives: impl IntoIterator<Item = T>,
     mut apply: impl FnMut(
         T,
         &mut BorrowState,
     )
         -> Result<(Vec<CapturedResult>, PublicationCarriers), InfrastructureFailure>,
 ) -> Result<(Vec<CapturedResult>, PublicationCarriers), InfrastructureFailure> {
-    let mut alternatives = alternatives.into_iter();
+    let mut alternatives = alternatives.into_iter().peekable();
     let Some(first) = alternatives.next() else {
         return Ok((Vec::new(), PublicationCarriers::default()));
     };
-    if alternatives.len() == 0 {
+    if alternatives.peek().is_none() {
         return apply(first, state);
     }
     let base = state.clone();
@@ -1150,17 +1150,28 @@ fn capture_product(
     guard: &[typed::Literal],
     product: &typed::Product,
     selection: Option<&[typed::SupportId]>,
-) -> Result<Vec<MatchedComponent>, InfrastructureFailure> {
-    let mut components = Vec::new();
+) -> Result<InlineVec<MatchedComponent>, InfrastructureFailure> {
+    let mut components = InlineVec::Empty;
+    let mut first_result = None;
     let mut result_owners = FxHashMap::default();
     for component in selected_components(product, selection) {
-        let mut alternatives = Vec::with_capacity(component.alternatives.len());
+        let mut alternatives = InlineVec::Empty;
         for (alternative, post) in component.alternatives.iter().enumerate() {
             // Result ordinals cannot alias through actual substitution. Concrete
             // storage collisions are checked after capture, where they can weaken.
             for (slot, _) in &post.results {
-                if result_owners
-                    .insert(*slot, (component.support, alternative))
+                let owner = (component.support, alternative);
+                let previous = match &mut first_result {
+                    None => {
+                        first_result = Some((*slot, owner));
+                        None
+                    }
+                    Some((first, previous)) if *first == *slot => {
+                        Some(std::mem::replace(previous, owner))
+                    }
+                    _ => result_owners.insert(*slot, owner),
+                };
+                if previous
                     .is_some_and(|(owner, seen)| owner != component.support || seen == alternative)
                 {
                     return Err(allocation_error(
@@ -1201,6 +1212,10 @@ fn capture_product(
                 alternatives.push(captured);
                 Ok(())
             };
+            if guard.is_empty() {
+                capture(input)?;
+                continue;
+            }
             let mut keys = Vec::new();
             post.visit_entry_ports(true, &mut |port| {
                 for &(test, _) in guard {
@@ -1261,6 +1276,12 @@ fn capture_joint_post<I: MatchInput>(
 }
 
 fn weaken_product_collisions(state: &BorrowState, components: &mut [MatchedComponent]) {
+    if let [component] = components {
+        for post in component.alternatives.iter_mut() {
+            post.weaken_collisions(state);
+        }
+        return;
+    }
     let mut overlapping = FxHashSet::default();
     let mut binding_components = components.iter().enumerate().filter(|(_, component)| {
         component
@@ -1289,7 +1310,7 @@ fn weaken_product_collisions(state: &BorrowState, components: &mut [MatchedCompo
     }
     // Weaken before collecting footprints: this can change family coverage.
     for index in overlapping.drain() {
-        for post in &mut components[index].alternatives {
+        for post in components[index].alternatives.iter_mut() {
             post.weaken_writes();
         }
     }
@@ -1309,7 +1330,7 @@ fn weaken_product_collisions(state: &BorrowState, components: &mut [MatchedCompo
     if !cross_component {
         for post in components
             .iter_mut()
-            .flat_map(|component| &mut component.alternatives)
+            .flat_map(|component| component.alternatives.iter_mut())
         {
             post.weaken_collisions(state);
         }
@@ -1318,7 +1339,7 @@ fn weaken_product_collisions(state: &BorrowState, components: &mut [MatchedCompo
 
     let mut writes = Vec::new();
     for (index, component) in components.iter_mut().enumerate() {
-        for post in &mut component.alternatives {
+        for post in component.alternatives.iter_mut() {
             let start = writes.len();
             writes.extend(post.exact_write_footprints().map(|write| (index, write)));
             if post.has_duplicate_bindings() || has_write_collision(state, &writes[start..]) {
@@ -1341,7 +1362,7 @@ fn weaken_product_collisions(state: &BorrowState, components: &mut [MatchedCompo
         },
     );
     for index in overlapping {
-        for post in &mut components[index].alternatives {
+        for post in components[index].alternatives.iter_mut() {
             post.weaken_writes();
         }
     }
@@ -1518,6 +1539,12 @@ fn guard_presentation<'a, I: MatchInput>(
     path: &[typed::Literal],
     fixed: &[(IdentityPort, Candidate)],
 ) -> Result<Option<GuardPresentation<'a, I>>, InfrastructureFailure> {
+    if path.is_empty() {
+        return Ok(Some(GuardPresentation {
+            input,
+            entries: FxHashMap::default(),
+        }));
+    }
     use typed::Predicate;
     let mut indices = FxHashMap::default();
     let mut domains = Vec::new();
@@ -2158,7 +2185,7 @@ fn capture_typed_post(
         capture.results.push(result);
     }
     if let typed::Coverage::Unresolved(footprint) = &post.coverage {
-        capture.uncertainty = Some(capture_uncertainty(input, footprint)?);
+        capture.uncertainty = Some(Box::new(capture_uncertainty(input, footprint)?));
     }
     Ok(capture)
 }
@@ -3847,19 +3874,30 @@ impl CapturedPost {
         mutable: &[bool],
         order: OrderKey,
     ) -> Result<(Vec<CapturedResult>, PublicationCarriers), InfrastructureFailure> {
+        if post.bindings.is_empty()
+            && post.edits.is_empty()
+            && post.uncertainty.is_none()
+            && post.result_views.is_none()
+        {
+            let results = match post {
+                Cow::Owned(post) => post.results,
+                Cow::Borrowed(post) => post.results.clone(),
+            };
+            return Ok((results, PublicationCarriers::default()));
+        }
         let (bindings, edits, mut results, uncertainty, result_views) = match post {
             Cow::Owned(post) => (
                 Cow::Owned(post.bindings),
                 Cow::Owned(post.edits),
                 post.results,
-                post.uncertainty.map(Cow::Owned),
+                post.uncertainty.map(|unknown| Cow::Owned(*unknown)),
                 post.result_views.map(Cow::Owned),
             ),
             Cow::Borrowed(post) => (
                 Cow::Borrowed(post.bindings.as_slice()),
                 Cow::Borrowed(post.edits.as_slice()),
                 post.results.clone(),
-                post.uncertainty.as_ref().map(Cow::Borrowed),
+                post.uncertainty.as_deref().map(Cow::Borrowed),
                 post.result_views.as_ref().map(Cow::Borrowed),
             ),
         };

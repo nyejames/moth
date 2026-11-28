@@ -1680,7 +1680,7 @@ pub(super) fn replay_captured_sparse_support(
             .map(|(index, component)| match selected {
                 Some((chosen, post)) if chosen == index => MatchedComponent {
                     support: component.support,
-                    alternatives: vec![post.clone()],
+                    alternatives: InlineVec::One(post.clone()),
                 },
                 _ => component.clone(),
             })

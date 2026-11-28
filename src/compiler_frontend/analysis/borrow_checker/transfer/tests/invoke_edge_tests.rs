@@ -410,10 +410,10 @@ fn typed_strong_write_kills_old_carrier_but_unresolved_suffix_preserves_it() {
         };
         let edit = CapturedEdit::Cell(write);
         if unresolved {
-            post.uncertainty = Some(CapturedUncertainty {
+            post.uncertainty = Some(Box::new(CapturedUncertainty {
                 edits: vec![edit],
                 ..Default::default()
-            });
+            }));
         } else {
             post.edits.push(edit);
         }
@@ -471,10 +471,10 @@ fn mixed_lane_unknown_starts_at_its_own_prefix() {
             let mut edge = predecessor.clone();
             let post = CapturedPost {
                 edits: vec![replace(inside, prefix), replace(outside, prefix)],
-                uncertainty: Some(CapturedUncertainty {
+                uncertainty: Some(Box::new(CapturedUncertainty {
                     edits: vec![replace(inside, suffix)],
                     ..Default::default()
-                }),
+                })),
                 ..Default::default()
             };
             apply_captured_call_batch(

@@ -1710,8 +1710,18 @@ fn evaluate_ordered_call_operands<const SCHEDULED: bool>(
     } else {
         None
     };
-    // A single direct operand with no enclosing loans activates immediately.
-    let can_reserve_whole = args.len() > 1 || input.state.has_held_call_operands();
+    // Without held loans or another operand that can access storage, the
+    // first operand can activate immediately. Keep evaluating literal facts.
+    let can_reserve_whole = input.state.has_held_call_operands()
+        || args.len() > 1
+            && (SCHEDULED
+                || args[1..].iter().any(|arg| {
+                    arg.may_write()
+                        || !matches!(
+                            input.context.expressions.expression(arg.argument).kind,
+                            HirExpressionKind::Number(_) | HirExpressionKind::FixedScalar(_)
+                        )
+                }));
     // Plain operations only read. Without dependency carriers there is no
     // dispatch checkpoint to consume a retained copy of their footprint.
     let record_only = !SCHEDULED
@@ -2094,7 +2104,7 @@ fn transfer_typed_user_call(
         .collect();
     if let Some(retained) = retained {
         let mut roots: Option<InlineVec<Option<RootSet>>> = None;
-        for (port, capture) in facts.ports.iter().zip(&mut entries) {
+        for (port, capture) in facts.ports.iter().zip(entries.iter_mut()) {
             let parameter = match port {
                 EntryPort::Wrapper(parameter)
                 | EntryPort::Immediate(parameter)
@@ -2271,10 +2281,10 @@ fn publish_call_continuations(
                     post: vec![call_results::MatchedStratum {
                         #[cfg(test)]
                         guard: Vec::new(),
-                        components: vec![call_results::MatchedComponent {
+                        components: InlineVec::One(call_results::MatchedComponent {
                             support: SupportId(0),
-                            alternatives: vec![batch.post],
-                        }],
+                            alternatives: InlineVec::One(batch.post),
+                        }),
                     }],
                     destinations: batch.destinations,
                     member_reads: batch.member_reads,

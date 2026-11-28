@@ -203,7 +203,7 @@ fn substituted_wrapper_collision_weakens_both_supports() {
         let [stratum] = matched.as_slice() else {
             panic!("expected one matched stratum");
         };
-        let [first, second] = stratum.components.as_slice() else {
+        let [first, second] = &*stratum.components else {
             panic!("expected both supports to match");
         };
         for component in [first, second] {
@@ -411,7 +411,7 @@ fn distinct_guard_preserves_both_permutations_of_a_two_cell_swap() {
     let strata = match_typed_lane(&typed_test_input(&entry, &entries), &lane).unwrap();
     assert_eq!(strata.len(), 1);
     let mut placements = Vec::new();
-    for row in &strata[0].components[0].alternatives {
+    for row in strata[0].components[0].alternatives.iter() {
         let mut replay = entry.clone();
         assert_eq!(row.edits.len(), 2);
         for edit in &row.edits {
@@ -527,24 +527,24 @@ fn weakened_family_coverage_reaches_other_supports_before_publication() {
                     let mut components = vec![
                         MatchedComponent {
                             support: typed::SupportId(0),
-                            alternatives: vec![CapturedPost {
+                            alternatives: super::super::InlineVec::One(CapturedPost {
                                 edits: vec![
                                     family_write(family),
                                     family_write(if collides { family } else { other }),
                                 ],
                                 ..Default::default()
-                            }],
+                            }),
                         },
                         MatchedComponent {
                             support: typed::SupportId(1),
-                            alternatives: vec![CapturedPost {
+                            alternatives: super::super::InlineVec::One(CapturedPost {
                                 edits: [scalar, filler_one, filler_two]
                                     .into_iter()
                                     .take(width - 2)
                                     .map(cell_write)
                                     .collect(),
                                 ..Default::default()
-                            }],
+                            }),
                         },
                     ];
                     if reverse {
@@ -552,7 +552,7 @@ fn weakened_family_coverage_reaches_other_supports_before_publication() {
                     }
                     let mut lane: MatchedLane = vec![MatchedStratum {
                         guard: Vec::new(),
-                        components,
+                        components: components.into_iter().collect(),
                     }];
                     if rekey {
                         let retirement = state.retire_binding_allocation(0, 1);
