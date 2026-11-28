@@ -1977,6 +1977,42 @@ second = saved.item
     .expect("an exact field replacement kills the retained lookup");
 }
 
+#[test]
+fn option_wrapped_shared_view_blocks_whole_mutable_call() {
+    for (payload, aliases) in [("holder.items", true), ("copy holder.items", false)] {
+        let source = format!(
+            r#"Holder = |items {{I32}}|
+
+inspect |items {{I32}}?, count I32| -> I32:
+    if items is |found|:
+        return found.length() * 10 + count
+    ;
+    return count
+;
+
+replace |holder ~Holder| -> I32:
+    ~holder.items = {{9, 9, 9}}
+    return 0
+;
+
+probe || -> I32:
+    holder ~= Holder({{1}})
+    maybe {{I32}}? = {payload}
+    first = replace(~holder)
+    return inspect(maybe, first)
+;
+~[:[probe()]]"#
+        );
+        let result = check_source(&source);
+        if aliases {
+            let error = result.expect_err("Some retains the shared child of the holder");
+            assert_borrow_code_at(error, &source, "replace(~holder)", "MOTH-BORROW-0007");
+        } else {
+            result.expect("copy makes the optional payload independent");
+        }
+    }
+}
+
 fn assert_layer_conflict_at(source: &str, access: &str) {
     let error = check_source(source).expect_err("a live alias must block this write");
     let draft = error

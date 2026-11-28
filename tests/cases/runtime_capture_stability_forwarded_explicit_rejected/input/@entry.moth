@@ -1,0 +1,17 @@
+Bucket = |scores {String = {I32}}|
+
+identity |value {I32}| -> {I32}:
+    return value
+;
+
+key || -> String:
+    return "k"
+;
+
+bucket ~= Bucket({"k" = {1}})
+raw = bucket.scores.get("k")!
+score = identity(raw)
+scores ~= bucket.scores
+next_key = key()
+~scores.set(next_key, {2, 3})!
+~[:[score.length()]]

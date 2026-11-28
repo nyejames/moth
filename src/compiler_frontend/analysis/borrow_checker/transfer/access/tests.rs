@@ -1439,7 +1439,7 @@ fn typed_lane_matches_inlined_transfer_on_both_outcomes() {
             );
             assert_eq!(actual, expected);
             let result = CellId::Slot(WrapperId::current(3));
-            assert_eq!(typed.value_cell(result), [old.clone()]);
+            assert_eq!(typed.value_cell(result), std::slice::from_ref(&old));
             for cell in [
                 old_cell,
                 candidate_cell(other),
@@ -1829,6 +1829,34 @@ fn projected_replacement(holder: AllocId, field: FieldKey) -> AccessFootprint {
         AddressSet::from_cells([CellId::Projected(holder, field)], Coverage::Complete),
         PlaceUse::Replace,
     )
+}
+
+#[test]
+fn indexed_overlap_finds_a_lazy_child_stored_in_an_option() {
+    let (mut state, [holder, option]) = parameter_allocations::<2>();
+    let child = state.alloc_child(holder, FieldKey::Field(0));
+    let payload = FieldKey::Payload {
+        variant: 0,
+        field: 0,
+    };
+    state.add_alloc_edge(
+        option,
+        payload,
+        StoredValue {
+            id: child,
+            writable: false,
+        },
+    );
+
+    let write = graph_access(holder, vec![], PlaceUse::Mutate { deep: true });
+    let read = graph_access(option, vec![], PlaceUse::Read);
+    assert_eq!(overlap(&state, &write, &read), Overlap::Yes);
+    assert_eq!(overlap(&state, &read, &write), Overlap::Yes);
+    let mut index = OperandAccessIndex::new(2, std::iter::once((1, &read)));
+    assert!(index.any_later(&state, 0, &write, |other| other == 1));
+
+    let write_option = graph_access(option, vec![], PlaceUse::Mutate { deep: true });
+    assert_eq!(overlap(&state, &write, &write_option), Overlap::No);
 }
 
 #[test]
@@ -3674,7 +3702,7 @@ fn setting_and_clearing_entries_do_not_replace_the_receiver_slot() {
         }));
         assert_eq!(
             cleared.value_cell(CellId::Projected(replacement, key)),
-            [new.clone()]
+            std::slice::from_ref(&new)
         );
     }
 
@@ -4381,9 +4409,12 @@ probe || -> String:\n\
                             .iter()
                             .flat_map(|component| &component.alternatives)
                         {
-                            sources.extend(post.results.iter().filter_map(|(slot, result)| {
-                                (*slot == 1).then(|| result.source.clone())
-                            }));
+                            sources.extend(
+                                post.results
+                                    .iter()
+                                    .filter(|(slot, _)| *slot == 1)
+                                    .map(|(_, result)| result.source.clone()),
+                            );
                         }
                         Ok(())
                     },

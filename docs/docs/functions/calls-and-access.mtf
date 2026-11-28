@@ -24,33 +24,52 @@ source-authored receiver methods share this routing policy.
 
 ### Evaluation order
 
-Arguments are evaluated once, in the order they are written, then routed to
-their parameters. Named arguments follow the same written order. A `copy`
-argument reads its source when it is evaluated, so a later argument that
-changes that source does not change the copied value:
+Moth evaluates each argument once in the order you write it, then routes the
+results to their parameters. Named arguments don't change that order. A `copy`
+reads its source at its written position and gives the call an independent
+value. A plain shared place argument keeps its access until the call uses it.
+
+In this example, `replace` can replace `holder` after `copy holder.items` has
+finished. Without `copy`, `inspect` still needs the child when `replace` tries
+to change the parent, so Moth rejects the call.
 
 [codeblock, $code "moth":
-    inspect(old = copy holder, next_length = replace(~holder))
+    Holder = |items {I32}|
+
+    replace |holder ~Holder| -> I32:
+        ~holder = Holder({8, 9})
+        return holder.items.length()
+    ;
+
+    inspect |next_length I32, old {I32}| -> I32:
+        return old.length() + next_length
+    ;
+
+    holder ~= Holder({1})
+    total = inspect(old = copy holder.items, next_length = replace(~holder))
+    ~[:[total]]
 ]
 
-A shared place argument, such as `holder.items`, is also read where it is
-written. The call still needs that read when a later argument runs, so a later
-argument that mutates the same root is rejected, just as if the place had been
-bound to a name first. Conflicts are checked per root: mutating `pair.right`
-conflicts with an earlier `pair.left` argument. Use `copy` when the call should
-see the old value:
+A whole mutable argument such as `~holder` works in two phases. At its written
+position it reserves the place against overlapping writes, replacements and
+other mutable accesses. Later arguments can still read the place if their
+access ends before the call. Once all arguments finish evaluating, the
+reservation activates as exclusive access and conflicts with any overlapping
+shared access the call or later code still needs. The reservation preserves
+the binding the callee receives: a slot stays a slot and an alias stays an
+alias. It doesn't pin the slot's current value or turn the slot into an alias.
 
-[codeblock, $code "moth":
-    -- Rejected: `replace` mutates `holder` while `holder.items` is still needed.
-    inspect(holder.items, replace(~holder))
-    inspect(copy holder.items, replace(~holder))
-]
+A mutable projection such as `~holder.items` instead captures the field's
+storage cell and holds it exclusively from its written position. The callee
+writes through to that cell. Capturing it doesn't copy its value.
 
-A mutable projection, such as `~holder.inner.item` or `~holder.inner.update(...)`,
-designates its storage before the later operands run. A later operand cannot
-replace the containing aggregate while the call still needs that place. The
-callee writes through to the captured location. Capturing a place does not
-copy its value.
+Moth checks what each access touches, not whether both paths start at the same
+name. Disjoint sibling fields can coexist. Accesses can conflict if they touch
+the same cell or if a parent access reaches a child that the call still needs.
+Even different field cells can conflict if both refer to the same child and
+the accesses overlap there. A lookup also depends on the receiver's entry:
+editing that receiver can conflict while the lookup remains live, even if the
+lookup result reaches storage separate from the receiver.
 
 Host functions and compiler-owned builtin member calls are positional-only.
 

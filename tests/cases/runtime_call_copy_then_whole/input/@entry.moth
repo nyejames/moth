@@ -1,0 +1,7 @@
+observe |target ~I32, number I32| -> I32:
+    return target + number
+;
+
+slot ~= 2
+value = observe(number = copy slot, target = ~slot)
+~[:[value]]

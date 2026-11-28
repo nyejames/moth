@@ -1,0 +1,12 @@
+peek |value I32| -> I32:
+    return value
+;
+
+observe |target ~I32, number I32| -> I32:
+    return target + number
+;
+
+slot ~= 2
+observed = slot
+value = observe(~slot, peek(observed))
+~[:[value],[observed]]

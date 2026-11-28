@@ -1,0 +1,40 @@
+marker || -> I32:
+    return 5
+;
+
+Box = |items {I32}|
+Holder = |boxes {Box}|
+
+seed |dest ~{Box}, source ~{Box}|:
+    ~dest = source
+;
+
+guard |dest ~Box, incoming {I32}, skip Bool, stamp I32| -> I32, Error!:
+    if skip:
+        return 0
+    ;
+    empty ~{Box} = {}
+    holder ~= Holder(empty)
+    source ~= {Box({10})}
+    seed(~holder.boxes, ~source)
+    removed ~= ~holder.boxes.remove(0) catch |err|:
+        return! err
+    ;
+    ~dest.items = incoming
+    ~removed.items = {2}
+    return! Error("guard")
+;
+
+probe |skip Bool| -> I32:
+    incoming ~= {1}
+    dest ~= Box({0})
+    status = guard(~dest, incoming, skip, marker()) catch:
+        ~incoming.push(3)
+        observed = dest.items.get(0) catch then -1
+        return incoming.length() * 10 + observed
+    ;
+    return status
+;
+
+result = probe(false)
+~[:[result]]

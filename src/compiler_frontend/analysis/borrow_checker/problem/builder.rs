@@ -96,6 +96,12 @@ struct PendingCall {
     provenance: CallResultProvenance,
 }
 
+struct MapCallOperands<'a> {
+    op: HirMapOp,
+    receiver: HirValueId,
+    args: &'a [HirValueId],
+}
+
 struct FunctionProblemBuilder<'a> {
     module: &'a HirModule,
     function: &'a HirFunction,
@@ -570,8 +576,17 @@ impl<'a> FunctionProblemBuilder<'a> {
                 args,
                 result,
             } => {
-                let args = self.module.expressions.values(*args);
-                self.lower_map_call(dispatch, *op, *receiver, args, *result, &source, event_ids)?;
+                self.lower_map_call(
+                    dispatch,
+                    MapCallOperands {
+                        op: *op,
+                        receiver: *receiver,
+                        args: self.module.expressions.values(*args),
+                    },
+                    *result,
+                    &source,
+                    event_ids,
+                )?;
             }
             HirStatementKind::FormatFloat {
                 source: value,
@@ -1409,13 +1424,12 @@ impl<'a> FunctionProblemBuilder<'a> {
     fn lower_map_call(
         &mut self,
         dispatch: CallOperandDispatch,
-        op: HirMapOp,
-        receiver: HirValueId,
-        args: &[HirValueId],
+        operands: MapCallOperands<'_>,
         result: Option<HirLocalDestination>,
         source: &EventSource,
         event_ids: &mut Vec<EventId>,
     ) -> Result<(), InfrastructureFailure> {
+        let MapCallOperands { op, receiver, args } = operands;
         let mut expression_ids = Vec::with_capacity(args.len() + 1);
         expression_ids.push(receiver);
         expression_ids.extend_from_slice(args);

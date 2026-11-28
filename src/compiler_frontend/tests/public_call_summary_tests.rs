@@ -369,18 +369,20 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
     };
     members[0].1 = Occurrence::MaybeMany;
     assert!(facts(post).validate_layout(&shape, &layout).is_ok());
-    let mut wrong_selector = Post::default();
-    wrong_selector.results = vec![(0, scalar(ScalarSource::Independent))];
-    wrong_selector.families = vec![(
-        FamilyPort {
-            receiver: ObjectRef::Entry(PortId(0)),
-            selector: CallField::MapKey,
-        },
-        FamilyPost::ReplaceAll(vec![(
-            scalar(ScalarSource::Independent),
-            Occurrence::AtMostOnce,
-        )]),
-    )];
+    let wrong_selector = Post {
+        results: vec![(0, scalar(ScalarSource::Independent))],
+        families: vec![(
+            FamilyPort {
+                receiver: ObjectRef::Entry(PortId(0)),
+                selector: CallField::MapKey,
+            },
+            FamilyPost::ReplaceAll(vec![(
+                scalar(ScalarSource::Independent),
+                Occurrence::AtMostOnce,
+            )]),
+        )],
+        ..Default::default()
+    };
     assert!(
         facts(wrong_selector)
             .validate_layout(&shape, &layout)

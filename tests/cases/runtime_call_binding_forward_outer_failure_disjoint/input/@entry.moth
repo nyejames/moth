@@ -1,0 +1,33 @@
+marker || -> I32:
+    return 5
+;
+
+Cell = |value I32|
+
+set_from |dest ~I32, source ~I32|:
+    ~dest = source
+;
+
+forward |dest ~I32, source ~I32|:
+    set_from(~dest, ~source)
+;
+
+forward_failure |dest ~I32, source ~I32| -> I32, Error!:
+    set_from(~dest, ~source)
+    return! Error("forwarded")
+;
+
+twice |dest ~I32, first ~I32, second ~I32, stamp I32| -> I32, Error!:
+    forward(~dest, ~first)
+    return forward_failure(~dest, ~second)!
+;
+
+slot ~= 1
+incoming ~= Cell(2)
+later ~= 3
+status = twice(~slot, ~incoming.value, ~later, marker()) catch:
+    observed = slot
+    ~later = 9
+    then observed + 0
+;
+~[:[status],[incoming.value],[later]]

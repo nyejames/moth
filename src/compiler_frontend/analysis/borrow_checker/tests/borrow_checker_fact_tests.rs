@@ -3825,3 +3825,227 @@ probe |slot ~I32, number I32| -> I32:
     );
     assert_eq!(cold.analysis.value_facts, refreshed.analysis.value_facts);
 }
+
+#[test]
+fn recovering_handler_preserves_an_enclosing_call_reservation() {
+    use crate::compiler_frontend::analysis::borrow_checker::{
+        check_borrows, seed_call_summaries, stabilize_call_metadata,
+    };
+    use crate::compiler_frontend::hir::hir_side_table::{
+        CallOperandCallee, CallOperandDispatch, CallOperandEdge, CallOperandStage,
+        CallOperandStageKind, CallOperandSuccessor,
+    };
+    use crate::compiler_frontend::hir::statements::CallOperandKey;
+    use crate::compiler_frontend::hir::validate_hir_module;
+
+    for (writes, abandons) in [(true, false), (false, false), (true, true)] {
+        // Lower a legal standalone catch for the typed error adapter, result join and handler
+        // regions. Move the outer operand start ahead of it to model recovery inside an operand.
+        let mut fixture = PreparedHirFixture::new(
+            r#"
+observe |target ~I32, number I32| -> I32:
+    return target + number
+;
+later |number I32| -> I32, Error!:
+    if number is 0:
+        return! Error("later")
+    ;
+    return number
+;
+probe |slot ~I32, number I32| -> I32:
+    value = later(number) catch:
+        ~slot = 3
+        then 0
+    ;
+    return observe(~slot, value)
+;
+"#,
+        );
+        let module = &mut fixture.hir;
+        let function = |name| {
+            module
+                .functions
+                .iter()
+                .find(|function| {
+                    module.side_table.resolve_function_name(
+                        function.id,
+                        &fixture.paths,
+                        &fixture.strings,
+                    ) == Some(name)
+                })
+                .expect("fixture function")
+        };
+        let observe = CallTarget::Local(function("observe").id);
+        let later = CallTarget::Local(function("later").id);
+        let probe = function("probe");
+        let (owner, slot) = (probe.id, probe.params[0]);
+        let (producer, failure, success) = module
+            .blocks
+            .iter()
+            .find_map(|block| match &block.terminator {
+                HirTerminator::Invoke {
+                    operation: HirFallibleOperation::Call { target, .. },
+                    failure,
+                    success,
+                    ..
+                } if *target == later => Some((block.id, *failure, *success)),
+                _ => None,
+            })
+            .expect("fallible later operand");
+        let (dispatch, operand) = module
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .find_map(|statement| match &statement.kind {
+                HirStatementKind::Call { target, args, .. } if *target == observe => {
+                    Some((statement.id, module.expressions.values(*args)[0]))
+                }
+                _ => None,
+            })
+            .expect("outer dispatch");
+        let (handler, write, return_value, write_span) = collect_reachable_blocks(module, failure)
+            .into_iter()
+            .find_map(|block| {
+                module.blocks[block.0 as usize]
+                    .statements
+                    .iter()
+                    .find_map(|statement| match &statement.kind {
+                        HirStatementKind::Write {
+                            target: HirWriteTarget::AssignPlace(place),
+                            value,
+                        } if place.root == slot => {
+                            Some((block, statement.id, *value, statement.span))
+                        }
+                        _ => None,
+                    })
+            })
+            .expect("failure path reaches the handler write");
+        let reaches_dispatch = |entry| {
+            collect_reachable_blocks(module, entry)
+                .into_iter()
+                .any(|block| {
+                    module.blocks[block.0 as usize]
+                        .statements
+                        .iter()
+                        .any(|stmt| stmt.id == dispatch)
+                })
+        };
+        assert!(reaches_dispatch(handler) && reaches_dispatch(success));
+
+        let reserve = HirNodeId(u32::MAX - 1);
+        let operand_span = module
+            .expressions
+            .expression(operand)
+            .span
+            .or_else(|| module.side_table.value_ast_span(operand));
+        let schedule = module.side_table.call_operands_mut();
+        let site = schedule
+            .insert_site(owner, CallOperandCallee::Callable(observe), 2, None)
+            .expect("outer operand site");
+        let key = CallOperandKey { site, abi_slot: 0 };
+        schedule
+            .insert_stage(CallOperandStage {
+                key,
+                statement: reserve,
+                kind: CallOperandStageKind::Whole,
+                presentation: operand,
+            })
+            .expect("whole reservation");
+        schedule
+            .set_dispatch(site, CallOperandDispatch::Statement(dispatch))
+            .expect("dispatch");
+        if abandons {
+            schedule
+                .set_exits(
+                    CallOperandEdge {
+                        source: producer,
+                        successor: CallOperandSuccessor::InvokeFailure,
+                    },
+                    &[site],
+                )
+                .expect("abandon on failure before the write");
+        }
+        let reservation = HirStatement {
+            id: reserve,
+            span: operand_span,
+            kind: HirStatementKind::ReserveCallOperand { key, operand },
+        };
+        module.side_table.map_statement(operand_span, &reservation);
+        module.blocks[producer.0 as usize]
+            .statements
+            .push(reservation);
+        if !writes {
+            module.blocks[handler.0 as usize]
+                .statements
+                .retain(|statement| statement.id != write);
+        }
+        if abandons {
+            // The abandoning arm returns without joining the path that owns the dispatch.
+            let returned = module
+                .expressions
+                .append_values(&[return_value], write_span)
+                .expect("handler result");
+            module.blocks[handler.0 as usize].terminator = HirTerminator::Return(returned);
+        }
+        validate_hir_module(module, &module.type_environment, &fixture.packages)
+            .expect("synthetic inner recovery HIR validates");
+
+        let cold = run_prepared_borrow_checker(&fixture);
+        let module = &fixture.hir;
+        let projection = fixture.type_projection();
+        let mut stabilized =
+            seed_call_summaries(module, &fixture.paths, &fixture.strings).expect("seed contracts");
+        stabilize_call_metadata(
+            module,
+            &module.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+            &projection,
+            &mut stabilized,
+            None,
+        )
+        .expect("stabilize allocation summaries without diagnosing access");
+        let refreshed = check_borrows(
+            module,
+            &module.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+            (stabilized.analysis.public_call_summaries, &projection),
+        );
+        for result in [cold, refreshed] {
+            if writes && !abandons {
+                let error = result.expect_err("a recovering handler still has the outer hold");
+                let draft = error
+                    .into_draft_or_infrastructure()
+                    .expect("a borrow diagnostic");
+                let bag = compact_bag_for_test(DiagnosticBag::from(draft), None);
+                let diagnostic = bag.first().expect("the handler write conflicts");
+                let view = diagnostic
+                    .family_view::<InvalidMutableAccessView>()
+                    .expect("invalid mutable access");
+                assert_eq!(
+                    view.reason,
+                    InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess
+                );
+                assert!(view.conflicting_place.is_some(), "the held slot is named");
+                assert!(
+                    matches!(diagnostic.primary_site(), SiteRef::Local(span) if Some(span) == write_span)
+                );
+                assert!(
+                    diagnostic.durable_labels().any(|label| {
+                        matches!(label.site, SiteRef::Local(span) if Some(span) == operand_span)
+                    }),
+                    "the original reservation is labelled"
+                );
+            } else {
+                let report = result.expect("a non-writing recovery or a true abandonment is legal");
+                assert!(report.analysis.statement_facts.contains_key(&reserve));
+                assert!(report.analysis.statement_facts.contains_key(&dispatch));
+                assert!(report.analysis.terminator_facts.contains_key(&handler));
+                assert_eq!(report.analysis.statement_facts.contains_key(&write), writes);
+            }
+        }
+    }
+}

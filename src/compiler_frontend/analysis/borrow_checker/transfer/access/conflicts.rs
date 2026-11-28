@@ -172,19 +172,14 @@ fn graph_overlap(state: &BorrowState, a: GraphFootprint<'_>, b: GraphFootprint<'
     {
         return Overlap::Yes;
     }
-    if a.deep() && b.deep() && state.has_alloc_edges() {
-        // Distinct roots can share a child reachable from neither root's peer.
-        let descendants = if a.writable() {
-            state.alloc_writable_closure(a.ids)
-        } else {
-            state.alloc_readable_closure(a.ids)
-        };
-        if descendants
-            .iter()
-            .any(|&child| state.alloc_reaches_typed(b.ids, child, true, b.writable()))
-        {
-            return Overlap::Yes;
-        }
+    // Either side can name a shared child explicitly while the other reaches it lazily.
+    if a.deep()
+        && b.deep()
+        && state.has_alloc_edges()
+        && (state.alloc_shared_descendant(a.ids, a.writable(), b.ids, b.writable())
+            || state.alloc_shared_descendant(b.ids, b.writable(), a.ids, a.writable()))
+    {
+        return Overlap::Yes;
     }
     if a.coverage == Coverage::Partial && (!b.ids.is_empty() || b.coverage == Coverage::Partial)
         || b.coverage == Coverage::Partial && !a.ids.is_empty()

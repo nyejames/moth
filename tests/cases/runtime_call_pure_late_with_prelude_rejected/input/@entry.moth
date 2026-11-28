@@ -1,0 +1,13 @@
+Pair = |left I32, right I32|
+
+observe |target ~I32, snapshot I32, ignored I32| -> I32:
+    return target + snapshot
+;
+
+marker || -> I32:
+    return 0
+;
+
+pair ~= Pair(2, 4)
+value = observe(~pair.left, copy pair.left, marker())
+~[:[value]]

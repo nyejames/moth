@@ -1,0 +1,12 @@
+outer |target ~I32, number I32| -> I32:
+    ~target = 8
+    return number
+;
+
+marker || -> I32:
+    return 9
+;
+
+slot ~= 2
+~slot = outer(~slot, marker())
+~[:[slot]]

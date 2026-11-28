@@ -1,0 +1,10 @@
+observe |target ~I32, number I32| -> I32:
+    return target + number
+;
+
+Pair = |left I32, right I32|
+pair ~= Pair(2, 4)
+pinned ~= pair.left
+number = copy pair.left
+value = observe(~pinned, number)
+~[:[value]]

@@ -370,12 +370,18 @@ impl ResolvedCells {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum EdgeEnd {
+    Holder,
+    Held,
+}
+
 /// Explicit rows own storage facts. The indices contain only direct links.
 #[derive(Debug, Default)]
 struct EdgeRows {
     groups: BTreeMap<(AllocId, FieldKey), Vec<Edge>>,
     by_base: FxHashMap<AllocBase, BTreeSet<(AllocId, FieldKey)>>,
-    children: BTreeSet<(AllocId, AllocId)>,
+    children: BTreeSet<(AllocId, EdgeEnd, AllocId)>,
     incoming: BTreeSet<(AllocId, AllocId, FieldKey)>,
 }
 
@@ -429,11 +435,14 @@ impl EdgeRows {
     }
 
     fn has_outgoing(&self, holder: AllocId) -> bool {
-        self.holder_groups(holder).next().is_some() || self.children_of(holder).next().is_some()
+        self.holder_groups(holder).next().is_some()
+            || self.children_of(holder, EdgeEnd::Holder).next().is_some()
     }
 
-    fn children_of(&self, parent: AllocId) -> impl Iterator<Item = AllocId> + '_ {
-        paired_allocations(&self.children, parent)
+    fn children_of(&self, parent: AllocId, end: EdgeEnd) -> impl Iterator<Item = AllocId> + '_ {
+        self.children
+            .range((parent, end, AllocId::MIN)..=(parent, end, AllocId::MAX))
+            .map(|&(_, _, child)| child)
     }
 
     fn incoming_holders(&self, held: AllocId) -> impl Iterator<Item = AllocId> + '_ {
@@ -456,26 +465,35 @@ impl EdgeRows {
                 increment_frontend_counter(FrontendCounter::BorrowReachIndexMaintenanceRows);
                 self.by_base.entry(base).or_default().insert(group);
             }
+            // A deep operand may reach this target lazily before following its incoming edge.
+            self.index_path(table, edge.held, EdgeEnd::Held);
         }
-        let mut current = edge.holder;
+        self.index_path(table, edge.holder, EdgeEnd::Holder);
+    }
+
+    fn index_path(&mut self, table: &AllocTable, mut current: AllocId, end: EdgeEnd) {
         while let Some((parent, _)) = table.parent(current) {
             increment_frontend_counter(FrontendCounter::BorrowReachIndexMaintenanceRows);
             // An existing link also proves that its whole prefix has already been indexed.
-            if !self.children.insert((parent, current)) {
+            if !self.children.insert((parent, end, current)) {
                 break;
             }
             current = parent;
         }
     }
 
-    fn prune_path(&mut self, table: &AllocTable, mut holder: AllocId) {
-        while let Some((parent, _)) = table.parent(holder) {
+    fn prune_path(&mut self, table: &AllocTable, mut id: AllocId, end: EdgeEnd) {
+        while let Some((parent, _)) = table.parent(id) {
             increment_frontend_counter(FrontendCounter::BorrowReachIndexMaintenanceRows);
-            if self.has_outgoing(holder) {
+            let in_use = match end {
+                EdgeEnd::Holder => self.holder_groups(id).next().is_some(),
+                EdgeEnd::Held => self.incoming_holders(id).next().is_some(),
+            };
+            if in_use || self.children_of(id, end).next().is_some() {
                 break;
             }
-            self.children.remove(&(parent, holder));
-            holder = parent;
+            self.children.remove(&(parent, end, id));
+            id = parent;
         }
     }
 
@@ -517,10 +535,11 @@ impl EdgeRows {
             if edge.held != AllocId::EMPTY {
                 self.incoming.remove(&(edge.held, holder, key));
                 remove_hash_bucket_member(&mut self.by_base, table.base(edge.held), &group);
+                self.prune_path(table, edge.held, EdgeEnd::Held);
             }
         }
         remove_hash_bucket_member(&mut self.by_base, table.base(holder), &group);
-        self.prune_path(table, holder);
+        self.prune_path(table, holder, EdgeEnd::Holder);
         rows
     }
 
@@ -3878,7 +3897,7 @@ impl BorrowState {
             }
             ControlFlow::Continue(())
         } else {
-            self.visit_forward_links(id, false, true, |next, explicit| {
+            let mut push = |next, explicit| {
                 if explicit
                     || self
                         .layer
@@ -3888,7 +3907,12 @@ impl BorrowState {
                     visit(next)?;
                 }
                 ControlFlow::Continue(())
-            })
+            };
+            self.visit_forward_links(id, false, true, &mut push)?;
+            for child in self.layer.edges.children_of(id, EdgeEnd::Held) {
+                push(child, false)?;
+            }
+            ControlFlow::Continue(())
         }
     }
 
@@ -3913,7 +3937,7 @@ impl BorrowState {
         if count_incidence {
             increment_frontend_counter(FrontendCounter::BorrowOperandReachRows);
         }
-        for child in self.layer.edges.children_of(id) {
+        for child in self.layer.edges.children_of(id, EdgeEnd::Holder) {
             push(child, false)?;
         }
         ControlFlow::Continue(())
@@ -4114,12 +4138,15 @@ impl BorrowState {
                     .or_default()
                     .insert(group);
             }
-            let mut id = edge.holder;
-            while let Some((parent, _)) = table.parent(id) {
-                if !children.insert((parent, id)) {
-                    break;
+            for (mut id, end) in [(edge.holder, EdgeEnd::Holder), (edge.held, EdgeEnd::Held)] {
+                while id != AllocId::EMPTY
+                    && let Some((parent, _)) = table.parent(id)
+                {
+                    if !children.insert((parent, end, id)) {
+                        break;
+                    }
+                    id = parent;
                 }
-                id = parent;
             }
         }
         assert_eq!(self.layer.edges.children, children);
@@ -4167,9 +4194,8 @@ impl BorrowState {
             .layer
             .detached
             .iter()
-            .filter_map(|&(owner, holder)| {
-                (holder != AllocId::EMPTY).then(|| (table.base(holder), owner, holder))
-            })
+            .filter(|&&(_, holder)| holder != AllocId::EMPTY)
+            .map(|&(owner, holder)| (table.base(holder), owner, holder))
             .collect();
         assert_eq!(self.layer.detached_by_base, detached);
         let expected_routes: BTreeMap<_, _> = self
@@ -4229,7 +4255,8 @@ impl BorrowState {
             .bound
             .values()
             .flatten()
-            .filter_map(|&(slot, id, _)| (id != AllocId::EMPTY).then(|| (table.base(id), slot)))
+            .filter(|&&(_, id, _)| id != AllocId::EMPTY)
+            .map(|&(slot, id, _)| (table.base(id), slot))
             .collect();
         assert_eq!(self.layer.bound_by_base, bounds);
         let mut wrappers = BTreeSet::new();
@@ -7018,7 +7045,27 @@ impl BorrowState {
         self.alloc_closure(ids, true)
     }
 
-    pub(in super::super) fn alloc_readable_closure(&self, ids: &[AllocId]) -> Vec<AllocId> {
+    /// Check the explicit descendants of one graph against the other's full reach.
+    pub(in super::super) fn alloc_shared_descendant(
+        &self,
+        from: &[AllocId],
+        from_writable: bool,
+        other: &[AllocId],
+        other_writable: bool,
+    ) -> bool {
+        let mut roots = from.len();
+        self.walk_explicit_allocations(from, from_writable, from_writable, |_, id| {
+            if roots != 0 {
+                roots -= 1;
+            } else if self.alloc_reaches_typed(other, id, true, other_writable) {
+                return ControlFlow::Break(());
+            }
+            ControlFlow::Continue(())
+        })
+        .is_break()
+    }
+
+    fn alloc_readable_closure(&self, ids: &[AllocId]) -> Vec<AllocId> {
         self.alloc_closure(ids, false)
     }
 
@@ -7607,7 +7654,7 @@ impl BorrowState {
             if !kept_holders.insert(current) {
                 continue;
             }
-            stack.extend(self.layer.edges.children_of(current));
+            stack.extend(self.layer.edges.children_of(current, EdgeEnd::Holder));
             for edge in self.layer.edges.for_holder(current) {
                 increment_frontend_counter(FrontendCounter::BorrowRetirementAllocationRows);
                 if edge.held != AllocId::EMPTY && reached.insert(edge.held) {
