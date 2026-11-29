@@ -29,7 +29,10 @@ use crate::compiler_frontend::ast::statements::value_production::types::ValueBlo
 use crate::compiler_frontend::builtins::CollectionBuiltinOp;
 use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
+    ReadOnlyAccess, read_only_mutable_access,
+};
+use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticPlace};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use std::rc::Rc;
@@ -399,10 +402,24 @@ impl ConstInterpreter<'_> {
         };
         let span = self.builder.view(receiver)?.span();
         let value = self.read_place(place, span)?;
-        if value.permission == Permission::ReadOnly {
-            return Err(self.mutable_access_error(root, span));
-        }
-        Ok(Some(value))
+        let restriction = match value.permission {
+            Permission::Writable => return Ok(Some(value)),
+            Permission::RetainedReadOnly => ReadOnlyAccess::RetainedReference,
+            Permission::ReadOnly
+                if bindings
+                    .get(&root)
+                    .is_some_and(|binding| binding.place().permission.is_writable()) =>
+            {
+                ReadOnlyAccess::Inherited
+            }
+            Permission::ReadOnly => return Err(self.mutable_access_error(root, span)),
+        };
+        Err(ConstantFoldError::Diagnostic(read_only_mutable_access(
+            DiagnosticPlace::Path(root),
+            restriction,
+            None,
+            span,
+        )))
     }
 
     fn evaluate_collection_remove(

@@ -116,6 +116,8 @@ struct AllocInfo {
 pub(in super::super) struct AllocTable {
     infos: Vec<AllocInfo>,
     index: FxHashMap<AllocKey, AllocId>,
+    // Fixed at entry and shared across flow states. Most functions need only a few markers.
+    entry_roots: SmallSet<usize>,
     cyclic_blocks: Option<RecurringBlocks>,
     call_exports: BTreeMap<crate::compiler_frontend::public_call_summary::typed::ObjectRef, u32>,
     call_view_rows: BTreeMap<crate::compiler_frontend::public_call_summary::typed::Post, u32>,
@@ -158,6 +160,20 @@ impl AllocTable {
 
     fn root(&mut self, local: usize) -> AllocId {
         self.base_id(AllocBase::Root(local as u32), true)
+    }
+
+    fn is_exact_family_holder(&self, holder: AllocId) -> bool {
+        // Singularity says this path names at most one allocation at a time, not that
+        // another symbolic path can't refill the same family. Require a direct local base.
+        let info = &self.infos[holder.0 as usize];
+        info.singular
+            && match info.key {
+                AllocKey::Base(AllocBase::Site(_)) => true,
+                AllocKey::Base(AllocBase::Root(local)) => {
+                    !self.entry_roots.contains(local as usize)
+                }
+                _ => false,
+            }
     }
 
     /// The lazy child of `parent` under `key`.
@@ -2531,9 +2547,11 @@ pub(in super::super) struct ResolvedPlace {
     /// Whether the ids depend on layer facts that root provenance does not carry: a binding
     /// override or an explicit holder edge.
     pub layer_only: bool,
-    /// Whether the path passes through a value stored from an immutable binding.
+    /// A traversed allocation or retained reference doesn't allow mutable access.
     pub readonly: bool,
-    /// The binding that stored value came from, when the layer still names it.
+    /// The restriction came from a non-writable stored edge, not an allocation origin.
+    pub readonly_retained: bool,
+    /// The source of that restriction, when the layer still names it.
     pub readonly_source: Option<usize>,
     pub coverage: Coverage,
     /// A represented alternative with no allocation, not a missing graph fact.
@@ -2549,6 +2567,7 @@ impl ResolvedPlace {
             views,
             layer_only: false,
             readonly,
+            readonly_retained: false,
             readonly_source: None,
             coverage: Coverage::Complete,
             may_be_absent: false,
@@ -2592,12 +2611,11 @@ impl ResolvedPlace {
         self.ids.extend_from_slice(&incoming.ids);
         self.sort_capture_ids();
         self.layer_only |= incoming.layer_only;
-        self.readonly |= incoming.readonly;
-        self.readonly_source = self
-            .readonly_source
-            .into_iter()
-            .chain(incoming.readonly_source)
-            .min();
+        self.join_readonly(
+            incoming.readonly,
+            incoming.readonly_retained,
+            incoming.readonly_source,
+        );
         if incoming.coverage == Coverage::Partial {
             self.coverage = Coverage::Partial;
         }
@@ -2607,6 +2625,21 @@ impl ResolvedPlace {
             incoming.alternatives.iter().cloned(),
         );
     }
+
+    fn join_readonly(&mut self, readonly: bool, retained: bool, source: Option<usize>) {
+        if !readonly {
+            return;
+        }
+        self.readonly = true;
+        // Keep a name paired with the restriction it explains. Across alternatives, prefer a
+        // proven read-only stored edge over an inherited allocation restriction.
+        if retained == self.readonly_retained {
+            self.readonly_source = self.readonly_source.into_iter().chain(source).min();
+        } else if retained {
+            self.readonly_retained = true;
+            self.readonly_source = source;
+        }
+    }
 }
 
 /// Permission to access the cell itself. Referent mutation also checks the loaded content.
@@ -2614,6 +2647,7 @@ impl ResolvedPlace {
 pub(in super::super) struct ResolvedPermission {
     pub wrapper_readonly_source: Option<usize>,
     pub holder_readonly: bool,
+    pub holder_readonly_retained: bool,
     pub holder_readonly_source: Option<usize>,
 }
 
@@ -3674,6 +3708,10 @@ impl BorrowState {
             .base_id(AllocBase::EntryAllocation(source), true)
     }
 
+    pub(super) fn mark_entry_root(&mut self, local: usize) {
+        self.layer.table.borrow_mut().entry_roots.insert(local);
+    }
+
     fn entry_scalar_id(&self, source: u32) -> AllocId {
         self.layer
             .table
@@ -4445,6 +4483,20 @@ impl BorrowState {
         base_local(self.layer.table.borrow().base(id))
     }
 
+    pub(in super::super) fn first_immutable_alloc_origin(
+        &self,
+        ids: &[AllocId],
+        local_mutable: &[bool],
+    ) -> Option<usize> {
+        if ids.is_empty() {
+            return None;
+        }
+        let table = self.layer.table.borrow();
+        ids.iter()
+            .filter_map(|&id| base_local(table.base(id)))
+            .find(|&origin| !local_mutable[origin])
+    }
+
     pub(in super::super) fn is_current_allocation_of(&self, id: AllocId, local: usize) -> bool {
         id != AllocId::EMPTY && self.layer.table.borrow().base(id) == AllocBase::Root(local as u32)
     }
@@ -4489,7 +4541,7 @@ impl BorrowState {
     /// A whole link loads its terminal cell; a projected location loads the retained holder.
     pub(in super::super) fn resolve_local_allocs(&self, local: usize) -> ResolvedPlace {
         let addresses = self.resolve_cells(local);
-        self.resolve_local_allocs_from_cells(local, &addresses)
+        self.resolve_local_allocs_from_cells(local, &addresses, &[])
     }
 
     pub(in super::super) fn capture_jump_value(
@@ -4517,7 +4569,7 @@ impl BorrowState {
             }
         }
         if has_binding || force_allocation || !scalar {
-            let resolved = self.resolve_local_allocs_from_cells(local, &addresses);
+            let resolved = self.resolve_local_allocs_from_cells(local, &addresses, &[]);
             if !has_binding && !force_allocation && resolved.alternatives.is_empty() {
                 return None;
             }
@@ -4547,6 +4599,7 @@ impl BorrowState {
         &self,
         local: usize,
         addresses: &AddressSet,
+        local_mutable: &[bool],
     ) -> ResolvedPlace {
         if let Some(entry) = self.layer.observation(local) {
             return ResolvedPlace {
@@ -4554,13 +4607,14 @@ impl BorrowState {
                 views: entry.views.clone(),
                 layer_only: true,
                 readonly: entry.readonly || entry.values.iter().any(|value| !value.writable),
+                readonly_retained: false,
                 readonly_source: None,
                 coverage: Coverage::Complete,
                 may_be_absent: false,
                 alternatives: observed_alternatives(entry, addresses),
             };
         }
-        self.resolve_captured_allocs(addresses, Some(local))
+        self.load_address_contents(addresses, Some(local), local_mutable)
     }
 
     pub(in super::super) fn resolve_captured_allocs(
@@ -4568,11 +4622,21 @@ impl BorrowState {
         addresses: &AddressSet,
         actor: Option<usize>,
     ) -> ResolvedPlace {
+        self.load_address_contents(addresses, actor, &[])
+    }
+
+    fn load_address_contents(
+        &self,
+        addresses: &AddressSet,
+        actor: Option<usize>,
+        local_mutable: &[bool],
+    ) -> ResolvedPlace {
         let mut result = ResolvedPlace {
             ids: Vec::new(),
             views: Vec::new(),
             layer_only: false,
             readonly: false,
+            readonly_retained: false,
             readonly_source: None,
             coverage: addresses.may_coverage(),
             may_be_absent: addresses.coverage == Coverage::Partial
@@ -4593,6 +4657,7 @@ impl BorrowState {
                         layer_only: !self.layer.bound_of(slot).is_empty()
                             || slot.age != WrapperAge::Current,
                         readonly,
+                        readonly_retained: false,
                         readonly_source: None,
                         coverage: Coverage::Complete,
                         may_be_absent: false,
@@ -4605,6 +4670,7 @@ impl BorrowState {
                         views: Vec::new(),
                         layer_only: true,
                         readonly: false,
+                        readonly_retained: false,
                         readonly_source: None,
                         coverage: Coverage::Complete,
                         may_be_absent: false,
@@ -4621,7 +4687,7 @@ impl BorrowState {
                             });
                         }
                     }
-                    self.step_resolved(&mut projected, key, &[]);
+                    self.step_resolved(&mut projected, key, local_mutable);
                     projected
                 }
             };
@@ -4660,8 +4726,11 @@ impl BorrowState {
                 result.ids.append(&mut value.ids);
             }
             result.layer_only |= value.layer_only;
-            result.readonly |= value.readonly;
-            result.readonly_source = result.readonly_source.or(value.readonly_source);
+            result.join_readonly(
+                value.readonly,
+                value.readonly_retained,
+                value.readonly_source,
+            );
             if value.coverage == Coverage::Partial {
                 result.coverage = Coverage::Partial;
             }
@@ -4770,6 +4839,7 @@ impl BorrowState {
         let permission = ResolvedPermission {
             wrapper_readonly_source: binding.readonly_source,
             holder_readonly: holders.is_some_and(|holders| holders.readonly),
+            holder_readonly_retained: holders.is_some_and(|holders| holders.readonly_retained),
             holder_readonly_source: holders.and_then(|holders| holders.readonly_source),
         };
         PlaceResolution {
@@ -4953,7 +5023,7 @@ impl BorrowState {
             self.step_resolved(&mut holders, key, local_mutable);
             holders
         } else {
-            self.resolve_local_allocs_from_cells(local, address)
+            self.resolve_local_allocs_from_cells(local, address, local_mutable)
         }
     }
 
@@ -4963,12 +5033,9 @@ impl BorrowState {
         local_mutable: &[bool],
         resolved: &mut ResolvedPlace,
     ) {
-        if resolved.readonly_source.is_none()
-            && let Some(origin) = resolved
-                .ids
-                .iter()
-                .filter_map(|&id| self.alloc_origin_local(id))
-                .find(|&origin| !local_mutable[origin])
+        if !resolved.readonly_retained
+            && resolved.readonly_source.is_none()
+            && let Some(origin) = self.first_immutable_alloc_origin(&resolved.ids, local_mutable)
         {
             resolved.readonly = true;
             resolved.readonly_source = Some(origin);
@@ -4994,7 +5061,29 @@ impl BorrowState {
         key: FieldKey,
         local_mutable: &[bool],
     ) {
+        self.step_resolved_projection(resolved, key, local_mutable, false);
+    }
+
+    pub(in super::super) fn step_collection_member(
+        &self,
+        resolved: &mut ResolvedPlace,
+        local_mutable: &[bool],
+    ) {
+        self.step_resolved_projection(resolved, FieldKey::Elem, local_mutable, true);
+    }
+
+    fn step_resolved_projection(
+        &self,
+        resolved: &mut ResolvedPlace,
+        key: FieldKey,
+        local_mutable: &[bool],
+        member_on_success: bool,
+    ) {
         let mut table = self.layer.table.borrow_mut();
+        let may_have_refilled_family =
+            |table: &AllocTable, holder, edges: &[Edge], values: &[ValueAlt]| {
+                Self::family_records_empty(edges, values) && !table.is_exact_family_holder(holder)
+            };
         if !resolved.alternatives.is_empty()
             || !self.layer.contents.is_empty()
                 && resolved.ids.iter().any(|&holder| {
@@ -5008,7 +5097,28 @@ impl BorrowState {
             for &holder in &resolved.ids {
                 let group = self.layer.contents(CellId::Projected(holder, key));
                 let parents = &resolved.alternatives;
-                if !group.is_empty() {
+                // Ordinary projections with explicit contents don't need the edge group.
+                let edges = if group.is_empty() || member_on_success {
+                    self.layer.edges.group(holder, key)
+                } else {
+                    &[]
+                };
+                if (group.is_empty() && edges.is_empty())
+                    || member_on_success && may_have_refilled_family(&table, holder, edges, group)
+                {
+                    // Use the implicit child for an unrecorded member or a member that could
+                    // have been inserted through an alias of this symbolic path.
+                    let child = ValueAlt::plain(ValueKind::Allocation(StoredValue {
+                        id: table.child(holder, key),
+                        writable: true,
+                    }));
+                    append_projected_alternatives(
+                        &mut alternatives,
+                        parents,
+                        holder,
+                        std::iter::once(child),
+                    );
+                } else if !group.is_empty() {
                     append_projected_alternatives(
                         &mut alternatives,
                         parents,
@@ -5016,26 +5126,12 @@ impl BorrowState {
                         group.iter().cloned(),
                     );
                 } else {
-                    let edges = self.layer.edges.group(holder, key);
-                    if edges.is_empty() {
-                        let child = ValueAlt::plain(ValueKind::Allocation(StoredValue {
-                            id: table.child(holder, key),
-                            writable: true,
-                        }));
-                        append_projected_alternatives(
-                            &mut alternatives,
-                            parents,
-                            holder,
-                            std::iter::once(child),
-                        );
-                    } else {
-                        append_projected_alternatives(
-                            &mut alternatives,
-                            parents,
-                            holder,
-                            edges.iter().map(Edge::value_alternative),
-                        );
-                    }
+                    append_projected_alternatives(
+                        &mut alternatives,
+                        parents,
+                        holder,
+                        edges.iter().map(Edge::value_alternative),
+                    );
                 }
             }
             alternatives.extend(
@@ -5058,7 +5154,15 @@ impl BorrowState {
         let mut next = Vec::with_capacity(resolved.ids.len());
         for holder in resolved.ids.drain(..) {
             let group = self.layer.edges.group(holder, key);
-            if group.is_empty() {
+            if group.is_empty()
+                || member_on_success
+                    && may_have_refilled_family(
+                        &table,
+                        holder,
+                        group,
+                        self.value_cell(CellId::Projected(holder, key)),
+                    )
+            {
                 next.push(table.child(holder, key));
                 continue;
             }
@@ -5070,6 +5174,7 @@ impl BorrowState {
                 }
                 if !edge.writable && !resolved.readonly {
                     resolved.readonly = true;
+                    resolved.readonly_retained = true;
                     resolved.readonly_source = base_local(table.base(edge.held))
                         .filter(|local| !local_mutable.get(*local).copied().unwrap_or(true));
                 }
@@ -6266,9 +6371,18 @@ impl BorrowState {
                 .is_empty()
     }
 
-    pub(in super::super) fn alloc_group_is_empty(&self, holder: AllocId, key: FieldKey) -> bool {
-        let values = self.value_cell(CellId::Projected(holder, key));
-        let edges = self.layer.edges.group(holder, key);
+    pub(in super::super) fn alloc_group_proves_empty(
+        &self,
+        holder: AllocId,
+        key: FieldKey,
+    ) -> bool {
+        Self::family_records_empty(
+            self.layer.edges.group(holder, key),
+            self.value_cell(CellId::Projected(holder, key)),
+        ) && self.layer.table.borrow().is_exact_family_holder(holder)
+    }
+
+    fn family_records_empty(edges: &[Edge], values: &[ValueAlt]) -> bool {
         let no_members = edges.iter().all(|edge| edge.held == AllocId::EMPTY);
         no_members
             && if values.is_empty() {

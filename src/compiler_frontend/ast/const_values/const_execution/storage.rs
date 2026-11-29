@@ -101,12 +101,19 @@ impl From<InfrastructureFailure> for StorageError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Permission {
     ReadOnly,
+    /// A non-writable value was installed into an aggregate or collection edge.
+    RetainedReadOnly,
     Writable,
 }
 
 impl Permission {
+    pub(super) fn is_writable(self) -> bool {
+        matches!(self, Self::Writable)
+    }
+
+    // A restriction already on the access path takes precedence over the next value.
     fn intersect(self, other: Self) -> Self {
-        if self == Self::Writable { other } else { self }
+        if self.is_writable() { other } else { self }
     }
 }
 
@@ -153,7 +160,7 @@ impl LiveValue {
     }
 
     pub(super) fn release_operand(&mut self) {
-        if self.permission == Permission::Writable {
+        if self.permission.is_writable() {
             self.shared = None;
         }
     }
@@ -161,11 +168,19 @@ impl LiveValue {
     /// A writable value stored by value names the allocation, not the place
     /// it was read from. A read-only reference keeps its access dependencies.
     fn into_slot(mut self) -> Self {
-        if self.permission == Permission::Writable {
+        if self.permission.is_writable() {
             self.projection = None;
             self.scalar = None;
             self.shared = None;
         }
+        self
+    }
+
+    fn into_edge(mut self) -> Self {
+        if self.permission.is_writable() {
+            return self.into_slot();
+        }
+        self.permission = Permission::RetainedReadOnly;
         self
     }
 }
@@ -244,7 +259,7 @@ struct Edge {
 impl Edge {
     fn new(value: LiveValue) -> Self {
         Self {
-            value: value.into_slot(),
+            value: value.into_edge(),
             revision: 0,
             current_projection: None,
             write: Stamp::default(),
@@ -281,12 +296,12 @@ impl LiveStorage {
         site: AccessSite,
         budget: &mut ExecutionBudget,
     ) -> Result<LiveBinding, ConstantFoldError> {
-        let value = if permission == Permission::ReadOnly {
+        let value = if !permission.is_writable() {
             self.share(value, site, budget)?
         } else {
             value.into_slot()
         };
-        if permission == Permission::ReadOnly && value.allocation.is_none() {
+        if !permission.is_writable() && value.allocation.is_none() {
             return Ok(LiveBinding::Slot(LivePlace {
                 location: Location::Scalar(value),
                 permission,
@@ -462,7 +477,7 @@ impl LiveStorage {
                 self.validate_value(value, budget)?;
                 if value.allocation.is_none()
                     && value.shared.is_none()
-                    && place.permission == Permission::Writable
+                    && place.permission.is_writable()
                 {
                     value.scalar = Some(cell);
                 }
@@ -497,7 +512,7 @@ impl LiveStorage {
             }
         };
         value.permission = place.permission.intersect(value.permission);
-        if value.permission == Permission::ReadOnly {
+        if !value.permission.is_writable() {
             value = self.share(value, site, budget)?;
         }
         Ok(value)
@@ -569,7 +584,7 @@ impl LiveStorage {
         site: AccessSite,
         budget: &mut ExecutionBudget,
     ) -> Result<LiveValue, ConstantFoldError> {
-        value.permission = Permission::ReadOnly;
+        value.permission = value.permission.intersect(Permission::ReadOnly);
         let target = value.access_target();
         if target.allocation.is_none() && target.scalar.is_none() && target.projection.is_none() {
             return Ok(value);
@@ -618,7 +633,7 @@ impl LiveStorage {
         site: AccessSite,
         budget: &mut ExecutionBudget,
     ) -> Result<LiveValue, ConstantFoldError> {
-        if value.permission == Permission::ReadOnly {
+        if !value.permission.is_writable() {
             return Ok(value);
         }
         let mut held = self.share(value, site, budget)?;
@@ -647,21 +662,21 @@ impl LiveStorage {
         budget: &mut ExecutionBudget,
     ) -> Result<bool, StorageError> {
         let place = self.check_place(place, budget)?;
-        if place.permission == Permission::ReadOnly {
+        if !place.permission.is_writable() {
             return Ok(false);
         }
-        let value = value.into_slot();
         match place.location {
             Location::Scalar(_) => return Ok(false),
             Location::Cell(cell) => {
                 let stamp = self.prepare_stamp(site, budget)?;
                 self.epoch = stamp.epoch;
                 self.cells[cell.0.get() as usize - 1] = Cell {
-                    target: CellTarget::Value(value),
+                    target: CellTarget::Value(value.into_slot()),
                     write: stamp,
                 };
             }
             Location::Edge(location) => {
+                let value = value.into_edge();
                 let edge = self.edge(location).ok_or_else(storage_invariant)?;
                 let current = edge.value;
                 let same_allocation =

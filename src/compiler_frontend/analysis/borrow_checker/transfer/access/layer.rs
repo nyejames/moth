@@ -778,7 +778,21 @@ pub(super) fn check_cell_permission(
     resolved: &PlaceResolution,
 ) -> Result<(), BorrowCheckError> {
     if let Some(origin) = readonly_cell_origin(resolved) {
-        return Err(immutable_cell_error(check, origin));
+        let actor = resolved.route.local;
+        let permission = resolved.permission;
+        let restriction = if permission.wrapper_readonly_source.is_none()
+            && permission.holder_readonly_retained
+        {
+            ReadOnlyAccess::RetainedReference
+        } else {
+            ReadOnlyAccess::Inherited
+        };
+        return Err(read_only_access_error(
+            check,
+            actor,
+            restriction,
+            Some(origin),
+        ));
     }
     Ok(())
 }

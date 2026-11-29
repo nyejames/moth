@@ -49,6 +49,22 @@ builtin and custom catch bindings, saved error aliases, explicit copies,
 write-through from read-only operands and compiler transport. The
 benchmark thresholds don't change.
 
+### Approved whole mutable argument timing
+
+The owner approved the two-phase whole-reservation rule (Revision 3) on
+2026-11-29. It refines the original requirement for “exclusive access at
+the authored point”: whole presentations reserve against competing mutation
+at that point and activate exclusive access at dispatch. Deferred
+exclusivity applies only to whole presentations. Projected mutable
+arguments hold their captured cells exclusively from their written positions.
+
+This rule preserves acceptance of `aggregate_direct_numeric_read_receivers_runtime`,
+`aggregate_cyclic_forward_producer_order_runtime`, `aggregate_cyclic_forward_storage_runtime`
+and `aggregate_cyclic_resolving_aliases_runtime`. The
+`mutable_scalar_{alias,slot}_same_call_shared_argument_rejected` cases
+still reject, now at activation because the call still needs the shared
+argument.
+
 ### Retarget and mixed-exit controls
 
 C1 and the canonical [access reference](../../developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf)
@@ -306,9 +322,9 @@ not change the formal release guard or explain the int64 timing regression.
 
 **Separate whole-binding access gap.** Frozen B1 and the capture candidate
 accept `observe(~slot, replace(~slot))` with `slot ~= 2`, where both callees
-take a mutable `I32` place and `replace` writes `9`. The earlier exclusive
-access should cover the later call. An explicit alias pin demonstrates the
-overlap, but lowering a whole argument to that alias would change a slot
+take a mutable `I32` place and `replace` writes `9`. The first argument's
+reservation should block the later acquisition at `replace`. An explicit alias
+pin demonstrates the overlap, but lowering a whole argument to that alias would change a slot
 entry into write-through. Keep the original wrapper role and track access
 timing separately from location capture.
 
@@ -593,10 +609,20 @@ alone cannot supply either derivation or mutation authority.
    Reuse the metadata dependency queue and invalidate HIR-dependent evidence
    when private failure lanes change the graph. Keep transition validation
    and compare incremental refresh with full reconstruction over the final HIR.
-4. **Integrate authored capture with ordinary access.** A projected actual
-   fixes its cell and preserves permissions, while a whole mutable actual
-   preserves its wrapper role. Validate its exclusive access at the authored
-   point without wrapping an independent slot as an alias. Exercise the
+4. **Integrate authored capture with ordinary access.** A projected mutable
+   actual preserves permissions and holds its captured cell exclusively from
+   its written position.
+   Under the owner's 2026-11-29 approval, a whole mutable actual checks
+   initialisation and mutable permission at its written position, then
+   reserves the original wrapper. A slot stays a slot and an alias stays an
+   alias. The reservation grants no access authority and blocks overlapping
+   writes, replacements and competing mutable acquisitions or reservations.
+   Later arguments may read overlapping places if their shared access ends
+   before dispatch. After all arguments finish, activate exclusive access
+   at dispatch and reject any overlap with shared access the call or later
+   code still needs. If the call never reaches dispatch, drop the reservation
+   without activating it. Apply the same rule to user functions and receiver
+   sugar, including builtin `push`, `set`, `clear` and `remove`. Exercise the
    same overlap query for direct source, explicit pins and compiler pins.
    Validate the capture, assignment, escape and effect witnesses on both
    outcome lanes. Keep the conservative rebound-holder witness unless an

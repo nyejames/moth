@@ -2664,7 +2664,7 @@ fn capture_builtin_element(
             let mut value = if heap_result {
                 input
                     .state
-                    .step_resolved(&mut elements, FieldKey::Elem, input.view.local_mutable);
+                    .step_collection_member(&mut elements, input.view.local_mutable);
                 capture_graph_values(elements)
             } else {
                 input
@@ -2729,14 +2729,16 @@ fn capture_typed_builtin_element_batch(
     } else {
         call_receiver_allocs(input, actuals)?
     };
-    if matches!(storage, CallStorage::Get)
+    // A proven empty family has no member to return or detach on success.
+    // Leave implicit and partial families alone: they can still supply a member.
+    if matches!(storage, CallStorage::Get | CallStorage::Remove { .. })
         && receiver.as_ref().is_some_and(|receiver| {
             receiver.holder_coverage() == Coverage::Complete
                 && !receiver.ids.is_empty()
                 && receiver
                     .ids
                     .iter()
-                    .all(|&holder| input.state.alloc_group_is_empty(holder, FieldKey::Elem))
+                    .all(|&holder| input.state.alloc_group_proves_empty(holder, FieldKey::Elem))
         })
     {
         input.consume_site(site);
@@ -2783,14 +2785,32 @@ fn capture_typed_builtin_element_batch(
         let actor = call_result_index(input, destination.local())?;
         result_index = Some(0);
         let mut value = capture.result.unwrap_or_default();
-        if value.is_empty() {
-            value.alternatives.push(ValueAlt::plain(
-                if input.view.local_has_in_place_mutation_surface[actor] {
-                    PayloadKind::Unknown
-                } else {
-                    PayloadKind::Scalar
-                },
+        let heap_result = input.view.local_has_in_place_mutation_surface[actor];
+        // A successful heap removal with captured holders needs a concrete member to detach.
+        // An unknown result here would lose that identity during summary substitution.
+        if heap_result
+            && value.values.is_empty()
+            && value.views.is_empty()
+            && capture
+                .removal
+                .as_ref()
+                .is_some_and(|(holders, _)| !holders.is_empty())
+            && (value.alternatives.is_empty()
+                || value
+                    .alternatives
+                    .iter()
+                    .any(|alt| alt.kind == PayloadKind::Unknown))
+        {
+            return Err(input.context.diagnostics.internal_error(
+                "Removal from an enumerated family reached success without a member identity",
             ));
+        }
+        if value.is_empty() {
+            value.alternatives.push(ValueAlt::plain(if heap_result {
+                PayloadKind::Unknown
+            } else {
+                PayloadKind::Scalar
+            }));
         }
         post.results.push(call_results::CapturedResult {
             slot: 0,
@@ -3068,15 +3088,25 @@ fn check_call_permission(
             check_cell_permission(check, source)?;
         }
         if let Some(content) = &source.content {
-            let readonly_origin = content
-                .ids
-                .iter()
-                .filter_map(|&id| check.state.alloc_origin_local(id))
-                .find(|&origin| !check.layout.local_mutable[origin]);
-            if content.readonly || readonly_origin.is_some() {
-                return Err(immutable_cell_error(
+            if content.readonly_retained {
+                return Err(read_only_access_error(
                     check,
-                    content.readonly_source.or(readonly_origin).unwrap_or(actor),
+                    actor,
+                    ReadOnlyAccess::RetainedReference,
+                    content.readonly_source,
+                ));
+            }
+            let readonly_origin = content.readonly_source.or_else(|| {
+                check
+                    .state
+                    .first_immutable_alloc_origin(&content.ids, &check.layout.local_mutable)
+            });
+            if content.readonly || readonly_origin.is_some() {
+                return Err(read_only_access_error(
+                    check,
+                    actor,
+                    ReadOnlyAccess::Inherited,
+                    readonly_origin,
                 ));
             }
         }

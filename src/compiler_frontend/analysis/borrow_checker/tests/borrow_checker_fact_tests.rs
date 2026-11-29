@@ -4085,7 +4085,8 @@ probe |slot ~I32, number I32| -> I32:
                     view.reason,
                     InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess
                 );
-                assert!(view.conflicting_place.is_some(), "the held slot is named");
+                assert!(view.read_only_access.is_none());
+                assert!(view.related_place.is_some(), "the held slot is named");
                 assert!(
                     matches!(diagnostic.primary_site(), SiteRef::Local(span) if Some(span) == write_span)
                 );

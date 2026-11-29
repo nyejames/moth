@@ -379,7 +379,7 @@ impl ConstInterpreter<'_> {
     ) -> Result<(), ConstantFoldError> {
         let permission = Permission::from(value_mode);
         let span = self.builder.view(expression)?.span();
-        if permission == Permission::Writable
+        if permission.is_writable()
             && let Some((root, place)) = self.resolve_live_place(expression, bindings)?
         {
             self.budget.span = span;
@@ -388,7 +388,7 @@ impl ConstInterpreter<'_> {
                 .storage
                 .check_place(place, self.budget)
                 .map_err(|error| self.storage_error(error, span))?;
-            if target.permission != Permission::Writable {
+            if !target.permission.is_writable() {
                 return Err(self.mutable_access_error(root, span));
             }
             if !bindings.contains_key(&path) {
@@ -428,9 +428,7 @@ impl ConstInterpreter<'_> {
             && let Some(LiveBinding::Slot(target)) = bindings.get(&root).copied()
             && let Some((source_root, source)) = source
         {
-            if target.permission != Permission::Writable
-                || source.permission != Permission::Writable
-            {
+            if !target.permission.is_writable() || !source.permission.is_writable() {
                 return Err(self.mutable_access_error(source_root, span));
             }
             self.budget.span = span;
@@ -493,7 +491,7 @@ impl ConstInterpreter<'_> {
                 self.string_table,
             ));
         };
-        if place.permission != Permission::Writable {
+        if !place.permission.is_writable() {
             return Err(self.mutable_access_error(root, span));
         }
         if !self.replace_live_place(place, value, span)? {
@@ -563,7 +561,7 @@ impl ConstInterpreter<'_> {
                 // without error until that sibling is used.
                 for (target, value) in targets.iter().zip(&mut slots) {
                     if matches!(target.kind, MultiBindTargetKind::Declaration)
-                        && Permission::from(target.value_mode) == Permission::ReadOnly
+                        && !target.value_mode.is_mutable()
                     {
                         *value = self.acquire_shared_value(*value, target.span)?;
                     } else {

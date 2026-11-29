@@ -1949,6 +1949,163 @@ return ~scores.remove("key")!
 }
 
 #[test]
+fn removal_from_proven_empty_families_keeps_only_the_error_lane() {
+    use crate::compiler_frontend::analysis::borrow_checker::engine::BorrowChecker;
+    use crate::compiler_frontend::canonical_type_identity::{
+        CanonicalBuiltinType, CanonicalTypeIdentity,
+    };
+    use crate::compiler_frontend::public_call_summary::typed::{
+        Component, Coverage, Footprint, PortId, Post, Product, ReachBound, ReachKind, SupportId,
+    };
+
+    for (name, setup, remove, can_succeed) in [
+        (
+            "empty map",
+            "boxes ~{String = Pair} = {}",
+            r#"~boxes.remove("k")!"#,
+            false,
+        ),
+        (
+            "cleared map",
+            "boxes ~{String = Pair} = {\"k\" = Pair({false})}\n~boxes.clear()",
+            r#"~boxes.remove("k")!"#,
+            false,
+        ),
+        (
+            "map after sole removal",
+            "boxes ~{String = Pair} = {\"k\" = Pair({false})}\nfirst = ~boxes.remove(\"k\")!",
+            r#"~boxes.remove("k")!"#,
+            false,
+        ),
+        (
+            "empty collection",
+            "boxes ~{Pair} = {}",
+            "~boxes.remove(0)!",
+            false,
+        ),
+        (
+            "collection after sole removal",
+            "boxes ~= {Pair({false})}\nfirst = ~boxes.remove(0)!",
+            "~boxes.remove(0)!",
+            false,
+        ),
+        (
+            "empty fixed collection",
+            "boxes ~{2 Pair} = {}",
+            "~boxes.remove(0)!",
+            false,
+        ),
+        (
+            "fixed collection after sole removal",
+            "boxes ~{2 Pair} = {Pair({false})}\nfirst = ~boxes.remove(0)!",
+            "~boxes.remove(0)!",
+            false,
+        ),
+        (
+            "populated collection",
+            "boxes ~= {Pair({false})}",
+            "~boxes.remove(0)!",
+            true,
+        ),
+        (
+            "possibly populated map",
+            r#"boxes ~{String = Pair} = {}
+if populate:
+    ~boxes.set("k", Pair({false}))!
+;"#,
+            r#"~boxes.remove("k")!"#,
+            true,
+        ),
+    ] {
+        let fixture = PreparedHirFixture::new(&format!(
+            r#"Pair = |flags {{Bool}}|
+edit |item ~Pair|:
+    ~item.flags = {{true}}
+;
+probe |populate Bool| -> Pair, Error!:
+    {setup}
+    item ~= {remove}
+    edit(~item)
+    return item
+;
+"#
+        ));
+        let function_id = |name| {
+            fixture
+                .hir
+                .functions
+                .iter()
+                .find(|function| {
+                    fixture.hir.side_table.resolve_function_name(
+                        function.id,
+                        &fixture.paths,
+                        &fixture.strings,
+                    ) == Some(name)
+                })
+                .expect("fixture function lowers to HIR")
+                .id
+        };
+        let mut summaries = summarize_prepared_call_allocations(&fixture)
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"))
+            .analysis
+            .public_call_summaries;
+        let facts = allocation_facts(&summaries[&function_id("probe")].return_alias);
+        assert_eq!(
+            facts.success.can_return(),
+            can_succeed,
+            "{name}: success lane"
+        );
+        assert!(facts.error.can_return(), "{name}: error lane");
+
+        // Source export doesn't currently produce descendant writable bounds. Supply
+        // the callee's field write as a referent bound to exercise live substitution.
+        let FunctionReturnAliasSummary::Known(edit) = &mut summaries
+            .get_mut(&function_id("edit"))
+            .unwrap()
+            .return_alias
+        else {
+            panic!("edit has no typed summary");
+        };
+        let reach = ReachBound {
+            roots: vec![PortId(0)],
+            region: ReachKind::Referent,
+            types: vec![CanonicalTypeIdentity::Collection {
+                element: Box::new(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool)),
+                fixed_capacity: None,
+            }],
+        };
+        **edit = TypedCallAllocationFacts {
+            ports: vec![EntryPort::Value {
+                parameter: 0,
+                path: Box::new([]),
+            }],
+            support_count: 1,
+            success: Lane::Returning(
+                Product::new(vec![Component {
+                    support: SupportId(0),
+                    alternatives: vec![Post {
+                        coverage: Coverage::Unresolved(Footprint::WritableReach(reach)),
+                        ..Default::default()
+                    }],
+                }])
+                .unwrap(),
+            ),
+            ..Default::default()
+        };
+        BorrowChecker::new(
+            &fixture.hir,
+            &fixture.hir.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+        )
+        .with_type_projection(&fixture.type_projection())
+        .run(summaries)
+        .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+    }
+}
+
+#[test]
 fn multi_return_summary_retains_slot_sources_and_sharing_separately() {
     let source = r#"
 Point = |

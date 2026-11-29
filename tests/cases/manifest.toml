@@ -5286,6 +5286,48 @@ contract = "language.maps.remove_returns_owned_value_outlives_mutation"
 role = "primary"
 
 [[case]]
+id = "empty_family_remove_keeps_error_lane"
+path = "empty_family_remove_keeps_error_lane"
+tags = ["integration", "borrows", "collections", "hashmaps"]
+contract = "language.collections.empty_remove_keeps_error_lane"
+role = "primary"
+
+[[case]]
+id = "map_remove_after_aliased_refill_rejected"
+path = "map_remove_after_aliased_refill_rejected"
+tags = ["integration", "borrows", "diagnostics", "hashmaps"]
+contract = "language.maps.remove_after_aliased_refill_checks_success"
+role = "primary"
+
+[[case]]
+id = "map_get_after_aliased_refill_rejected"
+path = "map_get_after_aliased_refill_rejected"
+tags = ["integration", "borrows", "diagnostics", "hashmaps"]
+contract = "language.maps.get_after_aliased_refill_checks_success"
+role = "primary"
+
+[[case]]
+id = "map_remove_after_copied_refill_rejected"
+path = "map_remove_after_copied_refill_rejected"
+tags = ["integration", "borrows", "diagnostics", "hashmaps"]
+contract = "language.maps.remove_after_shared_copy_refill_checks_success"
+role = "primary"
+
+[[case]]
+id = "map_get_after_copied_refill_rejected"
+path = "map_get_after_copied_refill_rejected"
+tags = ["integration", "borrows", "diagnostics", "hashmaps"]
+contract = "language.maps.get_after_shared_copy_refill_checks_success"
+role = "primary"
+
+[[case]]
+id = "map_remove_after_returned_copy_refill_rejected"
+path = "map_remove_after_returned_copy_refill_rejected"
+tags = ["integration", "borrows", "diagnostics", "hashmaps"]
+contract = "language.maps.remove_after_returned_copy_refill_checks_success"
+role = "primary"
+
+[[case]]
 id = "map_set_immutable_non_copy_value_later_use"
 path = "map_set_immutable_non_copy_value_later_use"
 tags = ["integration", "borrows", "hashmaps"]

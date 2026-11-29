@@ -19,11 +19,15 @@ use crate::compiler_frontend::analysis::borrow_checker::types::{
     LocalMode, ValueAccessClassification,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
-    InvalidMutableAccessView, SharedMutableConflictView, UseOfUninitializedLocalView,
+    InvalidMutableAccessView, ReadOnlyAccess, SharedMutableConflictView,
+    UseOfUninitializedLocalView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
-use crate::compiler_frontend::compiler_messages::{DiagnosticBag, InvalidMutableAccessReason};
+use crate::compiler_frontend::compiler_messages::render::{DiagnosticRenderContext, terminal};
+use crate::compiler_frontend::compiler_messages::{
+    DiagnosticBag, DiagnosticPlace, InvalidMutableAccessReason,
+};
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::ids::{HirValueId, LocalId};
@@ -1840,8 +1844,100 @@ fn projected_cell_replacement_does_not_mutate_old_shared_value() {
 
     let pair = "child = Box(2)\npair ~= Pair(child, child)";
     let source = projected_cell_fixture(pair, "child", "~pair.right.value = 3", "hold.value");
-    let error = check_source(&source).expect_err("mutating through the read-only child must fail");
-    assert_invalid_mutable_access_reason(error, InvalidMutableAccessReason::ImmutablePlace);
+    assert_retained_reference_error(
+        &source,
+        "pair",
+        Some("child"),
+        "Cannot mutate the value stored in `pair` through a read-only reference from `child`.",
+    );
+}
+
+#[test]
+fn nested_mutable_call_reports_a_retained_reference() {
+    let source = "\
+Box = |values {I32}|\n\
+Pair = |left Box, right Box|\n\
+probe ||:\n\
+child = Box({2})\n\
+pair ~= Pair(child, child)\n\
+~pair.right.values.push(3)\n\
+;";
+    assert_retained_reference_error(
+        source,
+        "pair",
+        Some("child"),
+        "Cannot mutate the value stored in `pair` through a read-only reference from `child`.",
+    );
+}
+
+#[test]
+fn retained_reference_does_not_name_an_indistinguishable_source() {
+    let fixture = |source_binding| {
+        format!(
+            "\
+Box = |value I32|\n\
+Pair = |left Box, right Box|\n\
+probe |first Bool, second Bool|:\n\
+    pair ~= Pair(Box(1), Box(2))\n\
+    if first:\n\
+        {source_binding} = Box(3)\n\
+        ~pair = Pair(Box(4), {source_binding})\n\
+    ;\n\
+    if second:\n\
+        item ~Pair = pair\n\
+        ~item.right.value = 5\n\
+    ;\n\
+;"
+        )
+    };
+    assert_retained_reference_error(
+        &fixture("child"),
+        "item",
+        Some("child"),
+        "Cannot mutate the value stored in `item` through a read-only reference from `child`.",
+    );
+    assert_retained_reference_error(
+        &fixture("item"),
+        "item",
+        None,
+        "Cannot mutate the value stored in `item` because its retained reference is read-only.",
+    );
+}
+
+fn assert_retained_reference_error(
+    source: &str,
+    expected_place: &str,
+    expected_source: Option<&str>,
+    expected_message: &str,
+) {
+    let (result, mut string_table) = check_source_with_names(source);
+    let error = result.expect_err("mutating through a read-only reference must fail");
+    let draft = error
+        .into_draft_or_infrastructure()
+        .expect("typed borrow diagnostic");
+    let bag = compact_bag_for_test(DiagnosticBag::from(draft), None);
+    let diagnostic = bag.first().expect("borrow diagnostic");
+    let facts = diagnostic
+        .family_view::<InvalidMutableAccessView>()
+        .expect("invalid mutable access");
+    assert_eq!(facts.reason, InvalidMutableAccessReason::ImmutablePlace);
+    assert_eq!(
+        facts.read_only_access,
+        Some(ReadOnlyAccess::RetainedReference)
+    );
+    assert_eq!(
+        facts.place.diagnostic_place(),
+        DiagnosticPlace::Local(string_table.intern(expected_place))
+    );
+    assert_eq!(
+        facts.related_place.map(|place| place.diagnostic_place()),
+        expected_source.map(|name| DiagnosticPlace::Local(string_table.intern(name)))
+    );
+    let context = DiagnosticRenderContext::new(&string_table);
+    assert_eq!(
+        terminal::format_guidance_view(diagnostic, context),
+        [expected_message]
+    );
 }
 
 fn projected_cell_fixture(pair: &str, observe: &str, write: &str, read: &str) -> String {
@@ -2038,20 +2134,25 @@ fn assert_layer_conflict_at(source: &str, access: &str) {
 }
 
 fn check_source(source: &str) -> Result<(), BorrowCheckError> {
+    check_source_with_names(source).0
+}
+
+fn check_source_with_names(source: &str) -> (Result<(), BorrowCheckError>, StringTable) {
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let (module, type_environment) = lower_ast(ast, &mut string_table, &mut path_fork, &registry)
         .expect("fixture source should lower");
     validate_hir_module(&module, &type_environment, &registry)
         .expect("the complete fixture should be structurally valid HIR");
-    run_borrow_checker_with_types(
+    let result = run_borrow_checker_with_types(
         &module,
         &type_environment,
         &registry,
         &path_fork,
         &string_table,
     )
-    .map(|_| ())
+    .map(|_| ());
+    (result, string_table)
 }
 
 fn local_named(

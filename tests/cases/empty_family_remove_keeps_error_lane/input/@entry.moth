@@ -1,0 +1,53 @@
+Pair = |flags {Bool}|
+
+edit |item ~Pair| -> String:
+    ~item.flags = {true}
+    return "removed"
+;
+
+empty_map || -> String, Error!:
+    boxes ~{String = Pair} = {}
+    item ~= ~boxes.remove("k")!
+    return edit(~item)
+;
+
+cleared_map || -> String, Error!:
+    boxes ~{String = Pair} = {"k" = Pair({false})}
+    ~boxes.clear()
+    item ~= ~boxes.remove("k")!
+    return edit(~item)
+;
+
+consumed_map || -> String, Error!:
+    boxes ~{String = Pair} = {"k" = Pair({false})}
+    first = ~boxes.remove("k")!
+    item ~= ~boxes.remove("k")!
+    return edit(~item)
+;
+
+empty_collection || -> String, Error!:
+    boxes ~{Pair} = {}
+    item ~= ~boxes.remove(0)!
+    return edit(~item)
+;
+
+consumed_collection || -> String, Error!:
+    boxes ~= {Pair({false})}
+    first = ~boxes.remove(0)!
+    item ~= ~boxes.remove(0)!
+    return edit(~item)
+;
+
+populated_map || -> String, Error!:
+    boxes ~{String = Pair} = {"k" = Pair({false})}
+    item ~= ~boxes.remove("k")!
+    return edit(~item)
+;
+
+from_empty_map = empty_map() catch then "missing"
+from_cleared_map = cleared_map() catch then "missing"
+from_consumed_map = consumed_map() catch then "missing"
+from_empty_collection = empty_collection() catch then "missing"
+from_consumed_collection = consumed_collection() catch then "missing"
+from_populated_map = populated_map() catch then "missing"
+~[:map=[from_empty_map],[from_cleared_map],[from_consumed_map] collection=[from_empty_collection],[from_consumed_collection] populated=[from_populated_map]]

@@ -19,7 +19,10 @@ use crate::compiler_frontend::analysis::borrow_checker::types::{
     AccessKind, LocalMode, OptionalTransferStatus, StatementBorrowFact, TerminatorBorrowFact,
     ValueAccessClassification,
 };
-use crate::compiler_frontend::compiler_messages::InvalidMutableAccessReason;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
+    ReadOnlyAccess, read_only_mutable_access,
+};
+use crate::compiler_frontend::compiler_messages::{DiagnosticPlace, InvalidMutableAccessReason};
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
@@ -108,6 +111,28 @@ fn immutable_cell_error(check: &AccessCheckContext<'_, '_>, origin: usize) -> Bo
         None,
         check.span.or(check.location),
     )
+}
+
+fn read_only_access_error(
+    check: &AccessCheckContext<'_, '_>,
+    actor: usize,
+    restriction: ReadOnlyAccess,
+    source: Option<usize>,
+) -> BorrowCheckError {
+    if restriction == ReadOnlyAccess::Inherited
+        && source == Some(actor)
+        && !check.layout.local_mutable[actor]
+    {
+        return immutable_cell_error(check, actor);
+    }
+
+    let diagnostics = &check.context.diagnostics;
+    let place = diagnostics.local_place(check.layout.local_ids[actor]);
+    // Distinct locals in sibling scopes can have the same diagnostic name.
+    let source = source
+        .map(|source| diagnostics.local_place(check.layout.local_ids[source]))
+        .filter(|source| !matches!(source, DiagnosticPlace::Unknown) && *source != place);
+    read_only_mutable_access(place, restriction, source, check.span.or(check.location)).into()
 }
 
 fn check_local_update_access(

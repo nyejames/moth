@@ -22,6 +22,9 @@ use crate::compiler_frontend::ast::module_ast::environment::declaration_table::T
 use crate::compiler_frontend::ast::module_ast::scope_context::ContextKind;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
+    InvalidMutableAccessView, ReadOnlyAccess,
+};
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
@@ -30,6 +33,9 @@ use crate::compiler_frontend::module_compilation::DEFAULT_CONST_EXECUTION_MEMORY
 use crate::compiler_frontend::source::{FrozenIdentityHandle, LocalSpan, SourceId};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::tests::parse_support::{
+    assert_ast_diagnostic, ast_first_error_rendered_message, parse_single_file_ast_diagnostic,
+};
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -52,6 +58,76 @@ fn inline_span(offset: u32, length: u32) -> SourceSpan {
         SourceId::COMPILATION_ROOT,
         LocalSpan::exact_inline(offset, length).expect("a short authored span is inline-encodable"),
     )
+}
+
+#[test]
+fn const_collection_mutation_reports_retained_read_only_reference() {
+    assert_const_retained_reference_error(
+        "\
+Holder = |values {I32}|\n\
+invalid #|input {I32}| -> I32:\n\
+    holder ~= Holder(input)\n\
+    ~holder.values.push(2)\n\
+    return holder.values.length()\n\
+;\n\
+result #I32 = invalid({1})\n",
+        "@entry.moth/invalid/holder",
+    );
+}
+
+#[test]
+fn const_collection_mutation_preserves_the_restriction_through_nested_projections() {
+    assert_const_retained_reference_error(
+        "\
+Inner = |values {I32}|\n\
+Holder = |inner Inner|\n\
+invalid #|input Inner| -> I32:\n\
+    holder ~= Holder(input)\n\
+    ~holder.inner.values.push(2)\n\
+    return holder.inner.values.length()\n\
+;\n\
+result #I32 = invalid(Inner({1}))\n",
+        "@entry.moth/invalid/holder",
+    );
+}
+
+#[test]
+fn const_collection_mutation_preserves_the_restriction_through_a_mutable_alias() {
+    assert_const_retained_reference_error(
+        "\
+Holder = |values {I32}|\n\
+invalid #|input {I32}| -> I32:\n\
+    holder ~= Holder(input)\n\
+    items ~= holder.values\n\
+    ~items.push(2)\n\
+    return items.length()\n\
+;\n\
+result #I32 = invalid({1})\n",
+        "@entry.moth/invalid/items",
+    );
+}
+
+fn assert_const_retained_reference_error(source: &str, binding: &str) {
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-BORROW-0007",
+        Some("invalid_mutable_access.immutable_place"),
+    );
+    let facts = diagnostic
+        .family_view::<InvalidMutableAccessView>()
+        .expect("invalid mutable access facts");
+    assert_eq!(
+        facts.read_only_access,
+        Some(ReadOnlyAccess::RetainedReference)
+    );
+    assert!(facts.related_place.is_none());
+    assert_eq!(
+        ast_first_error_rendered_message(&failure),
+        format!(
+            "Cannot mutate the value stored in `{binding}` because its retained reference is read-only."
+        )
+    );
 }
 
 #[test]

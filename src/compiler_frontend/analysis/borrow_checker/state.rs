@@ -94,8 +94,9 @@ pub(super) enum Coverage {
     Partial,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum SmallSet<T> {
+    #[default]
     Empty,
     One(T),
     Many(Vec<T>),
@@ -136,6 +137,10 @@ impl<T: Copy + Ord> SmallSet<T> {
                 }
             }
         }
+    }
+
+    pub(super) fn contains(&self, item: T) -> bool {
+        self.as_slice().binary_search(&item).is_ok()
     }
 
     fn remap(&mut self, mut remap: impl FnMut(T) -> T) {
@@ -1536,6 +1541,7 @@ impl BorrowState {
 
     /// Entry anchors are chosen by admission; linking to one must not flatten its route.
     pub(super) fn initialize_entry_binding(&mut self, local: usize, binding: BindingSpec) {
+        self.mark_entry_root(local);
         let capacity = self.locals.len();
         self.set_binding(
             local,

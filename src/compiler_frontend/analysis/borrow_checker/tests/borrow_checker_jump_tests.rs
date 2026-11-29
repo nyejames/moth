@@ -487,7 +487,8 @@ probe |flag Bool, nested Bool, saved I32, previous I32| -> I32, Error!:
                     InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess
                 );
                 let subject = view.place.diagnostic_place();
-                let conflict = view.conflicting_place.map(|place| place.diagnostic_place());
+                assert!(view.read_only_access.is_none());
+                let conflict = view.related_place.map(|place| place.diagnostic_place());
                 let primary = format!("{:?}", diagnostic.primary_site());
                 let labels: Vec<_> = diagnostic
                     .durable_labels()
