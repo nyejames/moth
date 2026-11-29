@@ -1,9 +1,9 @@
 const assert = require("node:assert/strict");
+const { writeFileSync } = require("node:fs");
 const test = require("node:test");
 const { parserFixture } = require("./tree-sitter.cjs");
 
-function captureRanges(t, language, text, status = 0) {
-    const fixture = parserFixture(t, language);
+function captureRanges(fixture, text, status = 0) {
     const source = Buffer.from(text);
     fixture.write(source);
     const parsed = fixture.run("parse", "--quiet", fixture.sourcePath);
@@ -25,9 +25,15 @@ function captureRanges(t, language, text, status = 0) {
         ]);
 }
 
+function namedRange(source, role, spelling, from = 0) {
+    const start = source.indexOf(spelling, from);
+    assert.notEqual(start, -1, `Fixture is missing ${spelling}`);
+    return [role, start, start + Buffer.byteLength(spelling)];
+}
+
 test("MON operators and comments exclude surrounding trivia", (t) => {
     const text = 'λ²\u00a0= 1,\r\nitems = ["🦋" --comment\r\n = 2],\rnext\u0085=\n3';
-    const captures = captureRanges(t, "mon", text)
+    const captures = captureRanges(parserFixture(t, "mon"), text)
         .filter(([role]) => role === "operator" || role === "comment");
     assert.deepEqual(captures, [
         ["operator", 6, 7],
@@ -55,16 +61,13 @@ test("numeric and quoted literal captures use original UTF-8 ranges", (t) => {
     for (const [language, text, expected] of cases) {
         const source = Buffer.from(text);
         const roles = new Set(expected.map(([role]) => role));
-        const captures = captureRanges(t, language, text).filter(([role]) => roles.has(role));
-        assert.deepEqual(captures, expected.map(([role, spelling]) => {
-            const start = source.indexOf(spelling);
-            return [role, start, start + Buffer.byteLength(spelling)];
-        }), language);
+        const captures = captureRanges(parserFixture(t, language), text).filter(([role]) => roles.has(role));
+        assert.deepEqual(captures, expected.map(([role, spelling]) => namedRange(source, role, spelling)), language);
     }
 });
 
 test("recovery does not highlight an unquoted escape as string syntax", (t) => {
-    const captures = captureRanges(t, "mon", String.raw`bad = [\n, \u{41}, true], next = false`, 1);
+    const captures = captureRanges(parserFixture(t, "mon"), String.raw`bad = [\n, \u{41}, true], next = false`, 1);
     assert.deepEqual(captures.filter(([role]) => role === "string.escape"), []);
     assert.ok(captures.some(([role, start, end]) => role === "property" && start === 26 && end === 30));
 });
@@ -87,14 +90,55 @@ test("MON field labels, qualifiers and variants have separate syntax roles", (t)
         ["constructor", "Progress"],
         ["property", "value"],
     ];
-    const captures = captureRanges(t, "mon", text);
-    assert.deepEqual(captures.filter(([role]) => roles.has(role)), expected.map(([role, spelling]) => {
-        const start = source.indexOf(spelling);
-        return [role, start, start + Buffer.byteLength(spelling)];
-    }));
+    const captures = captureRanges(parserFixture(t, "mon"), text);
+    assert.deepEqual(captures.filter(([role]) => roles.has(role)), expected.map(([role, spelling]) => namedRange(source, role, spelling)));
     const delimiters = captures.filter(([role]) => role.startsWith("punctuation."));
     assert.deepEqual(delimiters, Array.from(text.matchAll(/::|[,()]/g), ({ 0: spelling, index }) => {
         const start = Buffer.byteLength(text.slice(0, index));
         return [spelling === "(" || spelling === ")" ? "punctuation.bracket" : "punctuation.delimiter", start, start + spelling.length];
     }));
+});
+
+test("Moth binding names and type annotations use original UTF-8 ranges", (t) => {
+    const text = "échelle I32 = 1\r\nétape Étape = échelle\nversion #= 2";
+    const source = Buffer.from(text);
+    const roles = new Set(["variable", "type.builtin", "type", "constant"]);
+    const expected = [
+        ["variable", "échelle"],
+        ["type.builtin", "I32"],
+        ["variable", "étape"],
+        ["type", "Étape"],
+        ["variable", "version"],
+        ["constant", "version"],
+    ];
+    const captures = captureRanges(parserFixture(t, "moth"), text);
+    assert.deepEqual(captures.filter(([role]) => roles.has(role)), expected.map(([role, spelling]) => namedRange(source, role, spelling)));
+});
+
+test("Moth and MTF queries capture the named note directive, not an anonymous token", (t) => {
+    const noteBody = "discard [$raw:secret] tail";
+    const body = `avant é[$note:${noteBody}][$raw:après]`;
+    const roles = new Set(["string", "keyword.directive", "comment"]);
+
+    for (const [language, text] of [["moth", `message = [:${body}]`], ["mtf", body]]) {
+        const fixture = parserFixture(t, language);
+        const source = Buffer.from(text);
+        const comment = namedRange(source, "comment", noteBody);
+        const captures = captureRanges(fixture, text);
+        assert.deepEqual(captures.filter(([role]) => roles.has(role)), [
+            namedRange(source, "string", "avant é"),
+            namedRange(source, "keyword.directive", "$note"),
+            comment,
+            namedRange(source, "comment", "$raw:secret"),
+            namedRange(source, "keyword.directive", "$raw", comment[2]),
+            namedRange(source, "string", "après"),
+        ], language);
+
+        // The shipped query above matches (note_directive); its spelling alone is not a node type.
+        const invalidQueryPath = `${fixture.sourcePath}.scm`;
+        writeFileSync(invalidQueryPath, '"$note" @keyword.directive\n');
+        const invalid = fixture.run("query", "--captures", invalidQueryPath, fixture.sourcePath);
+        assert.ok(invalid.status > 0, `${language}: ${invalid.stdout}${invalid.stderr}`);
+        assert.match(invalid.stderr, /Invalid node type[^\n]*\$note/);
+    }
 });
