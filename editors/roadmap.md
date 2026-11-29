@@ -6,6 +6,8 @@ Read [design.md](design.md) first. Its accepted goals and ownership constrain ev
 
 ## M0 - Record the design and prepare the branch
 
+The [pre-activation implementation plan](pre-activation-plan.md) owns the remaining editor-only implementation, including independently verifiable work brought forward from M1-M4 and M6. Complete its stable phases and review gates before activation. The reported green baseline is recorded in the tracked parser sources and tests, but repeat it before further implementation. M1 remains the integrated syntax reconciliation and host qualification gate, not a prohibition on proving those editor capabilities earlier.
+
 - [x] Define the shared syntax and editor integration direction.
 - [x] Establish the editor directory boundaries and document intended ownership.
 - [x] Review this design with the project lead.
@@ -14,7 +16,7 @@ Read [design.md](design.md) first. Its accepted goals and ownership constrain ev
 - [x] Add the initial settled grammar subset, corpus and injection experiments in `tree-sitter-moth/`. This is candidate source until the generator and corpus pass.
 - [x] Run parser generation and tests on the pinned toolchain. Commit reproducibly generated files only after verification.
 - [x] Import and update the existing TextMate fallback candidate and add focused tokenizer tests.
-- [ ] Validate the ported TextMate candidates with the real tokenizer, then decide their long-term role at M1.
+- [x] Validate the initial ported TextMate candidate with the real tokenizer (project lead reported 10/10 passing). Full guest grammar loading, host rendering and the long-term role decision remain in the pre-activation plan.
 - [ ] Expand the settled subset only when its tests run. Preserve the remaining syntax and host-specific work for M1/M2.
 - [ ] Verify that every preparation commit changes only `editors/`. Keep root manifests, docs, roadmap, CI and compiler code unchanged.
 
@@ -34,7 +36,7 @@ Exit: demonstrated architecture in every required editor, with a documented choi
 
 ## M2 - Complete the shared grammar and syntax queries
 
-Implement only the delivered canonical syntax. Use test-first vertical slices and keep the cheapest correct rule.
+Reconcile the syntax-only implementation from preparation with the delivered canonical syntax. Implement remaining rules and re-run compiler/codec parity cases. Use test-first vertical slices and keep the cheapest correct rule.
 
 - Establish common lexical rules, exact words and identifier/number conformance, strings and mode-specific trivia.
 - Add Moth type syntax, declarations, expressions, blocks, arms, dependency clauses, annotations, template head/body forms, slots and control flow. Include the post-migration closure and channel forms according to the activation inventory.

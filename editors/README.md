@@ -6,6 +6,7 @@ This directory owns the official editor integrations for Moth, Moth template fil
 
 - [Design](design.md): goals, syntax ownership, embedded languages, editor integration and compiler tooling boundaries.
 - [Roadmap](roadmap.md): ordered work, prerequisites and release gates.
+- [Pre-activation implementation plan](pre-activation-plan.md): agent-ready editor-only phases, tests, review gates and activation handoff.
 - [Highlighting vocabulary](highlighting.md): V1 capture roles and embedded language requirements.
 - [Versioning](versioning.md): public ObVer and internal SemVer boundaries.
 - [Tree-sitter grammars](tree-sitter-moth/README.md): shared grammar, queries and parser tests.
