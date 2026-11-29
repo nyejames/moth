@@ -3,32 +3,35 @@
 #[cfg(test)]
 mod tests;
 
-use super::super::InlineVec;
 use super::super::call_publication::{
-    CapturedDestination, CapturedPost, weaken_product_collisions,
+    CapturedCallBatch, CapturedDestination, CapturedPost, apply_captured_call_batch_from,
+    weaken_product_collisions,
 };
+use super::super::facts::Demand;
+use super::super::{BorrowTransferContext, InlineVec, OperationView};
 use super::CallTransferContext;
 use super::call_capture::{CallMatchSite, CallSite, EntryCapture, with_call_match};
 use super::call_match::{
-    GuardPresentation, MatchInput, capture_joint_post, capture_typed_post, guard_presentation,
-    has_identity_choices, has_sparse_identity_choices, observe_typed_guard, observed_candidates,
-    relevant_caller_groups, required, selected_components,
+    GuardCondition, GuardPresentation, MatchInput, capture_joint_post, capture_typed_post,
+    guard_presentation, has_identity_choices, has_sparse_identity_choices, observe_typed_guard,
+    observed_candidates, relevant_caller_groups, required, selected_components,
 };
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
-use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::bindings::BindingTarget;
-use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::{
-    AllocId, CellId, WrapperId,
-};
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::AllocId;
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::places::AddressSet;
+use crate::compiler_frontend::analysis::borrow_checker::state::layout::OrderKey;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    BorrowState, Coverage, SmallSet, ValueKind as PayloadKind,
+    BorrowState, Coverage, ValueKind as PayloadKind,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::hir::ids::BlockId;
+use crate::compiler_frontend::hir::statements::CallOperandSiteId;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::public_call_summary::{allocation_error, typed};
 use rustc_hash::FxHashMap;
+use std::borrow::Cow;
 use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,7 +101,93 @@ pub(super) fn prepare_sparse_actuals(
     })
 }
 
-pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_sparse_call(
+/// Apply each exact caller-observed tuple to the same call predecessor.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) fn replay_sparse_call(
+    context: &BorrowTransferContext<'_>,
+    block: BlockId,
+    exits: &[CallOperandSiteId],
+    view: OperationView<'_>,
+    batch: SparseCall,
+    outcomes: &[usize],
+    order: OrderKey,
+    state: Rc<BorrowState>,
+    mut deliver: impl FnMut(Rc<BorrowState>),
+    #[cfg(feature = "detailed_timers")] timing: Option<
+        crate::compiler_frontend::analysis::borrow_checker::transfer::BorrowTiming,
+    >,
+) -> Result<(), BorrowCheckError> {
+    let apply =
+        |mut branch: Rc<BorrowState>,
+         tuple: SparseTuple,
+         destinations: InlineVec<CapturedDestination>|
+         -> Result<_, crate::compiler_frontend::compiler_errors::InfrastructureFailure> {
+            if !tuple.conditions.is_empty() {
+                let incoming = Rc::make_mut(&mut branch);
+                for condition in tuple.conditions {
+                    condition.apply(incoming);
+                }
+            }
+            if branch.has_call_operand_exits(exits) {
+                Rc::make_mut(&mut branch).close_call_operand_sites(exits);
+            }
+            if !outcomes.is_empty() || !destinations.is_empty() || has_effects(&tuple.posts) {
+                apply_captured_call_batch_from(
+                    view,
+                    Cow::Owned(CapturedCallBatch {
+                        post: tuple.posts,
+                        destinations,
+                        member_reads: Demand::default(),
+                        checkpoints: Vec::new(),
+                        detachment: None,
+                    }),
+                    outcomes.iter().copied(),
+                    order,
+                    Rc::make_mut(&mut branch),
+                    #[cfg(feature = "detailed_timers")]
+                    timing,
+                )?;
+            }
+            Ok(branch)
+        };
+    let mut pending = None;
+    visit_sparse_call(
+        CallMatchSite {
+            context,
+            state: &state,
+            operations: view,
+            block,
+            order,
+        },
+        &batch,
+        |next| {
+            if let Some(previous) = pending.replace(next) {
+                deliver(apply(
+                    Rc::clone(&state),
+                    previous,
+                    batch.destinations.clone(),
+                )?);
+            }
+            Ok(())
+        },
+    )?;
+    if let Some(last) = pending {
+        deliver(apply(state, last, batch.destinations)?);
+    }
+    Ok(())
+}
+
+fn has_effects(tuple: &[CapturedPost]) -> bool {
+    tuple.iter().any(|post| {
+        !post.bindings.is_empty()
+            || !post.edits.is_empty()
+            || !post.results.is_empty()
+            || post.uncertainty.is_some()
+            || post.result_views.is_some()
+    })
+}
+
+fn visit_sparse_call(
     site: CallMatchSite<'_, '_>,
     call: &SparseCall,
     mut visit: impl FnMut(SparseTuple) -> Result<(), InfrastructureFailure>,
@@ -183,46 +272,14 @@ fn presentation_basis(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseTuple {
-    pub posts: InlineVec<CapturedPost>,
-    pub conditions: InlineVec<GuardCondition>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::compiler_frontend::analysis::borrow_checker) enum GuardCondition {
-    Allocation(CellId, SmallSet<AllocId>),
-    Scalar(CellId, SmallSet<usize>),
-    Binding(WrapperId, SmallSet<BindingTarget>),
-}
-
-impl GuardCondition {
-    pub(super) fn key(&self) -> (CellId, u8) {
-        match self {
-            Self::Allocation(cell, _) => (*cell, 0),
-            Self::Scalar(cell, _) => (*cell, 1),
-            Self::Binding(wrapper, _) => (CellId::Slot(*wrapper), 2),
-        }
-    }
-
-    pub(in crate::compiler_frontend::analysis::borrow_checker) fn apply(
-        &self,
-        state: &mut BorrowState,
-    ) {
-        match self {
-            Self::Allocation(cell, allowed) => {
-                state.condition_exact_allocation(*cell, allowed.as_slice())
-            }
-            Self::Scalar(cell, allowed) => state.condition_exact_scalar(*cell, allowed.as_slice()),
-            Self::Binding(wrapper, allowed) => {
-                state.condition_exact_binding(*wrapper, allowed.as_slice())
-            }
-        }
-    }
+struct SparseTuple {
+    posts: InlineVec<CapturedPost>,
+    conditions: InlineVec<GuardCondition>,
 }
 
 /// Visit one simultaneous tuple at a time. Decisions and captures use the
 /// same presentation even when the current lane has compressed its guards.
-pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_sparse_tuples<I: MatchInput>(
+pub(super) fn visit_sparse_tuples<I: MatchInput>(
     input: &I,
     lane: &typed::lane::Lane,
     basis: &[typed::guard::Predicate],

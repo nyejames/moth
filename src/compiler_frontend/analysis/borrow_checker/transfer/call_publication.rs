@@ -3,7 +3,6 @@
 #[cfg(test)]
 mod tests;
 
-use super::super::BorrowCheckError;
 use super::super::state::allocation_layer::bindings::{BindingAlt, BindingTarget, Origin};
 use super::super::state::allocation_layer::identity::{
     AllocId, CellId, FieldKey, WrapperAge, WrapperId,
@@ -19,28 +18,22 @@ use super::super::state::store::TypedStore;
 use super::super::state::{
     BorrowState, CapturedValue, Coverage, LocalState, SmallSet, StoredValue, remap_dependencies,
 };
-use super::access::call_capture::{CallMatchSite, ReachLayout, step_graph};
+use super::access::call_capture::{ReachLayout, step_graph};
 use super::access::call_match::{
     MatchedComponent, MatchedLane, canonicalise_capture, merge_capture,
 };
 use super::access::call_opaque::CapturedUncertainty;
-use super::access::call_sparse::{SparseCall, SparseTuple, visit_sparse_call};
 use super::facts::Demand;
 use super::observations::{ObservationBoundary, ObservationCheckpoint, ValueObservations};
-use crate::compiler_frontend::analysis::borrow_checker::transfer::{
-    BorrowTransferContext, InlineVec, OperationView,
-};
+use super::{InlineVec, OperationView};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::hir::ids::BlockId;
-use crate::compiler_frontend::hir::statements::CallOperandSiteId;
 use crate::compiler_frontend::public_call_summary::typed;
 #[cfg(feature = "detailed_timers")]
 use crate::timing::TimingMetric;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 /// Evaluation fixes the address of an update; a definition instead creates
 /// a new slot whose incoming value can still name predecessor storage.
@@ -68,82 +61,6 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct CapturedCallBa
     pub member_reads: Demand,
     pub checkpoints: Vec<ObservationCheckpoint>,
     pub detachment: Option<CapturedDetachment>,
-}
-
-/// Apply each exact caller-observed tuple to the same call predecessor.
-#[allow(clippy::too_many_arguments)]
-pub(in crate::compiler_frontend::analysis::borrow_checker) fn replay_sparse_call(
-    context: &BorrowTransferContext<'_>,
-    block: BlockId,
-    exits: &[CallOperandSiteId],
-    view: OperationView<'_>,
-    batch: SparseCall,
-    outcomes: &[usize],
-    order: OrderKey,
-    state: Rc<BorrowState>,
-    mut deliver: impl FnMut(Rc<BorrowState>),
-    #[cfg(feature = "detailed_timers")] timing: Option<
-        crate::compiler_frontend::analysis::borrow_checker::transfer::BorrowTiming,
-    >,
-) -> Result<(), BorrowCheckError> {
-    let apply =
-        |mut branch: Rc<BorrowState>,
-         tuple: SparseTuple,
-         destinations: InlineVec<CapturedDestination>|
-         -> Result<_, crate::compiler_frontend::compiler_errors::InfrastructureFailure> {
-            if !tuple.conditions.is_empty() {
-                let incoming = Rc::make_mut(&mut branch);
-                for condition in tuple.conditions {
-                    condition.apply(incoming);
-                }
-            }
-            if branch.has_call_operand_exits(exits) {
-                Rc::make_mut(&mut branch).close_call_operand_sites(exits);
-            }
-            if !outcomes.is_empty() || !destinations.is_empty() || has_effects(&tuple.posts) {
-                apply_captured_call_batch_from(
-                    view,
-                    Cow::Owned(CapturedCallBatch {
-                        post: tuple.posts,
-                        destinations,
-                        member_reads: Demand::default(),
-                        checkpoints: Vec::new(),
-                        detachment: None,
-                    }),
-                    outcomes.iter().copied(),
-                    order,
-                    Rc::make_mut(&mut branch),
-                    #[cfg(feature = "detailed_timers")]
-                    timing,
-                )?;
-            }
-            Ok(branch)
-        };
-    let mut pending = None;
-    visit_sparse_call(
-        CallMatchSite {
-            context,
-            state: &state,
-            operations: view,
-            block,
-            order,
-        },
-        &batch,
-        |next| {
-            if let Some(previous) = pending.replace(next) {
-                deliver(apply(
-                    Rc::clone(&state),
-                    previous,
-                    batch.destinations.clone(),
-                )?);
-            }
-            Ok(())
-        },
-    )?;
-    if let Some(last) = pending {
-        deliver(apply(state, last, batch.destinations)?);
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -445,7 +362,13 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) enum CapturedEdit {
         replace: Replacement,
         members: Vec<FamilyMember>,
     },
-    RouteCell(TypedStore),
+    /// Initialises only the named route, not its overlapping backing routes.
+    RouteCell {
+        holders: Vec<AllocId>,
+        key: FieldKey,
+        value: CapturedValue,
+        distinct_occurrence: bool,
+    },
     RouteFamily {
         receivers: Vec<AllocId>,
         key: FieldKey,
@@ -734,18 +657,6 @@ impl CapturedPosts for InlineVec<CapturedPost> {
         }
         Ok((results, publication))
     }
-}
-
-pub(in crate::compiler_frontend::analysis::borrow_checker) fn has_effects(
-    tuple: &[CapturedPost],
-) -> bool {
-    tuple.iter().any(|post| {
-        !post.bindings.is_empty()
-            || !post.edits.is_empty()
-            || !post.results.is_empty()
-            || post.uncertainty.is_some()
-            || post.result_views.is_some()
-    })
 }
 
 impl CapturedPosts for MatchedLane {
@@ -1144,7 +1055,20 @@ impl CapturedEdit {
 
     fn remap(&mut self, state: &BorrowState, retirement: AllocationRetirement) {
         match self {
-            Self::Cell(store) | Self::RouteCell(store) => store.remap(state, retirement),
+            Self::Cell(store) => store.remap(state, retirement),
+            Self::RouteCell { holders, value, .. } => {
+                let mut changed = false;
+                for holder in holders.iter_mut() {
+                    let previous = *holder;
+                    retirement.remap_id(state, holder);
+                    changed |= *holder != previous;
+                }
+                if changed {
+                    holders.sort_unstable();
+                    holders.dedup();
+                }
+                value.remap(state, retirement);
+            }
             Self::Family {
                 receivers, members, ..
             }
@@ -1174,7 +1098,23 @@ impl CapturedEdit {
             receivers.dedup();
         }
         match edit.as_ref() {
-            Self::RouteCell(store) => state.publish_route_initialisation(store),
+            Self::RouteCell {
+                holders,
+                key,
+                value,
+                distinct_occurrence,
+            } => {
+                let mut receipt = PublicationCarriers::default();
+                for &holder in holders {
+                    receipt.append(state.record_constructed_value(
+                        holder,
+                        *key,
+                        value,
+                        *distinct_occurrence,
+                    ));
+                }
+                receipt
+            }
             Self::RouteFamily {
                 receivers,
                 key,
@@ -1270,7 +1210,7 @@ impl CapturedPost {
                         .map(|&holder| CellId::Projected(holder, *key)),
                     *coverage,
                 ),
-                CapturedEdit::RouteCell(_) | CapturedEdit::RouteFamily { .. } => return None,
+                CapturedEdit::RouteCell { .. } | CapturedEdit::RouteFamily { .. } => return None,
             };
             Some(AccessFootprint::cells(address, PlaceUse::Replace))
         })
@@ -1330,9 +1270,8 @@ impl CapturedPost {
             .flat_map(|_| {
                 self.edits.iter().flat_map(|edit| {
                     let (cell, members) = match edit {
-                        CapturedEdit::Cell(store) | CapturedEdit::RouteCell(store) => {
-                            (store.captured_value(), &[][..])
-                        }
+                        CapturedEdit::Cell(store) => (store.captured_value(), &[][..]),
+                        CapturedEdit::RouteCell { value, .. } => (Some(value), &[][..]),
                         CapturedEdit::Family { members, .. }
                         | CapturedEdit::RouteFamily { members, .. } => (None, members.as_slice()),
                     };
@@ -1403,7 +1342,7 @@ impl CapturedPost {
                         member.at_most_once = false;
                     }
                 }
-                CapturedEdit::RouteCell(_) | CapturedEdit::RouteFamily { .. } => {}
+                CapturedEdit::RouteCell { .. } | CapturedEdit::RouteFamily { .. } => {}
             }
         }
     }

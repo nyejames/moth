@@ -19,7 +19,6 @@ use super::call_opaque::{
     capture_uncertainty, captured_scalar, resolve_writable_cell, visit_bound_values,
     writable_holders,
 };
-use super::call_sparse::GuardCondition;
 use super::layer::{Restriction, referent_restriction};
 use super::operands::CallArgumentTransfer;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
@@ -279,10 +278,7 @@ pub(super) fn account_permissions(
     Ok(())
 }
 
-pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_permission_presentations<
-    I: MatchInput,
-    E: From<InfrastructureFailure>,
->(
+fn visit_permission_presentations<I: MatchInput, E: From<InfrastructureFailure>>(
     input: &I,
     requirement: &typed::PermissionRequirement,
     mut visit: impl FnMut(&GuardPresentation<'_, I>) -> Result<(), E>,
@@ -1154,12 +1150,39 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct GuardPresentat
     pub(super) entries: FxHashMap<typed::PortId, EntryCapture>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum GuardCondition {
+    Allocation(CellId, SmallSet<AllocId>),
+    Scalar(CellId, SmallSet<usize>),
+    Binding(WrapperId, SmallSet<BindingTarget>),
+}
+
+impl GuardCondition {
+    pub(super) fn key(&self) -> (CellId, u8) {
+        match self {
+            Self::Allocation(cell, _) => (*cell, 0),
+            Self::Scalar(cell, _) => (*cell, 1),
+            Self::Binding(wrapper, _) => (CellId::Slot(*wrapper), 2),
+        }
+    }
+
+    pub(super) fn apply(&self, state: &mut BorrowState) {
+        match self {
+            Self::Allocation(cell, allowed) => {
+                state.condition_exact_allocation(*cell, allowed.as_slice())
+            }
+            Self::Scalar(cell, allowed) => state.condition_exact_scalar(*cell, allowed.as_slice()),
+            Self::Binding(wrapper, allowed) => {
+                state.condition_exact_binding(*wrapper, allowed.as_slice())
+            }
+        }
+    }
+}
+
 impl<I: MatchInput> GuardPresentation<'_, I> {
     /// A presentation can restrict existing storage, but cannot invent a
     /// binding or grant authority from an incomplete or family observation.
-    pub(in crate::compiler_frontend::analysis::borrow_checker) fn exact_conditions(
-        &self,
-    ) -> Option<InlineVec<GuardCondition>> {
+    pub(super) fn exact_conditions(&self) -> Option<InlineVec<GuardCondition>> {
         let mut conditions = InlineVec::<GuardCondition>::Empty;
         for (&port, selected) in &self.entries {
             let original = self.input.entry(port)?;
@@ -2007,8 +2030,20 @@ pub(super) fn capture_typed_post(
         }
         capture_binding(last, update, roots);
     }
+    enum CellDestination {
+        Write(AddressSet),
+        Route(Vec<AllocId>, FieldKey),
+    }
     for (cell, edit) in &post.cells {
-        let address = resolve_writable_cell(input, cell)?;
+        let destination = match cell {
+            typed::CellPort::Edge(holder, selector) if holder.is_family() => {
+                let entry = resolve_object(input, holder)?;
+                let key = required(input.field(required(entry.ty)?, *selector))?;
+                let (holders, _) = writable_holders(input, entry)?;
+                CellDestination::Route(holders, key)
+            }
+            _ => CellDestination::Write(resolve_writable_cell(input, cell)?),
+        };
         let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
         let mut value = CapturedValue::default();
         let mut roots = None;
@@ -2024,7 +2059,10 @@ pub(super) fn capture_typed_post(
             }
         }
         let state = input.state();
-        if matches!(cell, typed::CellPort::Terminal(_)) && state.has_dependency_carriers() {
+        if matches!(cell, typed::CellPort::Terminal(_))
+            && state.has_dependency_carriers()
+            && let CellDestination::Write(address) = &destination
+        {
             // Whole-place scalar writes keep lookup loans; projected writes replace
             // the old payload. A scalar entry witness is not a caller's lookup loan.
             for alternative in value
@@ -2054,23 +2092,26 @@ pub(super) fn capture_typed_post(
             }
         }
         canonicalise_capture(&mut value);
-        let store = match edit {
-            CellPost::Replace(_) => TypedStore::replace_cells(address, value),
-            CellPost::WeakJoin(_) => TypedStore::write_cells(address, value),
-        }
-        .with_explicit_slot_payload();
-        let store = if let Some(roots) = roots {
-            store.with_slot_roots(roots)
-        } else {
-            store
-        };
-        let edit = match cell {
-            typed::CellPort::Edge(holder, _) if holder.is_family() => {
-                CapturedEdit::RouteCell(store)
+        capture.edits.push(match destination {
+            CellDestination::Write(address) => {
+                let store = match edit {
+                    CellPost::Replace(_) => TypedStore::replace_cells(address, value),
+                    CellPost::WeakJoin(_) => TypedStore::write_cells(address, value),
+                }
+                .with_explicit_slot_payload();
+                CapturedEdit::Cell(if let Some(roots) = roots {
+                    store.with_slot_roots(roots)
+                } else {
+                    store
+                })
             }
-            _ => CapturedEdit::Cell(store),
-        };
-        capture.edits.push(edit);
+            CellDestination::Route(holders, key) => CapturedEdit::RouteCell {
+                holders,
+                key,
+                value,
+                distinct_occurrence: matches!(edit, CellPost::Replace(_)),
+            },
+        });
     }
     for (family, edit) in &post.families {
         let holder = resolve_object(input, &family.receiver)?;

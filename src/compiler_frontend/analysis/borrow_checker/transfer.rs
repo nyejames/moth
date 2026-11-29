@@ -9,7 +9,7 @@
 pub(super) mod call_publication;
 pub(super) mod observations;
 
-use self::access::call_sparse::SparseCall;
+use self::access::call_sparse::{SparseCall, replay_sparse_call};
 use self::access::operand_index::StatementAccessTracker;
 use self::access::statement::{transfer_statement, transfer_statement_operation};
 use self::access::terminator::{transfer_terminator, transfer_terminator_operation};
@@ -567,7 +567,7 @@ fn transfer_sparse_positions(
             }
             if !stats.diverges && !stats.deferred {
                 if let Some(batch) = stats.sparse_call {
-                    crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::replay_sparse_call(
+                    replay_sparse_call(
                         context,
                         block.id,
                         &[],

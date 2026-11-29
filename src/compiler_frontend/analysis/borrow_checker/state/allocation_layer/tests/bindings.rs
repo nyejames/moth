@@ -59,7 +59,7 @@ fn boundary_observes_the_immediate_link_and_the_resolved_cell_separately() {
     let place = state.resolve_place_path(2, &[true; 3], []);
     assert_eq!(place.address.definite(), Some(CellId::Slot(source)));
     assert!(place.content.is_none());
-    assert_eq!(place.permission.wrapper_readonly_source, Some(2));
+    assert_eq!(place.wrapper_readonly_source(), Some(2));
     assert!(state.layer.table.borrow().infos.is_empty());
 }
 

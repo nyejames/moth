@@ -12,9 +12,10 @@ use super::state::allocation_layer::identity::{AllocId, CellId};
 use super::state::layout::{FunctionLayout, OrderKey};
 use super::state::store::TypedStore;
 use super::state::{BorrowState, LocalState};
+use super::transfer::access::call_sparse::replay_sparse_call;
 use super::transfer::access::overlap::{AccessFootprint, PlaceUse};
 use super::transfer::call_publication::{
-    CapturedCallBatch, CapturedLane, apply_captured_call_batch_from, replay_sparse_call,
+    CapturedCallBatch, CapturedLane, apply_captured_call_batch_from,
 };
 use super::transfer::facts::{Carrier, Demand, ValueFactBuffer};
 use super::transfer::observations::{

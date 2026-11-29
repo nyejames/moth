@@ -989,10 +989,11 @@ impl<'a> BorrowChecker<'a> {
             .iter()
             .map(|local_id| local_info_by_id[local_id].region)
             .collect::<Vec<_>>();
-        let mut local_index_by_id = FxHashMap::default();
-        for (index, local_id) in local_ids.iter().enumerate() {
-            local_index_by_id.insert(*local_id, index);
-        }
+        let local_index_by_id = local_ids
+            .iter()
+            .copied()
+            .zip(0..)
+            .collect::<FxHashMap<_, _>>();
 
         // HIR loop lowering materialises an iterable into a compiler temporary so the loop can
         // reuse one stable place across its header and backedge. Future-use analysis works on
@@ -1216,6 +1217,7 @@ impl<'a> BorrowChecker<'a> {
 
         let mut layout = FunctionLayout::new(FunctionLayoutInputs {
             local_ids,
+            local_index_by_id,
             local_mutable,
             local_has_in_place_mutation_surface,
             local_first_write_order,

@@ -72,6 +72,7 @@ fn serialize(
 ) -> crate::compiler_frontend::analysis::borrow_checker::types::ValueBorrowFact {
     let layout = FunctionLayout::new(FunctionLayoutInputs {
         local_ids: vec![LocalId(0)],
+        local_index_by_id: [(LocalId(0), 0)].into_iter().collect(),
         local_mutable: vec![true],
         local_has_in_place_mutation_surface: vec![true],
         local_first_write_order: vec![-1],

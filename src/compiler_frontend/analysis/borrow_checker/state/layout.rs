@@ -47,6 +47,7 @@ pub(in super::super) struct FunctionLayoutInputs {
     // WHAT: Raw function facts collected during layout construction.
     // WHY: Keeping this separate from FunctionLayout lets callers build then validate atomically.
     pub local_ids: Vec<LocalId>,
+    pub local_index_by_id: FxHashMap<LocalId, usize>,
     pub local_mutable: Vec<bool>,
     pub local_has_in_place_mutation_surface: Vec<bool>,
     pub local_first_write_order: Vec<OrderKey>,
@@ -124,24 +125,25 @@ impl FunctionLayout {
             );
         }
 
-        let mut local_index_by_id =
-            FxHashMap::with_capacity_and_hasher(local_count, Default::default());
-
-        for (index, local_id) in inputs.local_ids.iter().enumerate() {
-            local_index_by_id.insert(*local_id, index);
-        }
-
         // WHY: a duplicate local ID would silently last-win in the position map while the
         // positional columns keep both rows, so every later lookup would read the wrong row.
         debug_assert_eq!(
-            local_index_by_id.len(),
+            inputs.local_index_by_id.len(),
             local_count,
             "local_ids must not repeat a local"
+        );
+        debug_assert!(
+            inputs
+                .local_ids
+                .iter()
+                .enumerate()
+                .all(|(index, local)| inputs.local_index_by_id.get(local) == Some(&index)),
+            "local positions must match local_ids"
         );
 
         Self {
             local_ids: inputs.local_ids,
-            local_index_by_id,
+            local_index_by_id: inputs.local_index_by_id,
             local_mutable: inputs.local_mutable,
             has_mutable_formals: false,
             local_has_in_place_mutation_surface: inputs.local_has_in_place_mutation_surface,

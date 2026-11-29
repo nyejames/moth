@@ -853,30 +853,6 @@ impl BorrowState {
             .map(|observation| observation.alternatives.as_slice())
     }
 
-    /// Reconstruct outgoing shape without writing through another route that
-    /// might represent an overlapping allocation.
-    pub(in super::super::super) fn publish_route_initialisation(
-        &mut self,
-        store: &TypedStore,
-    ) -> PublicationCarriers {
-        let TypedStore::Write(write) = store else {
-            unreachable!("route cell initialisation requires a projected store");
-        };
-        let mut receipt = PublicationCarriers::default();
-        for &cell in write.addresses.cells() {
-            let CellId::Projected(holder, key) = cell else {
-                unreachable!("a call allocation route has no wrapper slot");
-            };
-            receipt.append(self.record_constructed_value(
-                holder,
-                key,
-                &write.value,
-                write.distinct_occurrence,
-            ));
-        }
-        receipt
-    }
-
     /// Publish a captured payload without re-evaluating the operation's destination.
     pub(in super::super::super) fn publish_store(
         &mut self,

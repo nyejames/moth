@@ -899,8 +899,8 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
         CellId, WrapperId,
     };
     use crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_capture::boundary_child;
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_sparse::replay_sparse_call;
     use crate::compiler_frontend::analysis::borrow_checker::transfer::access::layer::capture_boundary_value;
-    use crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::replay_sparse_call;
     use crate::compiler_frontend::analysis::borrow_checker::transfer::{
         OperationView, SparseBlockView, transfer_sparse_block,
     };

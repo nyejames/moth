@@ -307,7 +307,7 @@ impl UncertainLocations {
                         })
                     })
             }
-            CapturedEdit::RouteCell(_) | CapturedEdit::RouteFamily { .. } => false,
+            CapturedEdit::RouteCell { .. } | CapturedEdit::RouteFamily { .. } => false,
         });
         if !edits_match {
             return false;
@@ -1046,17 +1046,23 @@ impl CapturedReach {
                     ));
                 }
             }
-            if !cells.is_empty() {
-                let write = TypedStore::write_cells(
-                    AddressSet::from_cells(cells, Coverage::Partial),
-                    value,
-                )
-                .with_explicit_slot_payload();
-                receipt.append(if self.initialises_retained_family() {
-                    state.publish_route_initialisation(&write)
-                } else {
-                    state.publish_store(&write)
-                });
+            if self.initialises_retained_family() {
+                for cell in cells {
+                    let CellId::Projected(holder, key) = cell else {
+                        unreachable!("a call allocation route has no wrapper slot");
+                    };
+                    receipt.append(state.record_constructed_value(holder, key, &value, false));
+                }
+            } else if !cells.is_empty() {
+                receipt.append(
+                    state.publish_store(
+                        &TypedStore::write_cells(
+                            AddressSet::from_cells(cells, Coverage::Partial),
+                            value,
+                        )
+                        .with_explicit_slot_payload(),
+                    ),
+                );
             }
         }
         let results = self
@@ -1148,15 +1154,8 @@ impl CapturedReach {
                             }],
                         ));
                     } else {
-                        receipt.append(state.publish_route_initialisation(
-                            &TypedStore::write_cells(
-                                AddressSet::from_cells(
-                                    [CellId::Projected(fresh.id, key)],
-                                    Coverage::Partial,
-                                ),
-                                child,
-                            ),
-                        ));
+                        receipt
+                            .append(state.record_constructed_value(fresh.id, key, &child, false));
                     }
                 }
             }
@@ -1368,7 +1367,7 @@ fn possible_dependencies(
 ) -> Result<DependencySet, BorrowCheckError> {
     let mut dependencies = DependencySet::new();
     if input.state.has_value_alternatives() {
-        for index in 0..actuals.args.len() {
+        for index in 0..actuals.arguments().len() {
             match sources {
                 Inputs::Fresh => break,
                 Inputs::Args(indices) if !indices.contains(&index) => continue,
@@ -1409,7 +1408,7 @@ impl OpaqueInputs {
             ..Self::default()
         };
         let mut active = FxHashSet::default();
-        for index in 0..actuals.args.len() {
+        for index in 0..actuals.arguments().len() {
             match sources {
                 Inputs::Fresh => break,
                 Inputs::Args(indices) if !indices.contains(&index) => continue,

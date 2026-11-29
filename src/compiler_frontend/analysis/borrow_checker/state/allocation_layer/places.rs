@@ -438,13 +438,19 @@ impl ResolvedPlace {
     }
 }
 
-/// Permission to access the cell itself. Referent mutation also checks the loaded content.
-#[derive(Debug, Clone, Copy)]
-pub(in super::super::super) struct ResolvedPermission {
-    pub wrapper_readonly_source: Option<usize>,
-    pub holder_readonly: bool,
-    pub holder_readonly_retained: bool,
-    pub holder_readonly_source: Option<usize>,
+/// A restriction on the cell itself, independent of the loaded referent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in super::super::super) enum CellRestriction {
+    Inherited(usize),
+    Retained(usize),
+}
+
+impl CellRestriction {
+    pub(in super::super::super) fn source(self) -> usize {
+        match self {
+            Self::Inherited(source) | Self::Retained(source) => source,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -460,7 +466,8 @@ pub(in super::super::super) struct PlaceResolution {
     pub traversal: SmallSet<CellId>,
     pub traversal_coverage: Coverage,
     pub content: Option<ResolvedPlace>,
-    pub permission: ResolvedPermission,
+    wrapper_readonly_source: Option<usize>,
+    holder_restriction: Option<CellRestriction>,
     pub route: AccessRoute,
     terminal_projection: Option<(ResolvedPlace, FieldKey)>,
     projected_origins: SmallSet<Origin>,
@@ -468,6 +475,16 @@ pub(in super::super::super) struct PlaceResolution {
 }
 
 impl PlaceResolution {
+    pub(in super::super::super) fn wrapper_readonly_source(&self) -> Option<usize> {
+        self.wrapper_readonly_source
+    }
+
+    pub(in super::super::super) fn cell_restriction(&self) -> Option<CellRestriction> {
+        self.wrapper_readonly_source
+            .map(CellRestriction::Inherited)
+            .or(self.holder_restriction)
+    }
+
     pub(in super::super::super) fn final_projection(&self) -> Option<(&ResolvedPlace, FieldKey)> {
         self.terminal_projection
             .as_ref()
@@ -1002,11 +1019,10 @@ impl BorrowState {
             for &origin in next.projected_origins.as_slice() {
                 joined.projected_origins.insert(origin);
             }
-            joined.permission.wrapper_readonly_source = joined
-                .permission
+            joined.wrapper_readonly_source = joined
                 .wrapper_readonly_source
                 .into_iter()
-                .chain(next.permission.wrapper_readonly_source)
+                .chain(next.wrapper_readonly_source)
                 .min();
             // Whole-wrapper resolution has no traversed projection or holder permission yet.
             if joined.base_owner != next.base_owner {
@@ -1045,19 +1061,21 @@ impl BorrowState {
             address = self.project_addresses(&holders, key);
             terminal_projection = Some((holders, key));
         }
-        let holders = terminal_projection.as_ref().map(|(holders, _)| holders);
-        let permission = ResolvedPermission {
-            wrapper_readonly_source: binding.readonly_source,
-            holder_readonly: holders.is_some_and(|holders| holders.readonly),
-            holder_readonly_retained: holders.is_some_and(|holders| holders.readonly_retained),
-            holder_readonly_source: holders.and_then(|holders| holders.readonly_source),
-        };
+        let holder_restriction = terminal_projection.as_ref().and_then(|(holders, _)| {
+            let source = holders.readonly_source.unwrap_or(local);
+            holders.readonly.then_some(if holders.readonly_retained {
+                CellRestriction::Retained(source)
+            } else {
+                CellRestriction::Inherited(source)
+            })
+        });
         PlaceResolution {
             address,
             traversal,
             traversal_coverage,
             content: None,
-            permission,
+            wrapper_readonly_source: binding.readonly_source,
+            holder_restriction,
             route: AccessRoute {
                 local,
                 projected: terminal_projection.is_some(),

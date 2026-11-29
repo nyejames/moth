@@ -1126,6 +1126,10 @@ fn opaque_writable_reach_routes_use_roots_region_and_family_type() {
 
 #[test]
 fn opaque_route_writes_reach_implicit_children_in_merged_state() {
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::{
+        CapturedEdit, CapturedPost,
+    };
+
     let mut state = BorrowState::new_uninitialized(3);
     let left = state.opaque_route_id(
         7,
@@ -1155,15 +1159,11 @@ fn opaque_route_writes_reach_implicit_children_in_merged_state() {
     let inner = FieldKey::Field(1);
     let holder = state.alloc_child(left, outer);
     let written = state.entry_allocation_id(0);
+    let value = CapturedValue::fresh(written);
+    let mut constructed = state.clone();
     state.publish_store(&TypedStore::write_cells(
         AddressSet::from_cells([CellId::Projected(holder, inner)], Coverage::Complete),
-        CapturedValue::new(
-            vec![StoredValue {
-                id: written,
-                writable: true,
-            }],
-            Vec::new(),
-        ),
+        value.clone(),
     ));
     let corresponding = state.alloc_child(right, outer);
     let old = state.alloc_child(corresponding, inner);
@@ -1184,4 +1184,19 @@ fn opaque_route_writes_reach_implicit_children_in_merged_state() {
     assert!(!state.alloc_paths_share_view(&[holder], &[], &[corresponding], &[]));
     assert!(state.alloc_may_reach_typed(&[left], corresponding, true, false));
     assert!(!state.alloc_reaches_typed(&[left], corresponding, true, false));
+
+    CapturedPost {
+        edits: vec![CapturedEdit::RouteCell {
+            holders: vec![holder],
+            key: inner,
+            value,
+            distinct_occurrence: false,
+        }],
+        ..Default::default()
+    }
+    .apply(&mut constructed, &[true; 3], 8)
+    .unwrap();
+    let loaded = |local| constructed.resolve_alloc_path(local, &[true; 3], [outer, inner]);
+    assert!(loaded(0).ids.contains(&written));
+    assert!(!loaded(1).ids.contains(&written));
 }

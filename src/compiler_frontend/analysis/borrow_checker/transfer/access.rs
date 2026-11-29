@@ -538,12 +538,13 @@ fn publish_assignment(
             );
             (Some(binding), payload)
         } else {
+            let wrapper_writable = resolved.wrapper_readonly_source().is_none();
             let payload = resolved.content.filter(|_| capture_payload).map(|content| {
                 layer::stored_allocations(
                     values.view.local_mutable,
                     state,
                     content,
-                    resolved.permission.wrapper_readonly_source.is_none(),
+                    wrapper_writable,
                 )
             });
             (

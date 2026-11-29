@@ -853,11 +853,11 @@ pub(super) fn heap_type(
 
 /// Resolve arguments on demand and share their entry values across both Invoke lanes.
 pub(super) struct CallActuals<'a> {
-    pub(super) args: &'a [CallArgumentTransfer],
+    args: &'a [CallArgumentTransfer],
     entries: InlineVec<Option<CallActual>>,
 }
 
-pub(super) struct CallActual {
+struct CallActual {
     place: Option<PlaceResolution>,
     is_copy: bool,
     value: Option<CallActualValue>,
@@ -1003,7 +1003,7 @@ impl<'a> CallActuals<'a> {
                     input.view.local_mutable,
                     input.state,
                     Cow::Borrowed(content),
-                    place.permission.wrapper_readonly_source.is_none(),
+                    place.wrapper_readonly_source().is_none(),
                 );
                 if heap {
                     captured

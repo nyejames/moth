@@ -864,6 +864,7 @@ fn typed_receive_uses_predecessor_address_and_follows_callee_writes() {
 fn invoke_fixture(local_count: usize) -> (FunctionLayout, HirTerminator) {
     let layout = FunctionLayout::new(FunctionLayoutInputs {
         local_ids: (0..local_count as u32).map(LocalId).collect(),
+        local_index_by_id: (0..local_count as u32).map(LocalId).zip(0..).collect(),
         local_mutable: vec![true; local_count],
         local_has_in_place_mutation_surface: vec![true; local_count],
         local_first_write_order: vec![0; local_count],

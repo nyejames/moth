@@ -471,7 +471,7 @@ fn known_address_does_not_depend_on_terminal_payload() {
     assert!(place.content.is_none());
     state.load_place_content(&mut place, &[true, false], false);
     assert_eq!(place.address.definite(), Some(cell));
-    assert!(!place.permission.holder_readonly);
+    assert_eq!(place.cell_restriction(), None);
     let content = place.content.unwrap();
     assert!(content.readonly);
     assert_eq!(content.coverage, Coverage::Complete);
@@ -535,7 +535,7 @@ fn nested_field_replacement_observes_prefixes_but_not_old_payload() {
         Some(CellId::Projected(child, key))
     );
     assert!(destination.content.is_none());
-    assert!(!destination.permission.holder_readonly);
+    assert_eq!(destination.cell_restriction(), None);
     state.publish_store(&TypedStore::replace_cells(
         destination.address,
         writable_value(new),
@@ -650,22 +650,19 @@ fn diamond_keeps_a_readonly_restriction_on_a_shared_suffix() {
     let mutable = [true; 5];
     assert!(
         left.resolve_place_path(4, &mutable, [])
-            .permission
-            .wrapper_readonly_source
+            .wrapper_readonly_source()
             .is_none()
     );
     assert_eq!(
         right
             .resolve_place_path(4, &mutable, [])
-            .permission
-            .wrapper_readonly_source,
+            .wrapper_readonly_source(),
         Some(3)
     );
     let readonly_middle = [true, false, true, true, true];
     assert_eq!(
         left.resolve_place_path(4, &readonly_middle, [])
-            .permission
-            .wrapper_readonly_source,
+            .wrapper_readonly_source(),
         Some(1)
     );
 
@@ -674,7 +671,7 @@ fn diamond_keeps_a_readonly_restriction_on_a_shared_suffix() {
         let resolved = state.resolve_place_path(4, &mutable, []);
         assert_eq!(resolved.address.cells(), &[slot(0)]);
         assert_eq!(resolved.address.definite(), Some(slot(0)));
-        assert_eq!(resolved.permission.wrapper_readonly_source, Some(3));
+        assert_eq!(resolved.wrapper_readonly_source(), Some(3));
         let route = state.binding(4).route_roots();
         assert!(route.contains(2) && route.contains(3));
     }

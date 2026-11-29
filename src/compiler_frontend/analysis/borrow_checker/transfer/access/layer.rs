@@ -14,7 +14,7 @@ use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer:
     AllocId, CellId, FieldKey, WrapperId,
 };
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::places::{
-    AddressSet, PlaceResolution, ResolvedPlace,
+    AddressSet, CellRestriction, PlaceResolution, ResolvedPlace,
 };
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::publication::{
     Replacement, StoreReceipt,
@@ -145,7 +145,7 @@ pub(super) fn capture_projected_binding(
     isolated: bool,
 ) -> (BindingSpec, Option<CapturedValue>) {
     let source = resolved.route.local;
-    let readonly_source = readonly_cell_origin(&resolved);
+    let readonly_source = resolved.cell_restriction().map(CellRestriction::source);
     let mut route_roots = state.binding(source).attribution_roots();
     route_roots.union_with(&state.effective_roots(source));
     let owner = resolved.projection_owner();
@@ -484,11 +484,12 @@ fn stored_place(
         return CapturedValue::default();
     };
     state.load_place_content(&mut resolved, values.view.local_mutable, scalar);
+    let wrapper_writable = resolved.wrapper_readonly_source().is_none();
     let captured = stored_allocations(
         values.view.local_mutable,
         state,
         resolved.content.expect("stored place requests content"),
-        resolved.permission.wrapper_readonly_source.is_none(),
+        wrapper_writable,
     );
     if scalar {
         captured.into_scalar()
@@ -804,17 +805,6 @@ pub(super) fn capture_slot_value(
     Ok(capture)
 }
 
-fn readonly_cell_origin(resolved: &PlaceResolution) -> Option<usize> {
-    let permission = resolved.permission;
-    permission.wrapper_readonly_source.or_else(|| {
-        permission.holder_readonly.then_some(
-            permission
-                .holder_readonly_source
-                .unwrap_or(resolved.route.local),
-        )
-    })
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Restriction {
     pub(super) kind: ReadOnlyAccess,
@@ -822,15 +812,13 @@ pub(super) struct Restriction {
 }
 
 pub(super) fn cell_restriction(resolved: &PlaceResolution) -> Option<Restriction> {
-    let permission = resolved.permission;
+    let (kind, source) = match resolved.cell_restriction()? {
+        CellRestriction::Inherited(source) => (ReadOnlyAccess::Inherited, source),
+        CellRestriction::Retained(source) => (ReadOnlyAccess::RetainedReference, source),
+    };
     Some(Restriction {
-        kind: if permission.wrapper_readonly_source.is_none() && permission.holder_readonly_retained
-        {
-            ReadOnlyAccess::RetainedReference
-        } else {
-            ReadOnlyAccess::Inherited
-        },
-        source: Some(readonly_cell_origin(resolved)?),
+        kind,
+        source: Some(source),
     })
 }
 
