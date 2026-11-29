@@ -13,7 +13,6 @@ use std::cell::OnceCell;
 
 #[path = "return_alias/result_paths.rs"]
 mod result_paths;
-pub(super) use result_paths::DisplacedSupportSchema;
 pub(in crate::compiler_frontend::analysis::borrow_checker) use result_paths::{
     ProjectedSupport, SparseFunction,
 };

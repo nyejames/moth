@@ -54,9 +54,9 @@ use crate::compiler_frontend::module_compilation::generated::transaction::{
     GeneratedFunctionTransaction, GeneratedRequestEntry, GeneratedRequestFacts,
 };
 use crate::compiler_frontend::public_call_summary::typed::{
-    CellPort, CellPost, Component, EntryPort, ExportPort, FamilyPort, FamilyPost, IdentityKind,
-    Lane, ObjectRef, Occurrence, PathAccess, PortId, Post, Predicate, Product, StorageKind,
-    SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
+    CellPort, CellPost, Component, EntryPort, ExportPort, FamilyPort, FamilyPost, Guard,
+    IdentityKind, Lane, ObjectRef, Occurrence, PathAccess, PortId, Post, Predicate, Product,
+    StorageKind, SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
 };
 use crate::compiler_frontend::public_call_summary::{
     CallField, CallResultPath, FunctionReturnAliasSummary, PublicCallMutationEffect,
@@ -760,7 +760,8 @@ fn convergence_install_reports_changes_and_preserves_provider_summaries() {
             generated_summaries,
             public_summaries,
             private_summaries,
-        );
+        )
+        .unwrap();
         assert_eq!(changes.allocations_changed(), allocation_changes, "{case}");
     }
 
@@ -812,12 +813,12 @@ fn installing_settled_bottom_then_retention_only_refreshes_the_direct_caller() {
     hir.generated_call_summaries.insert(target.clone(), pending);
 
     let settled = [(target.clone(), bottom)];
-    let changes = install_convergence_summaries(&mut hir, &settled, &[], &[]);
+    let changes = install_convergence_summaries(&mut hir, &settled, &[], &[]).unwrap();
     assert!(!changes.allocations_changed());
     assert_eq!(hir.generated_call_summaries[&target], settled[0].1);
 
     let widened = [(target.clone(), retaining)];
-    let changes = install_convergence_summaries(&mut hir, &widened, &[], &[]);
+    let changes = install_convergence_summaries(&mut hir, &widened, &[], &[]).unwrap();
     assert!(changes.allocations_changed());
     assert_eq!(
         callers[&CallTarget::Generated(Box::new(target.clone()))],
@@ -826,7 +827,11 @@ fn installing_settled_bottom_then_retention_only_refreshes_the_direct_caller() {
     assert!(!changes.failure);
     assert!(!changes.mutation);
     assert_eq!(hir.generated_call_summaries[&target], widened[0].1);
-    assert!(!install_convergence_summaries(&mut hir, &widened, &[], &[]).allocations_changed());
+    assert!(
+        !install_convergence_summaries(&mut hir, &widened, &[], &[])
+            .unwrap()
+            .allocations_changed()
+    );
 }
 
 #[test]
@@ -841,14 +846,16 @@ fn failure_only_convergence_updates_use_inference_without_allocation_extraction(
         &[(generated.clone(), stable.clone())],
         &[(public.clone(), stable.clone())],
         &[(private.clone(), stable.clone())],
-    );
+    )
+    .unwrap();
     let mut escaping = stable;
     escaping.escapes_builtin_failure = true;
     let generated_change = [(generated.clone(), escaping.clone())];
     let public_change = [(public.clone(), escaping.clone())];
     let private_change = [(private.clone(), escaping.clone())];
     let changes =
-        install_convergence_summaries(&mut hir, &generated_change, &public_change, &private_change);
+        install_convergence_summaries(&mut hir, &generated_change, &public_change, &private_change)
+            .unwrap();
     assert_eq!(
         changes,
         CallInputChanges {
@@ -1829,6 +1836,286 @@ fn generated_error_store_widens_pending_and_cannot_be_removed() {
     assert_eq!(transaction.summary(&identity), Some(&with_store));
 }
 
+/// All variants have identical declaration and allocation coordinates. Their only
+/// difference is which source the exact store places in the mutable terminal.
+fn publication_store_summary(sources: &[u32]) -> PublicCallSummary {
+    let mut row = summary();
+    row.parameters = (0..4)
+        .map(|index| PublicCallParameterSummary {
+            access: if index == 0 {
+                PublicCallParameterAccess::Mutable
+            } else {
+                PublicCallParameterAccess::Shared
+            },
+            mutation: if index == 0 {
+                PublicCallMutationEffect::Writes
+            } else {
+                PublicCallMutationEffect::NoWrite
+            },
+            transfer_effect: PublicCallTransferEffect::MayConsume,
+        })
+        .collect();
+    row.return_alias = FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+        ports: std::iter::once(EntryPort::Terminal(0))
+            .chain((1..4).map(|index| entry_value(index, &[])))
+            .collect(),
+        support_count: 1,
+        success: Lane::Returning(
+            Product::new(vec![Component {
+                support: SupportId(0),
+                alternatives: sources
+                    .iter()
+                    .map(|&source| Post {
+                        cells: vec![(
+                            CellPort::Terminal(PortId(0)),
+                            CellPost::Replace(vec![Some(allocation_value(ObjectRef::Entry(
+                                PortId(source),
+                            )))]),
+                        )],
+                        ..Default::default()
+                    })
+                    .collect(),
+            }])
+            .unwrap(),
+        ),
+        ..Default::default()
+    }));
+    row
+}
+
+#[test]
+fn generated_row_preflights_the_transaction_and_all_mirrors_before_notifying() {
+    let provider = generated_identity("provider");
+    let caller = generated_identity("caller");
+    let target = CallTarget::Generated(Box::new(provider.clone()));
+    let links = link_facts_for_calls(vec![target]);
+    let old = publication_store_summary(&[1]);
+    let widened = publication_store_summary(&[1, 2]);
+    let stale = publication_store_summary(&[1, 3]);
+    assert_eq!(
+        validate_public_call_summary_transition(&old, &widened).unwrap(),
+        PublicCallSummaryTransition::Widened,
+    );
+    assert!(validate_public_call_summary_transition(&old, &stale).is_ok());
+
+    let (fixture, mut settled) = final_entry_fixture();
+    solve_fixture_metadata(&fixture, &fixture.hir, &mut settled);
+    let caller_id = fixture.hir.start_function.expect("entry caller");
+    assert_eq!(caller_id, FunctionId(0));
+    assert!(settled.metadata.pending().is_empty());
+
+    for (stale_root, stale_mirror) in [(true, false), (false, true), (false, false)] {
+        let root_prior = if stale_root { &stale } else { &old };
+        let mirror_prior = if stale_mirror { &stale } else { &old };
+        let mut base = fixture.hir.hir_module.clone();
+        base.generated_call_summaries
+            .insert(provider.clone(), old.clone());
+        let mut base_report = settled.clone();
+
+        let published = PublishedBoundary::empty();
+        let mut transaction = GeneratedFunctionTransaction::new(published.view());
+        transaction.register_requests([
+            GeneratedRequestFacts {
+                identity: provider.clone(),
+                display_name: "provider".to_owned(),
+                call_span: None,
+            },
+            GeneratedRequestFacts {
+                identity: caller.clone(),
+                display_name: "caller".to_owned(),
+                call_span: None,
+            },
+        ]);
+        let provider_request = transaction.request_id(&provider).unwrap();
+        let caller_request = transaction.request_id(&caller).unwrap();
+        transaction.enter(provider_request);
+        transaction.complete(
+            provider_request,
+            root_prior.clone(),
+            test_sidecar(provider.clone(), widened.clone()),
+            Default::default(),
+        );
+        let mut caller_sidecar = test_sidecar(caller.clone(), summary());
+        caller_sidecar.module.link_facts.functions = links.clone();
+        let caller_executable = &mut caller_sidecar.module.executable;
+        caller_executable.borrow_analysis = settled.clone();
+        caller_executable
+            .hir
+            .generated_call_summaries
+            .insert(provider.clone(), mirror_prior.clone());
+        transaction.enter(caller_request);
+        transaction.complete(
+            caller_request,
+            summary(),
+            caller_sidecar,
+            Default::default(),
+        );
+        let model = ConvergenceModel::from_link_facts(&links, transaction.completed_link_facts());
+        let graph = AllocationGraph::new(&base, &links, &transaction, &model);
+        let owner = model
+            .node_id(&ConvergenceNode::Generated(Box::new(provider.clone())))
+            .unwrap();
+        let source = AllocationFunction(owner, FunctionId(0));
+        assert_eq!(graph.inputs(source).count(), 2);
+        let result = publish_allocation_row(
+            &mut base,
+            &mut base_report,
+            &mut transaction,
+            &model,
+            &graph,
+            source,
+        );
+        let rejected = stale_root || stale_mirror;
+        if rejected {
+            let error = result.expect_err("publication must reject loss of a retained store");
+            assert!(error.message.contains("typed call postconditions narrowed"));
+        } else {
+            result.unwrap();
+        }
+        assert_eq!(
+            transaction.summary(&provider),
+            Some(if rejected { root_prior } else { &widened }),
+        );
+        assert_eq!(
+            &base.generated_call_summaries[&provider],
+            if rejected { &old } else { &widened },
+        );
+        let caller_executable = &transaction.sidecar(&caller).module.executable;
+        assert_eq!(
+            &caller_executable.hir.generated_call_summaries[&provider],
+            if rejected { mirror_prior } else { &widened },
+        );
+        for report in [&base_report, &caller_executable.borrow_analysis] {
+            if rejected {
+                assert!(report.metadata.pending().is_empty());
+            } else {
+                assert_eq!(
+                    report.metadata.pending(),
+                    &FxHashSet::from_iter([caller_id])
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn installing_call_inputs_rejects_a_stale_private_row_without_publishing_other_inputs() {
+    let generated = generated_identity("generated");
+    let public = origin("public");
+    let private = private_identity("private");
+    let old = publication_store_summary(&[1]);
+    let stale = publication_store_summary(&[1, 3]);
+    let widened = publication_store_summary(&[1, 2]);
+    let mut hir = HirModule::new();
+    hir.generated_call_summaries
+        .insert(generated.clone(), old.clone());
+    hir.imported_call_summaries
+        .insert(public.clone(), old.clone());
+    hir.module_private_call_summaries
+        .insert(private.clone(), stale.clone());
+    let error = install_convergence_summaries(
+        &mut hir,
+        &[(generated.clone(), widened.clone())],
+        &[(public.clone(), widened.clone())],
+        &[(private.clone(), widened)],
+    )
+    .expect_err("a stale private input cannot drop one of its retained stores");
+    assert!(error.message.contains("typed call postconditions narrowed"));
+    assert_eq!(hir.generated_call_summaries[&generated], old);
+    assert_eq!(hir.imported_call_summaries[&public], old);
+    assert_eq!(hir.module_private_call_summaries[&private], stale);
+
+    hir.module_private_call_summaries
+        .insert(private.clone(), old);
+    let widened = publication_store_summary(&[1, 2]);
+    let changes = install_convergence_summaries(
+        &mut hir,
+        &[(generated.clone(), widened.clone())],
+        &[(public.clone(), widened.clone())],
+        &[(private.clone(), widened.clone())],
+    )
+    .unwrap();
+    assert!(changes.allocations_changed());
+    assert_eq!(hir.generated_call_summaries[&generated], widened);
+    assert_eq!(hir.imported_call_summaries[&public], widened);
+    assert_eq!(hir.module_private_call_summaries[&private], widened);
+}
+
+#[test]
+fn first_call_input_must_fit_the_destination_outcome_before_any_inputs_are_installed() {
+    let fixture = PreparedHirFixture::new(
+        "returns_pair |source {I32}| -> I32, {I32}:\n    return 1, source\n;\n",
+    );
+    let provider = fixture_function(&fixture, "returns_pair");
+    let provider_contract = fixture
+        .hir
+        .functions
+        .iter()
+        .find(|function| function.id == provider)
+        .unwrap()
+        .return_contract
+        .clone();
+    let report = cold_fixture_metadata(&fixture, &fixture.hir);
+    let incoming = &report.analysis.public_call_summaries[&provider];
+    assert_eq!(
+        incoming
+            .return_alias
+            .facts()
+            .unwrap()
+            .success
+            .result_extent(),
+        2
+    );
+    let mut pending = incoming.clone();
+    pending.reset_graph_payload();
+
+    let generated = generated_identity("generated");
+    let public = origin("public");
+    let private = private_identity("private");
+    let target = CallTarget::ModulePrivate(private.clone());
+    let old = publication_store_summary(&[1]);
+    let generated_rows = [(generated.clone(), publication_store_summary(&[1, 2]))];
+    let public_rows = [(public.clone(), summary())];
+    let private_rows = [(private.clone(), incoming.clone())];
+    let first_slot = provider_contract.ordinary().unwrap().success()[0];
+    let short_contract =
+        HirFunctionReturnContract::Returns(CallableReturnShape::from_slots([first_slot], None));
+
+    for installed in [None, Some(&pending)] {
+        let mut hir = HirModule::new();
+        hir.generated_call_summaries
+            .insert(generated.clone(), old.clone());
+        if let Some(installed) = installed {
+            hir.module_private_call_summaries
+                .insert(private.clone(), installed.clone());
+        }
+        hir.call_result_contracts
+            .insert(target.clone(), short_contract.clone());
+        let error =
+            install_convergence_summaries(&mut hir, &generated_rows, &public_rows, &private_rows)
+                .expect_err("slot 1 does not exist at the destination");
+        assert!(
+            error
+                .message
+                .contains("invalid typed postcondition shape or reference")
+        );
+        assert_eq!(hir.generated_call_summaries[&generated], old);
+        assert!(!hir.imported_call_summaries.contains_key(&public));
+        assert_eq!(hir.module_private_call_summaries.get(&private), installed);
+
+        hir.call_result_contracts
+            .insert(target.clone(), provider_contract.clone());
+        install_convergence_summaries(&mut hir, &generated_rows, &public_rows, &private_rows)
+            .expect("the same delivery fits the two-slot declaration");
+        assert_eq!(
+            hir.generated_call_summaries[&generated],
+            generated_rows[0].1
+        );
+        assert_eq!(hir.imported_call_summaries[&public], public_rows[0].1);
+        assert_eq!(&hir.module_private_call_summaries[&private], incoming);
+    }
+}
+
 #[test]
 fn builtin_failure_call_resolution_preserves_exact_summary_bits() {
     let private = private_identity("private");
@@ -1842,7 +2129,8 @@ fn builtin_failure_call_resolution_preserves_exact_summary_bits() {
         &[(generated.clone(), escaping.clone())],
         &[(imported.clone(), escaping.clone())],
         &[(private.clone(), escaping.clone())],
-    );
+    )
+    .unwrap();
     let report = report([(FunctionId(0), escaping)]);
 
     for target in [
@@ -2271,20 +2559,277 @@ fn fixture_function(fixture: &PreparedHirFixture, name: &str) -> FunctionId {
 #[test]
 fn final_epoch_removes_stale_generated_store_in_both_orders() {
     for base_first in [true, false] {
-        assert_generated_epoch_rebuilds_callers(base_first, true);
+        assert_generated_writer_delivery(base_first, WriterDelivery::RemoveStore);
     }
 }
 
 #[test]
 fn outcome_only_receipt_reschedules_already_solved_callers() {
-    assert_generated_epoch_rebuilds_callers(false, false);
+    assert_generated_writer_delivery(false, WriterDelivery::RemoveError);
 }
 
-fn assert_generated_epoch_rebuilds_callers(base_first: bool, remove_store: bool) {
+#[test]
+fn final_driver_delivers_a_generated_store_to_an_already_solved_consumer() {
+    for base_first in [true, false] {
+        assert_generated_writer_delivery(base_first, WriterDelivery::Widen);
+    }
+}
+
+#[test]
+fn final_driver_defers_same_owner_and_stable_consumers_until_handoff_accepts() {
     let fixture = PreparedHirFixture::new(
-        "relay |rows ~{{I32}}, child {I32}| -> I32:\n    return writer(~rows, child)\n;\n\
-         writer |rows ~{{I32}}, child {I32}| -> I32:\n    ~rows.push(child)\n    return 5\n;\n",
+        "provider |value {I32}, extra {I32}| -> {I32}:\n    return value\n;\n\
+         local_relay |value {I32}, extra {I32}| -> {I32}:\n    return provider(value, extra)\n;\n\
+         stable_relay |value {I32}, extra {I32}| -> {I32}:\n    return provider(value, extra)\n;\n",
     );
+    let root = fixture_function(&fixture, "provider");
+    let local = fixture_function(&fixture, "local_relay");
+    let stable = fixture_function(&fixture, "stable_relay");
+    let cold = cold_fixture_metadata(&fixture, &fixture.hir);
+    let candidate = &cold.analysis.public_call_summaries[&root];
+    let mut previous = candidate.clone();
+    let FunctionReturnAliasSummary::Known(previous_facts) = &mut previous.return_alias else {
+        panic!("the actual provider must have a solved allocation row");
+    };
+    assert!(previous_facts.success.can_return());
+    previous_facts.success = Lane::Bottom;
+    assert_eq!(
+        validate_public_call_summary_transition(&previous, candidate).unwrap(),
+        PublicCallSummaryTransition::Widened,
+    );
+
+    // Keep the same schema and all of the actual result transfer. The stale mirror differs
+    // only in its legal claim that the provider may retain the extra allocation parameter.
+    let mut stale = candidate.clone();
+    let FunctionReturnAliasSummary::Known(stale_facts) = &mut stale.return_alias else {
+        unreachable!();
+    };
+    assert!(!stale_facts.executed_may_retain(1));
+    stale_facts.may_retain.push(1);
+    assert_eq!(
+        validate_public_call_summary_transition(candidate, &stale).unwrap(),
+        PublicCallSummaryTransition::Widened,
+    );
+
+    let identity = generated_identity("provider");
+    let target = CallTarget::Generated(Box::new(identity.clone()));
+    let mut sidecar_hir = fixture.hir.hir_module.clone();
+    sidecar_hir
+        .functions
+        .retain(|function| [root, local, stable].contains(&function.id));
+    sidecar_hir.start_function = None;
+    let provider_contract = sidecar_hir
+        .functions
+        .iter()
+        .find(|function| function.id == root)
+        .unwrap()
+        .return_contract
+        .clone();
+    let stable_entry = sidecar_hir
+        .functions
+        .iter()
+        .find(|function| function.id == stable)
+        .unwrap()
+        .entry;
+    let call = sidecar_hir
+        .blocks
+        .iter_mut()
+        .find(|block| block.id == stable_entry)
+        .unwrap()
+        .statements
+        .iter_mut()
+        .find_map(|statement| match &mut statement.kind {
+            HirStatementKind::Call { target, .. } if *target == CallTarget::Local(root) => {
+                Some(target)
+            }
+            _ => None,
+        })
+        .expect("stable relay must call the provider");
+    *call = target.clone();
+    sidecar_hir
+        .call_result_contracts
+        .insert(target, provider_contract);
+
+    let mut base_hir = sidecar_hir.clone();
+    base_hir.functions.retain(|function| function.id == stable);
+    base_hir
+        .generated_call_summaries
+        .insert(identity.clone(), previous.clone());
+    let base_links = collect_module_function_link_facts(&base_hir).unwrap();
+    let mut settled_base =
+        seed_call_summaries(&base_hir, &fixture.paths, &fixture.strings).unwrap();
+    solve_fixture_metadata(&fixture, &base_hir, &mut settled_base);
+    assert!(settled_base.metadata.pending().is_empty());
+
+    sidecar_hir
+        .function_ids_by_generated
+        .insert(identity.clone(), root);
+    let sidecar_links = collect_module_function_link_facts(&sidecar_hir).unwrap();
+    for reject in [true, false] {
+        let mirror_prior = if reject { &stale } else { &previous };
+        let mut base = base_hir.clone();
+        let mut base_report = settled_base.clone();
+        let mut sidecar = test_module();
+        sidecar.link_facts.functions = sidecar_links.clone();
+        sidecar.link_facts.external_package_registry = Arc::clone(&fixture.packages);
+        let executable = &mut sidecar.executable;
+        executable.hir = sidecar_hir.clone();
+        executable.type_environment = fixture.hir.type_environment.clone();
+        executable
+            .hir
+            .generated_call_summaries
+            .insert(identity.clone(), mirror_prior.clone());
+        let mut provider_report =
+            seed_call_summaries(&executable.hir, &fixture.paths, &fixture.strings).unwrap();
+        solve_fixture_metadata(&fixture, &executable.hir, &mut provider_report);
+        assert_eq!(
+            &provider_report.analysis.public_call_summaries[&root],
+            candidate
+        );
+        assert!(provider_report.metadata.pending().is_empty());
+        let root_visits = provider_report.metadata.visit_count(root);
+        let local_visits = provider_report.metadata.visit_count(local);
+        let stable_visits = provider_report.metadata.visit_count(stable);
+        let base_visits = base_report.metadata.visit_count(stable);
+        provider_report
+            .analysis
+            .public_call_summaries
+            .insert(root, previous.clone());
+        provider_report.metadata.refresh_inputs([root]);
+        executable.borrow_analysis = provider_report;
+
+        let published = PublishedBoundary::empty();
+        let mut transaction = GeneratedFunctionTransaction::new(published.view());
+        let request = transaction.register_requests([GeneratedRequestFacts {
+            identity: identity.clone(),
+            display_name: "provider".to_owned(),
+            call_span: None,
+        }])[0];
+        assert_eq!(
+            transaction.enter(request),
+            GeneratedRequestEntry::Materialise
+        );
+        transaction.complete(
+            request,
+            previous.clone(),
+            crate::compiler_frontend::module_compilation::GeneratedFunctionSidecar::new(
+                identity.clone(),
+                sidecar,
+            ),
+            DiagnosticBag::new(),
+        );
+        let model =
+            ConvergenceModel::from_link_facts(&base_links, transaction.completed_link_facts());
+        let graph = AllocationGraph::new(&base, &base_links, &transaction, &model);
+        let owner = model
+            .node_id(&ConvergenceNode::Generated(Box::new(identity.clone())))
+            .unwrap();
+        let source = AllocationFunction(owner, root);
+        assert!(
+            graph
+                .callers(source)
+                .any(|caller| caller == AllocationFunction(owner, local))
+        );
+        // This stable self-module edge forces the driver to publish the root before batching
+        // either same-owner consumer into its scope.
+        assert!(
+            graph
+                .inputs(source)
+                .any(|input| input.owner == owner && input.callers == [stable])
+        );
+        assert!(
+            graph
+                .inputs(source)
+                .any(|input| input.owner == ConvergenceNodeId(0))
+        );
+
+        let result = drive_fixture_final_allocations(
+            &fixture,
+            &mut base,
+            &mut transaction,
+            &mut base_report,
+            &model,
+            &graph,
+        );
+        let executable = &transaction.sidecar(&identity).module.executable;
+        let metadata = &executable.borrow_analysis.metadata;
+        assert!(metadata.visit_count(root) > root_visits);
+        if reject {
+            let Err(PreparedFailure::Infrastructure(errors)) = result else {
+                panic!("the stale mirror must reject the driver's handoff");
+            };
+            assert!(
+                errors
+                    .primary
+                    .message
+                    .contains("typed call postconditions narrowed")
+            );
+            assert_eq!(transaction.summary(&identity), Some(&previous));
+            assert_eq!(base.generated_call_summaries[&identity], previous);
+            assert_eq!(executable.hir.generated_call_summaries[&identity], stale);
+            assert_eq!(metadata.visit_count(local), local_visits);
+            assert_eq!(metadata.visit_count(stable), stable_visits);
+            assert_eq!(base_report.metadata.visit_count(stable), base_visits);
+        } else {
+            result.expect("compatible mirrors must accept the handoff");
+            assert_eq!(transaction.summary(&identity), Some(candidate));
+            assert_eq!(base.generated_call_summaries[&identity], *candidate);
+            assert_eq!(
+                executable.hir.generated_call_summaries[&identity],
+                *candidate
+            );
+            assert!(metadata.visit_count(local) > local_visits);
+            assert!(metadata.visit_count(stable) > stable_visits);
+            assert!(base_report.metadata.visit_count(stable) > base_visits);
+        }
+        assert!(metadata.pending().is_empty());
+        assert!(base_report.metadata.pending().is_empty());
+    }
+}
+
+enum WriterDelivery {
+    RemoveStore,
+    RemoveError,
+    Widen,
+}
+
+fn without_family_stores(lane: &Lane) -> Lane {
+    let mut retained = Lane::Bottom;
+    lane.visit_compatible(
+        |_| Ok::<_, std::convert::Infallible>(None),
+        |guard, product| {
+            let mut components = product.components().to_vec();
+            for component in &mut components {
+                component
+                    .alternatives
+                    .retain(|post| post.families.is_empty());
+                if component.alternatives.is_empty() {
+                    return Ok(());
+                }
+            }
+            retained = retained.union(&Lane::guarded(
+                Guard::new(guard.iter().copied()).unwrap(),
+                Product::new(components).unwrap(),
+            ));
+            Ok(())
+        },
+    )
+    .unwrap();
+    retained
+}
+
+fn assert_generated_writer_delivery(base_first: bool, delivery: WriterDelivery) {
+    let remove_store = matches!(delivery, WriterDelivery::RemoveStore);
+    let widen = matches!(delivery, WriterDelivery::Widen);
+    let fixture = PreparedHirFixture::new(if widen {
+        "relay |rows ~{{I32}}, child {I32}, write Bool| -> I32:\n\
+             return writer(~rows, child, write)\n;\n\
+         writer |rows ~{{I32}}, child {I32}, write Bool| -> I32:\n\
+             if write:\n        ~rows.push(child)\n    ;\n    return 5\n;\n"
+    } else {
+        "relay |rows ~{{I32}}, child {I32}| -> I32:\n    return writer(~rows, child)\n;\n\
+         writer |rows ~{{I32}}, child {I32}| -> I32:\n    ~rows.push(child)\n    return 5\n;\n"
+    });
     let relay = fixture_function(&fixture, "relay");
     let root = fixture_function(&fixture, "writer");
     let identity = generated_identity("writer");
@@ -2320,7 +2865,7 @@ fn assert_generated_epoch_rebuilds_callers(base_first: bool, remove_store: bool)
     base.call_result_contracts
         .insert(target, executable.hir.functions[0].return_contract.clone());
 
-    if !remove_store {
+    if matches!(delivery, WriterDelivery::RemoveError) {
         let error = fixture
             .hir
             .type_environment
@@ -2340,18 +2885,44 @@ fn assert_generated_epoch_rebuilds_callers(base_first: bool, remove_store: bool)
     executable.borrow_analysis =
         seed_call_summaries(&executable.hir, &fixture.paths, &fixture.strings).unwrap();
     solve_fixture_metadata(&fixture, &executable.hir, &mut executable.borrow_analysis);
-    let previous = executable.borrow_analysis.analysis.public_call_summaries[&root].clone();
-    let facts = previous.return_alias.facts().unwrap();
+    let candidate = executable.borrow_analysis.analysis.public_call_summaries[&root].clone();
+    let facts = candidate.return_alias.facts().unwrap();
     assert!(stores_parameter(facts, &facts.success, 0, 1));
+    let mut previous = candidate.clone();
+    if widen {
+        let FunctionReturnAliasSummary::Known(facts) = &mut previous.return_alias else {
+            panic!("the cold provider is solved");
+        };
+        facts.success = without_family_stores(&facts.success);
+        assert!(facts.success.can_return());
+        assert!(!stores_parameter(facts, &facts.success, 0, 1));
+        assert_eq!(
+            validate_public_call_summary_transition(&previous, &candidate).unwrap(),
+            PublicCallSummaryTransition::Widened,
+        );
+        executable
+            .borrow_analysis
+            .analysis
+            .public_call_summaries
+            .insert(root, previous.clone());
+    }
     base.generated_call_summaries
         .insert(identity.clone(), previous.clone());
+    // The provider's retained self-copy is latent: there is no executable edge to clear it.
+    executable
+        .hir
+        .generated_call_summaries
+        .insert(identity.clone(), previous.clone());
     let mut base_report = seed_call_summaries(&base, &fixture.paths, &fixture.strings).unwrap();
-    solve_fixture_metadata(&fixture, &base, &mut base_report);
-    let facts = base_report.analysis.public_call_summaries[&relay]
-        .return_alias
-        .facts()
-        .unwrap();
-    assert!(stores_parameter(facts, &facts.success, 0, 1));
+    if !widen || base_first {
+        solve_fixture_metadata(&fixture, &base, &mut base_report);
+        let facts = base_report.analysis.public_call_summaries[&relay]
+            .return_alias
+            .facts()
+            .unwrap();
+        assert!(facts.success.can_return());
+        assert_eq!(stores_parameter(facts, &facts.success, 0, 1), !widen);
+    }
 
     let published = PublishedBoundary::empty();
     let mut transaction = GeneratedFunctionTransaction::new(published.view());
@@ -2375,6 +2946,47 @@ fn assert_generated_epoch_rebuilds_callers(base_first: bool, remove_store: bool)
     );
     let model = ConvergenceModel::from_link_facts(&base_links, transaction.completed_link_facts());
     let old_graph = AllocationGraph::new(&base, &base_links, &transaction, &model);
+    if widen {
+        transaction
+            .sidecar_mut(&identity)
+            .module
+            .executable
+            .borrow_analysis
+            .metadata
+            .refresh_inputs([root]);
+        let visits = base_report.metadata.visit_count(relay);
+        drive_fixture_final_allocations(
+            &fixture,
+            &mut base,
+            &mut transaction,
+            &mut base_report,
+            &model,
+            &old_graph,
+        )
+        .expect("the final allocation graph must converge through its production scheduler");
+        assert_eq!(transaction.summary(&identity), Some(&candidate));
+        assert_eq!(
+            base.generated_call_summaries[&identity].return_alias,
+            candidate.return_alias
+        );
+        assert!(base_report.metadata.visit_count(relay) > visits);
+        let facts = base_report.analysis.public_call_summaries[&relay]
+            .return_alias
+            .facts()
+            .unwrap();
+        assert!(stores_parameter(facts, &facts.success, 0, 1));
+        let cold = cold_fixture_metadata(&fixture, &base);
+        assert_eq!(
+            base_report.analysis.public_call_summaries,
+            cold.analysis.public_call_summaries
+        );
+        assert!(
+            base_report
+                .metadata
+                .has_same_canonical_schema(&cold.metadata, relay)
+        );
+        return;
+    }
 
     let sidecar = &mut transaction.sidecar_mut(&identity).module;
     let hir = &mut sidecar.executable.hir;
@@ -2436,6 +3048,12 @@ fn assert_generated_epoch_rebuilds_callers(base_first: bool, remove_store: bool)
         &base.generated_call_summaries[&identity],
         &base_report.analysis.public_call_summaries[&relay],
         generated_root_summary(&identity, &transaction.sidecar(&identity).module),
+        &transaction
+            .sidecar(&identity)
+            .module
+            .executable
+            .hir
+            .generated_call_summaries[&identity],
     ] {
         assert_eq!(summary.return_alias, FunctionReturnAliasSummary::Pending);
     }
@@ -2450,29 +3068,13 @@ fn assert_generated_epoch_rebuilds_callers(base_first: bool, remove_store: bool)
             .unwrap();
         assert!(facts.is_transfer_bottom());
     }
-    let directives = StyleDirectiveRegistry::built_ins();
-    let sources = Arc::new(SourceDatabase::empty());
-    let mut compiler = CompilerFrontend::new(
-        Default::default(),
-        fixture.strings.clone(),
-        fixture.paths.fork_source().fork_for_module(),
-        &directives,
-        &fixture.packages,
-        None,
-        &sources,
-    );
-    stabilize_final_call_metadata(
-        &mut compiler,
+    drive_fixture_final_allocations(
+        &fixture,
         &mut base,
-        &fixture.hir.type_environment,
         &mut transaction,
         &mut base_report,
-        &mut DiagnosticBag::new(),
         &model,
         &final_graph,
-        &fixture.type_projection(),
-        #[cfg(feature = "timers")]
-        None,
     )
     .expect("the final allocation graph must converge through its production scheduler");
 
@@ -2492,12 +3094,50 @@ fn assert_generated_epoch_rebuilds_callers(base_first: bool, remove_store: bool)
         base.generated_call_summaries[&identity].return_alias,
         root_summary.return_alias,
     );
+    let cold = cold_fixture_metadata(&fixture, &base);
     assert_eq!(
         base_report.analysis.public_call_summaries,
-        cold_fixture_metadata(&fixture, &base)
-            .analysis
-            .public_call_summaries
+        cold.analysis.public_call_summaries
     );
+    assert!(
+        base_report
+            .metadata
+            .has_same_canonical_schema(&cold.metadata, relay)
+    );
+}
+
+fn drive_fixture_final_allocations(
+    fixture: &PreparedHirFixture,
+    base: &mut HirModule,
+    transaction: &mut GeneratedFunctionTransaction<'_>,
+    base_report: &mut BorrowCheckReport,
+    model: &ConvergenceModel,
+    graph: &AllocationGraph,
+) -> Result<(), PreparedFailure> {
+    let directives = StyleDirectiveRegistry::built_ins();
+    let sources = Arc::new(SourceDatabase::empty());
+    let mut compiler = CompilerFrontend::new(
+        Default::default(),
+        fixture.strings.clone(),
+        fixture.paths.fork_source().fork_for_module(),
+        &directives,
+        &fixture.packages,
+        None,
+        &sources,
+    );
+    stabilize_final_call_metadata(
+        &mut compiler,
+        base,
+        &fixture.hir.type_environment,
+        transaction,
+        base_report,
+        &mut DiagnosticBag::new(),
+        model,
+        graph,
+        &fixture.type_projection(),
+        #[cfg(feature = "timers")]
+        None,
+    )
 }
 
 fn final_entry_fixture() -> (PreparedHirFixture, BorrowCheckReport) {
@@ -3380,6 +4020,83 @@ io.line([:[items.length()]])
         (actual..actual + "~box".len())
             .contains(&(span.byte_range(report.context()).start() as usize))
     );
+}
+
+#[test]
+fn resultless_generic_store_keeps_the_nested_source_through_two_callers() {
+    use crate::compiler_frontend::public_call_summary::typed::ScalarSource;
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    const SOURCE: &str = r#"Leaf = |item I32|
+Source = |inner Leaf|
+Target = |item I32|
+put type T |dst ~Target, src Source, marker T|:
+    ~dst.item = src.inner.item
+;
+relay |dst ~Target, src Source| -> I32:
+    put(~dst, src, true)
+    return dst.item
+;
+top |dst ~Target, src Source| -> I32:
+    return relay(~dst, src)
+;
+dst ~= Target(0)
+src = Source(Leaf(17))
+result = top(~dst, src)
+~[:[result]]
+"#;
+    let (outcome, owner) = compile_owned_service_fixture(SOURCE, false, &[]);
+    let frontend = match outcome {
+        CompilationOutcome::Success { value, .. } => value,
+        CompilationOutcome::Diagnosed(reports) => panic!("nested resultless store: {reports:?}"),
+    };
+    assert_final_allocation_facts_match_cold(&frontend, owner.string_table());
+    let base = frontend.successful_module_views().next().unwrap();
+    assert!(frontend.successful_module_views().any(|module| {
+        module
+            .executable
+            .hir
+            .function_ids_by_generated
+            .keys()
+            .any(|identity| identity.declaration().defining_name() == "put")
+    }));
+    let executable = &base.executable;
+    let field = CallField::Field(0);
+    let predecessor = entry_value(1, &[field, field]);
+    let destination = entry_value(0, &[]);
+    for name in ["relay", "top"] {
+        let (_, id) = executable
+            .hir
+            .function_ids_by_private_origin
+            .iter()
+            .find(|(identity, _)| identity.defining_name() == name)
+            .unwrap_or_else(|| panic!("missing boundary {name}"));
+        let facts = executable.borrow_analysis.analysis.public_call_summaries[id]
+            .return_alias
+            .facts()
+            .unwrap();
+        let source = PortId(
+            facts
+                .ports
+                .iter()
+                .position(|port| *port == predecessor)
+                .unwrap() as u32,
+        );
+        assert!(
+            lane_has_post(&facts.success, |post| {
+                let [(0, returned)] = post.results.as_slice() else {
+                    return false;
+                };
+                returned.source == ValueSource::Scalar(ScalarSource::EntryValue(source))
+                    && post.cells.iter().any(|(location, edit)| {
+                        matches!(location, CellPort::Edge(holder, selector)
+                        if *selector == field && entry_is(facts, holder, &destination))
+                            && matches!(edit, CellPost::Replace(values)
+                            if matches!(values.as_slice(), [Some(value)] if value == returned))
+                    })
+            }),
+            "{name} lost the exact nested store: {facts:?}"
+        );
+    }
 }
 
 #[test]

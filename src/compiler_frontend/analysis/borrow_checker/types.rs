@@ -7,6 +7,7 @@ use super::metadata::BorrowMetadataCache;
 #[cfg(test)]
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, HirNodeId, HirValueId, LocalId};
+use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::symbols::string_interning::StringIdRemap;
 use rustc_hash::FxHashMap;
@@ -23,30 +24,20 @@ pub(crate) struct BorrowCheckReport {
 }
 
 impl BorrowCheckReport {
-    /// Reset graph facts and discard the index for rewritten bodies, preserving declaration
-    /// and failure-inference facts.
+    /// Start a new graph epoch for the affected bodies and their local reverse dependants.
+    /// Cross-owner callers and installed copies are reset by the generated allocation graph.
     pub(crate) fn invalidate_call_metadata(
         &mut self,
+        module: &HirModule,
         functions: impl IntoIterator<Item = FunctionId>,
     ) {
-        for id in functions {
-            self.metadata.invalidate_body(id);
-            self.analysis
-                .public_call_summaries
+        let summaries = &mut self.analysis.public_call_summaries;
+        self.metadata.invalidate_bodies(module, functions, |id| {
+            summaries
                 .get_mut(&id)
                 .expect("seeded declaration")
                 .reset_graph_payload();
-        }
-    }
-
-    /// A dirty caller must solve again, but its coordinates did not necessarily change.
-    pub(in crate::compiler_frontend) fn reset_call_metadata(&mut self, id: FunctionId) {
-        self.metadata.enqueue([id]);
-        self.analysis
-            .public_call_summaries
-            .get_mut(&id)
-            .expect("seeded declaration")
-            .reset_graph_payload();
+        });
     }
 
     /// Validation produces fresh final facts, not a new metadata convergence epoch.

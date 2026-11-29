@@ -35,11 +35,14 @@ use crate::compiler_frontend::hir::statements::CallOperandSiteId;
 use crate::compiler_frontend::hir::structs::HirStruct;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
-use crate::compiler_frontend::public_call_summary::typed::{PermissionTarget, PortId, SupportId};
+use crate::compiler_frontend::public_call_summary::typed::{
+    Lane, PermissionTarget, PortId, SupportId,
+};
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::ops::{Deref, DerefMut};
@@ -339,6 +342,37 @@ pub(super) struct SparseBlockView<'a> {
     pub structural_calls: &'a [(usize, usize)],
     pub structural_terminator: Option<usize>,
     pub call_components: Option<&'a BTreeMap<usize, Vec<SupportId>>>,
+    pub replay: Option<SparseReplayOverrides<'a>>,
+}
+
+/// Independently replayed linear components retain their executed-prefix
+/// effects separately from the post-state that returns from each call.
+#[derive(Clone, Copy)]
+pub(super) struct SparseReplayOverrides<'a> {
+    pub projected_calls: &'a BTreeMap<usize, SparseCallProjection>,
+    pub statement_effects: &'a RefCell<BTreeMap<i32, SparseStatementEffects>>,
+}
+
+pub(super) struct SparseCallProjection {
+    pub success: Lane,
+    pub ports: Rc<[SupportId]>,
+    pub permissions: BTreeMap<usize, SparsePermissionProjection>,
+    pub observed: BTreeSet<Lane>,
+}
+
+pub(super) struct SparsePermissionProjection {
+    pub local: Option<Lane>,
+    pub foreign: Option<Lane>,
+}
+
+/// Executed effects precede the returning arm at the same statement.
+#[derive(Default)]
+pub(super) struct SparseStatementEffects {
+    pub retained: BTreeSet<usize>,
+    pub permissions: BTreeSet<PermissionTarget>,
+    pub conditioned_permissions: BTreeMap<Lane, BTreeSet<PermissionTarget>>,
+    pub returning_conditions: BTreeSet<Lane>,
+    pub returns: bool,
 }
 
 /// The mutable portion of one seeded predecessor's boundary vocabulary.
@@ -447,6 +481,10 @@ fn transfer_sparse_positions(
             .call_components
             .and_then(|calls| calls.get(&position))
             .map(Vec::as_slice);
+        let projected_call = view
+            .replay
+            .and_then(|replay| replay.projected_calls.get(&position));
+        let mut effects = SparseStatementEffects::default();
         let mut next = ReplayStates::default();
         for mut state in states {
             let mut stats = BlockTransferStats {
@@ -465,11 +503,31 @@ fn transfer_sparse_positions(
                 None,
             );
             transfer.call_components = call_components;
-            transfer.permissions = permissions
-                .as_mut()
-                .map(|(entries, targets)| (*entries, &mut **targets));
+            transfer.projected_call = projected_call;
+            transfer.permissions = permissions.as_mut().map(|(entries, targets)| {
+                let targets = if view.replay.is_some() {
+                    &mut effects.permissions
+                } else {
+                    &mut **targets
+                };
+                (*entries, targets)
+            });
             transfer_statement_operation(&mut transfer, statement)?;
-            retained.append(&mut stats.executed_retention);
+            if view.replay.is_some() {
+                for (condition, mut targets) in stats.conditioned_permissions {
+                    effects
+                        .conditioned_permissions
+                        .entry(condition)
+                        .or_default()
+                        .append(&mut targets);
+                }
+                effects
+                    .returning_conditions
+                    .append(&mut stats.returning_conditions);
+                effects.retained.append(&mut stats.executed_retention);
+            } else {
+                retained.append(&mut stats.executed_retention);
+            }
             if !stats.diverges && !stats.deferred {
                 if let Some(batch) = stats.sparse_call {
                     super::engine::replay_sparse_call(
@@ -495,6 +553,10 @@ fn transfer_sparse_positions(
             }
         }
         states = next.into_pending();
+        if let Some(replay) = view.replay {
+            effects.returns = !states.is_empty();
+            replay.statement_effects.borrow_mut().insert(order, effects);
+        }
         if states.is_empty() {
             return Ok(InlineVec::Empty);
         }
@@ -672,6 +734,8 @@ pub(super) struct BlockTransferStats {
     pub schedule_only: bool,
     pub sparse_call: Option<SparseCall>,
     pub executed_retention: BTreeSet<usize>,
+    pub conditioned_permissions: BTreeMap<Lane, BTreeSet<PermissionTarget>>,
+    pub returning_conditions: BTreeSet<Lane>,
 }
 
 /// Executes one forward transfer step for a single basic block.

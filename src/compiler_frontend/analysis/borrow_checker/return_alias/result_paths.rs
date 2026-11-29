@@ -30,7 +30,8 @@ use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirMapOp, Va
 use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
 use crate::compiler_frontend::hir::hir_side_table::{
-    CallOperandDispatch, CallOperandEdge, CallOperandSuccessor,
+    CallOperandDispatch, CallOperandEdge, CallOperandSite, CallOperandStage, CallOperandStageKind,
+    CallOperandSuccessor,
 };
 use crate::compiler_frontend::hir::ids::{
     BlockId, FieldId, FunctionId, HirValueId, LocalId, RegionId,
@@ -52,6 +53,7 @@ use crate::compiler_frontend::public_call_summary::{
     CallField, CallParameterPath, CallResultPath, PublicCallParameterAccess,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Bound::{Included, Unbounded};
@@ -66,7 +68,7 @@ mod result_paths_tests;
 #[derive(Debug, Clone)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseFunction {
     pub(super) ports: Vec<EntryPort>,
-    pub(super) port_supports: Vec<SupportId>,
+    pub(super) port_supports: Rc<[SupportId]>,
     pub(super) support_count: usize,
     pub(in crate::compiler_frontend::analysis::borrow_checker::metadata) callees: Vec<FunctionId>,
     result_supports: BTreeMap<(bool, usize), SupportId>,
@@ -78,25 +80,127 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseFunction
     pub(super) operations: BTreeMap<IndexedSite, Box<[SupportId]>>,
     operations_by_support: BTreeMap<(SupportId, BlockId), Box<[usize]>>,
     call_components: BTreeMap<(SupportId, BlockId), BTreeMap<usize, Vec<SupportId>>>,
+    reach_supports: BTreeMap<OrderKey, SupportId>,
+    linear: Option<LinearReplay>,
     #[cfg(test)]
     pub(super) conditional_supports: BTreeSet<SupportId>,
     #[cfg(test)]
     pub(super) counts: IndexCounts,
     transfer: Rc<SparseTransferIndex>,
     envelope: BTreeMap<(usize, Box<[CallField]>, DemandKind), SupportId>,
-    result_sources: BTreeMap<(bool, usize), ResultSources>,
+    boundary_sources: BTreeMap<StructuralOutput, ResultSources>,
+    compatibility: Vec<CompatibilityConstraint>,
+    call_routes: Box<[CallRoute]>,
+    structural_call_reach: bool,
     total: bool,
+    dependencies_acyclic: bool,
 }
 
-/// The support descriptors needed to compare a still-live summary after its index is rebuilt.
-#[derive(Debug, Clone)]
-pub(in crate::compiler_frontend::analysis::borrow_checker::metadata) struct DisplacedSupportSchema {
-    port_supports: Vec<SupportId>,
-    support_count: usize,
-    result_supports: BTreeMap<(bool, usize), SupportId>,
-    operations_by_support: BTreeMap<(SupportId, BlockId), Box<[usize]>>,
-    envelope: BTreeMap<(usize, Box<[CallField]>, DemandKind), SupportId>,
+/// Data routes share a predecessor only within each component. Sequential
+/// control communicates returning guard classes between those components.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LinearReplay {
+    calls: BTreeMap<SupportId, Box<[(usize, usize)]>>,
+    projected_calls: BTreeMap<usize, Rc<[SupportId]>>,
+    pure: BTreeSet<SupportId>,
 }
+
+#[derive(Default)]
+struct LinearEvents {
+    retained: BTreeSet<usize>,
+    permissions: BTreeSet<typed::PermissionRequirement>,
+    conditioned_permissions: BTreeSet<typed::PermissionRequirement>,
+    returning_conditions: BTreeMap<typed::Lane, typed::Lane>,
+    after_call: Option<typed::Lane>,
+}
+
+#[derive(Default)]
+struct LinearTrace(BTreeMap<(OrderKey, SupportId), LinearEvents>);
+
+impl LinearTrace {
+    fn finish(
+        self,
+        checker: &BorrowChecker<'_>,
+        retained: &mut BTreeSet<usize>,
+        permissions: &mut BTreeSet<typed::PermissionRequirement>,
+    ) -> Result<(), BorrowCheckError> {
+        let mut prefix = typed::Lane::Returning(typed::Product::default());
+        let mut events = self.0.into_iter().peekable();
+        while let Some(&((order, _), _)) = events.peek() {
+            let mut calls = InlineVec::Empty;
+            let mut conditioned = Vec::new();
+            let mut conditions = BTreeMap::new();
+            while let Some(((_, support), effects)) =
+                events.next_if(|((site, _), _)| *site == order)
+            {
+                retained.extend(effects.retained);
+                if !effects.permissions.is_empty() {
+                    let condition =
+                        (!matches!(prefix, typed::Lane::Returning(_))).then(|| prefix.clone());
+                    permissions.extend(effects.permissions.into_iter().map(|mut requirement| {
+                        requirement.prefix.clone_from(&condition);
+                        requirement
+                    }));
+                }
+                if let Some(after) = effects.after_call {
+                    calls.push((support, after));
+                }
+                conditioned.extend(effects.conditioned_permissions);
+                for (source, caller) in effects.returning_conditions {
+                    let current = conditions.entry(source).or_insert(typed::Lane::Bottom);
+                    *current = current.union(&caller);
+                }
+            }
+            for mut requirement in conditioned {
+                let Some(source) = requirement.prefix.take() else {
+                    unreachable!("conditioned permission has a source prefix");
+                };
+                let mut inherited = prefix.clone();
+                let mut missing = false;
+                source.visit_factors(|factor| {
+                    if let Some(caller) = conditions.get(factor) {
+                        inherited = inherited.append_reach(caller.clone());
+                    } else {
+                        missing = true;
+                    }
+                });
+                if missing {
+                    return Err(checker.diagnostics.internal_error(
+                        "Projected call permission did not replay its returning condition",
+                    ));
+                }
+                if inherited.can_return() {
+                    requirement.prefix =
+                        (!matches!(inherited, typed::Lane::Returning(_))).then_some(inherited);
+                    permissions.insert(requirement);
+                }
+            }
+            // All projections of one dispatch execute before any of its
+            // returning conditions gates the following statement.
+            if calls.iter().any(|(_, lane)| !lane.can_return()) {
+                break;
+            }
+            // A component's later returning class already implies its earlier
+            // classes. Keeping the prefix shared also retains every other
+            // returning component without materialising their paths.
+            for (_, after) in calls {
+                prefix = prefix.append_reach(after);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn predicate_port(predicate: Predicate) -> PortId {
+    match predicate {
+        Predicate::Equal(_, port, _)
+        | Predicate::Role(port, _)
+        | Predicate::Writable(port)
+        | Predicate::DerivedFrom(port, _) => port,
+    }
+}
+
+type TypedRoutes = BTreeMap<TypeId, Vec<Box<[CallField]>>>;
 
 /// Transfer coordinates are unchanged when a callee's structural envelope widens.
 #[derive(Debug)]
@@ -1332,7 +1436,11 @@ fn visit_entry_identities<E>(
 ) -> Result<(), E> {
     let Some((&predicate, remaining)) = remaining.split_first() else {
         return match typed::Guard::new(literals.iter().copied()) {
-            Some(guard) => visit(literals, guard),
+            Some(guard) => {
+                #[cfg(feature = "benchmark_counters")]
+                add_frontend_counter(FrontendCounter::BorrowEntryGuardPresentations, 1);
+                visit(literals, guard)
+            }
             None => Ok(()),
         };
     };
@@ -1386,51 +1494,60 @@ impl SparseFunction {
         checker: &BorrowChecker<'_>,
         function: &HirFunction,
     ) -> Result<typed::TypedCallAllocationFacts, BorrowCheckError> {
+        let mut may_retain = BTreeSet::new();
+        let mut trace = LinearTrace::default();
         let context = checker.transfer_context(function.id);
         let has_mutable_formals = checker.public_call_summaries[&function.id]
             .parameters
             .iter()
             .any(|parameter| parameter.access == PublicCallParameterAccess::Mutable);
         let mut lanes = [Vec::new(), Vec::new()];
-        let mut may_retain = BTreeSet::new();
         let mut permissions = BTreeSet::new();
         let mut roles = Vec::new();
         let mut roles_by_support = vec![Vec::new(); self.support_count];
-        let mut equalities_by_support = vec![Vec::new(); self.support_count];
-        for &predicate in &self.guards {
-            if let Predicate::Equal(IdentityKind::Allocation, left, right) = predicate {
-                let support = self.port_supports[left.0 as usize];
-                debug_assert_eq!(support, self.port_supports[right.0 as usize]);
-                equalities_by_support[support.0 as usize].push(predicate);
-            }
-        }
+        let equalities_by_support = self.allocation_guards_by_support();
         for &(port, parameter) in &self.tested_wrappers {
             roles_by_support[self.port_supports[port.0 as usize].0 as usize]
                 .push((port, parameter));
         }
+        let structural_reach = self.has_structural_call_reach();
         let mut demanded = vec![false; self.support_count];
-        for (id, ports) in self.ports_by_support.iter().enumerate() {
-            demanded[id] = !ports.is_empty();
+        if structural_reach && self.linear.is_none() {
+            for (id, ports) in self.ports_by_support.iter().enumerate() {
+                demanded[id] = !ports.is_empty();
+            }
+        } else {
+            for &(support, _) in self.operations_by_support.keys() {
+                demanded[support.0 as usize] = true;
+            }
+            for &support in self.reach_supports.values() {
+                demanded[support.0 as usize] = true;
+            }
         }
         for &support in self.result_supports.values() {
             demanded[support.0 as usize] = true;
         }
-        let prune =
-            demanded.contains(&false) && self.has_structural_call_reach(checker, function)?;
-        let supports = if prune && !demanded.contains(&true) {
-            // No boundary observation remains. One empty projection records
-            // lane reach without replaying any of the discarded local state.
-            self.support_count..self.support_count + 1
+        let supports = if demanded.iter().any(|&needed| needed) {
+            0..self.support_count
         } else {
-            0..self.support_count.max(1)
+            // A coordinate reserved only for routing has no independent
+            // continuation. With no observations, probe reach once instead.
+            self.support_count..self.support_count + 1
         };
         for id in supports {
-            if prune && demanded.get(id) == Some(&false) {
+            if demanded.get(id) == Some(&false) {
                 continue;
             }
             let support = SupportId(id as u32);
             let wrappers = roles_by_support.get(id).map_or(&[][..], Vec::as_slice);
-            let identities = equalities_by_support.get(id).map_or(&[][..], Vec::as_slice);
+            let mut identities = equalities_by_support.get(id).map_or(&[][..], Vec::as_slice);
+            let prepared = self
+                .linear
+                .as_ref()
+                .map(|plan| {
+                    self.prepare_linear_calls(checker, function, plan, support, &mut identities)
+                })
+                .transpose()?;
             let mut support_lanes = [typed::Lane::Bottom, typed::Lane::Bottom];
             visit_entry_roles(wrappers, &mut roles, &mut |roles| {
                 let mut literals = roles
@@ -1454,13 +1571,90 @@ impl SparseFunction {
                     } else {
                         transfer::PermissionEntries::default()
                     };
+                    let effects = RefCell::new(BTreeMap::new());
                     let evaluated = checker.evaluate_sparse_support(
                         &context,
                         function,
                         entry.clone(),
                         &projected,
                         (!permission_entries.is_empty()).then_some(&permission_entries),
+                        prepared
+                            .as_ref()
+                            .map(|projected_calls| transfer::SparseReplayOverrides {
+                                projected_calls,
+                                statement_effects: &effects,
+                            }),
                     )?;
+                    if let Some(prepared) = &prepared {
+                        let view = projected.block_view(function.entry);
+                        for &(position, _) in view.structural_calls {
+                            trace
+                                .0
+                                .entry((view.statement_orders[position], support))
+                                .or_default()
+                                .after_call
+                                .get_or_insert(typed::Lane::Bottom);
+                        }
+                        for (&position, call) in prepared {
+                            let events = trace
+                                .0
+                                .entry((view.statement_orders[position], support))
+                                .or_default();
+                            for condition in &call.observed {
+                                events
+                                    .returning_conditions
+                                    .entry(condition.clone())
+                                    .or_insert(typed::Lane::Bottom);
+                            }
+                        }
+                        for (order, effects) in effects.into_inner() {
+                            let events = trace.0.entry((order, support)).or_default();
+                            events
+                                .retained
+                                .extend(effects.retained.into_iter().filter_map(|index| {
+                                    self.transfer
+                                        .parameters
+                                        .get(&projected.local_ids[index])
+                                        .copied()
+                                }));
+                            events
+                                .permissions
+                                .extend(effects.permissions.into_iter().map(|target| {
+                                    typed::PermissionRequirement {
+                                        target,
+                                        guard: guard.clone(),
+                                        prefix: None,
+                                    }
+                                }));
+                            for (condition, targets) in effects.conditioned_permissions {
+                                events
+                                    .conditioned_permissions
+                                    .extend(targets.into_iter().map(|target| {
+                                        typed::PermissionRequirement {
+                                            target,
+                                            guard: guard.clone(),
+                                            prefix: Some(condition.clone()),
+                                        }
+                                    }));
+                            }
+                            for condition in effects.returning_conditions {
+                                let returning =
+                                    events.returning_conditions.entry(condition).or_default();
+                                *returning = returning.union(&typed::Lane::guarded(
+                                    guard.clone(),
+                                    typed::Product::default(),
+                                ));
+                            }
+                            if effects.returns
+                                && let Some(after) = &mut events.after_call
+                            {
+                                *after = after.union(&typed::Lane::guarded(
+                                    guard.clone(),
+                                    typed::Product::default(),
+                                ));
+                            }
+                        }
+                    }
                     may_retain.extend(evaluated.retained.into_iter().filter_map(|index| {
                         self.transfer
                             .parameters
@@ -1471,6 +1665,7 @@ impl SparseFunction {
                         typed::PermissionRequirement {
                             target,
                             guard: guard.clone(),
+                            prefix: None,
                         }
                     }));
                     let mut alternatives = [Vec::new(), Vec::new()];
@@ -1574,6 +1769,7 @@ impl SparseFunction {
                 lane.push(projected);
             }
         }
+        trace.finish(checker, &mut may_retain, &mut permissions)?;
         let [success, error] = lanes.map(typed::Lane::compose_supports);
         Ok(typed::TypedCallAllocationFacts {
             ports: self.ports.clone(),
@@ -1583,6 +1779,146 @@ impl SparseFunction {
             may_retain: may_retain.into_iter().collect(),
             permissions: permissions.into_iter().collect(),
         })
+    }
+
+    fn prepare_linear_calls(
+        &self,
+        checker: &BorrowChecker<'_>,
+        function: &HirFunction,
+        plan: &LinearReplay,
+        support: SupportId,
+        identities: &mut &[Predicate],
+    ) -> Result<BTreeMap<usize, transfer::SparseCallProjection>, BorrowCheckError> {
+        let block = function.entry;
+        let orders = &self.transfer.blocks[&block].statements;
+        let components = self.call_components.get(&(support, block));
+        let mut projected = BTreeMap::new();
+        let pure = !identities.is_empty() && plan.pure.contains(&support);
+        for &(position, arity) in plan.calls.get(&support).into_iter().flatten() {
+            let selection = plan
+                .projected_calls
+                .get(&position)
+                .zip(components.and_then(|sites| sites.get(&position)));
+            if !pure && selection.is_none() {
+                continue;
+            }
+            let order = orders[position];
+            let call = &self.call_routes[self
+                .call_routes
+                .binary_search_by_key(&order, |c| c.order)
+                .expect("linear call site has its structural route")];
+            let semantics =
+                checker
+                    .call_signatures()
+                    .resolve(&call.target, arity, &checker.diagnostics)?;
+            let CallReturns::Summary(summary) = semantics.returns() else {
+                continue;
+            };
+            let Some(facts) = summary.facts() else {
+                if pure {
+                    *identities = &[];
+                }
+                continue;
+            };
+            let (lane, uniform_prefix) = if let Some((owners, selection)) = selection {
+                let owns = |port: PortId| {
+                    owners
+                        .get(port.0 as usize)
+                        .is_some_and(|owner| selection.binary_search(owner).is_ok())
+                };
+                let lane = facts
+                    .success
+                    .project_components(selection, |predicate| owns(predicate_port(predicate)))
+                    .ok_or_else(|| {
+                        checker.diagnostics.internal_error(
+                            "Dependent call transfer split across structural supports",
+                        )
+                    })?;
+                let mut permissions = BTreeMap::new();
+                let mut observed = BTreeSet::new();
+                for (index, requirement) in facts.permissions.iter().enumerate() {
+                    let authority = requirement.target.roots().iter().copied().all(owns);
+                    let mut local = Vec::new();
+                    let mut foreign = Vec::new();
+                    let mut crossed = false;
+                    if let Some(prefix) = &requirement.prefix {
+                        prefix.visit_factors(|factor| {
+                            let mut selected = false;
+                            let mut omitted = false;
+                            factor.visit_entry_ports(|port| {
+                                selected |= owns(port);
+                                omitted |= !owns(port);
+                            });
+                            crossed |= selected && omitted;
+                            if !omitted {
+                                if authority {
+                                    local.push(factor.clone());
+                                }
+                                if selected {
+                                    observed.insert(factor.clone());
+                                }
+                            } else if authority {
+                                foreign.push(factor.clone());
+                            }
+                        });
+                    }
+                    if crossed {
+                        return Err(checker.diagnostics.internal_error(
+                            "Dependent call permission split across structural supports",
+                        ));
+                    }
+                    if authority {
+                        permissions.insert(
+                            index,
+                            transfer::SparsePermissionProjection {
+                                local: (!local.is_empty())
+                                    .then(|| typed::Lane::compose_supports(local)),
+                                foreign: (!foreign.is_empty())
+                                    .then(|| typed::Lane::compose_supports(foreign)),
+                            },
+                        );
+                    }
+                }
+                let call = projected
+                    .entry(position)
+                    .or_insert(transfer::SparseCallProjection {
+                        success: lane,
+                        ports: Rc::clone(owners),
+                        permissions,
+                        observed,
+                    });
+                let uniform_prefix = !pure
+                    || call
+                        .observed
+                        .iter()
+                        .all(|condition| condition.structural_reach().is_some());
+                (&call.success, uniform_prefix)
+            } else {
+                (&facts.success, facts.permissions.is_empty())
+            };
+            // No other operation in this component observes the allocation
+            // partition. Its only executed prefix loads whole shared
+            // formals, so it neither changes authority nor creates loans or
+            // dependencies, and retention depends only on their slot roots.
+            // A write before a later bottom can still observe this partition
+            // through its permission prefix when the success lane cannot.
+            if pure && uniform_prefix && lane.structural_reach().is_some() {
+                *identities = &[];
+            }
+        }
+        Ok(projected)
+    }
+
+    fn allocation_guards_by_support(&self) -> Vec<Vec<Predicate>> {
+        let mut groups = vec![Vec::new(); self.support_count];
+        for &predicate in &self.guards {
+            if let Predicate::Equal(IdentityKind::Allocation, left, right) = predicate {
+                let support = self.port_supports[left.0 as usize];
+                debug_assert_eq!(support, self.port_supports[right.0 as usize]);
+                groups[support.0 as usize].push(predicate);
+            }
+        }
+        groups
     }
 
     fn permission_entries(
@@ -1644,47 +1980,8 @@ impl SparseFunction {
         Ok(result)
     }
 
-    fn has_structural_call_reach(
-        &self,
-        checker: &BorrowChecker<'_>,
-        function: &HirFunction,
-    ) -> Result<bool, BorrowCheckError> {
-        let signatures = checker.call_signatures();
-        let structural = |target, argc, both_lanes: bool| -> Result<_, BorrowCheckError> {
-            Ok(
-                match signatures
-                    .resolve(target, argc, &checker.diagnostics)?
-                    .returns()
-                {
-                    CallReturns::Summary(summary) => summary.facts().is_none_or(|facts| {
-                        facts.success.structural_reach().is_some()
-                            && (!both_lanes || facts.error.structural_reach().is_some())
-                    }),
-                    _ => true,
-                },
-            )
-        };
-        for (&id, orders) in &self.transfer.blocks {
-            let block = checker.block_by_id_or_error(id, function.id)?;
-            for &(position, argc) in &orders.structural_calls {
-                let HirStatementKind::Call { target, .. } = &block.statements[position].kind else {
-                    unreachable!("indexed statement call");
-                };
-                if !structural(target, argc, false)? {
-                    return Ok(false);
-                }
-            }
-            if let Some(argc) = orders.structural_terminator
-                && let HirTerminator::Invoke {
-                    operation: HirFallibleOperation::Call { target, .. },
-                    ..
-                } = &block.terminator
-                && !structural(target, argc, true)?
-            {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+    fn has_structural_call_reach(&self) -> bool {
+        self.structural_call_reach
     }
 
     fn export_entry_binding(
@@ -2265,12 +2562,27 @@ impl SparseFunction {
                 }
             }
         }
-        for (&block, positions) in &coordinates.scheduled_positions {
-            let rank = coordinates.ranks[&block];
-            for &position in positions {
-                for &local in &coordinates.blocks[&block].operands[position] {
-                    let last = locals.entry(local).or_insert(rank);
-                    *last = (*last).min(rank);
+        if let Some(plan) = &self.linear {
+            if let Some(calls) = plan.calls.get(&support) {
+                let block = coordinates
+                    .acyclic_entry
+                    .expect("linear replay has an entry");
+                let rank = coordinates.ranks[&block];
+                for &(position, _) in calls {
+                    for &local in &coordinates.blocks[&block].operands[position] {
+                        let last = locals.entry(local).or_insert(rank);
+                        *last = (*last).min(rank);
+                    }
+                }
+            }
+        } else {
+            for (&block, positions) in &coordinates.scheduled_positions {
+                let rank = coordinates.ranks[&block];
+                for &position in positions {
+                    for &local in &coordinates.blocks[&block].operands[position] {
+                        let last = locals.entry(local).or_insert(rank);
+                        *last = (*last).min(rank);
+                    }
                 }
             }
         }
@@ -2472,15 +2784,16 @@ impl ProjectedSupport<'_> {
             .unwrap_or_default();
         let count = orders.statements.len();
         let selected_terminator = positions.last() == Some(&count);
-        let scheduled = if coordinates.scheduled_positions.is_empty() {
-            &[][..]
-        } else {
-            coordinates
-                .scheduled_positions
-                .get(&block)
-                .map(Box::as_ref)
-                .unwrap_or_default()
-        };
+        let scheduled =
+            if self.function.linear.is_some() || coordinates.scheduled_positions.is_empty() {
+                &[][..]
+            } else {
+                coordinates
+                    .scheduled_positions
+                    .get(&block)
+                    .map(Box::as_ref)
+                    .unwrap_or_default()
+            };
         let scheduled_terminator = scheduled.last() == Some(&count);
         SparseBlockView {
             operations: OperationView {
@@ -2507,9 +2820,16 @@ impl ProjectedSupport<'_> {
             terminator_order: orders.terminator,
             transfer_terminator: selected_terminator,
             scheduled_terminator,
-            structural_calls: &orders.structural_calls,
+            structural_calls: self
+                .function
+                .linear
+                .as_ref()
+                .map_or(orders.structural_calls.as_ref(), |linear| {
+                    linear.calls.get(&self.support).map_or(&[][..], Box::as_ref)
+                }),
             structural_terminator: orders.structural_terminator,
             call_components: self.function.call_components.get(&(self.support, block)),
+            replay: None,
         }
     }
 
@@ -2558,55 +2878,31 @@ impl ResultSources {
             })
     }
 
-    fn from_settled_call(
-        summary: &crate::compiler_frontend::public_call_summary::FunctionReturnAliasSummary,
-        slot: Option<usize>,
-    ) -> Self {
-        use typed::{ObjectRef, ScalarSource, ScalarSourceBound, ValueSource};
+    fn from_declaration(inputs: &[Rc<TypedRoutes>], output: &TypedRoutes) -> Self {
         let mut sources = Self::default();
-        let Some(facts) = summary.facts() else {
-            return sources;
-        };
-        let (error, slot) = outcome_slot(slot);
-        let _: Result<(), std::convert::Infallible> = facts.lane(error).visit_compatible(
-            |_| Ok(None),
-            |_, product| {
-                for post in product
-                    .components()
-                    .iter()
-                    .flat_map(|component| &component.alternatives)
-                {
-                    for (_, result) in post.results.iter().filter(|(output, _)| *output == slot) {
-                        let mut retain =
-                            |port: PortId| {
-                                if let EntryPort::Value { parameter, path } =
-                                    &facts.ports[port.0 as usize]
-                                {
-                                    sources.0.entry(Box::default()).or_default().insert(
-                                        ResultSource {
-                                            parameter: *parameter,
-                                            input: path.clone(),
-                                        },
-                                    );
-                                }
-                            };
-                        match &result.source {
-                            ValueSource::Allocation(ObjectRef::Entry(port))
-                            | ValueSource::Scalar(ScalarSource::EntryValue(port)) => retain(*port),
-                            ValueSource::Scalar(ScalarSource::Unresolved(
-                                ScalarSourceBound::Values(ports),
-                            )) => {
-                                ports.iter().copied().for_each(retain);
-                            }
-                            _ => {}
-                        }
-                    }
+        for (parameter, input) in inputs.iter().enumerate() {
+            for (ty, destinations) in output {
+                let Some(paths) = input.get(ty) else { continue };
+                for destination in destinations {
+                    sources
+                        .0
+                        .entry(destination.clone())
+                        .or_default()
+                        .extend(paths.iter().map(|path| ResultSource {
+                            parameter,
+                            input: path.clone(),
+                        }));
                 }
-                Ok(())
-            },
-        );
+            }
+        }
         sources
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum StructuralOutput {
+    Result((bool, usize)),
+    Store(usize),
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -2690,6 +2986,8 @@ impl IndexCounts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum DemandKind {
     Value,
+    Route,
+    Guard(usize),
     Cell,
     Retarget,
     Reach(ReachKind),
@@ -2718,6 +3016,12 @@ enum Input {
     CallResult(usize, Option<usize>),
 }
 
+#[derive(Clone)]
+enum StoreSource {
+    Write(Input),
+    Call(HirValueId, Box<[CallField]>),
+}
+
 // HIR IDs deliberately have no global ordering. The block ordinal is only a
 // stable order within the owning revision.
 pub(super) type IndexedSite = (u32, usize);
@@ -2729,11 +3033,20 @@ struct IndexedCall<'a> {
     continuation: CallContinuation,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CallContinuation {
     Statement,
     Invoke,
     Never,
+}
+
+// Block remapping preserves call order, expression IDs and target identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CallRoute {
+    order: OrderKey,
+    target: CallTarget,
+    args: Box<[HirValueId]>,
+    continuation: CallContinuation,
 }
 
 #[derive(Clone, Copy)]
@@ -3113,6 +3426,12 @@ impl Supports {
 struct DemandBuilder<'a, 'module> {
     checker: &'a BorrowChecker<'module>,
     call_contracts: Vec<BorrowedCall<'a>>,
+    declaration_routes: &'a mut FxHashMap<TypeId, Rc<TypedRoutes>>,
+    call_sources: FxHashMap<(usize, TypeId), Rc<ResultSources>>,
+    call_inputs: FxHashMap<usize, Vec<Rc<TypedRoutes>>>,
+    guard_candidates: Vec<(usize, TypeId, PortId)>,
+    guard_groups: usize,
+    projected_guard_pairs: Vec<(usize, usize)>,
     snapshot: &'a Snapshot<'module>,
     callees: &'a FxHashMap<FunctionId, SparseFunction>,
     field_ordinals: &'a FxHashMap<FieldId, CallField>,
@@ -3122,6 +3441,10 @@ struct DemandBuilder<'a, 'module> {
     supports: Supports,
     sites: BTreeMap<IndexedSite, Vec<usize>>,
     call_components: Vec<(IndexedSite, SupportId, usize)>,
+    reach_sites: BTreeMap<IndexedSite, usize>,
+    linear: bool,
+    has_call_guards: bool,
+    stores: FxHashMap<LocalId, Vec<(IndexedPlace, IndexedSite, StoreSource)>>,
     result_nodes: BTreeMap<(bool, usize), usize>,
     local_nodes: FxHashMap<(IndexedPlace, DemandKind), usize>,
     ports: Vec<EntryPort>,
@@ -3130,7 +3453,7 @@ struct DemandBuilder<'a, 'module> {
     // Match locations by the containing allocation's type and the selector,
     // not by the type of what was previously stored there.
     selector_index: BTreeMap<(TypeId, CallField), BTreeMap<PortId, Vec<usize>>>,
-    written_selectors: BTreeSet<(TypeId, CallField)>,
+    written_selectors: BTreeMap<(TypeId, CallField), BTreeSet<PortId>>,
     holders_by_type: BTreeMap<TypeId, BTreeMap<PortId, Vec<usize>>>,
     wide_reach: BTreeMap<TypeId, BTreeSet<PortId>>,
     terminals_by_type: BTreeMap<TypeId, BTreeSet<PortId>>,
@@ -3151,11 +3474,18 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         snapshot: &'a Snapshot<'module>,
         field_ordinals: &'a FxHashMap<FieldId, CallField>,
         callees: &'a FxHashMap<FunctionId, SparseFunction>,
+        declaration_routes: &'a mut FxHashMap<TypeId, Rc<TypedRoutes>>,
     ) -> Self {
         Self {
             checker,
             callees,
             call_contracts: Vec::with_capacity(snapshot.calls.len()),
+            declaration_routes,
+            call_sources: FxHashMap::default(),
+            call_inputs: FxHashMap::default(),
+            guard_candidates: Vec::new(),
+            guard_groups: 0,
+            projected_guard_pairs: Vec::new(),
             snapshot,
             field_ordinals,
             parameter_indices: snapshot
@@ -3174,6 +3504,10 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             supports: Supports::default(),
             sites: BTreeMap::new(),
             call_components: Vec::new(),
+            reach_sites: BTreeMap::new(),
+            linear: false,
+            has_call_guards: false,
+            stores: FxHashMap::default(),
             result_nodes: BTreeMap::new(),
             local_nodes: FxHashMap::default(),
             ports: Vec::new(),
@@ -3185,7 +3519,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             demanded_roles: BTreeSet::new(),
             constructed_fields: FxHashMap::default(),
             selector_index: BTreeMap::new(),
-            written_selectors: BTreeSet::new(),
+            written_selectors: BTreeMap::new(),
             holders_by_type: BTreeMap::new(),
             wide_reach: BTreeMap::new(),
             envelope: BTreeMap::new(),
@@ -3308,8 +3642,13 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         if kind.writes() && !writable {
             return;
         }
+        let boundary_kind = if matches!(kind, DemandKind::Guard(_)) {
+            DemandKind::Value
+        } else {
+            kind
+        };
         self.envelope
-            .insert((param, place.path.clone(), kind), node);
+            .insert((param, place.path.clone(), boundary_kind), node);
         if path.is_empty()
             && matches!(
                 kind,
@@ -3360,30 +3699,41 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 },
                 None,
             );
-            self.holders_by_type
-                .entry(ty)
-                .or_default()
-                .entry(holder)
-                .or_default()
-                .push(node);
+            // A guard reads current storage. Route-only candidates are
+            // not observations, but a write through an aliased holder can
+            // change the value that decides a guard on this path.
+            let observed = kind != DemandKind::Route;
+            if observed {
+                self.holders_by_type
+                    .entry(ty)
+                    .or_default()
+                    .entry(holder)
+                    .or_default()
+                    .push(node);
+            }
             let edge = self.port(
                 EntryPort::Edge(holder, selector),
                 final_cell.then_some(node),
             );
-            self.selector_index
-                .entry((ty, selector))
-                .or_default()
-                .entry(holder)
-                .or_default()
-                .push(node);
+            if observed {
+                self.selector_index
+                    .entry((ty, selector))
+                    .or_default()
+                    .entry(holder)
+                    .or_default()
+                    .push(node);
+            }
             if final_cell {
-                self.written_selectors.insert((ty, selector));
+                self.written_selectors
+                    .entry((ty, selector))
+                    .or_default()
+                    .insert(holder);
             }
             ty = self
                 .checker
                 .call_child_type(ty, selector)
                 .expect("checked entry path");
-            if !selector.is_collapsed() {
+            if observed && !selector.is_collapsed() {
                 self.edges_by_value_type
                     .entry(ty)
                     .or_default()
@@ -3392,11 +3742,13 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     .push(node);
             }
         }
-        if matches!(kind, DemandKind::Value | DemandKind::Reach(_))
-            || (kind == DemandKind::Cell
-                && path.last().is_some_and(|field| !field.is_collapsed())
-                && classify_hir_type(ty, self.checker.type_environment)
-                    .is_ok_and(|shape| !shape.has_in_place_mutation_surface()))
+        if matches!(
+            kind,
+            DemandKind::Value | DemandKind::Route | DemandKind::Guard(_) | DemandKind::Reach(_)
+        ) || (kind == DemandKind::Cell
+            && path.last().is_some_and(|field| !field.is_collapsed())
+            && classify_hir_type(ty, self.checker.type_environment)
+                .is_ok_and(|shape| !shape.has_in_place_mutation_surface()))
         {
             let port = self.port(
                 EntryPort::Value {
@@ -3410,6 +3762,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             {
                 self.demanded_roles
                     .insert(Predicate::DerivedFrom(port, wrapper));
+            }
+            if let DemandKind::Guard(group) = kind
+                && classify_hir_type(ty, self.checker.type_environment)
+                    .is_ok_and(|shape| shape.has_in_place_mutation_surface())
+            {
+                self.guard_candidates.push((group, ty, port));
             }
             if matches!(kind, DemandKind::Reach(_))
                 && classify_hir_type(ty, self.checker.type_environment)
@@ -3425,6 +3783,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         if let Some(&param) = self.parameter_indices.get(&place.local) {
             self.entry(param, &place, kind, node);
         }
+        self.demand_stored_sources(&place, kind, node);
         let definitions = self.snapshot.definitions.get(&place.local);
         if let Some(definitions) = definitions {
             for &(site, _) in definitions {
@@ -3474,6 +3833,93 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
     }
 
+    fn typed_routes(&mut self, ty: TypeId) -> Rc<TypedRoutes> {
+        Rc::clone(self.declaration_routes.entry(ty).or_insert_with(|| {
+            let env = self.checker.type_environment;
+            let mut routes = TypedRoutes::new();
+            let mut pending = vec![(ty, Vec::new(), Vec::new(), false)];
+            while let Some((ty, path, mut ancestors, in_family)) = pending.pop() {
+                routes
+                    .entry(ty)
+                    .or_default()
+                    .push(path.clone().into_boxed_slice());
+                if ancestors.contains(&ty) {
+                    continue;
+                }
+                ancestors.push(ty);
+                let _: Result<(), std::convert::Infallible> =
+                    CallField::for_each_child(ty, env, |field, child| {
+                        let mut child_path = path.clone();
+                        child_path.push(field);
+                        let enter_family = !in_family && field.is_collapsed();
+                        let ancestors = if enter_family {
+                            Vec::new()
+                        } else {
+                            ancestors.clone()
+                        };
+                        pending.push((child, child_path, ancestors, in_family || enter_family));
+                        Ok(())
+                    });
+            }
+            Rc::new(routes)
+        }))
+    }
+
+    fn declaration_sources(&mut self, call: usize, output: TypeId) -> Rc<ResultSources> {
+        if let Some(sources) = self.call_sources.get(&(call, output)) {
+            return Rc::clone(sources);
+        }
+        let output_routes = self.typed_routes(output);
+        let inputs = self.call_inputs.remove(&call).unwrap_or_else(|| {
+            self.snapshot.calls[call]
+                .args
+                .iter()
+                .map(|&actual| {
+                    self.typed_routes(self.checker.module.expressions.expression(actual).ty)
+                })
+                .collect()
+        });
+        let sources = Rc::new(ResultSources::from_declaration(&inputs, &output_routes));
+        self.call_inputs.insert(call, inputs);
+        self.call_sources
+            .insert((call, output), Rc::clone(&sources));
+        sources
+    }
+
+    fn visit_result_routes(
+        &mut self,
+        position: usize,
+        slot: Option<usize>,
+        result: &IndexedPlace,
+        mut visit: impl FnMut(&mut Self, HirValueId, &ResultSource, &[CallField], &[CallField]),
+    ) {
+        let call = &self.snapshot.calls[position];
+        let declaration;
+        let sources = match call.target {
+            CallTarget::Local(target) => {
+                let Some(sources) = self.callees.get(target).and_then(|callee| {
+                    callee
+                        .boundary_sources
+                        .get(&StructuralOutput::Result(outcome_slot(slot)))
+                }) else {
+                    return;
+                };
+                sources
+            }
+            CallTarget::External(_) => return,
+            _ => {
+                declaration =
+                    self.declaration_sources(position, self.checker.local_types[&result.local]);
+                &declaration
+            }
+        };
+        count_index_work!(self.counts.reverse_visits += result.path.len() + 1);
+        for (source, output, tail) in sources.select(&result.path) {
+            count_index_work!(self.counts.reverse_visits += 1);
+            visit(self, call.args[source.parameter], source, output, tail);
+        }
+    }
+
     fn demand_call_result(
         &mut self,
         call_index: usize,
@@ -3483,21 +3929,36 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         node: usize,
     ) {
         let call = &self.snapshot.calls[call_index];
-        if let Some(effects) = self.sites.get(&call.site) {
-            for &effect in effects {
-                count_index_work!(self.counts.support_candidates += 1);
-                self.supports.couple(node, effect);
-            }
+        let projected = self.projected_local_call(call_index);
+        if let Some(&reach) = self.reach_sites.get(&call.site) {
+            self.couple(node, reach);
         }
-        if let CallTarget::Local(target) = call.target
-            && let Some(&callee_support) = self
-                .callees
-                .get(target)
-                .and_then(|callee| callee.result_supports.get(&outcome_slot(slot)))
-        {
-            let site = self.site(call.site);
-            self.couple(node, site);
-            self.call_components.push((call.site, callee_support, node));
+        if let Some(callee) = projected {
+            if let Some(&selected) = callee.result_supports.get(&outcome_slot(slot)) {
+                for &(site, support, other) in &self.call_components {
+                    if site == call.site && support == selected {
+                        self.supports.couple(node, other);
+                    }
+                }
+                self.call_components.push((call.site, selected, node));
+            }
+        } else {
+            if let Some(effects) = self.sites.get(&call.site) {
+                for &effect in effects {
+                    count_index_work!(self.counts.support_candidates += 1);
+                    self.supports.couple(node, effect);
+                }
+            }
+            if let CallTarget::Local(target) = call.target
+                && let Some(&callee_support) = self
+                    .callees
+                    .get(target)
+                    .and_then(|callee| callee.result_supports.get(&outcome_slot(slot)))
+            {
+                let site = self.site(call.site);
+                self.couple(node, site);
+                self.call_components.push((call.site, callee_support, node));
+            }
         }
         if slot == Some(0)
             && let Some(receiver) = call_member_result(call.target)
@@ -3524,47 +3985,33 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     }
                 }
             }
-            CallReturns::Summary(summary) => {
-                if let CallTarget::Local(target) = call.target {
-                    if reach != ReachKind::Cell {
+            CallReturns::Summary(_) => {
+                if matches!(call.target, CallTarget::Local(_)) {
+                    if projected.is_none() && reach != ReachKind::Cell {
                         for &actual in call.args {
                             self.demand_value(actual, &[], DemandKind::Reach(reach), node);
-                        }
-                    }
-                    if let Some(sources) = self
-                        .callees
-                        .get(target)
-                        .and_then(|callee| callee.result_sources.get(&outcome_slot(slot)))
-                    {
-                        count_index_work!(self.counts.reverse_visits += place.path.len() + 1);
-                        for (source, output, tail) in sources.select(&place.path) {
-                            count_index_work!(self.counts.reverse_visits += 1);
-                            if preserves_source(output, tail) {
-                                self.demand_value_path(
-                                    call.args[source.parameter],
-                                    join_selectors(&source.input, tail),
-                                    kind,
-                                    node,
-                                );
-                            }
                         }
                     }
                 } else {
                     for &actual in call.args {
                         self.demand_opaque_result(actual, place, kind, reach, node);
                     }
-                    let sources = ResultSources::from_settled_call(summary, slot);
-                    for (source, output, tail) in sources.select(&place.path) {
+                }
+                self.visit_result_routes(
+                    call_index,
+                    slot,
+                    place,
+                    |builder, actual, source, output, tail| {
                         if preserves_source(output, tail) {
-                            self.demand_value_path(
-                                call.args[source.parameter],
+                            builder.demand_value_path(
+                                actual,
                                 join_selectors(&source.input, tail),
                                 kind,
                                 node,
                             );
                         }
-                    }
-                }
+                    },
+                );
             }
             CallReturns::Fresh => {}
         }
@@ -3648,63 +4095,75 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 self.demand_value_path(*source, path, kind, node);
             }
             kind_expression if kind_expression.is_aggregate_construction() => {
-                let selected = tail.split_first();
                 if kind.writes() && !matches!(kind, DemandKind::Reach(_)) && tail.len() == 1 {
                     // Replacing a fresh aggregate's own cell cannot write
                     // through the object previously stored in that cell.
                     return;
                 }
-                match (kind_expression, selected) {
-                    (
-                        HirExpressionKind::StructConstruct { .. },
-                        Some((selector @ CallField::Field(_), tail)),
-                    ) => {
-                        if let Some(selected) = self.constructed_field(value, *selector) {
-                            self.demand_value(selected, tail, kind, node);
-                        }
-                    }
-                    (
-                        HirExpressionKind::VariantConstruct {
-                            fields,
-                            variant_index,
-                            ..
-                        },
-                        Some((CallField::Payload { variant, field }, tail)),
-                    ) => {
-                        if *variant as usize == *variant_index
-                            && let Some(field) =
-                                expressions.variant_fields(*fields).get(*field as usize)
-                        {
-                            self.demand_value(field.value, tail, kind, node);
-                        }
-                    }
-                    (HirExpressionKind::Collection(values), Some((CallField::Elem, tail))) => {
-                        for &value in expressions.values(*values) {
-                            self.demand_value(value, tail, kind, node);
-                        }
-                    }
-                    (
-                        HirExpressionKind::MapLiteral(entries),
-                        Some((selector @ (CallField::Elem | CallField::MapKey), tail)),
-                    ) => {
-                        for entry in expressions.map_entries(*entries) {
-                            let value = if *selector == CallField::Elem {
-                                entry.value
-                            } else {
-                                entry.key
-                            };
-                            self.demand_value(value, tail, kind, node);
-                        }
-                    }
-                    _ => {
-                        for child in expressions.child_values(value) {
-                            self.demand_value(child, &[], DemandKind::Value, node);
-                        }
-                    }
+                if let Some((&selector, tail)) = tail.split_first()
+                    && self.visit_constructed_child(value, selector, |builder, child| {
+                        builder.demand_value(child, tail, kind, node);
+                    })
+                {
+                    return;
+                }
+                for child in expressions.child_values(value) {
+                    self.demand_value(child, &[], DemandKind::Value, node);
                 }
             }
             _ => {}
         }
+    }
+
+    /// Walk a selected construction edge, not all values of the same type.
+    /// An absent variant or field has no selected source.
+    fn visit_constructed_child(
+        &mut self,
+        value: HirValueId,
+        selector: CallField,
+        mut visit: impl FnMut(&mut Self, HirValueId),
+    ) -> bool {
+        let expressions = &self.checker.module.expressions;
+        match (&expressions.expression(value).kind, selector) {
+            (HirExpressionKind::StructConstruct { .. }, CallField::Field(_)) => {
+                if let Some(child) = self.constructed_field(value, selector) {
+                    visit(self, child);
+                }
+            }
+            (
+                HirExpressionKind::VariantConstruct {
+                    fields,
+                    variant_index,
+                    ..
+                },
+                CallField::Payload { variant, field },
+            ) => {
+                if variant as usize == *variant_index
+                    && let Some(field) = expressions.variant_fields(*fields).get(field as usize)
+                {
+                    visit(self, field.value);
+                }
+            }
+            (HirExpressionKind::Collection(values), CallField::Elem) => {
+                for &child in expressions.values(*values) {
+                    visit(self, child);
+                }
+            }
+            (HirExpressionKind::MapLiteral(entries), CallField::Elem | CallField::MapKey) => {
+                for entry in expressions.map_entries(*entries) {
+                    visit(
+                        self,
+                        if selector == CallField::Elem {
+                            entry.value
+                        } else {
+                            entry.key
+                        },
+                    );
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn drain_demands(&mut self) {
@@ -3783,6 +4242,269 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
     }
 
+    fn index_store(&mut self, place: IndexedPlace, site: IndexedSite, source: StoreSource) {
+        let forwards_place = if place.path.is_empty() {
+            self.snapshot.aliases.contains_key(&place.local)
+        } else {
+            self.snapshot.definitions.contains_key(&place.local)
+        };
+        if !forwards_place {
+            self.stores
+                .entry(place.local)
+                .or_default()
+                .push((place, site, source));
+            return;
+        }
+        let mut pending = InlineVec::One(place);
+        let mut seen = FxHashSet::default();
+        while let Some(place) = pending.pop() {
+            let prefix = self.finite_prefix(self.checker.local_types[&place.local], &place.path);
+            if prefix != place.path.len() || !seen.insert(place.clone()) {
+                continue;
+            }
+            if place.path.is_empty() {
+                for &alias in self
+                    .snapshot
+                    .aliases
+                    .get(&place.local)
+                    .into_iter()
+                    .flatten()
+                {
+                    pending.push(self.place_path(alias, &[]));
+                }
+            } else {
+                for &(_, definition) in self
+                    .snapshot
+                    .definitions
+                    .get(&place.local)
+                    .into_iter()
+                    .flatten()
+                {
+                    match definition {
+                        Input::Value(value) => {
+                            self.visit_store_places(value, place.path.clone(), &mut pending);
+                        }
+                        Input::Member(receiver) => {
+                            self.visit_store_places(
+                                receiver,
+                                join_selectors(&[CallField::Elem], &place.path),
+                                &mut pending,
+                            );
+                        }
+                        Input::Jump(local) => pending.push(IndexedPlace {
+                            local,
+                            path: place.path.clone(),
+                        }),
+                        Input::CallResult(position, slot) => {
+                            self.visit_result_routes(
+                                position,
+                                slot,
+                                &place,
+                                |builder, actual, source, output, tail| {
+                                    // A result slot is not its source wrapper. A
+                                    // store beneath a forwarded allocation is.
+                                    if output.is_empty() && !tail.is_empty() {
+                                        builder.visit_store_places(
+                                            actual,
+                                            join_selectors(&source.input, tail),
+                                            &mut pending,
+                                        );
+                                    }
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            self.stores
+                .entry(place.local)
+                .or_default()
+                .push((place, site, source.clone()));
+        }
+    }
+
+    fn visit_store_places(
+        &mut self,
+        value: HirValueId,
+        path: Box<[CallField]>,
+        destinations: &mut InlineVec<IndexedPlace>,
+    ) {
+        let expressions = &self.checker.module.expressions;
+        let mut pending = InlineVec::One((value, path));
+        while let Some((value, path)) = pending.pop() {
+            match expressions.expression(value).kind {
+                HirExpressionKind::Load(place) => destinations.push(self.place_path(place, &path)),
+                HirExpressionKind::VariantPayloadGet {
+                    source,
+                    variant_index,
+                    field_index,
+                    ..
+                } => {
+                    pending.push((
+                        source,
+                        join_selectors(&[payload(variant_index, field_index)], &path),
+                    ));
+                }
+                _ => {
+                    // The selected cell belongs to this new aggregate; only a
+                    // write beneath its contents can alias the source object.
+                    if let Some((&selector, tail)) = path.split_first()
+                        && !tail.is_empty()
+                    {
+                        self.visit_constructed_child(value, selector, |_, child| {
+                            pending.push((child, tail.into()));
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn collect_stores(&mut self) {
+        let expressions = &self.checker.module.expressions;
+        for &(site, place, source) in &self.snapshot.writes {
+            if let Some(source) = source
+                && (!place.projections.is_empty()
+                    || self.parameter_indices.contains_key(&place.root)
+                    || self.snapshot.aliases.contains_key(&place.root))
+            {
+                self.index_store(
+                    self.place_path(place, &[]),
+                    site,
+                    StoreSource::Write(source),
+                );
+            }
+        }
+        for (position, call) in self.snapshot.calls.iter().enumerate() {
+            for (parameter, &actual) in call.args.iter().enumerate() {
+                if !self.call_contracts[position].is_mutable(parameter) {
+                    continue;
+                }
+                let declaration;
+                let routes = match call.target {
+                    CallTarget::Local(id) => {
+                        let Some(routes) = self.callees.get(id).and_then(|callee| {
+                            callee
+                                .boundary_sources
+                                .get(&StructuralOutput::Store(parameter))
+                        }) else {
+                            continue;
+                        };
+                        routes
+                    }
+                    CallTarget::External(_) => continue,
+                    _ => {
+                        declaration =
+                            self.declaration_sources(position, expressions.expression(actual).ty);
+                        &declaration
+                    }
+                };
+                for (output, sources) in &routes.0 {
+                    let mut destinations = InlineVec::Empty;
+                    // A write to the actual's own cell and one below its
+                    // referent cross different construction edges.
+                    self.visit_store_places(actual, output.clone(), &mut destinations);
+                    for destination in destinations {
+                        for source in sources {
+                            self.index_store(
+                                destination.clone(),
+                                call.site,
+                                StoreSource::Call(
+                                    call.args[source.parameter],
+                                    source.input.clone(),
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Both the support walk and boundary routing use the same possible
+    /// store predecessors. A route never justifies an executed write.
+    fn visit_stored_sources(
+        &mut self,
+        place: &IndexedPlace,
+        mut visit: impl FnMut(&mut Self, IndexedSite, ResultDemand, &[CallField]),
+    ) {
+        let Some(stores) = self.stores.remove(&place.local) else {
+            return;
+        };
+        for (target, site, source) in &stores {
+            let (output, input) = if let Some(tail) = place.path.strip_prefix(target.path.as_ref())
+            {
+                (&[][..], tail)
+            } else if let Some(tail) = target.path.strip_prefix(place.path.as_ref()) {
+                (tail, &[][..])
+            } else {
+                continue;
+            };
+            match source {
+                StoreSource::Write(Input::Value(value)) => {
+                    visit(
+                        self,
+                        *site,
+                        ResultDemand::Value(*value, input.into()),
+                        output,
+                    );
+                }
+                StoreSource::Write(Input::Member(receiver)) => {
+                    visit(
+                        self,
+                        *site,
+                        ResultDemand::Value(*receiver, join_selectors(&[CallField::Elem], input)),
+                        output,
+                    );
+                }
+                StoreSource::Write(Input::Jump(local)) => {
+                    visit(
+                        self,
+                        *site,
+                        ResultDemand::Place(IndexedPlace {
+                            local: *local,
+                            path: input.into(),
+                        }),
+                        output,
+                    );
+                }
+                StoreSource::Write(Input::CallResult(..)) => {
+                    // A call update is also a definition of the result local.
+                }
+                StoreSource::Call(actual, source) => {
+                    visit(
+                        self,
+                        *site,
+                        ResultDemand::Value(*actual, join_selectors(source, input)),
+                        output,
+                    );
+                }
+            }
+        }
+        self.stores.insert(place.local, stores);
+    }
+
+    fn demand_stored_sources(&mut self, place: &IndexedPlace, kind: DemandKind, node: usize) {
+        if kind.writes() && place.path.is_empty() {
+            return;
+        }
+        self.visit_stored_sources(place, |builder, site, input, _| {
+            builder.sites.entry(site).or_default().push(node);
+            match input {
+                ResultDemand::Value(value, path) => {
+                    builder.demand_value_path(value, path, kind, node)
+                }
+                ResultDemand::Place(place) => builder.demand_place(place, kind, node),
+            }
+        });
+    }
+
+    fn guard_group(&mut self) -> usize {
+        let group = self.guard_groups;
+        self.guard_groups += 1;
+        group
+    }
+
     fn collect_call_roots(&mut self) -> Result<(), BorrowCheckError> {
         let checker = self.checker;
         let expressions = &checker.module.expressions;
@@ -3815,7 +4537,90 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                         });
                         self.demand_value(actual, path, *kind, node);
                     }
+                    for &predicate in &callee.guards {
+                        let Predicate::Equal(IdentityKind::Allocation, left, right) = predicate
+                        else {
+                            continue;
+                        };
+                        let support = callee.port_supports[left.0 as usize];
+                        let Some(&node) = nodes.get(&support) else {
+                            continue;
+                        };
+                        let pair = (self.guard_group(), self.guard_group());
+                        self.projected_guard_pairs.push(pair);
+                        self.has_call_guards = true;
+                        for (port, group) in [(left, pair.0), (right, pair.1)] {
+                            let EntryPort::Value { parameter, path } =
+                                &callee.ports[port.0 as usize]
+                            else {
+                                unreachable!("allocation predicate requires a value port");
+                            };
+                            self.demand_value(
+                                call.args[*parameter],
+                                path,
+                                DemandKind::Guard(group),
+                                node,
+                            );
+                        }
+                    }
                 }
+                continue;
+            }
+            if !matches!(call.target, CallTarget::External(_)) {
+                // A read-only call's execution and reach are observable even
+                // when no support consumes its result. Don't select an
+                // unused result tuple merely to follow the continuation.
+                let contract = self.call_contracts[position];
+                let node = if (0..call.args.len()).any(|index| contract.is_mutable(index)) {
+                    self.site(call.site)
+                } else {
+                    let node = self.supports.insert();
+                    self.reach_sites.insert(call.site, node);
+                    node
+                };
+                let mut identity_types = FxHashMap::<TypeId, usize>::default();
+                let inputs: Vec<_> = call
+                    .args
+                    .iter()
+                    .map(|&actual| {
+                        let routes = self.typed_routes(expressions.expression(actual).ty);
+                        for (ty, paths) in routes.iter() {
+                            *identity_types.entry(*ty).or_default() += paths
+                                .iter()
+                                .filter(|path| {
+                                    path.last().is_none_or(|field| !field.is_collapsed())
+                                })
+                                .count();
+                        }
+                        routes
+                    })
+                    .collect();
+                let guard = DemandKind::Guard(self.guard_group());
+                for (index, (&actual, routes)) in call.args.iter().zip(&inputs).enumerate() {
+                    let writable = contract.is_mutable(index);
+                    if writable {
+                        self.demand_value(actual, &[], DemandKind::Retarget, node);
+                    }
+                    for (ty, paths) in routes.iter() {
+                        let allocation = is_heap(checker, *ty)?;
+                        for path in paths {
+                            // The collapsed family itself is not a singleton, but a
+                            // named child still has a separately observable identity.
+                            let named = path.last().is_none_or(|field| !field.is_collapsed());
+                            let kind = if allocation && named && identity_types[ty] > 1 {
+                                self.has_call_guards = true;
+                                guard
+                            } else {
+                                DemandKind::Route
+                            };
+                            self.demand_value(actual, path, kind, node);
+                            if writable && !path.is_empty() {
+                                self.demand_value(actual, path, DemandKind::Cell, node);
+                            }
+                        }
+                    }
+                }
+                self.call_inputs.insert(position, inputs);
                 continue;
             }
 
@@ -3824,7 +4629,6 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             if (0..call.args.len()).any(is_mutable) {
                 let node = self.site(call.site);
                 let member_writes = call_member_writes(call.target);
-                let source_summary = matches!(contract.returns(), CallReturns::Summary(_));
                 if let Some(&receiver) = call.args.first() {
                     for &field in member_writes {
                         self.demand_value(receiver, &[field], DemandKind::Cell, node);
@@ -3842,13 +4646,6 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                                 DemandKind::Reach(ReachKind::EntryStructure),
                                 node,
                             );
-                            if source_summary {
-                                self.demand_non_local_cells(
-                                    actual,
-                                    expressions.expression(actual).ty,
-                                    node,
-                                );
-                            }
                         }
                     }
                     self.demand_value(actual, &[], DemandKind::Value, node);
@@ -3856,36 +4653,6 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             }
         }
         Ok(())
-    }
-
-    fn demand_non_local_cells(&mut self, actual: HirValueId, ty: TypeId, node: usize) {
-        // A generated callee may settle after this support is built. Use its
-        // signature's writable selectors, not the first delivered set of edits.
-        let env = self.checker.type_environment;
-        let mut pending = vec![(ty, Vec::new())];
-        while let Some((ty, path)) = pending.pop() {
-            let _: Result<(), std::convert::Infallible> =
-                CallField::for_each_child(ty, env, |field, child| {
-                    let mut child_path = path.clone();
-                    child_path.push(field);
-                    self.demand_value(actual, &child_path, DemandKind::Cell, node);
-                    if classify_hir_type(child, env)
-                        .is_ok_and(|shape| shape.has_in_place_mutation_surface())
-                    {
-                        self.demand_value(
-                            actual,
-                            &child_path,
-                            DemandKind::Reach(ReachKind::EntryStructure),
-                            node,
-                        );
-                    }
-                    if !field.is_collapsed() {
-                        // A family owns everything below its collapsed selector.
-                        pending.push((child, child_path));
-                    }
-                    Ok(())
-                });
-        }
     }
 
     fn observe(&mut self, observation: Observation, node: usize) {
@@ -3904,6 +4671,37 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
     fn connect_compatibility(&mut self) -> (Vec<Predicate>, Vec<CompatibilityConstraint>) {
         let mut guards = std::mem::take(&mut self.demanded_roles);
         let mut broad = BTreeSet::new();
+        let mut reach_holders = BTreeMap::<usize, BTreeSet<(TypeId, PortId)>>::new();
+        for (group, ty, port) in std::mem::take(&mut self.guard_candidates) {
+            reach_holders.entry(group).or_default().insert((ty, port));
+        }
+        // A local call projects existing guard pairs, not the clique of
+        // every guard in its (possibly control-coupled) support.
+        for (left, right) in std::mem::take(&mut self.projected_guard_pairs) {
+            let left = reach_holders.remove(&left);
+            let right = reach_holders.remove(&right);
+            for &(ty, first) in left.iter().flatten() {
+                for &(_, second) in right.iter().flatten().filter(|(peer, _)| *peer == ty) {
+                    if first != second {
+                        guards.insert(Predicate::Equal(
+                            IdentityKind::Allocation,
+                            first.min(second),
+                            first.max(second),
+                        ));
+                    }
+                }
+            }
+        }
+        // Control dependencies may join the execution supports. They do
+        // not create identity observations between unrelated call sites.
+        for holders in reach_holders.into_values() {
+            let mut holders = holders.iter().peekable();
+            while let Some(&(ty, first)) = holders.next() {
+                for &(_, second) in holders.clone().take_while(|(peer, _)| *peer == ty) {
+                    guards.insert(Predicate::Equal(IdentityKind::Allocation, first, second));
+                }
+            }
+        }
         for (ty, mut terminals) in std::mem::take(&mut self.terminals_by_type) {
             if let Some(edges) = self.edges_by_value_type.get(&ty) {
                 for (&edge, incidences) in edges {
@@ -3935,7 +4733,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 &mut broad,
             );
         }
-        for key in &self.written_selectors {
+        for (key, writers) in &self.written_selectors {
             let holders = &self.selector_index[key];
             let mut candidates = holders.iter();
             let Some((&first, first_sites)) = candidates.next() else {
@@ -3964,14 +4762,16 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     self.supports.couple(holder_node, site);
                 }
             }
-            if holders.len() == 2 {
-                let last = *holders.last_key_value().expect("two indexed holders").0;
-                guards.insert(Predicate::Equal(IdentityKind::Allocation, first, last));
-            } else {
-                broad.insert(CompatibilityConstraint::Equality(
-                    IdentityKind::Allocation,
-                    holders.keys().copied().collect(),
-                ));
+            for &writer in writers {
+                for &other in holders.keys() {
+                    if writer != other {
+                        guards.insert(Predicate::Equal(
+                            IdentityKind::Allocation,
+                            writer.min(other),
+                            writer.max(other),
+                        ));
+                    }
+                }
             }
         }
         let mut remaining = Vec::new();
@@ -4066,18 +4866,37 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
     }
 
-    fn collect_result_sources(&mut self) -> BTreeMap<(bool, usize), ResultSources> {
+    fn collect_result_sources(&mut self) -> BTreeMap<StructuralOutput, ResultSources> {
         let checker = self.checker;
         let expressions = &checker.module.expressions;
         let mut sources = BTreeMap::<_, ResultSources>::new();
         let mut visited = FxHashSet::default();
         let mut work = Vec::new();
-        for &(_, error, slot, returned) in &self.snapshot.returns {
-            let result_type = expressions.expression(returned).ty;
-            work.push((
-                ResultDemand::Value(returned, Box::new([])),
-                Box::<[CallField]>::default(),
-            ));
+        let mut seeds: Vec<_> = self
+            .snapshot
+            .returns
+            .iter()
+            .map(|&(_, error, slot, returned)| {
+                (
+                    StructuralOutput::Result((error, slot)),
+                    expressions.expression(returned).ty,
+                    ResultDemand::Value(returned, Box::default()),
+                    Box::default(),
+                )
+            })
+            .collect();
+        for (parameter, &local) in self.snapshot.function.params.iter().enumerate() {
+            let place = IndexedPlace {
+                local,
+                path: Box::default(),
+            };
+            let ty = self.checker.local_types[&local];
+            self.visit_stored_sources(&place, |_, _, demand, path| {
+                seeds.push((StructuralOutput::Store(parameter), ty, demand, path.into()));
+            });
+        }
+        for (boundary, result_type, input, path) in seeds {
+            work.push((input, path));
             while let Some((demand, output)) = work.pop() {
                 count_index_work!(self.counts.reverse_visits += 1);
                 let (input_type, input) = match &demand {
@@ -4088,7 +4907,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 };
                 if self.finite_prefix(input_type, input) != input.len()
                     || self.finite_prefix(result_type, &output) != output.len()
-                    || !visited.insert(((error, slot), demand.clone(), output.clone()))
+                    || !visited.insert((boundary, demand.clone(), output.clone()))
                 {
                     continue;
                 }
@@ -4096,7 +4915,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     ResultDemand::Place(place) => {
                         if let Some(&parameter) = self.parameter_indices.get(&place.local) {
                             sources
-                                .entry((error, slot))
+                                .entry(boundary)
                                 .or_default()
                                 .0
                                 .entry(output.clone())
@@ -4106,6 +4925,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                                     input: place.path.clone(),
                                 });
                         }
+                        self.visit_stored_sources(&place, |_, _, demand, tail| {
+                            work.push((demand, join_selectors(&output, tail)));
+                        });
                         for &(_, input) in self
                             .snapshot
                             .definitions
@@ -4138,43 +4960,24 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                                             ),
                                             output.clone(),
                                         ));
-                                    } else if let CallTarget::Local(target) = call.target
-                                        && let Some(rows) =
-                                            self.callees.get(target).and_then(|callee| {
-                                                callee.result_sources.get(&outcome_slot(slot))
-                                            })
-                                    {
-                                        count_index_work!(
-                                            self.counts.reverse_visits += place.path.len() + 1
+                                    } else if matches!(
+                                        self.call_contracts[position].returns(),
+                                        CallReturns::Summary(_)
+                                    ) {
+                                        self.visit_result_routes(
+                                            position,
+                                            slot,
+                                            &place,
+                                            |_, actual, source, output_tail, input_tail| {
+                                                work.push((
+                                                    ResultDemand::Value(
+                                                        actual,
+                                                        join_selectors(&source.input, input_tail),
+                                                    ),
+                                                    join_selectors(&output, output_tail),
+                                                ));
+                                            },
                                         );
-                                        for (source, output_tail, input_tail) in
-                                            rows.select(&place.path)
-                                        {
-                                            count_index_work!(self.counts.reverse_visits += 1);
-                                            let actual = ResultDemand::Value(
-                                                call.args[source.parameter],
-                                                join_selectors(&source.input, input_tail),
-                                            );
-                                            work.push((
-                                                actual,
-                                                join_selectors(&output, output_tail),
-                                            ));
-                                        }
-                                    } else if let CallReturns::Summary(summary) =
-                                        self.call_contracts[position].returns()
-                                    {
-                                        for (source, output_tail, input_tail) in
-                                            ResultSources::from_settled_call(summary, slot)
-                                                .select(&place.path)
-                                        {
-                                            work.push((
-                                                ResultDemand::Value(
-                                                    call.args[source.parameter],
-                                                    join_selectors(&source.input, input_tail),
-                                                ),
-                                                join_selectors(&output, output_tail),
-                                            ));
-                                        }
                                     }
                                     continue;
                                 }
@@ -4266,6 +5069,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
 
     fn finite_prefix(&mut self, mut ty: TypeId, path: &[CallField]) -> usize {
         self.path_ancestors.clear();
+        let mut in_family = false;
         for (index, &selector) in path.iter().enumerate() {
             if self.path_ancestors.contains(&ty) {
                 return index;
@@ -4273,7 +5077,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             let Some(child) = selector.type_child(ty, self.checker.type_environment) else {
                 return index;
             };
-            if index + 1 != path.len() {
+            if !in_family && selector.is_collapsed() {
+                // The typed family keeps its own finite child layout, even
+                // when its root repeats a named ancestor outside the family.
+                in_family = true;
+                self.path_ancestors.clear();
+            } else if index + 1 != path.len() {
                 self.path_ancestors.push(ty);
             }
             ty = child;
@@ -4281,18 +5090,102 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         path.len()
     }
 
-    fn seal(mut self, transfer: Rc<SparseTransferIndex>) -> SparseFunction {
-        let result_sources = self.collect_result_sources();
+    fn canonicalize_ports(
+        &mut self,
+        guards: &mut [Predicate],
+        compatibility: &mut [CompatibilityConstraint],
+    ) {
+        if self.ports.windows(2).all(|ports| ports[0] < ports[1]) {
+            return;
+        }
+        let mut indexed: Vec<_> = std::mem::take(&mut self.ports)
+            .into_iter()
+            .enumerate()
+            .collect();
+        indexed.sort_unstable_by(|left, right| left.1.cmp(&right.1));
+        let mut ids = vec![PortId(0); indexed.len()];
+        for (new, (old, _)) in indexed.iter().enumerate() {
+            ids[*old] = PortId(new as u32);
+        }
+        let edges = indexed.partition_point(|(_, port)| !matches!(port, EntryPort::Edge(..)));
+        for (_, port) in &mut indexed[edges..] {
+            let EntryPort::Edge(holder, _) = port else {
+                unreachable!("edge port partition")
+            };
+            *holder = ids[holder.0 as usize];
+        }
+        indexed[edges..].sort_unstable_by(|left, right| left.1.cmp(&right.1));
+        for (new, (old, _)) in indexed.iter().enumerate().skip(edges) {
+            ids[*old] = PortId(new as u32);
+        }
+        let old_nodes = std::mem::take(&mut self.port_nodes);
+        self.port_nodes = indexed.iter().map(|(old, _)| old_nodes[*old]).collect();
+        self.ports = indexed.into_iter().map(|(_, port)| port).collect();
+        let map = |port: PortId| ids[port.0 as usize];
+        for guard in guards.iter_mut() {
+            *guard = match *guard {
+                Predicate::Role(port, role) => Predicate::Role(map(port), role),
+                Predicate::Equal(kind, left, right) => {
+                    let (left, right) = (map(left), map(right));
+                    Predicate::Equal(kind, left.min(right), left.max(right))
+                }
+                Predicate::Writable(port) => Predicate::Writable(map(port)),
+                Predicate::DerivedFrom(value, wrapper) => {
+                    Predicate::DerivedFrom(map(value), map(wrapper))
+                }
+            };
+        }
+        guards.sort_unstable();
+        for constraint in compatibility.iter_mut() {
+            let (CompatibilityConstraint::Equality(_, ports)
+            | CompatibilityConstraint::Reach(ports)) = constraint;
+            for port in ports.iter_mut() {
+                *port = map(*port);
+            }
+            ports.sort_unstable();
+        }
+        compatibility.sort_unstable();
+    }
+
+    fn seal(
+        mut self,
+        transfer: Rc<SparseTransferIndex>,
+        dependencies_acyclic: bool,
+    ) -> SparseFunction {
+        let boundary_sources = self.collect_result_sources();
         self.drain_demands();
         #[cfg(test)]
         let mut conditional = Vec::new();
-        self.connect_control(
-            #[cfg(test)]
-            &mut conditional,
-        );
+        if self.linear {
+            self.connect_linear_operands();
+        } else {
+            self.connect_control(
+                #[cfg(test)]
+                &mut conditional,
+            );
+        }
         self.drain_demands();
         self.connect_local_accesses();
-        let (guards, compatibility) = self.connect_compatibility();
+        let (mut guards, mut compatibility) = self.connect_compatibility();
+        self.canonicalize_ports(&mut guards, &mut compatibility);
+        let linear_contracts = self.linear.then(|| {
+            let parameters = &self.checker.public_call_summaries[&self.snapshot.function.id].parameters;
+            let expressions = &self.checker.module.expressions;
+            self.snapshot.calls.iter().enumerate().map(|(position, call)| {
+                let scheduled = self.call_operand_schedule(call);
+                let whole_shared_loads: Box<[_]> = call.args.iter().enumerate().map(|(index, &actual)| {
+                    !self.call_contracts[position].is_mutable(index)
+                        && scheduled.is_none_or(|site| site.stages().all(|stage|
+                            stage.key.abi_slot as usize != index))
+                        && matches!(expressions.expression(actual).kind, HirExpressionKind::Load(place)
+                            if place.projections.is_empty()
+                                && self.parameter_indices.get(&place.root).is_some_and(|&parameter|
+                                    parameters[parameter].access == PublicCallParameterAccess::Shared))
+                }).collect();
+                let projected = self.projected_local_call(position);
+                (whole_shared_loads, projected)
+            }).collect::<Vec<_>>()
+        });
         let mut tested_wrappers = BTreeSet::new();
         for &predicate in &guards {
             if let Predicate::Role(port, _) = predicate {
@@ -4351,7 +5244,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             .into_iter()
             .map(|(key, node)| (key, support_of(node)))
             .collect();
-        let port_supports: Vec<_> = self
+        let port_supports: Rc<[_]> = self
             .port_nodes
             .iter()
             .copied()
@@ -4360,8 +5253,13 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         let mut support_positions = BTreeMap::<_, Vec<_>>::new();
         #[cfg(test)]
         let mut operations = BTreeMap::new();
-        for (site, nodes) in self.sites {
-            let mut supports: Vec<_> = nodes.into_iter().map(&mut support_of).collect();
+        for (site, nodes) in self
+            .snapshot
+            .blocks
+            .iter()
+            .flat_map(|block| self.sites.range((block.0, 0)..=(block.0, usize::MAX)))
+        {
+            let mut supports: Vec<_> = nodes.iter().copied().map(&mut support_of).collect();
             supports.sort_unstable();
             supports.dedup();
             for &support in &supports {
@@ -4371,7 +5269,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     .push(site.1);
             }
             #[cfg(test)]
-            operations.insert(site, supports.into_boxed_slice());
+            operations.insert(*site, supports.into_boxed_slice());
         }
         #[cfg(test)]
         let conditional_supports = conditional.into_iter().map(&mut support_of).collect();
@@ -4379,6 +5277,24 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             .result_nodes
             .into_iter()
             .map(|(slot, node)| (slot, support_of(node)))
+            .collect();
+        let mut reach_sites: InlineVec<_> = self
+            .reach_sites
+            .into_iter()
+            .map(|((block, position), node)| {
+                let orders = &transfer.blocks[&BlockId(block)];
+                let order = orders
+                    .statements
+                    .get(position)
+                    .copied()
+                    .unwrap_or(orders.terminator);
+                (order, node)
+            })
+            .collect();
+        reach_sites.sort_unstable_by_key(|&(order, _)| order);
+        let reach_supports: BTreeMap<_, _> = reach_sites
+            .into_iter()
+            .map(|(order, node)| (order, support_of(node)))
             .collect();
         let mut call_components = BTreeMap::<_, BTreeMap<usize, Vec<SupportId>>>::new();
         for ((block, position), callee, node) in self.call_components {
@@ -4393,6 +5309,81 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             components.sort_unstable();
             components.dedup();
         }
+        let linear = linear_contracts.map(|contracts| {
+            let block = self.snapshot.function.entry;
+            let orders = &transfer.blocks[&block];
+            let mut calls = BTreeMap::<_, Vec<_>>::new();
+            for &call @ (position, _) in &orders.structural_calls {
+                if let Some(&owner) = reach_supports.get(&orders.statements[position]) {
+                    calls.entry(owner).or_default().push(call);
+                }
+            }
+            for (&(support, _), positions) in &support_positions {
+                let owned = calls.entry(support).or_default();
+                for &position in positions {
+                    if let Ok(found) = orders
+                        .structural_calls
+                        .binary_search_by_key(&position, |&(site, _)| site)
+                    {
+                        owned.push(orders.structural_calls[found]);
+                    }
+                }
+                owned.sort_unstable();
+                owned.dedup();
+            }
+            calls.retain(|_, owned| !owned.is_empty());
+            let mut projected_calls = BTreeMap::new();
+            for (&(site, _), (_, projected)) in orders.structural_calls.iter().zip(&contracts) {
+                if let Some(projected) = projected {
+                    projected_calls.insert(site, Rc::clone(&projected.port_supports));
+                }
+            }
+            let pure = calls
+                .iter()
+                .filter_map(|(&support, owned)| {
+                    let [(site, _)] = owned.as_slice() else {
+                        return None;
+                    };
+                    let at = orders
+                        .structural_calls
+                        .binary_search_by_key(site, |&(site, _)| site)
+                        .ok()?;
+                    let (whole_shared_loads, projected) = &contracts[at];
+                    let positions = support_positions
+                        .get(&(support, block))
+                        .map_or(&[][..], Vec::as_slice);
+                    if positions.is_empty() {
+                        return whole_shared_loads
+                            .iter()
+                            .all(|&shared| shared)
+                            .then_some(support);
+                    }
+                    let selected = call_components.get(&(support, block))?.get(site)?;
+                    // A sibling mutable/staged operand is not a reason to
+                    // enumerate this gate: its routes are assigned at the
+                    // operand's acquisition and coupled on caller incidence.
+                    (positions == [*site]
+                        && projected.is_some_and(|callee| {
+                            let plan = callee.linear.as_ref().expect("projected linear callee");
+                            selected.iter().all(|id| plan.pure.contains(id))
+                                && callee
+                                    .envelope
+                                    .iter()
+                                    .filter(|(_, owner)| selected.binary_search(owner).is_ok())
+                                    .all(|(&(parameter, _, _), _)| whole_shared_loads[parameter])
+                        }))
+                    .then_some(support)
+                })
+                .collect();
+            LinearReplay {
+                calls: calls
+                    .into_iter()
+                    .map(|(id, calls)| (id, calls.into_boxed_slice()))
+                    .collect(),
+                projected_calls,
+                pure,
+            }
+        });
         let support_count = support_indices.len();
         let mut ports_by_support = vec![Vec::new(); support_count];
         for (port, &support) in port_supports.iter().enumerate() {
@@ -4400,7 +5391,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
         // An observed edge needs its holder in the predecessor even when two
         // independent supports only share a read of that holder.
-        for (port, &support) in self.ports.iter().zip(&port_supports) {
+        for (port, &support) in self.ports.iter().zip(port_supports.iter()) {
             if let EntryPort::Edge(holder, _) = *port {
                 ports_by_support[support.0 as usize].push(holder);
             }
@@ -4437,6 +5428,30 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 }
                 _ => false,
             });
+        let structural_call_reach = self.snapshot.calls.iter().all(|call| {
+            matches!(call.target, CallTarget::External(_))
+                || matches!(call.target, CallTarget::Local(callee)
+                    if matches!(call.continuation, CallContinuation::Statement)
+                        && self.callees.get(callee).is_some_and(|callee| callee.total))
+        });
+        let call_routes = self
+            .snapshot
+            .calls
+            .iter()
+            .map(|call| {
+                let block = &transfer.blocks[&BlockId(call.site.0)];
+                CallRoute {
+                    order: block
+                        .statements
+                        .get(call.site.1)
+                        .copied()
+                        .unwrap_or(block.terminator),
+                    target: call.target.clone(),
+                    args: call.args.into(),
+                    continuation: call.continuation,
+                }
+            })
+            .collect();
         #[cfg(feature = "benchmark_counters")]
         self.counts.record(self.ports.len());
         SparseFunction {
@@ -4456,15 +5471,156 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 .map(|(key, positions)| (key, positions.into_boxed_slice()))
                 .collect(),
             call_components,
+            reach_supports,
+            linear,
             #[cfg(test)]
             conditional_supports,
             #[cfg(test)]
             counts: self.counts,
             transfer,
             envelope,
-            result_sources,
+            boundary_sources,
+            compatibility,
+            call_routes,
+            structural_call_reach,
             total,
+            dependencies_acyclic,
         }
+    }
+
+    fn projected_local_call(&self, position: usize) -> Option<&'a SparseFunction> {
+        let call = &self.snapshot.calls[position];
+        let CallTarget::Local(target) = call.target else {
+            return None;
+        };
+        let callee = self.callees.get(target)?;
+        if !self.linear || callee.linear.is_none() {
+            return None;
+        }
+        let staged = self
+            .call_operand_schedule(call)
+            .is_some_and(|site| site.stages().next().is_some());
+        let mutable =
+            (0..call.args.len()).any(|index| self.call_contracts[position].is_mutable(index));
+        // A prefix without any certified operand route cannot be assigned
+        // to an independently projected mutable component.
+        (!staged && !mutable
+            || (0..call.args.len()).all(|parameter| {
+                callee
+                    .envelope
+                    .range((parameter, Box::default(), DemandKind::Value)..)
+                    .next()
+                    .is_some_and(|(&(index, _, _), _)| index == parameter)
+            }))
+        .then_some(callee)
+    }
+
+    fn call_operand_schedule(&self, call: &IndexedCall<'_>) -> Option<&'a CallOperandSite> {
+        let block_id = BlockId(call.site.0);
+        let block = &self.checker.module.blocks[self.checker.block_index_by_id[&block_id]];
+        let schedule = self.checker.module.side_table.call_operands();
+        block
+            .statements
+            .get(call.site.1)
+            .and_then(|statement| {
+                schedule.at_dispatch(CallOperandDispatch::Statement(statement.id))
+            })
+            .and_then(|site| schedule.site(site))
+    }
+
+    fn connect_linear_operands(&mut self) {
+        let block_id = self.snapshot.function.entry;
+        let block = &self.checker.module.blocks[self.checker.block_index_by_id[&block_id]];
+        let schedule = self.checker.module.side_table.call_operands();
+        let stage_positions: FxHashMap<_, _> = block
+            .statements
+            .iter()
+            .enumerate()
+            .filter_map(|(position, statement)| {
+                schedule
+                    .at_stage(statement.id)
+                    .map(|_| (statement.id, position))
+            })
+            .collect();
+        for (position, call) in self.snapshot.calls.iter().enumerate() {
+            if let Some(callee) = self.projected_local_call(position) {
+                let nodes: BTreeMap<_, _> = self
+                    .call_components
+                    .iter()
+                    .filter(|&&(site, _, _)| site == call.site)
+                    .map(|&(_, support, node)| (support, node))
+                    .collect();
+                if !nodes.is_empty() {
+                    // Passing the same actual to two callee components must
+                    // keep those selections joint in the caller.
+                    for (&(parameter, _, _), support) in &callee.envelope {
+                        if let Some(&node) = nodes.get(support) {
+                            self.demand_value(call.args[parameter], &[], DemandKind::Route, node);
+                        }
+                    }
+                    for stage in self
+                        .call_operand_schedule(call)
+                        .into_iter()
+                        .flat_map(CallOperandSite::stages)
+                    {
+                        let parameter = stage.key.abi_slot as usize;
+                        let site = (call.site.0, stage_positions[&stage.statement]);
+                        let mut owners = InlineVec::Empty;
+                        for (&(index, _, _), support) in &callee.envelope {
+                            if index == parameter
+                                && let Some(&node) = nodes.get(support)
+                                && !owners.contains(&node)
+                            {
+                                owners.push(node);
+                            }
+                        }
+                        for node in owners {
+                            self.connect_linear_stage(stage, site, node);
+                        }
+                    }
+                    continue;
+                }
+            }
+            let node = *self
+                .reach_sites
+                .entry(call.site)
+                .or_insert_with(|| self.supports.insert());
+            if let Some(effects) = self.sites.get(&call.site) {
+                for &other in effects {
+                    self.supports.couple(node, other);
+                }
+            }
+            // A call can retain storage or a loan through an operand even
+            // when that route has no candidate equality predicate.
+            for &actual in call.args {
+                self.demand_value(actual, &[], DemandKind::Route, node);
+            }
+            for stage in self
+                .call_operand_schedule(call)
+                .into_iter()
+                .flat_map(CallOperandSite::stages)
+            {
+                self.connect_linear_stage(
+                    stage,
+                    (call.site.0, stage_positions[&stage.statement]),
+                    node,
+                );
+            }
+        }
+    }
+
+    fn connect_linear_stage(&mut self, stage: &CallOperandStage, site: (u32, usize), node: usize) {
+        let roots = self.sites.entry(site).or_default();
+        for &other in roots.iter() {
+            self.supports.couple(node, other);
+        }
+        roots.push(node);
+        let demand = match stage.kind {
+            CallOperandStageKind::Whole => DemandKind::Retarget,
+            CallOperandStageKind::ProjectedPin => DemandKind::Cell,
+            _ => DemandKind::Value,
+        };
+        self.demand_value(stage.presentation, &[], demand, node);
     }
 
     fn connect_control(&mut self, #[cfg(test)] conditional: &mut Vec<usize>) {
@@ -4488,7 +5644,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         ) {
             // Iterations can share a trip count or skip a reconvergence.
             // Couple their state until there is a local recurrence proof.
-            let mut sites = self.sites.values().flatten().copied();
+            let mut sites = self
+                .sites
+                .values()
+                .flatten()
+                .chain(self.reach_sites.values())
+                .copied();
             if let Some(first) = sites.next() {
                 for site in sites {
                     count_index_work!(self.counts.support_candidates += 1);
@@ -4524,12 +5685,18 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     affected.push(first);
                 } else {
                     affected.extend(self.sites.values().flatten().copied());
+                    affected.extend(self.reach_sites.values().copied());
                     joined_to_exit = affected.first().copied();
                 }
             } else {
                 if let Some(nodes) = self.sites.get(&(block.0, branch_block.statements.len())) {
                     affected.extend(nodes);
                 }
+                affected.extend(
+                    self.reach_sites
+                        .range((block.0, 0)..=(block.0, usize::MAX))
+                        .map(|(_, &node)| node),
+                );
                 work.extend_from_slice(successors);
                 while let Some(next) = work.pop() {
                     count_index_work!(self.counts.reverse_visits += 1);
@@ -4544,6 +5711,11 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                         self.sites
                             .range((block.0, 0)..=(block.0, usize::MAX))
                             .flat_map(|(_, nodes)| nodes.iter().copied()),
+                    );
+                    affected.extend(
+                        self.reach_sites
+                            .range((block.0, 0)..=(block.0, usize::MAX))
+                            .map(|(_, &node)| node),
                     );
                     work.extend_from_slice(&cfg.successors[next]);
                 }
@@ -4804,117 +5976,52 @@ impl SparseFunction {
             .any(|&id| remap.get(id) != Some(id))
     }
 
-    pub(in crate::compiler_frontend::analysis::borrow_checker::metadata) fn into_support_schema(
-        self,
-    ) -> DisplacedSupportSchema {
-        DisplacedSupportSchema {
-            port_supports: self.port_supports,
-            support_count: self.support_count,
-            result_supports: self.result_supports,
-            operations_by_support: self.operations_by_support,
-            envelope: self.envelope,
-        }
-    }
-}
-
-impl DisplacedSupportSchema {
-    /// Match old support descriptors in the new schema. New anchors may be added, but
-    /// every old support must keep a unique image and each old site's membership must agree.
-    pub(in crate::compiler_frontend::analysis::borrow_checker::metadata) fn embed_supports(
+    pub(in crate::compiler_frontend::analysis::borrow_checker::metadata) fn same_canonical_schema(
         &self,
-        next: &SparseFunction,
-        port_embedding: &[PortId],
-    ) -> Option<Vec<SupportId>> {
-        if self.support_count > next.support_count
-            || self.port_supports.len() != port_embedding.len()
-        {
-            return None;
+        other: &Self,
+    ) -> bool {
+        fn sites<'a, T>(
+            index: &SparseFunction,
+            entries: &'a BTreeMap<(SupportId, BlockId), T>,
+        ) -> BTreeMap<(SupportId, OrderKey), &'a T> {
+            entries
+                .iter()
+                .map(|(&(support, block), value)| {
+                    ((support, index.transfer.blocks[&block].terminator), value)
+                })
+                .collect()
         }
-        let mut image = vec![None; self.support_count];
-        let mut preimage = vec![None; next.support_count];
-        let mut bind = |old: SupportId, new: SupportId| {
-            let image = &mut image[old.0 as usize];
-            let preimage = &mut preimage[new.0 as usize];
-            if image.is_some_and(|id| id != new) || preimage.is_some_and(|id| id != old) {
-                return None;
-            }
-            *image = Some(new);
-            *preimage = Some(old);
-            Some(())
-        };
-        for (&before, &port) in self.port_supports.iter().zip(port_embedding) {
-            bind(before, *next.port_supports.get(port.0 as usize)?)?;
-        }
-        for (slot, &before) in &self.result_supports {
-            bind(before, *next.result_supports.get(slot)?)?;
-        }
-        for (key, &before) in &self.envelope {
-            bind(before, *next.envelope.get(key)?)?;
-        }
-
-        // Build each support's descriptor over the old sites only. New operation demands
-        // can introduce sites, but cannot change membership at an already indexed site.
-        let mut old_sites = FxHashSet::default();
-        let mut previous = vec![Vec::new(); self.support_count];
-        for (&(support, block), positions) in &self.operations_by_support {
-            let descriptor = &mut previous[support.0 as usize];
-            for &position in positions.iter() {
-                let site = (block, position);
-                old_sites.insert(site);
-                descriptor.push(site);
-            }
-        }
-        let mut current = vec![Vec::new(); next.support_count];
-        for (&(support, block), positions) in &next.operations_by_support {
-            current[support.0 as usize].extend(
-                positions
-                    .iter()
-                    .map(|&position| (block, position))
-                    .filter(|site| old_sites.contains(site)),
-            );
-        }
-        let mut unmatched = FxHashMap::default();
-        for (id, sites) in current.iter().enumerate() {
-            if preimage[id].is_none() {
-                unmatched
-                    .entry(sites.as_slice())
-                    .and_modify(|candidate| *candidate = None)
-                    .or_insert(Some(SupportId(id as u32)));
-            }
-        }
-        for (image, sites) in image.iter_mut().zip(&previous) {
-            if let Some(id) = *image {
-                if sites != &current[id.0 as usize] {
-                    return None;
-                }
-            } else {
-                *image = Some(unmatched.remove(sites.as_slice())??);
-            }
-        }
-        image.into_iter().collect()
+        self.ports == other.ports
+            && self.port_supports == other.port_supports
+            && self.ports_by_support == other.ports_by_support
+            && self.support_count == other.support_count
+            && self.guards == other.guards
+            && self.compatibility == other.compatibility
+            && self.tested_wrappers == other.tested_wrappers
+            && self.validation_parameters == other.validation_parameters
+            && self.result_supports == other.result_supports
+            && self.boundary_sources == other.boundary_sources
+            && self.envelope == other.envelope
+            && self.callees == other.callees
+            && self.call_routes == other.call_routes
+            && self.reach_supports == other.reach_supports
+            && self.linear == other.linear
+            && self.total == other.total
+            && self.dependencies_acyclic == other.dependencies_acyclic
+            && self.structural_call_reach == other.structural_call_reach
+            && sites(self, &self.operations_by_support)
+                == sites(other, &other.operations_by_support)
+            && sites(self, &self.call_components) == sites(other, &other.call_components)
     }
 }
 
 impl SparseFunction {
     #[cfg(test)]
-    pub(in crate::compiler_frontend::analysis::borrow_checker) fn entry_ports(
-        &self,
-    ) -> &[EntryPort] {
-        &self.ports
-    }
-
-    #[cfg(test)]
     pub(in crate::compiler_frontend::analysis::borrow_checker) fn build_sparse(
         checker: &BorrowChecker<'_>,
     ) -> Result<FxHashMap<FunctionId, SparseFunction>, BorrowCheckError> {
         let mut indices = FxHashMap::default();
-        Self::build_sparse_for(
-            checker,
-            0..checker.module.functions.len(),
-            &mut indices,
-            |_| false,
-            |_, _, _, _| {},
-        )?;
+        Self::build_sparse_for(checker, 0..checker.module.functions.len(), &mut indices)?;
         Ok(indices)
     }
 
@@ -4922,10 +6029,9 @@ impl SparseFunction {
         checker: &BorrowChecker<'_>,
         positions: impl IntoIterator<Item = usize>,
         indices: &mut FxHashMap<FunctionId, Self>,
-        reuse_coordinates: impl Fn(FunctionId) -> bool,
-        mut on_build: impl FnMut(FunctionId, Option<Self>, &Self, bool),
     ) -> Result<(), BorrowCheckError> {
         let mut fields = FxHashMap::default();
+        let mut declaration_routes = FxHashMap::default();
         for layout in &checker.module.structs {
             for (position, field) in layout.fields.iter().enumerate() {
                 fields.insert(field.id, CallField::Field(position as u32));
@@ -4937,14 +6043,7 @@ impl SparseFunction {
             .collect::<Result<Vec<_>, _>>()?;
         let transfer_indices = snapshots
             .iter()
-            .map(|snapshot| {
-                if reuse_coordinates(snapshot.function.id)
-                    && let Some(index) = indices.get(&snapshot.function.id)
-                {
-                    return Ok(Rc::clone(&index.transfer));
-                }
-                SparseTransferIndex::new(checker, snapshot).map(Rc::new)
-            })
+            .map(|snapshot| SparseTransferIndex::new(checker, snapshot).map(Rc::new))
             .collect::<Result<Vec<_>, _>>()?;
         let mut callers = FxHashMap::<FunctionId, Vec<usize>>::default();
         for (caller, snapshot) in snapshots.iter().enumerate() {
@@ -4995,10 +6094,51 @@ impl SparseFunction {
         while let Some(position) = work.pop_front() {
             pending[position] = false;
             let snapshot = &snapshots[position];
-            let mut builder = DemandBuilder::new(checker, snapshot, &fields, indices);
+            // The local ready queue excludes cached callees. A selected
+            // cycle cannot prove acyclicity using stale members, and a
+            // cached cycle must withhold the same proof as a rebuilt one.
+            let dependencies_acyclic = unscheduled_dependencies[position] == 0
+                && snapshot.calls.iter().all(|call| match call.target {
+                    CallTarget::Local(callee) => indices
+                        .get(callee)
+                        .is_some_and(|index| index.dependencies_acyclic),
+                    _ => true,
+                });
+            let mut builder =
+                DemandBuilder::new(checker, snapshot, &fields, indices, &mut declaration_routes);
             builder.collect_call_roots()?;
+            if builder.has_call_guards && snapshot.blocks.len() == 1 && dependencies_acyclic {
+                let block =
+                    &checker.module.blocks[checker.block_index_by_id[&snapshot.function.entry]];
+                let schedule = checker.module.side_table.call_operands();
+                let mut dispatches = None;
+                builder.linear = matches!(block.terminator, HirTerminator::Return(_))
+                    && block.statements.iter().all(|statement| {
+                        let Some(stage) = schedule.at_stage(statement.id) else {
+                            return true;
+                        };
+                        let Some(CallOperandDispatch::Statement(dispatch)) =
+                            schedule.site(stage.key.site).and_then(|site| site.dispatch)
+                        else {
+                            return false;
+                        };
+                        dispatches
+                            .get_or_insert_with(|| {
+                                block
+                                    .statements
+                                    .iter()
+                                    .filter_map(|candidate| {
+                                        matches!(candidate.kind, HirStatementKind::Call { .. })
+                                            .then_some(candidate.id)
+                                    })
+                                    .collect::<FxHashSet<_>>()
+                            })
+                            .contains(&dispatch)
+                    });
+            }
             builder.collect_roots();
-            let index = builder.seal(Rc::clone(&transfer_indices[position]));
+            builder.collect_stores();
+            let index = builder.seal(Rc::clone(&transfer_indices[position]), dependencies_acyclic);
             let id = snapshot.function.id;
             let entry = indices.entry(id);
             let previous = match &entry {
@@ -5014,17 +6154,21 @@ impl SparseFunction {
             };
             let changed = previous.is_none_or(|old| {
                 old.envelope != index.envelope
-                    || old.result_sources != index.result_sources
+                    || old.boundary_sources != index.boundary_sources
+                    || old.guards != index.guards
                     // Callers project result rows by the callee's exact support ordinal.
                     || old.result_supports != index.result_supports
+                    || old.linear != index.linear
                     || old.total != index.total
+                    || old.dependencies_acyclic != index.dependencies_acyclic
             });
             match entry {
                 Entry::Occupied(mut entry) => {
-                    let previous = entry.insert(index);
-                    on_build(id, Some(previous), entry.get(), changed);
+                    entry.insert(index);
                 }
-                Entry::Vacant(entry) => on_build(id, None, entry.insert(index), changed),
+                Entry::Vacant(entry) => {
+                    entry.insert(index);
+                }
             }
             if changed && let Some(callers) = callers.get(&snapshot.function.id) {
                 for &caller in callers {
@@ -5035,19 +6179,6 @@ impl SparseFunction {
             }
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-impl SparseFunction {
-    pub(in crate::compiler_frontend::analysis::borrow_checker) fn only_result_supports_changed(
-        &self,
-        prior: &Self,
-    ) -> bool {
-        self.envelope == prior.envelope
-            && self.result_sources == prior.result_sources
-            && self.total == prior.total
-            && self.result_supports != prior.result_supports
     }
 }
 

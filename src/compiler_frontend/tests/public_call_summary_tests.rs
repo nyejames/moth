@@ -134,10 +134,7 @@ fn typed_guard_rejects_inconsistent_equations_and_keeps_broad_preserve() {
     let preserve = Lane::Returning(Product::default());
     let joined = preserve.union(&effect);
     assert_eq!(joined, effect.union(&preserve));
-    assert_eq!(
-        joined.for_presentation(|_| false),
-        Some(&Product::default())
-    );
+    assert_eq!(joined.for_presentation(|_| false), Some(Product::default()));
     assert_eq!(
         joined.for_presentation(|_| true).unwrap().components()[0].alternatives,
         [Post::default(), binary_effect(0)]
@@ -254,6 +251,7 @@ fn pending_differs_from_nonreturning_call_with_executed_permission() {
         permissions: vec![PermissionRequirement {
             target: PermissionTarget::Cell(PortId(0)),
             guard: Guard::default(),
+            prefix: None,
         }],
         ..bottom.clone()
     };
@@ -274,6 +272,7 @@ fn executed_permission_only_widening_is_visible_and_guarded() {
     let guarded = |truth| PermissionRequirement {
         target: terminal.clone(),
         guard: Guard::new([(slot, truth)]).unwrap(),
+        prefix: None,
     };
     let before = TypedCallAllocationFacts {
         ports: vec![EntryPort::Wrapper(0), EntryPort::Terminal(0)],
@@ -299,6 +298,7 @@ fn executed_permission_only_widening_is_visible_and_guarded() {
         permissions: vec![PermissionRequirement {
             target: terminal,
             guard: Guard::default(),
+            prefix: None,
         }],
         ..before.clone()
     };
@@ -307,7 +307,7 @@ fn executed_permission_only_widening_is_visible_and_guarded() {
 }
 
 #[test]
-fn port_growth_remaps_permission_targets_and_guards() {
+fn typed_transition_rejects_renumbered_permission_coordinates() {
     let facts = |ports, wrapper, target| TypedCallAllocationFacts {
         ports,
         support_count: 1,
@@ -315,6 +315,7 @@ fn port_growth_remaps_permission_targets_and_guards() {
             target: PermissionTarget::Cell(PortId(target)),
             guard: Guard::new([(Predicate::Role(PortId(wrapper), Role::ProjectedAlias), true)])
                 .unwrap(),
+            prefix: None,
         }],
         ..Default::default()
     };
@@ -328,32 +329,166 @@ fn port_growth_remaps_permission_targets_and_guards() {
         1,
         2,
     );
-    let check_growth = |next: &TypedCallAllocationFacts| {
-        old.validate_port_growth(next, |ports, support_count| {
-            assert_eq!(ports, [PortId(1), PortId(2)]);
-            assert_eq!(support_count, 1);
-            Some(vec![SupportId(0)])
-        })
-        .expect("the new port layout strictly grows")
-    };
-    assert!(check_growth(&grown).is_ok());
-    let wrong_guard = TypedCallAllocationFacts {
-        permissions: vec![PermissionRequirement {
-            target: PermissionTarget::Cell(PortId(2)),
-            guard: Guard::new([(Predicate::Role(PortId(1), Role::WholeAlias), true)]).unwrap(),
-        }],
-        ..grown.clone()
-    };
-    assert!(check_growth(&wrong_guard).is_err());
-    let missing = TypedCallAllocationFacts {
-        permissions: Vec::new(),
-        ..grown
-    };
+    let shape = old.shape(&[PublicCallParameterAccess::Mutable], Some(0), false);
+    assert!(old.validate(&shape).is_ok());
     assert!(
-        old.validate_port_growth(&missing, |_, _| None)
-            .unwrap()
-            .is_err()
+        grown
+            .validate(&grown.shape(shape.parameters, Some(0), false))
+            .is_ok()
     );
+    assert!(validate_typed_allocation_transition(Some(&old), Some(&grown), &shape).is_err());
+}
+
+#[test]
+fn formerly_coupled_stores_keep_each_guarded_row_on_one_schema() {
+    use super::super::public_call_summary::typed::Layout;
+
+    struct SplitLayout;
+    impl Layout for SplitLayout {
+        type Type = CanonicalBuiltinType;
+
+        fn parameter(&self, index: usize) -> Option<CallEndpoint<Self::Type>> {
+            let ty = match index {
+                0..=2 => CanonicalBuiltinType::Bool,
+                3 => CanonicalBuiltinType::String,
+                _ => return None,
+            };
+            self.stable(&CanonicalTypeIdentity::Builtin(ty))
+        }
+
+        fn result(&self, _: bool, _: usize) -> Option<CallEndpoint<Self::Type>> {
+            None
+        }
+
+        fn child(&self, _: &Self::Type, _: CallField) -> Option<CallEndpoint<Self::Type>> {
+            None
+        }
+
+        fn stable(&self, ty: &CanonicalTypeIdentity) -> Option<CallEndpoint<Self::Type>> {
+            let CanonicalTypeIdentity::Builtin(ty) = ty else {
+                return None;
+            };
+            Some(CallEndpoint {
+                ty: *ty,
+                allocation: *ty == CanonicalBuiltinType::String,
+            })
+        }
+
+        fn children(&self, _: &Self::Type, _: &mut dyn FnMut(CallEndpoint<Self::Type>)) {}
+    }
+
+    let shape = Shape {
+        parameters: &[
+            PublicCallParameterAccess::Mutable,
+            PublicCallParameterAccess::Mutable,
+            PublicCallParameterAccess::Shared,
+            PublicCallParameterAccess::Mutable,
+        ],
+        ports: &[
+            EntryPort::Terminal(0),
+            EntryPort::Terminal(1),
+            EntryPort::Value {
+                parameter: 2,
+                path: Box::new([]),
+            },
+            EntryPort::Value {
+                parameter: 3,
+                path: Box::new([]),
+            },
+        ],
+        support_count: 1,
+        success_slots: Some(0),
+        error_slot: false,
+    };
+    let guarded = |truth, alternatives| {
+        Lane::guarded(
+            Guard::new([(Predicate::Writable(PortId(3)), truth)]).unwrap(),
+            Product::new(vec![Component {
+                support: SupportId(0),
+                alternatives,
+            }])
+            .unwrap(),
+        )
+    };
+    let mut first = binary_effect(0);
+    let mut value = scalar(ScalarSource::EntryValue(PortId(2)));
+    value.access.restriction = Some(Permission::ReadOnly);
+    value.dependencies = vec![ReceiverDependency::Known(vec![ObjectRef::Entry(PortId(3))])];
+    first.cells.push((
+        CellPort::Terminal(PortId(1)),
+        CellPost::Replace(vec![Some(value.clone())]),
+    ));
+    let other = binary_effect(1);
+    let facts = |yes| TypedCallAllocationFacts {
+        ports: shape.ports.to_vec(),
+        support_count: shape.support_count,
+        success: guarded(false, vec![other.clone()]).union(&guarded(true, yes)),
+        ..Default::default()
+    };
+    let old = facts(vec![first.clone()]);
+    let dropped_store = facts(vec![binary_effect(0)]);
+    let mut changed_route = first.clone();
+    value.dependencies.clear();
+    changed_route.cells[1].1 = CellPost::Replace(vec![Some(value)]);
+    let changed_route = facts(vec![changed_route]);
+    let widened = facts(vec![first, binary_effect(0)]);
+    for candidate in [&old, &dropped_store, &changed_route, &widened] {
+        candidate.validate_layout(&shape, &SplitLayout).unwrap();
+    }
+    assert_eq!(
+        validate_typed_allocation_transition(Some(&old), Some(&widened), &shape).unwrap(),
+        PublicCallSummaryTransition::Widened,
+    );
+    for candidate in [&dropped_store, &changed_route] {
+        assert!(candidate.success.can_return());
+        assert!(validate_typed_allocation_transition(Some(&old), Some(candidate), &shape).is_err());
+    }
+}
+
+#[test]
+fn formerly_independent_stores_keep_all_four_joint_rows() {
+    let shape = Shape {
+        parameters: &[PublicCallParameterAccess::Mutable; 2],
+        ports: &[EntryPort::Terminal(0), EntryPort::Terminal(1)],
+        support_count: 1,
+        success_slots: Some(0),
+        error_slot: false,
+    };
+    let neither = Post::default();
+    let left = binary_effect(0);
+    let right = binary_effect(1);
+    let mut both = left.clone();
+    both.cells.extend(right.cells.iter().cloned());
+    let mut interacting = both.clone();
+    interacting.cells[0].1 = CellPost::Replace(vec![None]);
+    let facts = |alternatives| TypedCallAllocationFacts {
+        ports: shape.ports.to_vec(),
+        support_count: shape.support_count,
+        success: Lane::Returning(
+            Product::new(vec![Component {
+                support: SupportId(0),
+                alternatives,
+            }])
+            .unwrap(),
+        ),
+        ..Default::default()
+    };
+    let old = facts(vec![
+        neither.clone(),
+        left.clone(),
+        right.clone(),
+        both.clone(),
+    ]);
+    let diagonal = facts(vec![neither.clone(), both.clone()]);
+    let widened = facts(vec![neither, left, right, both, interacting]);
+    for candidate in [&old, &diagonal, &widened] {
+        candidate.validate(&shape).unwrap();
+    }
+    assert_eq!(
+        validate_typed_allocation_transition(Some(&old), Some(&widened), &shape).unwrap(),
+        PublicCallSummaryTransition::Widened,
+    );
+    assert!(validate_typed_allocation_transition(Some(&old), Some(&diagonal), &shape).is_err());
 }
 
 #[test]
@@ -764,7 +899,7 @@ fn typed_exact_transition_preserves_each_opaque_source_certificate() {
         assert!(facts(vec![post(clauses)]).validate(&shape).is_err());
     }
 
-    // A growing port table can reorder both destination and source identities.
+    // Even an equivalent remapping cannot replace a row within its structural epoch.
     let remapped_clause = |port| OpaqueClause {
         destination: OpaqueDestination::Location(OutputPort::Cell(CellPort::Terminal(PortId(1)))),
         ..clause(port)
@@ -786,15 +921,7 @@ fn typed_exact_transition_preserves_each_opaque_source_certificate() {
             .validate(&grown.shape(shape.parameters, shape.success_slots, shape.error_slot))
             .is_ok()
     );
-    assert!(
-        before
-            .validate_port_growth(&grown, |embedding, _| {
-                assert_eq!(embedding, [PortId(1), PortId(3), PortId(0)]);
-                Some(vec![SupportId(0)])
-            })
-            .unwrap()
-            .is_ok()
-    );
+    assert!(validate_typed_allocation_transition(Some(&before), Some(&grown), &shape).is_err());
 }
 
 #[test]
@@ -843,6 +970,272 @@ fn typed_equality_guard_partitions_have_the_same_normal_form() {
     assert_eq!(direct, distinct.union(&equal));
     assert_ne!(direct, equal);
     assert_ne!(direct, distinct);
+}
+
+fn reach_arm(predicate: Predicate, truth: bool) -> Lane {
+    Lane::guarded(
+        Guard::new([(predicate, truth)]).unwrap(),
+        Product::default(),
+    )
+}
+
+#[test]
+fn typed_factored_supports_keep_interleaved_two_arm_gates_compact() {
+    const WIDTH: usize = 12;
+    use super::super::public_call_summary::typed::Layout;
+
+    struct GateLayout;
+
+    impl Layout for GateLayout {
+        type Type = bool;
+
+        fn parameter(&self, index: usize) -> Option<CallEndpoint<Self::Type>> {
+            (index < 3 * WIDTH).then_some(CallEndpoint {
+                ty: true,
+                allocation: true,
+            })
+        }
+
+        fn result(&self, error: bool, slot: usize) -> Option<CallEndpoint<Self::Type>> {
+            (!error && slot < WIDTH).then_some(CallEndpoint {
+                ty: false,
+                allocation: false,
+            })
+        }
+
+        fn child(&self, _: &Self::Type, _: CallField) -> Option<CallEndpoint<Self::Type>> {
+            None
+        }
+
+        fn stable(&self, _: &CanonicalTypeIdentity) -> Option<CallEndpoint<Self::Type>> {
+            None
+        }
+
+        fn children(&self, _: &Self::Type, _: &mut dyn FnMut(CallEndpoint<Self::Type>)) {}
+    }
+
+    let predicate = |gate, arm| {
+        Predicate::Equal(
+            IdentityKind::Allocation,
+            PortId(gate),
+            PortId(gate + arm * WIDTH as u32),
+        )
+    };
+    let factors: Vec<_> = (0..WIDTH)
+        .map(|gate| {
+            let product = Product::new(vec![Component {
+                support: SupportId(gate as u32),
+                alternatives: vec![Post {
+                    results: vec![(gate, scalar(ScalarSource::Independent))],
+                    ..Post::default()
+                }],
+            }])
+            .unwrap();
+            let arm = |arm| {
+                Lane::guarded(
+                    Guard::new([(predicate(gate as u32, arm), true)]).unwrap(),
+                    product.clone(),
+                )
+            };
+            arm(1).union(&arm(2))
+        })
+        .collect();
+    let success = Lane::compose_supports(vec![
+        Lane::compose_supports(factors[..WIDTH / 2].to_vec()),
+        Lane::Returning(Product::default()),
+        Lane::compose_supports(factors[WIDTH / 2..].to_vec()),
+    ]);
+    assert_eq!(success.factors(), factors.as_slice());
+    assert_eq!(success.decision_count(), 2 * WIDTH);
+    let row = success
+        .for_presentation(
+            |test| matches!(test, Predicate::Equal(_, a, b) if b.0 - a.0 == WIDTH as u32),
+        )
+        .unwrap();
+    assert_eq!(row.components().len(), WIDTH);
+    assert!(success.for_presentation(|_| false).is_none());
+    let selected = 3;
+    assert_eq!(
+        success.project_components(&[SupportId(selected)], |test| {
+            test == predicate(selected, 1) || test == predicate(selected, 2)
+        }),
+        Some(factors[selected as usize].clone())
+    );
+
+    let facts = TypedCallAllocationFacts {
+        ports: (0..3 * WIDTH)
+            .map(|parameter| EntryPort::Value {
+                parameter,
+                path: Box::new([]),
+            })
+            .collect(),
+        support_count: WIDTH,
+        success,
+        ..TypedCallAllocationFacts::default()
+    };
+    let shape = facts.shape(
+        &[PublicCallParameterAccess::Shared; 3 * WIDTH],
+        Some(WIDTH),
+        false,
+    );
+    assert!(facts.validate_layout(&shape, &GateLayout).is_ok());
+    let missing = TypedCallAllocationFacts {
+        success: Lane::compose_supports(factors[..WIDTH - 1].to_vec()),
+        ..facts.clone()
+    };
+    assert!(missing.validate_layout(&shape, &GateLayout).is_err());
+}
+
+#[test]
+fn typed_factored_containment_aligns_flat_and_merged_guards_without_losing_posts() {
+    let write = |port| Predicate::Writable(PortId(port));
+    let factor = |index, predicate| {
+        Lane::guarded(
+            Guard::new([(predicate, true)]).unwrap(),
+            Product::new(vec![Component {
+                support: SupportId(index),
+                alternatives: vec![binary_effect(index)],
+            }])
+            .unwrap(),
+        )
+    };
+    let a = factor(0, write(3)).union(&factor(0, write(4)));
+    let b = factor(1, write(1));
+    let c = factor(2, write(2));
+    let facts = |success| TypedCallAllocationFacts {
+        ports: (0..5).map(EntryPort::Terminal).collect(),
+        support_count: 3,
+        success,
+        ..TypedCallAllocationFacts::default()
+    };
+    let split = facts(Lane::compose_supports(vec![
+        a.clone(),
+        b.clone(),
+        c.clone(),
+    ]));
+    let merged = facts(Lane::compose_supports(vec![
+        Lane::compose_joint(&[&c, &a]),
+        b.clone(),
+    ]));
+    let flat = facts(Lane::compose_joint(&[&c, &b, &a]));
+    let narrow = facts(Lane::compose_supports(vec![
+        c.clone(),
+        b.clone(),
+        factor(0, write(3)),
+    ]));
+    let mut absent = binary_effect(1);
+    absent.cells[0].1 = CellPost::Replace(vec![None]);
+    let other_b = Lane::guarded(
+        Guard::new([(write(1), true)]).unwrap(),
+        Product::new(vec![Component {
+            support: SupportId(1),
+            alternatives: vec![absent],
+        }])
+        .unwrap(),
+    );
+    let changed = facts(Lane::compose_supports(vec![c, a, other_b]));
+    let shape = split.shape(&[PublicCallParameterAccess::Mutable; 5], Some(0), false);
+    for representation in [&split, &merged, &flat, &narrow, &changed] {
+        assert!(representation.validate(&shape).is_ok());
+    }
+    for representation in [&merged, &flat] {
+        assert!(split.contains_transfer(representation));
+        assert!(representation.contains_transfer(&split));
+    }
+    assert!(merged.contains_transfer(&narrow));
+    assert!(!narrow.contains_transfer(&flat));
+    assert!(!changed.contains_transfer(&flat));
+    assert!(!flat.contains_transfer(&changed));
+}
+
+#[test]
+fn typed_factored_equality_conflicts_are_jointly_bottom() {
+    let equal = |a, b| Predicate::Equal(IdentityKind::Allocation, PortId(a), PortId(b));
+    let ab = reach_arm(equal(0, 1), true);
+    let bc = reach_arm(equal(1, 2), true);
+    let not_ac = reach_arm(equal(0, 2), false);
+    let incompatible = Lane::compose_supports(vec![ab, bc, not_ac]);
+    assert!(incompatible.factors().iter().all(Lane::can_return));
+    assert!(!incompatible.can_return());
+    let factors: Vec<_> = incompatible.factors().iter().collect();
+    assert_eq!(Lane::compose_joint(&factors), Lane::Bottom);
+    let summary = TypedCallAllocationFacts {
+        ports: (0..3)
+            .map(|parameter| EntryPort::Value {
+                parameter,
+                path: Box::new([]),
+            })
+            .collect(),
+        success: incompatible,
+        ..TypedCallAllocationFacts::default()
+    };
+    let shape = summary.shape(&[PublicCallParameterAccess::Shared; 3], None, false);
+    assert!(summary.validate(&shape).is_ok());
+    let bottom = TypedCallAllocationFacts {
+        success: Lane::Bottom,
+        ..summary.clone()
+    };
+    assert!(bottom.contains_transfer(&summary));
+    let empty_return = TypedCallAllocationFacts {
+        success: Lane::Returning(Product::default()),
+        ..summary
+    };
+    assert!(!bottom.contains_transfer(&empty_return));
+}
+
+#[test]
+fn typed_permission_prefix_is_covered_by_the_union_of_upper_clauses() {
+    let ab = Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1));
+    let ac = Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(2));
+    let ready = Predicate::Writable(PortId(3));
+    let prefix = reach_arm(ready, true);
+    let either = reach_arm(ab, true).union(&reach_arm(ac, true));
+    let requirement = |guard, prefix| PermissionRequirement {
+        target: PermissionTarget::Cell(PortId(3)),
+        guard,
+        prefix: Some(prefix),
+    };
+    let lower = requirement(Guard::default(), prefix.append_reach(either));
+    assert!(lower.for_presentation(|test| test != ab));
+    assert!(!lower.for_presentation(|test| test != ready));
+    let mut upper = [ab, ac]
+        .map(|test| requirement(Guard::new([(test, true)]).unwrap(), prefix.clone()))
+        .to_vec();
+    upper.sort_unstable();
+    let facts = |permissions| TypedCallAllocationFacts {
+        ports: (0..3)
+            .map(|parameter| EntryPort::Value {
+                parameter,
+                path: Box::new([]),
+            })
+            .chain([EntryPort::Terminal(3)])
+            .collect(),
+        permissions,
+        ..TypedCallAllocationFacts::default()
+    };
+    let before = facts(vec![lower]);
+    let narrowed = facts(vec![upper[0].clone()]);
+    let covered = facts(upper);
+    let shape = before.shape(&[PublicCallParameterAccess::Mutable; 4], None, false);
+    assert!(before.validate_transition(&covered, &shape).is_ok());
+    assert!(covered.validate_transition(&before, &shape).is_ok());
+    assert!(before.validate_transition(&narrowed, &shape).is_err());
+    let impossible = facts(vec![requirement(
+        Guard::new([(ready, false)]).unwrap(),
+        prefix,
+    )]);
+    assert!(facts(vec![]).contains_transfer(&impossible));
+    let with_post = facts(vec![requirement(
+        Guard::default(),
+        Lane::Returning(
+            Product::new(vec![Component {
+                support: SupportId(0),
+                alternatives: vec![binary_effect(3)],
+            }])
+            .unwrap(),
+        ),
+    )]);
+    assert!(with_post.validate(&shape).is_err());
 }
 
 #[test]
@@ -1018,11 +1411,26 @@ fn typed_reach_uses_guarded_equality_of_a_holder_ancestor() {
     .unwrap();
     let equal = Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1));
     for holds in [false, true] {
-        let facts = TypedCallAllocationFacts {
-            success: Lane::guarded(Guard::new([(equal, holds)]).unwrap(), product.clone()),
-            ..TypedCallAllocationFacts::default()
-        };
-        assert_eq!(facts.validate(&shape).is_err(), holds);
+        let guard = Guard::new([(equal, holds)]).unwrap();
+        let flat = Lane::guarded(guard.clone(), product.clone());
+        let factored = Lane::compose_supports(vec![
+            Lane::guarded(
+                Guard::new([(Predicate::Writable(PortId(0)), true)]).unwrap(),
+                Product::new(vec![product.components()[0].clone()]).unwrap(),
+            ),
+            Lane::guarded(
+                Guard::new([(Predicate::Writable(PortId(2)), true)]).unwrap(),
+                Product::new(vec![product.components()[1].clone()]).unwrap(),
+            ),
+            Lane::guarded(guard, Product::default()),
+        ]);
+        for success in [flat, factored] {
+            let facts = TypedCallAllocationFacts {
+                success,
+                ..TypedCallAllocationFacts::default()
+            };
+            assert_eq!(facts.validate(&shape).is_err(), holds);
+        }
     }
 }
 

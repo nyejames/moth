@@ -1,8 +1,8 @@
 //! Finite call-boundary identities, guarded products and their widening order.
 //!
-//! A guard only partitions a relation already certified to factor by the fixed
-//! supports under that guard. A joint relation must not be projected and then
-//! restricted: projection has already forgotten the correlations.
+//! A local decision partitions a relation already certified to factor by its
+//! supports. Independent local decisions compose by conjunction, not by
+//! widening their posts or by enumerating the product of their guard paths.
 
 use super::{
     CallEndpoint, CallField, CallParameterPath, CallResultPath, PublicCallParameterAccess,
@@ -10,7 +10,7 @@ use super::{
 };
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use rustc_hash::FxHashMap;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -86,6 +86,16 @@ impl Predicate {
         match self {
             Self::Equal(kind, left, right) if right < left => Self::Equal(kind, right, left),
             _ => self,
+        }
+    }
+
+    fn visit_ports(self, visit: &mut impl FnMut(PortId)) {
+        match self {
+            Self::Role(port, _) | Self::Writable(port) => visit(port),
+            Self::Equal(_, left, right) | Self::DerivedFrom(left, right) => {
+                visit(left);
+                visit(right);
+            }
         }
     }
 }
@@ -186,22 +196,6 @@ pub(crate) struct Guard(Vec<Literal>);
 impl Guard {
     pub(crate) fn literals(&self) -> &[Literal] {
         &self.0
-    }
-
-    fn remap(&self, ports: &[PortId]) -> Self {
-        Self::new(self.0.iter().map(|&(mut predicate, truth)| {
-            match &mut predicate {
-                Predicate::Role(port, _) | Predicate::Writable(port) => {
-                    *port = ports[port.0 as usize];
-                }
-                Predicate::Equal(_, left, right) | Predicate::DerivedFrom(left, right) => {
-                    *left = ports[left.0 as usize];
-                    *right = ports[right.0 as usize];
-                }
-            }
-            (predicate, truth)
-        }))
-        .expect("embedded guard is consistent")
     }
 
     pub(crate) fn implied_by(literals: &[Literal], predicate: Predicate) -> Option<bool> {
@@ -315,6 +309,21 @@ pub(crate) enum PermissionTarget {
 pub(crate) struct PermissionRequirement {
     pub target: PermissionTarget,
     pub guard: Guard,
+    pub prefix: Option<Lane>,
+}
+
+impl PermissionRequirement {
+    #[cfg(test)]
+    pub(crate) fn for_presentation(&self, mut matches: impl FnMut(Predicate) -> bool) -> bool {
+        self.guard
+            .0
+            .iter()
+            .all(|&(test, holds)| matches(test) == holds)
+            && self
+                .prefix
+                .as_ref()
+                .is_none_or(|prefix| prefix.for_presentation(matches).is_some())
+    }
 }
 
 impl PermissionTarget {
@@ -324,55 +333,6 @@ impl PermissionTarget {
             Self::Reach(bound) => &bound.roots,
         }
     }
-
-    fn remap(&mut self, ports: &[PortId]) {
-        match self {
-            Self::Cell(port) | Self::Referent(port) => *port = ports[port.0 as usize],
-            Self::Reach(bound) => {
-                for port in &mut bound.roots {
-                    *port = ports[port.0 as usize];
-                }
-                bound.roots.sort_unstable();
-            }
-        }
-    }
-}
-
-fn guards_cover(
-    requirements: &[PermissionRequirement],
-    facts: &GuardFacts,
-    path: &mut Vec<Literal>,
-) -> bool {
-    let mut split = None;
-    for requirement in requirements {
-        let mut unknown = None;
-        let compatible = requirement
-            .guard
-            .literals()
-            .iter()
-            .all(|&(predicate, truth)| {
-                if let Some(known) = facts.meaning(predicate) {
-                    known == truth
-                } else {
-                    unknown = Some(predicate);
-                    true
-                }
-            });
-        if compatible {
-            let Some(predicate) = unknown else {
-                return true;
-            };
-            split = Some(predicate);
-        }
-    }
-    split.is_some_and(|predicate| {
-        [false, true].into_iter().all(|truth| {
-            path.push((predicate, truth));
-            let covers = guards_cover(requirements, &GuardFacts::under(path), path);
-            path.pop();
-            covers
-        })
-    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -526,6 +486,27 @@ impl Post {
             .iter()
             .map(|(slot, _)| *slot)
             .chain(self.unresolved_result_slots())
+    }
+
+    fn locations(&self) -> impl Iterator<Item = OutputPort> + '_ {
+        self.bindings
+            .iter()
+            .map(|(target, _)| OutputPort::Binding(target.clone()))
+            .chain(
+                self.cells
+                    .iter()
+                    .map(|(target, _)| OutputPort::Cell(target.clone())),
+            )
+            .chain(
+                self.families
+                    .iter()
+                    .map(|(target, _)| OutputPort::Family(target.clone())),
+            )
+            .chain(
+                self.results
+                    .iter()
+                    .map(|(slot, _)| OutputPort::Result(*slot)),
+            )
     }
 
     pub(crate) fn visit_entry_ports(
@@ -726,6 +707,30 @@ impl Product {
         upper.all(|next| next.alternatives.binary_search(&preserve).is_ok())
     }
 
+    pub(crate) fn merge_independent(&self, other: &Self) -> Self {
+        Self::compose([self, other].into_iter()).expect("disjoint boundary supports")
+    }
+
+    /// Conjunction installs the complete component rows; it never adds preserve
+    /// alternatives. Reuse a sole nonidentity product without copying any posts.
+    fn compose<'a>(products: impl Iterator<Item = &'a Self>) -> Option<Self> {
+        let mut products = products.filter(|product| !product.components().is_empty());
+        let Some(first) = products.next() else {
+            return Some(Self::default());
+        };
+        let Some(second) = products.next() else {
+            return Some(first.clone());
+        };
+        let mut components =
+            Vec::with_capacity(first.components().len() + second.components().len());
+        for product in [first, second].into_iter().chain(products) {
+            components.extend_from_slice(product.components());
+        }
+        components.sort_unstable_by_key(|component| component.support);
+        strictly_sorted(components.iter().map(|component| component.support))
+            .then(|| Self::from_sorted(components))
+    }
+
     fn union(&self, other: &Self) -> Self {
         let mut left = self.components().iter().peekable();
         let mut right = other.components().iter().peekable();
@@ -786,13 +791,43 @@ pub(crate) enum Lane {
     Bottom,
     Returning(Product),
     Decision(Arc<Decision>),
+    Conjunction(Conjunction),
+    ReachPrefix(Arc<ReachPrefix>),
 }
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone)]
+pub(crate) struct Conjunction(Arc<[Lane]>);
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Decision {
     predicate: Predicate,
     no: Lane,
     yes: Lane,
+}
+
+/// A statement prefix can extend another prefix without copying its factors.
+/// Prefixes never carry posts and do not occur inside an ordinary decision.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ReachPrefix {
+    next: Lane,
+    earlier: Lane,
+}
+
+impl Ord for ReachPrefix {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if std::ptr::eq(self, other) {
+            return Ordering::Equal;
+        }
+        self.next
+            .cmp(&other.next)
+            .then_with(|| self.earlier.cmp(&other.earlier))
+    }
+}
+
+impl PartialOrd for ReachPrefix {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl Lane {
@@ -813,25 +848,47 @@ impl Lane {
     pub(crate) fn for_presentation(
         &self,
         mut matches: impl FnMut(Predicate) -> bool,
-    ) -> Option<&Product> {
+    ) -> Option<Product> {
+        if self.is_conjunction() {
+            let mut product = None;
+            let result: Result<(), std::convert::Infallible> = self.visit_compatible(
+                |test| Ok(Some(matches(test))),
+                |_, row| {
+                    product = Some(row.clone());
+                    Ok(())
+                },
+            );
+            result.expect("testing a presentation cannot fail");
+            return product;
+        }
         let mut current = self;
         loop {
             match current {
                 Self::Bottom => return None,
-                Self::Returning(product) => return Some(product),
+                Self::Returning(product) => return Some(product.clone()),
                 Self::Decision(test) => {
                     current = if matches(test.predicate) {
                         &test.yes
                     } else {
                         &test.no
-                    }
+                    };
                 }
+                Self::Conjunction(_) | Self::ReachPrefix(_) => unreachable!("flat decision"),
             }
         }
     }
 
     pub(crate) fn can_return(&self) -> bool {
-        !matches!(self, Self::Bottom)
+        if !self.is_conjunction() {
+            return !matches!(self, Self::Bottom);
+        }
+        let factors = self.flat_factors();
+        align_factors(&factors, None).into_iter().all(|group| {
+            if let [index] = group.as_slice() {
+                return factors[*index].can_return();
+            }
+            DecisionCursor::new(group.into_iter().map(|index| factors[index])).can_return()
+        })
     }
 
     /// A projection can omit the actuals only when they cannot decide reach.
@@ -843,57 +900,93 @@ impl Lane {
                 let no = test.no.structural_reach()?;
                 (test.yes.structural_reach()? == no).then_some(no)
             }
+            Self::Conjunction(_) | Self::ReachPrefix(_) => {
+                let mut reach = Some(true);
+                self.visit_factors(|factor| match factor.structural_reach() {
+                    Some(false) => reach = Some(false),
+                    None if reach == Some(true) => reach = None,
+                    _ => {}
+                });
+                reach
+            }
         }
     }
 
     pub(crate) fn result_extent(&self) -> usize {
-        match self {
-            Self::Bottom => 0,
-            Self::Returning(product) => product
+        if self.is_conjunction() {
+            let factors = self.flat_factors();
+            let mut extent = 0;
+            for group in align_factors(&factors, None) {
+                if let [index] = group.as_slice() {
+                    if !factors[*index].can_return() {
+                        return 0;
+                    }
+                    extent = extent.max(factors[*index].result_extent());
+                    continue;
+                }
+                let mut reachable = false;
+                let mut cursor = DecisionCursor::new(group.into_iter().map(|index| factors[index]));
+                let _: Result<(), std::convert::Infallible> = cursor.walk(
+                    cursor.lanes.len(),
+                    &mut Vec::new(),
+                    &mut |_| Ok(None),
+                    &mut |_, leaves| {
+                        reachable = true;
+                        for leaf in leaves {
+                            extent = extent.max(leaf.result_extent());
+                        }
+                        Ok(())
+                    },
+                );
+                if !reachable {
+                    return 0;
+                }
+            }
+            return extent;
+        }
+        let mut extent = 0;
+        let _: Result<(), std::convert::Infallible> = self.visit_products(|_, product| {
+            for slot in product
                 .components()
                 .iter()
                 .flat_map(|component| &component.alternatives)
-                .flat_map(|post| post.result_slots())
-                .max()
-                .map_or(0, |slot| slot.saturating_add(1)),
-            Self::Decision(test) => test.no.result_extent().max(test.yes.result_extent()),
-        }
-    }
-
-    fn visit_unresolved_result_slots(&self, visit: &mut impl FnMut(usize)) {
-        match self {
-            Self::Bottom => {}
-            Self::Returning(product) => {
-                for post in product
-                    .components()
-                    .iter()
-                    .flat_map(|component| &component.alternatives)
-                {
-                    post.unresolved_result_slots().for_each(&mut *visit);
-                }
+                .flat_map(Post::result_slots)
+            {
+                extent = extent.max(slot.saturating_add(1));
             }
-            Self::Decision(test) => {
-                test.no.visit_unresolved_result_slots(visit);
-                test.yes.visit_unresolved_result_slots(visit);
-            }
-        }
+            Ok(())
+        });
+        extent
     }
 
     /// A partial actual can admit both arms, but it cannot admit inconsistent
     /// combinations of the same typed observations.
-    pub(crate) fn visit_compatible<'lane, E>(
-        &'lane self,
+    pub(crate) fn visit_compatible<E>(
+        &self,
         mut observe: impl FnMut(Predicate) -> Result<Option<bool>, E>,
-        mut visit: impl FnMut(&[Literal], &'lane Product) -> Result<(), E>,
+        mut visit: impl FnMut(&[Literal], &Product) -> Result<(), E>,
     ) -> Result<(), E> {
-        self.visit_arms(&mut Vec::new(), &mut observe, &mut visit)
+        if !self.is_conjunction() {
+            return self.visit_arms(&mut Vec::new(), &mut observe, &mut visit);
+        }
+        let mut cursor = DecisionCursor::new(self.flat_factors());
+        cursor.walk(
+            cursor.lanes.len(),
+            &mut Vec::new(),
+            &mut observe,
+            &mut |path, leaves| {
+                let product = Product::compose(leaves.iter().filter_map(|lane| lane.product()))
+                    .expect("simultaneous products have disjoint supports");
+                visit(path, &product)
+            },
+        )
     }
 
-    fn visit_arms<'lane, E>(
-        &'lane self,
+    fn visit_arms<E>(
+        &self,
         path: &mut Vec<Literal>,
         observe: &mut impl FnMut(Predicate) -> Result<Option<bool>, E>,
-        visit: &mut impl FnMut(&[Literal], &'lane Product) -> Result<(), E>,
+        visit: &mut impl FnMut(&[Literal], &Product) -> Result<(), E>,
     ) -> Result<(), E> {
         match self {
             Self::Bottom => Ok(()),
@@ -914,67 +1007,304 @@ impl Lane {
                 }
                 Ok(())
             }
+            Self::Conjunction(_) | Self::ReachPrefix(_) => unreachable!("flat decision"),
         }
     }
 
     /// Align the least test before joining. Tests implied by earlier typed
     /// observations have one feasible arm; they are not arbitrary don't-cares.
     pub(crate) fn union(&self, other: &Self) -> Self {
+        if self.is_conjunction() || other.is_conjunction() {
+            return self.union_conjunction(other);
+        }
         join_lanes(self, other, &mut Vec::new(), &mut BTreeSet::new())
     }
 
-    pub(crate) fn compose_supports(lanes: Vec<Self>) -> Self {
-        let mut components = Vec::new();
-        let mut guarded = Vec::new();
-        for lane in lanes {
-            match lane {
-                Self::Bottom => return Self::Bottom,
-                Self::Returning(product) => components.extend(product.components().iter().cloned()),
-                Self::Decision(_) => guarded.push(lane),
-            }
+    pub(crate) fn compose_supports(mut lanes: Vec<Self>) -> Self {
+        if lanes.len() == 1 {
+            return lanes.pop().expect("one lane");
         }
-        let plain = Self::Returning(Product::new(components).expect("disjoint boundary supports"));
-        guarded
-            .iter()
-            .fold(plain, |product, lane| product.compose_support(lane))
+        if let [Self::Returning(left), Self::Returning(right)] = lanes.as_slice() {
+            return Self::Returning(left.merge_independent(right));
+        }
+        if lanes.iter().any(Self::is_conjunction) {
+            let mut flattened = Vec::new();
+            for lane in &lanes {
+                lane.visit_factors(|factor| flattened.push(factor.clone()));
+            }
+            lanes = flattened;
+        }
+        if lanes.iter().any(|lane| matches!(lane, Self::Bottom)) {
+            return Self::Bottom;
+        }
+        let plain = Product::compose(lanes.iter().filter_map(Self::product))
+            .expect("disjoint boundary supports");
+        lanes.retain(|lane| !matches!(lane, Self::Returning(_)));
+        if lanes.is_empty() {
+            return Self::Returning(plain);
+        }
+        if !plain.components().is_empty() {
+            lanes.push(Self::Returning(plain));
+        }
+        if lanes.len() == 1 {
+            return lanes.pop().expect("one factor");
+        }
+        Self::Conjunction(Conjunction(lanes.into()))
     }
 
-    /// Install an independently projected support without adding a preserve row.
-    fn compose_support(&self, other: &Self) -> Self {
-        match (self, other) {
+    /// The ordinary outcome representation has contiguous, flat factors. A
+    /// persistent permission prefix instead uses `visit_factors`.
+    pub(crate) fn factors(&self) -> &[Self] {
+        match self {
+            Self::Conjunction(factors) => &factors.0,
+            _ => std::slice::from_ref(self),
+        }
+    }
+
+    pub(crate) fn visit_factors<'lane>(&'lane self, mut visit: impl FnMut(&'lane Self)) {
+        fn walk<'lane>(lane: &'lane Lane, visit: &mut impl FnMut(&'lane Lane)) {
+            match lane {
+                Lane::ReachPrefix(prefix) => {
+                    walk(&prefix.earlier, visit);
+                    walk(&prefix.next, visit);
+                }
+                Lane::Conjunction(factors) => factors.0.iter().for_each(visit),
+                factor => visit(factor),
+            }
+        }
+        walk(self, &mut visit);
+    }
+
+    pub(crate) fn append_reach(&self, next: Self) -> Self {
+        match (self, &next) {
             (Self::Bottom, _) | (_, Self::Bottom) => Self::Bottom,
-            (Self::Returning(left), Self::Returning(right)) => {
-                if left.components().is_empty() {
-                    return other.clone();
+            (Self::Returning(product), _) if product.components().is_empty() => next,
+            (_, Self::Returning(product)) if product.components().is_empty() => self.clone(),
+            _ => Self::ReachPrefix(Arc::new(ReachPrefix {
+                next,
+                earlier: self.clone(),
+            })),
+        }
+    }
+
+    /// Substitution can connect previously independent factors. Install their
+    /// simultaneous rows under the same coherent, ordered guard path.
+    pub(crate) fn compose_joint(lanes: &[&Self]) -> Self {
+        if let [lane] = lanes
+            && !lane.is_conjunction()
+        {
+            return (*lane).clone();
+        }
+        let mut factors = Vec::new();
+        for lane in lanes {
+            lane.visit_factors(|factor| factors.push(factor));
+        }
+        DecisionCursor::new(factors)
+            .compose(&mut Vec::new(), &mut BTreeSet::new())
+            .expect("simultaneous products have disjoint supports")
+    }
+
+    pub(crate) fn visit_predicates(&self, mut visit: impl FnMut(Predicate)) {
+        let _: Result<(), std::convert::Infallible> = self.visit_nodes(
+            |test| {
+                visit(test);
+                Ok(())
+            },
+            |_, _| Ok(()),
+        );
+    }
+
+    /// Metadata can inspect borrowed local leaves without constructing joint
+    /// rows or traversing all their returning paths.
+    pub(crate) fn visit_products<'lane, E>(
+        &'lane self,
+        visit: impl FnMut(bool, &'lane Product) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.visit_nodes(|_| Ok(()), visit)
+    }
+
+    pub(crate) fn visit_entry_ports(&self, mut visit: impl FnMut(PortId)) {
+        let _: Result<(), std::convert::Infallible> = self.visit_nodes(
+            |test| {
+                test.visit_ports(&mut visit);
+                Ok(())
+            },
+            |_, _| Ok(()),
+        );
+        let _: Result<(), std::convert::Infallible> = self.visit_products(|_, product| {
+            for post in product
+                .components()
+                .iter()
+                .flat_map(|component| &component.alternatives)
+            {
+                post.visit_entry_ports(true, &mut visit);
+            }
+            Ok(())
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn decision_count(&self) -> usize {
+        let mut count = 0;
+        self.visit_predicates(|_| count += 1);
+        count
+    }
+
+    fn visit_nodes<'lane, E>(
+        &'lane self,
+        mut test: impl FnMut(Predicate) -> Result<(), E>,
+        mut leaf: impl FnMut(bool, &'lane Product) -> Result<(), E>,
+    ) -> Result<(), E> {
+        #[derive(Default)]
+        struct Seen {
+            decisions: BTreeSet<*const Decision>,
+            prefixes: BTreeSet<*const ReachPrefix>,
+            conjunctions: BTreeSet<*const Lane>,
+        }
+
+        fn walk<'lane, E>(
+            lane: &'lane Lane,
+            guarded: bool,
+            seen: &mut Seen,
+            test: &mut impl FnMut(Predicate) -> Result<(), E>,
+            leaf: &mut impl FnMut(bool, &'lane Product) -> Result<(), E>,
+        ) -> Result<(), E> {
+            match lane {
+                Lane::Bottom => Ok(()),
+                Lane::Returning(product) => leaf(guarded, product),
+                Lane::Decision(decision) => {
+                    if seen.decisions.insert(Arc::as_ptr(decision)) {
+                        test(decision.predicate)?;
+                        walk(&decision.no, true, seen, test, leaf)?;
+                        walk(&decision.yes, true, seen, test, leaf)?;
+                    }
+                    Ok(())
                 }
-                if right.components().is_empty() {
-                    return self.clone();
+                Lane::Conjunction(factors) => {
+                    if seen.conjunctions.insert(factors.0.as_ptr()) {
+                        for factor in factors.0.iter() {
+                            walk(factor, guarded, seen, test, leaf)?;
+                        }
+                    }
+                    Ok(())
                 }
-                let components = left
+                Lane::ReachPrefix(prefix) => {
+                    if seen.prefixes.insert(Arc::as_ptr(prefix)) {
+                        walk(&prefix.earlier, guarded, seen, test, leaf)?;
+                        walk(&prefix.next, guarded, seen, test, leaf)?;
+                    }
+                    Ok(())
+                }
+            }
+        }
+
+        match self {
+            Self::Bottom => Ok(()),
+            Self::Returning(product) => leaf(false, product),
+            _ => walk(self, false, &mut Seen::default(), &mut test, &mut leaf),
+        }
+    }
+
+    fn is_conjunction(&self) -> bool {
+        matches!(self, Self::Conjunction(_) | Self::ReachPrefix(_))
+    }
+
+    fn flat_factors(&self) -> Vec<&Self> {
+        let mut factors = Vec::new();
+        self.visit_factors(|factor| factors.push(factor));
+        factors
+    }
+
+    fn product(&self) -> Option<&Product> {
+        match self {
+            Self::Returning(product) => Some(product),
+            _ => None,
+        }
+    }
+
+    fn union_conjunction(&self, other: &Self) -> Self {
+        if matches!(other, Self::Bottom) || self == other {
+            return self.clone();
+        }
+        if matches!(self, Self::Bottom) {
+            return other.clone();
+        }
+        // When the common term returns, both sides agree on its owned rows
+        // and the join touches only the remaining rows. Otherwise both sides
+        // are bottom. Keep such terms factored, joining just the remainders.
+        let mut common = Vec::new();
+        let mut left = Vec::new();
+        let mut right = other.flat_factors();
+        self.visit_factors(|factor| {
+            if let Some(index) = right.iter().position(|&candidate| candidate == factor) {
+                right.remove(index);
+                common.push(factor.clone());
+            } else {
+                left.push(factor);
+            }
+        });
+        let joint = Self::compose_joint(&left).union(&Self::compose_joint(&right));
+        common.push(joint);
+        Self::compose_supports(common)
+    }
+
+    /// Project a local call whose structural graph proved the components
+    /// independent. Foreign guard arms contribute reach, never foreign posts.
+    pub(crate) fn project_components(
+        &self,
+        supports: &[SupportId],
+        owns_guard: impl Fn(Predicate) -> bool + Copy,
+    ) -> Option<Self> {
+        match self {
+            Self::Bottom => Some(Self::Bottom),
+            Self::Returning(product) => {
+                let selected =
+                    |component: &&Component| supports.binary_search(&component.support).is_ok();
+                if product
                     .components()
                     .iter()
-                    .chain(right.components())
-                    .cloned()
-                    .collect();
-                Self::Returning(Product::new(components).expect("disjoint boundary supports"))
-            }
-            _ => {
-                let predicate = self
-                    .head()
-                    .into_iter()
-                    .chain(other.head())
-                    .min()
-                    .expect("guard");
-                let arm = |truth| {
-                    self.branch(predicate, truth)
-                        .compose_support(other.branch(predicate, truth))
-                };
-                let (no, yes) = (arm(false), arm(true));
-                if no == yes {
-                    no
+                    .all(|component| selected(&component))
+                {
+                    Some(self.clone())
                 } else {
-                    Self::Decision(Arc::new(Decision { predicate, no, yes }))
+                    Some(Self::Returning(Product::from_sorted(
+                        product
+                            .components()
+                            .iter()
+                            .filter(selected)
+                            .cloned()
+                            .collect(),
+                    )))
                 }
+            }
+            Self::Decision(test) => {
+                let no = test.no.project_components(supports, owns_guard)?;
+                let yes = test.yes.project_components(supports, owns_guard)?;
+                if no == yes {
+                    Some(no)
+                } else if owns_guard(test.predicate) {
+                    Some(Self::Decision(Arc::new(Decision {
+                        predicate: test.predicate,
+                        no,
+                        yes,
+                    })))
+                } else if !no.can_return() {
+                    Some(yes)
+                } else if !yes.can_return() {
+                    Some(no)
+                } else {
+                    // Both arms return, but disagree on a selected effect or
+                    // condition. They were not independent components.
+                    None
+                }
+            }
+            Self::Conjunction(_) | Self::ReachPrefix(_) => {
+                let mut projected = Vec::new();
+                self.visit_factors(|factor| {
+                    projected.push(factor.project_components(supports, owns_guard))
+                });
+                let projected = projected.into_iter().collect::<Option<Vec<_>>>()?;
+                Some(Self::compose_supports(projected))
             }
         }
     }
@@ -1162,6 +1492,384 @@ fn lane_contains(upper: &Lane, lower: &Lane, path: &mut Vec<Literal>) -> bool {
     })
 }
 
+/// A connected group shares a single entry presentation. Advance every
+/// front at the least predicate and restore it without copying the group.
+struct DecisionCursor<'lane> {
+    lanes: Vec<&'lane Lane>,
+    trail: Vec<(usize, &'lane Lane)>,
+}
+
+impl<'lane> DecisionCursor<'lane> {
+    fn new(lanes: impl IntoIterator<Item = &'lane Lane>) -> Self {
+        Self {
+            lanes: lanes.into_iter().collect(),
+            trail: Vec::new(),
+        }
+    }
+
+    fn head(&self) -> Option<Predicate> {
+        self.lanes.iter().filter_map(|lane| lane.head()).min()
+    }
+
+    fn bottom(&self, required: usize) -> bool {
+        self.lanes[..required]
+            .iter()
+            .any(|lane| matches!(lane, Lane::Bottom))
+    }
+
+    fn in_arm<R>(&mut self, test: Predicate, yes: bool, run: impl FnOnce(&mut Self) -> R) -> R {
+        let restore = self.trail.len();
+        for (index, lane) in self.lanes.iter_mut().enumerate() {
+            let current = *lane;
+            if current.head() == Some(test) {
+                self.trail.push((index, current));
+                *lane = current.branch(test, yes);
+            }
+        }
+        let result = run(self);
+        for (index, lane) in self.trail.drain(restore..) {
+            self.lanes[index] = lane;
+        }
+        result
+    }
+
+    fn walk<E>(
+        &mut self,
+        required: usize,
+        path: &mut Vec<Literal>,
+        observe: &mut impl FnMut(Predicate) -> Result<Option<bool>, E>,
+        visit: &mut impl FnMut(&[Literal], &[&'lane Lane]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if self.bottom(required) {
+            return Ok(());
+        }
+        let Some(test) = self.head() else {
+            return visit(path, &self.lanes);
+        };
+        let observation = observe(test)?;
+        let implied = GuardFacts::under(path).meaning(test);
+        for yes in [false, true] {
+            if observation.is_some_and(|holds| holds != yes)
+                || implied.is_some_and(|holds| holds != yes)
+            {
+                continue;
+            }
+            path.push((test, yes));
+            let result = self.in_arm(test, yes, |arm| arm.walk(required, path, observe, visit));
+            path.pop();
+            result?;
+        }
+        Ok(())
+    }
+
+    fn can_return(&mut self) -> bool {
+        self.walk(
+            self.lanes.len(),
+            &mut Vec::new(),
+            &mut |_| Ok(None),
+            &mut |_, _| Err(()),
+        )
+        .is_err()
+    }
+
+    fn compose(
+        &mut self,
+        path: &mut Vec<Literal>,
+        shared: &mut BTreeSet<Arc<Decision>>,
+    ) -> Option<Lane> {
+        if self.bottom(self.lanes.len()) {
+            return Some(Lane::Bottom);
+        }
+        let Some(test) = self.head() else {
+            return Product::compose(self.lanes.iter().filter_map(|lane| lane.product()))
+                .map(Lane::Returning);
+        };
+        if let Some(yes) = GuardFacts::under(path).meaning(test) {
+            return self.in_arm(test, yes, |arm| arm.compose(path, shared));
+        }
+        let mut branch = |yes| {
+            path.push((test, yes));
+            let lane = self.in_arm(test, yes, |arm| arm.compose(path, shared));
+            path.pop();
+            lane
+        };
+        let no = branch(false)?;
+        let yes = branch(true)?;
+        Some(intern_decision(test, no, yes, shared))
+    }
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum FactorKey {
+    Port(PortId),
+    Slot(usize),
+    Support(SupportId),
+    Location(OutputPort),
+}
+
+#[derive(Default)]
+struct FactorRoutes {
+    equalities: BTreeSet<PortId>,
+    holders: BTreeSet<PortId>,
+    reaches: BTreeSet<PortId>,
+}
+
+/// No typed theory shares an endpoint across groups, and no post or implicit
+/// route observation shares an owner. Within a group use the same guard theory
+/// and whole-row comparator as for a flat lane.
+fn align_factors(factors: &[&Lane], ports: Option<&[EntryPort]>) -> Vec<Vec<usize>> {
+    fn root(parents: &mut [usize], mut index: usize) -> usize {
+        while parents[index] != index {
+            parents[index] = parents[parents[index]];
+            index = parents[index];
+        }
+        index
+    }
+
+    fn connect(parents: &mut [usize], a: usize, b: usize) {
+        let a = root(parents, a);
+        let b = root(parents, b);
+        parents[a.max(b)] = a.min(b);
+    }
+
+    let mut parents: Vec<_> = (0..factors.len()).collect();
+    let mut owners = BTreeMap::new();
+    let mut routes = Vec::new();
+    for (index, lane) in factors.iter().enumerate() {
+        let mut own = |key| {
+            if let Some(other) = owners.insert(key, index) {
+                connect(&mut parents, index, other);
+            }
+        };
+        let mut factor_routes = FactorRoutes::default();
+        let visit_port = |port: PortId, own: &mut dyn FnMut(FactorKey)| {
+            own(FactorKey::Port(port));
+            match ports.and_then(|ports| ports.get(port.0 as usize)) {
+                Some(
+                    EntryPort::Wrapper(parameter)
+                    | EntryPort::Immediate(parameter)
+                    | EntryPort::Terminal(parameter),
+                ) => {
+                    // Slot roles normalise terminal and immediate cell routes.
+                    own(FactorKey::Slot(*parameter));
+                }
+                Some(EntryPort::Edge(holder, _)) => {
+                    // Cell equalities and writable-edge tests observe the holder.
+                    own(FactorKey::Port(*holder));
+                }
+                _ => {}
+            }
+        };
+        lane.visit_predicates(|test| {
+            test.visit_ports(&mut |port| visit_port(port, &mut own));
+            if ports.is_some()
+                && let Predicate::Equal(IdentityKind::Allocation, a, b) = test
+            {
+                factor_routes.equalities.extend([a, b]);
+            }
+        });
+        if let Some(ports) = ports {
+            let _: Result<(), std::convert::Infallible> = lane.visit_products(|_, product| {
+                for component in product.components() {
+                    own(FactorKey::Support(component.support));
+                    for post in &component.alternatives {
+                        post.visit_entry_ports(true, &mut |port| visit_port(port, &mut own));
+                        let mut own_location = |location, routes: &mut FactorRoutes| {
+                            if let OutputPort::Cell(CellPort::Edge(ObjectRef::Entry(holder), _))
+                            | OutputPort::Family(FamilyPort {
+                                receiver: ObjectRef::Entry(holder),
+                                ..
+                            }) = &location
+                            {
+                                routes.holders.insert(*holder);
+                            }
+                            own(FactorKey::Location(location));
+                        };
+                        for location in post.locations() {
+                            own_location(location, &mut factor_routes);
+                        }
+                        for clause in post.coverage.clauses() {
+                            match &clause.destination {
+                                OpaqueDestination::Location(location) => {
+                                    own_location(location.clone(), &mut factor_routes);
+                                }
+                                OpaqueDestination::WritableReach(bound) => {
+                                    if bound.region != ReachKind::Cell {
+                                        factor_routes.reaches.extend(&bound.roots);
+                                    }
+                                    if bound.region != ReachKind::Referent {
+                                        for root in &bound.roots {
+                                            if let Some(EntryPort::Edge(holder, _)) =
+                                                ports.get(root.0 as usize)
+                                            {
+                                                factor_routes.holders.insert(*holder);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            });
+            routes.push(factor_routes);
+        }
+    }
+
+    // Bounded reach observes descendant routes, including when the guard
+    // that identifies a holder ancestor is in another factor.
+    if let Some(ports) = ports
+        && routes.iter().any(|route| !route.reaches.is_empty())
+    {
+        for (a, left) in routes.iter().enumerate() {
+            for (b, right) in routes.iter().enumerate() {
+                if a == b {
+                    continue;
+                }
+                let reaches = |roots: &BTreeSet<_>, targets: &BTreeSet<_>| {
+                    roots.iter().any(|&root| {
+                        targets
+                            .iter()
+                            .any(|&target| entry_reaches_value(ports, root, target))
+                    })
+                };
+                if reaches(&left.reaches, &right.equalities)
+                    || reaches(&left.reaches, &right.holders)
+                    || reaches(&left.reaches, &right.reaches)
+                    || reaches(&left.equalities, &right.holders)
+                    || reaches(&left.equalities, &right.equalities)
+                {
+                    connect(&mut parents, a, b);
+                }
+            }
+        }
+    }
+
+    let mut groups = BTreeMap::<_, Vec<usize>>::new();
+    for index in 0..factors.len() {
+        groups
+            .entry(root(&mut parents, index))
+            .or_default()
+            .push(index);
+    }
+    groups.into_values().collect()
+}
+
+fn contains_factored(upper: &Lane, lower: &Lane, ports: &[EntryPort]) -> bool {
+    if upper == lower || matches!(lower, Lane::Bottom) {
+        return true;
+    }
+    let mut factors = lower.flat_factors();
+    let lower_count = factors.len();
+    upper.visit_factors(|factor| factors.push(factor));
+    let groups = align_factors(&factors, Some(ports));
+    let sides = |group: &[usize]| group.partition_point(|&index| index < lower_count);
+    let members =
+        |indices: &[usize]| DecisionCursor::new(indices.iter().map(|&index| factors[index]));
+
+    // An absent side in a group is the identity product, not bottom. A
+    // bottom lower group makes all the other lower posts unreachable.
+    if groups.iter().any(|group| match &group[..sides(group)] {
+        [] => false,
+        [index] => !factors[*index].can_return(),
+        indices => !members(indices).can_return(),
+    }) {
+        return true;
+    }
+    let compose = |indices: &[usize]| match indices {
+        [index] => Some(factors[*index].clone()),
+        _ => members(indices).compose(&mut Vec::new(), &mut BTreeSet::new()),
+    };
+    let mut path = Vec::new();
+    groups.iter().all(|group| {
+        let (lower, upper) = group.split_at(sides(group));
+        compose(upper)
+            .zip(compose(lower))
+            .is_some_and(|(upper, lower)| lane_contains(&upper, &lower, &mut path))
+    })
+}
+
+fn permission_covers(lower: &PermissionRequirement, upper: &[PermissionRequirement]) -> bool {
+    if upper.is_empty() && lower.prefix.is_none() {
+        return false;
+    }
+    if upper
+        .iter()
+        .any(|item| item.prefix.is_none() && item.guard.0.is_empty())
+    {
+        return true;
+    }
+    let requirements = || std::iter::once(lower).chain(upper);
+    let guards: Vec<_> = requirements()
+        .map(|requirement| Lane::guarded(requirement.guard.clone(), Product::default()))
+        .collect();
+    let mut factors = Vec::new();
+    let mut clauses = Vec::new();
+    for (clause, (guard, requirement)) in guards.iter().zip(requirements()).enumerate() {
+        if !requirement.guard.0.is_empty() {
+            factors.push(guard);
+            clauses.push(clause);
+        }
+        if let Some(prefix) = &requirement.prefix {
+            prefix.visit_factors(|factor| {
+                factors.push(factor);
+                clauses.push(clause);
+            });
+        }
+    }
+
+    // An upper clause survives a group iff all of its local factors return.
+    // A counterexample intersects the survivor sets from feasible lower
+    // presentations in separate groups and leaves no upper clause.
+    let mut survivors = vec![(1..=upper.len()).collect::<Vec<_>>()];
+    for group in align_factors(&factors, None) {
+        let lower_count = group.partition_point(|&index| clauses[index] == 0);
+        let mut cursor = DecisionCursor::new(group.iter().map(|&index| factors[index]));
+        let mut masks: Vec<Vec<usize>> = Vec::new();
+        let _: Result<(), std::convert::Infallible> = cursor.walk(
+            lower_count,
+            &mut Vec::new(),
+            &mut |_| Ok(None),
+            &mut |_, leaves| {
+                let mut failed: Vec<_> = group
+                    .iter()
+                    .zip(leaves)
+                    .filter_map(|(&index, leaf)| {
+                        matches!(leaf, Lane::Bottom).then_some(clauses[index])
+                    })
+                    .collect();
+                failed.dedup(); // The factors of each clause are contiguous.
+                // More failed candidates are always a stronger counterexample.
+                if !masks.iter().any(|mask| sorted_subset(&failed, mask)) {
+                    masks.retain(|mask| !sorted_subset(mask, &failed));
+                    masks.push(failed);
+                }
+                Ok(())
+            },
+        );
+        if masks.is_empty() {
+            return true; // This group makes the lower permission unreachable.
+        }
+        let mut next: Vec<Vec<usize>> = Vec::new();
+        for live in &survivors {
+            for failed in &masks {
+                let left: Vec<_> = live
+                    .iter()
+                    .copied()
+                    .filter(|clause| failed.binary_search(clause).is_err())
+                    .collect();
+                if !next.iter().any(|other| sorted_subset(other, &left)) {
+                    next.retain(|other| !sorted_subset(&left, other));
+                    next.push(left);
+                }
+            }
+        }
+        survivors = next;
+    }
+    !survivors.iter().any(Vec::is_empty)
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct TypedCallAllocationFacts {
     pub ports: Vec<EntryPort>,
@@ -1203,194 +1911,6 @@ struct LayoutCheck<'a, L: Layout> {
     error: bool,
 }
 
-/// Re-express a lane in the embedded port and support tables.
-fn remap_lane(lane: &Lane, ports: &[PortId], supports: &[SupportId]) -> Lane {
-    struct Remap<'a> {
-        ports: &'a [PortId],
-        supports: &'a [SupportId],
-    }
-
-    impl Remap<'_> {
-        fn port(&self, port: &mut PortId) {
-            *port = self.ports[port.0 as usize];
-        }
-
-        fn ports(&self, ports: &mut [PortId]) {
-            for port in &mut *ports {
-                self.port(port);
-            }
-            ports.sort_unstable();
-        }
-
-        fn opaque_sources(&self, sources: &mut [OpaqueSource]) {
-            for source in &mut *sources {
-                match source {
-                    OpaqueSource::Value(port) => self.port(port),
-                    OpaqueSource::Reach(bound) => self.ports(&mut bound.roots),
-                }
-            }
-            sources.sort_unstable();
-        }
-
-        fn object(&self, object: &mut ObjectRef) {
-            if let ObjectRef::Entry(port) = object {
-                self.port(port);
-            }
-        }
-
-        fn cell(&self, cell: &mut CellPort) {
-            match cell {
-                CellPort::Terminal(port) => self.port(port),
-                CellPort::Slot(object) | CellPort::Edge(object, _) => self.object(object),
-            }
-        }
-
-        fn route(&self, access: &mut PathAccess, dependencies: &mut [ReceiverDependency]) {
-            match &mut access.derived_from {
-                Some(Derivation::Entry(port)) => self.port(port),
-                Some(Derivation::Retained(object)) => self.object(object),
-                None => {}
-            }
-            self.dependencies(dependencies);
-        }
-
-        fn dependencies(&self, dependencies: &mut [ReceiverDependency]) {
-            for dependency in &mut *dependencies {
-                match dependency {
-                    ReceiverDependency::Known(objects) => {
-                        for object in &mut *objects {
-                            self.object(object);
-                        }
-                        objects.sort_unstable();
-                    }
-                    ReceiverDependency::Unresolved(bound) => self.ports(&mut bound.roots),
-                }
-            }
-            dependencies.sort_unstable();
-        }
-
-        fn value(&self, value: &mut ValueRef) {
-            match &mut value.source {
-                ValueSource::Allocation(object) => self.object(object),
-                ValueSource::Scalar(ScalarSource::EntryValue(port)) => self.port(port),
-                ValueSource::Scalar(ScalarSource::Unresolved(ScalarSourceBound::Values(ports))) => {
-                    self.ports(ports);
-                }
-                ValueSource::Scalar(ScalarSource::Unresolved(ScalarSourceBound::Reach(bound))) => {
-                    self.ports(&mut bound.roots);
-                }
-                ValueSource::Scalar(ScalarSource::Independent) => {}
-            }
-            self.route(&mut value.access, &mut value.dependencies);
-        }
-
-        fn post(&self, post: &mut Post) {
-            for (target, edit) in &mut post.bindings {
-                self.object(target);
-                let route = match edit {
-                    BindingPost::OwnSlot => continue,
-                    BindingPost::Link(object, route) => {
-                        self.object(object);
-                        route
-                    }
-                    BindingPost::Projected(cell, route) => {
-                        self.cell(cell);
-                        route
-                    }
-                };
-                self.route(&mut route.access, &mut route.dependencies);
-            }
-            for (target, edit) in &mut post.cells {
-                self.cell(target);
-                let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
-                for value in values.iter_mut().flatten() {
-                    self.value(value);
-                }
-                values.sort_unstable();
-            }
-            for (target, edit) in &mut post.families {
-                self.object(&mut target.receiver);
-                let (FamilyPost::Extend(members) | FamilyPost::ReplaceAll(members)) = edit;
-                for (value, _) in &mut *members {
-                    self.value(value);
-                }
-                members.sort_unstable();
-            }
-            for (_, value) in &mut post.results {
-                self.value(value);
-            }
-            for (object, _, _) in &mut post.retained {
-                self.object(object);
-            }
-            if let Coverage::Unresolved(clauses) = &mut post.coverage {
-                for clause in &mut *clauses {
-                    match &mut clause.destination {
-                        OpaqueDestination::WritableReach(bound) => self.ports(&mut bound.roots),
-                        OpaqueDestination::Location(output) => match output {
-                            OutputPort::Result(_) => {}
-                            OutputPort::Binding(object) => self.object(object),
-                            OutputPort::Cell(cell) => self.cell(cell),
-                            OutputPort::Family(family) => self.object(&mut family.receiver),
-                        },
-                    }
-                    self.opaque_sources(&mut clause.sources.values);
-                    self.ports(&mut clause.sources.links);
-                    self.opaque_sources(&mut clause.sources.dependencies);
-                    self.dependencies(&mut clause.sources.loans);
-                }
-                clauses.sort_unstable();
-            }
-            post.bindings.sort_unstable();
-            post.cells.sort_unstable();
-            post.families.sort_unstable();
-            post.retained.sort_unstable();
-        }
-
-        fn visit(&self, lane: &Lane, path: &mut Vec<Literal>, output: &mut Lane) {
-            match lane {
-                Lane::Bottom => {}
-                Lane::Returning(product) => {
-                    if let Some(guard) = Guard::new(path.iter().copied()) {
-                        let mut components = product.components().to_vec();
-                        for component in &mut components {
-                            component.support = self.supports[component.support.0 as usize];
-                            for post in &mut component.alternatives {
-                                self.post(post);
-                            }
-                        }
-                        let mapped = Lane::guarded(
-                            guard,
-                            Product::new(components).expect("embedded typed supports"),
-                        );
-                        *output = output.union(&mapped);
-                    }
-                }
-                Lane::Decision(test) => {
-                    let mut predicate = test.predicate;
-                    match &mut predicate {
-                        Predicate::Role(port, _) | Predicate::Writable(port) => self.port(port),
-                        Predicate::Equal(_, left, right) | Predicate::DerivedFrom(left, right) => {
-                            self.port(left);
-                            self.port(right);
-                        }
-                    }
-                    // Renumbering can reorder decisions; reconstruct the ordered diagram
-                    // through the same canonical guarded union as ordinary extraction.
-                    for (truth, arm) in [(false, &test.no), (true, &test.yes)] {
-                        path.push((predicate, truth));
-                        self.visit(arm, path, output);
-                        path.pop();
-                    }
-                }
-            }
-        }
-    }
-
-    let mut output = Lane::Bottom;
-    Remap { ports, supports }.visit(lane, &mut Vec::new(), &mut output);
-    output
-}
-
 impl TypedCallAllocationFacts {
     pub(crate) fn shape<'a>(
         &'a self,
@@ -1408,20 +1928,13 @@ impl TypedCallAllocationFacts {
     }
 
     pub(crate) fn contains_transfer(&self, previous: &Self) -> bool {
-        previous.ports == self.ports
-            && previous.support_count == self.support_count
-            && self.contains_embedded_transfer(previous, None)
-    }
-
-    fn contains_embedded_transfer(
-        &self,
-        previous: &Self,
-        embedding: Option<(&[PortId], &[SupportId])>,
-    ) -> bool {
+        if previous.ports != self.ports || previous.support_count != self.support_count {
+            return false;
+        }
         if !sorted_subset(&previous.may_retain, &self.may_retain) {
             return false;
         }
-        if !self.contains_permissions(previous, embedding.map(|(ports, _)| ports)) {
+        if !self.contains_permissions(previous) {
             return false;
         }
         let mut path = Vec::new();
@@ -1430,28 +1943,17 @@ impl TypedCallAllocationFacts {
             (&self.error, &previous.error),
         ]
         .into_iter()
-        .all(|(upper, lower)| match embedding {
-            Some((ports, supports)) => {
-                lane_contains(upper, &remap_lane(lower, ports, supports), &mut path)
+        .all(|(upper, lower)| {
+            if upper.is_conjunction() || lower.is_conjunction() {
+                contains_factored(upper, lower, &self.ports)
+            } else {
+                lane_contains(upper, lower, &mut path)
             }
-            None => lane_contains(upper, lower, &mut path),
         })
     }
 
-    fn contains_permissions(&self, previous: &Self, ports: Option<&[PortId]>) -> bool {
+    fn contains_permissions(&self, previous: &Self) -> bool {
         previous.permissions.iter().all(|requirement| {
-            let mapped;
-            let requirement = if let Some(ports) = ports {
-                let mut target = requirement.target.clone();
-                target.remap(ports);
-                mapped = PermissionRequirement {
-                    target,
-                    guard: requirement.guard.remap(ports),
-                };
-                &mapped
-            } else {
-                requirement
-            };
             if self.permissions.binary_search(requirement).is_ok() {
                 return true;
             }
@@ -1460,102 +1962,8 @@ impl TypedCallAllocationFacts {
                 .partition_point(|item| item.target < requirement.target);
             let candidates = &self.permissions[start..];
             let count = candidates.partition_point(|item| item.target == requirement.target);
-            if count == 0 {
-                return false;
-            }
-            let mut path = requirement.guard.literals().to_vec();
-            guards_cover(&candidates[..count], &GuardFacts::under(&path), &mut path)
+            permission_covers(requirement, &candidates[..count])
         })
-    }
-
-    /// Check a strict canonical port superset. `None` is not a growth transition.
-    pub(in crate::compiler_frontend) fn validate_port_growth(
-        &self,
-        next: &Self,
-        embed_supports: impl FnOnce(&[PortId], usize) -> Option<Vec<SupportId>>,
-    ) -> Option<Result<(), InfrastructureFailure>> {
-        if self.ports.len() >= next.ports.len() {
-            return None;
-        }
-        fn keys(ports: &[EntryPort]) -> impl Iterator<Item = (&EntryPort, Option<CallField>)> {
-            ports.iter().map(|port| match port {
-                EntryPort::Edge(holder, field) => (&ports[holder.0 as usize], Some(*field)),
-                _ => (port, None),
-            })
-        }
-        let embedding: Vec<_> = if next.ports.starts_with(&self.ports) {
-            (0..self.ports.len()).map(|id| PortId(id as u32)).collect()
-        } else {
-            // An edge identity names its canonical value holder, not that holder's ordinal.
-            let next_ids: FxHashMap<_, _> = keys(&next.ports)
-                .enumerate()
-                .map(|(id, key)| (key, PortId(id as u32)))
-                .collect();
-            keys(&self.ports)
-                .map(|key| next_ids.get(&key).copied())
-                .collect::<Option<_>>()?
-        };
-
-        let Some(supports) = embed_supports(&embedding, self.support_count) else {
-            // A genuine split or merge has no unique embedding for guarded rows.
-            // Retain the schema-independent lower bounds in that case.
-            if !next.contains_permissions(self, Some(&embedding)) {
-                return Some(Err(allocation_error("typed call permissions narrowed")));
-            }
-            return Some(self.validate_schema_independent_transition(next));
-        };
-        debug_assert_eq!(supports.len(), self.support_count);
-        debug_assert!(
-            supports
-                .iter()
-                .all(|id| (id.0 as usize) < next.support_count)
-        );
-
-        let identity = embedding
-            .iter()
-            .enumerate()
-            .all(|(old, new)| old == new.0 as usize)
-            && supports
-                .iter()
-                .enumerate()
-                .all(|(old, new)| old == new.0 as usize);
-        let remap = (!identity).then_some((embedding.as_slice(), supports.as_slice()));
-        Some(if next.contains_embedded_transfer(self, remap) {
-            Ok(())
-        } else {
-            Err(allocation_error("typed call postconditions narrowed"))
-        })
-    }
-
-    /// Keep the transfer facts whose identities survive a port/support schema expansion.
-    /// A support can split or merge, so guarded rows are not comparable by their old ordinals.
-    pub(in crate::compiler_frontend) fn validate_schema_independent_transition(
-        &self,
-        next: &Self,
-    ) -> Result<(), InfrastructureFailure> {
-        if !sorted_subset(&self.may_retain, &next.may_retain) {
-            return Err(allocation_error("typed call postconditions narrowed"));
-        }
-        let mut unresolved = BTreeSet::new();
-        for (before, after) in [(&self.success, &next.success), (&self.error, &next.error)] {
-            if before.can_return() && !after.can_return() {
-                return Err(allocation_error("typed call postconditions narrowed"));
-            }
-            // Explicit result slots are declaration coordinates, unlike guards and
-            // clauses tied to entry ports. Compare may-unresolved coverage by slot.
-            before.visit_unresolved_result_slots(&mut |slot| {
-                unresolved.insert(slot);
-            });
-            if !unresolved.is_empty() {
-                after.visit_unresolved_result_slots(&mut |slot| {
-                    unresolved.remove(&slot);
-                });
-                if !unresolved.is_empty() {
-                    return Err(allocation_error("typed call postconditions narrowed"));
-                }
-            }
-        }
-        Ok(())
     }
 
     pub(crate) fn lane(&self, error: bool) -> &Lane {
@@ -1564,7 +1972,10 @@ impl TypedCallAllocationFacts {
 
     pub(crate) fn is_transfer_bottom(&self) -> bool {
         self.may_retain.is_empty()
-            && self.permissions.is_empty()
+            && self
+                .permissions
+                .iter()
+                .all(|requirement| permission_covers(requirement, &[]))
             && !self.success.can_return()
             && !self.error.can_return()
     }
@@ -1588,13 +1999,62 @@ impl TypedCallAllocationFacts {
         {
             return Err(allocation_error("invalid executed permission set"));
         }
-        shape.validate_lane(&self.success, shape.success_slots, None, &mut Vec::new())?;
-        shape.validate_lane(
-            &self.error,
-            shape.error_slot.then_some(1),
-            None,
-            &mut Vec::new(),
-        )
+        self.visit_permission_prefixes(|factor| {
+            shape.validate_flat_lane(factor, None, &mut Vec::new(), &mut |product, _| {
+                if product.components().is_empty() {
+                    Ok(())
+                } else {
+                    Err(allocation_error("typed permission prefix contains posts"))
+                }
+            })
+        })?;
+        shape.validate_lane(&self.success, shape.success_slots)?;
+        shape.validate_lane(&self.error, shape.error_slot.then_some(1))
+    }
+
+    fn visit_permission_prefixes(
+        &self,
+        mut visit: impl FnMut(&Lane) -> Result<(), InfrastructureFailure>,
+    ) -> Result<(), InfrastructureFailure> {
+        fn walk(
+            lane: &Lane,
+            seen: &mut BTreeSet<*const ()>,
+            visit: &mut impl FnMut(&Lane) -> Result<(), InfrastructureFailure>,
+        ) -> Result<(), InfrastructureFailure> {
+            match lane {
+                Lane::ReachPrefix(prefix) => {
+                    if seen.insert(Arc::as_ptr(prefix).cast()) {
+                        walk(&prefix.earlier, seen, visit)?;
+                        walk(&prefix.next, seen, visit)?;
+                    }
+                }
+                Lane::Conjunction(factors) => {
+                    if seen.insert(factors.0.as_ptr().cast()) {
+                        for factor in factors.0.iter() {
+                            walk(factor, seen, visit)?;
+                        }
+                    }
+                }
+                Lane::Decision(decision) => {
+                    if seen.insert(Arc::as_ptr(decision).cast()) {
+                        visit(lane)?;
+                    }
+                }
+                _ => visit(lane)?,
+            }
+            Ok(())
+        }
+
+        // Each shared prefix is checked once, not once per later write.
+        let mut seen = BTreeSet::new();
+        for prefix in self
+            .permissions
+            .iter()
+            .filter_map(|item| item.prefix.as_ref())
+        {
+            walk(prefix, &mut seen, &mut visit)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn validate_transition(
@@ -1646,6 +2106,7 @@ impl TypedCallAllocationFacts {
                 ));
             }
         }
+        self.visit_permission_prefixes(|factor| check.lane(factor))?;
         check.lane(&self.success)?;
         check.error = true;
         check.lane(&self.error)
@@ -2022,25 +2483,25 @@ impl<L: Layout> LayoutCheck<'_, L> {
     }
 
     fn lane(&self, lane: &Lane) -> Result<(), InfrastructureFailure> {
-        match lane {
-            Lane::Bottom => Ok(()),
-            Lane::Decision(test) => {
-                if let Predicate::Equal(kind, left, right) = test.predicate {
+        lane.visit_nodes(
+            |predicate| {
+                if let Predicate::Equal(kind, left, right) = predicate {
                     let left = &self.entries[left.0 as usize];
                     let right = &self.entries[right.0 as usize];
                     if left.ty != right.ty || kind == IdentityKind::Allocation && !left.allocation {
                         return Err(allocation_error("incompatible endpoints in typed guard"));
                     }
                 }
-                self.lane(&test.no)?;
-                self.lane(&test.yes)
-            }
-            Lane::Returning(product) => product
-                .components()
-                .iter()
-                .flat_map(|component| &component.alternatives)
-                .try_for_each(|post| self.post(post)),
-        }
+                Ok(())
+            },
+            |_, product| {
+                product
+                    .components()
+                    .iter()
+                    .flat_map(|component| &component.alternatives)
+                    .try_for_each(|post| self.post(post))
+            },
+        )
     }
 }
 
@@ -2135,15 +2596,98 @@ impl Shape<'_> {
         &self,
         lane: &Lane,
         slots: Option<usize>,
-        earlier: Option<Predicate>,
-        path: &mut Vec<Literal>,
     ) -> Result<(), InfrastructureFailure> {
         if matches!(lane, Lane::Bottom) {
             return Ok(());
         }
-        let Some(slots) = slots else {
-            return Err(allocation_error("undeclared typed call outcome can return"));
-        };
+        let undeclared = || allocation_error("undeclared typed call outcome can return");
+        let missing = || allocation_error("typed outcome is missing result descriptors");
+        if !lane.is_conjunction() {
+            let slots = slots.ok_or_else(undeclared)?;
+            return self.validate_flat_lane(lane, None, &mut Vec::new(), &mut |product, facts| {
+                let count =
+                    self.validate_product(product.components().iter(), slots, facts, false)?;
+                if count == slots {
+                    Ok(())
+                } else {
+                    Err(missing())
+                }
+            });
+        }
+
+        let factors = lane.flat_factors();
+        let mut path = Vec::new();
+        let unguarded = GuardFacts::default();
+        for factor in &factors {
+            // Local syntax and references stay valid even if another factor
+            // makes their simultaneous row unreachable.
+            self.validate_flat_lane(factor, None, &mut path, &mut |product, _| {
+                for component in product.components() {
+                    if component.support.0 as usize >= self.support_count {
+                        return Err(allocation_error("invalid typed support component"));
+                    }
+                    for post in &component.alternatives {
+                        self.validate_post(post, slots.unwrap_or(0), &unguarded)?;
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        let groups = align_factors(&factors, Some(self.ports));
+        let cursor =
+            |group: &[usize]| DecisionCursor::new(group.iter().map(|&index| factors[index]));
+        if groups.iter().any(|group| match group.as_slice() {
+            [index] => !factors[*index].can_return(),
+            _ => !cursor(group).can_return(),
+        }) {
+            return Ok(());
+        }
+        let slots = slots.ok_or_else(undeclared)?;
+        let mut total = 0;
+        for group in groups {
+            let mut expected = None;
+            let check_supports = group.len() > 1;
+            // Result slots are incidence keys and thus belong to at most one
+            // group. Independent paths cross-combine, so each group must
+            // contribute a constant number of distinct in-range slots.
+            let mut cursor = cursor(&group);
+            cursor.walk(
+                cursor.lanes.len(),
+                &mut path,
+                &mut |_| Ok(None),
+                &mut |path, leaves| {
+                    let components = leaves
+                        .iter()
+                        .filter_map(|lane| lane.product())
+                        .flat_map(Product::components);
+                    let count = self.validate_product(
+                        components,
+                        slots,
+                        &GuardFacts::under(path),
+                        check_supports,
+                    )?;
+                    if expected.replace(count).is_some_and(|prior| prior != count) {
+                        return Err(missing());
+                    }
+                    Ok(())
+                },
+            )?;
+            total += expected.unwrap_or(0);
+        }
+        if total == slots {
+            Ok(())
+        } else {
+            Err(missing())
+        }
+    }
+
+    fn validate_flat_lane(
+        &self,
+        lane: &Lane,
+        earlier: Option<Predicate>,
+        path: &mut Vec<Literal>,
+        check: &mut impl FnMut(&Product, &GuardFacts) -> Result<(), InfrastructureFailure>,
+    ) -> Result<(), InfrastructureFailure> {
         match lane {
             Lane::Bottom => Ok(()),
             Lane::Returning(product) => {
@@ -2155,7 +2699,7 @@ impl Shape<'_> {
                         ));
                     }
                 }
-                self.validate_product(product, slots, &facts)
+                check(product, &facts)
             }
             Lane::Decision(test) => {
                 let predicate = test.predicate;
@@ -2167,26 +2711,32 @@ impl Shape<'_> {
                 }
                 for (arm, yes) in [(&test.no, false), (&test.yes, true)] {
                     path.push((predicate, yes));
-                    self.validate_lane(arm, Some(slots), Some(predicate), path)?;
+                    self.validate_flat_lane(arm, Some(predicate), path, check)?;
                     path.pop();
                 }
                 Ok(())
             }
+            Lane::Conjunction(_) | Lane::ReachPrefix(_) => {
+                unreachable!("validate_flat_lane only visits local factors")
+            }
         }
     }
 
-    fn validate_product(
+    fn validate_product<'a>(
         &self,
-        product: &Product,
+        components: impl Iterator<Item = &'a Component>,
         slots: usize,
         facts: &GuardFacts,
-    ) -> Result<(), InfrastructureFailure> {
+        check_supports: bool,
+    ) -> Result<usize, InfrastructureFailure> {
         let mut results = BTreeSet::new();
+        let mut supports = BTreeSet::new();
         let mut owners = BTreeMap::new();
         let equivalents = self.cell_equivalences(facts);
         let mut reaches: Vec<(SupportId, &ReachBound)> = Vec::new();
-        for component in product.components() {
+        for component in components {
             if component.support.0 as usize >= self.support_count
+                || check_supports && !supports.insert(component.support)
                 || component.alternatives.is_empty()
                 || !strictly_sorted(&component.alternatives)
             {
@@ -2196,26 +2746,7 @@ impl Shape<'_> {
             for post in &component.alternatives {
                 self.validate_post(post, slots, facts)?;
                 let mut locations = BTreeSet::new();
-                for location in post
-                    .bindings
-                    .iter()
-                    .map(|(target, _)| OutputPort::Binding(target.clone()))
-                    .chain(
-                        post.cells
-                            .iter()
-                            .map(|(target, _)| OutputPort::Cell(target.clone())),
-                    )
-                    .chain(
-                        post.families
-                            .iter()
-                            .map(|(target, _)| OutputPort::Family(target.clone())),
-                    )
-                    .chain(
-                        post.results
-                            .iter()
-                            .map(|(slot, _)| OutputPort::Result(*slot)),
-                    )
-                {
+                for location in post.locations() {
                     let location = Self::canonical_location(location, facts, &equivalents);
                     if !locations.insert(location.clone())
                         || owners
@@ -2301,13 +2832,7 @@ impl Shape<'_> {
                 return Err(allocation_error("typed reach crosses support ownership"));
             }
         }
-        if results.len() == slots {
-            Ok(())
-        } else {
-            Err(allocation_error(
-                "typed outcome is missing result descriptors",
-            ))
-        }
+        Ok(results.len())
     }
 
     fn reach_root_location(
@@ -2365,38 +2890,14 @@ impl Shape<'_> {
     }
 
     fn reaches_value(&self, root: PortId, value: PortId, facts: &GuardFacts) -> bool {
-        let is_below = |ancestor, descendant| {
-            matches!(
-                (self.port(ancestor), self.port(descendant)),
-                (
-                    Some(EntryPort::Value { parameter: from, path: prefix }),
-                    Some(EntryPort::Value { parameter: to, path }),
-                ) if from == to && path.starts_with(prefix)
-            )
-        };
-        let directly_reaches = |value| {
-            let Some(EntryPort::Value { parameter, path }) = self.port(value) else {
-                return false;
-            };
-            match self.port(root) {
-                Some(EntryPort::Value { .. }) => is_below(root, value),
-                Some(
-                    EntryPort::Wrapper(root)
-                    | EntryPort::Immediate(root)
-                    | EntryPort::Terminal(root),
-                ) => root == parameter,
-                Some(EntryPort::Edge(holder, selector)) => {
-                    matches!(self.port(*holder),
-                        Some(EntryPort::Value { parameter: from, path: prefix })
-                            if from == parameter && path.strip_prefix(&prefix[..])
-                                .is_some_and(|relative| relative.first() == Some(selector)))
-                }
-                None => false,
-            }
-        };
+        let directly_reaches = |value| entry_reaches_value(self.ports, root, value);
         if directly_reaches(value) {
             return true;
         }
+        let is_below = |ancestor, descendant| {
+            matches!(self.port(ancestor), Some(EntryPort::Value { .. }))
+                && entry_reaches_value(self.ports, ancestor, descendant)
+        };
         // Walk backwards from the accessed holder. Equality of any ancestor
         // makes all descendants behind its selectors reachable from either name.
         let mut visited = BTreeSet::new();
@@ -2872,6 +3373,29 @@ impl Shape<'_> {
                 "invalid typed postcondition shape or reference",
             ))
         }
+    }
+}
+
+fn entry_reaches_value(ports: &[EntryPort], root: PortId, value: PortId) -> bool {
+    let port = |id: PortId| ports.get(id.0 as usize);
+    let Some(EntryPort::Value { parameter, path }) = port(value) else {
+        return false;
+    };
+    match port(root) {
+        Some(EntryPort::Value {
+            parameter: from,
+            path: prefix,
+        }) => from == parameter && path.starts_with(prefix),
+        Some(EntryPort::Wrapper(root) | EntryPort::Immediate(root) | EntryPort::Terminal(root)) => {
+            root == parameter
+        }
+        Some(EntryPort::Edge(holder, selector)) => {
+            matches!(port(*holder),
+                Some(EntryPort::Value { parameter: from, path: prefix })
+                    if from == parameter && path.strip_prefix(&prefix[..])
+                        .is_some_and(|relative| relative.first() == Some(selector)))
+        }
+        None => false,
     }
 }
 

@@ -862,6 +862,296 @@ fn typed_matcher_rejects_infeasible_triangle_and_captures_its_feasible_edits() {
 }
 
 #[test]
+fn substituted_guard_factors_share_partial_actuals_for_reach_and_permissions() {
+    use super::typed_call::visit_permission_presentations;
+    use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+    use typed::{
+        Guard, IdentityKind, Lane, PermissionRequirement, PermissionTarget, PortId, Predicate,
+        Product,
+    };
+
+    let (state, _) = parameter_allocations::<6>();
+    let equal = |a, b| Predicate::Equal(IdentityKind::Allocation, PortId(a), PortId(b));
+    let positive = |other| {
+        Lane::guarded(
+            Guard::new([(equal(0, other), true)]).unwrap(),
+            Product::default(),
+        )
+    };
+    let either = positive(1).union(&positive(2));
+    let neither = Guard::new([(equal(3, 4), false), (equal(3, 5), false)]).unwrap();
+    let lane = Lane::compose_supports(vec![
+        either.clone(),
+        Lane::guarded(neither.clone(), Product::default()),
+    ]);
+    let requirement = PermissionRequirement {
+        target: PermissionTarget::Referent(PortId(3)),
+        guard: neither,
+        prefix: Some(either),
+    };
+    let basis = [equal(0, 1), equal(0, 2), equal(3, 4), equal(3, 5)];
+    for (locals, returns) in [([0, 1, 2, 0, 1, 2], false), ([0, 1, 2, 3, 4, 5], true)] {
+        let entries = locals.map(|local| EntryCapture {
+            ty: Some(TypeId(0)),
+            address: Some(
+                AddressSet::from_cells(
+                    [CellId::Slot(WrapperId::current(local))],
+                    Coverage::Complete,
+                )
+                .with_singleton_proof(),
+            ),
+            allocation_coverage: Some(Coverage::Partial),
+            ..Default::default()
+        });
+        let input = typed_test_input(&state, &entries);
+        assert_eq!(
+            !match_typed_lane(&input, &lane).unwrap().is_empty(),
+            returns
+        );
+        let mut sparse_returns = false;
+        visit_sparse_tuples(&input, &lane, &basis, None, |_, _| {
+            sparse_returns = true;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(sparse_returns, returns);
+        let mut requires_write = false;
+        visit_permission_presentations(&input, &requirement, |_| {
+            requires_write = true;
+            Ok::<_, InfrastructureFailure>(())
+        })
+        .unwrap();
+        assert_eq!(requires_write, returns);
+    }
+}
+
+#[test]
+fn independent_guard_arms_only_multiply_distinct_scalar_results() {
+    use super::typed_call::SPARSE_TUPLE_STREAM_COUNTS;
+    use crate::compiler_frontend::public_call_summary::allocation_error;
+    use typed::{Component, Guard, IdentityKind, Lane, PortId, Predicate, Product, ScalarSource};
+
+    fn measure_matcher<T>(matcher: &str, width: usize, run: impl FnOnce() -> T) -> T {
+        #[cfg(all(feature = "timers", feature = "benchmark_counters"))]
+        {
+            use crate::compiler_frontend::instrumentation::{
+                FrontendCounter, capture_counters_for_test, frontend_counter_test_values,
+                lock_counter_test,
+            };
+
+            let _lock = lock_counter_test();
+            let _capture = capture_counters_for_test();
+            let counters = [
+                FrontendCounter::BorrowMatcherProductVisits,
+                FrontendCounter::BorrowCapturePostVisits,
+            ];
+            let before = frontend_counter_test_values(&counters);
+            let result = run();
+            let after = frontend_counter_test_values(&counters);
+            for (index, counter) in ["product", "post"].into_iter().enumerate() {
+                let visits = after[index] - before[index];
+                assert!(
+                    visits <= 8 * width,
+                    "{matcher} at width {width}: {visits} {counter} visits",
+                );
+            }
+            result
+        }
+        #[cfg(not(all(feature = "timers", feature = "benchmark_counters")))]
+        {
+            let _ = (matcher, width);
+            run()
+        }
+    }
+
+    fn scalar_rows(post: &CapturedPost) -> impl Iterator<Item = (usize, ValueAlt)> + '_ {
+        post.results.iter().map(|result| {
+            assert!(result.value.values.is_empty());
+            let [scalar] = result.value.alternatives.as_slice() else {
+                panic!("expected one scalar provenance alternative: {result:?}");
+            };
+            assert_eq!(scalar.kind, ValueKind::Scalar);
+            (result.slot, scalar.clone())
+        })
+    }
+
+    let (state, allocations) = parameter_allocations::<40>();
+    for (width, distinct_slots, stop_early) in [
+        (2, 0, false),
+        (4, 0, false),
+        (8, 0, false),
+        (2, 1, false),
+        (3, 3, false),
+        (20, 20, true),
+    ] {
+        let mut entries = Vec::new();
+        let mut basis = Vec::new();
+        let mut factors = Vec::new();
+        let mut expected = vec![Vec::new(); if stop_early { 0 } else { 1 << distinct_slots }];
+        for (slot, &[left, right]) in allocations
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .take(width)
+            .enumerate()
+        {
+            let holder_type = TypeId(slot as u32);
+            let base = entries.len() as u32;
+            let ab = Predicate::Equal(IdentityKind::Allocation, PortId(base), PortId(base + 1));
+            let ac = Predicate::Equal(IdentityKind::Allocation, PortId(base), PortId(base + 2));
+            basis.extend([ab, ac]);
+            // Partial domains keep both equalities symbolic to the sparse matcher.
+            // Only this factor can observe these allocations or this nominal type.
+            entries.extend(
+                [
+                    typed_test_either_allocation(left, right),
+                    typed_test_allocation(left, Coverage::Partial),
+                    typed_test_allocation(right, Coverage::Partial),
+                ]
+                .map(|entry| EntryCapture {
+                    ty: Some(holder_type),
+                    allocation_coverage: Some(Coverage::Partial),
+                    ..entry
+                }),
+            );
+
+            let sources = if slot < distinct_slots {
+                [left, right].map(|receiver| {
+                    let port = PortId(entries.len() as u32);
+                    let alternative = ValueAlt {
+                        kind: ValueKind::Scalar,
+                        deps: vec![ReceiverDependency {
+                            entries: SmallSet::One(receiver),
+                            coverage: Coverage::Complete,
+                        }],
+                    };
+                    entries.push(EntryCapture {
+                        ty: Some(TypeId((width + slot) as u32)),
+                        address: Some(AddressSet::from_cells(
+                            [CellId::Projected(receiver, FieldKey::Field(0))],
+                            Coverage::Complete,
+                        )),
+                        value: CapturedValue {
+                            alternatives: vec![alternative.clone()],
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    });
+                    (ScalarSource::EntryValue(port), alternative)
+                })
+            } else {
+                for tuple in &mut expected {
+                    tuple.push((slot, ValueAlt::plain(ValueKind::Scalar)));
+                }
+                [(); 2].map(|()| {
+                    (
+                        ScalarSource::Independent,
+                        ValueAlt::plain(ValueKind::Scalar),
+                    )
+                })
+            };
+            if slot < distinct_slots {
+                for (choice, tuple) in expected.iter_mut().enumerate() {
+                    let arm = (choice >> slot) & 1;
+                    tuple.push((slot, sources[arm].1.clone()));
+                }
+            }
+            let [(first, _), (second, _)] = sources;
+            let guarded_result = |guard: Guard, source| {
+                let product = Product::new(vec![Component {
+                    support: typed::SupportId(slot as u32),
+                    alternatives: vec![typed::Post {
+                        results: vec![(slot, typed_test_value(typed::ValueSource::Scalar(source)))],
+                        ..Default::default()
+                    }],
+                }])
+                .unwrap();
+                Lane::guarded(guard, product)
+            };
+            let first = guarded_result(Guard::new([(ab, true)]).unwrap(), first);
+            let second = guarded_result(Guard::new([(ab, false), (ac, true)]).unwrap(), second);
+            factors.push(first.union(&second));
+        }
+        expected.sort_unstable();
+        let lane = Lane::compose_supports(factors);
+        let input = typed_test_input(&state, &entries);
+
+        if stop_early {
+            let stop = allocation_error("stop after the first sparse tuple");
+            let mut deliveries = 0;
+            let failure = measure_matcher("sparse", width, || {
+                visit_sparse_tuples(&input, &lane, &basis, None, |_, tuple| {
+                    deliveries += 1;
+                    assert_eq!(tuple.len(), width);
+                    for (index, post) in tuple.iter().enumerate() {
+                        let mut rows = scalar_rows(post);
+                        let (slot, value) = rows.next().unwrap();
+                        assert_eq!(slot, index);
+                        assert!(rows.next().is_none());
+                        let [loan] = value.deps.as_slice() else {
+                            panic!("expected the scalar's receiver");
+                        };
+                        let [receiver] = loan.entries.as_slice() else {
+                            panic!("expected one receiver");
+                        };
+                        assert!(allocations[2 * slot..2 * slot + 2].contains(receiver));
+                    }
+                    // All retained rows are local to one factor; only this
+                    // tuple has been assembled from the million-way product.
+                    let (retained, assembled) =
+                        SPARSE_TUPLE_STREAM_COUNTS.with(std::cell::Cell::get);
+                    assert_eq!(retained, 2 * width);
+                    assert_eq!(assembled, 1);
+                    Err(stop.clone())
+                })
+            })
+            .unwrap_err();
+            assert_eq!(failure.message, stop.message);
+            assert_eq!(deliveries, 1);
+            continue;
+        }
+
+        let matched =
+            measure_matcher("mandatory", width, || match_typed_lane(&input, &lane)).unwrap();
+        let mut mandatory = Vec::new();
+        for stratum in matched {
+            let mut tuples = vec![Vec::new()];
+            for component in &*stratum.components {
+                tuples = tuples
+                    .into_iter()
+                    .flat_map(|prefix| {
+                        component.alternatives.iter().map(move |post| {
+                            let mut tuple = prefix.clone();
+                            tuple.extend(scalar_rows(post));
+                            tuple
+                        })
+                    })
+                    .collect();
+            }
+            for tuple in &mut tuples {
+                tuple.sort_unstable();
+            }
+            mandatory.extend(tuples);
+        }
+        mandatory.sort_unstable();
+        assert_eq!(mandatory, expected, "mandatory matcher at width {width}");
+
+        let mut sparse = Vec::new();
+        measure_matcher("sparse", width, || {
+            visit_sparse_tuples(&input, &lane, &basis, None, |_, tuple| {
+                let mut rows: Vec<_> = tuple.iter().flat_map(scalar_rows).collect();
+                rows.sort_unstable();
+                sparse.push(rows);
+                Ok(())
+            })
+        })
+        .unwrap();
+        sparse.sort_unstable();
+        assert_eq!(sparse, expected, "sparse matcher at width {width}");
+    }
+}
+
+#[test]
 fn collapsed_elements_do_not_prove_a_guarded_cell_equality() {
     use typed::{Guard, IdentityKind, PortId, Predicate, ScalarSource, ValueSource};
     let (state, [holder]) = parameter_allocations::<1>();

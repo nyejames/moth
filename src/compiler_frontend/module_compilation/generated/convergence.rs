@@ -44,6 +44,7 @@ use crate::compiler_frontend::hir::failure_facts::{
     HirBuiltinFailureBoundary, HirBuiltinFailureContributor, HirBuiltinFailureSource,
     HirFunctionFailureFacts,
 };
+use crate::compiler_frontend::hir::functions::HirFunctionReturnContract;
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::private_failure_lane::{
     PrivateFailureLaneReceipt, install_private_failure_lanes,
@@ -61,8 +62,8 @@ use crate::compiler_frontend::module_compilation::external_imports::{
     collect_external_import_candidates_for_packages, collect_external_import_package_ids,
 };
 use crate::compiler_frontend::public_call_summary::{
-    PublicCallMutationEffect, PublicCallSummary, PublicCallSummaryTransition,
-    validate_public_call_summary_transition,
+    PublicCallMutationEffect, PublicCallSummary, PublicCallSummaryTransition, allocation_error,
+    validate_public_call_summary_transition, validate_typed_allocation_transition,
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
@@ -443,6 +444,8 @@ struct StableAllocationInput {
 
 /// Function identities for allocation convergence. A stable target is resolved to the active
 /// source of its summary, but its spelling is retained to address each installed HIR input.
+/// The old and new reverse edges establish the dirty closure; every installed copy
+/// of a dirty provider is cleared before the next structural epoch can publish.
 #[derive(Default)]
 struct AllocationGraph {
     callers: FxHashMap<AllocationFunction, Vec<AllocationFunction>>,
@@ -596,6 +599,18 @@ fn allocation_owner_mut<'a>(
     }
 }
 
+fn installed_allocation_input<'a>(
+    hir: &'a HirModule,
+    target: &CallTarget,
+) -> Option<&'a PublicCallSummary> {
+    match target {
+        CallTarget::Generated(identity) => hir.generated_call_summaries.get(identity.as_ref()),
+        CallTarget::CrossModule(origin) => hir.imported_call_summaries.get(origin),
+        CallTarget::ModulePrivate(identity) => hir.module_private_call_summaries.get(identity),
+        CallTarget::Local(_) | CallTarget::External(_) => None,
+    }
+}
+
 fn installed_allocation_input_mut<'a>(
     hir: &'a mut HirModule,
     target: &CallTarget,
@@ -617,12 +632,12 @@ fn reset_final_call_metadata(
     final_edges: &AllocationGraph,
     receipts: &[PrivateFailureLaneReceipt],
 ) {
-    let mut dirty = vec![FxHashMap::default(); receipts.len()];
+    let mut dirty = vec![FxHashSet::default(); receipts.len()];
     let old = (!std::ptr::eq(old_edges, final_edges)).then_some(old_edges);
     let mut pending = Vec::new();
     for (index, receipt) in receipts.iter().enumerate() {
         for id in receipt.changed_functions() {
-            if dirty[index].insert(id, true).is_none() {
+            if dirty[index].insert(id) {
                 pending.push(AllocationFunction(ConvergenceNodeId(index), id));
             }
         }
@@ -632,61 +647,244 @@ fn reset_final_call_metadata(
             .callers(source)
             .chain(old.into_iter().flat_map(|graph| graph.callers(source)))
         {
-            if let std::collections::hash_map::Entry::Vacant(entry) =
-                dirty[caller.0.index()].entry(caller.1)
-            {
-                entry.insert(false);
+            if dirty[caller.0.index()].insert(caller.1) {
                 pending.push(caller);
             }
         }
-        for input in final_edges
-            .inputs(source)
-            .chain(old.into_iter().flat_map(|graph| graph.inputs(source)))
-        {
-            let (caller_hir, caller_report) =
-                allocation_owner_mut(hir, report, transaction, model, input.owner);
-            caller_report
-                .metadata
-                .refresh_inputs(input.callers.iter().copied());
-            if let Some(summary) = installed_allocation_input_mut(caller_hir, &input.target) {
-                summary.reset_graph_payload();
-            }
+    }
+    let dirty_roots: FxHashSet<_> = model
+        .generated_nodes()
+        .filter_map(|(owner, identity)| {
+            let provider_hir = &transaction.sidecar(identity).module.executable.hir;
+            dirty[owner.index()]
+                .contains(&provider_hir.function_ids_by_generated[identity])
+                .then_some(identity)
+        })
+        .collect();
+    if !dirty[0].is_empty() || !dirty_roots.is_empty() {
+        // The installed maps also retain latent copies with no executable reverse edge.
+        // Bind those copies by the same stable provider keys used to build the graph.
+        let dirty_public = |origin: &OriginFunctionId| {
+            hir.function_ids_by_origin
+                .get(origin)
+                .is_some_and(|id| dirty[0].contains(id))
+        };
+        let dirty_private = |identity: &ModulePrivateExecutableIdentity| {
+            hir.function_ids_by_private_origin
+                .get(identity)
+                .is_some_and(|id| dirty[0].contains(id))
+        };
+        let dirty_generated = |identity: &GeneratedFunctionIdentity| dirty_roots.contains(identity);
+        reset_matching_inputs(&mut hir.imported_call_summaries, dirty_public);
+        reset_matching_inputs(&mut hir.module_private_call_summaries, dirty_private);
+        reset_matching_inputs(&mut hir.generated_call_summaries, dirty_generated);
+        for (_, identity) in model.generated_nodes() {
+            let caller_hir = &mut transaction.sidecar_mut(identity).module.executable.hir;
+            reset_matching_inputs(&mut caller_hir.imported_call_summaries, dirty_public);
+            reset_matching_inputs(&mut caller_hir.module_private_call_summaries, dirty_private);
+            reset_matching_inputs(&mut caller_hir.generated_call_summaries, dirty_generated);
         }
     }
-    reset_module_call_metadata(report, &dirty[0], &receipts[0]);
-    let mut dirty_roots = Vec::new();
+    reset_module_call_metadata(hir, report, &dirty[0], &receipts[0]);
     for (owner, identity) in model.generated_nodes() {
         let executable = &mut transaction.sidecar_mut(identity).module.executable;
-        let functions = &dirty[owner.index()];
-        let root = executable.hir.function_ids_by_generated[identity];
-        if functions.contains_key(&root) {
-            dirty_roots.push(identity);
-        }
         reset_module_call_metadata(
+            &executable.hir,
             &mut executable.borrow_analysis,
-            functions,
+            &dirty[owner.index()],
             &receipts[owner.index()],
         );
     }
     transaction.reset_graph_payloads(dirty_roots);
 }
 
-fn reset_module_call_metadata(
-    report: &mut BorrowCheckReport,
-    dirty: &FxHashMap<FunctionId, bool>,
-    receipt: &PrivateFailureLaneReceipt,
+fn reset_matching_inputs<K>(
+    installed: &mut FxHashMap<K, PublicCallSummary>,
+    provider_dirty: impl Fn(&K) -> bool,
 ) {
-    for (&id, &rewritten) in dirty {
-        if rewritten {
-            report.invalidate_call_metadata([id]);
-        } else {
-            report.reset_call_metadata(id);
+    for (key, summary) in installed {
+        if provider_dirty(key) {
+            summary.reset_graph_payload();
         }
     }
+}
+
+fn reset_module_call_metadata(
+    hir: &HirModule,
+    report: &mut BorrowCheckReport,
+    dirty: &FxHashSet<FunctionId>,
+    receipt: &PrivateFailureLaneReceipt,
+) {
+    report.invalidate_call_metadata(hir, dirty.iter().copied());
     // Pruning an unreachable suffix does not invalidate any indexed CFG block.
     if receipt.block_remap.renumbered() {
         report.metadata.apply_block_remap(&receipt.block_remap);
     }
+}
+
+fn preflight_allocation_input<'a>(
+    previous: Option<&PublicCallSummary>,
+    next: &PublicCallSummary,
+    contract: impl FnOnce() -> Option<&'a HirFunctionReturnContract>,
+) -> Result<bool, InfrastructureFailure> {
+    if let Some(previous) = previous
+        && (previous.parameters.len() != next.parameters.len()
+            || previous
+                .parameters
+                .iter()
+                .zip(&next.parameters)
+                .any(|(before, after)| {
+                    before.access != after.access || before.transfer_effect != after.transfer_effect
+                }))
+    {
+        return Err(allocation_error(
+            "typed call input changed its parameter declaration",
+        ));
+    }
+    let before = previous.and_then(|summary| summary.return_alias.facts());
+    let after = next.return_alias.facts();
+    if before == after {
+        return Ok(false);
+    }
+
+    let (success_slots, error_slot) = contract().map_or_else(
+        || {
+            let mut rows = before.into_iter().chain(after);
+            (
+                rows.clone()
+                    .map(|facts| facts.success.result_extent())
+                    .max(),
+                rows.any(|facts| facts.error.can_return()),
+            )
+        },
+        |contract| {
+            let outcomes = contract.ordinary();
+            (
+                outcomes.map(|shape| shape.success().len()),
+                outcomes.is_some_and(|shape| shape.is_fallible()),
+            )
+        },
+    );
+    let access: Vec<_> = next
+        .parameters
+        .iter()
+        .map(|parameter| parameter.access)
+        .collect();
+    let facts = after
+        .or(before)
+        .expect("different rows cannot both be pending");
+    validate_typed_allocation_transition(
+        before,
+        after,
+        &facts.shape(&access, success_slots, error_slot),
+    )?;
+    Ok(true)
+}
+
+fn publish_allocation_row(
+    hir: &mut HirModule,
+    report: &mut BorrowCheckReport,
+    transaction: &mut GeneratedFunctionTransaction<'_>,
+    model: &ConvergenceModel,
+    graph: &AllocationGraph,
+    source: AllocationFunction,
+) -> Result<(), InfrastructureFailure> {
+    let AllocationFunction(owner, id) = source;
+    let (provider_hir, summary, root) = match model.node(owner).expect("allocation provider") {
+        ConvergenceNode::BaseModule => (&*hir, &report.analysis.public_call_summaries[&id], None),
+        ConvergenceNode::Generated(identity) => {
+            let module = &transaction.sidecar(identity).module;
+            let provider_hir = &module.executable.hir;
+            if provider_hir.function_ids_by_generated[identity.as_ref()] != id {
+                return Ok(());
+            }
+            (
+                provider_hir,
+                generated_root_summary(identity, module),
+                Some(identity.as_ref()),
+            )
+        }
+    };
+    let root_change = if let Some(identity) = root {
+        let previous = transaction
+            .summary(identity)
+            .expect("completed allocation root");
+        previous != summary
+            && validate_public_call_summary_transition(previous, summary)?
+                == PublicCallSummaryTransition::Widened
+    } else {
+        false
+    };
+
+    // Graph input keys identify the provider, not just the port count. Epoch reset cleared
+    // every affected copy via the old and new edges before any provider could emit here.
+    let inputs = graph
+        .stable_inputs
+        .get(&source)
+        .map_or(&[][..], Vec::as_slice);
+    let mut replacements = 0;
+    let mut provider_contract = None;
+    for input in inputs {
+        let caller_hir = match model.node(input.owner).expect("allocation input owner") {
+            ConvergenceNode::BaseModule => &*hir,
+            ConvergenceNode::Generated(identity) => {
+                &transaction.sidecar(identity).module.executable.hir
+            }
+        };
+        let previous = installed_allocation_input(caller_hir, &input.target)
+            .expect("stable allocation input is installed");
+        replacements += usize::from(preflight_allocation_input(Some(previous), summary, || {
+            caller_hir
+                .call_result_contracts
+                .get(&input.target)
+                .or_else(|| {
+                    Some(*provider_contract.get_or_insert_with(|| {
+                        &provider_hir
+                            .functions
+                            .iter()
+                            .find(|function| function.id == id)
+                            .expect("allocated provider declaration")
+                            .return_contract
+                    }))
+                })
+        })?);
+    }
+
+    let next_root = root_change.then(|| summary.clone());
+    let mut next_alias = (replacements != 0).then(|| summary.return_alias.clone());
+    if let Some(summary) = next_root {
+        *transaction.summary_mut(root.expect("changed transaction root")) = summary;
+    }
+    for input in inputs {
+        if replacements == 0 {
+            break;
+        }
+        let (caller_hir, caller_report) =
+            allocation_owner_mut(hir, report, transaction, model, input.owner);
+        let installed = installed_allocation_input_mut(caller_hir, &input.target)
+            .expect("preflighted allocation input");
+        let next = next_alias.as_ref().expect("replacement allocation row");
+        if installed.return_alias == *next {
+            continue;
+        }
+        let notify = match (installed.return_alias.facts(), next.facts()) {
+            (Some(_), Some(_)) => true,
+            (None, Some(facts)) => !facts.is_transfer_bottom(),
+            (_, None) => unreachable!("preflight rejected a known input becoming pending"),
+        };
+        replacements -= 1;
+        if replacements == 0 {
+            installed.return_alias = next_alias.take().expect("last replacement allocation row");
+        } else {
+            installed.return_alias.clone_from(next);
+        }
+        if notify {
+            caller_report
+                .metadata
+                .refresh_inputs(input.callers.iter().copied());
+        }
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -818,49 +1016,22 @@ fn stabilize_final_call_metadata(
                     }
                 };
                 for (id, notify) in changed {
-                    let mut inputs = graph.inputs(AllocationFunction(*owner, id)).peekable();
-                    let has_inputs = inputs.peek().is_some();
-                    let mut return_alias = match node {
-                        ConvergenceNode::BaseModule => has_inputs.then(|| {
-                            report.analysis.public_call_summaries[&id]
-                                .return_alias
-                                .clone()
-                        }),
-                        ConvergenceNode::Generated(identity) => {
-                            let module = &transaction.sidecar(identity).module;
-                            if module.executable.hir.function_ids_by_generated[identity.as_ref()]
-                                != id
-                            {
-                                continue;
-                            }
-                            let summary = generated_root_summary(identity, module).clone();
-                            // The shared local solver already validated this transition, including
-                            // any allocation schema growth. Publish the exact authoritative row.
-                            let return_alias = has_inputs.then(|| summary.return_alias.clone());
-                            *transaction.summary_mut(identity) = summary;
-                            return_alias
-                        }
-                    };
-                    while let Some(input) = inputs.next() {
-                        let (caller_hir, caller_report) =
-                            allocation_owner_mut(hir, report, transaction, model, input.owner);
-                        let installed = installed_allocation_input_mut(caller_hir, &input.target)
-                            .expect(
-                                "stable allocation input was installed during failure inference",
-                            );
-                        if inputs.peek().is_some() {
-                            installed
-                                .return_alias
-                                .clone_from(return_alias.as_ref().expect("stable input summary"));
-                        } else {
-                            installed.return_alias =
-                                return_alias.take().expect("last input owns its summary");
-                        }
-                        if notify {
-                            caller_report
-                                .metadata
-                                .refresh_inputs(input.callers.iter().copied());
-                        }
+                    // Accept the root and stable mirrors before waking any outgoing local caller.
+                    publish_allocation_row(
+                        hir,
+                        report,
+                        transaction,
+                        model,
+                        graph,
+                        AllocationFunction(*owner, id),
+                    )
+                    .map_err(PreparedFailure::from)?;
+                    if notify {
+                        let (provider_hir, provider_report) =
+                            allocation_owner_mut(hir, report, transaction, model, *owner);
+                        provider_report
+                            .metadata
+                            .notify_scoped_callers(provider_hir, scope, id);
                     }
                 }
             }
@@ -1170,7 +1341,8 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
                     &inputs.generated,
                     &inputs.active_public,
                     &inputs.module_private,
-                );
+                )
+                .map_err(PreparedFailure::from)?;
             }
             stabilize_final_call_metadata(
                 compiler,
@@ -1217,7 +1389,8 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
                     &direct_summaries.generated,
                     &direct_summaries.active_public,
                     &direct_summaries.module_private,
-                );
+                )
+                .map_err(PreparedFailure::from)?;
                 let Some(visit) = BorrowVisit::select(phase, first_visit, &input_changes) else {
                     continue;
                 };
@@ -1275,7 +1448,8 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
                         &direct_summaries.generated,
                         &direct_summaries.active_public,
                         &direct_summaries.module_private,
-                    );
+                    )
+                    .map_err(PreparedFailure::from)?;
                     let Some(visit) = BorrowVisit::select(phase, first_visit, &input_changes)
                     else {
                         continue;
@@ -1871,7 +2045,32 @@ fn install_convergence_summaries(
     generated_summaries: &[(GeneratedFunctionIdentity, PublicCallSummary)],
     active_public_summaries: &[(OriginFunctionId, PublicCallSummary)],
     private_summaries: &[(ModulePrivateExecutableIdentity, PublicCallSummary)],
-) -> CallInputChanges {
+) -> Result<CallInputChanges, InfrastructureFailure> {
+    // Resolve all retained copies before writing any input in this delivery.
+    preflight_call_inputs(
+        &hir.generated_call_summaries,
+        generated_summaries,
+        |identity| {
+            hir.call_result_contracts
+                .get(&CallTarget::Generated(Box::new(identity.clone())))
+        },
+    )?;
+    preflight_call_inputs(
+        &hir.imported_call_summaries,
+        active_public_summaries,
+        |origin| {
+            hir.call_result_contracts
+                .get(&CallTarget::CrossModule(origin.clone()))
+        },
+    )?;
+    preflight_call_inputs(
+        &hir.module_private_call_summaries,
+        private_summaries,
+        |identity| {
+            hir.call_result_contracts
+                .get(&CallTarget::ModulePrivate(identity.clone()))
+        },
+    )?;
     let mut changes = CallInputChanges::default();
     // Keep latent and validation-only inputs until link pruning. The lists contain only
     // direct generated dependencies and active-base origins; fixed provider leaves stay put.
@@ -1890,7 +2089,19 @@ fn install_convergence_summaries(
         private_summaries,
         &mut changes,
     );
-    changes
+    Ok(changes)
+}
+
+fn preflight_call_inputs<'a, K: Eq + std::hash::Hash>(
+    installed: &FxHashMap<K, PublicCallSummary>,
+    incoming: &[(K, PublicCallSummary)],
+    contract: impl Fn(&K) -> Option<&'a HirFunctionReturnContract>,
+) -> Result<(), InfrastructureFailure> {
+    for (target, summary) in incoming {
+        // An uninstalled input is pending at the destination, not already validated there.
+        preflight_allocation_input(installed.get(target), summary, || contract(target))?;
+    }
+    Ok(())
 }
 
 fn install_call_inputs<K: Clone + Eq + std::hash::Hash>(

@@ -181,8 +181,11 @@ pub(in crate::compiler_frontend) fn summarize_call_allocations_with_projection(
         string_table,
     )
     .with_type_projection(projection);
-    checker.build_public_call_summaries()?;
-    let mut report = BorrowCheckReport::default();
+    let indices = checker.build_public_call_summaries()?;
+    let mut report = BorrowCheckReport {
+        metadata: BorrowMetadataCache::from_cold_indices(module, indices),
+        ..BorrowCheckReport::default()
+    };
     report.analysis.public_call_summaries = checker.public_call_summaries;
     Ok(report)
 }
@@ -235,7 +238,7 @@ pub(in crate::compiler_frontend) fn stabilize_call_metadata(
     report: &mut BorrowCheckReport,
     scope: Option<&FxHashSet<FunctionId>>,
 ) -> Result<Vec<(FunctionId, bool)>, BorrowCheckError> {
-    stabilize_call_metadata_attributed(
+    let changed = stabilize_call_metadata_attributed(
         module,
         type_environment,
         external_package_registry,
@@ -246,9 +249,19 @@ pub(in crate::compiler_frontend) fn stabilize_call_metadata(
         scope,
         #[cfg(feature = "detailed_timers")]
         None,
-    )
+    )?;
+    if let Some(scope) = scope {
+        for &(source, notify) in &changed {
+            if notify {
+                report.metadata.notify_scoped_callers(module, scope, source);
+            }
+        }
+    }
+    Ok(changed)
 }
 
+/// Solve the local fixed point. For a scoped solve, the driver must notify outgoing local callers
+/// only after accepting the changed rows at its stable handoff.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::compiler_frontend) fn stabilize_call_metadata_attributed(
     module: &HirModule,

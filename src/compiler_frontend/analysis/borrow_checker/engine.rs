@@ -1187,6 +1187,7 @@ impl<'a> BorrowChecker<'a> {
         mut entry: BorrowState,
         support: &super::metadata::ProjectedSupport<'_>,
         permission_entries: Option<&super::transfer::PermissionEntries>,
+        replay: Option<super::transfer::SparseReplayOverrides<'_>>,
     ) -> Result<SparseEvaluation, BorrowCheckError> {
         use super::transfer::transfer_sparse_block;
 
@@ -1228,7 +1229,8 @@ impl<'a> BorrowChecker<'a> {
                     .take_pending()
             };
             for state in pending {
-                let view = support.block_view(block_id);
+                let mut view = support.block_view(block_id);
+                view.replay = replay;
                 let source = ForwardEdgeSource {
                     function: function.id,
                     block: block.id,
@@ -1301,6 +1303,7 @@ impl<'a> BorrowChecker<'a> {
                 function,
                 entry,
                 support,
+                None,
                 None,
             )?
             .exits

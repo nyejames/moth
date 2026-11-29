@@ -81,7 +81,6 @@ pub(crate) fn same_typed_allocation_transfer_as(
     }
 }
 
-#[cfg(test)]
 pub(crate) fn validate_typed_allocation_transition(
     previous: Option<&typed::TypedCallAllocationFacts>,
     next: Option<&typed::TypedCallAllocationFacts>,
@@ -350,9 +349,6 @@ pub(in crate::compiler_frontend) fn validate_public_call_summary_transition(
     previous: &PublicCallSummary,
     next: &PublicCallSummary,
 ) -> Result<PublicCallSummaryTransition, InfrastructureFailure> {
-    validate_return_alias_summary(previous)?;
-    validate_return_alias_summary(next)?;
-
     if previous.parameters.len() != next.parameters.len() {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -421,35 +417,8 @@ pub(in crate::compiler_frontend) fn validate_public_call_summary_transition(
         }
     }
 
-    match (&previous.return_alias, &next.return_alias) {
-        (FunctionReturnAliasSummary::Known(before), FunctionReturnAliasSummary::Known(after)) => {
-            let access: Vec<_> = next
-                .parameters
-                .iter()
-                .map(|parameter| parameter.access)
-                .collect();
-            before.validate_transition(
-                after,
-                &after.shape(
-                    &access,
-                    Some(
-                        before
-                            .success
-                            .result_extent()
-                            .max(after.success.result_extent()),
-                    ),
-                    before.error.can_return() || after.error.can_return(),
-                ),
-            )?;
-        }
-        (FunctionReturnAliasSummary::Known(_), FunctionReturnAliasSummary::Pending) => {
-            return Err(allocation_error("solved typed call became pending"));
-        }
-        _ => {}
-    }
-    if previous.return_alias != next.return_alias {
-        widened = true;
-    }
+    widened |= validate_call_allocation_transition(previous, next, None)?
+        == PublicCallSummaryTransition::Widened;
 
     Ok(if widened {
         PublicCallSummaryTransition::Widened
@@ -503,20 +472,40 @@ fn validate_parameter_summary(
     Ok(())
 }
 
-fn validate_return_alias_summary(summary: &PublicCallSummary) -> Result<(), InfrastructureFailure> {
-    if let Some(facts) = summary.return_alias.facts() {
-        let access: Vec<_> = summary
-            .parameters
-            .iter()
-            .map(|parameter| parameter.access)
-            .collect();
-        facts.validate(&facts.shape(
-            &access,
-            Some(facts.success.result_extent()),
-            facts.error.can_return(),
-        ))?;
-    }
-    Ok(())
+/// Compare allocation rows bound to the same declaration and structural epoch.
+///
+/// The retained declaration supplies parameter access. Where the caller has the
+/// declaration's outcome arities, use them rather than inferring them from the rows.
+pub(crate) fn validate_call_allocation_transition(
+    previous: &PublicCallSummary,
+    next: &PublicCallSummary,
+    declared_outcomes: Option<(Option<usize>, bool)>,
+) -> Result<PublicCallSummaryTransition, InfrastructureFailure> {
+    let before = previous.return_alias.facts();
+    let after = next.return_alias.facts();
+    let Some(facts) = after.or(before) else {
+        return Ok(PublicCallSummaryTransition::Unchanged);
+    };
+    let access: Vec<_> = previous
+        .parameters
+        .iter()
+        .map(|parameter| parameter.access)
+        .collect();
+    let (success_slots, error_slot) = declared_outcomes.unwrap_or_else(|| {
+        let mut lanes = before.into_iter().chain(after);
+        (
+            lanes
+                .clone()
+                .map(|facts| facts.success.result_extent())
+                .max(),
+            lanes.any(|facts| facts.error.can_return()),
+        )
+    });
+    validate_typed_allocation_transition(
+        before,
+        after,
+        &facts.shape(&access, success_slots, error_slot),
+    )
 }
 
 fn strictly_sorted<T: Ord>(atoms: impl IntoIterator<Item = T>) -> bool {

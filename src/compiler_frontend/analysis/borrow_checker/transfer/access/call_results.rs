@@ -45,7 +45,7 @@ use crate::timing::TimingMetric;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 pub(in crate::compiler_frontend::analysis::borrow_checker) fn capture_boundary_value(
@@ -255,8 +255,32 @@ pub(super) fn capture_typed_actuals(
             TimingMetric::FrontendGeneratedBorrowCapture,
         )
     });
+    let projection = input.projected_call.zip(input.call_components);
+    let selected = |port: usize| {
+        projection.is_none_or(|(projected, supports)| {
+            projected
+                .ports
+                .get(port)
+                .is_some_and(|owner| supports.contains(owner))
+        })
+    };
+    let holders: InlineVec<_> = if projection.is_some() {
+        ports
+            .iter()
+            .enumerate()
+            .filter_map(|(port, entry)| match entry {
+                EntryPort::Edge(holder, _) if selected(port) => Some(holder.0 as usize),
+                _ => None,
+            })
+            .collect()
+    } else {
+        InlineVec::Empty
+    };
     let mut captured: InlineVec<_> = ports.iter().map(|_| EntryCapture::default()).collect();
     for (at, port) in ports.iter().enumerate() {
+        if !selected(at) && !holders.contains(&at) {
+            continue;
+        }
         let (parameter, selectors) = match port {
             EntryPort::Wrapper(index)
             | EntryPort::Immediate(index)
@@ -404,7 +428,9 @@ pub(super) fn capture_typed_actuals(
         captured[at] = entry;
     }
     for (at, port) in ports.iter().enumerate() {
-        if let EntryPort::Edge(holder, selector) = port {
+        if selected(at)
+            && let EntryPort::Edge(holder, selector) = port
+        {
             captured[at] = capture_entry_edge(
                 input.context,
                 input.state,
@@ -499,6 +525,7 @@ impl Default for EntryCapture {
 
 type ReachTypes = FxHashMap<TypeId, ReachType>;
 type CallSite = (crate::compiler_frontend::hir::ids::BlockId, OrderKey);
+type PresentationSite = (CallSite, InlineVec<typed::SupportId>);
 type RetainedTypes<'a> =
     BTreeMap<&'a typed::ObjectRef, (typed::StorageKind, &'a CanonicalTypeIdentity)>;
 
@@ -521,7 +548,7 @@ impl CallReachLayouts {
 #[derive(Default)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct TypedCallCache {
     reach: RefCell<FxHashMap<InlineVec<TypeId>, CallReachLayouts>>,
-    bases: RefCell<FxHashMap<CallSite, Rc<[typed::Predicate]>>>,
+    bases: RefCell<FxHashMap<PresentationSite, Rc<[typed::Predicate]>>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -629,20 +656,31 @@ pub(super) fn prepare_sparse_actuals(
     parameters: InlineVec<TypeId>,
     facts: &typed::TypedCallAllocationFacts,
 ) -> Result<Rc<SparseActuals>, BorrowCheckError> {
+    let projection = input.projected_call.zip(input.call_components);
+    let success = projection.map_or(&facts.success, |(projected, _)| &projected.success);
     let unguarded =
         |lane: &typed::Lane| matches!(lane, typed::Lane::Bottom | typed::Lane::Returning(_));
-    let basis = (!(unguarded(&facts.success) && unguarded(&facts.error))
+    let basis = (!(unguarded(success) && unguarded(&facts.error))
         || entries.len() >= 2 && entries.iter().any(has_sparse_identity_choices))
     .then(|| {
         // The context borrows one immutable set of installed summaries. Its site
         // key names a fixed declaration and port table, not a delivered lane.
-        let site = (input.block_id, input.current_order);
+        let selected = projection.map_or(InlineVec::Empty, |(_, supports)| {
+            supports.iter().copied().collect()
+        });
+        let site = ((input.block_id, input.current_order), selected);
         let mut bases = input.context.typed_call_cache.bases.borrow_mut();
-        Rc::clone(
-            bases
-                .entry(site)
-                .or_insert_with(|| presentation_basis(&facts.ports, &entries).into()),
-        )
+        Rc::clone(bases.entry(site).or_insert_with(|| {
+            presentation_basis(&facts.ports, &entries, |port| {
+                projection.is_none_or(|(projected, supports)| {
+                    projected
+                        .ports
+                        .get(port)
+                        .is_some_and(|owner| supports.contains(owner))
+                })
+            })
+            .into()
+        }))
     });
     Ok(Rc::new(SparseActuals {
         entries,
@@ -729,10 +767,13 @@ fn post_needs_reach_layout(post: &typed::Post) -> bool {
 fn presentation_basis(
     ports: &[typed::EntryPort],
     entries: &[EntryCapture],
+    present: impl Fn(usize) -> bool,
 ) -> Vec<typed::Predicate> {
     use typed::{EntryPort, IdentityKind, PortId, Predicate, Role};
     let mut basis = Vec::new();
-    for (left, port) in ports.iter().enumerate() {
+    let active = (0..ports.len()).filter(|&port| present(port));
+    for left in active.clone() {
+        let port = &ports[left];
         let first = PortId(left as u32);
         if let EntryPort::Wrapper(_) = port {
             basis.extend(
@@ -740,7 +781,8 @@ fn presentation_basis(
                     .map(|role| Predicate::Role(first, role)),
             );
         }
-        for (right, peer) in ports.iter().enumerate().skip(left + 1) {
+        for right in active.clone().skip_while(|&port| port <= left) {
+            let peer = &ports[right];
             if entries[left].ty != entries[right].ty {
                 continue;
             }
@@ -765,7 +807,9 @@ fn presentation_basis(
             }
         }
         basis.extend(
-            (0..ports.len()).map(|right| Predicate::DerivedFrom(first, PortId(right as u32))),
+            active
+                .clone()
+                .map(|right| Predicate::DerivedFrom(first, PortId(right as u32))),
         );
         basis.push(Predicate::Writable(first));
     }
@@ -803,30 +847,26 @@ fn with_call_match<R>(
     let mut needs_layout = false;
     let mut retained = RetainedTypes::new();
     if !reach_only {
-        lane.visit_compatible(
-            |_| Ok::<_, BorrowCheckError>(None),
-            |guard, product| {
-                for component in selected_components(product, selection) {
-                    let isolate_results =
-                        !sparse && (component.alternatives.len() > 1 || !guard.is_empty());
-                    for post in &component.alternatives {
-                        needs_layout = needs_layout
-                            || post_needs_reach_layout(post)
-                            || isolate_results
-                                && post.results.iter().any(|(_, value)| {
-                                    matches!(
-                                        value.source,
-                                        typed::ValueSource::Allocation(typed::ObjectRef::Exact(_))
-                                    )
-                                });
-                        for (object, kind, identity) in &post.retained {
-                            retained.entry(object).or_insert((*kind, identity));
-                        }
+        lane.visit_products(|guarded, product| {
+            for component in selected_components(product, selection) {
+                let isolate_results = !sparse && (component.alternatives.len() > 1 || guarded);
+                for post in &component.alternatives {
+                    needs_layout = needs_layout
+                        || post_needs_reach_layout(post)
+                        || isolate_results
+                            && post.results.iter().any(|(_, value)| {
+                                matches!(
+                                    value.source,
+                                    typed::ValueSource::Allocation(typed::ObjectRef::Exact(_))
+                                )
+                            });
+                    for (object, kind, identity) in &post.retained {
+                        retained.entry(object).or_insert((*kind, identity));
                     }
                 }
-                Ok(())
-            },
-        )?;
+            }
+            Ok::<_, BorrowCheckError>(())
+        })?;
     }
     let reach = (!reach_only && needs_layout)
         .then(|| {
@@ -940,7 +980,32 @@ pub(super) fn account_permissions(
         .and_then(|site| site.authored_slots());
     let mut first_error: Option<(usize, usize, Option<usize>, super::layer::Restriction)> = None;
     let mut layout = None;
-    for requirement in &facts.permissions {
+    let projection = input.projected_call;
+    if let Some(projection) = projection {
+        for condition in &projection.observed {
+            if returns_in_presentation(&matched, condition, true, None)? {
+                input.stats.returning_conditions.insert(condition.clone());
+            }
+        }
+    }
+    for (index, requirement) in facts.permissions.iter().enumerate() {
+        let adjusted;
+        let foreign;
+        let requirement = if let Some(projection) = projection {
+            let Some(projected) = projection.permissions.get(&index) else {
+                continue;
+            };
+            adjusted = typed::PermissionRequirement {
+                target: requirement.target.clone(),
+                guard: requirement.guard.clone(),
+                prefix: projected.local.clone(),
+            };
+            foreign = projected.foreign.as_ref();
+            &adjusted
+        } else {
+            foreign = None;
+            requirement
+        };
         if input.permissions.is_none()
             && super::root_permission_already_checked(
                 &requirement.target,
@@ -951,87 +1016,95 @@ pub(super) fn account_permissions(
         {
             continue;
         }
-        let guard = requirement.guard.literals();
-        let mut compatible = true;
-        for &(predicate, truth) in guard {
-            if observe_typed_guard(&matched, predicate)?.is_some_and(|actual| actual != truth) {
-                compatible = false;
-                break;
-            }
-        }
-        if !compatible {
-            continue;
-        }
-        let Some(presentation) = guard_presentation(&matched, guard, &[], false)? else {
-            continue;
-        };
-        for &port in requirement.target.roots() {
-            let projected = project_permission_entry(&presentation, &facts.ports, port)?;
-            let entry = required(projected.as_ref().or_else(|| presentation.entry(port)))?;
-            let ty = required(entry.ty)?;
-            let parameter = port.parameter(&facts.ports);
-            let restriction = match &requirement.target {
-                PermissionTarget::Cell(_) => {
-                    let address = required(entry.address.as_ref())?;
-                    super::record_cells(
-                        context,
-                        matched.state,
-                        &mut input.permissions,
-                        address.cells(),
-                        address.holder_views(),
-                        ty,
-                    )?;
-                    entry.authority.cell
-                }
-                PermissionTarget::Referent(_) => {
-                    if let Some(address) = &entry.address {
-                        super::record_projected_holder(
+        let mut conditioned = BTreeSet::new();
+        let mut permissions = input.permissions.as_mut().map(|(entries, targets)| {
+            (
+                *entries,
+                if foreign.is_some() {
+                    &mut conditioned
+                } else {
+                    &mut **targets
+                },
+            )
+        });
+        visit_permission_presentations(&matched, requirement, |presentation| {
+            for &port in requirement.target.roots() {
+                let projected = project_permission_entry(presentation, &facts.ports, port)?;
+                let entry = required(projected.as_ref().or_else(|| presentation.entry(port)))?;
+                let ty = required(entry.ty)?;
+                let parameter = port.parameter(&facts.ports);
+                let restriction = match &requirement.target {
+                    PermissionTarget::Cell(_) => {
+                        let address = required(entry.address.as_ref())?;
+                        super::record_cells(
                             context,
                             matched.state,
-                            &mut input.permissions,
-                            address,
+                            &mut permissions,
+                            address.cells(),
+                            address.holder_views(),
                             ty,
                         )?;
+                        entry.authority.cell
                     }
-                    super::record_referents(
-                        context,
-                        matched.state,
-                        &mut input.permissions,
-                        &entry.value.values,
-                        &entry.value.views,
-                        ty,
-                    )?;
-                    entry.authority.referent
-                }
-                PermissionTarget::Reach(bound) => {
-                    if layout.is_none() {
-                        layout = Some(with_reachable_call_layouts(
+                    PermissionTarget::Referent(_) => {
+                        if let Some(address) = &entry.address {
+                            super::record_projected_holder(
+                                context,
+                                matched.state,
+                                &mut permissions,
+                                address,
+                                ty,
+                            )?;
+                        }
+                        super::record_referents(
                             context,
-                            entries,
-                            &[],
-                            &[],
-                            |layouts| Rc::clone(&layouts.types),
-                        )?);
+                            matched.state,
+                            &mut permissions,
+                            &entry.value.values,
+                            &entry.value.views,
+                            ty,
+                        )?;
+                        entry.authority.referent
                     }
-                    visit_permission_reach(
-                        &matched,
-                        layout.as_deref().unwrap(),
-                        bound,
-                        entry,
-                        &mut input.permissions,
-                    )?
-                }
-            };
-            if let Some(restriction) = restriction
-                && input.validation.is_some()
-            {
-                let order = authored
-                    .and_then(|slots| slots.iter().position(|&slot| slot as usize == parameter))
-                    .unwrap_or(parameter);
-                if first_error.is_none_or(|(first, ..)| order < first) {
-                    first_error = Some((order, parameter, entry.authority.actor, restriction));
+                    PermissionTarget::Reach(bound) => {
+                        if layout.is_none() {
+                            layout = Some(with_reachable_call_layouts(
+                                context,
+                                entries,
+                                &[],
+                                &[],
+                                |layouts| Rc::clone(&layouts.types),
+                            )?);
+                        }
+                        visit_permission_reach(
+                            &matched,
+                            layout.as_deref().unwrap(),
+                            bound,
+                            entry,
+                            &mut permissions,
+                        )?
+                    }
+                };
+                if let Some(restriction) = restriction
+                    && input.validation.is_some()
+                {
+                    let order = authored
+                        .and_then(|slots| slots.iter().position(|&slot| slot as usize == parameter))
+                        .unwrap_or(parameter);
+                    if first_error.is_none_or(|(first, ..)| order < first) {
+                        first_error = Some((order, parameter, entry.authority.actor, restriction));
+                    }
                 }
             }
+            Ok::<_, BorrowCheckError>(())
+        })?;
+        if let Some(prefix) = foreign.filter(|_| !conditioned.is_empty()) {
+            input
+                .stats
+                .conditioned_permissions
+                .entry(prefix.clone())
+                .or_default()
+                .append(&mut conditioned);
         }
     }
     if let Some((_, parameter, actor, restriction)) = first_error {
@@ -1072,6 +1145,304 @@ pub(super) fn account_permissions(
         });
     }
     Ok(())
+}
+
+pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_permission_presentations<
+    I: MatchInput,
+    E: From<InfrastructureFailure>,
+>(
+    input: &I,
+    requirement: &typed::PermissionRequirement,
+    mut visit: impl FnMut(&GuardPresentation<'_, I>) -> Result<(), E>,
+) -> Result<(), E> {
+    let guard = requirement.guard.literals();
+    for &(predicate, truth) in guard {
+        if observe_typed_guard(input, predicate)?.is_some_and(|actual| actual != truth) {
+            return Ok(());
+        }
+    }
+    let Some(prefix) = &requirement.prefix else {
+        if let Some(presentation) = guard_presentation(input, guard, &[], false)? {
+            visit(&presentation)?;
+        }
+        return Ok(());
+    };
+
+    let local = typed::Lane::guarded(requirement.guard.clone(), typed::Product::default());
+    let mut factors = vec![&local];
+    prefix.visit_factors(|factor| factors.push(factor));
+    let groups = substituted_guard_groups(input, &factors, requirement.target.roots())?;
+    for group in &groups[1..] {
+        if !returns_in_presentation(input, &joint_guard_group(group), false, None)? {
+            return Ok(());
+        }
+    }
+    let subject = joint_guard_group(&groups[0]);
+    subject.visit_compatible(
+        |predicate| Ok::<_, E>(observe_typed_guard(input, predicate)?),
+        |path, _| {
+            if let Some(presentation) = guard_presentation(input, path, &[], false)? {
+                visit(&presentation)?;
+            }
+            Ok(())
+        },
+    )
+}
+
+fn joint_guard_group<'a>(group: &[&'a typed::Lane]) -> Cow<'a, typed::Lane> {
+    match group {
+        [only] => Cow::Borrowed(only),
+        _ => Cow::Owned(typed::Lane::compose_joint(group)),
+    }
+}
+
+fn returns_in_presentation(
+    input: &impl MatchInput,
+    lane: &typed::Lane,
+    sparse: bool,
+    basis: Option<&[typed::Predicate]>,
+) -> Result<bool, InfrastructureFailure> {
+    if let Some(reachable) = lane.structural_reach() {
+        return Ok(reachable);
+    }
+    match lane.visit_compatible(
+        |predicate| {
+            #[cfg(feature = "benchmark_counters")]
+            add_frontend_counter(FrontendCounter::BorrowMatcherGuardTests, 1);
+            let observed = observe_typed_guard(input, predicate).map_err(Some)?;
+            if observed.is_none() && basis.is_some_and(|basis| !basis.contains(&predicate)) {
+                return Err(Some(allocation_error(
+                    "typed sparse decision is not in the presentation basis",
+                )));
+            }
+            Ok(observed)
+        },
+        |path, _| {
+            if guard_presentation(input, path, &[], sparse)
+                .map_err(Some)?
+                .is_some()
+            {
+                Err(None)
+            } else {
+                Ok(())
+            }
+        },
+    ) {
+        Ok(()) => Ok(false),
+        Err(None) => Ok(true),
+        Err(Some(error)) => Err(error),
+    }
+}
+
+fn identity_group(parents: &mut [usize], mut index: usize) -> usize {
+    while parents[index] != index {
+        parents[index] = parents[parents[index]];
+        index = parents[index];
+    }
+    index
+}
+
+fn couple_identity_groups(parents: &mut [usize], left: usize, right: usize) {
+    let left = identity_group(parents, left);
+    let right = identity_group(parents, right);
+    parents[left.max(right)] = left.min(right);
+}
+
+/// Factor endpoints are callee names until their routes are substituted.
+/// A partial capture cannot prove two same-typed observations disjoint.
+fn substituted_guard_groups<'a>(
+    input: &impl MatchInput,
+    factors: &[&'a typed::Lane],
+    first_roots: &[typed::PortId],
+) -> Result<Vec<Vec<&'a typed::Lane>>, InfrastructureFailure> {
+    let mut parents: Vec<_> = (0..factors.len()).collect();
+    let mut by_type = FxHashMap::<_, Vec<_>>::default();
+    let mut by_port = FxHashMap::default();
+    let mut by_allocation = FxHashMap::default();
+    let mut by_wrapper = FxHashMap::default();
+    let mut ports = Vec::new();
+    let mut unknown = None;
+    for (index, factor) in factors.iter().enumerate() {
+        factor.visit_entry_ports(|port| ports.push(port));
+        if index == 0 {
+            ports.extend_from_slice(first_roots);
+        }
+        ports.sort_unstable();
+        ports.dedup();
+        for port in ports.drain(..) {
+            if let Some(&previous) = by_port.get(&port) {
+                couple_identity_groups(&mut parents, index, previous);
+                continue;
+            }
+            by_port.insert(port, index);
+            let entry = required(input.entry(port))?;
+            if let Some(ty) = entry.ty {
+                let peers = by_type.entry(ty).or_default();
+                for &(other, owner) in peers.iter() {
+                    if identity_group(&mut parents, index) != identity_group(&mut parents, owner)
+                        && guard_observations_may_share(input, port, other)?
+                    {
+                        couple_identity_groups(&mut parents, index, owner);
+                    }
+                }
+                peers.push((port, index));
+            } else {
+                unknown = Some(index);
+            }
+            for id in entry
+                .value
+                .values
+                .iter()
+                .map(|value| value.id)
+                .chain(entry.value.views.iter().copied())
+                .chain(entry.address.iter().flat_map(|address| {
+                    address.cells().iter().filter_map(|cell| match *cell {
+                        CellId::Projected(holder, _) => Some(holder),
+                        CellId::Slot(_) => None,
+                    })
+                }))
+            {
+                if let Some(owner) = by_allocation.insert(id, index) {
+                    couple_identity_groups(&mut parents, index, owner);
+                }
+            }
+            for wrapper in entry
+                .wrappers
+                .as_slice()
+                .iter()
+                .copied()
+                .chain(entry.origin.map(|origin| origin.wrapper))
+                .chain(entry.derivation)
+                .chain(entry.route_wrapper)
+                .chain(entry.address.iter().flat_map(|address| {
+                    address.cells().iter().filter_map(|cell| match *cell {
+                        CellId::Slot(wrapper) => Some(wrapper),
+                        CellId::Projected(..) => None,
+                    })
+                }))
+            {
+                if let Some(owner) = by_wrapper.insert(wrapper, index) {
+                    couple_identity_groups(&mut parents, index, owner);
+                }
+            }
+        }
+    }
+    if let Some(index) = unknown {
+        for other in 0..factors.len() {
+            couple_identity_groups(&mut parents, index, other);
+        }
+    }
+    let mut groups = Vec::<Vec<_>>::new();
+    let mut indices = vec![usize::MAX; factors.len()];
+    for (index, &factor) in factors.iter().enumerate() {
+        let group = &mut indices[identity_group(&mut parents, index)];
+        if *group == usize::MAX {
+            *group = groups.len();
+            groups.push(Vec::new());
+        }
+        groups[*group].push(factor);
+    }
+    Ok(groups)
+}
+
+fn guard_observations_may_share(
+    input: &impl MatchInput,
+    left: typed::PortId,
+    right: typed::PortId,
+) -> Result<bool, InfrastructureFailure> {
+    use typed::IdentityKind;
+    let a = required(input.entry(left))?;
+    let b = required(input.entry(right))?;
+    let domains = [
+        (
+            IdentityKind::Wrapper,
+            a.wrapper_coverage.is_some() || b.wrapper_coverage.is_some(),
+        ),
+        (
+            IdentityKind::Cell,
+            a.address.is_some() || b.address.is_some(),
+        ),
+        (
+            IdentityKind::Allocation,
+            a.allocation_coverage.is_some() || b.allocation_coverage.is_some(),
+        ),
+    ];
+    let mut observed = false;
+    for (kind, present) in domains {
+        if present {
+            observed = true;
+            if observe_typed_guard(input, typed::Predicate::Equal(kind, left, right))?
+                != Some(false)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(!observed)
+}
+
+/// Keep observable rows in separate caller-space groups. A disjoint
+/// reach-only group cannot refine the selected route or its post.
+fn relevant_caller_groups<'l>(
+    input: &impl MatchInput,
+    lane: &'l typed::Lane,
+    selection: Option<&[typed::SupportId]>,
+    basis: Option<&[typed::Predicate]>,
+) -> Result<Option<InlineVec<Cow<'l, typed::Lane>>>, InfrastructureFailure> {
+    let factors = lane.factors();
+    if factors.len() < 2 {
+        return Ok(Some(InlineVec::One(Cow::Borrowed(lane))));
+    }
+    let factors: Vec<_> = factors.iter().collect();
+    let mut selected = InlineVec::Empty;
+    for group in substituted_guard_groups(input, &factors, &[])? {
+        let mut observed = false;
+        for factor in &group {
+            factor.visit_products(|_, product| {
+                observed |= selected_components(product, selection).next().is_some();
+                Ok::<_, InfrastructureFailure>(())
+            })?;
+        }
+        let group = joint_guard_group(&group);
+        if observed {
+            selected.push(group);
+        } else if !returns_in_presentation(input, &group, basis.is_some(), basis)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(selected))
+}
+
+/// Take the product of observable classes, not their feasible guard paths.
+/// The common case is one class per group: move those rows without copying.
+fn join_group_rows<T: Clone>(
+    mut prefixes: Vec<T>,
+    mut rows: Vec<T>,
+    mut join: impl FnMut(T, T) -> T,
+) -> Vec<T> {
+    match rows.pop() {
+        None => Vec::new(),
+        Some(last) if rows.is_empty() && prefixes.len() == 1 => {
+            let prefix = prefixes.pop().unwrap();
+            prefixes.push(join(prefix, last));
+            prefixes
+        }
+        Some(last) => {
+            let mut joined = Vec::with_capacity(prefixes.len() * (rows.len() + 1));
+            let mut prefixes = prefixes.into_iter().peekable();
+            while let Some(prefix) = prefixes.next() {
+                for row in &rows {
+                    joined.push(join(prefix.clone(), row.clone()));
+                }
+                if prefixes.peek().is_none() {
+                    joined.push(join(prefix, last));
+                    break;
+                }
+                joined.push(join(prefix, last.clone()));
+            }
+            joined
+        }
+    }
 }
 
 /// Identity guards narrow the holder before authority is read from its children.
@@ -1943,6 +2314,186 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_sparse_tuple
             })
         })
         .collect();
+    let mut emit = |presentation: &GuardPresentation<'_, I>, mut posts: InlineVec<CapturedPost>| {
+        weaken_product_collisions(input.state(), &mut posts);
+        visit(presentation, posts)
+    };
+    if active.is_empty() && lane.factors().len() > 1 {
+        return visit_sparse_groups(input, lane, basis, selection, &mut emit);
+    }
+    visit_sparse_lane(
+        input,
+        lane,
+        basis,
+        &active,
+        selection,
+        &mut |presentation, _, posts| emit(presentation, posts),
+    )
+}
+
+fn visit_sparse_groups<I: MatchInput>(
+    input: &I,
+    lane: &typed::Lane,
+    basis: &[typed::Predicate],
+    selection: Option<&[typed::SupportId]>,
+    visit: &mut impl FnMut(
+        &GuardPresentation<'_, I>,
+        InlineVec<CapturedPost>,
+    ) -> Result<(), InfrastructureFailure>,
+) -> Result<(), InfrastructureFailure> {
+    let Some(groups) = relevant_caller_groups(input, lane, selection, Some(basis))? else {
+        return Ok(());
+    };
+    match groups {
+        InlineVec::Empty => visit(
+            &GuardPresentation {
+                input,
+                entries: FxHashMap::default(),
+            },
+            InlineVec::Empty,
+        ),
+        InlineVec::One(group) => visit_sparse_lane(
+            input,
+            &group,
+            basis,
+            &[],
+            selection,
+            &mut |presentation, _, posts| visit(presentation, posts),
+        ),
+        InlineVec::Many(groups) => {
+            let mut tables = Vec::with_capacity(groups.len());
+            for group in groups {
+                let mut classes: Vec<(_, SparseGroupRow)> = Vec::new();
+                visit_sparse_lane(
+                    input,
+                    &group,
+                    basis,
+                    &[],
+                    selection,
+                    &mut |presentation, components, posts| {
+                        let supports = || components.iter().map(|component| component.support);
+                        if let Some(conditions) = presentation.exact_conditions()
+                            && !classes.iter().any(|(before, row)| {
+                                *before == conditions
+                                    && row
+                                        .posts
+                                        .iter()
+                                        .map(|(support, post)| (*support, post))
+                                        .eq(supports().zip(posts.iter()))
+                            })
+                        {
+                            classes.push((
+                                conditions,
+                                SparseGroupRow {
+                                    entries: presentation.entries.clone(),
+                                    posts: supports().zip(posts).collect(),
+                                },
+                            ));
+                        }
+                        Ok(())
+                    },
+                )?;
+                if classes.is_empty() {
+                    return Ok(());
+                }
+                tables.push((0, classes.into_iter().map(|(_, row)| row).collect()));
+            }
+            visit_sparse_group_product(input, tables, visit)
+        }
+    }
+}
+
+struct SparseGroupRow {
+    entries: FxHashMap<typed::PortId, EntryCapture>,
+    posts: Vec<(typed::SupportId, CapturedPost)>,
+}
+
+#[cfg(test)]
+thread_local! {
+    // Coalesced table rows and fully assembled tuples for the current stream.
+    pub(in crate::compiler_frontend::analysis::borrow_checker::transfer::access)
+        static SPARSE_TUPLE_STREAM_COUNTS: std::cell::Cell<(usize, usize)> = const {
+            std::cell::Cell::new((0, 0))
+        };
+}
+
+/// A table owns the coalesced rows for one group and its current index.
+/// Only the selected tuple is assembled, in the original product order.
+fn visit_sparse_group_product<I: MatchInput>(
+    input: &I,
+    mut tables: Vec<(usize, Vec<SparseGroupRow>)>,
+    visit: &mut impl FnMut(
+        &GuardPresentation<'_, I>,
+        InlineVec<CapturedPost>,
+    ) -> Result<(), InfrastructureFailure>,
+) -> Result<(), InfrastructureFailure> {
+    #[cfg(test)]
+    SPARSE_TUPLE_STREAM_COUNTS.with(|counts| {
+        counts.set((tables.iter().map(|(_, rows)| rows.len()).sum(), 0));
+    });
+    let mut presentation = GuardPresentation {
+        input,
+        entries: FxHashMap::default(),
+    };
+    let mut posts = Vec::new();
+    loop {
+        let last = tables.iter().all(|(index, rows)| *index + 1 == rows.len());
+        for (index, rows) in &mut tables {
+            // Port and concrete route incidence already joined any groups
+            // that could condition the same observation.
+            if last {
+                let row = rows.pop().expect("each sparse group has a row");
+                presentation.entries.extend(row.entries);
+                posts.extend(row.posts);
+            } else {
+                let row = &rows[*index];
+                presentation.entries.extend(
+                    row.entries
+                        .iter()
+                        .map(|(&port, entry)| (port, entry.clone())),
+                );
+                posts.extend(row.posts.iter().cloned());
+            }
+        }
+        // Collision weakening and publication see the same support order
+        // as a joint typed product.
+        posts.sort_unstable_by_key(|&(support, _)| support);
+        #[cfg(test)]
+        SPARSE_TUPLE_STREAM_COUNTS.with(|counts| {
+            let (buffered, assembled) = counts.get();
+            counts.set((buffered, assembled + 1));
+        });
+        visit(
+            &presentation,
+            posts.drain(..).map(|(_, post)| post).collect(),
+        )?;
+        if last {
+            return Ok(());
+        }
+        presentation.entries.clear();
+        // The final group changes fastest, as in the typed product.
+        for (index, rows) in tables.iter_mut().rev() {
+            *index += 1;
+            if *index < rows.len() {
+                break;
+            }
+            *index = 0;
+        }
+    }
+}
+
+fn visit_sparse_lane<I: MatchInput>(
+    input: &I,
+    lane: &typed::Lane,
+    basis: &[typed::Predicate],
+    active: &[typed::Predicate],
+    selection: Option<&[typed::SupportId]>,
+    visit: &mut impl FnMut(
+        &GuardPresentation<'_, I>,
+        &[&typed::Component],
+        InlineVec<CapturedPost>,
+    ) -> Result<(), InfrastructureFailure>,
+) -> Result<(), InfrastructureFailure> {
     if active.is_empty()
         && let typed::Lane::Returning(product) = lane
     {
@@ -1957,7 +2508,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_sparse_tuple
             &presentation,
             &components,
             &mut InlineVec::Empty,
-            &mut visit,
+            &mut |presentation, posts| visit(presentation, &components, posts),
         );
     }
     // Only the finite identity domains can change physical capture. Unproved
@@ -1967,7 +2518,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_sparse_tuple
         input,
         entries: FxHashMap::default(),
     };
-    visit_sparse_assignments(&empty, &active, &mut Vec::new(), &mut |path, marginal| {
+    visit_sparse_assignments(&empty, active, &mut Vec::new(), &mut |path, marginal| {
         let mut keys = Vec::new();
         for &(predicate, _) in path {
             if let typed::Predicate::Equal(kind, left, right) = predicate {
@@ -2041,7 +2592,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_sparse_tuple
                             presentation,
                             &components,
                             &mut InlineVec::Empty,
-                            &mut visit,
+                            &mut |presentation, posts| visit(presentation, &components, posts),
                         )
                     },
                 )
@@ -2263,7 +2814,6 @@ fn capture_sparse_tuple<I: MatchInput>(
         add_frontend_counter(FrontendCounter::BorrowCapturePostVisits, 1);
         tuple.push(capture_typed_post(input, post)?);
     }
-    weaken_product_collisions(input.state(), &mut tuple);
     visit(input, tuple)
 }
 
@@ -2311,7 +2861,85 @@ fn match_selected_lane(
     selection: Option<&[typed::SupportId]>,
     #[cfg(feature = "detailed_timers")] timing: Option<BorrowTiming>,
 ) -> Result<MatchedLane, InfrastructureFailure> {
-    let mut strata = Vec::new();
+    let Some(groups) = relevant_caller_groups(input, lane, selection, None)? else {
+        return Ok(Vec::new());
+    };
+    let capture_group = |group: &typed::Lane, dedup, strata: &mut MatchedLane| {
+        match_guard_group(
+            input,
+            group,
+            selection,
+            dedup,
+            strata,
+            #[cfg(feature = "detailed_timers")]
+            timing,
+        )
+    };
+    match groups {
+        InlineVec::Empty => Ok(vec![MatchedStratum {
+            #[cfg(test)]
+            guard: Vec::new(),
+            components: InlineVec::Empty,
+        }]),
+        InlineVec::One(group) => {
+            let mut strata = Vec::new();
+            capture_group(&group, false, &mut strata)?;
+            Ok(strata)
+        }
+        InlineVec::Many(groups) => {
+            let mut strata = vec![MatchedStratum {
+                #[cfg(test)]
+                guard: Vec::new(),
+                components: InlineVec::Empty,
+            }];
+            let mut result_owners = FxHashMap::default();
+            for group in groups {
+                let mut classes = Vec::new();
+                capture_group(&group, true, &mut classes)?;
+                if classes.is_empty() {
+                    return Ok(Vec::new());
+                }
+                for component in classes.iter().flat_map(|row| row.components.iter()) {
+                    for result in component.alternatives.iter().flat_map(|post| &post.results) {
+                        if result_owners
+                            .insert(result.slot, component.support)
+                            .is_some_and(|owner| owner != component.support)
+                        {
+                            return Err(allocation_error(
+                                "simultaneous typed posts produce the same result",
+                            ));
+                        }
+                    }
+                }
+                strata = join_group_rows(strata, classes, |mut left, right| {
+                    for component in right.components {
+                        left.components.push(component);
+                    }
+                    #[cfg(test)]
+                    left.guard.extend(right.guard);
+                    left
+                });
+            }
+            for row in &mut strata {
+                row.components
+                    .sort_unstable_by_key(|component| component.support);
+                #[cfg(test)]
+                row.guard.sort_unstable();
+                weaken_product_collisions(input.state(), &mut row.components);
+            }
+            Ok(strata)
+        }
+    }
+}
+
+fn match_guard_group(
+    input: &impl MatchInput,
+    lane: &typed::Lane,
+    selection: Option<&[typed::SupportId]>,
+    dedup: bool,
+    strata: &mut MatchedLane,
+    #[cfg(feature = "detailed_timers")] timing: Option<BorrowTiming>,
+) -> Result<(), InfrastructureFailure> {
     lane.visit_compatible(
         |predicate| {
             #[cfg(feature = "benchmark_counters")]
@@ -2330,19 +2958,28 @@ fn match_selected_lane(
                             TimingMetric::FrontendGeneratedBorrowCapture,
                         )
                     });
-                    capture_product(&presentation, path, product, selection)?
+                    capture_product(
+                        &presentation,
+                        path,
+                        product,
+                        selection,
+                        dedup || !path.is_empty(),
+                    )?
                 };
-                weaken_product_collisions(input.state(), &mut components);
-                strata.push(MatchedStratum {
-                    #[cfg(test)]
-                    guard: path.to_vec(),
-                    components,
-                });
+                if !dedup {
+                    weaken_product_collisions(input.state(), &mut components);
+                }
+                if !dedup || !strata.iter().any(|row| row.components == components) {
+                    strata.push(MatchedStratum {
+                        #[cfg(test)]
+                        guard: path.to_vec(),
+                        components,
+                    });
+                }
             }
             Ok(())
         },
-    )?;
-    Ok(strata)
+    )
 }
 
 fn capture_product(
@@ -2350,6 +2987,7 @@ fn capture_product(
     guard: &[typed::Literal],
     product: &typed::Product,
     selection: Option<&[typed::SupportId]>,
+    isolate_results: bool,
 ) -> Result<InlineVec<MatchedComponent>, InfrastructureFailure> {
     let mut components = InlineVec::Empty;
     let mut first_result = None;
@@ -2384,7 +3022,7 @@ fn capture_product(
                     presentation,
                     component.support,
                     post,
-                    component.alternatives.len() > 1 || !guard.is_empty(),
+                    component.alternatives.len() > 1 || isolate_results,
                 )?;
                 alternatives.push(captured);
                 Ok(())
@@ -2908,6 +3546,30 @@ fn guard_presentation<'a, I: MatchInput>(
         parents[y] = x;
         adjacent[a].push(b);
         adjacent[b].push(a);
+    }
+    // Substitution can name one caller cell through several callee ports.
+    // Even when its payload is only partially covered, two reads of that
+    // singular cell are not independent unknown allocations.
+    let mut observations = FxHashMap::default();
+    for (index, &((kind, port), _)) in domains.iter().enumerate() {
+        if kind != typed::IdentityKind::Allocation {
+            continue;
+        }
+        let capture = required(input.entry(port))?;
+        let Some(cell) = capture.address.as_ref().and_then(AddressSet::definite) else {
+            continue;
+        };
+        let address = Candidate::Cell(cell);
+        if same_candidate(input.state(), address, address) != Some(true) {
+            continue;
+        }
+        if let Some(peer) = observations.insert(cell, index) {
+            let this = leader(&mut parents, index);
+            let other = leader(&mut parents, peer);
+            parents[this] = other;
+            adjacent[index].push(peer);
+            adjacent[peer].push(index);
+        }
     }
     for &(a, b) in &unequal {
         let (a, b) = (indices[&a], indices[&b]);

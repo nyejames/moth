@@ -41,7 +41,9 @@ use crate::compiler_frontend::hir::statements::{
     CallOperandKey, CallOperandSiteId, HirWriteTarget,
 };
 use crate::compiler_frontend::hir::terminators::HirFallibleOperation;
-use crate::compiler_frontend::public_call_summary::typed::{SupportId, TypedCallAllocationFacts};
+use crate::compiler_frontend::public_call_summary::typed::{
+    Lane, SupportId, TypedCallAllocationFacts,
+};
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -1370,6 +1372,7 @@ pub(in super::super) struct CallTransferContext<'a, 'module, 'state, 'tracker, '
     current_order: i32,
     location: Option<SourceSpan>,
     pub(in super::super) call_components: Option<&'a [SupportId]>,
+    pub(in super::super) projected_call: Option<&'a super::super::SparseCallProjection>,
     pub(in super::super) permissions: PermissionSink<'stats>,
     stats: &'stats mut BlockTransferStats,
     validation: Option<ValidationSink<'a, 'tracker, 'facts>>,
@@ -1397,6 +1400,7 @@ impl<'a, 'module, 'state, 'tracker, 'stats, 'facts>
             current_order,
             location,
             call_components: None,
+            projected_call: None,
             permissions: None,
             stats,
             validation,
@@ -2205,6 +2209,9 @@ fn account_typed_call_arguments(
         )?;
         let entries = if !facts.permissions.is_empty()
             && (input.permissions.is_some()
+                || input
+                    .projected_call
+                    .is_some_and(|projected| !projected.observed.is_empty())
                 || input.validation.is_some()
                     && facts.permissions.iter().any(|requirement| {
                         !root_permission_already_checked(
@@ -2300,34 +2307,31 @@ fn transfer_typed_user_call(
             slots[parameter] = true;
         };
         for lane in std::iter::once(&facts.success).chain(error.iter().map(|_| &facts.error)) {
-            lane.visit_compatible(
-                |_| Ok::<_, BorrowCheckError>(None),
-                |_, product| {
-                    for post in product
-                        .components()
-                        .iter()
-                        .flat_map(|component| &component.alternatives)
-                    {
-                        post.visit_entry_ports(false, &mut |port| {
-                            let mut port = &facts.ports[port.0 as usize];
-                            if let EntryPort::Edge(holder, _) = port {
-                                port = &facts.ports[holder.0 as usize];
+            lane.visit_products(|_, product| {
+                for post in product
+                    .components()
+                    .iter()
+                    .flat_map(|component| &component.alternatives)
+                {
+                    post.visit_entry_ports(false, &mut |port| {
+                        let mut port = &facts.ports[port.0 as usize];
+                        if let EntryPort::Edge(holder, _) = port {
+                            port = &facts.ports[holder.0 as usize];
+                        }
+                        let parameter = match port {
+                            EntryPort::Wrapper(index)
+                            | EntryPort::Immediate(index)
+                            | EntryPort::Terminal(index) => *index,
+                            EntryPort::Value { parameter, .. } => *parameter,
+                            EntryPort::Edge(..) => {
+                                unreachable!("typed edge holder is an entry value")
                             }
-                            let parameter = match port {
-                                EntryPort::Wrapper(index)
-                                | EntryPort::Immediate(index)
-                                | EntryPort::Terminal(index) => *index,
-                                EntryPort::Value { parameter, .. } => *parameter,
-                                EntryPort::Edge(..) => {
-                                    unreachable!("typed edge holder is an entry value")
-                                }
-                            };
-                            mark_retained(parameter);
-                        });
-                    }
-                    Ok(())
-                },
-            )?;
+                        };
+                        mark_retained(parameter);
+                    });
+                }
+                Ok::<_, BorrowCheckError>(())
+            })?;
         }
     }
     let captured = account_typed_call_arguments(
@@ -2353,9 +2357,11 @@ fn transfer_typed_user_call(
         input.stats.diverges = true;
         return Ok(());
     }
+    let success_lane = input
+        .projected_call
+        .map_or(&facts.success, |projected| &projected.success);
     let uniform_reach = if input.stats.schedule_only {
-        facts
-            .success
+        success_lane
             .structural_reach()
             .zip(error.map_or(Some(false), |_| facts.error.structural_reach()))
     } else {
@@ -2437,10 +2443,16 @@ fn transfer_typed_user_call(
     }
     if input.stats.sparse {
         let actuals = prepare_sparse_actuals(input, entries, parameters, facts)?;
-        let success = capture_sparse_user_lane(input, Rc::clone(&actuals), facts, results, false)?;
+        let success =
+            capture_sparse_user_lane(input, Rc::clone(&actuals), success_lane, results, false)?;
         if let Some(error) = error {
-            let failure =
-                capture_sparse_user_lane(input, actuals, facts, std::iter::once(error), true)?;
+            let failure = capture_sparse_user_lane(
+                input,
+                actuals,
+                &facts.error,
+                std::iter::once(error),
+                true,
+            )?;
             input.stats.invoke.success.unreachable = success.is_none();
             input.stats.invoke.error.unreachable = failure.is_none();
             input.stats.invoke.success.sparse = success;
@@ -2497,11 +2509,10 @@ fn transfer_typed_user_call(
 fn capture_sparse_user_lane(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     actuals: Rc<call_results::SparseActuals>,
-    facts: &TypedCallAllocationFacts,
+    lane: &Lane,
     destinations: impl Iterator<Item = HirLocalDestination> + Clone,
     error: bool,
 ) -> Result<Option<SparseCall>, BorrowCheckError> {
-    let lane = facts.lane(error);
     if !lane.can_return() {
         return Ok(None);
     }

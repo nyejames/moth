@@ -4960,6 +4960,90 @@ probe |replace Bool| -> I32:
 }
 
 #[test]
+fn resultless_relay_through_constructed_call_alias_preserves_descendant_source() {
+    use crate::compiler_frontend::public_call_summary::CallField;
+
+    for (callees, write, parameter, first_field) in [
+        // Writing below `link` mutates the holder captured from `dst`.
+        ("", "~forwarded.link.item = src.inner", 1, 1),
+        (
+            r#"put |dst ~Holder, src Source|:
+    ~dst.item = src.inner
+;
+
+"#,
+            "put(~forwarded.link, src)",
+            1,
+            1,
+        ),
+        // Replacing `link` itself mutates only the constructor-owned cell.
+        ("", "~forwarded.link = Holder(src.inner)", 0, 0),
+        (
+            r#"replace |dst ~Holder, src Source|:
+    ~dst = Holder(src.inner)
+;
+
+"#,
+            "replace(~forwarded.link, src)",
+            0,
+            0,
+        ),
+    ] {
+        let fixture = PreparedHirFixture::new(&format!(
+            r#"Leaf = |value I32|
+Holder = |item Leaf|
+Outer = |link Holder|
+Source = |tag Bool, inner Leaf|
+
+borrow_outer |input ~Outer| -> Outer:
+    return input
+;
+
+{callees}relay |dst ~Holder, src Source|:
+    outer ~= Outer(dst)
+    forwarded ~= borrow_outer(~outer)
+    {write}
+    return
+;
+
+top |dst ~Holder, src Source| -> I32:
+    relay(~dst, src)
+    return dst.item.value
+;
+"#
+        ));
+        let report = summarize_prepared_call_allocations(&fixture)
+            .expect("the resultless relay must have settled allocation facts");
+        let top = fixture
+            .hir
+            .functions
+            .iter()
+            .find(|function| {
+                fixture
+                    .hir
+                    .side_table
+                    .function_name_path(function.id)
+                    .and_then(|path| fixture.paths.component(path))
+                    .is_some_and(|component| fixture.strings.resolve(component) == "top")
+            })
+            .expect("fixture defines top");
+        let facts = allocation_facts(&report.analysis.public_call_summaries[&top.id].return_alias);
+        let sources = result_sources(&facts.success, 0);
+        let [ValueSource::Scalar(ScalarSource::EntryValue(port))] = sources.as_slice() else {
+            panic!("{write}: expected exactly one entry scalar, got {sources:?}");
+        };
+        assert_eq!(
+            facts.ports[port.0 as usize],
+            EntryPort::Value {
+                parameter,
+                path: [CallField::Field(first_field), CallField::Field(0)].into(),
+            },
+            "{write}"
+        );
+    }
+}
+
+#[test]
 fn exported_fresh_receiver_loans_do_not_depend_on_field_order() {
     use super::borrow_checker_fact_tests::{assert_lookup_conflict, check_place_access_source};
 
@@ -5404,6 +5488,7 @@ probe |slot ~I32, n I32| -> I32:
                         structural_calls: &[],
                         structural_terminator: None,
                         call_components: None,
+                        replay: None,
                     },
                     producer,
                     std::rc::Rc::new(entry.independent_test_state()),

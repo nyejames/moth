@@ -13,6 +13,7 @@ use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
+use crate::compiler_frontend::hir::hir_side_table::{CallOperandDispatch, CallOperandStageKind};
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, LocalId, RegionId};
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::private_failure_lane::install_private_failure_lanes;
@@ -22,9 +23,9 @@ use crate::compiler_frontend::hir::terminators::{
 };
 use crate::compiler_frontend::module_compilation::generated::infer_builtin_failure_summaries;
 use crate::compiler_frontend::public_call_summary::typed::{
-    CellPort, CellPost, Component, Coverage, EntryPort, Lane, Literal, ObjectRef, PathAccess,
-    PortId, Post, Product, ScalarSource, SupportId, TypedCallAllocationFacts, ValueRef,
-    ValueSource,
+    CellPort, CellPost, Component, Coverage, EntryPort, Guard, Lane, Literal, ObjectRef,
+    PathAccess, PortId, Post, Predicate, Product, ReceiverDependency, ScalarSource, SupportId,
+    TypedCallAllocationFacts, ValueRef, ValueSource,
 };
 use crate::compiler_frontend::public_call_summary::{
     CallField, FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallSummaryTransition,
@@ -146,11 +147,9 @@ fn exact_metadata_rebuilds_after_real_remap_and_call_edit() {
     stabilize(&fixture, &mut report);
     assert_eq!(report.metadata.visits[&caller], 1);
     let leaf_summary = report.analysis.public_call_summaries[&leaf].clone();
-    let old_entry = report.metadata.bodies[&caller]
-        .schema
-        .as_ref()
-        .unwrap()
-        .entry;
+    let old_entry = fixture.hir.functions[report.metadata.bodies[&caller].position].entry;
+    let old_index = report.metadata.indices[&caller].clone();
+    let epoch = report.metadata.bodies[&caller].graph_epoch;
     assert_eq!(report.metadata.callers[&leaf].len(), 1);
 
     fixture.hir.blocks.remove(0);
@@ -158,14 +157,11 @@ fn exact_metadata_rebuilds_after_real_remap_and_call_edit() {
     assert_ne!(remap.get(old_entry), Some(old_entry));
     report.metadata.apply_block_remap(&remap);
     assert!(report.metadata.pending().is_empty());
+    let mut remap_only = report.clone();
     stabilize(&fixture, &mut report);
     assert!(report.metadata.visits.is_empty());
-    let body = &report.metadata.bodies[&caller];
-    assert_eq!(
-        body.schema.as_ref().unwrap().entry,
-        remap.get(old_entry).unwrap()
-    );
-    assert_eq!(body.indexed_revision, Some(body.revision));
+    assert!(old_index.same_canonical_schema(report.metadata.validation_index(caller).unwrap()));
+    assert_eq!(report.metadata.bodies[&caller].graph_epoch, epoch);
     assert_eq!(report.analysis.public_call_summaries[&leaf], leaf_summary);
 
     let target = fixture
@@ -181,12 +177,31 @@ fn exact_metadata_rebuilds_after_real_remap_and_call_edit() {
         })
         .expect("caller has a local call");
     *target = CallTarget::Local(other);
-    let revision = report.metadata.bodies[&caller].revision;
-    report.metadata.enqueue([caller, caller]);
+    let retained = remap_only.analysis.public_call_summaries[&caller].clone();
+    let error = stabilize_call_metadata(
+        &fixture.hir,
+        &fixture.hir.type_environment,
+        &fixture.packages,
+        &fixture.paths,
+        &fixture.strings,
+        &fixture.type_projection(),
+        &mut remap_only,
+        None,
+    )
+    .expect_err("a block remap cannot authorise a structural rewrite");
+    assert_infrastructure_error_contains(
+        &error,
+        InfrastructureFailureKind::Internal,
+        &["Block remap changed the borrow metadata schema"],
+    );
+    assert_eq!(remap_only.analysis.public_call_summaries[&caller], retained);
+    assert!(remap_only.metadata.validation_index(caller).is_none());
+
+    report.metadata.refresh_inputs([caller, caller]);
     assert_eq!(report.metadata.pending(), &FxHashSet::from_iter([caller]));
-    assert_eq!(report.metadata.bodies[&caller].revision, revision);
-    report.invalidate_call_metadata([caller]);
-    assert_eq!(report.metadata.bodies[&caller].revision, revision + 1);
+    assert_eq!(report.metadata.bodies[&caller].graph_epoch, epoch);
+    report.invalidate_call_metadata(&fixture.hir, [caller]);
+    assert_eq!(report.metadata.bodies[&caller].graph_epoch, epoch + 1);
     assert!(!report.metadata.indices.contains_key(&caller));
     assert!(!report.metadata.callers.contains_key(&leaf));
     assert_eq!(
@@ -201,6 +216,160 @@ fn exact_metadata_rebuilds_after_real_remap_and_call_edit() {
         report.analysis.public_call_summaries,
         cold(&fixture).analysis.public_call_summaries
     );
+}
+
+#[test]
+fn i7_partial_block_remap_preserves_relay_schema_with_indexed_recursive_helper() {
+    use crate::compiler_frontend::public_call_summary::typed::IdentityKind;
+
+    let mut fixture = PreparedHirFixture::new(
+        r#"Holder = |tag I32|
+helper |choose Bool| -> I32:
+    if choose:
+        return 7
+    ;
+    return helper(choose)
+;
+gate |left Holder, right Holder|:
+    return
+;
+relay |left Holder, right Holder, choose Bool| -> I32:
+    gate(left, right)
+    return helper(choose)
+;
+padding || -> I32:
+    return 8
+;
+"#,
+    );
+    let helper = function(&fixture, "helper");
+    let gate = function(&fixture, "gate");
+    let relay = function(&fixture, "relay");
+    let padding = function(&fixture, "padding");
+    let identity = generated("partial_remap_gate");
+    assert_eq!(
+        retarget_generated_calls(&mut fixture, gate, &identity, 0).len(),
+        1
+    );
+
+    let mut unremapped = seed(&fixture);
+    let declaration = &unremapped.analysis.public_call_summaries[&gate];
+    let mut provider = declaration.clone();
+    provider.return_alias = FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+        ports: (0..2)
+            .map(|parameter| EntryPort::Value {
+                parameter,
+                path: Box::new([]),
+            })
+            .collect(),
+        success: Lane::guarded(
+            Guard::new([(
+                Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1)),
+                true,
+            )])
+            .unwrap(),
+            Product::default(),
+        ),
+        ..Default::default()
+    }));
+    validate_public_call_summary_transition(declaration, &provider).unwrap();
+    let entry = |id| fixture.hir.functions[unremapped.metadata.bodies[&id].position].entry;
+    let (helper_entry, relay_entry, padding_entry) = (entry(helper), entry(relay), entry(padding));
+    let block = fixture.hir.block(relay_entry).unwrap();
+    assert!(matches!(block.terminator, HirTerminator::Return(_)));
+    let mut targets = block.statements.iter().filter_map(|statement| {
+        if let HirStatementKind::Call { target, .. } = &statement.kind {
+            Some(target)
+        } else {
+            None
+        }
+    });
+    assert!(matches!(targets.next(), Some(CallTarget::Generated(target)) if **target == identity));
+    assert_eq!(targets.next(), Some(&CallTarget::Local(helper)));
+    assert_eq!(targets.next(), None);
+    fixture
+        .hir
+        .generated_call_summaries
+        .insert(identity, provider);
+
+    stabilize(&fixture, &mut unremapped);
+    assert!(
+        unremapped.metadata.callers[&helper]
+            .contains(&unremapped.metadata.bodies[&helper].position)
+    );
+    assert!(
+        unremapped.analysis.public_call_summaries[&relay]
+            .return_alias
+            .facts()
+            .unwrap()
+            .success
+            .can_return()
+    );
+
+    // Move the relay without pulling its recursive dependency into the index rebuild.
+    fixture
+        .hir
+        .blocks
+        .swap(relay_entry.0 as usize, padding_entry.0 as usize);
+    let remap = fixture.hir.compact_block_ids();
+    assert_eq!(remap.get(relay_entry), Some(padding_entry));
+    assert_eq!(remap.get(helper_entry), Some(helper_entry));
+
+    let fresh = cold(&fixture);
+    let scope = FxHashSet::from_iter([relay]);
+    for dirty in [false, true] {
+        let mut scoped = unremapped.clone();
+        scoped.metadata.apply_block_remap(&remap);
+        assert!(scoped.metadata.pending().is_empty());
+        assert_eq!(
+            scoped
+                .metadata
+                .work_functions(&fixture.hir)
+                .collect::<FxHashSet<_>>(),
+            FxHashSet::from_iter([relay, padding])
+        );
+        assert!(scoped.metadata.validation_index(helper).is_some());
+        if dirty {
+            scoped.invalidate_call_metadata(&fixture.hir, [relay]);
+            assert_eq!(scoped.metadata.pending(), &scope);
+        }
+        stabilize_call_metadata(
+            &fixture.hir,
+            &fixture.hir.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+            &fixture.type_projection(),
+            &mut scoped,
+            Some(&scope),
+        )
+        .expect("scoped relay rebuild must agree with the unchanged recursive dependency");
+        assert_eq!(
+            scoped.metadata.visits.get(&relay).copied(),
+            dirty.then_some(1)
+        );
+        assert!(scoped.metadata.visits.keys().all(|&id| id == relay));
+        for id in [relay, helper, padding] {
+            assert!(
+                scoped
+                    .metadata
+                    .has_same_canonical_schema(&unremapped.metadata, id)
+            );
+            assert!(
+                scoped
+                    .metadata
+                    .has_same_canonical_schema(&fresh.metadata, id)
+            );
+        }
+        assert_eq!(
+            scoped.analysis.public_call_summaries,
+            unremapped.analysis.public_call_summaries
+        );
+        assert_eq!(
+            scoped.analysis.public_call_summaries,
+            fresh.analysis.public_call_summaries
+        );
+    }
 }
 
 #[test]
@@ -248,7 +417,7 @@ fn inferred_failure_and_allocation_survive_validation_of_a_generated_root() {
     .expect("inferred private lane should install");
     assert!(receipt.outcome_changes.contains(&root));
     assert!(receipt.producer_splits.iter().any(|&(id, _)| id == root));
-    report.invalidate_call_metadata([root]);
+    report.invalidate_call_metadata(&fixture.hir, [root]);
     report.metadata.apply_block_remap(&receipt.block_remap);
     stabilize(&fixture, &mut report);
 
@@ -261,7 +430,7 @@ fn inferred_failure_and_allocation_survive_validation_of_a_generated_root() {
         .expect("generated root settled");
     assert!(facts.success.can_return());
     assert!(facts.error.can_return());
-    report.metadata.enqueue([root]);
+    report.metadata.refresh_inputs([root]);
     let checked = check_borrows(
         &fixture.hir,
         &fixture.hir.type_environment,
@@ -320,7 +489,7 @@ fn dependency_ready_exact_work_extracts_acyclic_bodies_once_and_revisits_a_cycle
 }
 
 #[test]
-fn solved_caller_rebases_when_generated_result_paths_widen() {
+fn generated_result_delivery_keeps_the_solved_caller_schema() {
     let mut fixture = PreparedHirFixture::new(
         "Inner = |item I32, other I32|\n\
          Outer = |inner Inner|\n\
@@ -364,7 +533,8 @@ fn solved_caller_rebases_when_generated_result_paths_widen() {
         prior_facts.success.can_return(),
         "the fallback is already solved"
     );
-    let caller_ports_before = report.metadata.indices[&caller].entry_ports().to_vec();
+    let relay_schema = report.metadata.indices[&relay].clone();
+    let caller_schema = report.metadata.indices[&caller].clone();
 
     fixture
         .hir
@@ -372,22 +542,21 @@ fn solved_caller_rebases_when_generated_result_paths_widen() {
         .insert(identity.clone(), settled_input);
     report.metadata.refresh_inputs([relay]);
     assert_eq!(report.analysis.public_call_summaries[&relay], prior);
+    assert_eq!(report.metadata.pending(), &FxHashSet::from_iter([relay]));
+    assert!(report.metadata.unindexed.is_empty());
     stabilize(&fixture, &mut report);
     let widened = &report.analysis.public_call_summaries[&relay];
     let widened_facts = widened.return_alias.facts().unwrap();
-    assert!(widened_facts.ports.len() > prior_facts.ports.len());
-    assert!(
-        prior_facts
-            .ports
-            .iter()
-            .all(|port| widened_facts.ports.contains(port))
+    assert_eq!(widened_facts.ports, prior_facts.ports);
+    assert_eq!(widened_facts.support_count, prior_facts.support_count);
+    assert_eq!(
+        validate_public_call_summary_transition(&prior, widened).unwrap(),
+        PublicCallSummaryTransition::Widened
     );
-    assert_ne!(
-        report.metadata.indices[&caller].entry_ports(),
-        caller_ports_before.as_slice()
-    );
-    assert_eq!(report.metadata.bodies[&relay].revision, 0);
-    assert_eq!(report.metadata.bodies[&caller].revision, 0);
+    assert!(relay_schema.same_canonical_schema(report.metadata.validation_index(relay).unwrap()));
+    assert!(caller_schema.same_canonical_schema(report.metadata.validation_index(caller).unwrap()));
+    assert_eq!(report.metadata.bodies[&relay].graph_epoch, 0);
+    assert_eq!(report.metadata.bodies[&caller].graph_epoch, 0);
     assert_eq!(report.metadata.visits[&relay], 1);
     assert_eq!(report.metadata.visits[&caller], 1);
     assert_eq!(
@@ -395,14 +564,15 @@ fn solved_caller_rebases_when_generated_result_paths_widen() {
         cold(&fixture).analysis.public_call_summaries
     );
 
-    // Same HIR revision, but deliberately retract the nonlocal input: losing a port is
-    // not the coordinate growth case and must still fail the transition.
+    // Deliberately retract the delivered row without opening a new graph epoch.
+    let retained = report.analysis.public_call_summaries[&relay].clone();
     fixture
         .hir
         .generated_call_summaries
         .insert(identity, pending_input);
     report.metadata.refresh_inputs([relay]);
     assert_typed_transition_rejected(&fixture, &mut report);
+    assert_eq!(report.analysis.public_call_summaries[&relay], retained);
 }
 
 #[test]
@@ -438,7 +608,7 @@ fn equal_ports_do_not_allow_support_count_to_shrink_or_return_to_bottom() {
             .get_mut(&id)
             .unwrap()
             .return_alias = prior.clone();
-        report.metadata.enqueue([id]);
+        report.metadata.refresh_inputs([id]);
         assert_typed_transition_rejected(&fixture, &mut report);
         assert_eq!(
             report.analysis.public_call_summaries[&id].return_alias,
@@ -448,14 +618,9 @@ fn equal_ports_do_not_allow_support_count_to_shrink_or_return_to_bottom() {
 }
 
 #[test]
-fn port_growth_preserves_transfer_and_bottom_preserves_the_port_high_water_mark() {
-    use crate::compiler_frontend::public_call_summary::PublicCallMutationEffect;
-    use crate::compiler_frontend::public_call_summary::typed::{
-        EntryPort, Lane, Product, TypedCallAllocationFacts,
-    };
-
+fn entry_port_growth_requires_a_graph_reset_even_from_known_bottom() {
     let fixture = PreparedHirFixture::new("leaf |value ~I32|:\n    return\n;\n");
-    let mut current = seed(&fixture)
+    let declaration = seed(&fixture)
         .analysis
         .public_call_summaries
         .remove(&function(&fixture, "leaf"))
@@ -466,76 +631,87 @@ fn port_growth_preserves_transfer_and_bottom_preserves_the_port_high_water_mark(
         may_retain: vec![0],
         ..Default::default()
     };
-    let mut returning = current.clone();
+    let mut returning = declaration;
     returning.parameters[0].mutation = PublicCallMutationEffect::Writes;
     returning.return_alias = FunctionReturnAliasSummary::Known(Box::new(returning_facts.clone()));
-    // Exercise the conservative check used when a partition cannot be embedded.
-    let split = |_: &[super::PortId], _: usize| None;
-    super::commit_allocation_transition(&mut current, returning.clone(), split).unwrap();
 
-    let mut grown = returning_facts;
+    let mut grown = returning_facts.clone();
     grown.ports.push(EntryPort::Value {
         parameter: 0,
         path: Box::default(),
     });
-    let mut grown_returning = returning.clone();
-    grown_returning.return_alias = FunctionReturnAliasSummary::Known(Box::new(grown.clone()));
-
-    let mut grown_bottom = grown_returning.clone();
+    let mut grown_bottom = returning.clone();
     grown_bottom.return_alias =
         FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
             success: Lane::Bottom,
+            may_retain: vec![],
             ..grown.clone()
         }));
-    let mut without_retention = grown_returning.clone();
+    let mut grown_returning = returning.clone();
+    grown_returning.return_alias = FunctionReturnAliasSummary::Known(Box::new(grown));
+    let mut without_retention = returning.clone();
     without_retention.return_alias =
         FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
             may_retain: vec![],
-            ..grown
+            ..returning_facts.clone()
         }));
-    let mut without_mutation = grown_returning.clone();
+    let mut without_mutation = returning.clone();
     without_mutation.parameters[0].mutation = PublicCallMutationEffect::NoWrite;
-    for narrower in [grown_bottom.clone(), without_retention, without_mutation] {
-        assert!(super::commit_allocation_transition(&mut current, narrower, split).is_err());
-        assert_eq!(current, returning);
+    let mut without_return = returning.clone();
+    without_return.return_alias =
+        FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            success: Lane::Bottom,
+            ..returning_facts
+        }));
+    for invalid in [
+        &grown_returning,
+        &grown_bottom,
+        &without_return,
+        &without_retention,
+        &without_mutation,
+    ] {
+        assert!(validate_public_call_summary_transition(&returning, invalid).is_err());
     }
 
-    super::commit_allocation_transition(&mut current, grown_returning.clone(), split).unwrap();
-    assert_eq!(current, grown_returning);
-
-    current.reset_graph_payload();
-    let FunctionReturnAliasSummary::Known(bottom) = &mut grown_bottom.return_alias else {
-        unreachable!()
-    };
-    bottom.may_retain.clear();
-    super::commit_allocation_transition(&mut current, grown_bottom.clone(), split).unwrap();
-    assert!(current.return_alias.facts().unwrap().is_transfer_bottom());
-    assert!(super::commit_allocation_transition(&mut current, returning.clone(), split).is_err());
-    assert_eq!(current, grown_bottom);
-
-    current.reset_graph_payload();
-    super::commit_allocation_transition(&mut current, returning.clone(), split).unwrap();
-    assert_eq!(current, returning);
+    assert!(
+        grown_bottom
+            .return_alias
+            .facts()
+            .unwrap()
+            .is_transfer_bottom()
+    );
+    assert!(validate_public_call_summary_transition(&grown_bottom, &returning).is_err());
+    for previous in [&returning, &grown_bottom] {
+        let mut reset = previous.clone();
+        reset.reset_graph_payload();
+        for next in [&grown_bottom, &returning] {
+            assert_eq!(
+                validate_public_call_summary_transition(&reset, next).unwrap(),
+                PublicCallSummaryTransition::Widened
+            );
+        }
+    }
 }
 
 #[test]
-fn port_growth_with_embedded_supports_must_contain_every_old_result_alternative() {
-    use crate::compiler_frontend::public_call_summary::typed::{
-        Component, EntryPort, Lane, PathAccess, PortId, Post, Product, ScalarSource, SupportId,
-        TypedCallAllocationFacts, ValueRef, ValueSource,
-    };
-
+fn a_fixed_support_must_contain_every_old_result_alternative() {
     let fixture = PreparedHirFixture::new("leaf |x I32, y I32| -> I32:\n    return x\n;\n");
     let declaration = seed(&fixture)
         .analysis
         .public_call_summaries
         .remove(&function(&fixture, "leaf"))
         .unwrap();
-    let port = |parameter| EntryPort::Value {
-        parameter,
-        path: Box::default(),
-    };
-    let summary = |ports, entry: Option<PortId>, support: SupportId| {
+    let ports = vec![
+        EntryPort::Value {
+            parameter: 0,
+            path: Box::default(),
+        },
+        EntryPort::Value {
+            parameter: 1,
+            path: Box::default(),
+        },
+    ];
+    let summary = |entries: &[PortId]| {
         let result = |source| Post {
             results: vec![(
                 0,
@@ -551,16 +727,20 @@ fn port_growth_with_embedded_supports_must_contain_every_old_result_alternative(
             ..Default::default()
         };
         let alternatives = std::iter::once(result(ScalarSource::Independent))
-            .chain(entry.map(|id| result(ScalarSource::EntryValue(id))))
+            .chain(
+                entries
+                    .iter()
+                    .map(|&id| result(ScalarSource::EntryValue(id))),
+            )
             .collect();
         let mut summary = declaration.clone();
         summary.return_alias =
             FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
-                ports,
-                support_count: support.0 as usize + 1,
+                ports: ports.clone(),
+                support_count: 1,
                 success: Lane::Returning(
                     Product::new(vec![Component {
-                        support,
+                        support: SupportId(0),
                         alternatives,
                     }])
                     .unwrap(),
@@ -570,88 +750,76 @@ fn port_growth_with_embedded_supports_must_contain_every_old_result_alternative(
         summary
     };
 
-    let prior = summary(vec![port(0)], Some(PortId(0)), SupportId(0));
-    for (ports, mapped, support) in [
-        (vec![port(0), port(1)], PortId(0), SupportId(0)),
-        (vec![port(1), port(0)], PortId(1), SupportId(0)),
-        (vec![port(0), port(1)], PortId(0), SupportId(1)),
-        (vec![port(1), port(0)], PortId(1), SupportId(1)),
-    ] {
-        let mut current = prior.clone();
-        let embed_supports = |embedding: &[PortId], support_count| {
-            assert_eq!(embedding, &[mapped]);
-            assert_eq!(support_count, 1);
-            Some(vec![support])
-        };
-        let narrowed = summary(ports.clone(), None, support);
-        let error = super::commit_allocation_transition(&mut current, narrowed, embed_supports)
-            .expect_err("adding a port does not permit losing an old result alternative");
-        assert_eq!(
-            error.message.as_ref(),
-            "public call summary allocation facts: typed call postconditions narrowed",
-        );
-        assert_eq!(current, prior);
-
-        let widened = summary(ports, Some(mapped), support);
-        super::commit_allocation_transition(&mut current, widened.clone(), embed_supports).unwrap();
-        assert_eq!(current, widened);
-    }
+    let prior = summary(&[PortId(0)]);
+    let narrowed = summary(&[PortId(1)]);
+    let error = validate_public_call_summary_transition(&prior, &narrowed)
+        .expect_err("an added result alternative does not replace a prior alternative");
+    assert_eq!(
+        error.message.as_ref(),
+        "public call summary allocation facts: typed call postconditions narrowed"
+    );
+    let widened = summary(&[PortId(0), PortId(1)]);
+    assert_eq!(
+        validate_public_call_summary_transition(&prior, &widened).unwrap(),
+        PublicCallSummaryTransition::Widened
+    );
 }
 
 #[test]
-fn schema_growth_preserves_unresolved_coverage_of_the_same_result_slot() {
+fn fixed_schema_preserves_unresolved_coverage_as_a_whole_row() {
     use crate::compiler_frontend::public_call_summary::typed::{
         Component, Coverage, Lane, OpaqueClause, OpaqueDestination, OutputPort, PathAccess, Post,
         Product, ScalarSource, SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
     };
 
-    let returning = |post| {
+    let returning = |alternatives| {
         Lane::Returning(
             Product::new(vec![Component {
                 support: SupportId(0),
-                alternatives: vec![post],
+                alternatives,
             }])
             .unwrap(),
         )
     };
+    let unresolved = Post {
+        coverage: Coverage::Unresolved(vec![OpaqueClause {
+            destination: OpaqueDestination::Location(OutputPort::Result(0)),
+            sources: Default::default(),
+        }]),
+        ..Default::default()
+    };
+    let concrete = Post {
+        results: vec![(
+            0,
+            ValueRef {
+                source: ValueSource::Scalar(ScalarSource::Independent),
+                access: PathAccess {
+                    restriction: None,
+                    derived_from: None,
+                },
+                dependencies: vec![],
+            },
+        )],
+        ..Default::default()
+    };
     let unknown = TypedCallAllocationFacts {
         support_count: 1,
-        success: returning(Post {
-            coverage: Coverage::Unresolved(vec![OpaqueClause {
-                destination: OpaqueDestination::Location(OutputPort::Result(0)),
-                sources: Default::default(),
-            }]),
-            ..Default::default()
-        }),
+        success: returning(vec![unresolved.clone()]),
         ..Default::default()
     };
     let precise = TypedCallAllocationFacts {
-        success: returning(Post {
-            results: vec![(
-                0,
-                ValueRef {
-                    source: ValueSource::Scalar(ScalarSource::Independent),
-                    access: PathAccess {
-                        restriction: None,
-                        derived_from: None,
-                    },
-                    dependencies: vec![],
-                },
-            )],
-            ..Default::default()
-        }),
+        success: returning(vec![concrete.clone()]),
         ..unknown.clone()
     };
-    assert!(
-        unknown
-            .validate_schema_independent_transition(&precise)
-            .is_err()
-    );
-    assert!(
-        precise
-            .validate_schema_independent_transition(&unknown)
-            .is_ok()
-    );
+    let widened = TypedCallAllocationFacts {
+        success: returning(vec![unresolved, concrete]),
+        ..unknown.clone()
+    };
+    let shape = unknown.shape(&[], Some(1), false);
+    assert!(unknown.validate_transition(&precise, &shape).is_err());
+    assert!(precise.validate_transition(&unknown, &shape).is_err());
+    unknown.validate_transition(&widened, &shape).unwrap();
+    precise.validate_transition(&widened, &shape).unwrap();
 }
 
 fn assert_typed_transition_rejected(fixture: &PreparedHirFixture, report: &mut BorrowCheckReport) {
@@ -673,19 +841,21 @@ fn assert_typed_transition_rejected(fixture: &PreparedHirFixture, report: &mut B
 }
 
 #[test]
-fn changing_result_only_supports_reindexes_callers_before_extraction() {
+fn editing_a_body_resets_all_reverse_dependants_before_extraction() {
     let mut fixture = PreparedHirFixture::new(concat!(
         "leaf || -> I32:\n",
         "    scratch ~I32 = 0\n",
         "    ~scratch = 1\n",
         "    return 7\n;\n",
         "caller || -> I32:\n    return leaf()\n;\n",
+        "top || -> I32:\n    return caller()\n;\n",
     ));
     let leaf = function(&fixture, "leaf");
     let caller = function(&fixture, "caller");
     let mut report = seed(&fixture);
     stabilize(&fixture, &mut report);
-    let old_index = report.metadata.indices[&leaf].clone();
+    let top = function(&fixture, "top");
+    let rewrite_closure = FxHashSet::from_iter([leaf, caller, top]);
     let entry = fixture
         .hir
         .functions
@@ -707,36 +877,16 @@ fn changing_result_only_supports_reindexes_callers_before_extraction() {
     });
     assert_eq!(block.statements.len() + 1, before);
 
-    // The entry's independent local write used the first site support. Dropping it
-    // renumbers the literal result without changing provenance or return reach.
-    // Retain the old schema for the fingerprint comparison, but mark its coordinates stale.
-    report.metadata.bodies.get_mut(&leaf).unwrap().revision += 1;
-    report.metadata.refresh_inputs([leaf]);
-    // The old typed row names the previous result support; keep the stale index only so
-    // index refresh can compare its routing, not as a same-epoch summary baseline.
-    report
-        .analysis
-        .public_call_summaries
-        .get_mut(&leaf)
-        .unwrap()
-        .reset_graph_payload();
-    assert_eq!(report.metadata.pending(), &FxHashSet::from_iter([leaf]));
-    let mut checker = super::BorrowChecker::new(
-        &fixture.hir,
-        &fixture.hir.type_environment,
-        &fixture.packages,
-        &fixture.paths,
-        &fixture.strings,
-    )
-    .with_type_projection(&fixture.type_projection());
-    checker.public_call_summaries = std::mem::take(&mut report.analysis.public_call_summaries);
-    report
-        .metadata
-        .refresh_indices(&checker, None)
-        .expect("rebuild the edited index");
-    report.analysis.public_call_summaries = checker.public_call_summaries;
-    assert!(report.metadata.indices[&leaf].only_result_supports_changed(&old_index));
-    assert!(report.metadata.pending().contains(&caller));
+    report.invalidate_call_metadata(&fixture.hir, [leaf, leaf]);
+    assert_eq!(report.metadata.pending(), &rewrite_closure);
+    for id in rewrite_closure {
+        assert_eq!(report.metadata.bodies[&id].graph_epoch, 1);
+        assert!(!report.metadata.indices.contains_key(&id));
+        assert_eq!(
+            report.analysis.public_call_summaries[&id].return_alias,
+            FunctionReturnAliasSummary::Pending
+        );
+    }
     stabilize(&fixture, &mut report);
     assert_eq!(
         report.analysis.public_call_summaries,
@@ -868,6 +1018,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
                 structural_calls,
                 structural_terminator,
                 call_components: None,
+                replay: None,
             }, block, state, retained, None).unwrap()
         };
         let context = checker.transfer_context(probe.id);
@@ -1373,6 +1524,7 @@ fn fixed_basis_probe(
             structural_calls: &structural,
             structural_terminator: None,
             call_components: None,
+            replay: None,
         },
         block,
         std::rc::Rc::clone(entry),
@@ -1473,7 +1625,7 @@ relay |dst ~Bool, a Bool, b Bool, left_loan {Bool}, right_loan {Bool}| -> Bool, 
                     _ => None,
                 })
             },
-            |_, product| {
+            |guard, product| {
                 for post in product
                     .components()
                     .iter()
@@ -1503,7 +1655,8 @@ relay |dst ~Bool, a Bool, b Bool, left_loan {Bool}, right_loan {Bool}| -> Bool, 
                     let [ObjectRef::Entry(loan)] = loans.as_slice() else {
                         panic!("one receiver input")
                     };
-                    assert_eq!(loan.parameter(&facts.ports), source + 2);
+                    let expected = boundary_value_port(facts, source + 2, &[]).unwrap();
+                    assert_eq!(*loan, allocation_representative(facts, guard, expected));
                     rows.push(source);
                 }
                 Ok(())
@@ -1627,7 +1780,7 @@ relay |dest ~Bool, low Bool, high Bool, low_loan {Bool}, high_loan {Bool}, extra
             };
             source.parameter(&facts.ports)
         };
-        let loan_parameters = |value: &ValueRef| {
+        let loans = |value: &ValueRef| {
             let mut loans: Vec<_> = value
                 .dependencies
                 .iter()
@@ -1639,7 +1792,7 @@ relay |dest ~Bool, low Bool, high Bool, low_loan {Bool}, high_loan {Bool}, extra
                         let ObjectRef::Entry(port) = receiver else {
                             panic!("expected entry receiver loans")
                         };
-                        port.parameter(&facts.ports)
+                        *port
                     })
                 })
                 .collect();
@@ -1651,7 +1804,7 @@ relay |dest ~Bool, low Bool, high Bool, low_loan {Bool}, high_loan {Bool}, extra
             .success
             .visit_compatible(
                 |_| Ok::<_, ()>(None),
-                |_, product| {
+                |guard, product| {
                     for post in product
                         .components()
                         .iter()
@@ -1672,8 +1825,15 @@ relay |dest ~Bool, low Bool, high Bool, low_loan {Bool}, high_loan {Bool}, extra
                         assert_eq!(first, stored);
                         let (first_source, second_source) =
                             (scalar_parameter(first), scalar_parameter(second));
-                        assert_eq!(loan_parameters(first), [first_source + 2]);
-                        assert_eq!(loan_parameters(second), [second_source + 2, 5]);
+                        let receiver = |parameter| {
+                            let port = boundary_value_port(facts, parameter, &[]).unwrap();
+                            allocation_representative(facts, guard, port)
+                        };
+                        assert_eq!(loans(first), [receiver(first_source + 2)]);
+                        let mut second_loans = vec![receiver(second_source + 2), receiver(5)];
+                        second_loans.sort_unstable();
+                        second_loans.dedup();
+                        assert_eq!(loans(second), second_loans);
                         rows.insert((first_source, second_source));
                     }
                     Ok(())
@@ -1848,25 +2008,29 @@ forwarded |{parameters}| -> String, String:
             assert_eq!(summary, &cold.analysis.public_call_summaries[&function]);
             let facts = summary.return_alias.facts().unwrap();
             let mut matched = [false; 2];
-            facts.success.visit_compatible(|_| Ok::<_, ()>(None), |_, product| {
+            facts.success.visit_compatible(|_| Ok::<_, ()>(None), |guard, product| {
                 for (slot, value) in product.components().iter().flat_map(|component| &component.alternatives)
                     .flat_map(|post| &post.results)
                 {
+                    let receiver = allocation_representative(
+                        facts, guard, boundary_value_port(facts, *slot + 3, &[]).unwrap(),
+                    );
                     if let ValueSource::Allocation(ObjectRef::Entry(source)) = value.source {
-                        assert_eq!(source.parameter(&facts.ports), *slot, "{pack} leaked a sibling or reserved value");
+                        let expected = boundary_value_port(facts, *slot, &[]).unwrap();
+                        assert_eq!(source, allocation_representative(facts, guard, expected), "{pack} leaked a sibling or reserved value");
                         assert!(value.dependencies.iter().any(|dependency| matches!(
                             dependency,
                             ReceiverDependency::Known(receivers)
-                                if receivers.iter().any(|receiver| matches!(receiver, ObjectRef::Entry(port)
-                                    if port.parameter(&facts.ports) == *slot + 3))
+                                if receivers.iter().any(|object| matches!(object, ObjectRef::Entry(port)
+                                    if *port == receiver))
                         )), "{pack} lost the certified receiver loan: {value:?}");
                         matched[*slot] = true;
                     }
                     for dependency in &value.dependencies {
                         if let ReceiverDependency::Known(receivers) = dependency {
-                            for receiver in receivers {
-                                if let ObjectRef::Entry(port) = receiver {
-                                    assert_eq!(port.parameter(&facts.ports), *slot + 3, "{pack} leaked a sibling loan");
+                            for borrowed in receivers {
+                                if let ObjectRef::Entry(port) = borrowed {
+                                    assert_eq!(*port, receiver, "{pack} leaked a sibling loan");
                                 }
                             }
                         }
@@ -2056,6 +2220,185 @@ fn assert_store_replay_orders(source: &str, invoke: bool) {
             cold.analysis.public_call_summaries,
         );
     }
+    if !invoke {
+        let joint =
+            |rows: &[[usize; 2]], omit_right: bool, dependency: Option<ReceiverDependency>| {
+                let Lane::Returning(product) = store_replay_provider_lane([2, 2], false) else {
+                    unreachable!("the provider always returns");
+                };
+                let [left, right] = product.components() else {
+                    unreachable!("two independently generated stores");
+                };
+                let alternatives = rows
+                    .iter()
+                    .map(|&[a, b]| {
+                        let mut post = left.alternatives[a].clone();
+                        if !omit_right {
+                            post.cells.extend_from_slice(&right.alternatives[b].cells);
+                            if let Some(dependency) = &dependency {
+                                let CellPost::Replace(values) = &mut post.cells[1].1 else {
+                                    unreachable!("the right store replaces its field");
+                                };
+                                values[0]
+                                    .as_mut()
+                                    .unwrap()
+                                    .dependencies
+                                    .push(dependency.clone());
+                            }
+                        }
+                        post
+                    })
+                    .collect();
+                let mut delivered = providers[3].clone();
+                let FunctionReturnAliasSummary::Known(facts) = &mut delivered.return_alias else {
+                    unreachable!("settled provider");
+                };
+                facts.success = Lane::Returning(
+                    Product::new(vec![Component {
+                        support: SupportId(0),
+                        alternatives,
+                    }])
+                    .unwrap(),
+                );
+                delivered
+            };
+        let split_prior = joint(&[[0, 0]], false, None);
+        let all = joint(&[[0, 0], [0, 1], [1, 0], [1, 1]], false, None);
+        assert_eq!(
+            validate_public_call_summary_transition(&split_prior, &all).unwrap(),
+            PublicCallSummaryTransition::Widened
+        );
+        fixture
+            .hir
+            .generated_call_summaries
+            .insert(identity.clone(), split_prior.clone());
+        let mut joint_report = seed(&fixture);
+        stabilize(&fixture, &mut joint_report);
+        let prior = joint_report.analysis.public_call_summaries[&relay].clone();
+        let prior_index = joint_report.metadata.indices[&relay].clone();
+        let missing_store = joint(&[[0, 0]], true, None);
+        assert!(validate_public_call_summary_transition(&split_prior, &missing_store).is_err());
+        fixture
+            .hir
+            .generated_call_summaries
+            .insert(identity.clone(), missing_store);
+        joint_report.metadata.refresh_inputs([relay]);
+        assert_typed_transition_rejected(&fixture, &mut joint_report);
+        assert_eq!(joint_report.analysis.public_call_summaries[&relay], prior);
+
+        let loaned = joint(
+            &[[0, 0]],
+            false,
+            Some(ReceiverDependency::Known(vec![ObjectRef::Entry(PortId(0))])),
+        );
+        let checker = super::BorrowChecker::new(
+            &fixture.hir,
+            &fixture.hir.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+        );
+        let provider_body = fixture
+            .hir
+            .functions
+            .iter()
+            .find(|f| f.id == provider)
+            .unwrap();
+        for summary in [&loaned, &split_prior] {
+            checker
+                .validate_local_allocation_summary(provider_body, summary)
+                .unwrap();
+        }
+        assert!(validate_public_call_summary_transition(&loaned, &split_prior).is_err());
+        fixture
+            .hir
+            .generated_call_summaries
+            .insert(identity.clone(), loaned);
+        let mut loan_report = seed(&fixture);
+        stabilize(&fixture, &mut loan_report);
+        let loan_prior = loan_report.analysis.public_call_summaries[&relay].clone();
+        let mut stripped = loan_prior.clone();
+        let FunctionReturnAliasSummary::Known(facts) = &mut stripped.return_alias else {
+            unreachable!("the relay settled with the receiver dependency");
+        };
+        let mut success = Lane::Bottom;
+        let mut guarded_loan = false;
+        facts
+            .success
+            .visit_compatible(
+                |_| Ok::<_, std::convert::Infallible>(None),
+                |guard, product| {
+                    let mut components = product.components().to_vec();
+                    for post in components
+                        .iter_mut()
+                        .flat_map(|part| &mut part.alternatives)
+                    {
+                        for value in post
+                            .cells
+                            .iter_mut()
+                            .flat_map(|(_, edit)| match edit {
+                                CellPost::Replace(values) | CellPost::WeakJoin(values) => values,
+                            })
+                            .flatten()
+                            .chain(post.results.iter_mut().map(|(_, value)| value))
+                        {
+                            guarded_loan |= !guard.is_empty() && !value.dependencies.is_empty();
+                            value.dependencies.clear();
+                        }
+                    }
+                    success = success.union(&Lane::guarded(
+                        Guard::new(guard.iter().copied()).unwrap(),
+                        Product::new(components).unwrap(),
+                    ));
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert!(
+            guarded_loan,
+            "the relay must export a dependency-bearing guarded row"
+        );
+        facts.success = success;
+        assert_eq!(stripped, prior, "only receiver dependencies may differ");
+
+        fixture
+            .hir
+            .generated_call_summaries
+            .insert(identity.clone(), split_prior);
+        let visits = loan_report.metadata.visit_count(relay);
+        loan_report.metadata.refresh_inputs([relay]);
+        assert_typed_transition_rejected(&fixture, &mut loan_report);
+        assert_eq!(loan_report.metadata.visit_count(relay), visits + 1);
+        assert_eq!(
+            loan_report.analysis.public_call_summaries[&relay],
+            loan_prior
+        );
+
+        fixture
+            .hir
+            .generated_call_summaries
+            .insert(identity.clone(), all.clone());
+        joint_report.metadata.refresh_inputs([relay]);
+        stabilize(&fixture, &mut joint_report);
+        let prior = joint_report.analysis.public_call_summaries[&relay].clone();
+        assert!(prior_index.same_canonical_schema(&joint_report.metadata.indices[&relay]));
+        assert_store_replay_rows(prior.return_alias.facts().unwrap(), expected[3], false);
+        assert_eq!(prior, finals[0].analysis.public_call_summaries[&relay]);
+
+        let diagonal = joint(&[[0, 0], [1, 1]], false, None);
+        assert!(validate_public_call_summary_transition(&all, &diagonal).is_err());
+        fixture
+            .hir
+            .generated_call_summaries
+            .insert(identity.clone(), diagonal);
+        joint_report.metadata.refresh_inputs([relay]);
+        assert_typed_transition_rejected(&fixture, &mut joint_report);
+        assert_eq!(joint_report.analysis.public_call_summaries[&relay], prior);
+        fixture
+            .hir
+            .generated_call_summaries
+            .insert(identity, providers[3].clone());
+    }
     for report in finals.into_iter().chain([cold]) {
         check_borrows(
             &fixture.hir,
@@ -2069,6 +2412,95 @@ fn assert_store_replay_orders(source: &str, invoke: bool) {
             ),
         )
         .expect("every replay schedule and the cold solve must be free of borrow diagnostics");
+    }
+}
+
+#[test]
+fn i7_recursive_requeue_cannot_drop_a_nonbottom_alternative() {
+    let fixture = PreparedHirFixture::new(
+        r#"left |first I32, second I32, choose Bool| -> I32:
+    if choose:
+        return first
+    ;
+    return right(first, second, choose)
+;
+right |first I32, second I32, choose Bool| -> I32:
+    if choose:
+        return second
+    ;
+    return left(first, second, choose)
+;
+"#,
+    );
+    let left = function(&fixture, "left");
+    let right = function(&fixture, "right");
+    let mut report = seed(&fixture);
+    stabilize(&fixture, &mut report);
+    let cold = cold(&fixture);
+    for id in [left, right] {
+        let summary = &report.analysis.public_call_summaries[&id];
+        assert_eq!(summary, &cold.analysis.public_call_summaries[&id]);
+        let facts = summary.return_alias.facts().unwrap();
+        let Lane::Returning(product) = &facts.success else {
+            panic!("both recursive fallback paths return");
+        };
+        let [component] = product.components() else {
+            panic!("the two fallback sites occupy one result support");
+        };
+        let mut parameters = component
+            .alternatives
+            .iter()
+            .map(|post| {
+                let [(_, value)] = post.results.as_slice() else {
+                    panic!("expected one result per guarded tuple");
+                };
+                let ValueSource::Scalar(ScalarSource::EntryValue(port)) = value.source else {
+                    panic!("fallback has exact input provenance");
+                };
+                port.parameter(&facts.ports)
+            })
+            .collect::<Vec<_>>();
+        parameters.sort_unstable();
+        assert_eq!(parameters, [0, 1]);
+        assert!(report.metadata.visit_count(id) > 1, "non-bottom revisit");
+    }
+
+    let settled = &report.analysis.public_call_summaries[&left];
+    let facts = settled.return_alias.facts().unwrap();
+    let Lane::Returning(product) = &facts.success else {
+        unreachable!("recursive success lane");
+    };
+    let first = boundary_value_port(facts, 0, &[]).expect("the first fallback source");
+    let mut components = product.components().to_vec();
+    let component = &mut components[0];
+    let mut impossible = component.alternatives[0].clone();
+    impossible.results[0].1.source = ValueSource::Scalar(ScalarSource::Independent);
+    component.alternatives.push(impossible);
+    let extra = Product::new(components).unwrap();
+    let guarded = facts.success.union(&Lane::guarded(
+        Guard::new([(Predicate::Writable(first), false)]).unwrap(),
+        extra.clone(),
+    ));
+    assert!(matches!(guarded, Lane::Decision(_)));
+    for success in [Lane::Returning(extra), guarded] {
+        let mut prior = settled.clone();
+        prior.return_alias =
+            FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+                success,
+                ..facts.clone()
+            }));
+        assert_eq!(
+            validate_public_call_summary_transition(settled, &prior).unwrap(),
+            PublicCallSummaryTransition::Widened,
+        );
+        let mut replay = report.clone();
+        replay
+            .analysis
+            .public_call_summaries
+            .insert(left, prior.clone());
+        replay.metadata.refresh_inputs([left]);
+        assert_typed_transition_rejected(&fixture, &mut replay);
+        assert_eq!(replay.analysis.public_call_summaries[&left], prior);
     }
 }
 
@@ -2316,7 +2748,7 @@ fn validation_rejects_missing_or_stale_role_index() {
     let mut report = seed(&fixture);
     stabilize(&fixture, &mut report);
     let id = function(&fixture, "f");
-    let entry = report.metadata.bodies[&id].schema.as_ref().unwrap().entry;
+    let entry = fixture.hir.functions[report.metadata.bodies[&id].position].entry;
     assert!(report.metadata.validation_index(id).is_some());
     fixture.hir.blocks.remove(0);
     let remap = fixture.hir.compact_block_ids();
@@ -2352,7 +2784,7 @@ fn validation_rejects_missing_or_stale_role_index() {
 
     stabilize(&fixture, &mut report);
     validate(&report).expect("reindexing restores validation");
-    report.metadata.invalidate_body(id);
+    report.invalidate_call_metadata(&fixture.hir, [id]);
     assert!(!report.metadata.indices.contains_key(&id));
     assert_rejected(validate(&report));
 }
@@ -2520,4 +2952,625 @@ relay |dest ~I32, origin ~I32, spare ~I32, value_only I32|:
         saw_partial_binding,
         "the projected actual must exercise partial replay"
     );
+}
+
+#[test]
+fn i7_nested_resultless_store_routes_survive_a_relay_and_caller() {
+    use crate::compiler_frontend::public_call_summary::CallResultPath;
+    use crate::compiler_frontend::public_call_summary::typed::{
+        ExportPort, IdentityKind, Permission, Predicate,
+    };
+
+    // Exercise the same generated-instance boundary for scalar and heap values.
+    // Extract the instance's contract from its body rather than seeding a store row.
+    for (item, allocation) in [("I32", false), ("Leaf", true)] {
+        let mut fixture = PreparedHirFixture::new(&format!(
+            r#"Leaf = |seed I32|
+Inner = |tag Bool, item {item}|
+Source = |inner Inner|
+Saved = |item {item}|
+Outer = |link Saved|
+put |dst ~Saved, src Source|:
+    ~dst.item = src.inner.item
+;
+relay |dst ~Saved, src Source| -> Saved:
+    put(~dst, src)
+    return dst
+;
+top |dst ~Saved, src Source| -> {item}:
+    forwarded = relay(~dst, src)
+    return forwarded.item
+;
+local_write |src Source, initial {item}| -> Saved:
+    holder ~= Saved(initial)
+    scratch ~= Outer(holder)
+    ~scratch.link.item = src.inner.item
+    return holder
+;
+"#
+        ));
+        let put = function(&fixture, "put");
+        let instance = cold(&fixture).analysis.public_call_summaries[&put].clone();
+        let identity = generated("put");
+        let mut calls = 0;
+        for statement in fixture
+            .hir
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.statements)
+        {
+            if let HirStatementKind::Call {
+                target, results, ..
+            } = &mut statement.kind
+                && *target == CallTarget::Local(put)
+            {
+                assert!(results.is_empty());
+                *target = CallTarget::Generated(Box::new(identity.clone()));
+                calls += 1;
+            }
+        }
+        assert_eq!(calls, 1);
+        fixture
+            .hir
+            .generated_call_summaries
+            .insert(identity, instance);
+
+        let mut report = seed(&fixture);
+        stabilize(&fixture, &mut report);
+        assert_eq!(
+            report.analysis.public_call_summaries,
+            cold(&fixture).analysis.public_call_summaries,
+        );
+        let field = CallField::Field(0);
+        let source_path = [field, CallField::Field(1)];
+        for name in ["put", "relay", "top", "local_write"] {
+            let facts = report.analysis.public_call_summaries[&function(&fixture, name)]
+                .return_alias
+                .facts()
+                .expect("settled route facts");
+            let local = name == "local_write";
+            let nested = boundary_value_port(facts, usize::from(!local), &source_path)
+                .expect("canonical src.inner.item entry");
+            let source = if allocation {
+                ValueSource::Allocation(ObjectRef::Entry(nested))
+            } else {
+                ValueSource::Scalar(ScalarSource::EntryValue(nested))
+            };
+            let destination = if local {
+                ObjectRef::Exact(ExportPort::Result(CallResultPath {
+                    slot: 0,
+                    path: Vec::new(),
+                }))
+            } else {
+                ObjectRef::Entry(
+                    boundary_value_port(facts, 0, &[]).expect("canonical destination root"),
+                )
+            };
+            // When old dst.item and src.inner.item are the same allocation,
+            // either name may represent it. Check the disjoint presentation.
+            let distinct = if allocation && !local {
+                boundary_value_port(facts, 0, &[field]).map(|previous| {
+                    Predicate::Equal(
+                        IdentityKind::Allocation,
+                        previous.min(nested),
+                        previous.max(nested),
+                    )
+                })
+            } else {
+                None
+            };
+            let stored = ValueRef {
+                source: source.clone(),
+                access: PathAccess {
+                    restriction: allocation.then_some(Permission::ReadOnly),
+                    derived_from: None,
+                },
+                dependencies: Vec::new(),
+            };
+            let result = match name {
+                "put" => None,
+                "top" => Some(source),
+                _ => Some(ValueSource::Allocation(destination.clone())),
+            };
+            assert_boundary_store(
+                facts,
+                CellPort::Edge(destination, field),
+                &stored,
+                result,
+                distinct.map(|predicate| (predicate, false)),
+            );
+        }
+    }
+}
+
+fn retarget_generated_calls(
+    fixture: &mut PreparedHirFixture,
+    local: FunctionId,
+    identity: &GeneratedFunctionIdentity,
+    success_slots: usize,
+) -> Vec<CallOperandDispatch> {
+    let mut dispatches = Vec::new();
+    for block in &mut fixture.hir.blocks {
+        for statement in &mut block.statements {
+            if let HirStatementKind::Call {
+                target, results, ..
+            } = &mut statement.kind
+                && *target == CallTarget::Local(local)
+            {
+                assert_eq!(results.len(), success_slots);
+                *target = CallTarget::Generated(Box::new(identity.clone()));
+                dispatches.push(CallOperandDispatch::Statement(statement.id));
+            }
+        }
+        if let HirTerminator::Invoke {
+            operation: HirFallibleOperation::Call { target, .. },
+            success_results,
+            ..
+        } = &mut block.terminator
+            && *target == CallTarget::Local(local)
+        {
+            assert_eq!(success_results.len(), success_slots);
+            *target = CallTarget::Generated(Box::new(identity.clone()));
+            dispatches.push(CallOperandDispatch::Terminator(block.id));
+        }
+    }
+    dispatches
+}
+
+#[test]
+fn i7_indexed_guard_only_call_gates_the_downstream_store_and_result() {
+    use crate::compiler_frontend::public_call_summary::typed::{Guard, IdentityKind, Predicate};
+
+    for (invoke, scheduled) in [(false, false), (false, true), (true, true)] {
+        let stamp = if scheduled { "marker()" } else { "5" };
+        let gate_result = if invoke { " -> I32!" } else { "" };
+        let gate_body = if invoke {
+            "    if stamp is 0:\n        return! stamp\n    ;\n"
+        } else {
+            ""
+        };
+        let propagate = if invoke { "!" } else { "" };
+        let caller_error = if invoke { ", I32!" } else { "" };
+        let mut fixture = PreparedHirFixture::new(&format!(
+            r#"Holder = |tag I32|
+Saved = |item I32|
+marker || -> I32:
+    return 5
+;
+gate |left Holder, right Holder, stamp I32|{gate_result}:
+{gate_body}    return
+;
+same |left Holder, dst ~Saved, rhs I32| -> I32{caller_error}:
+    gate(left, left, {stamp}){propagate}
+    ~dst.item = rhs
+    return dst.item
+;
+disjoint |left Holder, dst ~Saved, rhs I32| -> I32{caller_error}:
+    other = Holder(2)
+    gate(left, other, {stamp}){propagate}
+    ~dst.item = rhs
+    return dst.item
+;
+symbolic |left Holder, right Holder, dst ~Saved, rhs I32| -> I32{caller_error}:
+    gate(left, right, {stamp}){propagate}
+    ~dst.item = rhs
+    return dst.item
+;
+"#
+        ));
+        let gate = function(&fixture, "gate");
+        let identity = generated("guard_only_gate");
+        let dispatches = retarget_generated_calls(&mut fixture, gate, &identity, 0);
+        assert_eq!(dispatches.len(), 3);
+        let operands = fixture.hir.side_table.call_operands();
+        for dispatch in dispatches {
+            assert_eq!(
+                matches!(dispatch, CallOperandDispatch::Terminator(_)),
+                invoke
+            );
+            let has_stages = operands
+                .at_dispatch(dispatch)
+                .is_some_and(|id| operands.site(id).unwrap().stages().next().is_some());
+            assert_eq!(has_stages, scheduled);
+        }
+
+        let declaration = seed(&fixture).analysis.public_call_summaries[&gate].clone();
+        let mut provider = declaration.clone();
+        provider.may_fail = invoke;
+        let equal = |left, right| Predicate::Equal(IdentityKind::Allocation, left, right);
+        provider.return_alias =
+            FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+                ports: (0..2)
+                    .map(|parameter| EntryPort::Value {
+                        parameter,
+                        path: Box::new([]),
+                    })
+                    .collect(),
+                success: Lane::guarded(
+                    Guard::new([(equal(PortId(0), PortId(1)), true)]).unwrap(),
+                    Product::default(),
+                ),
+                may_retain: vec![0],
+                ..Default::default()
+            }));
+        validate_public_call_summary_transition(&declaration, &provider).unwrap();
+        fixture
+            .hir
+            .generated_call_summaries
+            .insert(identity, provider);
+
+        let mut report = seed(&fixture);
+        stabilize(&fixture, &mut report);
+        assert_eq!(
+            report.analysis.public_call_summaries,
+            cold(&fixture).analysis.public_call_summaries,
+        );
+        for (name, dst, rhs) in [("same", 1, 2), ("disjoint", 1, 2), ("symbolic", 2, 3)] {
+            let summary = &report.analysis.public_call_summaries[&function(&fixture, name)];
+            let facts = summary
+                .return_alias
+                .facts()
+                .expect("indexed guard-only facts");
+            assert!(
+                facts.may_retain.contains(&0),
+                "the left operand executes: {name}"
+            );
+            assert_eq!(facts.error, Lane::Bottom, "no error arm returns: {name}");
+            if name == "disjoint" {
+                assert_eq!(facts.success, Lane::Bottom);
+                continue;
+            }
+            assert!(
+                facts.success.can_return(),
+                "{name}, scheduled={scheduled}, invoke={invoke}: {facts:?}, {:#?}",
+                report.metadata.indices[&function(&fixture, name)]
+            );
+            let holder = boundary_value_port(facts, dst, &[]).expect("destination root");
+            let input = boundary_value_port(facts, rhs, &[]).expect("scalar source");
+            let source = ValueSource::Scalar(ScalarSource::EntryValue(input));
+            let stored = ValueRef {
+                source: source.clone(),
+                access: PathAccess {
+                    restriction: None,
+                    derived_from: None,
+                },
+                dependencies: Vec::new(),
+            };
+            assert_boundary_store(
+                facts,
+                CellPort::Edge(ObjectRef::Entry(holder), CallField::Field(0)),
+                &stored,
+                Some(source),
+                None,
+            );
+            if name == "symbolic" {
+                let left = boundary_value_port(facts, 0, &[]).expect("guard's left input");
+                let right = boundary_value_port(facts, 1, &[]).expect("guard's right input");
+                facts
+                    .success
+                    .visit_compatible(
+                        |_| Ok::<_, std::convert::Infallible>(None),
+                        |guard, _| {
+                            assert!(guard.contains(&(equal(left, right), true)), "{guard:?}");
+                            Ok(())
+                        },
+                    )
+                    .unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn i7_projected_guard_reads_the_preceding_write_through_an_aliased_holder() {
+    use crate::compiler_frontend::public_call_summary::CallResultPath;
+    use crate::compiler_frontend::public_call_summary::typed::{
+        ExportPort, IdentityKind, Permission,
+    };
+
+    let equal = |left: PortId, right: PortId| {
+        Predicate::Equal(IdentityKind::Allocation, left.min(right), left.max(right))
+    };
+    let value_port = |parameter| EntryPort::Value {
+        parameter,
+        path: Box::new([]),
+    };
+
+    for (stamp, staged) in [("5", false), ("marker()", true)] {
+        let mut fixture = PreparedHirFixture::new(&format!(
+            r#"Leaf = |tag I32|
+Holder = |item Leaf|
+Root = |left Holder, right Holder|
+Loan = |flag Bool|
+View = |item Loan|
+marker || -> I32:
+    return 5
+;
+gate |actual Leaf, expected Leaf, stamp I32|:
+    return
+;
+borrow_view |value Loan, receiver {{Bool}}| -> Loan:
+    return value
+;
+relay |root ~Root, replacement Leaf, value Loan, receiver {{Bool}}| -> View:
+    ~root.left.item = replacement
+    gate(root.right.item, replacement, {stamp})
+    selected = borrow_view(value, receiver)
+    return View(selected)
+;
+"#
+        ));
+        let gate = function(&fixture, "gate");
+        let borrower = function(&fixture, "borrow_view");
+        let relay = function(&fixture, "relay");
+        let gate_identity = generated("projected_gate");
+        let borrow_identity = generated("dependent_view");
+        let dispatches = retarget_generated_calls(&mut fixture, gate, &gate_identity, 0);
+        let &[dispatch @ CallOperandDispatch::Statement(_)] = dispatches.as_slice() else {
+            panic!("expected one statement call to the gate");
+        };
+        let operands = fixture.hir.side_table.call_operands();
+        let first_stage = operands
+            .at_dispatch(dispatch)
+            .and_then(|site| operands.site(site))
+            .and_then(|site| site.stages().find(|stage| stage.key.abi_slot == 0));
+        assert_eq!(
+            first_stage.map(|stage| stage.kind),
+            staged.then_some(CallOperandStageKind::SharedPin),
+        );
+        assert_eq!(
+            retarget_generated_calls(&mut fixture, borrower, &borrow_identity, 1).len(),
+            1,
+        );
+
+        let mut report = seed(&fixture);
+        let mut gate_summary = report.analysis.public_call_summaries[&gate].clone();
+        gate_summary.return_alias =
+            FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+                ports: vec![value_port(0), value_port(1)],
+                success: Lane::guarded(
+                    Guard::new([(equal(PortId(0), PortId(1)), true)]).unwrap(),
+                    Product::default(),
+                ),
+                ..Default::default()
+            }));
+        let read_only = |source| PathAccess {
+            restriction: Some(Permission::ReadOnly),
+            derived_from: source,
+        };
+        let view = ValueRef {
+            source: ValueSource::Allocation(ObjectRef::Entry(PortId(0))),
+            access: read_only(None),
+            dependencies: vec![ReceiverDependency::Known(vec![ObjectRef::Entry(PortId(1))])],
+        };
+        let mut borrow_summary = report.analysis.public_call_summaries[&borrower].clone();
+        borrow_summary.return_alias =
+            FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+                ports: vec![value_port(0), value_port(1)],
+                support_count: 1,
+                success: Lane::Returning(
+                    Product::new(vec![Component {
+                        support: SupportId(0),
+                        alternatives: vec![Post {
+                            results: vec![(0, view)],
+                            ..Default::default()
+                        }],
+                    }])
+                    .unwrap(),
+                ),
+                ..Default::default()
+            }));
+        for (function, identity, summary) in [
+            (gate, gate_identity, gate_summary),
+            (borrower, borrow_identity, borrow_summary),
+        ] {
+            validate_public_call_summary_transition(
+                &report.analysis.public_call_summaries[&function],
+                &summary,
+            )
+            .unwrap();
+            fixture
+                .hir
+                .generated_call_summaries
+                .insert(identity, summary);
+        }
+        stabilize(&fixture, &mut report);
+        let summary = &report.analysis.public_call_summaries[&relay];
+        assert_eq!(
+            summary,
+            &cold(&fixture).analysis.public_call_summaries[&relay]
+        );
+        let facts = summary.return_alias.facts().unwrap();
+        assert_eq!(facts.error, Lane::Bottom);
+        let port =
+            |parameter, path: &[CallField]| boundary_value_port(facts, parameter, path).unwrap();
+        let first = CallField::Field(0);
+        let second = CallField::Field(1);
+        let left = port(0, &[first]);
+        let right = port(0, &[second]);
+        let old_right = port(0, &[second, first]);
+        let replacement = port(1, &[]);
+        let view_root = ObjectRef::Exact(ExportPort::Result(CallResultPath {
+            slot: 0,
+            path: Vec::new(),
+        }));
+        let view_cell = CellPort::Edge(view_root, first);
+        let expected_view = CellPost::Replace(vec![Some(ValueRef {
+            source: ValueSource::Allocation(ObjectRef::Entry(port(2, &[]))),
+            access: read_only(None),
+            dependencies: vec![ReceiverDependency::Known(vec![ObjectRef::Entry(port(
+                3,
+                &[],
+            ))])],
+        })]);
+
+        // Only the gate observes right.item. A continuation that also loads it
+        // would seed the missing equality and mask the regression.
+        for (shared_holder, old_matches, returns) in [
+            (true, false, true),
+            (false, false, false),
+            (false, true, true),
+        ] {
+            let presentation = [
+                (equal(left, right), shared_holder),
+                (equal(old_right, replacement), old_matches),
+            ];
+            let mut returned = false;
+            facts
+                .success
+                .visit_compatible(
+                    |predicate| Ok::<_, ()>(Guard::implied_by(&presentation, predicate)),
+                    |guard, product| {
+                        let stored_at = allocation_representative(facts, guard, left);
+                        let stored = allocation_representative(facts, guard, replacement);
+                        let store_cell = CellPort::Edge(ObjectRef::Entry(stored_at), first);
+                        let expected_store = CellPost::Replace(vec![Some(ValueRef {
+                            source: ValueSource::Allocation(ObjectRef::Entry(stored)),
+                            access: read_only(None),
+                            dependencies: Vec::new(),
+                        })]);
+                        let mut saw_store = false;
+                        let mut saw_view = false;
+                        for component in product.components() {
+                            for post in &component.alternatives {
+                                assert_eq!(
+                                    post.coverage,
+                                    Coverage::Complete,
+                                    "{guard:?}: {post:?}"
+                                );
+                                for (cell, edit) in &post.cells {
+                                    if cell == &store_cell {
+                                        assert_eq!(edit, &expected_store, "{guard:?}");
+                                        saw_store = true;
+                                    }
+                                    if cell == &view_cell {
+                                        assert_eq!(edit, &expected_view, "{guard:?}");
+                                        saw_view = true;
+                                    }
+                                }
+                            }
+                        }
+                        assert!(saw_store && saw_view, "{guard:?}: {product:?}");
+                        returned = true;
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            assert_eq!(returned, returns, "staged={staged}: {presentation:?}");
+        }
+        check_borrows(
+            &fixture.hir,
+            &fixture.hir.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+            (
+                report.analysis.public_call_summaries,
+                &fixture.type_projection(),
+            ),
+        )
+        .expect("the nested write and both shared calls are borrow-legal");
+    }
+}
+
+fn boundary_value_port(
+    facts: &TypedCallAllocationFacts,
+    parameter: usize,
+    path: &[CallField],
+) -> Option<PortId> {
+    facts
+        .ports
+        .iter()
+        .position(|port| {
+            matches!(port, EntryPort::Value { parameter: index, path: entry }
+                if *index == parameter && entry.as_ref() == path)
+        })
+        .map(|index| PortId(index as u32))
+}
+
+// A fixed presentation may prove two predecessor names denote one allocation.
+// Export uses the least port for that allocation, never a merely compatible one.
+fn allocation_representative(
+    facts: &TypedCallAllocationFacts,
+    guard: &[Literal],
+    port: PortId,
+) -> PortId {
+    use crate::compiler_frontend::public_call_summary::typed::{Guard, IdentityKind, Predicate};
+    (0..port.0)
+        .map(PortId)
+        .find(|&candidate| {
+            matches!(facts.ports[candidate.0 as usize], EntryPort::Value { .. })
+                && Guard::implied_by(
+                    guard,
+                    Predicate::Equal(IdentityKind::Allocation, candidate, port),
+                ) == Some(true)
+        })
+        .unwrap_or(port)
+}
+
+fn assert_boundary_store(
+    facts: &TypedCallAllocationFacts,
+    cell: CellPort,
+    stored: &ValueRef,
+    result: Option<ValueSource>,
+    assume: Option<Literal>,
+) {
+    assert_eq!(facts.error, Lane::Bottom);
+    let result = result.map(|source| {
+        (
+            0,
+            ValueRef {
+                source,
+                access: PathAccess {
+                    restriction: None,
+                    derived_from: None,
+                },
+                dependencies: Vec::new(),
+            },
+        )
+    });
+    let expected = CellPost::Replace(vec![Some(stored.clone())]);
+    let mut arms = 0;
+    facts
+        .success
+        .visit_compatible(
+            |predicate| {
+                Ok::<_, std::convert::Infallible>(
+                    assume
+                        .filter(|&(test, _)| test == predicate)
+                        .map(|(_, holds)| holds),
+                )
+            },
+            |guard, product| {
+                let mut found = false;
+                for component in product.components() {
+                    let stores = component
+                        .alternatives
+                        .iter()
+                        .any(|post| post.cells.iter().any(|(key, _)| key == &cell));
+                    for post in &component.alternatives {
+                        assert_eq!(post.coverage, Coverage::Complete, "{guard:?}: {post:?}");
+                        if stores {
+                            let (_, edit) =
+                                post.cells.iter().find(|(key, _)| key == &cell).expect(
+                                    "every row of the store component writes the destination",
+                                );
+                            assert_eq!(edit, &expected, "{guard:?}");
+                            assert_eq!(post.results.as_slice(), result.as_slice(), "{guard:?}");
+                        } else {
+                            assert!(
+                                post.results.is_empty(),
+                                "result separated from its store: {post:?}"
+                            );
+                        }
+                    }
+                    found |= stores;
+                }
+                assert!(found, "missing {cell:?} under {guard:?}: {product:?}");
+                arms += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_ne!(arms, 0, "no returning presentation for {cell:?}");
 }

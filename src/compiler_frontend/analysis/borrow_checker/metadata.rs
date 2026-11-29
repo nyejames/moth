@@ -9,12 +9,11 @@ use super::diagnostics::BorrowDiagnostics;
 use super::engine::BorrowChecker;
 use super::state::{FunctionLayout, FunctionLayoutInputs, RootSet};
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
-use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalAccessKind};
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::expressions::HirExpressionKind;
-use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnContract};
+use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
 use crate::compiler_frontend::hir::hir_side_table::{CallOperandStageKind, HirLocalOriginKind};
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, HirValueId, LocalId, RegionId};
@@ -33,7 +32,6 @@ use crate::compiler_frontend::instrumentation::{
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
     PublicCallParameterSummary, PublicCallSummary, PublicCallTransferEffect,
-    typed::{PortId, SupportId},
     validate_public_call_summary_transition,
 };
 #[cfg(feature = "detailed_timers")]
@@ -46,7 +44,6 @@ mod return_alias;
 pub(super) use return_alias::{ProjectedSupport, SparseFunction};
 
 type ReturnAliasIndices = FxHashMap<FunctionId, SparseFunction>;
-type DisplacedSupportSchemas = FxHashMap<FunctionId, return_alias::DisplacedSupportSchema>;
 
 pub(super) fn scoped_operand_holders(module: &HirModule) -> FxHashSet<LocalId> {
     let schedule = module.side_table.call_operands();
@@ -82,10 +79,6 @@ pub(super) fn scoped_operand_holders(module: &HirModule) -> FxHashSet<LocalId> {
         .collect()
 }
 
-struct SummaryIndices<'a> {
-    current: &'a ReturnAliasIndices,
-    displaced: &'a mut DisplacedSupportSchemas,
-}
 #[cfg(test)]
 type ReturnAliasCallers = FxHashMap<FunctionId, Vec<usize>>;
 
@@ -94,8 +87,6 @@ type ReturnAliasCallers = FxHashMap<FunctionId, Vec<usize>>;
 pub(crate) struct BorrowMetadataCache {
     bodies: FxHashMap<FunctionId, FunctionMetadata>,
     indices: ReturnAliasIndices,
-    // Retain the first displaced support descriptors while their settled row is still live.
-    prior_supports: DisplacedSupportSchemas,
     callers: FxHashMap<FunctionId, BTreeSet<usize>>,
     pending: FxHashSet<FunctionId>,
     #[cfg(test)]
@@ -108,27 +99,9 @@ pub(crate) struct BorrowMetadataCache {
 #[derive(Debug, Clone)]
 struct FunctionMetadata {
     position: usize,
-    revision: u64,
-    indexed_revision: Option<u64>,
-    schema: Option<BodySchema>,
+    graph_epoch: u64,
     #[cfg(any(feature = "detailed_timers", feature = "benchmark_counters"))]
     extracted: bool,
-}
-
-/// Entry and declaration support available before a full sparse index exists.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct BodySchema {
-    entry: BlockId,
-    returns: HirFunctionReturnContract,
-}
-
-impl From<&HirFunction> for BodySchema {
-    fn from(function: &HirFunction) -> Self {
-        Self {
-            entry: function.entry,
-            returns: function.return_contract.clone(),
-        }
-    }
 }
 
 impl BorrowMetadataCache {
@@ -144,9 +117,7 @@ impl BorrowMetadataCache {
                 function.id,
                 FunctionMetadata {
                     position,
-                    revision: 0,
-                    indexed_revision: None,
-                    schema: Some(BodySchema::from(function)),
+                    graph_epoch: 0,
                     #[cfg(any(feature = "detailed_timers", feature = "benchmark_counters"))]
                     extracted: false,
                 },
@@ -157,8 +128,25 @@ impl BorrowMetadataCache {
         cache
     }
 
-    /// Reevaluate summaries when the sparse index inputs are unchanged.
-    pub(super) fn enqueue(&mut self, functions: impl IntoIterator<Item = FunctionId>) {
+    #[cfg(test)]
+    pub(super) fn from_cold_indices(module: &HirModule, indices: ReturnAliasIndices) -> Self {
+        let mut cache = Self::bootstrap(module);
+        for (position, function) in module.functions.iter().enumerate() {
+            for &callee in &indices[&function.id].callees {
+                cache.callers.entry(callee).or_default().insert(position);
+            }
+        }
+        cache.indices = indices;
+        cache.unindexed.clear();
+        cache.pending.clear();
+        cache
+    }
+
+    /// Same-epoch input delivery changes transfer rows, never the structural index.
+    pub(in crate::compiler_frontend) fn refresh_inputs(
+        &mut self,
+        functions: impl IntoIterator<Item = FunctionId>,
+    ) {
         for id in functions {
             assert!(
                 self.bodies.contains_key(&id),
@@ -168,52 +156,64 @@ impl BorrowMetadataCache {
         }
     }
 
-    pub(super) fn invalidate_body(&mut self, id: FunctionId) {
-        let body = self.bodies.get_mut(&id).expect("known metadata function");
-        body.revision += 1;
-        body.schema = None;
-        self.unindexed.insert(body.position);
-        self.pending.insert(id);
-        self.prior_supports.remove(&id);
-        // Rewrites can narrow structural envelopes, so a replacement cannot start from
-        // stale assumptions about this body, including in a local cycle.
-        if let Some(index) = self.indices.remove(&id) {
-            update_reverse_callers(&mut self.callers, body.position, &index.callees, &[]);
-        }
-    }
-
-    /// Apply the installer's layout receipt before enqueueing work on the new HIR. Mere
-    /// renumbering invalidates coordinates, but does not reset the semantic summary.
-    pub(in crate::compiler_frontend) fn apply_block_remap(&mut self, remap: &BlockIdRemap) {
-        for (&id, body) in &mut self.bodies {
-            if body.indexed_revision == Some(body.revision)
-                && self.indices[&id].has_moved_blocks(remap)
-            {
-                body.revision += 1;
-                body.schema = None;
-                self.unindexed.insert(body.position);
+    pub(super) fn invalidate_bodies(
+        &mut self,
+        module: &HirModule,
+        functions: impl IntoIterator<Item = FunctionId>,
+        mut reset_payload: impl FnMut(FunctionId),
+    ) {
+        let mut pending: Vec<_> = functions.into_iter().collect();
+        let mut seen = FxHashSet::default();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            // Read the old reverse edges before dropping this body's outgoing edges.
+            pending.extend(
+                self.callers
+                    .get(&id)
+                    .into_iter()
+                    .flatten()
+                    .map(|&position| module.functions[position].id),
+            );
+            let body = self.bodies.get_mut(&id).expect("known metadata function");
+            body.graph_epoch += 1;
+            self.unindexed.insert(body.position);
+            self.pending.insert(id);
+            reset_payload(id);
+            if let Some(index) = self.indices.remove(&id) {
+                remove_reverse_callers(&mut self.callers, body.position, &index.callees);
             }
         }
     }
 
-    /// Nonlocal summary inputs can widen within one body revision. Rebuild the sparse
-    /// demand schema without discarding the previous allocation summary.
-    pub(in crate::compiler_frontend) fn refresh_inputs(
-        &mut self,
-        functions: impl IntoIterator<Item = FunctionId>,
-    ) {
-        for id in functions {
-            self.unindexed.insert(self.bodies[&id].position);
-            self.pending.insert(id);
+    /// Renumbering invalidates coordinates only. Rebuilding must prove the canonical
+    /// descriptor is unchanged before the retained summary can be used again.
+    pub(in crate::compiler_frontend) fn apply_block_remap(&mut self, remap: &BlockIdRemap) {
+        for (&id, index) in &self.indices {
+            if index.has_moved_blocks(remap) {
+                self.unindexed.insert(self.bodies[&id].position);
+            }
         }
     }
 
     pub(super) fn validation_index(&self, id: FunctionId) -> Option<&SparseFunction> {
         let body = self.bodies.get(&id)?;
-        if body.indexed_revision != Some(body.revision) || self.unindexed.contains(&body.position) {
+        if self.unindexed.contains(&body.position) {
             return None;
         }
         self.indices.get(&id)
+    }
+
+    #[cfg(test)]
+    pub(in crate::compiler_frontend) fn has_same_canonical_schema(
+        &self,
+        other: &Self,
+        id: FunctionId,
+    ) -> bool {
+        self.validation_index(id)
+            .zip(other.validation_index(id))
+            .is_some_and(|(left, right)| left.same_canonical_schema(right))
     }
 
     #[cfg(test)]
@@ -253,7 +253,7 @@ impl BorrowMetadataCache {
         checker: &mut BorrowChecker<'_>,
         scope: Option<&FxHashSet<FunctionId>>,
     ) -> Result<Vec<(FunctionId, bool)>, BorrowCheckError> {
-        self.refresh_indices(checker, scope)?;
+        self.refresh_indices(checker)?;
         let queue = self.dependency_ready(checker.module, scope);
         #[cfg(test)]
         let on_visit = {
@@ -269,10 +269,7 @@ impl BorrowMetadataCache {
         let on_visit = |_| {};
         let module = checker.module;
         let result = checker.stabilize_return_alias_summaries(
-            SummaryIndices {
-                current: &self.indices,
-                displaced: &mut self.prior_supports,
-            },
+            &self.indices,
             |id| self.callers.get(&id).into_iter().flatten(),
             |position| scope.is_none_or(|scope| scope.contains(&module.functions[position].id)),
             scope.is_some(),
@@ -281,22 +278,10 @@ impl BorrowMetadataCache {
             #[cfg(any(feature = "detailed_timers", feature = "benchmark_counters"))]
             Some(&mut self.bodies),
         );
-        if let Ok(changed) = &result {
+        if result.is_ok() {
             if let Some(scope) = scope {
                 for id in scope {
                     self.pending.remove(id);
-                }
-                // A local caller in a later global component was deliberately excluded from
-                // the scoped queue. Retain its exact work rather than activating it early.
-                for &(source, notify) in changed {
-                    if notify {
-                        for &caller in self.callers.get(&source).into_iter().flatten() {
-                            let id = module.functions[caller].id;
-                            if !scope.contains(&id) {
-                                self.pending.insert(id);
-                            }
-                        }
-                    }
                 }
             } else {
                 self.pending.clear();
@@ -305,92 +290,85 @@ impl BorrowMetadataCache {
         result
     }
 
-    fn refresh_indices(
+    /// Local callers outside this scope can run only after the stable handoff accepts the row.
+    pub(in crate::compiler_frontend) fn notify_scoped_callers(
         &mut self,
-        checker: &BorrowChecker<'_>,
-        scope: Option<&FxHashSet<FunctionId>>,
-    ) -> Result<(), BorrowCheckError> {
-        loop {
-            let rebuilding = if let Some(scope) = scope {
-                scope
-                    .iter()
-                    .filter_map(|id| {
-                        let position = self.bodies[id].position;
-                        self.unindexed.remove(&position).then_some(position)
-                    })
-                    .collect()
-            } else {
-                std::mem::take(&mut self.unindexed)
-            };
-            if rebuilding.is_empty() {
-                return Ok(());
+        module: &HirModule,
+        scope: &FxHashSet<FunctionId>,
+        source: FunctionId,
+    ) {
+        for &caller in self.callers.get(&source).into_iter().flatten() {
+            let id = module.functions[caller].id;
+            if !scope.contains(&id) {
+                self.pending.insert(id);
             }
-            #[cfg(feature = "benchmark_counters")]
-            add_frontend_counter(
-                FrontendCounter::BorrowIndexRebuildFunctions,
-                rebuilding.len(),
-            );
-            #[cfg(feature = "detailed_timers")]
-            let _rebuild_timing = checker.timing.map(|timing| {
-                timing.start(
-                    TimingMetric::FrontendBorrowConvergeIndexRebuild,
-                    TimingMetric::FrontendGeneratedBorrowIndexRebuild,
-                )
-            });
-            let mut changed_envelopes = FxHashSet::default();
-            let callers = &mut self.callers;
-            let bodies = &self.bodies;
-            let prior_supports = &mut self.prior_supports;
-            return_alias::SparseFunction::build_sparse_for(
-                checker,
-                rebuilding.iter().copied(),
-                &mut self.indices,
-                |id| bodies[&id].indexed_revision == Some(bodies[&id].revision),
-                |id, before, after, changed| {
-                    update_reverse_callers(
-                        callers,
-                        bodies[&id].position,
-                        before.as_ref().map_or(&[], |old| old.callees.as_slice()),
-                        &after.callees,
-                    );
-                    if let Some(before) = before
-                        && checker.public_call_summaries[&id]
-                            .return_alias
-                            .facts()
-                            .is_some()
-                    {
-                        prior_supports
-                            .entry(id)
-                            .or_insert_with(|| before.into_support_schema());
-                    }
-                    if changed {
-                        changed_envelopes.insert(id);
-                    }
-                },
-            )?;
-            for position in &rebuilding {
-                let function = &checker.module.functions[*position];
-                let body = self
-                    .bodies
-                    .get_mut(&function.id)
-                    .expect("known metadata function");
-                body.indexed_revision = Some(body.revision);
-                if body.schema.as_ref().is_none_or(|schema| {
-                    schema.entry != function.entry || schema.returns != function.return_contract
-                }) {
-                    body.schema = Some(BodySchema::from(function));
+        }
+    }
+
+    fn refresh_indices(&mut self, checker: &BorrowChecker<'_>) -> Result<(), BorrowCheckError> {
+        if self.unindexed.is_empty() {
+            return Ok(());
+        }
+        // Close the dirty structural graph before extracting any scoped row. A dependency
+        // outside the semantic scope may still contribute to the caller's fixed descriptor.
+        let rebuilding = &self.unindexed;
+        #[cfg(feature = "benchmark_counters")]
+        add_frontend_counter(
+            FrontendCounter::BorrowIndexRebuildFunctions,
+            rebuilding.len(),
+        );
+        #[cfg(feature = "detailed_timers")]
+        let _rebuild_timing = checker.timing.map(|timing| {
+            timing.start(
+                TimingMetric::FrontendBorrowConvergeIndexRebuild,
+                TimingMetric::FrontendGeneratedBorrowIndexRebuild,
+            )
+        });
+        let mut remapped = ReturnAliasIndices::default();
+        for &position in rebuilding {
+            let id = checker.module.functions[position].id;
+            // Actual rewrites discarded their old descriptors at the epoch reset.
+            if let Some(index) = self.indices.remove(&id) {
+                remapped.insert(id, index);
+            }
+        }
+        let result = return_alias::SparseFunction::build_sparse_for(
+            checker,
+            rebuilding.iter().copied(),
+            &mut self.indices,
+        )
+        .and_then(|()| {
+            for &position in rebuilding {
+                let id = checker.module.functions[position].id;
+                if let Some(old) = remapped.get(&id)
+                    && !old.same_canonical_schema(&self.indices[&id])
+                {
+                    return Err(checker.diagnostics.internal_error(format!(
+                        "Block remap changed the borrow metadata schema for function '{}'",
+                        checker.diagnostics.function_name(id)
+                    )));
                 }
             }
-            for id in changed_envelopes {
-                self.pending.insert(id);
-                for &caller in self.callers.get(&id).into_iter().flatten() {
-                    self.pending.insert(checker.module.functions[caller].id);
-                    if !rebuilding.contains(&caller) {
-                        self.unindexed.insert(caller);
-                    }
+            Ok(())
+        });
+        if let Err(error) = result {
+            // Do not leave a retained row paired with a mismatched descriptor.
+            for &position in rebuilding {
+                self.indices.remove(&checker.module.functions[position].id);
+            }
+            self.indices.extend(remapped);
+            return Err(error);
+        }
+        for &position in rebuilding {
+            let id = checker.module.functions[position].id;
+            if !remapped.contains_key(&id) {
+                for &callee in &self.indices[&id].callees {
+                    self.callers.entry(callee).or_default().insert(position);
                 }
             }
         }
+        self.unindexed.clear();
+        Ok(())
     }
 
     fn dependency_ready(
@@ -431,9 +409,7 @@ impl BorrowMetadataCache {
                         stack.push((callee, self.indices[&callee].callees.iter()));
                     }
                 } else {
-                    let body = &self.bodies[id];
-                    assert_eq!(body.indexed_revision, Some(body.revision));
-                    ready.push_back(body.position);
+                    ready.push_back(self.bodies[id].position);
                     stack.pop();
                 }
             }
@@ -442,53 +418,17 @@ impl BorrowMetadataCache {
     }
 }
 
-/// The live Known row is the per-function epoch's port high-water mark. Fixed-schema
-/// validation never changes it, and rebasing is allowed only for a strict canonical superset,
-/// even when the last extraction had no reachable continuation. A graph reset erases the
-/// mark by replacing the row with Pending.
-fn commit_allocation_transition(
-    previous: &mut PublicCallSummary,
-    next: PublicCallSummary,
-    embed_supports: impl FnOnce(&[PortId], usize) -> Option<Vec<SupportId>>,
-) -> Result<(), InfrastructureFailure> {
-    if let (Some(before), Some(after)) = (previous.return_alias.facts(), next.return_alias.facts())
-        && let Some(result) = before.validate_port_growth(after, embed_supports)
-    {
-        result?;
-        // The typed boundary checked transfer at the available schema precision.
-        // Declaration and inferred parameter mutation still use the normal widening check.
-        let prior_alias = std::mem::replace(
-            &mut previous.return_alias,
-            FunctionReturnAliasSummary::Pending,
-        );
-        let result = validate_public_call_summary_transition(previous, &next);
-        previous.return_alias = prior_alias;
-        result?;
-    } else {
-        validate_public_call_summary_transition(previous, &next)?;
-    }
-    *previous = next;
-    Ok(())
-}
-
-fn update_reverse_callers(
+fn remove_reverse_callers(
     callers: &mut FxHashMap<FunctionId, BTreeSet<usize>>,
     position: usize,
-    before: &[FunctionId],
-    after: &[FunctionId],
+    callees: &[FunctionId],
 ) {
-    if before == after {
-        return;
-    }
-    for callee in before {
+    for callee in callees {
         let owners = callers.get_mut(callee).expect("indexed reverse edge");
         owners.remove(&position);
         if owners.is_empty() {
             callers.remove(callee);
         }
-    }
-    for &callee in after {
-        callers.entry(callee).or_default().insert(position);
     }
 }
 
@@ -648,10 +588,7 @@ impl<'a> BorrowChecker<'a> {
             }
         }
         self.stabilize_return_alias_summaries(
-            SummaryIndices {
-                current: &indices,
-                displaced: &mut DisplacedSupportSchemas::default(),
-            },
+            &indices,
             |id| callers.get(&id).into_iter().flatten(),
             |_| true,
             false,
@@ -665,7 +602,7 @@ impl<'a> BorrowChecker<'a> {
 
     fn stabilize_return_alias_summaries<'b, I: IntoIterator<Item = &'b usize>>(
         &mut self,
-        indices: SummaryIndices<'_>,
+        indices: &ReturnAliasIndices,
         callers: impl Fn(FunctionId) -> I,
         in_scope: impl Fn(usize) -> bool,
         record_changes: bool,
@@ -702,7 +639,7 @@ impl<'a> BorrowChecker<'a> {
             let function = &self.module.functions[position];
             on_visit(function.id);
             let previous = &self.public_call_summaries[&function.id];
-            let index = &indices.current[&function.id];
+            let index = &indices[&function.id];
             let return_alias = {
                 #[cfg(any(feature = "detailed_timers", feature = "benchmark_counters"))]
                 let first = track_extractions
@@ -740,7 +677,6 @@ impl<'a> BorrowChecker<'a> {
                 self.classify_function_return_alias(function, index)?
             };
             if previous.return_alias == return_alias {
-                indices.displaced.remove(&function.id);
                 continue;
             }
             // Settling an empty body need not revisit callers if its executed effects and
@@ -757,17 +693,11 @@ impl<'a> BorrowChecker<'a> {
                 may_fail: previous.may_fail,
             };
             self.validate_local_allocation_summary(function, &summary)?;
-            commit_allocation_transition(
-                self.public_call_summaries
-                    .get_mut(&function.id)
-                    .expect("prior summary"),
-                summary,
-                |ports, support_count| match indices.displaced.get(&function.id) {
-                    Some(old) => old.embed_supports(index, ports),
-                    None => Some((0..support_count).map(|id| SupportId(id as u32)).collect()),
-                },
-            )?;
-            indices.displaced.remove(&function.id);
+            validate_public_call_summary_transition(previous, &summary)?;
+            *self
+                .public_call_summaries
+                .get_mut(&function.id)
+                .expect("prior summary") = summary;
             if record_changes {
                 *changed.entry(function.id).or_default() |= notify;
             }
