@@ -49,7 +49,7 @@ recoverable from Git.
 | 2 | Bounded operational oracle | complete | Provides an independent executable check against unsound experimental acceptance |
 | 3 | [Conflict-directed relational refinement](./boracle-conflict-directed-relational-refinement-plan.md) | proposed, inactive | Implements the core coarse-solve then targeted-refinement architecture |
 | 4 | [Loop generation epochs](./boracle-loop-generation-epochs-and-edge-last-use-plan.md) | proposed, inactive | Adds iteration-sensitive generations and edge-specific last-use reasoning |
-| 5 | [Call summaries and deferred exclusive access](./boracle-call-summary-and-deferred-exclusive-access-plan.md) | proposed, inactive | Explores per-result, outcome-sensitive, recursive summaries and reserved exclusive arguments |
+| 5 | [Call summaries and projected reservation research](./boracle-call-summary-and-deferred-exclusive-access-plan.md) | proposed, inactive | Explores per-result, outcome-sensitive and recursive summaries, and whether two-phase reservation can extend to projections |
 | 6 | [Aggregate copy and builtin storage provenance](./boracle-aggregate-copy-and-builtin-storage-provenance-plan.md) | proposed, inactive | Models deep-copy topology, fixed projection precision and compiler-known storage effects |
 
 ### Inactive proposal: consolidate packages 3–6 after BC-06 and const publication
@@ -93,9 +93,9 @@ shows why equal values, independent result cells and shared allocations need sep
    safety count.
 3. **Gate package 4 and the rest of packages 5 and 6 on separate evidence.** Add loop epochs or
    edge-specific last use only for reduced cases that still need them after local identity and
-   effects work. Bounded enumeration never proves unbounded safety. Defer recursive summary
-   specialisation, reserved-exclusive activation, general dynamic-index reasoning and broader
-   allocation modelling until separate witnesses justify them. Do not expand into allocation
+   effects work. Bounded enumeration never proves unbounded safety. Require separate witnesses
+   before pursuing recursive summary specialisation, projected two-phase reservation, general
+   dynamic-index reasoning or broader allocation modelling. Don't expand into allocation
    families, retained-edge cardinality, cleanup or REC selection.
 
 Before any promotion, record reductions, required semantics, actual reference and oracle
@@ -112,15 +112,16 @@ This topic should be re-anchored when native-result foundations are available an
 ### Inactive exploratory goal: more permissive universal runtime access semantics
 
 The owner approved exploring whether exclusive access could start when
-code exercises a mutable capability. The existing
-[deferred exclusive-access plan](./boracle-call-summary-and-deferred-exclusive-access-plan.md#related-exploration-universal-runtime-access)
+code exercises a mutable capability. The
+[call-summary plan](./boracle-call-summary-and-deferred-exclusive-access-plan.md#related-exploration-universal-runtime-access)
 owns activation and call boundaries. The
 [group-aware stability research](./group-aware-place-and-stability-effects-research.md#8-universal-runtime-access-and-stability)
 owns const-inspired invalidation, isolation and narrow mutation effects.
-This goal waits for BC-06, const publication and the necessary Boracle
-representation improvements to stabilise. It doesn't add a package,
-change ordinary reference rules or approve any runtime semantic
-relaxation for implementation.
+The [projected reservation goal](./boracle-call-summary-and-deferred-exclusive-access-plan.md#phase-4-inactive-research-goal-projected-two-phase-reservation)
+tests a narrower question about activation at dispatch and feeds findings
+into this broader inquiry. The BC-06 closeout doesn't implement projected
+reservation. Broader Boracle implementation stays inactive and waits for
+BC-06, const publication and the necessary representation improvements.
 
 ### Package 1 result
 
@@ -291,17 +292,13 @@ A future checked tier may permit delayed widening or richer loop invariants, but
 
 Per-result provenance, outcome-sensitive effects and recursive SCC solving all depend on a stable local relation model.
 
-Deferred exclusive activation is kept as a named experiment:
-
-```text
-argument evaluation
-    -> ReservedExclusive
-
-call effect starts
-    -> ActiveExclusive
-```
-
-It does not inspect callee internals or change ordinary mutable alias rules.
+Under the [accepted runtime language rule](../../../developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf#calls-and-receiver-methods),
+whole mutable arguments and receivers reserve against competing mutation at
+their written positions and activate exclusive access at dispatch. Projected
+mutable arguments and receivers hold their captured cells exclusively from
+their written positions. Future Boracle replay should model this baseline.
+Only the proposed extension of two-phase reservation to projected places
+remains a research goal.
 
 A future checked caller may authorise more context-sensitive summary specialisation. Separate compilation and stable semantic summaries remain mandatory.
 

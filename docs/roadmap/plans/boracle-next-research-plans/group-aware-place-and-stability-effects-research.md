@@ -160,6 +160,32 @@ implications for optional ownership transfer, lifetime topology and
 physical memory planning without moving those decisions into borrow
 validation.
 
+#### Projected two-phase reservation
+
+The [accepted runtime language rule](../../../developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf#calls-and-receiver-methods)
+lets whole mutable arguments and receivers reserve against competing mutation
+at their written positions and activate exclusive access at dispatch.
+Projected mutable arguments and receivers hold their captured cells
+exclusively from their written positions.
+
+The [call-summary plan](./boracle-call-summary-and-deferred-exclusive-access-plan.md#phase-4-inactive-research-goal-projected-two-phase-reservation)
+asks whether one call-access rule could reserve both whole and projected
+places at their authored evaluation positions and activate exclusivity at
+dispatch. Test what would keep the captured cell and receiver stable and
+preserve the access permissions while later arguments evaluate in authored
+order. A candidate can't retarget the projection at dispatch or activate
+after failed argument evaluation abandons the call.
+
+Use the shared case list in the call-summary plan. Distinguish overlapping
+writes from parent replacement and from edits that remove or move a cell.
+Test shared children and dynamic indices through mutable receivers as well
+as through ordinary arguments. Include nested calls and later temporary
+reads. Compare compile-time cost and diagnostic quality against the accepted
+rule. Feed findings into the broader [exclusive-access-when-exercised inquiry](./README.md#inactive-exploratory-goal-more-permissive-universal-runtime-access-semantics).
+
+The BC-06 closeout doesn't implement projected two-phase reservation.
+This goal and broader Boracle implementation stay inactive.
+
 ## Lessons from related designs
 
 | Source | Useful research lesson | Warning or rejected direction |

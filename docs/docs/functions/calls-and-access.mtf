@@ -50,14 +50,19 @@ to change the parent, so Moth rejects the call.
     ~[:[total]]
 ]
 
-A whole mutable argument such as `~holder` works in two phases. At its written
-position it reserves the place against overlapping writes, replacements and
-other mutable accesses. Later arguments can still read the place if their
-access ends before the call. Once all arguments finish evaluating, the
-reservation activates as exclusive access and conflicts with any overlapping
-shared access the call or later code still needs. The reservation preserves
-the binding the callee receives: a slot stays a slot and an alias stays an
-alias. It doesn't pin the slot's current value or turn the slot into an alias.
+In a runtime call, a whole mutable argument such as `~holder` uses two-phase
+reservation. At its written position, it reserves the place against
+overlapping writes, replacements and other mutable accesses. Later arguments
+can still read the place if their shared access ends before dispatch. After
+all arguments finish evaluating, Moth activates exclusive access at dispatch.
+It rejects any overlapping shared access that the call or later code still
+needs. If argument evaluation abandons the call, Moth drops the reservation
+without activating it.
+
+The reservation preserves the binding the callee receives: a slot stays a
+slot and an alias stays an alias. It doesn't pin the slot's current value or
+turn the slot into an alias. The same rule applies to a whole mutable receiver
+such as `~values` in `~values.push(...)`.
 
 A mutable projection such as `~holder.items` instead captures the field's
 storage cell and holds it exclusively from its written position. The callee

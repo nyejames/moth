@@ -51,12 +51,15 @@ benchmark thresholds don't change.
 
 ### Approved whole mutable argument timing
 
-The owner approved the two-phase whole-reservation rule (Revision 3) on
-2026-11-29. It refines the original requirement for “exclusive access at
-the authored point”: whole presentations reserve against competing mutation
-at that point and activate exclusive access at dispatch. Deferred
-exclusivity applies only to whole presentations. Projected mutable
-arguments hold their captured cells exclusively from their written positions.
+On 2026-11-29, the owner approved Revision 3 as the runtime language rule.
+A whole mutable argument or receiver reserves against competing mutation at
+its written position and activates exclusive access at dispatch. Later reads
+can overlap the reservation if their shared access ends before dispatch.
+If argument evaluation abandons the call, Moth drops the reservation without
+activating it. Projected mutable arguments and receivers hold their captured
+cells exclusively from their written positions. The
+[access reference](../../developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf#calls-and-receiver-methods)
+defines the rule independently of the B2 acceptance gate.
 
 This rule preserves acceptance of `aggregate_direct_numeric_read_receivers_runtime`,
 `aggregate_cyclic_forward_producer_order_runtime`, `aggregate_cyclic_forward_storage_runtime`

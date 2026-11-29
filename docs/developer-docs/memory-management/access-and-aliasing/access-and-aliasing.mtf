@@ -282,9 +282,10 @@ Fresh-rvalue materialisation applies only to ordinary mutable parameters. It doe
 - Fresh-rvalue handling applies only to ordinary mutable parameters.
 - Source receiver mutability remains separate from ownership.
 
-A whole mutable argument such as `~values` uses two phases in a runtime call.
-The same rule applies to an alias-backed whole name, to user functions and to
-receiver calls, including builtin `push`, `set`, `clear` and `remove`.
+A whole mutable argument such as `~values` uses two-phase reservation in a
+runtime call. This language rule covers slots and alias-backed names, whether
+passed to a function or used as a receiver. It includes builtin methods such
+as `push`, `set`, `clear` and `remove`.
 
 1. **Reservation.** At the argument's written position, Moth checks
    initialisation and mutable permission, then reserves the original wrapper.
@@ -297,9 +298,9 @@ receiver calls, including builtin `push`, `set`, `clear` and `remove`.
    read overlapping places if their shared access ends before dispatch.
 
 If argument evaluation abandons the call, Moth drops the reservation without
-activating it. Deferred exclusivity applies only to whole presentations. A
-projected mutable argument such as `~holder.items` captures its cell and holds
-it exclusively from its written position.
+activating it. A projected mutable argument such as `~holder.items` doesn't
+use a reservation. It captures its cell and holds it exclusively from its
+written position.
 
 The `get` result supplies the addition and its shared access ends before
 `push` dispatches, so Moth accepts this call:

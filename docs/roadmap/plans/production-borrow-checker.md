@@ -74,7 +74,14 @@ These constraints are already established by compiler/memory authorities and exi
 
 **Status:** B1 remains the accepted production checkpoint. The Stage 5 mutable projection draft proves authored capture order in isolation, but B1 transfer cannot validate the full explicit-sequence control set. The [BC-06 redesign companion](./production-borrow-checker-bc06-redesign.md#stage-5-architecture-review) owns the evidence and proposes proving sparse typed-cell transfer and summaries before integrating capture-dependent transfer. Implementation remains paused pending review.
 
-**Goal:** Make Stage 6 distinguish binding cells, allocation identity, projections and permission in one production provenance model. Preserve which relationships can coexist through control-flow joins and ordinary calls. Keep the existing validated-HIR input, diagnostics and read-only borrow handoff. Do not add a production Boracle path, activate research experiments, change access timing, implement lifetime topology or change physical memory planning.
+**Goal:** Make Stage 6 distinguish binding cells, allocation identity, projections and permission in one production provenance model. Preserve which relationships can coexist through control-flow joins and ordinary calls. Keep the existing validated-HIR input, diagnostics and read-only borrow handoff. Don't add a production Boracle path, activate research experiments, implement lifetime topology or change physical memory planning.
+
+The [approved runtime language rule](./production-borrow-checker-bc06-redesign.md#approved-whole-mutable-argument-timing)
+uses two-phase reservation for whole mutable arguments and receivers: they
+reserve against competing mutation at their written positions and activate
+exclusive access at dispatch. Projected mutable arguments and receivers hold
+their captured cells exclusively from their written positions. This decision
+doesn't advance the B2 implementation gate.
 
 The call boundary needs to distinguish three effects: replacing the value in a
 caller's cell, mutating the allocation that cell held at entry and retargeting
@@ -177,8 +184,9 @@ for unobserved exclusive loans. Missing optional transfer proof means borrow.
 Stage 6 depends on correct input order. The baseline below reproduces late
 capture in `hir/hir_expression/calls.rs`. Review the HIR producer correction
 before cutover. Test whole and projected copies, projected-place and
-nested-field operands and same-call conflicts. Do not reorder operands
-after access validation or introduce new exclusive reservation rules.
+nested-field operands and same-call conflicts. Preserve authored order and
+the accepted distinction between whole reservation and immediate projected
+exclusivity.
 
 **Why not flat or pairwise facts?** Root unions lose both paths and binding roles. Pairwise may-share links suffice for some local queries but not for substitution, composed stores or liveness: a result can alias `a` on one exit and a different result can alias `b` on another. Substituting the same actual for both formals makes the fields appear to overlap if the links were combined. Taking transitive closure of such a union is also unsound as evidence of coexistence. Pairwise coexistence between *links* only delays the same problem when transfer needs three or more compatible facts. The state alternative keeps the equality, edge, permission and loan facts together. A demand-driven slice is a cost optimisation to consider if the measured representation needs it, not an alternate acceptance path or a second solver.
 
@@ -333,7 +341,7 @@ contract.
    correctness, precision and performance gates pass. Reserve
    `just validate-full` for final merge readiness.
 
-Boracle informs the design, not the acceptance decision. Its typed origin relations separate identity, containment, copy and explicit unknown. Its operational oracle uses concrete generations, slot/alias transitions and directed edges, but bounded executions do not prove loop safety. The existing reference unions some possible origins; its proposed relational refinement, generations and richer call/store summaries are research, not production implementations. The known terminal shared-alias disagreement and unsupported unknown call/collection cases limit differential evidence. Keep the oracle independent and leave research activation, new last-use rules, deferred exclusive call access, richer index predicates and downstream lifetime work out of this checkpoint.
+Boracle informs the design, not the acceptance decision. Its typed origin relations separate identity, containment, copy and explicit unknown. Its operational oracle uses concrete generations, slot/alias transitions and directed edges, but bounded executions don't prove loop safety. The existing reference unions some possible origins. Its proposed relational refinement, generations and richer call/store summaries remain research. The known terminal shared-alias disagreement and unsupported unknown call/collection cases limit differential evidence. Keep the oracle independent and leave new last-use rules, projected two-phase reservation, richer index predicates and downstream lifetime work out of this checkpoint.
 
 #### Committed baseline
 
@@ -710,7 +718,7 @@ Keep reference-solver findings and downstream production relevance separate. Bor
 | `BR-01` | Confirmed Boracle reference gap. Production impact unverified | The bounded oracle reports `StaticAcceptedRuntimeConflict` with `SoundnessFailure` when a shared-alias holder performs an exclusive write. The reference solver unconditionally excludes a holder's own loan use and misses a terminal write-through definition without a following provenance writer. This is pinned in `boracle/tests/differential.rs`. Give reference correction its own semantics/test audit. Check whether production has any analogous acceptance defect before describing it as a production bug. Canonical Boracle reference docs retain the exact rule locations. |
 | `BR-02` | Historical replay failures. Revalidate after cutover | A historical 1068-source real replay at `99ab43de2` recorded two `BorrowProblem` extraction failures (before oracle execution). `tests/cases/result_match_guard_propagation_order/input/@entry.moth` produced unsorted branch targets (`BlockId(12)` then `BlockId(7)`), violating strictly increasing unique terminator targets. `tests/cases/runtime_if_reactive_metadata_preserved/input/@page.moth` produced unknown `LocalId(1)` in retired reactive-if metadata. Re-run the current corpus after the typed-expression/Reactivity V1 retirement. Fix only surviving producer bugs, not obsolete V1 semantics. |
 | `BR-03` | Confirmed developer-tooling gap | `boracle/reducer.rs::reduce_problem` and `render_fixture_skeleton` exist and have tests, but `src/projects/cli.rs` has no reduction command and `boracle/service.rs` uses `OracleBounds::default()` for differential dumps. Expose reproducible bounds and class-preserving reduction through a bounded developer CLI change if still useful. No production checker or public solver switch. |
-| `BR-04` | Research inactive | Typed provenance relations and the bounded oracle are completed reference capabilities. Conflict-directed refinement, loop epochs/edge last-use, call summaries/deferred exclusive access and aggregate-copy/builtin-storage provenance remain proposed packages 3-6, requiring refreshed evidence and explicit activation after merged native-result capabilities. Research acceptance alone does not promote a production solver rule. |
+| `BR-04` | Research inactive | Typed provenance relations and the bounded oracle are completed reference capabilities. Conflict-directed refinement, loop epochs/edge last-use, richer call summaries and aggregate-copy/builtin-storage provenance remain proposed packages 3–6, requiring refreshed evidence and explicit activation after merged native-result capabilities. Projected two-phase reservation remains research, not an extension of the approved whole-argument rule. |
 | `BR-05` | Deliberately deferred | The reference's `dead-exclusive-loan` experiment remains opt-in and not canonical acceptance. `MultiHolderLoan`, `RepeatedProjectionChild`, dynamic-index sibling precision and empty-union CFG joins have bounded or deferred treatment in the reference research handoff. Reopen only with an actual reduced case and named research owner. |
 | `BR-06` | Historical oracle inconclusive. Revalidate | The old progress matrix recorded checked numeric reassignment with `OracleInconclusive` / `UndecidableOverlap` on the existing result-carrier projection and no completed executions. It supplied no bounded safety evidence. Infallible Boolean reassignment had recorded real-source mutation replay coverage, which should be retained as a control. Revisit after native result-channel migration, with a reduced source replay and separate proof of any improvement. |
 | `BR-07` | Exploratory, inactive | [Group-aware place precision and stability effects](./boracle-next-research-plans/group-aware-place-and-stability-effects-research.md): investigate Zeta-style positive index-disjointness evidence, guards, narrow builtin access footprints and structural/iterator stability without weakening shared/exclusive access, data-race freedom or lifetime topology. Use Boracle's existing origin and conflict owners. Research activation requires a fresh checkpoint, relevant native-result prerequisites and resolution or isolation of `BR-01`. Any changed collection receiver contract, public effects or concurrency model needs separate semantic approval. |
@@ -724,10 +732,11 @@ inactive. Do not pass production borrow verdicts to Boracle.
 
 The owner also approved an inactive exploratory goal:
 [more permissive universal runtime access semantics](./boracle-next-research-plans/README.md#inactive-exploratory-goal-more-permissive-universal-runtime-access-semantics).
-The existing deferred-exclusive-access and group-aware stability plans own
-the inquiry. It waits for BC-06, const publication and the Boracle
-representation work it needs to stabilise. No runtime semantic relaxation
-has approval for implementation.
+The existing call-summary and group-aware stability plans own the inquiry,
+including [whether two-phase reservation can extend to projections](./boracle-next-research-plans/boracle-call-summary-and-deferred-exclusive-access-plan.md#phase-4-inactive-research-goal-projected-two-phase-reservation).
+The inquiry waits for BC-06, const publication and the necessary Boracle
+representation work. The BC-06 closeout doesn't implement projected
+reservation, and broader Boracle implementation stays inactive.
 
 For the older replay failures, the historical reproducer was `cargo run --features boracle -- boracle <source> --dump problem`. Its result was tied to an earlier source corpus. Do not claim those exact failures persist on a later branch without rerunning it. Resolve the reference acceptance gap before using that case as supporting evidence for a production precision change. The `BR-01` counterexample is a **known reference-model issue** and must remain visible to the differential campaign until resolved. A bounded oracle is not a replacement for a proof of universal correctness.
 
