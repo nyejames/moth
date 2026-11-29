@@ -13,7 +13,10 @@ pub(super) mod facts;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::analysis::borrow_checker::diagnostics::BorrowDiagnostics;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    AllocId, BorrowState, CellId, FieldKey, FunctionLayout, RootSet, SmallSet,
+    BorrowState, SmallSet,
+    allocation_layer::identity::{AllocId, CellId, FieldKey},
+    layout::FunctionLayout,
+    roots::RootSet,
 };
 #[cfg(any(test, feature = "show_borrow_checker"))]
 use crate::compiler_frontend::analysis::borrow_checker::types::BorrowStateSnapshot;
@@ -665,7 +668,7 @@ pub(super) enum CapturedDestination {
     Define(usize),
     Update {
         actor: usize,
-        address: super::state::AddressSet,
+        address: super::state::allocation_layer::places::AddressSet,
     },
 }
 

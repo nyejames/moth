@@ -1475,7 +1475,11 @@ odd |again Bool, holders {Holder}, fallback {I32}| -> {I32}:
 #[test]
 fn sparse_forward_transfer_executes_admitted_entry_roles_without_validation() {
     use crate::compiler_frontend::analysis::borrow_checker::state::{
-        AddressSet, BindingSpec, BindingTarget, CellId, Coverage, FieldKey, RootSet, WrapperId,
+        Coverage,
+        allocation_layer::bindings::{BindingSpec, BindingTarget},
+        allocation_layer::identity::{CellId, FieldKey, WrapperId},
+        allocation_layer::places::AddressSet,
+        roots::RootSet,
     };
     use crate::compiler_frontend::public_call_summary::typed::Role;
 
@@ -1546,7 +1550,7 @@ probe |dest ~I32, source I32, unrelated I32|:
 
 #[test]
 fn sparse_forward_skips_unrelated_diamonds() {
-    use crate::compiler_frontend::analysis::borrow_checker::state::BindingSpec;
+    use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::bindings::BindingSpec;
     use std::collections::BTreeSet;
 
     const DIAMONDS: usize = 16;
@@ -1598,7 +1602,7 @@ fn sparse_forward_skips_unrelated_diamonds() {
 #[test]
 fn sparse_compaction_preserves_the_join_before_visibility_narrowing() {
     use crate::compiler_frontend::analysis::borrow_checker::state::{
-        BindingSpec, RootSet, ValueKind,
+        ValueKind, allocation_layer::bindings::BindingSpec, roots::RootSet,
     };
 
     let fixture = ResultFixture::new(
@@ -2444,8 +2448,11 @@ caught |rows ~{{I32}}, child {I32}, ok Bool| -> I32:
 #[test]
 fn captured_option_payload_and_new_stored_subtree_keep_distinct_store_coordinates() {
     use crate::compiler_frontend::analysis::borrow_checker::state::{
-        AddressSet, BorrowState, CapturedValue, CellId, Coverage, FieldKey, StoredValue,
-        TypedStore, UNKNOWN_ORDER_KEY,
+        BorrowState, CapturedValue, Coverage, StoredValue,
+        allocation_layer::identity::{CellId, FieldKey},
+        allocation_layer::places::AddressSet,
+        layout::UNKNOWN_ORDER_KEY,
+        store::TypedStore,
     };
     use crate::compiler_frontend::analysis::borrow_checker::transfer::typed_call::{
         EntryCapture, ExplicitMatchInput, match_typed_lane,

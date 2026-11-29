@@ -7,7 +7,10 @@
 
 use super::diagnostics::BorrowDiagnostics;
 use super::engine::BorrowChecker;
-use super::state::{FunctionLayout, FunctionLayoutInputs, RootSet};
+use super::state::{
+    layout::{FunctionLayout, FunctionLayoutInputs},
+    roots::RootSet,
+};
 use super::transfer::InlineVec;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::datatypes::ids::TypeId;

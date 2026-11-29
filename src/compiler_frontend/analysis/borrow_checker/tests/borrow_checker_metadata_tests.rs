@@ -893,7 +893,11 @@ fn editing_a_body_resets_all_reverse_dependants_before_extraction() {
 fn i7_resultless_guarded_gate_weakens_structural_reach() {
     use crate::compiler_frontend::analysis::borrow_checker::{
         engine::replay_sparse_call,
-        state::{BindingSpec, BorrowState, CellId, WrapperId},
+        state::{
+            BorrowState,
+            allocation_layer::bindings::BindingSpec,
+            allocation_layer::identity::{CellId, WrapperId},
+        },
         transfer::typed_call::{boundary_child, capture_boundary_value},
         transfer::{OperationView, SparseBlockView, transfer_sparse_block},
     };
@@ -1182,7 +1186,10 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
 #[test]
 fn i7_rvalue_terminal_does_not_remove_a_returning_presentation() {
     use crate::compiler_frontend::analysis::borrow_checker::{
-        state::{BindingSpec, BorrowState, WrapperId},
+        state::{
+            BorrowState, allocation_layer::bindings::BindingSpec,
+            allocation_layer::identity::WrapperId,
+        },
         transfer::{OperationView, typed_call::capture_boundary_value},
     };
     use crate::compiler_frontend::public_call_summary::typed::{Guard, IdentityKind, Predicate};
@@ -1346,7 +1353,7 @@ fn i7_rvalue_terminal_does_not_remove_a_returning_presentation() {
 #[test]
 fn i7_uniform_reach_widening_preserves_exact_downstream_replacements() {
     use crate::compiler_frontend::analysis::borrow_checker::{
-        state::{BorrowState, CapturedValue, StoredValue, TypedStore},
+        state::{BorrowState, CapturedValue, StoredValue, store::TypedStore},
         transfer::typed_call::boundary_child,
     };
     use crate::compiler_frontend::public_call_summary::typed::{Guard, IdentityKind, Predicate};
@@ -1480,7 +1487,7 @@ fn i7_uniform_reach_widening_preserves_exact_downstream_replacements() {
 
 fn fixed_basis_probe(
     checker: &super::BorrowChecker<'_>,
-    layout: &super::super::state::FunctionLayout,
+    layout: &super::super::state::layout::FunctionLayout,
     function: FunctionId,
     block: &crate::compiler_frontend::hir::blocks::HirBlock,
     entry: &std::rc::Rc<super::super::state::BorrowState>,

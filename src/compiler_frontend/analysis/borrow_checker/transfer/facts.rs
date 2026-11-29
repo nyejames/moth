@@ -4,9 +4,14 @@
 //! statement/terminator transfer.
 
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    AddressSet, AllocId, AllocationRetirement, BorrowState, CellId, Coverage, DependencySet,
-    FieldKey, FunctionLayout, OrderKey, ResolvedPlace, RootSet, SmallSet, StoreReceipt, ValueAlt,
-    ValueKind, WrapperAge, WrapperId, remap_dependencies,
+    BorrowState, Coverage, DependencySet, SmallSet, ValueAlt, ValueKind,
+    allocation_layer::identity::{AllocId, CellId, FieldKey, WrapperAge, WrapperId},
+    allocation_layer::places::{AddressSet, ResolvedPlace},
+    allocation_layer::publication::StoreReceipt,
+    allocation_layer::retirement::AllocationRetirement,
+    layout::{FunctionLayout, OrderKey},
+    remap_dependencies,
+    roots::RootSet,
 };
 use crate::compiler_frontend::analysis::borrow_checker::types::{
     AccessKind, OptionalTransferStatus, ValueAccessClassification, ValueBorrowFact,

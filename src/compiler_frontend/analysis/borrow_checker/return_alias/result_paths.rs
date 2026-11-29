@@ -6,8 +6,12 @@ use super::super::{
 };
 use super::{BorrowCheckError, BorrowChecker};
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    AllocId, BindingSpec, BorrowState, CapturedValue, OrderKey, RootSet, TypedStore,
-    UNKNOWN_ORDER_KEY, ValueAlt, ValueKind as PayloadKind, cyclic_blocks,
+    BorrowState, CapturedValue, ValueAlt, ValueKind as PayloadKind,
+    allocation_layer::bindings::BindingSpec,
+    allocation_layer::identity::AllocId,
+    layout::{OrderKey, UNKNOWN_ORDER_KEY, cyclic_blocks},
+    roots::RootSet,
+    store::TypedStore,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics::{
     BorrowedCall, CallReturns,
@@ -758,7 +762,9 @@ impl BoundaryExport<'_, '_> {
                                     pending.extend(
                                         boundary_cell_alternatives(
                                             self.state,
-                                            state::CellId::Projected(value.id, key),
+                                            state::allocation_layer::identity::CellId::Projected(
+                                                value.id, key,
+                                            ),
                                             !is_heap(self.checker, child).is_ok_and(|heap| heap),
                                         )
                                         .into_iter()
@@ -975,7 +981,7 @@ impl BoundaryExport<'_, '_> {
             });
         let state = self.state;
         for (selector, key, child) in children {
-            let cell = state::CellId::Projected(id, key);
+            let cell = state::allocation_layer::identity::CellId::Projected(id, key);
             let values = state.value_cell(cell);
             let group = state.retained_edge_group(id, key);
             if selector.is_collapsed() {
@@ -1052,7 +1058,7 @@ impl BoundaryExport<'_, '_> {
         entry: &EntryCapture,
         holder: PortId,
         selector: CallField,
-        field: state::FieldKey,
+        field: state::allocation_layer::identity::FieldKey,
         ty: TypeId,
     ) {
         use typed::{FamilyPort, FamilyPost, ObjectRef};
@@ -1354,7 +1360,7 @@ impl BoundaryWitness<'_> {
 /// route loans. A loaded alternative may have more than one such preimage.
 fn scalar_boundary_sources(
     state: &BorrowState,
-    address: &state::AddressSet,
+    address: &state::allocation_layer::places::AddressSet,
     values: &[ValueAlt],
 ) -> InlineVec<(usize, usize)> {
     let cell = address
@@ -1434,10 +1440,10 @@ fn visit_boundary_rows<'a, 'hir, 'results>(
 
 fn boundary_cell_alternatives(
     state: &BorrowState,
-    cell: state::CellId,
+    cell: state::allocation_layer::identity::CellId,
     scalar: bool,
 ) -> Vec<ValueAlt> {
-    use state::CellId;
+    use state::allocation_layer::identity::CellId;
     let explicit = state.value_cell(cell);
     if !explicit.is_empty() {
         return explicit.to_vec();
@@ -1455,7 +1461,11 @@ fn boundary_cell_alternatives(
             {
                 // A scalar field is populated even when its edge denotes no
                 // allocation; a collection member can actually be absent.
-                let scalar_field = scalar && matches!(selector, state::FieldKey::Field(_));
+                let scalar_field = scalar
+                    && matches!(
+                        selector,
+                        state::allocation_layer::identity::FieldKey::Field(_)
+                    );
                 return edges
                     .iter()
                     .map(|edge| {
@@ -1975,7 +1985,9 @@ impl SparseFunction {
                     for value in &entry.value.values {
                         result
                             .cells
-                            .entry(state::CellId::Projected(value.id, field))
+                            .entry(state::allocation_layer::identity::CellId::Projected(
+                                value.id, field,
+                            ))
                             .or_default()
                             .insert(port);
                     }
@@ -1995,7 +2007,10 @@ impl SparseFunction {
         entry: &BorrowState,
         export: &mut BoundaryExport<'_, '_>,
     ) -> Result<(), BorrowCheckError> {
-        use state::{BindingTarget, CellId, WrapperId};
+        use state::{
+            allocation_layer::bindings::BindingTarget,
+            allocation_layer::identity::{CellId, WrapperId},
+        };
         use typed::{
             BindingPost, CellPort, Derivation, ObjectRef, OutputPort, PathAccess, Permission,
             RetainedRoute,
@@ -2281,7 +2296,7 @@ impl SparseFunction {
         export: &mut BoundaryExport<'_, '_>,
         choices: &[(BoundaryChoice, BoundaryWitness<'_>)],
     ) -> Result<(), BorrowCheckError> {
-        use state::CellId;
+        use state::allocation_layer::identity::CellId;
         use typed::{CellPort, ExportPort, ObjectRef};
         let ports = self
             .ports_by_support

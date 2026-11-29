@@ -6,7 +6,8 @@
 
 use super::facts::ValueFactBuffer;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    FunctionLayout, FunctionLayoutInputs, RootSet,
+    layout::{FunctionLayout, FunctionLayoutInputs},
+    roots::RootSet,
 };
 use crate::compiler_frontend::analysis::borrow_checker::types::{
     OptionalTransferStatus, ValueAccessClassification,

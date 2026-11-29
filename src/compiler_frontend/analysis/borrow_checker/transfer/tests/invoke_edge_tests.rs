@@ -1,9 +1,14 @@
 //! Native Invoke edge-local initialization and repeated-outcome retirement invariants.
 
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    AddressSet, BorrowState, CapturedValue, CellId, Coverage, EntryFamilies, FamilyMember,
-    FamilyUpdate, FieldKey, FunctionLayout, FunctionLayoutInputs, LocalState, ReceiverDependency,
-    RootSet, StoredValue, TypedStore, ValueAlt, ValueKind, WrapperId,
+    BorrowState, CapturedValue, Coverage, LocalState, ReceiverDependency, StoredValue, ValueAlt,
+    ValueKind,
+    allocation_layer::identity::{CellId, FieldKey, WrapperId},
+    allocation_layer::places::AddressSet,
+    allocation_layer::publication::{EntryFamilies, FamilyMember, FamilyUpdate},
+    layout::{FunctionLayout, FunctionLayoutInputs},
+    roots::RootSet,
+    store::TypedStore,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::{Carrier, CarrierValue};
 use crate::compiler_frontend::analysis::borrow_checker::types::LocalMode;
@@ -259,7 +264,9 @@ fn selected_invoke_outcome_records_one_attributed_publication() {
 
 #[test]
 fn typed_invoke_retires_both_outcomes_and_rebases_retained_entry_cell() {
-    use crate::compiler_frontend::analysis::borrow_checker::state::{BindingSpec, SmallSet};
+    use crate::compiler_frontend::analysis::borrow_checker::state::{
+        SmallSet, allocation_layer::bindings::BindingSpec,
+    };
     let (layout, _) = invoke_fixture(5);
     let view = OperationView::from_layout(&layout);
     let mut predecessor = BorrowState::new_uninitialized(5);
@@ -695,7 +702,8 @@ fn family_replacement_replays_clear_only_and_refill_in_both_lane_orders() {
 #[test]
 fn typed_removal_reads_entry_member_and_detaches_after_receiving() {
     use crate::compiler_frontend::analysis::borrow_checker::state::{
-        FamilyMember, Replacement, SmallSet,
+        SmallSet,
+        allocation_layer::publication::{FamilyMember, Replacement},
     };
     let (layout, _) = invoke_fixture(5);
     let view = OperationView::from_layout(&layout);
@@ -773,7 +781,9 @@ fn typed_removal_reads_entry_member_and_detaches_after_receiving() {
 
 #[test]
 fn typed_receive_uses_predecessor_address_and_follows_callee_writes() {
-    use crate::compiler_frontend::analysis::borrow_checker::state::{BindingSpec, Replacement};
+    use crate::compiler_frontend::analysis::borrow_checker::state::{
+        allocation_layer::bindings::BindingSpec, allocation_layer::publication::Replacement,
+    };
     use crate::compiler_frontend::analysis::borrow_checker::transfer::typed_call::{
         BindingEdit, CapturedBinding,
     };
@@ -1018,7 +1028,9 @@ fn native_mixed_results_freeze_implicit_definition_before_receiving_update() {
 #[test]
 fn native_update_uses_the_retained_call_wrapper_not_a_layout_local() {
     use crate::compiler_frontend::analysis::borrow_checker::state::{
-        BindingAlt, BindingSpec, BindingTarget, Replacement, SmallSet,
+        SmallSet,
+        allocation_layer::bindings::{BindingAlt, BindingSpec, BindingTarget},
+        allocation_layer::publication::Replacement,
     };
     let (layout, _) = invoke_fixture(2);
     let view = OperationView::from_layout(&layout);
@@ -1129,8 +1141,18 @@ fn invoke_success_rebases_captures_through_reused_outcomes() {
     let stored = FieldKey::Field(1);
     let contributed = FieldKey::Field(2);
     let previous_error_child = state.alloc_child(previous_error, field);
-    state.add_alloc_edge(previous_success, FieldKey::Elem, marker_value);
-    state.add_alloc_edge(holder, FieldKey::Elem, marker_value);
+    state.record_constructed_value(
+        previous_success,
+        FieldKey::Elem,
+        &CapturedValue::new(vec![marker_value], Vec::new()),
+        true,
+    );
+    state.record_constructed_value(
+        holder,
+        FieldKey::Elem,
+        &CapturedValue::new(vec![marker_value], Vec::new()),
+        true,
+    );
 
     let captured =
         |id, writable| CapturedValue::new(vec![StoredValue { id, writable }], Vec::new());
@@ -1144,7 +1166,7 @@ fn invoke_success_rebases_captures_through_reused_outcomes() {
             TypedStore::write_through(
                 projected(previous_success, stored, Coverage::Complete),
                 captured(previous_error_child, false),
-                super::super::state::Replacement::May,
+                super::super::state::allocation_layer::publication::Replacement::May,
                 1,
             ),
             TypedStore::write_cells(
@@ -1168,7 +1190,7 @@ fn invoke_success_rebases_captures_through_reused_outcomes() {
         [TypedStore::write_through(
             projected(previous_error, error_only, Coverage::Complete),
             captured(previous_success_child, true),
-            super::super::state::Replacement::May,
+            super::super::state::allocation_layer::publication::Replacement::May,
             2,
         )],
     );
@@ -1281,7 +1303,12 @@ fn invoke_erase_clears_key_and_element_families_only_on_complete_success() {
     let keys = [FieldKey::Elem, FieldKey::MapKey];
     let old_members = keys.map(|key| {
         let id = entry.alloc_child(receiver, key);
-        entry.add_alloc_edge(receiver, key, StoredValue { id, writable: true });
+        entry.record_constructed_value(
+            receiver,
+            key,
+            &CapturedValue::new(vec![StoredValue { id, writable: true }], Vec::new()),
+            true,
+        );
         id
     });
 

@@ -8,8 +8,12 @@ use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::analysis::borrow_checker::diagnostics::BorrowDiagnostics;
 use crate::compiler_frontend::analysis::borrow_checker::engine::BorrowChecker;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    AddressSet, BindingSpec, BorrowState, CellId, Coverage, FieldKey, FunctionLayout, RootSet,
-    WrapperId,
+    BorrowState, Coverage,
+    allocation_layer::bindings::BindingSpec,
+    allocation_layer::identity::{CellId, FieldKey, WrapperId},
+    allocation_layer::places::AddressSet,
+    layout::FunctionLayout,
+    roots::RootSet,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::ValueFactBuffer;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{

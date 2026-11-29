@@ -4,10 +4,14 @@ use super::conflicts::{OperandAccessIndex, Overlap, footprint, overlap};
 use super::{AccessFootprint, PlaceUse};
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    AddressSet, AllocId, BindingSpec, BorrowState, CapturedValue, CellId, Coverage, EntryFamilies,
-    FamilyMember, FamilyUpdate, FieldKey, LocalState, ReceiverDependency, Replacement,
-    ResolvedPlace, RootSet, SmallSet, StoredValue, TypedStore, ValueAlt, ValueKind, WrapperAge,
-    WrapperId,
+    BorrowState, CapturedValue, Coverage, LocalState, ReceiverDependency, SmallSet, StoredValue,
+    ValueAlt, ValueKind,
+    allocation_layer::bindings::BindingSpec,
+    allocation_layer::identity::{AllocId, CellId, FieldKey, WrapperAge, WrapperId},
+    allocation_layer::places::{AddressSet, ResolvedPlace},
+    allocation_layer::publication::{EntryFamilies, FamilyMember, FamilyUpdate, Replacement},
+    roots::RootSet,
+    store::TypedStore,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::InvalidMutableAccessView;
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
@@ -1528,7 +1532,7 @@ fn weakened_family_coverage_reaches_other_supports_before_publication() {
 #[test]
 fn typed_link_keeps_partial_wrapper_coverage_and_canonical_occurrence() {
     use crate::compiler_frontend::analysis::borrow_checker::{
-        state::Origin, transfer::typed_call::BindingEdit,
+        state::allocation_layer::bindings::Origin, transfer::typed_call::BindingEdit,
     };
     use typed::{BindingPost, Derivation, ObjectRef, PathAccess, PortId, RetainedRoute};
     let (state, [_]) = parameter_allocations::<1>();
@@ -3190,13 +3194,17 @@ fn indexed_overlap_finds_a_lazy_child_stored_in_an_option() {
         variant: 0,
         field: 0,
     };
-    state.add_alloc_edge(
+    state.record_constructed_value(
         option,
         payload,
-        StoredValue {
-            id: child,
-            writable: false,
-        },
+        &CapturedValue::new(
+            vec![StoredValue {
+                id: child,
+                writable: false,
+            }],
+            Vec::new(),
+        ),
+        true,
     );
 
     let write = graph_access(holder, vec![], PlaceUse::Mutate { deep: true });
@@ -3217,13 +3225,17 @@ fn indexed_call_operands_match_full_scan_with_sharing_and_reach() {
     let field = FieldKey::Field(0);
     let lazy = state.alloc_child(root, field);
     let grandchild = state.alloc_child(detached, field);
-    state.add_alloc_edge(
+    state.record_constructed_value(
         lazy,
         field,
-        StoredValue {
-            id: detached,
-            writable: true,
-        },
+        &CapturedValue::new(
+            vec![StoredValue {
+                id: detached,
+                writable: true,
+            }],
+            Vec::new(),
+        ),
+        true,
     );
     state.add_view_member(first, member);
     state.add_view_member(second, member);
@@ -3294,7 +3306,12 @@ fn optional_operand_index_does_not_expand_unrelated_or_repeated_roots() {
             let key = FieldKey::Field(slot as u32);
             for root in [broad, unrelated] {
                 let id = state.alloc_child(root, key);
-                state.add_alloc_edge(root, key, StoredValue { id, writable: true });
+                state.record_constructed_value(
+                    root,
+                    key,
+                    &CapturedValue::new(vec![StoredValue { id, writable: true }], Vec::new()),
+                    true,
+                );
             }
         }
         let read = graph_access(broad, vec![], PlaceUse::Read);
@@ -3367,7 +3384,7 @@ fn allocation_incidence_tracks_store_rekey_join_and_narrow() {
 
 #[test]
 fn final_family_members_preserve_occurrence_and_empty_group_evidence() {
-    use crate::compiler_frontend::analysis::borrow_checker::state::FamilyMember;
+    use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::publication::FamilyMember;
 
     let (mut state, [holder, old, fresh]) = parameter_allocations::<3>();
     let member = FamilyMember {
@@ -3375,13 +3392,17 @@ fn final_family_members_preserve_occurrence_and_empty_group_evidence() {
         at_most_once: true,
     };
     let field = FieldKey::Elem;
-    state.add_alloc_edge(
+    state.record_constructed_value(
         holder,
         field,
-        StoredValue {
-            id: old,
-            writable: true,
-        },
+        &CapturedValue::new(
+            vec![StoredValue {
+                id: old,
+                writable: true,
+            }],
+            Vec::new(),
+        ),
+        true,
     );
     let mut weak = state.clone();
     weak.publish_family_members(
@@ -3451,7 +3472,7 @@ fn final_family_members_preserve_occurrence_and_empty_group_evidence() {
 
 #[test]
 fn family_batch_keeps_viewed_and_plain_members_in_the_same_projection() {
-    use crate::compiler_frontend::analysis::borrow_checker::state::FamilyMember;
+    use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::publication::FamilyMember;
 
     let (mut state, [holder, viewed, plain]) = parameter_allocations::<3>();
     let view = state.call_view_id(1, false, 0);
@@ -3485,7 +3506,7 @@ fn family_batch_keeps_viewed_and_plain_members_in_the_same_projection() {
 
 #[test]
 fn family_batch_retains_absence_on_a_candidate_that_may_be_skipped() {
-    use crate::compiler_frontend::analysis::borrow_checker::state::FamilyMember;
+    use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::publication::FamilyMember;
 
     let (mut empty, [holder, member]) = parameter_allocations::<2>();
     for family in [FieldKey::Elem, FieldKey::MapKey] {
@@ -3590,13 +3611,17 @@ fn allocation_incidence_join_tracks_groups_missing_from_either_predecessor() {
     let mut left = entry.clone();
     publish_projected_fixture(&mut left, holder, empty, &[]);
     let mut right = entry;
-    right.add_alloc_edge(
+    right.record_constructed_value(
         holder,
         field,
-        StoredValue {
-            id: target,
-            writable: true,
-        },
+        &CapturedValue::new(
+            vec![StoredValue {
+                id: target,
+                writable: true,
+            }],
+            Vec::new(),
+        ),
+        true,
     );
     right.relate_views(root, view, true);
     assert!(!left.alloc_reaches_typed(&[root], lazy, true, false));
@@ -3694,23 +3719,31 @@ fn operand_reach_counter_growth_is_linear_for_shared_tails_and_nested_holders() 
         }
         let field = FieldKey::Field(0);
         for &root in &ids[..width] {
-            state.add_alloc_edge(
+            state.record_constructed_value(
                 root,
                 field,
-                StoredValue {
-                    id: ids[width],
-                    writable: true,
-                },
+                &CapturedValue::new(
+                    vec![StoredValue {
+                        id: ids[width],
+                        writable: true,
+                    }],
+                    Vec::new(),
+                ),
+                true,
             );
         }
         for pair in ids[width..].windows(2) {
-            state.add_alloc_edge(
+            state.record_constructed_value(
                 pair[0],
                 field,
-                StoredValue {
-                    id: pair[1],
-                    writable: true,
-                },
+                &CapturedValue::new(
+                    vec![StoredValue {
+                        id: pair[1],
+                        writable: true,
+                    }],
+                    Vec::new(),
+                ),
+                true,
             );
         }
         let later: Vec<_> = ids[..width]
@@ -3758,13 +3791,17 @@ fn operand_reach_counter_growth_is_linear_for_shared_tails_and_nested_holders() 
         let counter = FrontendCounter::BorrowReachIndexMaintenanceRows;
         let before = row_count(counter);
         for holder in holders.into_iter().rev() {
-            state.add_alloc_edge(
+            state.record_constructed_value(
                 holder,
                 FieldKey::Field(1),
-                StoredValue {
-                    id: target,
-                    writable: true,
-                },
+                &CapturedValue::new(
+                    vec![StoredValue {
+                        id: target,
+                        writable: true,
+                    }],
+                    Vec::new(),
+                ),
+                true,
             );
         }
         state.assert_allocation_incidence();
@@ -4225,13 +4262,17 @@ fn place_resolution_distinguishes_complete_many_from_partial_singleton() {
     );
 
     for key in [left, right] {
-        state.add_alloc_edge(
+        state.record_constructed_value(
             first,
             key,
-            StoredValue {
-                id: child,
-                writable: true,
-            },
+            &CapturedValue::new(
+                vec![StoredValue {
+                    id: child,
+                    writable: true,
+                }],
+                Vec::new(),
+            ),
+            true,
         );
     }
     let read = resolve(&state, left);
@@ -4293,13 +4334,17 @@ fn known_address_does_not_depend_on_terminal_payload() {
     let readonly = state.local_alloc_ids(1).0[0];
     let field = FieldKey::Field(0);
     let cell = CellId::Projected(holder, field);
-    state.add_alloc_edge(
+    state.record_constructed_value(
         holder,
         field,
-        StoredValue {
-            id: readonly,
-            writable: false,
-        },
+        &CapturedValue::new(
+            vec![StoredValue {
+                id: readonly,
+                writable: false,
+            }],
+            Vec::new(),
+        ),
+        true,
     );
 
     let mut place = state.resolve_place_path(0, &[true, false], [field]);
@@ -4348,13 +4393,17 @@ fn nested_field_replacement_observes_prefixes_but_not_old_payload() {
     let child = state.alloc_child(root, field);
     let old = state.local_alloc_ids(1).0[0];
     let new = state.local_alloc_ids(2).0[0];
-    state.add_alloc_edge(
+    state.record_constructed_value(
         child,
         key,
-        StoredValue {
-            id: old,
-            writable: false,
-        },
+        &CapturedValue::new(
+            vec![StoredValue {
+                id: old,
+                writable: false,
+            }],
+            Vec::new(),
+        ),
+        true,
     );
 
     let mutability = [true, false, true];
@@ -4479,13 +4528,17 @@ fn assert_joined_projected_write(routes: [(usize, FieldKey); 2]) {
     let new = state.local_alloc_ids(NEW).0[0];
     let cells = routes.map(|(local, field)| (state.local_alloc_ids(local).0[0], field));
     for (holder, field) in cells {
-        state.add_alloc_edge(
+        state.record_constructed_value(
             holder,
             field,
-            StoredValue {
-                id: old,
-                writable: false,
-            },
+            &CapturedValue::new(
+                vec![StoredValue {
+                    id: old,
+                    writable: false,
+                }],
+                Vec::new(),
+            ),
+            true,
         );
     }
     let mut alternate = state.clone();
@@ -4649,21 +4702,29 @@ fn projected_capture_keeps_its_cell_and_reads_updated_conservative_payloads() {
     let old = state.local_alloc_ids(OLD).0[0];
     let new = state.local_alloc_ids(NEW).0[0];
     let field = FieldKey::Field(0);
-    state.add_alloc_edge(
+    state.record_constructed_value(
         holder,
         field,
-        StoredValue {
-            id: old,
-            writable: true,
-        },
+        &CapturedValue::new(
+            vec![StoredValue {
+                id: old,
+                writable: true,
+            }],
+            Vec::new(),
+        ),
+        true,
     );
-    state.add_alloc_edge(
+    state.record_constructed_value(
         replacement,
         field,
-        StoredValue {
-            id: old,
-            writable: true,
-        },
+        &CapturedValue::new(
+            vec![StoredValue {
+                id: old,
+                writable: true,
+            }],
+            Vec::new(),
+        ),
+        true,
     );
     let place = state.resolve_place_path(HOLDER, &[true; COUNT], [field]);
     let cell = CellId::Projected(holder, field);
@@ -4744,13 +4805,17 @@ fn copied_nested_sharing_is_pairwise_not_transitive() {
         let key = FieldKey::Field(ordinal);
         let holder = state.alloc_child(root, key);
         let view = state.call_view_id(1, false, ordinal);
-        state.add_alloc_edge(
+        state.record_constructed_value(
             holder,
             inner,
-            StoredValue {
-                id: common,
-                writable: true,
-            },
+            &CapturedValue::new(
+                vec![StoredValue {
+                    id: common,
+                    writable: true,
+                }],
+                Vec::new(),
+            ),
+            true,
         );
         state.add_view_member(view, common);
         state.link_view(holder, inner, view);
@@ -4864,7 +4929,7 @@ fn publisher_kills_scalar_payload_only_for_an_exact_definite_replacement() {
 
 #[test]
 fn publication_distinguishes_identical_old_and_new_carriers() {
-    use crate::compiler_frontend::analysis::borrow_checker::state::PublicationCarriers;
+    use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::publication::PublicationCarriers;
     use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::{
         Carrier, CarrierValue, Demand, ObservationBoundary, ObservationCheckpoint,
         ValueObservations,
@@ -4905,7 +4970,7 @@ fn publication_distinguishes_identical_old_and_new_carriers() {
         FieldKey::Elem,
         Replacement::Must,
         &[
-            crate::compiler_frontend::analysis::borrow_checker::state::FamilyMember {
+            crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::publication::FamilyMember {
                 value: captured,
                 at_most_once: true,
             },
@@ -5174,13 +5239,17 @@ fn exact_store_replaces_view_but_weak_store_preserves_old_value_and_siblings() {
     let old_view = state.call_view_id(1, false, 0);
     let right_view = state.call_view_id(1, false, 1);
     for (field, view) in [(left, old_view), (right, right_view)] {
-        state.add_alloc_edge(
+        state.record_constructed_value(
             root,
             field,
-            StoredValue {
-                id: old,
-                writable: true,
-            },
+            &CapturedValue::new(
+                vec![StoredValue {
+                    id: old,
+                    writable: true,
+                }],
+                Vec::new(),
+            ),
+            true,
         );
         state.add_view_member(view, old);
         state.link_view(root, field, view);
@@ -5202,7 +5271,7 @@ fn exact_store_replaces_view_but_weak_store_preserves_old_value_and_siblings() {
     assert!(left_weak.ids.contains(&old) && left_weak.ids.contains(&new));
     assert_eq!(weak.resolve_alloc_path(0, &[true; 6], [right]).ids, [old]);
     let shares_right = |state: &BorrowState, capture: &_| {
-        let capture: &super::super::super::state::ResolvedPlace = capture;
+        let capture: &super::super::super::state::allocation_layer::places::ResolvedPlace = capture;
         state.alloc_paths_may_share(
             &capture.ids,
             &capture.views,
@@ -5216,7 +5285,12 @@ fn exact_store_replaces_view_but_weak_store_preserves_old_value_and_siblings() {
 
     for (key, capture) in [(left, old_value), (right, right_value)] {
         for id in capture.ids {
-            state.add_alloc_edge(wrapper, key, StoredValue { id, writable: true });
+            state.record_constructed_value(
+                wrapper,
+                key,
+                &CapturedValue::new(vec![StoredValue { id, writable: true }], Vec::new()),
+                true,
+            );
         }
         for view in capture.views {
             state.link_view(wrapper, key, view);
@@ -5243,7 +5317,12 @@ fn joining_covered_paths_does_not_intersect_joined_marginals() {
     let right_view = entry.call_view_id(3, false, 1);
     let arm = |mut state: BorrowState, a, b| {
         for (field, id, view) in [(left, a, left_view), (right, b, right_view)] {
-            state.add_alloc_edge(root, field, StoredValue { id, writable: true });
+            state.record_constructed_value(
+                root,
+                field,
+                &CapturedValue::new(vec![StoredValue { id, writable: true }], Vec::new()),
+                true,
+            );
             state.add_view_member(view, id);
             state.link_view(root, field, view);
         }
@@ -5282,9 +5361,21 @@ fn construction_revisits_keep_plain_children_next_to_tracked_occurrences() {
     };
     for tracked_first in [false, true] {
         let mut state = entry.clone();
-        let ordinary = |state: &mut BorrowState| state.contribute_alloc_edge(root, field, value);
+        let ordinary = |state: &mut BorrowState| {
+            state.record_constructed_value(
+                root,
+                field,
+                &CapturedValue::new(vec![value], Vec::new()),
+                false,
+            )
+        };
         let precise = |state: &mut BorrowState| {
-            state.record_constructed_field(root, field, &[value], &[tracked], false);
+            state.record_constructed_value(
+                root,
+                field,
+                &CapturedValue::new(vec![value], vec![tracked]),
+                false,
+            );
         };
         if tracked_first {
             precise(&mut state);

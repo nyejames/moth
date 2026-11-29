@@ -15,9 +15,17 @@ use super::layer::needs_layer_store_capture;
 use super::*;
 use crate::compiler_frontend::analysis::borrow_checker::engine::apply_captured_call_batch_from;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    AddressSet, AllocId, CapturedValue, Coverage, EntryFamilies, FamilyMember, FamilyUpdate,
-    FieldKey, ReceiverDependency, ResolvedPlace, RootSet, SmallSet, StoredValue, TypedStore,
-    ValueAlt, ValueKind as PayloadKind, WrapperId,
+    CapturedValue, Coverage, ReceiverDependency, SmallSet, StoredValue, ValueAlt,
+    ValueKind as PayloadKind,
+    allocation_layer::identity::{AllocId, FieldKey, WrapperId},
+    allocation_layer::places::{AddressSet, ResolvedPlace},
+    allocation_layer::publication::{EntryFamilies, FamilyMember, FamilyUpdate},
+    roots::RootSet,
+    store::TypedStore,
+};
+use crate::compiler_frontend::analysis::borrow_checker::state::{
+    allocation_layer::{identity::CellId, places::PlaceResolution},
+    layout::FunctionLayout,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics::CallReturns;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::{
@@ -462,13 +470,17 @@ probe |item ~Pair|:
         )
         .unwrap();
         let child = state.site_id(argument.0, probe.entry, &layout.block_successors);
-        state.add_alloc_edge(
+        state.record_constructed_value(
             holder,
             key,
-            StoredValue {
-                id: child,
-                writable: true,
-            },
+            &CapturedValue::new(
+                vec![StoredValue {
+                    id: child,
+                    writable: true,
+                }],
+                Vec::new(),
+            ),
+            true,
         );
         let [wrapper, value, projected] = [PortId(0), PortId(1), PortId(2)];
         let writable = Predicate::Writable(value);

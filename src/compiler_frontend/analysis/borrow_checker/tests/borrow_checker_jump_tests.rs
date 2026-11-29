@@ -4,8 +4,11 @@ use crate::compiler_frontend::analysis::borrow_checker::engine::{
     BorrowChecker, ForwardEdgeSource,
 };
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    BindingSpec, BorrowState, CapturedValue, CellId, Coverage, FieldKey, ReceiverDependency,
-    RootSet, StoredValue, TypedStore, ValueAlt, ValueKind, WrapperId,
+    BorrowState, CapturedValue, Coverage, ReceiverDependency, StoredValue, ValueAlt, ValueKind,
+    allocation_layer::bindings::{BindingSpec, BindingTarget},
+    allocation_layer::identity::{CellId, FieldKey, WrapperId},
+    roots::RootSet,
+    store::TypedStore,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::{Carrier, CarrierValue};
 use crate::compiler_frontend::analysis::borrow_checker::types::LocalMode;
@@ -225,13 +228,17 @@ return source_a
     let marker_b = state.site_id(1, entry, &layout.block_successors);
     let payload = FieldKey::Field(1);
     for (child, marker) in [(child_a, marker_a), (child_b, marker_b)] {
-        state.add_alloc_edge(
+        state.record_constructed_value(
             child,
             payload,
-            StoredValue {
-                id: marker,
-                writable: true,
-            },
+            &CapturedValue::new(
+                vec![StoredValue {
+                    id: marker,
+                    writable: true,
+                }],
+                Vec::new(),
+            ),
+            true,
         );
     }
     state.bind_alloc_ids(source_a_index, &[child_a], true);
@@ -446,7 +453,7 @@ probe |flag Bool, nested Bool, saved I32, previous I32| -> I32, Error!:
             if preinterned {
                 entry.alloc_child(
                     receiver,
-                    crate::compiler_frontend::analysis::borrow_checker::state::FieldKey::Field(97),
+                    crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::FieldKey::Field(97),
                 );
             }
             checker.forward_probe = Some(
@@ -525,8 +532,12 @@ probe |flag Bool, nested Bool, saved I32, previous I32| -> I32, Error!:
             let prior = WrapperId::current(previous).retired(|_| true);
             for lane in 0..2 {
                 let edge = &probe.edges[&(invoke.id, lane)];
-                assert!(edge.boundary_binding(WrapperId::current(saved)).alternatives.iter()
-                    .any(|alt| alt.target == crate::compiler_frontend::analysis::borrow_checker::state::BindingTarget::Link(prior)));
+                assert!(
+                    edge.boundary_binding(WrapperId::current(saved))
+                        .alternatives
+                        .iter()
+                        .any(|alt| alt.target == BindingTarget::Link(prior))
+                );
                 assert!(
                     edge.capture_jump_value(saved, true, false)
                         .unwrap()

@@ -9,8 +9,12 @@ use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::analysis::borrow_checker::diagnostics::BorrowDiagnostics;
 use crate::compiler_frontend::analysis::borrow_checker::metadata::SparseFunction;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    AllocId, AllocationRetirement, BorrowState, CellId, FunctionLayout, LocalState, OrderKey,
-    RootSet, SmallSet, TypedStore, WrapperId,
+    BorrowState, LocalState, SmallSet,
+    allocation_layer::identity::{AllocId, CellId, WrapperId},
+    allocation_layer::retirement::AllocationRetirement,
+    layout::{FunctionLayout, OrderKey},
+    roots::RootSet,
+    store::TypedStore,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::{
     AccessFootprint, Carrier, Demand, ObservationBoundary, ObservationCheckpoint, PlaceUse,
@@ -2118,7 +2122,10 @@ pub(super) fn apply_captured_call_batch_from<P: CapturedPosts>(
             .is_some_and(|removal| removal.result == Some(result.slot))
         {
             detached_result = match address.definite() {
-                Some(CellId::Slot(wrapper)) if wrapper.age == super::state::WrapperAge::Current => {
+                Some(CellId::Slot(wrapper))
+                    if wrapper.age
+                        == super::state::allocation_layer::identity::WrapperAge::Current =>
+                {
                     Some(wrapper.local)
                 }
                 _ => None,

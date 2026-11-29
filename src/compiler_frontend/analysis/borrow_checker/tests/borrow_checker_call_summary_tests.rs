@@ -5283,7 +5283,10 @@ probe |ready Bool| -> I32:
 fn cold_and_refresh_scope_receipts_match_for_each_outcome() {
     use crate::compiler_frontend::analysis::borrow_checker::{
         engine::BorrowChecker,
-        state::{BorrowState, CellId, WrapperId},
+        state::{
+            BorrowState,
+            allocation_layer::identity::{CellId, WrapperId},
+        },
         transfer::{
             OperationView, SparseBlockView, facts::ValueFactBuffer, transfer_block,
             transfer_sparse_block,

@@ -4,7 +4,11 @@
 //! WHY: last-use-aware transfer refinement must remain conservative when future-use facts differ across paths.
 
 use super::*;
-use crate::compiler_frontend::analysis::borrow_checker::state::FunctionLayoutInputs;
+use crate::compiler_frontend::analysis::borrow_checker::state::layout::FunctionLayoutInputs;
+use crate::compiler_frontend::analysis::borrow_checker::state::{
+    layout::{FunctionLayout, FutureUseKind},
+    roots::RootSet,
+};
 use crate::compiler_frontend::hir::ids::{HirNodeId, LocalId};
 use rustc_hash::FxHashMap;
 

@@ -1,17 +1,27 @@
 //! Allocation-layer transfer hooks.
 //!
-//! WHAT: turns HIR places and values into allocation ids, records the edges constructions,
-//!       field writes and collection inserts create, and checks mutations against bindings that
-//!       reach the mutated allocation through those edges.
-//! WHY: root provenance cannot follow a value once it is stored inside another value. These
-//!      hooks run beside the root rules and only add rejections the roots cannot see, plus the
-//!      precision the layer's strong updates allow.
+//! Translates HIR places and values into allocation addresses and captures, then passes
+//! them to the borrow checker's access checks and storage publisher.
 
 use super::conflicts::{check_access, footprint};
 use super::*;
+use crate::compiler_frontend::analysis::borrow_checker::state::CapturedValue;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    AllocId, FieldKey, PlaceResolution, ResolvedPlace, StoreReceipt, StoredValue, ValueAlt,
-    ValueKind as PayloadKind,
+    StoredValue, ValueAlt, ValueKind as PayloadKind,
+    allocation_layer::identity::{AllocId, FieldKey},
+    allocation_layer::places::{PlaceResolution, ResolvedPlace},
+    allocation_layer::publication::StoreReceipt,
+};
+use crate::compiler_frontend::analysis::borrow_checker::state::{
+    allocation_layer::{
+        bindings::BindingSpec,
+        identity::{CellId, WrapperId},
+        places::AddressSet,
+        publication::Replacement,
+        retirement::AllocationRetirement,
+    },
+    roots::RootSet,
+    store::TypedStore,
 };
 use crate::compiler_frontend::hir::expression_store::HirProjection;
 use crate::compiler_frontend::hir::expressions::{HirVariantCarrier, OPTION_SOME_VARIANT_INDEX};
@@ -55,14 +65,6 @@ pub(super) fn resolve_place(
                 .map(projection_key),
         ),
     )
-}
-
-pub(super) use crate::compiler_frontend::analysis::borrow_checker::state::CapturedValue;
-
-impl CapturedValue {
-    pub(in crate::compiler_frontend::analysis::borrow_checker) fn fresh(id: AllocId) -> Self {
-        Self::new(vec![StoredValue { id, writable: true }], Vec::new())
-    }
 }
 
 pub(super) fn stored_allocations(
@@ -482,7 +484,7 @@ fn stored_place(
 /// Edges to install after the destination binding has received its new allocation. Nested
 /// constructions stay lazy under the new holder; leaves name what the RHS read before the write.
 #[derive(Default)]
-pub(super) struct Construction(Vec<ConstructionEdge>);
+struct Construction(Vec<ConstructionEdge>);
 
 enum ConstructionEdge {
     Nested(FieldKey, Construction),

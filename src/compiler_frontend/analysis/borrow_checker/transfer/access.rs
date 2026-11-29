@@ -12,8 +12,15 @@ use super::facts::{
 use super::{BlockTransferStats, BorrowTransferContext, OperationView, ValidationSink};
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    AddressSet, AllocationRetirement, BindingSpec, BorrowState, CellId, Coverage, FunctionLayout,
-    LocalState, OrderKey, PlaceResolution, Replacement, RootSet, TypedStore, WrapperAge, WrapperId,
+    BorrowState, Coverage, LocalState,
+    allocation_layer::bindings::BindingSpec,
+    allocation_layer::identity::{CellId, WrapperAge, WrapperId},
+    allocation_layer::places::{AddressSet, PlaceResolution},
+    allocation_layer::publication::Replacement,
+    allocation_layer::retirement::AllocationRetirement,
+    layout::{FunctionLayout, OrderKey},
+    roots::RootSet,
+    store::TypedStore,
 };
 use crate::compiler_frontend::analysis::borrow_checker::types::{
     AccessKind, LocalMode, OptionalTransferStatus, StatementBorrowFact, TerminatorBorrowFact,

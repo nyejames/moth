@@ -1,19 +1,26 @@
 //! Instantiate validated return shapes, or conservatively connect compatible opaque paths.
 
 use super::super::layer::{
-    CapturedValue, LayerValueContext, Restriction, capture_copy, capture_resolved_allocations,
-    cell_restriction, referent_restriction, resolve_place, stored_values,
+    LayerValueContext, Restriction, capture_copy, capture_resolved_allocations, cell_restriction,
+    referent_restriction, resolve_place, stored_values,
 };
 use super::{CallArgumentTransfer, CallTransferContext};
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 #[cfg(feature = "detailed_timers")]
 use crate::compiler_frontend::analysis::borrow_checker::BorrowTiming;
+use crate::compiler_frontend::analysis::borrow_checker::state::CapturedValue;
 use crate::compiler_frontend::analysis::borrow_checker::state::remap_dependencies;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    AddressSet, AllocId, AllocationRetirement, BindingAlt, BindingTarget, BorrowState, CellId,
-    Coverage, DependencySet, FamilyMember, FamilyUpdate, FieldKey, OrderKey, Origin,
-    PlaceResolution, PublicationCarriers, ReceiverDependency, Replacement, ResolvedPlace, RootSet,
-    SmallSet, StoredValue, TypedStore, ValueAlt, ValueKind as PayloadKind, WrapperAge, WrapperId,
+    BorrowState, Coverage, DependencySet, ReceiverDependency, SmallSet, StoredValue, ValueAlt,
+    ValueKind as PayloadKind,
+    allocation_layer::bindings::{BindingAlt, BindingTarget, Origin},
+    allocation_layer::identity::{AllocId, CellId, FieldKey, WrapperAge, WrapperId},
+    allocation_layer::places::{AddressSet, PlaceResolution, ResolvedPlace},
+    allocation_layer::publication::{FamilyMember, FamilyUpdate, PublicationCarriers, Replacement},
+    allocation_layer::retirement::AllocationRetirement,
+    layout::OrderKey,
+    roots::RootSet,
+    store::TypedStore,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics::CallReturns;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{

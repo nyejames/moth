@@ -6,8 +6,11 @@
 use super::{AccessCheckContext, BORROW_ACCESS, BorrowTransferContext, MutableAccessPolicy};
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    AddressSet, AllocId, BorrowState, CellId, Coverage, FieldKey, FunctionLayout, FutureUseKind,
-    PlaceResolution, RootSet, SmallSet, WrapperAge, WrapperId,
+    BorrowState, Coverage, SmallSet,
+    allocation_layer::identity::{AllocId, CellId, FieldKey, WrapperAge, WrapperId},
+    allocation_layer::places::{AddressSet, PlaceResolution},
+    layout::{FunctionLayout, FutureUseKind},
+    roots::RootSet,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::{
     AccessFootprint, AccessReservation, Demand, ObservationBoundary, ObservationCheckpoint,

@@ -5,6 +5,7 @@
 //! transfer entrypoint is kept separate from ordinary statement handling.
 
 use super::*;
+use crate::compiler_frontend::analysis::borrow_checker::state::layout::FunctionLayout;
 
 pub(crate) fn transfer_terminator(
     context: &BorrowTransferContext<'_>,

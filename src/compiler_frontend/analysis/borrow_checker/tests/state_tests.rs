@@ -6,9 +6,14 @@
 //! WHY: these facts live in transfer state and cannot be inspected from rendered output.
 
 use super::super::state::{
-    AddressSet, BindingSpec, BorrowState, CapturedValue, CellId, Coverage, FamilyMember,
-    FamilyUpdate, FieldKey, LocalState, ReceiverDependency, RootSet, StoredValue, TypedStore,
-    ValueAlt, ValueKind, WrapperAge, WrapperId,
+    BorrowState, CapturedValue, Coverage, LocalState, ReceiverDependency, StoredValue, ValueAlt,
+    ValueKind,
+    allocation_layer::bindings::BindingSpec,
+    allocation_layer::identity::{CellId, FieldKey, WrapperAge, WrapperId},
+    allocation_layer::places::AddressSet,
+    allocation_layer::publication::{FamilyMember, FamilyUpdate},
+    roots::RootSet,
+    store::TypedStore,
 };
 use super::super::types::LocalMode;
 use crate::compiler_frontend::canonical_type_identity::{
@@ -165,13 +170,17 @@ fn join_reports_growth_for_each_fact_and_keeps_joined_facts() {
     let holder = base.local_alloc_ids(4).0[0];
     let field = FieldKey::Field(0);
     let held = base.local_alloc_ids(0).0[0];
-    base.add_alloc_edge(
+    base.record_constructed_value(
         holder,
         field,
-        StoredValue {
-            id: held,
-            writable: true,
-        },
+        &CapturedValue::new(
+            vec![StoredValue {
+                id: held,
+                writable: true,
+            }],
+            Vec::new(),
+        ),
+        true,
     );
     bind_whole(&mut base, 2, 0, source.clone(), empty.clone());
 
@@ -321,13 +330,17 @@ fn rebind_preserves_uninitialised_root_observers_independently_of_interning() {
     fresh.set_binding(1, BindingSpec::Slot, roots(count, &[0]), roots(count, &[]));
     fresh.initialize_parameter(2);
     let unrelated = fresh.local_alloc_ids(2).0[0];
-    fresh.add_alloc_edge(
+    fresh.record_constructed_value(
         unrelated,
         FieldKey::Elem,
-        StoredValue {
-            id: unrelated,
-            writable: true,
-        },
+        &CapturedValue::new(
+            vec![StoredValue {
+                id: unrelated,
+                writable: true,
+            }],
+            Vec::new(),
+        ),
+        true,
     );
     // A sibling state may intern the target's implicit root before its edge runs.
     let mut preinterned = fresh.clone();
@@ -500,13 +513,17 @@ fn resolved_cells_include_slot_and_alias_alternatives_but_not_provenance() {
     let key = FieldKey::Field(0);
     let projected = CellId::Projected(holder, key);
     let held = alternate.local_alloc_ids(3).0[0];
-    alternate.add_alloc_edge(
+    alternate.record_constructed_value(
         holder,
         key,
-        StoredValue {
-            id: held,
-            writable: true,
-        },
+        &CapturedValue::new(
+            vec![StoredValue {
+                id: held,
+                writable: true,
+            }],
+            Vec::new(),
+        ),
+        true,
     );
     let mut whole = alternate.clone();
     bind_whole(&mut whole, 1, 2, value.clone(), empty.clone());
