@@ -24750,3 +24750,10 @@ path = "borrow_call_wrapped_readonly_payload_replacement_accepted"
 tags = ["integration", "language", "borrows", "js-backend"]
 contract = "language.borrows.call_can_replace_the_cell_holding_a_read_only_child"
 role = "boundary"
+
+[[case]]
+id = "yield_identifier_success"
+path = "yield_identifier_success"
+tags = ["integration", "bindings", "runtime"]
+contract = "language.names.yield_is_an_ordinary_identifier"
+role = "primary"

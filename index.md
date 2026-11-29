@@ -15,6 +15,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
     - [@builder/web/site Builder package](packages/builder/web/site/@package.moth): static structural site-root URL helpers (`root`, `url`). Its [README](packages/builder/web/site/README.md) holds the package boundary.
     - [@builder/web/canvas](packages/builder/web/canvas/), [@builder/web/graphics](packages/builder/web/graphics/) and [@builder/web/page](packages/builder/web/page/) Builder binding assets: `canvas.js` backs the Canvas 2D free functions, `graphics.js` is the WebGL2 package with no public symbols yet, and `page.js` gives live browser document and viewport snapshots plus the opt-in `sync_navigation` helper. Each directory's `README.md` holds the package's living design and plan; the HTML builder emits the shipped file when calls reach it.
     - [Core binding packages](src/builder_surface/core_packages/): compiler-owned operations and prelude visibility policy.
+- [VERSION](VERSION) and [release tooling](xtask/src/release.rs): one pinned Moth ObVer identity, prerelease policy and Git tag validation/publication.
 - [validate/bench/docs workflow](justfile)
 - [contributor workflow and validation commands](CONTRIBUTING.md)
 
@@ -310,7 +311,9 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [compiler design overview](docs/compiler-design-overview.md)
 - [build system design overview](docs/build-system-design.md)
 - [language semantics reference index](docs/developer-docs/language/overview.mtf)
-- [Wiring](docs/docs/wiring/@entry.moth), Basic lessons and the sole canonical reference [wiring.mtf](docs/docs/wiring/wiring.mtf): accepted parameter contracts and the bounded Wire/Route foundation; current support status lives in the progress matrix.
+- [Channels](docs/docs/async/@entry.moth) and [canonical V1 source contract](docs/docs/async/channels.mtf): invocation-owned tasks, channels, readiness selection, cancellation, suspension and host integration (implementation deferred).
+- [Constrained closures](docs/docs/closures/@entry.moth) introduces callbacks. [closures.mtf](docs/docs/closures/closures.mtf) owns their signatures, captures, invocation and retention.
+- [Templates](docs/docs/templates/@entry.moth) covers bracket construction. [Template directives](docs/docs/template-directives/@entry.moth) covers directive heads, slots, child wrappers and formatters.
 - [general directives](docs/docs/directives/directives.mtf); [directive contributor routing](docs/docs/directives/overview.mtf)
 - [entry metadata and builder slots](docs/docs/project-structure/entry-config.mtf)
 - [memory management design](docs/developer-docs/memory-management/overview.mtf)
