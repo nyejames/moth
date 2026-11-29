@@ -8,12 +8,15 @@ Implicit body and embedded expressions
 
 (template_file
   (template_text)
-  (construction (construction_head (identifier)))
+  (construction
+    (construction_head
+      (identifier)))
   (template_text)
   (construction
-    (construction_head (formatter_directive))
-    (template_body (template_text)))
-  (template_text))
+    (construction_head
+      (formatter_directive))
+    (template_body
+      (template_text))))
 
 ==================
 Balanced note is not live code
@@ -24,6 +27,8 @@ Balanced note is not live code
 (template_file
   (construction
     (note_directive)
-    (note_body (note_text) (note_brackets (note_body (note_text)))))
-  (template_text))
-
+    (note_body
+      (note_text)
+      (note_brackets
+        (note_body
+          (note_text))))))
