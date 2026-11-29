@@ -100,7 +100,7 @@ fn projected_edit_overlaps(
             continue;
         }
         projected = true;
-        if state.alloc_reaches_typed(observer.ids, holder, descendants, observer.writable()) {
+        if state.alloc_may_reach_typed(observer.ids, holder, descendants, observer.writable()) {
             return Overlap::Yes;
         }
     }
@@ -152,7 +152,8 @@ impl<'a> GraphFootprint<'a> {
         self.deep()
             && self.ids.iter().any(|&id| {
                 targets.iter().any(|&target| {
-                    id != target && state.alloc_reaches_typed(&[id], target, true, self.writable())
+                    id != target
+                        && state.alloc_may_reach_typed(&[id], target, true, self.writable())
                 })
             })
     }

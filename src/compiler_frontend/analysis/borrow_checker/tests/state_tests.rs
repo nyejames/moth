@@ -6,10 +6,15 @@
 //! WHY: these facts live in transfer state and cannot be inspected from rendered output.
 
 use super::super::state::{
-    AddressSet, BindingSpec, BorrowState, CellId, Coverage, FieldKey, RootSet, StoredValue,
-    WrapperAge, WrapperId,
+    AddressSet, BindingSpec, BorrowState, CapturedValue, CellId, Coverage, FamilyMember, FieldKey,
+    ReceiverDependency, RootSet, StoredValue, TypedStore, ValueAlt, ValueKind, WrapperAge,
+    WrapperId,
 };
 use super::super::types::LocalMode;
+use crate::compiler_frontend::canonical_type_identity::{
+    CanonicalBuiltinType, CanonicalTypeIdentity,
+};
+use crate::compiler_frontend::public_call_summary::{CallField, CallResultPath, typed};
 
 #[test]
 fn slot_backed_alias_rebinding_clears_old_value_roots() {
@@ -853,4 +858,251 @@ fn root_set_updates_match_between_shared_and_unique_words() {
         let all: Vec<usize> = (0..width).collect();
         assert_eq!(RootSet::full(width), roots(width, &all), "full({width})");
     }
+}
+
+#[test]
+fn opaque_routes_keep_construction_scoped_and_publish_overlapping_writes() {
+    let mut state = BorrowState::new_uninitialized(1);
+    let destination = |slot| typed::OpaqueDestination::Location(typed::OutputPort::Result(slot));
+    let left = state.opaque_route_id(7, false, &destination(0), 9);
+    let right = state.opaque_route_id(7, false, &destination(1), 9);
+    let backing = state.typed_call_family_id(7, false, 9);
+    let error = state.opaque_route_id(7, true, &destination(0), 9);
+    let other_type = state.opaque_route_id(7, false, &destination(0), 10);
+    assert_ne!(left, right);
+    assert!(state.is_routed_call_family(left));
+    assert!(!state.is_routed_call_family(backing));
+    assert!(
+        [left, right, backing]
+            .into_iter()
+            .all(|id| !state.alloc_singular(id))
+    );
+    assert!(state.alloc_paths_may_share(&[left], &[], &[right, backing], &[]));
+    assert!(!state.alloc_paths_share_view(&[left], &[], &[right, backing], &[]));
+    assert!(!state.alloc_paths_may_share(&[left], &[], &[error, other_type], &[]));
+    assert_eq!(
+        left,
+        state.routed_call_family_id(
+            7,
+            false,
+            &typed::ExportPort::Result(CallResultPath {
+                slot: 0,
+                path: Vec::new(),
+            }),
+            9,
+        )
+    );
+
+    let a = state.entry_allocation_id(0);
+    let b = state.entry_allocation_id(1);
+    let written = state.entry_allocation_id(2);
+    let payload = |id, writable| {
+        let stored = StoredValue { id, writable };
+        CapturedValue {
+            values: vec![stored],
+            alternatives: vec![ValueAlt {
+                kind: ValueKind::Allocation(stored),
+                deps: vec![ReceiverDependency {
+                    entries: [id].into_iter().collect(),
+                    coverage: Coverage::Complete,
+                }],
+            }],
+            ..CapturedValue::default()
+        }
+    };
+    for key in [FieldKey::Field(2), FieldKey::Elem] {
+        let address =
+            |holder| AddressSet::from_cells([CellId::Projected(holder, key)], Coverage::Complete);
+        for (holder, value, writable) in [(left, a, true), (right, b, false), (backing, a, true)] {
+            let value = payload(value, writable);
+            if key == FieldKey::Elem {
+                state.publish_route_family_initialisation(
+                    &[holder],
+                    key,
+                    &[FamilyMember {
+                        value,
+                        at_most_once: false,
+                    }],
+                );
+            } else {
+                state.publish_route_initialisation(&TypedStore::write_projected(
+                    [holder],
+                    key,
+                    Coverage::Partial,
+                    value,
+                    false,
+                ));
+            }
+        }
+        let original = state.resolve_captured_allocs(&address(right), None);
+        assert_eq!(original.ids, [b]);
+        assert!(original.readonly);
+        assert_eq!(original.alternatives, payload(b, false).alternatives);
+        assert_eq!(state.resolve_captured_allocs(&address(left), None).ids, [a]);
+        state.set_binding(
+            0,
+            BindingSpec::Alias {
+                addresses: address(right),
+                route_roots: RootSet::empty(1),
+            },
+            RootSet::empty(1),
+            RootSet::empty(1),
+        );
+        state.publish_store(
+            &TypedStore::write_projected(
+                [left],
+                key,
+                Coverage::Complete,
+                payload(written, true),
+                false,
+            ),
+            8,
+            None,
+        );
+        let updated = state.resolve_captured_allocs(&address(right), None);
+        assert_eq!(updated.ids, [b, written]);
+        assert_eq!(updated.alternatives.len(), 2);
+        assert!(
+            updated
+                .alternatives
+                .contains(&payload(b, false).alternatives[0])
+        );
+        assert!(
+            updated
+                .alternatives
+                .contains(&payload(written, true).alternatives[0])
+        );
+        assert_eq!(
+            state.resolve_local_allocs(0).alternatives,
+            updated.alternatives
+        );
+        assert_eq!(
+            state.resolve_captured_allocs(&address(backing), None).ids,
+            [a, written]
+        );
+    }
+    let mut dependencies = Vec::new();
+    state.extend_possible_dependencies(&payload(right, true), &mut dependencies);
+    assert!(dependencies.iter().any(|dep| dep.entries.as_slice() == [b]));
+    assert!(
+        dependencies
+            .iter()
+            .any(|dep| dep.entries.as_slice() == [written])
+    );
+    assert!(!dependencies.iter().any(|dep| dep.entries.as_slice() == [a]));
+}
+
+#[test]
+fn opaque_writable_reach_routes_use_roots_region_and_family_type() {
+    let state = BorrowState::new_uninitialized(0);
+    let route = |region, roots, types, ty| {
+        state.opaque_route_id(
+            7,
+            false,
+            &typed::OpaqueDestination::WritableReach(typed::ReachBound {
+                roots,
+                region,
+                types,
+            }),
+            ty,
+        )
+    };
+    let string = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String);
+    let boolean = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool);
+    let referent = typed::ReachKind::Referent;
+    let original = route(referent, vec![typed::PortId(0)], vec![string.clone()], 9);
+    assert_eq!(
+        route(referent, vec![typed::PortId(0)], vec![string.clone()], 9),
+        original
+    );
+    assert_eq!(
+        route(referent, vec![typed::PortId(0)], vec![boolean], 9),
+        original
+    );
+    assert_ne!(
+        route(referent, vec![typed::PortId(0)], vec![string.clone()], 10),
+        original
+    );
+    assert_ne!(
+        route(referent, vec![typed::PortId(1)], vec![string.clone()], 9),
+        original
+    );
+    assert_ne!(
+        route(
+            typed::ReachKind::Cell,
+            vec![typed::PortId(0)],
+            vec![string],
+            9
+        ),
+        original
+    );
+}
+
+#[test]
+fn opaque_route_writes_reach_implicit_children_in_merged_state() {
+    let mut state = BorrowState::new_uninitialized(3);
+    let left = state.opaque_route_id(
+        7,
+        false,
+        &typed::OpaqueDestination::Location(typed::OutputPort::Result(0)),
+        9,
+    );
+    let right = state.routed_call_family_id(
+        7,
+        false,
+        &typed::ExportPort::Result(CallResultPath {
+            slot: 1,
+            path: vec![CallField::Elem],
+        }),
+        9,
+    );
+    let mut other = state.clone();
+    state.initialize_parameter(0);
+    state.bind_alloc_ids(0, &[left], false);
+    other.initialize_parameter(1);
+    other.bind_alloc_ids(1, &[right], false);
+    assert!(state.join_in_place(&other));
+
+    // Only the edited path has been materialised. The other route must not
+    // need a prior read (or an explicit edge) to receive the overlapping write.
+    let outer = FieldKey::Field(0);
+    let inner = FieldKey::Field(1);
+    let holder = state.alloc_child(left, outer);
+    let written = state.entry_allocation_id(0);
+    state.publish_store(
+        &TypedStore::write_projected(
+            [holder],
+            inner,
+            Coverage::Complete,
+            CapturedValue::new(
+                vec![StoredValue {
+                    id: written,
+                    writable: true,
+                }],
+                Vec::new(),
+            ),
+            false,
+        ),
+        8,
+        None,
+    );
+    let corresponding = state.alloc_child(right, outer);
+    let old = state.alloc_child(corresponding, inner);
+    let cell = CellId::Projected(corresponding, inner);
+    state.set_binding(
+        2,
+        BindingSpec::Alias {
+            addresses: AddressSet::from_cells([cell], Coverage::Complete),
+            route_roots: roots(3, &[1]),
+        },
+        RootSet::empty(3),
+        RootSet::empty(3),
+    );
+    let loaded = state.resolve_local_allocs(2);
+    assert_eq!(loaded.ids, [written, old]);
+    assert_eq!(state.resolve_cells(2).cells(), [cell]);
+    assert!(state.alloc_paths_may_share(&[holder], &[], &[corresponding], &[]));
+    assert!(!state.alloc_paths_share_view(&[holder], &[], &[corresponding], &[]));
+    assert!(state.alloc_may_reach_typed(&[left], corresponding, true, false));
+    assert!(!state.alloc_reaches_typed(&[left], corresponding, true, false));
 }

@@ -49,7 +49,8 @@ use std::rc::Rc;
 mod typed_argument_tests {
     use super::*;
     use crate::compiler_frontend::public_call_summary::typed::{
-        Component, Coverage as TypedCoverage, Footprint, Lane, OutputPort, Post, Product, SupportId,
+        Component, Coverage as TypedCoverage, Lane, OpaqueClause, OpaqueDestination, OutputPort,
+        Post, Product, SupportId,
     };
     use crate::compiler_frontend::tests::external_package_support::default_external_package_registry;
     use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
@@ -108,9 +109,10 @@ mod typed_argument_tests {
                 Product::new(vec![Component {
                     support: SupportId(0),
                     alternatives: vec![Post {
-                        coverage: TypedCoverage::Unresolved(Footprint::Locations(vec![
-                            OutputPort::Result(0),
-                        ])),
+                        coverage: TypedCoverage::Unresolved(vec![OpaqueClause {
+                            destination: OpaqueDestination::Location(OutputPort::Result(0)),
+                            sources: Default::default(),
+                        }]),
                         ..Default::default()
                     }],
                 }])
@@ -268,11 +270,14 @@ probe |item ~Pair|:
                 Product::new(vec![Component {
                     support: SupportId(0),
                     alternatives: vec![Post {
-                        coverage: TypedCoverage::Unresolved(Footprint::WritableReach(ReachBound {
-                            roots: vec![PortId(0)],
-                            region: ReachKind::Referent,
-                            types: vec![target],
-                        })),
+                        coverage: TypedCoverage::Unresolved(vec![OpaqueClause {
+                            destination: OpaqueDestination::WritableReach(ReachBound {
+                                roots: vec![PortId(0)],
+                                region: ReachKind::Referent,
+                                types: vec![target],
+                            }),
+                            sources: Default::default(),
+                        }]),
                         ..Default::default()
                     }],
                 }])
@@ -2294,40 +2299,35 @@ fn transfer_typed_user_call(
                 retained.get_or_insert_with(|| (0..args.len()).map(|_| false).collect());
             slots[parameter] = true;
         };
-        let mut uses_opaque_sources = false;
         for lane in std::iter::once(&facts.success).chain(error.iter().map(|_| &facts.error)) {
-            lane.visit_compatible(|_| Ok::<_, BorrowCheckError>(None), |_, product| {
-                for post in product.components().iter().flat_map(|component| &component.alternatives) {
-                    uses_opaque_sources |= matches!(
-                        &post.coverage,
-                        crate::compiler_frontend::public_call_summary::typed::Coverage::Unresolved(
-                            crate::compiler_frontend::public_call_summary::typed::Footprint::Locations(_)
-                        )
-                    );
-                    post.visit_entry_ports(false, &mut |port| {
-                        let mut port = &facts.ports[port.0 as usize];
-                        if let EntryPort::Edge(holder, _) = port {
-                            port = &facts.ports[holder.0 as usize];
-                        }
-                        let parameter = match port {
-                            EntryPort::Wrapper(index) | EntryPort::Immediate(index) | EntryPort::Terminal(index) => *index,
-                            EntryPort::Value { parameter, .. } => *parameter,
-                            EntryPort::Edge(..) => unreachable!("typed edge holder is an entry value"),
-                        };
-                        mark_retained(parameter);
-                    });
-                }
-                Ok(())
-            })?;
-        }
-        if uses_opaque_sources {
-            // A bounded opaque suffix substitutes possible predecessor values
-            // even when its known prefix does not name a source explicitly.
-            for port in &facts.ports {
-                if let EntryPort::Value { parameter, .. } = *port {
-                    mark_retained(parameter);
-                }
-            }
+            lane.visit_compatible(
+                |_| Ok::<_, BorrowCheckError>(None),
+                |_, product| {
+                    for post in product
+                        .components()
+                        .iter()
+                        .flat_map(|component| &component.alternatives)
+                    {
+                        post.visit_entry_ports(false, &mut |port| {
+                            let mut port = &facts.ports[port.0 as usize];
+                            if let EntryPort::Edge(holder, _) = port {
+                                port = &facts.ports[holder.0 as usize];
+                            }
+                            let parameter = match port {
+                                EntryPort::Wrapper(index)
+                                | EntryPort::Immediate(index)
+                                | EntryPort::Terminal(index) => *index,
+                                EntryPort::Value { parameter, .. } => *parameter,
+                                EntryPort::Edge(..) => {
+                                    unreachable!("typed edge holder is an entry value")
+                                }
+                            };
+                            mark_retained(parameter);
+                        });
+                    }
+                    Ok(())
+                },
+            )?;
         }
     }
     let captured = account_typed_call_arguments(

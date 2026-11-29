@@ -121,7 +121,7 @@ fn typed_test_captured_store(post: &CapturedPost) -> (&TypedStore, CellId) {
     let [CapturedEdit::Cell(store)] = post.edits.as_slice() else {
         panic!("expected one captured cell store, got {post:?}");
     };
-    let [cell] = store.captured_cells().unwrap() else {
+    let [cell] = store.captured_address().unwrap().cells() else {
         panic!("expected one conditioned store destination, got {store:?}");
     };
     (store, *cell)
@@ -171,7 +171,7 @@ fn sparse_inequality_with_a_missing_terminal_does_not_provide_a_write_target() {
             let [CapturedEdit::Cell(store)] = tuple[0].edits.as_slice() else {
                 panic!("expected one recorded formal replacement");
             };
-            assert!(store.captured_cells().unwrap().is_empty());
+            assert!(store.captured_address().unwrap().cells().is_empty());
             reached += 1;
             Ok(())
         },
@@ -209,9 +209,6 @@ fn sparse_matcher_prunes_repeated_singleton_actuals_before_enumerating_truths() 
         }
         fn field(&self, _: TypeId, _: CallField) -> Option<FieldKey> {
             None
-        }
-        fn entry_count(&self) -> usize {
-            self.entries.len()
         }
     }
 
@@ -521,6 +518,99 @@ fn sparse_matcher_uses_one_equality_choice_across_supports() {
 }
 
 #[test]
+fn sparse_matcher_reuses_one_value_choice_in_results_and_stores() {
+    use typed::{CellPort, CellPost, ObjectRef, PortId, ValueSource};
+    let (state, [a, b, c, d, reserved, destination]) = parameter_allocations::<6>();
+    let pair = |left, right| EntryCapture {
+        value: CapturedValue::new(
+            [left, right]
+                .map(|id| StoredValue { id, writable: true })
+                .to_vec(),
+            Vec::new(),
+        ),
+        ..typed_test_allocation(left, Coverage::Complete)
+    };
+    let entries = [
+        pair(a, b),
+        pair(c, d),
+        EntryCapture {
+            address: Some(state.resolve_cells(5)),
+            ..typed_test_allocation(destination, Coverage::Complete)
+        },
+        EntryCapture {
+            value: CapturedValue {
+                values: vec![StoredValue {
+                    id: reserved,
+                    writable: true,
+                }],
+                alternatives: vec![ValueAlt {
+                    kind: ValueKind::Allocation(StoredValue {
+                        id: reserved,
+                        writable: true,
+                    }),
+                    deps: vec![ReceiverDependency {
+                        entries: SmallSet::One(reserved),
+                        coverage: Coverage::Complete,
+                    }],
+                }],
+                ..Default::default()
+            },
+            ..typed_test_allocation(reserved, Coverage::Complete)
+        },
+    ];
+    let source = |port| typed_test_value(ValueSource::Allocation(ObjectRef::Entry(PortId(port))));
+    let lane = typed_test_lane(vec![typed::Post {
+        results: vec![(0, source(0)), (1, source(1)), (2, source(0))],
+        cells: vec![(
+            CellPort::Terminal(PortId(2)),
+            CellPost::Replace(vec![Some(source(0))]),
+        )],
+        ..Default::default()
+    }]);
+    let mut rows = Vec::new();
+    visit_sparse_tuples(
+        &typed_test_input(&state, &entries),
+        &lane,
+        &[],
+        None,
+        |_, tuple| {
+            let [row] = &*tuple else {
+                panic!("one support")
+            };
+            let [first, second, repeated] = row.results.as_slice() else {
+                panic!("complete result tuple")
+            };
+            let member = |value: &CapturedValue| {
+                let [value] = value.values.as_slice() else {
+                    panic!("expected one selected allocation")
+                };
+                value.id
+            };
+            let left = member(&first.value);
+            assert_eq!(member(&repeated.value), left);
+            let [CapturedEdit::Cell(edit)] = row.edits.as_slice() else {
+                panic!("one store")
+            };
+            assert_eq!(member(edit.captured_value().unwrap()), left);
+            assert!(
+                row.results
+                    .iter()
+                    .flat_map(|result| &result.value.alternatives)
+                    .all(|alt| alt.deps.is_empty())
+            );
+            assert!(row.uncertainty.is_none());
+            rows.push((left, member(&second.value)));
+            Ok(())
+        },
+    )
+    .unwrap();
+    rows.sort_unstable();
+    let mut expected = vec![(a, c), (a, d), (b, c), (b, d)];
+    expected.sort_unstable();
+    assert_eq!(rows, expected);
+}
+
+#[test]
 fn sparse_matcher_weakens_only_the_tuple_with_a_physical_collision() {
     use typed::{Component, Lane, Product, SupportId};
 
@@ -766,7 +856,7 @@ fn typed_matcher_rejects_infeasible_triangle_and_captures_its_feasible_edits() {
         panic!("the selected presentation must capture a single edit");
     };
     assert_eq!(
-        write.captured_cells().unwrap(),
+        write.captured_address().unwrap().cells(),
         [CellId::Projected(left, FieldKey::Field(0))]
     );
 }
@@ -1129,12 +1219,15 @@ fn typed_link_keeps_partial_wrapper_coverage_and_canonical_occurrence() {
 #[test]
 fn typed_matcher_rejects_unresolved_edits_outside_the_selected_bound() {
     use crate::compiler_frontend::analysis::borrow_checker::transfer::typed_call::CapturedUncertainty;
-    use typed::{CellPort, Footprint, ObjectRef, OutputPort, PortId};
+    use typed::{CellPort, ObjectRef, OpaqueClause, OpaqueDestination, OutputPort, PortId};
     let (state, [holder]) = parameter_allocations::<1>();
     let target = CellPort::Edge(ObjectRef::Entry(PortId(0)), CallField::Field(0));
-    let footprint = Footprint::Locations(vec![OutputPort::Cell(target)]);
+    let clause = OpaqueClause {
+        destination: OpaqueDestination::Location(OutputPort::Cell(target)),
+        sources: Default::default(),
+    };
     let lane = typed_test_lane(vec![typed::Post {
-        coverage: typed::Coverage::Unresolved(footprint.clone()),
+        coverage: typed::Coverage::Unresolved(vec![clause.clone()]),
         ..Default::default()
     }]);
     for field in [0, 1] {
@@ -1147,7 +1240,7 @@ fn typed_matcher_rejects_unresolved_edits_outside_the_selected_bound() {
             edits: vec![CapturedEdit::Cell(TypedStore::replace_cells(
                 address,
                 CapturedValue {
-                    alternatives: vec![ValueAlt::plain(ValueKind::Unknown)],
+                    alternatives: vec![ValueAlt::plain(ValueKind::Scalar)],
                     ..Default::default()
                 },
             ))],
@@ -1155,7 +1248,7 @@ fn typed_matcher_rejects_unresolved_edits_outside_the_selected_bound() {
         };
         let entries = [typed_test_allocation(holder, Coverage::Complete)];
         let input = ExplicitMatchInput {
-            uncertainty: &[(footprint.clone(), suffix)],
+            uncertainty: &[(clause.clone(), suffix)],
             ..typed_test_input(&state, &entries)
         };
         assert_eq!(match_typed_lane(&input, &lane).is_ok(), field == 0);
@@ -1165,12 +1258,13 @@ fn typed_matcher_rejects_unresolved_edits_outside_the_selected_bound() {
 #[test]
 fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
     use crate::compiler_frontend::analysis::borrow_checker::transfer::typed_call::{
-        CapturedUncertainty, ReachLayout, ReachType,
+        BindingEdit, CapturedUncertainty, ReachLayout, ReachType,
     };
     use crate::compiler_frontend::canonical_type_identity::CanonicalBuiltinType;
     use std::rc::Rc;
     use typed::{
-        CellPort, CellPost, Footprint, ObjectRef, PortId, ReachBound, ReachKind, ValueSource,
+        CellPort, CellPost, ObjectRef, OpaqueClause, OpaqueDestination, OpaqueSource,
+        OpaqueSources, PortId, ReachBound, ReachKind, ValueSource,
     };
     struct Input<'a> {
         captures: ExplicitMatchInput<'a>,
@@ -1183,17 +1277,14 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
         fn entry(&self, port: PortId) -> Option<&EntryCapture> {
             self.captures.entry(port)
         }
-        fn entry_count(&self) -> usize {
-            self.captures.entry_count()
-        }
         fn retained(&self, object: &ObjectRef) -> Option<&EntryCapture> {
             self.captures.retained(object)
         }
         fn field(&self, ty: TypeId, selector: CallField) -> Option<FieldKey> {
             self.captures.field(ty, selector)
         }
-        fn uncertain_effects(&self, footprint: &Footprint) -> Option<&CapturedUncertainty> {
-            self.captures.uncertain_effects(footprint)
+        fn uncertain_effects(&self, clause: &OpaqueClause) -> Option<&CapturedUncertainty> {
+            self.captures.uncertain_effects(clause)
         }
         fn reach_layout(&self) -> Option<&Rc<ReachLayout>> {
             Some(self.layout)
@@ -1210,17 +1301,6 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
                 .iter()
                 .find_map(|&(field, ty)| (field == key).then_some(ty))
         }
-        fn allocation_type(&self, id: AllocId) -> Option<TypeId> {
-            self.captures.entries.iter().find_map(|entry| {
-                entry
-                    .value
-                    .values
-                    .iter()
-                    .any(|value| value.id == id)
-                    .then_some(entry.ty)
-                    .flatten()
-            })
-        }
     }
     let (mut state, [root, original, replacement, outside]) = parameter_allocations::<4>();
     let edge = FieldKey::Field(0);
@@ -1235,7 +1315,7 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
                 ReachType {
                     identity: Some(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Range)),
                     allocation: true,
-                    children: vec![(edge, TypeId(1))],
+                    children: vec![(edge, TypeId(1)), (FieldKey::Elem, TypeId(1))],
                 },
             ),
             (
@@ -1259,7 +1339,6 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
         .collect::<rustc_hash::FxHashMap<_, _>>()
         .into(),
         error: false,
-        scope: 1,
     });
     let mut replacement_capture = typed_test_allocation(replacement, Coverage::Complete);
     replacement_capture.ty = Some(TypeId(1));
@@ -1282,11 +1361,18 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
             ..Default::default()
         },
     ];
-    let bound = Footprint::WritableReach(ReachBound {
-        roots: vec![PortId(0)],
-        region: ReachKind::Referent,
-        types: vec![scalar],
-    });
+    let bound = OpaqueClause {
+        destination: OpaqueDestination::WritableReach(ReachBound {
+            roots: vec![PortId(0)],
+            region: ReachKind::Referent,
+            types: vec![scalar],
+        }),
+        sources: OpaqueSources {
+            values: vec![OpaqueSource::Value(PortId(2))],
+            dependencies: vec![OpaqueSource::Value(PortId(2))],
+            ..Default::default()
+        },
+    };
     let root_field = CellPort::Edge(ObjectRef::Entry(PortId(0)), CallField::Field(0));
     let lane = typed_test_lane(vec![typed::Post {
         cells: vec![(
@@ -1295,7 +1381,7 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
                 ObjectRef::Entry(PortId(1)),
             )))]),
         )],
-        coverage: typed::Coverage::Unresolved(bound.clone()),
+        coverage: typed::Coverage::Unresolved(vec![bound.clone()]),
         ..Default::default()
     }]);
     let suffix = |holder, key, value| CapturedUncertainty {
@@ -1321,7 +1407,7 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
         typed::Component {
             support: typed::SupportId(0),
             alternatives: vec![typed::Post {
-                coverage: typed::Coverage::Unresolved(bound.clone()),
+                coverage: typed::Coverage::Unresolved(vec![bound.clone()]),
                 ..Default::default()
             }],
         },
@@ -1369,9 +1455,15 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
         layout: &layout,
     };
     assert!(match_typed_lane(&input(&injected), &lane).is_err());
-    let locations = Footprint::Locations(vec![typed::OutputPort::Cell(root_field)]);
+    let locations = OpaqueClause {
+        destination: OpaqueDestination::Location(typed::OutputPort::Cell(root_field)),
+        sources: OpaqueSources {
+            values: vec![OpaqueSource::Value(PortId(1))],
+            ..Default::default()
+        },
+    };
     let graph_lane = typed_test_lane(vec![typed::Post {
-        coverage: typed::Coverage::Unresolved(locations.clone()),
+        coverage: typed::Coverage::Unresolved(vec![locations.clone()]),
         ..Default::default()
     }]);
     for (value, accept) in [(root, false), (replacement, true)] {
@@ -1398,6 +1490,140 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
             accept
         );
     }
+    // Substitution aliases both certificate destinations. Each pre-lowered
+    // suffix must still prove its own source, not membership in their union.
+    let mut alias_entries = entries.to_vec();
+    let mut same_type = typed_test_allocation(original, Coverage::Complete);
+    same_type.ty = Some(TypeId(1));
+    alias_entries.push(same_type);
+    alias_entries.push(entries[0].clone());
+    let mut other_clause = locations.clone();
+    other_clause.destination = OpaqueDestination::Location(typed::OutputPort::Cell(
+        CellPort::Edge(ObjectRef::Entry(PortId(4)), CallField::Field(0)),
+    ));
+    other_clause.sources.values = vec![OpaqueSource::Value(PortId(3))];
+    let alias_lane = typed_test_lane(vec![typed::Post {
+        coverage: typed::Coverage::Unresolved(vec![locations.clone(), other_clause.clone()]),
+        ..Default::default()
+    }]);
+    let certified = [replacement, original];
+    for sources in [certified, [original, replacement]] {
+        let clauses = [locations.clone(), other_clause.clone()];
+        let suffixes = std::array::from_fn::<_, 2, _>(|index| {
+            (
+                clauses[index].clone(),
+                suffix(
+                    root,
+                    edge,
+                    CapturedValue::new(vec![stored(sources[index])], Vec::new()),
+                ),
+            )
+        });
+        let input = Input {
+            captures: ExplicitMatchInput {
+                uncertainty: &suffixes,
+                ..typed_test_input(&state, &alias_entries)
+            },
+            layout: &layout,
+        };
+        assert_eq!(
+            match_typed_lane(&input, &alias_lane).is_ok(),
+            sources == certified
+        );
+    }
+    let uncertified_loan = CapturedValue {
+        values: vec![stored(replacement)],
+        alternatives: vec![ValueAlt {
+            kind: ValueKind::Allocation(stored(replacement)),
+            deps: vec![ReceiverDependency {
+                entries: SmallSet::One(outside),
+                coverage: Coverage::Complete,
+            }],
+        }],
+        ..Default::default()
+    };
+    let injected_loan = [(locations.clone(), suffix(root, edge, uncertified_loan))];
+    assert!(match_typed_lane(&input(&injected_loan), &graph_lane).is_err());
+    let injected_unknown = [(
+        locations.clone(),
+        suffix(
+            root,
+            edge,
+            CapturedValue {
+                alternatives: vec![ValueAlt::plain(ValueKind::Unknown)],
+                ..Default::default()
+            },
+        ),
+    )];
+    assert!(match_typed_lane(&input(&injected_unknown), &graph_lane).is_err());
+    let mut wrappers = [root, replacement, outside]
+        .into_iter()
+        .enumerate()
+        .map(|(index, id)| EntryCapture {
+            wrappers: SmallSet::One(WrapperId::current(index)),
+            wrapper_coverage: Some(Coverage::Complete),
+            ty: Some(TypeId(1)),
+            ..typed_test_allocation(id, Coverage::Complete)
+        })
+        .collect::<Vec<_>>();
+    let projected = CellId::Projected(root, edge);
+    wrappers[1].address = Some(AddressSet::from_cells(
+        [CellId::Slot(WrapperId::current(1)), projected],
+        Coverage::Complete,
+    ));
+    wrappers.push(entries[2].clone());
+    let binding = typed_test_lane(vec![typed::Post {
+        coverage: typed::Coverage::Unresolved(vec![OpaqueClause {
+            destination: OpaqueDestination::Location(typed::OutputPort::Binding(ObjectRef::Entry(
+                PortId(0),
+            ))),
+            sources: OpaqueSources {
+                links: vec![PortId(1)],
+                dependencies: vec![OpaqueSource::Value(PortId(3))],
+                ..Default::default()
+            },
+        }]),
+        ..Default::default()
+    }]);
+    let match_binding = |wrappers: &[EntryCapture]| {
+        typed_test_post(
+            &Input {
+                captures: typed_test_input(&state, wrappers),
+                layout: &layout,
+            },
+            &binding,
+        )
+    };
+    let row = match_binding(&wrappers);
+    let [slot, link] = row.uncertainty.as_ref().unwrap().bindings.as_slice() else {
+        panic!("only the certified link plus an own slot")
+    };
+    assert_eq!(slot.update, BindingEdit::Slot);
+    assert!(matches!(
+        &link.update,
+        BindingEdit::Link { targets, writable: false, .. } if targets.as_slice() == [WrapperId::current(1)]
+    ));
+    // The terminal observation retains wrapper evidence for guard matching,
+    // but certifies only its projected cell as a possible alias source.
+    wrappers[1].cell_only = true;
+    let row = match_binding(&wrappers);
+    let [slot, alias] = row.uncertainty.as_ref().unwrap().bindings.as_slice() else {
+        panic!("only the certified projected route plus an own slot")
+    };
+    assert_eq!(slot.update, BindingEdit::Slot);
+    let BindingEdit::Projected {
+        addresses,
+        writable: false,
+        ..
+    } = &alias.update
+    else {
+        panic!("terminal source must not bind the intermediate wrapper");
+    };
+    assert_eq!(addresses.cells(), [projected]);
+    assert_eq!(
+        addresses.retained_routes(),
+        [(projected, entries[2].value.alternatives[0].deps.clone()),]
+    );
     let mut partial = entries.clone();
     partial[0].allocation_coverage = Some(Coverage::Partial);
     let partial_input = Input {
@@ -1405,7 +1631,7 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
         layout: &layout,
     };
     let partial_reach = typed_test_lane(vec![typed::Post {
-        coverage: typed::Coverage::Unresolved(injected[0].0.clone()),
+        coverage: typed::Coverage::Unresolved(vec![injected[0].0.clone()]),
         ..Default::default()
     }]);
     let mut locations_state = state.clone();
@@ -1453,6 +1679,142 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
     assert!(touched(replacement));
     assert!(!touched(original));
     assert!(!touched(outside));
+
+    // The right route is already constructed by the known prefix. The
+    // opaque edge on the left is construction, not a write through it.
+    let identity = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Range);
+    let object = |slot| {
+        ObjectRef::RoutedFamily(
+            typed::ExportPort::Result(CallResultPath {
+                slot,
+                path: Vec::new(),
+            }),
+            identity.clone(),
+        )
+    };
+    let routes = [0, 1].map(|slot| {
+        state.opaque_route_id(
+            19,
+            false,
+            &OpaqueDestination::Location(typed::OutputPort::Result(slot)),
+            0,
+        )
+    });
+    let [left, right] = routes;
+    let retained = std::array::from_fn::<_, 2, _>(|slot| {
+        (
+            object(slot),
+            typed_test_allocation(routes[slot], Coverage::Complete),
+        )
+    });
+    let loan = |id| ReceiverDependency {
+        entries: SmallSet::One(id),
+        coverage: Coverage::Complete,
+    };
+    let with_loan = |id, receiver| CapturedValue {
+        values: vec![stored(id)],
+        alternatives: vec![ValueAlt {
+            kind: ValueKind::Allocation(stored(id)),
+            deps: vec![loan(receiver)],
+        }],
+        ..Default::default()
+    };
+    let inputs = [original, replacement].map(|id| EntryCapture {
+        ty: Some(TypeId(1)),
+        value: with_loan(id, id),
+        ..typed_test_allocation(id, Coverage::Complete)
+    });
+    let input = Input {
+        captures: ExplicitMatchInput {
+            retained: &retained,
+            ..typed_test_input(&state, &inputs)
+        },
+        layout: &layout,
+    };
+    let field = |object, selector| CellPort::Edge(object, selector);
+    let family = |receiver| typed::FamilyPort {
+        receiver,
+        selector: CallField::Elem,
+    };
+    let source = typed_test_value(ValueSource::Allocation(ObjectRef::Entry(PortId(1))));
+    for (key, family_member) in [(edge, false), (FieldKey::Elem, true)] {
+        let mut post = typed::Post {
+            results: vec![
+                (0, typed_test_value(ValueSource::Allocation(object(0)))),
+                (1, typed_test_value(ValueSource::Allocation(object(1)))),
+            ],
+            ..Default::default()
+        };
+        let target = if family_member {
+            post.families.push((
+                family(object(1)),
+                typed::FamilyPost::Extend(vec![(source.clone(), typed::Occurrence::MaybeMany)]),
+            ));
+            typed::OutputPort::Family(family(object(0)))
+        } else {
+            post.cells.push((
+                field(object(1), CallField::Field(0)),
+                CellPost::WeakJoin(vec![Some(source.clone())]),
+            ));
+            typed::OutputPort::Cell(field(object(0), CallField::Field(0)))
+        };
+        post.coverage = typed::Coverage::Unresolved(vec![OpaqueClause {
+            destination: OpaqueDestination::Location(target),
+            sources: OpaqueSources {
+                values: vec![OpaqueSource::Value(PortId(0))],
+                ..Default::default()
+            },
+        }]);
+        let mut branch = state.clone();
+        let (results, _) = typed_test_post(&input, &typed_test_lane(vec![post]))
+            .apply(&mut branch, &[true; 4], 19)
+            .unwrap();
+        assert_eq!(
+            results
+                .iter()
+                .map(|result| result.value.values[0].id)
+                .collect::<Vec<_>>(),
+            routes
+        );
+        let load = |state: &BorrowState, holder| {
+            state.resolve_captured_allocs(
+                &AddressSet::from_cells([CellId::Projected(holder, key)], Coverage::Complete),
+                None,
+            )
+        };
+        let own = load(&branch, left);
+        assert!(own.ids.contains(&original) && !own.ids.contains(&replacement));
+        let sibling = load(&branch, right);
+        assert_eq!(sibling.ids, [replacement]);
+        assert_eq!(
+            sibling.alternatives,
+            with_loan(replacement, replacement).alternatives
+        );
+        branch.publish_store(
+            &TypedStore::write_projected(
+                [left],
+                key,
+                Coverage::Complete,
+                with_loan(outside, outside),
+                false,
+            ),
+            20,
+            None,
+        );
+        let updated = load(&branch, right);
+        assert_eq!(updated.ids, [replacement, outside]);
+        assert!(
+            updated
+                .alternatives
+                .contains(&with_loan(outside, outside).alternatives[0])
+        );
+        assert!(
+            updated
+                .alternatives
+                .iter()
+                .all(|alt| !alt.deps.contains(&loan(original)))
+        );
+    }
 }
 
 #[test]

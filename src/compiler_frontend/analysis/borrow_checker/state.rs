@@ -539,6 +539,15 @@ pub(super) enum ValueKind {
     Absent,
 }
 
+impl ValueKind {
+    pub(super) fn scalar(self) -> Self {
+        match self {
+            Self::Allocation(_) => Self::Scalar,
+            kind => kind,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct ValueAlt {
     pub kind: ValueKind,
@@ -621,9 +630,7 @@ impl CapturedValue {
         self.values.clear();
         self.views.clear();
         for alt in &mut self.alternatives {
-            if matches!(alt.kind, ValueKind::Allocation(_)) {
-                alt.kind = ValueKind::Scalar;
-            }
+            alt.kind = alt.kind.scalar();
         }
         self.alternatives.sort_unstable();
         self.alternatives.dedup();
@@ -998,13 +1005,6 @@ impl TypedStore {
                 write.distinct_occurrence = false;
             }
             Self::Family { coverage, .. } => *coverage = Coverage::Partial,
-        }
-    }
-
-    pub(super) fn captured_cells(&self) -> Option<&[CellId]> {
-        match self {
-            Self::Write(write) => Some(write.addresses.cells()),
-            Self::Family { .. } => None,
         }
     }
 

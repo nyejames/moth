@@ -792,7 +792,7 @@ fn has_fresh_result(facts: &TypedCallAllocationFacts, slot: usize, path: &[CallF
     for_each_post(&facts.success, |post| {
         found |= result_objects(facts, post, slot, path)
             .iter()
-            .any(|value| matches!(value, ObjectRef::Exact(_) | ObjectRef::Family(..)));
+            .any(|value| !matches!(value, ObjectRef::Entry(_)));
     });
     found
 }
@@ -957,7 +957,7 @@ select |flag Bool, a {{I32}}, b {{I32}}| -> Pair:
                     let b = result_objects(forwarded, post, 0, &right);
                     shares_object |= result_objects(forwarded, post, 0, &left)
                         .iter()
-                        .any(|a| !matches!(a, ObjectRef::Family(..)) && b.contains(a));
+                        .any(|a| !a.is_family() && b.contains(a));
                 });
                 assert_eq!(shares_object, shares, "forwarded facts: {forwarded:#?}");
                 assert!(has_fresh_result(forwarded, 0, &left));
@@ -1020,9 +1020,7 @@ forward |flag Bool, items {I32}, others {I32}| -> Triple:
                     .into_iter()
                     .enumerate()
                 {
-                    pairs[index] |= a
-                        .iter()
-                        .any(|a| !matches!(a, ObjectRef::Family(..)) && b.contains(a));
+                    pairs[index] |= a.iter().any(|a| !a.is_family() && b.contains(a));
                 }
             });
             assert_eq!(pairs, [true, true, false]);

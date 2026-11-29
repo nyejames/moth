@@ -1,8 +1,9 @@
 use super::super::public_call_summary::{
-    CallEndpoint, CallField, CallFieldHir, FunctionReturnAliasSummary, PublicCallMutationEffect,
-    PublicCallParameterAccess, PublicCallParameterSummary, PublicCallSummary,
-    PublicCallSummaryTransition, PublicCallTransferEffect, same_typed_allocation_transfer_as,
-    validate_public_call_summary_transition, validate_typed_allocation_transition,
+    CallEndpoint, CallField, CallFieldHir, CallParameterPath, FunctionReturnAliasSummary,
+    PublicCallMutationEffect, PublicCallParameterAccess, PublicCallParameterSummary,
+    PublicCallSummary, PublicCallSummaryTransition, PublicCallTransferEffect,
+    same_typed_allocation_transfer_as, validate_public_call_summary_transition,
+    validate_typed_allocation_transition,
 };
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
@@ -15,11 +16,12 @@ use crate::compiler_frontend::hir::structs::{HirField, HirStruct};
 use crate::compiler_frontend::symbols::path_interner::PathId;
 
 use super::super::public_call_summary::typed::{
-    BindingPost, CellPort, CellPost, Component, Coverage, Derivation, EntryPort, ExportPort,
-    Footprint, Guard, IdentityKind, Lane, ObjectRef, OutputPort, PathAccess, Permission,
-    PermissionRequirement, PermissionTarget, PortId, Post, Predicate, Product, ReachBound,
-    ReachKind, ReceiverDependency, RetainedRoute, Role, ScalarSource, ScalarSourceBound, Shape,
-    StorageKind, SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
+    BindingPost, CellPort, CellPost, Component, Coverage, Derivation, EntryPort, ExportPort, Guard,
+    IdentityKind, Lane, ObjectRef, OpaqueClause, OpaqueDestination, OpaqueSource, OpaqueSources,
+    OutputPort, PathAccess, Permission, PermissionRequirement, PermissionTarget, PortId, Post,
+    Predicate, Product, ReachBound, ReachKind, ReceiverDependency, RetainedRoute, Role,
+    ScalarSource, ScalarSourceBound, Shape, StorageKind, SupportId, TypedCallAllocationFacts,
+    ValueRef, ValueSource,
 };
 
 fn scalar(source: ScalarSource) -> ValueRef {
@@ -366,8 +368,12 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
     struct FixtureLayout(Type);
     impl Layout for FixtureLayout {
         type Type = Type;
-        fn parameter(&self, _: usize) -> Option<CallEndpoint<Type>> {
-            self.stable(&self.0)
+        fn parameter(&self, parameter: usize) -> Option<CallEndpoint<Type>> {
+            match parameter {
+                0 => self.stable(&self.0),
+                1 => self.stable(&Type::Builtin(Builtin::Bool)),
+                _ => None,
+            }
         }
         fn result(&self, _: bool, _: usize) -> Option<CallEndpoint<Type>> {
             self.stable(&Type::Builtin(Builtin::Bool))
@@ -409,9 +415,14 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
         path(&[]),
         path(&[CallField::Elem]),
         path(&[CallField::MapKey]),
+        EntryPort::Wrapper(0),
+        EntryPort::Immediate(0),
+        EntryPort::Terminal(0),
+        EntryPort::Edge(PortId(0), CallField::Elem),
+        EntryPort::Wrapper(1),
     ];
     let shape = Shape {
-        parameters: &[PublicCallParameterAccess::Mutable],
+        parameters: &[PublicCallParameterAccess::Mutable; 2],
         ports: &ports,
         support_count: 1,
         success_slots: Some(1),
@@ -430,11 +441,17 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
     };
     let mut post = Post {
         results: vec![(0, scalar(ScalarSource::EntryValue(PortId(1))))],
-        coverage: Coverage::Unresolved(Footprint::WritableReach(ReachBound {
-            roots: vec![PortId(0)],
-            region: ReachKind::EntryStructure,
-            types: vec![boolean()],
-        })),
+        coverage: Coverage::Unresolved(vec![OpaqueClause {
+            destination: OpaqueDestination::WritableReach(ReachBound {
+                roots: vec![PortId(0)],
+                region: ReachKind::EntryStructure,
+                types: vec![boolean()],
+            }),
+            sources: OpaqueSources {
+                values: vec![OpaqueSource::Value(PortId(1))],
+                ..Default::default()
+            },
+        }]),
         ..Default::default()
     };
     assert!(facts(post.clone()).validate_layout(&shape, &layout).is_ok());
@@ -445,7 +462,10 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
             .is_err()
     );
     post.results[0].1 = scalar(ScalarSource::Independent);
-    let Coverage::Unresolved(Footprint::WritableReach(bound)) = &mut post.coverage else {
+    let Coverage::Unresolved(clauses) = &mut post.coverage else {
+        unreachable!()
+    };
+    let OpaqueDestination::WritableReach(bound) = &mut clauses[0].destination else {
         unreachable!()
     };
     bound.types = vec![Type::Builtin(Builtin::Char)];
@@ -455,8 +475,134 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
             .is_err()
     );
 
+    let binding = |port| OpaqueDestination::Location(OutputPort::Binding(ObjectRef::Entry(port)));
+    let scalar_binding = binding(PortId(7));
+    let scalar_source = OpaqueSource::Value(PortId(1));
+    let nested_source = OpaqueSource::Reach(ReachBound {
+        roots: vec![PortId(0)],
+        region: ReachKind::Referent,
+        types: vec![boolean()],
+    });
+    let check_certificate = |destination, sources| {
+        facts(Post {
+            results: vec![(0, scalar(ScalarSource::Independent))],
+            coverage: Coverage::Unresolved(vec![OpaqueClause {
+                destination,
+                sources,
+            }]),
+            ..Default::default()
+        })
+        .validate_layout(&shape, &layout)
+        .is_ok()
+    };
+    assert!(check_certificate(
+        binding(PortId(3)),
+        OpaqueSources {
+            values: vec![
+                OpaqueSource::Value(PortId(2)),
+                OpaqueSource::Value(PortId(4)),
+                nested_source.clone(),
+            ],
+            links: vec![PortId(3), PortId(4), PortId(5)],
+            ..Default::default()
+        },
+    ));
+    assert!(check_certificate(
+        scalar_binding.clone(),
+        OpaqueSources {
+            values: vec![scalar_source.clone(), nested_source],
+            links: vec![PortId(6)],
+            // This wrapper carries a dependency despite its different payload type.
+            dependencies: vec![OpaqueSource::Value(PortId(3))],
+            loans: vec![ReceiverDependency::Known(vec![ObjectRef::Entry(PortId(0))])],
+        },
+    ));
+    for (description, sources) in [
+        (
+            "wrapper is not a readable value route",
+            OpaqueSources {
+                values: vec![OpaqueSource::Value(PortId(7))],
+                ..Default::default()
+            },
+        ),
+        (
+            "value has an unrelated type",
+            OpaqueSources {
+                values: vec![OpaqueSource::Value(PortId(2))],
+                ..Default::default()
+            },
+        ),
+        (
+            "value route is not a link",
+            OpaqueSources {
+                links: vec![PortId(1)],
+                ..Default::default()
+            },
+        ),
+        (
+            "link has the wrong type",
+            OpaqueSources {
+                links: vec![PortId(3)],
+                ..Default::default()
+            },
+        ),
+        (
+            "cell reach cannot descend",
+            OpaqueSources {
+                values: vec![OpaqueSource::Reach(ReachBound {
+                    roots: vec![PortId(5)],
+                    region: ReachKind::Cell,
+                    types: vec![boolean()],
+                })],
+                ..Default::default()
+            },
+        ),
+        (
+            "referent reach cannot have a scalar root",
+            OpaqueSources {
+                dependencies: vec![OpaqueSource::Reach(ReachBound {
+                    roots: vec![PortId(0), PortId(1)],
+                    region: ReachKind::Referent,
+                    types: vec![boolean()],
+                })],
+                ..Default::default()
+            },
+        ),
+        (
+            "a direct receiver loan requires an allocation endpoint",
+            OpaqueSources {
+                loans: vec![ReceiverDependency::Known(vec![ObjectRef::Entry(PortId(1))])],
+                ..Default::default()
+            },
+        ),
+    ] {
+        assert!(
+            !check_certificate(scalar_binding.clone(), sources),
+            "{description}"
+        );
+    }
+    let mut types = vec![boolean(), string()];
+    types.sort_unstable();
+    assert!(!check_certificate(
+        OpaqueDestination::WritableReach(ReachBound {
+            roots: vec![PortId(0)],
+            region: ReachKind::EntryStructure,
+            types,
+        }),
+        OpaqueSources {
+            values: vec![scalar_source],
+            ..Default::default()
+        },
+    ));
+
     post.coverage = Coverage::Complete;
-    let family = ObjectRef::Family(StorageKind::Allocation, string());
+    let family = ObjectRef::RoutedFamily(
+        ExportPort::Cell(CallParameterPath {
+            index: 0,
+            path: vec![CallField::MapKey],
+        }),
+        string(),
+    );
     post.retained = vec![(family.clone(), StorageKind::Allocation, string())];
     post.families = vec![(
         FamilyPort {
@@ -477,6 +623,20 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
     )];
     // The member can occur once in this snapshot even if its allocation is a family.
     assert!(facts(post.clone()).validate_layout(&shape, &layout).is_ok());
+    let mut invalid = post.clone();
+    let unqualified = ObjectRef::RoutedFamily(
+        ExportPort::Cell(CallParameterPath {
+            index: 0,
+            path: Vec::new(),
+        }),
+        string(),
+    );
+    invalid.retained[0].0 = unqualified.clone();
+    let FamilyPost::ReplaceAll(members) = &mut invalid.families[0].1 else {
+        unreachable!()
+    };
+    members[0].0.source = ValueSource::Allocation(unqualified);
+    assert!(facts(invalid).validate_layout(&shape, &layout).is_err());
     let FamilyPost::ReplaceAll(members) = &mut post.families[0].1 else {
         unreachable!()
     };
@@ -507,9 +667,10 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
 fn typed_unknown_and_preserve_rows_do_not_absorb_each_other() {
     let prefix = binary_effect(0);
     let mut unknown = prefix.clone();
-    unknown.coverage = Coverage::Unresolved(Footprint::Locations(vec![OutputPort::Cell(
-        CellPort::Terminal(PortId(1)),
-    )]));
+    unknown.coverage = Coverage::Unresolved(vec![OpaqueClause {
+        destination: OpaqueDestination::Location(OutputPort::Cell(CellPort::Terminal(PortId(1)))),
+        sources: OpaqueSources::default(),
+    }]);
     let lane = |post| {
         Lane::Returning(
             Product::new(vec![Component {
@@ -531,6 +692,108 @@ fn typed_unknown_and_preserve_rows_do_not_absorb_each_other() {
             .components()[0]
             .alternatives,
         [Post::default(), prefix, unknown],
+    );
+}
+
+#[test]
+fn typed_exact_transition_preserves_each_opaque_source_certificate() {
+    let ports = [
+        EntryPort::Terminal(0),
+        EntryPort::Immediate(1),
+        EntryPort::Value {
+            parameter: 2,
+            path: Box::new([]),
+        },
+    ];
+    let shape = Shape {
+        parameters: &[
+            PublicCallParameterAccess::Mutable,
+            PublicCallParameterAccess::Shared,
+            PublicCallParameterAccess::Shared,
+        ],
+        ports: &ports,
+        support_count: 1,
+        success_slots: Some(0),
+        error_slot: false,
+    };
+    let clause = |port| OpaqueClause {
+        destination: OpaqueDestination::Location(OutputPort::Cell(CellPort::Terminal(PortId(0)))),
+        sources: OpaqueSources {
+            values: vec![OpaqueSource::Value(port)],
+            ..Default::default()
+        },
+    };
+    let first = clause(PortId(1));
+    let second = clause(PortId(2));
+    let old_post = Post {
+        coverage: Coverage::Unresolved(vec![first.clone(), second.clone()]),
+        ..Default::default()
+    };
+    let mut visited = Vec::new();
+    old_post.visit_entry_ports(false, &mut |port| visited.push(port));
+    assert_eq!(visited, [PortId(1), PortId(2)]);
+    let post = |clauses| Post {
+        coverage: Coverage::Unresolved(clauses),
+        ..Default::default()
+    };
+    let facts = |alternatives| TypedCallAllocationFacts {
+        ports: ports.to_vec(),
+        support_count: 1,
+        success: Lane::Returning(
+            Product::new(vec![Component {
+                support: SupportId(0),
+                alternatives,
+            }])
+            .unwrap(),
+        ),
+        ..Default::default()
+    };
+    let missing_post = post(vec![first.clone()]);
+    let before = facts(vec![old_post.clone()]);
+    let missing = facts(vec![missing_post.clone()]);
+    let widened = facts(vec![old_post, missing_post]);
+    for candidate in [&before, &missing, &widened] {
+        assert!(candidate.validate(&shape).is_ok());
+    }
+    assert!(validate_typed_allocation_transition(Some(&before), Some(&missing), &shape).is_err());
+    assert_eq!(
+        validate_typed_allocation_transition(Some(&before), Some(&widened), &shape).unwrap(),
+        PublicCallSummaryTransition::Widened,
+    );
+    for clauses in [vec![second, first.clone()], vec![first.clone(), first]] {
+        assert!(facts(vec![post(clauses)]).validate(&shape).is_err());
+    }
+
+    // A growing port table can reorder both destination and source identities.
+    let remapped_clause = |port| OpaqueClause {
+        destination: OpaqueDestination::Location(OutputPort::Cell(CellPort::Terminal(PortId(1)))),
+        ..clause(port)
+    };
+    let grown = TypedCallAllocationFacts {
+        ports: vec![
+            ports[2].clone(),
+            ports[0].clone(),
+            EntryPort::Wrapper(0),
+            ports[1].clone(),
+        ],
+        ..facts(vec![post(vec![
+            remapped_clause(PortId(0)),
+            remapped_clause(PortId(3)),
+        ])])
+    };
+    assert!(
+        grown
+            .validate(&grown.shape(shape.parameters, shape.success_slots, shape.error_slot))
+            .is_ok()
+    );
+    assert!(
+        before
+            .validate_port_growth(&grown, |embedding, _| {
+                assert_eq!(embedding, [PortId(1), PortId(3), PortId(0)]);
+                Some(vec![SupportId(0)])
+            })
+            .unwrap()
+            .is_ok()
     );
 }
 
@@ -650,11 +913,14 @@ fn typed_support_ownership_includes_own_slots_and_bounded_reaches() {
     let mut slot = binary_effect(1);
     slot.cells[0].0 = CellPort::Slot(ObjectRef::Entry(PortId(0)));
     let reach = |root, region| Post {
-        coverage: Coverage::Unresolved(Footprint::WritableReach(ReachBound {
-            roots: vec![PortId(root)],
-            region,
-            types: vec![CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)],
-        })),
+        coverage: Coverage::Unresolved(vec![OpaqueClause {
+            destination: OpaqueDestination::WritableReach(ReachBound {
+                roots: vec![PortId(root)],
+                region,
+                types: vec![CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)],
+            }),
+            sources: OpaqueSources::default(),
+        }]),
         ..Post::default()
     };
     let validate = |first, second, relation: Option<_>| {
@@ -733,11 +999,14 @@ fn typed_reach_uses_guarded_equality_of_a_holder_ancestor() {
         Component {
             support: SupportId(0),
             alternatives: vec![Post {
-                coverage: Coverage::Unresolved(Footprint::WritableReach(ReachBound {
-                    roots: vec![PortId(0)],
-                    region: ReachKind::Referent,
-                    types: vec![CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)],
-                })),
+                coverage: Coverage::Unresolved(vec![OpaqueClause {
+                    destination: OpaqueDestination::WritableReach(ReachBound {
+                        roots: vec![PortId(0)],
+                        region: ReachKind::Referent,
+                        types: vec![CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)],
+                    }),
+                    sources: OpaqueSources::default(),
+                }]),
                 ..Post::default()
             }],
         },

@@ -13,10 +13,11 @@ use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics
     BorrowedCall, CallReturns,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::typed_call::{
-    EntryCapture, boundary_child, capture_boundary_value, capture_local_value_port,
+    BoundaryChoice, EntryCapture, boundary_child, boundary_choice, capture_boundary_value,
+    capture_local_value_port,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{
-    OperationView, SparseBlockView,
+    InlineVec, OperationView, SparseBlockView,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{
     call_member_result, call_member_writes,
@@ -425,7 +426,7 @@ enum LoanValue {
 
 #[derive(Clone)]
 struct BoundaryExport<'a, 'hir> {
-    uncovered: BTreeSet<typed::OutputPort>,
+    uncovered: BTreeMap<typed::OutputPort, OpaqueExport>,
     checker: &'a BorrowChecker<'hir>,
     transfer: &'a transfer::BorrowTransferContext<'hir>,
     state: &'a BorrowState,
@@ -436,6 +437,13 @@ struct BoundaryExport<'a, 'hir> {
     retained: FxHashMap<AllocId, typed::ObjectRef>,
     loans: Vec<(LoanValue, state::DependencySet)>,
     post: typed::Post,
+}
+
+#[derive(Clone)]
+struct OpaqueExport {
+    ty: TypeId,
+    sources: typed::OpaqueSources,
+    loans: state::DependencySet,
 }
 
 impl BoundaryExport<'_, '_> {
@@ -453,7 +461,7 @@ impl BoundaryExport<'_, '_> {
             }
             self.post.results.push((slot, descriptor));
         } else {
-            self.uncovered.insert(typed::OutputPort::Result(slot));
+            self.uncovered_value(typed::OutputPort::Result(slot), ty, Some(value));
         }
     }
 
@@ -503,6 +511,151 @@ impl BoundaryExport<'_, '_> {
                 .filter_map(|(port, entry)| Some((*port, entry.ty?))),
             ty,
         )
+    }
+
+    fn readable_entries(&self) -> impl Iterator<Item = (PortId, TypeId)> + '_ {
+        self.entries.iter().filter_map(|(port, entry)| {
+            matches!(
+                self.entry_ports[port.0 as usize],
+                EntryPort::Value { .. } | EntryPort::Immediate(_)
+            )
+            .then_some((*port, entry.ty?))
+        })
+    }
+
+    fn uncovered_value(
+        &mut self,
+        location: typed::OutputPort,
+        ty: TypeId,
+        value: Option<&ValueAlt>,
+    ) {
+        use typed::OpaqueSource;
+        let mut sources = typed::OpaqueSources::default();
+        let mut loans = Vec::new();
+        let mut seen = FxHashSet::default();
+        let mut pending = vec![(
+            ty,
+            value
+                .cloned()
+                .unwrap_or_else(|| ValueAlt::plain(PayloadKind::Unknown)),
+        )];
+        while let Some((ty, value)) = pending.pop() {
+            let mut exact_scalar = false;
+            for id in value.deps.iter().flat_map(|dep| dep.entries.as_slice()) {
+                if let Some(port) = self.state.entry_scalar_source(*id).map(PortId) {
+                    sources.dependencies.push(OpaqueSource::Value(port));
+                    if self
+                        .readable_entries()
+                        .any(|(entry, source_ty)| entry == port && source_ty == ty)
+                    {
+                        sources.values.push(OpaqueSource::Value(port));
+                        exact_scalar = true;
+                    }
+                }
+            }
+            loans.extend(value.deps.iter().cloned());
+            match value.kind {
+                PayloadKind::Unknown if !exact_scalar => {
+                    // This observation has no proof of the particular RHS.
+                    // Bound it by readable signature paths of the relevant
+                    // layout, rather than treating writable ports as sources.
+                    self.unproved_value_sources(ty, &mut sources);
+                    if value.deps.is_empty() {
+                        sources.dependencies.extend(
+                            self.readable_entries()
+                                .map(|(port, _)| OpaqueSource::Value(port)),
+                        );
+                    }
+                }
+                PayloadKind::Allocation(value) if seen.insert((ty, value.id)) => {
+                    if let Some(&port) = self.entry_allocations.get(&value.id) {
+                        sources.values.push(OpaqueSource::Value(port));
+                    } else if let Some((root, _)) =
+                        self.state.permission_entry_ancestor(value.id, |id| {
+                            self.entry_allocations.get(&id).copied()
+                        })
+                        && let Some(identity) = self.checker.project_type(ty)
+                    {
+                        sources.values.push(OpaqueSource::Reach(typed::ReachBound {
+                            roots: vec![root],
+                            region: ReachKind::EntryStructure,
+                            types: vec![identity],
+                        }));
+                    }
+                    let _: Result<(), std::convert::Infallible> = CallField::for_each_child(
+                        ty,
+                        self.checker.type_environment,
+                        |selector, _| {
+                            if let Ok((key, child)) = boundary_child(self.transfer, ty, selector) {
+                                if selector.is_collapsed() {
+                                    pending.extend(
+                                        self.state
+                                            .retained_family_values(value.id, key)
+                                            .map(|(value, _)| (child, value.into_owned())),
+                                    );
+                                } else {
+                                    pending.extend(
+                                        boundary_cell_alternatives(
+                                            self.state,
+                                            state::CellId::Projected(value.id, key),
+                                            !is_heap(self.checker, child).is_ok_and(|heap| heap),
+                                        )
+                                        .into_iter()
+                                        .map(|value| (child, value)),
+                                    );
+                                }
+                            }
+                            Ok(())
+                        },
+                    );
+                }
+                _ => {}
+            }
+        }
+        let export = self
+            .uncovered
+            .entry(location)
+            .or_insert_with(|| OpaqueExport {
+                ty,
+                sources: typed::OpaqueSources::default(),
+                loans: Vec::new(),
+            });
+        export.sources.values.append(&mut sources.values);
+        export
+            .sources
+            .dependencies
+            .append(&mut sources.dependencies);
+        export.loans.append(&mut loans);
+    }
+
+    fn unproved_value_sources(&self, ty: TypeId, sources: &mut typed::OpaqueSources) {
+        let mut pending = vec![ty];
+        let mut seen = FxHashSet::default();
+        while let Some(target) = pending.pop() {
+            if !seen.insert(target) {
+                continue;
+            }
+            // Exact source keys remain usable even for a private nominal type
+            // with no stable projected type identity.
+            sources
+                .values
+                .extend(self.readable_entries().filter_map(|(port, source)| {
+                    (source == target).then_some(typed::OpaqueSource::Value(port))
+                }));
+            if let Some(bound) = self.bound(
+                ReachKind::EntryStructure,
+                self.readable_entries()
+                    .filter(|(_, source)| *source != target),
+                target,
+            ) {
+                sources.values.push(typed::OpaqueSource::Reach(bound));
+            }
+            let _: Result<(), std::convert::Infallible> =
+                CallField::for_each_child(target, self.checker.type_environment, |_, child| {
+                    pending.push(child);
+                    Ok(())
+                });
+        }
     }
 
     fn value(
@@ -562,8 +715,9 @@ impl BoundaryExport<'_, '_> {
                 // A callee-local name is not an immutable caller binding.
                 // Raw transport keeps the actual's permission, but a new
                 // edge through a shared formal keeps its own restriction.
-                let restricted =
-                    matches!(&object, ObjectRef::Entry(_)) && !raw_result && !value.writable;
+                let restricted = !raw_result
+                    && !value.writable
+                    && (matches!(&object, ObjectRef::Entry(_)) || object.is_family());
                 (
                     ValueSource::Allocation(object),
                     restricted.then_some(Permission::ReadOnly),
@@ -594,19 +748,21 @@ impl BoundaryExport<'_, '_> {
                     receivers.push(ObjectRef::Entry(port));
                 } else if let Some(receiver) = self.retained.get(&id) {
                     receivers.push(receiver.clone());
-                } else if let Some(ty) = self.entries.iter().find_map(|(_, entry)| {
+                } else if let Some(bound) = self.entries.iter().find_map(|(port, entry)| {
                     entry
                         .value
                         .values
                         .iter()
                         .any(|value| {
                             self.state
-                                .alloc_paths_may_share(&[value.id], &[], &[id], &[])
+                                .alloc_paths_share_view(&[value.id], &[], &[id], &[])
                         })
-                        .then_some(entry.ty)
+                        .then(|| {
+                            let ty = entry.ty?;
+                            self.bound(ReachKind::EntryStructure, [(*port, ty)], ty)
+                        })
                         .flatten()
-                }) && let Some(bound) = self.value_bound(ty)
-                {
+                }) {
                     dependencies.push(typed::ReceiverDependency::Unresolved(bound));
                 }
             }
@@ -633,12 +789,20 @@ impl BoundaryExport<'_, '_> {
         }
         let identity = self.checker.project_type(ty)?;
         let kind = StorageKind::Allocation;
-        let object = exact
-            .filter(|_| self.state.alloc_exact_at_boundary(id, self.acyclic))
-            .map_or_else(
-                || ObjectRef::Family(kind, identity.clone()),
-                ObjectRef::Exact,
-            );
+        let object = match exact {
+            Some(anchor) if self.state.is_routed_call_family(id) => {
+                ObjectRef::RoutedFamily(anchor, identity.clone())
+            }
+            Some(anchor)
+                if self.state.alloc_exact_at_boundary(id, self.acyclic)
+                    && export_selectors(&anchor)
+                        .iter()
+                        .all(|selector| !selector.is_collapsed()) =>
+            {
+                ObjectRef::Exact(anchor)
+            }
+            _ => ObjectRef::Family(kind, identity.clone()),
+        };
         self.retained.insert(id, object.clone());
         self.post.retained.push((object.clone(), kind, identity));
         let mut children = Vec::new();
@@ -660,9 +824,10 @@ impl BoundaryExport<'_, '_> {
                     selector,
                 };
                 let mut members = Vec::new();
+                let projected = extend_export(&object, selector);
                 let mut loans = Vec::new();
                 for (value, once) in state.retained_family_values(id, key) {
-                    if let Some(descriptor) = self.value(&value, child, None) {
+                    if let Some(descriptor) = self.value(&value, child, projected.clone()) {
                         if !value.deps.is_empty() {
                             loans.push((members.len(), value.deps.clone()));
                         }
@@ -673,12 +838,15 @@ impl BoundaryExport<'_, '_> {
                         };
                         members.push((descriptor, occurrence));
                     } else {
-                        self.uncovered
-                            .insert(typed::OutputPort::Family(family.clone()));
+                        self.uncovered_value(
+                            typed::OutputPort::Family(family.clone()),
+                            child,
+                            Some(&value),
+                        );
                     }
                 }
                 self.record_family_loans(loans);
-                if matches!(object, ObjectRef::Family(..)) {
+                if object.is_family() {
                     if !members.is_empty() {
                         self.post
                             .families
@@ -717,8 +885,11 @@ impl BoundaryExport<'_, '_> {
                     for value in write_values {
                         let output = self.value(value, child, projected.clone());
                         if output.is_none() && value.kind != PayloadKind::Absent {
-                            self.uncovered
-                                .insert(typed::OutputPort::Cell(target.clone()));
+                            self.uncovered_value(
+                                typed::OutputPort::Cell(target.clone()),
+                                child,
+                                Some(value),
+                            );
                         } else {
                             if output.is_some() && !value.deps.is_empty() {
                                 loans.push((captured.len(), value.deps.clone()));
@@ -727,7 +898,7 @@ impl BoundaryExport<'_, '_> {
                         }
                     }
                     if !captured.is_empty() {
-                        let post = if matches!(object, ObjectRef::Family(..)) {
+                        let post = if object.is_family() {
                             typed::CellPost::WeakJoin(captured)
                         } else {
                             typed::CellPost::Replace(captured)
@@ -778,7 +949,17 @@ impl BoundaryExport<'_, '_> {
                     continue;
                 }
                 let (alt, once) = member;
-                if let Some(descriptor) = self.value(&alt, ty, None) {
+                let projected = match &self.entry_ports[holder.0 as usize] {
+                    EntryPort::Value { parameter, path } => Some(extend_export_port(
+                        typed::ExportPort::Cell(CallParameterPath {
+                            index: *parameter,
+                            path: path.to_vec(),
+                        }),
+                        selector,
+                    )),
+                    _ => None,
+                };
+                if let Some(descriptor) = self.value(&alt, ty, projected) {
                     if !alt.deps.is_empty() {
                         loans.push((members.len(), alt.deps.clone()));
                     }
@@ -791,7 +972,7 @@ impl BoundaryExport<'_, '_> {
                         },
                     ));
                 } else {
-                    self.uncovered.insert(OutputPort::Family(target.clone()));
+                    self.uncovered_value(OutputPort::Family(target.clone()), ty, Some(&alt));
                 }
             }
         }
@@ -897,44 +1078,67 @@ impl BoundaryExport<'_, '_> {
         }
         self.post.results.sort_unstable_by_key(|(slot, _)| *slot);
         if !self.uncovered.is_empty() {
-            let reach = if self.uncovered.len() == 1
-                && let Some(typed::OutputPort::Cell(typed::CellPort::Terminal(port))) =
-                    self.uncovered.first()
-                && let Some(EntryPort::Terminal(parameter)) = self.entry_ports.get(port.0 as usize)
-                && let Some(ty) = self.entries.iter().find_map(|(port, entry)| {
-                    match self.entry_ports.get(port.0 as usize)? {
-                        EntryPort::Value {
-                            parameter: source,
-                            path,
-                        } if source == parameter && path.is_empty() => entry.ty,
-                        _ => None,
-                    }
-                }) {
-                self.bound(ReachKind::Cell, [(*port, ty)], ty)
-            } else {
-                None
-            };
-            self.post.coverage = typed::Coverage::Unresolved(if let Some(reach) = reach {
-                typed::Footprint::WritableReach(reach)
-            } else {
-                typed::Footprint::Locations(self.uncovered.into_iter().collect())
-            });
+            let lone_location = self.uncovered.len() == 1;
+            let mut clauses = Vec::with_capacity(self.uncovered.len());
+            for (location, mut export) in std::mem::take(&mut self.uncovered) {
+                let destination = if lone_location
+                    && let typed::OutputPort::Cell(typed::CellPort::Terminal(port)) = location
+                    && let Some(bound) = self.bound(ReachKind::Cell, [(port, export.ty)], export.ty)
+                {
+                    typed::OpaqueDestination::WritableReach(bound)
+                } else {
+                    typed::OpaqueDestination::Location(location)
+                };
+                export.sources.values.sort_unstable();
+                export.sources.values.dedup();
+                export.sources.links.sort_unstable();
+                export.sources.links.dedup();
+                export.sources.dependencies.sort_unstable();
+                export.sources.dependencies.dedup();
+                export.sources.loans = self.receiver_loans(&export.loans);
+                clauses.push(typed::OpaqueClause {
+                    destination,
+                    sources: export.sources,
+                });
+            }
+            clauses.sort_unstable();
+            self.post.coverage = typed::Coverage::Unresolved(clauses);
         }
         self.post
     }
 }
 
 fn extend_export(object: &typed::ObjectRef, selector: CallField) -> Option<typed::ExportPort> {
-    let typed::ObjectRef::Exact(export) = object else {
-        return None;
-    };
-    let mut export = export.clone();
-    match &mut export {
-        typed::ExportPort::Cell(path) => path.path.push(selector),
-        typed::ExportPort::Result(path) => path.path.push(selector),
-        _ => return None,
+    match object {
+        typed::ObjectRef::Exact(anchor) | typed::ObjectRef::RoutedFamily(anchor, _) => {
+            Some(extend_export_port(anchor.clone(), selector))
+        }
+        _ => None,
     }
-    Some(export)
+}
+
+fn export_selectors(export: &typed::ExportPort) -> &[CallField] {
+    match export {
+        typed::ExportPort::Result(path) => &path.path,
+        typed::ExportPort::Cell(path) => &path.path,
+        typed::ExportPort::Binding(_) | typed::ExportPort::PrivateTerminal(_) => &[],
+    }
+}
+
+fn extend_export_port(mut export: typed::ExportPort, selector: CallField) -> typed::ExportPort {
+    // Below the finite element/key quotient the type key identifies the
+    // descendant family; forwarding must not append another route segment.
+    if !export_selectors(&export)
+        .iter()
+        .any(|selector| selector.is_collapsed())
+    {
+        match &mut export {
+            typed::ExportPort::Cell(path) => path.path.push(selector),
+            typed::ExportPort::Result(path) => path.path.push(selector),
+            typed::ExportPort::Binding(_) | typed::ExportPort::PrivateTerminal(_) => {}
+        }
+    }
+    export
 }
 
 fn boundary_value_alternatives(captured: CapturedValue, scalar: bool) -> Vec<ValueAlt> {
@@ -949,6 +1153,115 @@ fn boundary_value_alternatives(captured: CapturedValue, scalar: bool) -> Vec<Val
             .map(|value| ValueAlt::plain(PayloadKind::Allocation(value)))
             .collect()
     }
+}
+
+struct BoundaryResult {
+    slot: usize,
+    ty: TypeId,
+    choice: Option<BoundaryChoice>,
+    values: Vec<ValueAlt>,
+    scalar_sources: InlineVec<(usize, usize)>,
+}
+
+#[derive(Clone, Copy)]
+enum BoundaryWitness<'a> {
+    Value(&'a ValueAlt),
+    ScalarCell(usize),
+}
+
+impl BoundaryWitness<'_> {
+    fn matches(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::ScalarCell(a), Self::ScalarCell(b)) => a == b,
+            (Self::Value(a), Self::Value(b)) => match (a.kind, b.kind) {
+                (PayloadKind::Allocation(a), PayloadKind::Allocation(b)) => a.id == b.id,
+                _ => a == b,
+            },
+            _ => false,
+        }
+    }
+}
+
+/// Identify the stored row before the load acquires its occurrence-local
+/// route loans. A loaded alternative may have more than one such preimage.
+fn scalar_boundary_sources(
+    state: &BorrowState,
+    address: &state::AddressSet,
+    values: &[ValueAlt],
+) -> InlineVec<(usize, usize)> {
+    let cell = address
+        .definite()
+        .expect("boundary scalar is a definite load");
+    let sources = state.value_cell(cell);
+    if sources.len() < 2 {
+        return InlineVec::Empty;
+    }
+    let mut reads = InlineVec::Empty;
+    for (read, observed) in values.iter().enumerate() {
+        let before = reads.len();
+        for source in state.scalar_cell_preimages(cell, address, observed) {
+            reads.push((read, source));
+        }
+        if reads.len() == before {
+            // A local observation distinct from the exact cell is not proof
+            // that this alternative came from any one of its stored rows.
+            return InlineVec::Empty;
+        }
+    }
+    reads
+}
+
+fn visit_boundary_rows<'a, 'hir, 'results>(
+    mut export: BoundaryExport<'a, 'hir>,
+    mut results: &'results [BoundaryResult],
+    chosen: &mut InlineVec<(BoundaryChoice, BoundaryWitness<'results>)>,
+    visit: &mut impl FnMut(
+        BoundaryExport<'a, 'hir>,
+        &[(BoundaryChoice, BoundaryWitness<'results>)],
+    ) -> Result<(), BorrowCheckError>,
+) -> Result<(), BorrowCheckError> {
+    while let Some((result, rest)) = results.split_first() {
+        results = rest;
+        if result.scalar_sources.is_empty() {
+            match result.values.as_slice() {
+                [] => {
+                    export.uncovered_value(typed::OutputPort::Result(result.slot), result.ty, None)
+                }
+                [value] => export.result(result.slot, result.ty, value),
+                _ => {}
+            }
+            if result.values.len() < 2 {
+                continue;
+            }
+        }
+        let choice = result.choice.expect("a varying result has a capture key");
+        let previous = chosen
+            .iter()
+            .find_map(|&(key, value)| (choice == key).then_some(value));
+        let values = if result.scalar_sources.is_empty() {
+            result.values.as_slice()
+        } else {
+            &[]
+        };
+        let alternatives = values
+            .iter()
+            .map(|value| (value, BoundaryWitness::Value(value)))
+            .chain(result.scalar_sources.iter().map(|&(read, source)| {
+                (&result.values[read], BoundaryWitness::ScalarCell(source))
+            }));
+        for (value, witness) in alternatives {
+            if previous.is_some_and(|previous| !previous.matches(witness)) {
+                continue;
+            }
+            let mut row = export.clone();
+            row.result(result.slot, result.ty, value);
+            chosen.push((choice, witness));
+            visit_boundary_rows(row, rest, chosen, visit)?;
+            chosen.pop();
+        }
+        return Ok(());
+    }
+    visit(export, chosen)
 }
 
 fn boundary_cell_alternatives(
@@ -1181,16 +1494,43 @@ impl SparseFunction {
                         let mut result = Vec::new();
                         for (slot, &value) in values.iter().enumerate() {
                             if self.result_supports.get(&(error, slot)) == Some(&support) {
-                                result.push((
+                                let ty = checker.module.expressions.expression(value).ty;
+                                let captured = capture_boundary_value(
+                                    &context, view, block, &mut state, value,
+                                )?;
+                                let scalar = !is_heap(checker, ty)?;
+                                let varying =
+                                    captured.values.len().max(captured.alternatives.len()) > 1;
+                                let needs_choice =
+                                    varying || scalar && !captured.alternatives.is_empty();
+                                let (choice, address) = if needs_choice {
+                                    let (choice, address) =
+                                        boundary_choice(&context, view, &state, value, &captured);
+                                    (Some(choice), address)
+                                } else {
+                                    (None, None)
+                                };
+                                let values = boundary_value_alternatives(captured, scalar);
+                                let scalar_sources = if scalar && let Some(address) = &address {
+                                    scalar_boundary_sources(&state, address, &values)
+                                } else {
+                                    InlineVec::Empty
+                                };
+                                let choice = if scalar && scalar_sources.is_empty() {
+                                    varying.then_some(BoundaryChoice::Expression(value))
+                                } else {
+                                    choice
+                                };
+                                result.push(BoundaryResult {
                                     slot,
-                                    checker.module.expressions.expression(value).ty,
-                                    capture_boundary_value(
-                                        &context, view, block, &mut state, value,
-                                    )?,
-                                ));
+                                    ty,
+                                    choice,
+                                    values,
+                                    scalar_sources,
+                                });
                             }
                         }
-                        let mut export = BoundaryExport {
+                        let export = BoundaryExport {
                             checker,
                             transfer: &context,
                             state: &state,
@@ -1200,43 +1540,22 @@ impl SparseFunction {
                             entry_allocations: &entry_allocations,
                             retained: FxHashMap::default(),
                             loans: Vec::new(),
-                            uncovered: BTreeSet::new(),
+                            uncovered: BTreeMap::new(),
                             post: typed::Post::default(),
                         };
-                        let mut choice = None;
-                        for (slot, ty, captured) in result {
-                            let values =
-                                boundary_value_alternatives(captured, !is_heap(checker, ty)?);
-                            match values.as_slice() {
-                                [value] => export.result(slot, ty, value),
-                                [_, _, ..] if choice.is_none() => choice = Some((slot, ty, values)),
-                                _ => {
-                                    // This state has no evidence relating two
-                                    // independently joined result cells.
-                                    export.uncovered.insert(typed::OutputPort::Result(slot));
-                                }
-                            }
-                        }
                         let selected = &mut alternatives[usize::from(error)];
-                        if let Some((slot, ty, values)) = choice {
-                            for value in values {
-                                let mut row = export.clone();
-                                row.result(slot, ty, &value);
+                        visit_boundary_rows(
+                            export,
+                            &result,
+                            &mut InlineVec::Empty,
+                            &mut |mut row, choices| {
                                 self.export_entry_cells(
-                                    function, &projected, &entry, &entries, &mut row,
+                                    function, &projected, &entry, &entries, &mut row, choices,
                                 )?;
                                 selected.push(row.finish());
-                            }
-                        } else {
-                            self.export_entry_cells(
-                                function,
-                                &projected,
-                                &entry,
-                                &entries,
-                                &mut export,
-                            )?;
-                            selected.push(export.finish());
-                        }
+                                Ok(())
+                            },
+                        )?;
                     }
                     for (lane, alternatives) in support_lanes.iter_mut().zip(alternatives) {
                         if !alternatives.is_empty() {
@@ -1376,7 +1695,7 @@ impl SparseFunction {
         support: &ProjectedSupport<'_>,
         entry: &BorrowState,
         export: &mut BoundaryExport<'_, '_>,
-    ) {
+    ) -> Result<(), BorrowCheckError> {
         use state::{BindingTarget, CellId, WrapperId};
         use typed::{
             BindingPost, CellPort, Derivation, ObjectRef, OutputPort, PathAccess, Permission,
@@ -1384,14 +1703,18 @@ impl SparseFunction {
         };
         let index = support.local_indices[&function.params[parameter]];
         if !support.mutable[index] {
-            return;
+            return Ok(());
         }
         let wrapper = WrapperId::current(index);
         let before = entry.boundary_binding(wrapper);
         let after = export.state.boundary_binding(wrapper);
-        if before.alternatives == after.alternatives && before.routes == after.routes {
-            return;
+        if before.alternatives == after.alternatives
+            && before.routes == after.routes
+            && before.coverage == after.coverage
+        {
+            return Ok(());
         }
+        let partial = after.coverage == state::Coverage::Partial;
         let owner = ObjectRef::Entry(port);
         let source_wrapper = |wrapper| {
             let direct = function
@@ -1447,7 +1770,35 @@ impl SparseFunction {
                 });
             Some(CellPort::Edge(ObjectRef::Entry(source), field?))
         };
+        let projected_terminal = |holder, key| {
+            function
+                .params
+                .iter()
+                .enumerate()
+                .find_map(|(parameter, local)| {
+                    let index = *support.local_indices.get(local)?;
+                    entry
+                        .resolve_cells(index)
+                        .cells()
+                        .contains(&CellId::Projected(holder, key))
+                        .then_some(())?;
+                    self.ports
+                        .iter()
+                        .position(|port| *port == EntryPort::Terminal(parameter))
+                        .map(|port| PortId(port as u32))
+                })
+        };
+        let route_loans = || {
+            after
+                .routes
+                .iter()
+                .flat_map(|(_, loans)| loans.iter().cloned())
+                .collect()
+        };
         let edit = (|| {
+            if partial {
+                return None;
+            }
             let [after] = after.alternatives else {
                 return None;
             };
@@ -1463,7 +1814,7 @@ impl SparseFunction {
                         .and_then(|origin| source_wrapper(origin.wrapper))
                         .map(Derivation::Entry),
                 },
-                dependencies: Vec::new(),
+                dependencies: export.receiver_loans(&route_loans()),
             };
             Some(match after.target {
                 BindingTarget::OwnSlot => BindingPost::OwnSlot,
@@ -1487,7 +1838,7 @@ impl SparseFunction {
                         } else {
                             typed::ExportPort::PrivateTerminal(parameter)
                         };
-                        let source_ref = ObjectRef::Exact(export_port);
+                        let source_ref = ObjectRef::Exact(export_port.clone());
                         let values = boundary_cell_alternatives(
                             export.state,
                             CellId::Slot(source),
@@ -1496,7 +1847,9 @@ impl SparseFunction {
                         let mut contents = Vec::new();
                         let mut loans = Vec::new();
                         for value in &values {
-                            if let Some(descriptor) = export.value(value, ty, None) {
+                            if let Some(descriptor) =
+                                export.value(value, ty, Some(export_port.clone()))
+                            {
                                 if !value.deps.is_empty() {
                                     loans.push((contents.len(), value.deps.clone()));
                                 }
@@ -1527,24 +1880,8 @@ impl SparseFunction {
                     BindingPost::Link(source, route)
                 }
                 BindingTarget::Projected(holder, key) => {
-                    let cell = edge(export, holder, key).or_else(|| {
-                        function
-                            .params
-                            .iter()
-                            .enumerate()
-                            .find_map(|(parameter, local)| {
-                                let index = *support.local_indices.get(local)?;
-                                entry
-                                    .resolve_cells(index)
-                                    .cells()
-                                    .contains(&CellId::Projected(holder, key))
-                                    .then_some(())?;
-                                self.ports
-                                    .iter()
-                                    .position(|port| *port == EntryPort::Terminal(parameter))
-                                    .map(|port| CellPort::Terminal(PortId(port as u32)))
-                            })
-                    })?;
+                    let cell = edge(export, holder, key)
+                        .or_else(|| projected_terminal(holder, key).map(CellPort::Terminal))?;
                     BindingPost::Projected(cell, route)
                 }
             })
@@ -1552,8 +1889,89 @@ impl SparseFunction {
         if let Some(edit) = edit {
             export.post.bindings.push((owner, edit));
         } else {
-            export.uncovered.insert(OutputPort::Binding(owner));
+            let ty = export.checker.local_types[&function.params[parameter]];
+            let mut links = Vec::new();
+            for alternative in after.alternatives {
+                let source = match alternative.target {
+                    BindingTarget::OwnSlot => continue,
+                    BindingTarget::Link(source) => source_wrapper(source),
+                    BindingTarget::Projected(holder, field) => {
+                        let entry_edge = match edge(export, holder, field) {
+                            Some(CellPort::Edge(ObjectRef::Entry(holder), selector)) => {
+                                Some(EntryPort::Edge(holder, selector))
+                            }
+                            _ => None,
+                        };
+                        entry_edge
+                            .and_then(|entry_edge| {
+                                self.ports.iter().position(|port| *port == entry_edge)
+                            })
+                            .map(|index| PortId(index as u32))
+                            .or_else(|| projected_terminal(holder, field))
+                    }
+                };
+                if let Some(source) = source {
+                    links.push(source);
+                } else if partial {
+                    return Err(export
+                        .checker
+                        .diagnostics
+                        .internal_error("Partial binding has no entry route for a known link"));
+                }
+            }
+            if partial {
+                // An incomplete actual can hide more links than the replay enumerated.
+                // Bound those links by the support's declaration ports, not its value seed.
+                let candidates = &self.ports_by_support[support.support.0 as usize];
+                let bounds = candidates.iter().copied().filter(|candidate| {
+                    if *candidate == port {
+                        return false;
+                    }
+                    let source_type = match &self.ports[candidate.0 as usize] {
+                        EntryPort::Wrapper(source)
+                        | EntryPort::Immediate(source)
+                        | EntryPort::Terminal(source) => {
+                            Some(export.checker.local_types[&function.params[*source]])
+                        }
+                        EntryPort::Edge(holder, selector) => {
+                            let EntryPort::Value { parameter, path } =
+                                &self.ports[holder.0 as usize]
+                            else {
+                                return false;
+                            };
+                            let root = export.checker.local_types[&function.params[*parameter]];
+                            path.iter()
+                                .chain(std::iter::once(selector))
+                                .try_fold(root, |ty, &field| {
+                                    export.checker.call_child_type(ty, field)
+                                })
+                        }
+                        EntryPort::Value { .. } => None,
+                    };
+                    source_type == Some(ty)
+                });
+                let known = links.len();
+                links.extend(bounds);
+                if links.len() == known {
+                    return Err(export
+                        .checker
+                        .diagnostics
+                        .internal_error("Partial binding has no declaration-admitted link bound"));
+                }
+            }
+            export.uncovered.insert(
+                OutputPort::Binding(owner),
+                OpaqueExport {
+                    ty,
+                    sources: typed::OpaqueSources {
+                        links,
+                        ..Default::default()
+                    },
+                    loans: route_loans(),
+                },
+            );
         }
+        Ok(())
     }
 
     fn export_entry_cells(
@@ -1563,6 +1981,7 @@ impl SparseFunction {
         entry_state: &BorrowState,
         entries: &[(PortId, EntryCapture)],
         export: &mut BoundaryExport<'_, '_>,
+        choices: &[(BoundaryChoice, BoundaryWitness<'_>)],
     ) -> Result<(), BorrowCheckError> {
         use state::CellId;
         use typed::{CellPort, ExportPort, ObjectRef, OutputPort};
@@ -1581,7 +2000,7 @@ impl SparseFunction {
                         support,
                         entry_state,
                         export,
-                    );
+                    )?;
                     continue;
                 }
                 EntryPort::Terminal(parameter) => {
@@ -1650,8 +2069,23 @@ impl SparseFunction {
             let mut output = Vec::new();
             for &cell in &cells {
                 let previous = boundary_cell_alternatives(entry_state, cell, scalar);
-                let next = boundary_cell_alternatives(export.state, cell, scalar);
+                let mut next = boundary_cell_alternatives(export.state, cell, scalar);
                 changed |= next != previous;
+                if let Some((_, selected)) = choices
+                    .iter()
+                    .find(|(choice, _)| *choice == BoundaryChoice::Cell(cell))
+                {
+                    match selected {
+                        BoundaryWitness::ScalarCell(index) => {
+                            let value = next.swap_remove(*index);
+                            next.clear();
+                            next.push(value);
+                        }
+                        BoundaryWitness::Value(_) => {
+                            next.retain(|value| selected.matches(BoundaryWitness::Value(value)))
+                        }
+                    }
+                }
                 output.extend(next);
             }
             if !changed {
@@ -1667,7 +2101,7 @@ impl SparseFunction {
             for value in &output {
                 let descriptor = export.value(value, ty, path.clone());
                 if descriptor.is_none() && value.kind != PayloadKind::Absent {
-                    export.uncovered.insert(OutputPort::Cell(target.clone()));
+                    export.uncovered_value(OutputPort::Cell(target.clone()), ty, Some(value));
                 } else {
                     if descriptor.is_some() && !value.deps.is_empty() {
                         loans.push((values.len(), value.deps.clone()));
@@ -4671,11 +5105,20 @@ fn result_without_registered_nominal_identity_keeps_its_opaque_footprint() {
             facts.success
         );
     };
-    assert!(product.components().iter().flat_map(|component| &component.alternatives).any(|post| {
-        matches!(&post.coverage, typed::Coverage::Unresolved(typed::Footprint::Locations(locations))
-            if locations.as_slice() == [typed::OutputPort::Result(0)])
-    }));
-    assert!(facts.ports.iter().any(|port| {
-        matches!(port, EntryPort::Value { parameter: 0, path } if path.is_empty())
-    }));
+    let source = facts
+        .ports
+        .iter()
+        .position(|port| matches!(port, EntryPort::Value { parameter: 0, path } if path.is_empty()))
+        .expect("the borrowed child has a named source");
+    assert!(
+        product
+            .components()
+            .iter()
+            .flat_map(|component| &component.alternatives)
+            .any(|post| {
+                matches!(post.coverage.clauses(), [typed::OpaqueClause { destination, sources }]
+            if *destination == typed::OpaqueDestination::Location(typed::OutputPort::Result(0))
+                && sources.values == [typed::OpaqueSource::Value(PortId(source as u32))])
+            })
+    );
 }

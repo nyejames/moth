@@ -2273,7 +2273,8 @@ fn removal_from_proven_empty_families_keeps_only_the_error_lane() {
         CanonicalBuiltinType, CanonicalTypeIdentity,
     };
     use crate::compiler_frontend::public_call_summary::typed::{
-        Component, Coverage, Footprint, PortId, Post, Product, ReachBound, ReachKind, SupportId,
+        Component, Coverage, OpaqueClause, OpaqueDestination, PortId, Post, Product, ReachBound,
+        ReachKind, SupportId,
     };
 
     for (name, setup, remove, can_succeed) in [
@@ -2402,7 +2403,10 @@ probe |populate Bool| -> Pair, Error!:
                 Product::new(vec![Component {
                     support: SupportId(0),
                     alternatives: vec![Post {
-                        coverage: Coverage::Unresolved(Footprint::WritableReach(reach)),
+                        coverage: Coverage::Unresolved(vec![OpaqueClause {
+                            destination: OpaqueDestination::WritableReach(reach),
+                            sources: Default::default(),
+                        }]),
                         ..Default::default()
                     }],
                 }])

@@ -601,8 +601,8 @@ fn port_growth_with_embedded_supports_must_contain_every_old_result_alternative(
 #[test]
 fn schema_growth_preserves_unresolved_coverage_of_the_same_result_slot() {
     use crate::compiler_frontend::public_call_summary::typed::{
-        Component, Coverage, Footprint, Lane, OutputPort, PathAccess, Post, Product, ScalarSource,
-        SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
+        Component, Coverage, Lane, OpaqueClause, OpaqueDestination, OutputPort, PathAccess, Post,
+        Product, ScalarSource, SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
     };
 
     let returning = |post| {
@@ -617,7 +617,10 @@ fn schema_growth_preserves_unresolved_coverage_of_the_same_result_slot() {
     let unknown = TypedCallAllocationFacts {
         support_count: 1,
         success: returning(Post {
-            coverage: Coverage::Unresolved(Footprint::Locations(vec![OutputPort::Result(0)])),
+            coverage: Coverage::Unresolved(vec![OpaqueClause {
+                destination: OpaqueDestination::Location(OutputPort::Result(0)),
+                sources: Default::default(),
+            }]),
             ..Default::default()
         }),
         ..Default::default()
@@ -1383,6 +1386,504 @@ fn fixed_basis_probe(
 }
 
 #[test]
+fn i7_scalar_result_pair_and_terminal_keep_one_provenance() {
+    use crate::compiler_frontend::public_call_summary::typed::{
+        Predicate, ReceiverDependency, Role,
+    };
+    let mut fixture = PreparedHirFixture::new(
+        r#"provider |dst ~Bool, a Bool, b Bool, left_loan {Bool}, right_loan {Bool}|:
+    ~dst = a
+;
+relay |dst ~Bool, a Bool, b Bool, left_loan {Bool}, right_loan {Bool}| -> Bool, Bool:
+    provider(~dst, a, b, left_loan, right_loan)
+    return dst, dst
+;
+"#,
+    );
+    let provider = function(&fixture, "provider");
+    let relay = function(&fixture, "relay");
+    let target = generated("scalar_store_choice");
+    let mut summary = seed(&fixture).analysis.public_call_summaries[&provider].clone();
+    for statement in fixture
+        .hir
+        .blocks
+        .iter_mut()
+        .flat_map(|block| &mut block.statements)
+    {
+        if let HirStatementKind::Call { target: call, .. } = &mut statement.kind
+            && *call == CallTarget::Local(provider)
+        {
+            *call = CallTarget::Generated(Box::new(target.clone()));
+        }
+    }
+    let ports = std::iter::once(EntryPort::Terminal(0))
+        .chain((1..5).map(|parameter| EntryPort::Value {
+            parameter,
+            path: Box::new([]),
+        }))
+        .collect();
+    let sources = [1, 2].map(|port| {
+        Some(ValueRef {
+            source: ValueSource::Scalar(ScalarSource::EntryValue(PortId(port))),
+            access: PathAccess {
+                restriction: None,
+                derived_from: None,
+            },
+            dependencies: vec![ReceiverDependency::Known(vec![ObjectRef::Entry(PortId(
+                port + 2,
+            ))])],
+        })
+    });
+    let prior = summary.clone();
+    summary.return_alias = FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+        ports,
+        support_count: 1,
+        success: Lane::Returning(
+            Product::new(vec![Component {
+                support: SupportId(0),
+                alternatives: vec![Post {
+                    cells: vec![(
+                        CellPort::Terminal(PortId(0)),
+                        CellPost::Replace(sources.into()),
+                    )],
+                    ..Default::default()
+                }],
+            }])
+            .unwrap(),
+        ),
+        ..Default::default()
+    }));
+    validate_public_call_summary_transition(&prior, &summary).unwrap();
+    fixture.hir.generated_call_summaries.insert(target, summary);
+    let mut report = seed(&fixture);
+    stabilize(&fixture, &mut report);
+    let summary = &report.analysis.public_call_summaries[&relay];
+    assert_eq!(
+        summary,
+        &cold(&fixture).analysis.public_call_summaries[&relay]
+    );
+    let facts = summary.return_alias.facts().unwrap();
+    let mut rows = Vec::new();
+    facts
+        .success
+        .visit_compatible(
+            |predicate| {
+                Ok::<_, ()>(match predicate {
+                    Predicate::Role(_, role) => Some(role == Role::Slot),
+                    _ => None,
+                })
+            },
+            |_, product| {
+                for post in product
+                    .components()
+                    .iter()
+                    .flat_map(|component| &component.alternatives)
+                {
+                    let [(0, first), (1, second)] = post.results.as_slice() else {
+                        panic!("expected both results in one row: {post:?}");
+                    };
+                    let [(CellPort::Terminal(dst), CellPost::Replace(values))] =
+                        post.cells.as_slice()
+                    else {
+                        panic!("expected the terminal replacement with the results: {post:?}");
+                    };
+                    assert_eq!(dst.parameter(&facts.ports), 0);
+                    let [Some(stored)] = values.as_slice() else {
+                        panic!("expected one selected terminal source")
+                    };
+                    assert_eq!(first, second);
+                    assert_eq!(first, stored);
+                    let ValueSource::Scalar(ScalarSource::EntryValue(port)) = first.source else {
+                        panic!("lost the selected scalar provenance: {first:?}");
+                    };
+                    let source = port.parameter(&facts.ports);
+                    let [ReceiverDependency::Known(loans)] = first.dependencies.as_slice() else {
+                        panic!("lost the selected receiver loan: {first:?}");
+                    };
+                    let [ObjectRef::Entry(loan)] = loans.as_slice() else {
+                        panic!("one receiver input")
+                    };
+                    assert_eq!(loan.parameter(&facts.ports), source + 2);
+                    rows.push(source);
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+    rows.sort_unstable();
+    rows.dedup();
+    assert_eq!(rows, [1, 2]);
+}
+
+#[test]
+fn i7_scalar_entry_choice_follows_distinct_receiving_cells_and_terminal() {
+    use crate::compiler_frontend::public_call_summary::typed::ReceiverDependency;
+
+    for independent in [false, true] {
+        let mut fixture = PreparedHirFixture::new(
+            r#"seed_choice |dest ~Bool, low Bool, high Bool, low_loan {Bool}, high_loan {Bool}|:
+    ~dest = low
+;
+transport |dest ~Bool, first Bool, second Bool, extra {Bool}| -> Bool, Bool:
+    ~dest = first
+    return first, second
+;
+relay |dest ~Bool, low Bool, high Bool, low_loan {Bool}, high_loan {Bool}, extra {Bool}| -> Bool, Bool:
+    first_source ~= false
+    second_source ~= false
+    seed_choice(~first_source, low, high, low_loan, high_loan)
+    seed_choice(~second_source, low, high, low_loan, high_loan)
+    first, second = transport(~dest, first_source, second_source, extra)
+    return first, second
+;
+"#,
+        );
+        let seed_id = function(&fixture, "seed_choice");
+        let transport_id = function(&fixture, "transport");
+        let relay = function(&fixture, "relay");
+        let seed_target = generated("seed_scalar_choice");
+        let transport_target = generated("transport_scalar_choice");
+        let declarations = seed(&fixture);
+        for statement in fixture
+            .hir
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.statements)
+        {
+            let HirStatementKind::Call { target, .. } = &mut statement.kind else {
+                continue;
+            };
+            if *target == CallTarget::Local(seed_id) {
+                *target = CallTarget::Generated(Box::new(seed_target.clone()));
+            } else if *target == CallTarget::Local(transport_id) {
+                *target = CallTarget::Generated(Box::new(transport_target.clone()));
+            }
+        }
+        let scalar = |source, loan: Option<u32>| ValueRef {
+            source: ValueSource::Scalar(ScalarSource::EntryValue(PortId(source))),
+            access: PathAccess {
+                restriction: None,
+                derived_from: None,
+            },
+            dependencies: loan
+                .into_iter()
+                .map(|loan| ReceiverDependency::Known(vec![ObjectRef::Entry(PortId(loan))]))
+                .collect(),
+        };
+        let store = |values| (CellPort::Terminal(PortId(0)), CellPost::Replace(values));
+        let seed_post = Post {
+            cells: vec![store(vec![
+                Some(scalar(1, Some(3))),
+                Some(scalar(2, Some(4))),
+            ])],
+            ..Default::default()
+        };
+        let transport_post = Post {
+            cells: vec![store(vec![Some(scalar(1, None))])],
+            results: vec![
+                (0, scalar(1, None)),
+                (1, scalar(if independent { 2 } else { 1 }, Some(3))),
+            ],
+            ..Default::default()
+        };
+        for (id, target, port_count, post) in [
+            (seed_id, seed_target, 5, seed_post),
+            (transport_id, transport_target, 4, transport_post),
+        ] {
+            let declaration = &declarations.analysis.public_call_summaries[&id];
+            let mut summary = declaration.clone();
+            summary.return_alias =
+                FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+                    ports: std::iter::once(EntryPort::Terminal(0))
+                        .chain((1..port_count).map(|parameter| EntryPort::Value {
+                            parameter,
+                            path: Box::new([]),
+                        }))
+                        .collect(),
+                    support_count: 1,
+                    success: Lane::Returning(
+                        Product::new(vec![Component {
+                            support: SupportId(0),
+                            alternatives: vec![post],
+                        }])
+                        .unwrap(),
+                    ),
+                    ..Default::default()
+                }));
+            validate_public_call_summary_transition(declaration, &summary).unwrap();
+            fixture.hir.generated_call_summaries.insert(target, summary);
+        }
+        let mut report = seed(&fixture);
+        stabilize(&fixture, &mut report);
+        let summary = &report.analysis.public_call_summaries[&relay];
+        assert_eq!(
+            summary,
+            &cold(&fixture).analysis.public_call_summaries[&relay]
+        );
+        let facts = summary.return_alias.facts().unwrap();
+        let scalar_parameter = |value: &ValueRef| {
+            let ValueSource::Scalar(ScalarSource::EntryValue(source)) = value.source else {
+                panic!("lost finite result provenance: {value:?}");
+            };
+            source.parameter(&facts.ports)
+        };
+        let loan_parameters = |value: &ValueRef| {
+            let mut loans: Vec<_> = value
+                .dependencies
+                .iter()
+                .flat_map(|dependency| {
+                    let ReceiverDependency::Known(receivers) = dependency else {
+                        panic!("expected named receiver loans");
+                    };
+                    receivers.iter().map(|receiver| {
+                        let ObjectRef::Entry(port) = receiver else {
+                            panic!("expected entry receiver loans")
+                        };
+                        port.parameter(&facts.ports)
+                    })
+                })
+                .collect();
+            loans.sort_unstable();
+            loans
+        };
+        let mut rows = std::collections::BTreeSet::new();
+        facts
+            .success
+            .visit_compatible(
+                |_| Ok::<_, ()>(None),
+                |_, product| {
+                    for post in product
+                        .components()
+                        .iter()
+                        .flat_map(|component| &component.alternatives)
+                    {
+                        let [(0, first), (1, second)] = post.results.as_slice() else {
+                            panic!("expected a joint result tuple: {post:?}");
+                        };
+                        let [(CellPort::Terminal(dst), CellPost::Replace(values))] =
+                            post.cells.as_slice()
+                        else {
+                            panic!("expected the distinct terminal store: {post:?}");
+                        };
+                        assert_eq!(dst.parameter(&facts.ports), 0);
+                        let [Some(stored)] = values.as_slice() else {
+                            panic!("terminal did not select a source: {values:?}")
+                        };
+                        assert_eq!(first, stored);
+                        let (first_source, second_source) =
+                            (scalar_parameter(first), scalar_parameter(second));
+                        assert_eq!(loan_parameters(first), [first_source + 2]);
+                        assert_eq!(loan_parameters(second), [second_source + 2, 5]);
+                        rows.insert((first_source, second_source));
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+        let mut expected = std::collections::BTreeSet::from([(1, 1), (2, 2)]);
+        if independent {
+            expected.extend([(1, 2), (2, 1)]);
+        }
+        assert_eq!(rows, expected, "independent sources: {independent}");
+    }
+}
+
+#[test]
+fn i7_opaque_result_routes_keep_their_nested_sources_through_a_relay() {
+    use crate::compiler_frontend::public_call_summary::typed::{
+        ExportPort, OpaqueClause, OpaqueDestination, OpaqueSource, OpaqueSources, OutputPort,
+        ReceiverDependency,
+    };
+
+    for (pack, build_left, build_right, read_first, read_second) in [
+        (
+            "|item String|",
+            "Pack(left)",
+            "Pack(right)",
+            "first.item",
+            "second.item",
+        ),
+        (
+            "|items {String}|",
+            "Pack({left})",
+            "Pack({right})",
+            "first.items.get(0) catch then \"fallback\"",
+            "second.items.get(0) catch then \"fallback\"",
+        ),
+    ] {
+        let parameters =
+            "left String, right String, reserved String, left_loan {Bool}, right_loan {Bool}";
+        let arguments = "left, right, reserved, left_loan, right_loan";
+        let mut fixture = PreparedHirFixture::new(&format!(
+            r#"Pack = {pack}
+provider |{parameters}| -> Pack, Pack:
+    return {build_left}, {build_right}
+;
+relay |{parameters}| -> Pack, Pack:
+    first, second = provider({arguments})
+    return first, second
+;
+direct |{parameters}| -> String, String:
+    first, second = provider({arguments})
+    a = {read_first}
+    b = {read_second}
+    return a, b
+;
+forwarded |{parameters}| -> String, String:
+    first, second = relay({arguments})
+    a = {read_first}
+    b = {read_second}
+    return a, b
+;
+"#
+        ));
+        let provider = function(&fixture, "provider");
+        let relay = function(&fixture, "relay");
+        let direct = function(&fixture, "direct");
+        let forwarded = function(&fixture, "forwarded");
+        let opaque_provider = generated("opaque_provider");
+        let opaque_relay = generated("opaque_relay");
+        let mut provider_summary = seed(&fixture).analysis.public_call_summaries[&provider].clone();
+        let relay_declaration = seed(&fixture).analysis.public_call_summaries[&relay].clone();
+        for statement in fixture
+            .hir
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.statements)
+        {
+            let HirStatementKind::Call { target, .. } = &mut statement.kind else {
+                continue;
+            };
+            if *target == CallTarget::Local(provider) {
+                *target = CallTarget::Generated(Box::new(opaque_provider.clone()));
+            } else if *target == CallTarget::Local(relay) {
+                *target = CallTarget::Generated(Box::new(opaque_relay.clone()));
+            }
+        }
+        let clauses = (0..2)
+            .map(|slot| OpaqueClause {
+                destination: OpaqueDestination::Location(OutputPort::Result(slot)),
+                sources: OpaqueSources {
+                    values: vec![OpaqueSource::Value(PortId(slot as u32))],
+                    loans: vec![ReceiverDependency::Known(vec![ObjectRef::Entry(PortId(
+                        slot as u32 + 3,
+                    ))])],
+                    ..Default::default()
+                },
+            })
+            .collect();
+        let pending = provider_summary.clone();
+        provider_summary.return_alias =
+            FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+                ports: (0..5)
+                    .map(|parameter| EntryPort::Value {
+                        parameter,
+                        path: Box::new([]),
+                    })
+                    .collect(),
+                support_count: 1,
+                success: Lane::Returning(
+                    Product::new(vec![Component {
+                        support: SupportId(0),
+                        alternatives: vec![Post {
+                            coverage: Coverage::Unresolved(clauses),
+                            ..Default::default()
+                        }],
+                    }])
+                    .unwrap(),
+                ),
+                ..Default::default()
+            }));
+        validate_public_call_summary_transition(&pending, &provider_summary).unwrap();
+        fixture
+            .hir
+            .generated_call_summaries
+            .insert(opaque_provider, provider_summary);
+        fixture
+            .hir
+            .generated_call_summaries
+            .insert(opaque_relay.clone(), relay_declaration.clone());
+        let mut report = seed(&fixture);
+        stabilize(&fixture, &mut report);
+        let installed = report.analysis.public_call_summaries[&relay].clone();
+        validate_public_call_summary_transition(&relay_declaration, &installed).unwrap();
+        let facts = installed.return_alias.facts().unwrap();
+        let mut anchors = std::collections::BTreeSet::new();
+        facts
+            .success
+            .visit_compatible(
+                |_| Ok::<_, ()>(None),
+                |_, product| {
+                    for (slot, value) in product
+                        .components()
+                        .iter()
+                        .flat_map(|component| &component.alternatives)
+                        .flat_map(|post| &post.results)
+                    {
+                        let ValueSource::Allocation(ObjectRef::RoutedFamily(
+                            ExportPort::Result(path),
+                            _,
+                        )) = &value.source
+                        else {
+                            panic!("opaque aggregate lost its route: {:?}", value.source);
+                        };
+                        assert_eq!(path.slot, *slot);
+                        assert!(path.path.is_empty());
+                        anchors.insert(path.slot);
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(anchors.into_iter().collect::<Vec<_>>(), [0, 1]);
+        fixture
+            .hir
+            .generated_call_summaries
+            .insert(opaque_relay, installed);
+        report.metadata.refresh_inputs([forwarded]);
+        stabilize(&fixture, &mut report);
+        let cold = cold(&fixture);
+        for function in [direct, forwarded] {
+            let summary = &report.analysis.public_call_summaries[&function];
+            assert_eq!(summary, &cold.analysis.public_call_summaries[&function]);
+            let facts = summary.return_alias.facts().unwrap();
+            let mut matched = [false; 2];
+            facts.success.visit_compatible(|_| Ok::<_, ()>(None), |_, product| {
+                for (slot, value) in product.components().iter().flat_map(|component| &component.alternatives)
+                    .flat_map(|post| &post.results)
+                {
+                    if let ValueSource::Allocation(ObjectRef::Entry(source)) = value.source {
+                        assert_eq!(source.parameter(&facts.ports), *slot, "{pack} leaked a sibling or reserved value");
+                        assert!(value.dependencies.iter().any(|dependency| matches!(
+                            dependency,
+                            ReceiverDependency::Known(receivers)
+                                if receivers.iter().any(|receiver| matches!(receiver, ObjectRef::Entry(port)
+                                    if port.parameter(&facts.ports) == *slot + 3))
+                        )), "{pack} lost the certified receiver loan: {value:?}");
+                        matched[*slot] = true;
+                    }
+                    for dependency in &value.dependencies {
+                        if let ReceiverDependency::Known(receivers) = dependency {
+                            for receiver in receivers {
+                                if let ObjectRef::Entry(port) = receiver {
+                                    assert_eq!(port.parameter(&facts.ports), *slot + 3, "{pack} leaked a sibling loan");
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }).unwrap();
+            assert_eq!(
+                matched,
+                [true, true],
+                "{pack} lost a certified route in {function:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn i7_second_varying_store_changes_replay_with_fixed_schema() {
     assert_store_replay_orders(
         r#"
@@ -1854,4 +2355,169 @@ fn validation_rejects_missing_or_stale_role_index() {
     report.metadata.invalidate_body(id);
     assert!(!report.metadata.indices.contains_key(&id));
     assert_rejected(validate(&report));
+}
+
+#[test]
+fn i7_partial_binding_relay_bounds_unenumerated_link_targets() {
+    use crate::compiler_frontend::public_call_summary::typed::{
+        BindingPost, OpaqueClause, OpaqueDestination, OpaqueSources, OutputPort, Permission,
+        Predicate, RetainedRoute, Role,
+    };
+
+    let mut fixture = PreparedHirFixture::new(
+        r#"
+provider |dest ~I32, origin ~I32, spare ~I32, value_only I32|:
+    return
+;
+relay |dest ~I32, origin ~I32, spare ~I32, value_only I32|:
+    provider(~dest, ~origin, ~spare, value_only)
+;
+"#,
+    );
+    let provider = function(&fixture, "provider");
+    let relay = function(&fixture, "relay");
+    let identity = generated("partial_binding");
+    let declaration = seed(&fixture).analysis.public_call_summaries[&provider].clone();
+    let target = fixture
+        .hir
+        .blocks
+        .iter_mut()
+        .flat_map(|block| &mut block.statements)
+        .find_map(|statement| match &mut statement.kind {
+            HirStatementKind::Call { target, .. } if *target == CallTarget::Local(provider) => {
+                Some(target)
+            }
+            _ => None,
+        })
+        .expect("the relay uses an ordinary call");
+    *target = CallTarget::Generated(Box::new(identity.clone()));
+
+    let mut delivered = declaration.clone();
+    delivered.parameters[0].mutation = PublicCallMutationEffect::Writes;
+    delivered.return_alias =
+        FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            ports: vec![
+                EntryPort::Wrapper(0),
+                EntryPort::Immediate(1),
+                EntryPort::Wrapper(1),
+            ],
+            support_count: 1,
+            success: Lane::Returning(
+                Product::new(vec![Component {
+                    support: SupportId(0),
+                    alternatives: vec![Post {
+                        // A projected alias has no immediate wrapper to enumerate.
+                        // Sparse replay retains that partial coverage alongside the
+                        // opaque suffix's enumerated link to the origin wrapper.
+                        bindings: vec![(
+                            ObjectRef::Entry(PortId(0)),
+                            BindingPost::Link(
+                                ObjectRef::Entry(PortId(1)),
+                                RetainedRoute {
+                                    access: PathAccess {
+                                        restriction: Some(Permission::ReadOnly),
+                                        derived_from: None,
+                                    },
+                                    dependencies: Vec::new(),
+                                },
+                            ),
+                        )],
+                        coverage: Coverage::Unresolved(vec![OpaqueClause {
+                            destination: OpaqueDestination::Location(OutputPort::Binding(
+                                ObjectRef::Entry(PortId(0)),
+                            )),
+                            sources: OpaqueSources {
+                                links: vec![PortId(2)],
+                                ..Default::default()
+                            },
+                        }]),
+                        ..Default::default()
+                    }],
+                }])
+                .unwrap(),
+            ),
+            ..Default::default()
+        }));
+    validate_public_call_summary_transition(&declaration, &delivered)
+        .expect("the delivered prefix and certificate are legal");
+    fixture
+        .hir
+        .generated_call_summaries
+        .insert(identity, delivered);
+
+    let mut report = seed(&fixture);
+    stabilize(&fixture, &mut report);
+    let facts = report.analysis.public_call_summaries[&relay]
+        .return_alias
+        .facts()
+        .expect("the relay has a settled summary");
+    let port = |key| {
+        let index = facts.ports.iter().position(|port| *port == key).unwrap();
+        PortId(index as u32)
+    };
+    let destination = port(EntryPort::Wrapper(0));
+    let origin = port(EntryPort::Wrapper(1));
+    let projected = port(EntryPort::Terminal(1));
+    let omitted = port(EntryPort::Wrapper(2));
+    let value_only = port(EntryPort::Value {
+        parameter: 3,
+        path: Box::default(),
+    });
+    let mut saw_partial_binding = false;
+    facts
+        .success
+        .visit_compatible(
+            |predicate| {
+                Ok::<_, ()>(match predicate {
+                    Predicate::Role(port, role) if port == destination => Some(role == Role::Slot),
+                    Predicate::Role(port, role) if port == origin => {
+                        Some(role == Role::ProjectedAlias)
+                    }
+                    _ => None,
+                })
+            },
+            |_, product| {
+                for post in product
+                    .components()
+                    .iter()
+                    .flat_map(|part| &part.alternatives)
+                {
+                    let Coverage::Unresolved(clauses) = &post.coverage else {
+                        continue;
+                    };
+                    for clause in clauses {
+                        if clause.destination
+                            != OpaqueDestination::Location(OutputPort::Binding(ObjectRef::Entry(
+                                destination,
+                            )))
+                        {
+                            continue;
+                        }
+                        assert!(
+                            clause.sources.links.contains(&origin),
+                            "enumerated link lost"
+                        );
+                        assert!(
+                            clause.sources.links.contains(&projected),
+                            "projected route lost"
+                        );
+                        assert!(
+                            clause.sources.links.contains(&omitted),
+                            "incomplete link bound"
+                        );
+                        assert!(
+                            !clause.sources.links.contains(&value_only),
+                            "value is not a link"
+                        );
+                        saw_partial_binding = true;
+                    }
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert!(
+        saw_partial_binding,
+        "the projected actual must exercise partial replay"
+    );
 }

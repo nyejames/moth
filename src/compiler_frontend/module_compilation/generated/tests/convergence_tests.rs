@@ -223,10 +223,7 @@ fn entry_is(facts: &TypedCallAllocationFacts, object: &ObjectRef, port: &EntryPo
 }
 
 fn is_fresh(source: &ValueSource) -> bool {
-    matches!(
-        source,
-        ValueSource::Allocation(ObjectRef::Exact(_) | ObjectRef::Family(..))
-    )
+    matches!(source, ValueSource::Allocation(object) if !matches!(object, ObjectRef::Entry(_)))
 }
 
 fn has_element_store(

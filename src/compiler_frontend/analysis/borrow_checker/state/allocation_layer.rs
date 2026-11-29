@@ -26,6 +26,7 @@ use crate::compiler_frontend::instrumentation::add_frontend_counter_lazy;
 use crate::compiler_frontend::instrumentation::{
     FrontendCounter, add_frontend_counter, increment_frontend_counter,
 };
+use crate::compiler_frontend::public_call_summary::{CallResultPath, typed};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -76,6 +77,10 @@ enum AllocBase {
     CallWrapperPrior(OrderKey, bool, u32),
     /// Any unproven allocation of the given semantic type returned by one call.
     OpaqueCall(OrderKey, bool, u32, u32),
+    /// Unscoped allocation family and backing identity for its scoped routes.
+    TypedCallFamily(OrderKey, bool, u32),
+    /// The backing family and this route's own root. Edges use the route, not the backing.
+    RoutedCall(AllocId, AllocId),
     /// A correlated value occurrence. It is not an allocation in the reachability graph.
     CallView(OrderKey, bool, u32),
     /// A view of an exact result in one jointly selected returning alternative.
@@ -124,6 +129,7 @@ pub(in super::super) struct AllocTable {
     cyclic_blocks: Option<RecurringBlocks>,
     call_exports: BTreeMap<crate::compiler_frontend::public_call_summary::typed::ObjectRef, u32>,
     call_view_rows: BTreeMap<crate::compiler_frontend::public_call_summary::typed::Post, u32>,
+    call_routes: BTreeMap<AllocId, CallRoutes>,
     recent_call_bases: FxHashMap<OrderKey, Vec<AllocBase>>,
 }
 
@@ -132,6 +138,68 @@ pub(in super::super) struct AllocTable {
 enum RecurringBlocks {
     Local(FxHashSet<BlockId>),
     Shared(Rc<FxHashSet<BlockId>>),
+}
+
+enum CallRoute<'a> {
+    Export(&'a typed::ExportPort),
+    Location(&'a typed::OutputPort),
+    Reach(typed::ReachKind, &'a [typed::PortId]),
+}
+
+#[derive(Debug, Default)]
+#[cfg_attr(test, derive(Clone))]
+struct CallRoutes {
+    exports: BTreeMap<typed::ExportPort, AllocId>,
+    locations: BTreeMap<typed::OutputPort, AllocId>,
+    reaches: Vec<(typed::ReachKind, Box<[typed::PortId]>, AllocId)>,
+}
+
+impl CallRoutes {
+    fn get(&self, route: &CallRoute<'_>) -> Option<AllocId> {
+        match route {
+            CallRoute::Export(anchor) => self.exports.get(*anchor).copied(),
+            CallRoute::Location(location) => self.locations.get(*location).copied(),
+            CallRoute::Reach(region, roots) => self.reaches.iter().find_map(|(r, ports, id)| {
+                (r == region && ports.as_ref() == *roots).then_some(*id)
+            }),
+        }
+    }
+
+    fn insert(&mut self, route: CallRoute<'_>, root: AllocId) {
+        match route {
+            CallRoute::Export(anchor) => {
+                self.exports.insert(anchor.clone(), root);
+            }
+            CallRoute::Location(location) => {
+                self.locations.insert(location.clone(), root);
+            }
+            CallRoute::Reach(region, roots) => {
+                self.reaches.push((region, roots.into(), root));
+            }
+        }
+    }
+
+    fn roots(&self) -> impl Iterator<Item = AllocId> + '_ {
+        self.exports
+            .values()
+            .chain(self.locations.values())
+            .copied()
+            .chain(self.reaches.iter().map(|(_, _, id)| *id))
+    }
+
+    #[cfg(test)]
+    fn test_name(&self, root: AllocId) -> String {
+        if let Some((anchor, _)) = self.exports.iter().find(|(_, id)| **id == root) {
+            return format!("export({anchor:?})");
+        }
+        if let Some((location, _)) = self.locations.iter().find(|(_, id)| **id == root) {
+            return format!("opaque({location:?})");
+        }
+        if let Some((region, ports, _)) = self.reaches.iter().find(|(_, _, id)| *id == root) {
+            return format!("opaque({region:?}, {ports:?})");
+        }
+        unreachable!("every routed root is interned by its anchor")
+    }
 }
 
 impl AllocTable {
@@ -151,6 +219,65 @@ impl AllocTable {
 
     fn base_id(&mut self, base: AllocBase, singular: bool) -> AllocId {
         self.intern(AllocKey::Base(base), base, singular)
+    }
+
+    fn routed_call_id(
+        &mut self,
+        order: OrderKey,
+        error: bool,
+        ty: u32,
+        route: CallRoute<'_>,
+    ) -> AllocId {
+        let backing = self.base_id(AllocBase::TypedCallFamily(order, error, ty), false);
+        let routes = self.call_routes.entry(backing).or_default();
+        if let Some(root) = routes.get(&route) {
+            return root;
+        }
+        let root = AllocId(self.infos.len() as u32);
+        routes.insert(route, root);
+        self.base_id(AllocBase::RoutedCall(backing, root), false)
+    }
+
+    fn call_family_backing(&self, id: AllocId) -> Option<AllocId> {
+        match self.base(id) {
+            AllocBase::RoutedCall(backing, _) => Some(backing),
+            base @ AllocBase::TypedCallFamily(..) => self.index.get(&AllocKey::Base(base)).copied(),
+            _ => None,
+        }
+    }
+
+    fn call_family_paths_may_share(&self, mut left: AllocId, mut right: AllocId) -> bool {
+        if left == right {
+            return true;
+        }
+        if !self
+            .call_family_backing(left)
+            .is_some_and(|backing| self.call_family_backing(right) == Some(backing))
+        {
+            return false;
+        }
+        // Lazy children overlap only at matching selector paths. The path is a
+        // coordinate for the original child, even if a binding still holds it
+        // after its parent cell has been overwritten.
+        loop {
+            match (self.parent(left), self.parent(right)) {
+                (None, None) => return true,
+                (Some((a, x)), Some((b, y))) if x == y => {
+                    left = a;
+                    right = b;
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    fn corresponding_child(&mut self, id: AllocId, root: AllocId) -> AllocId {
+        if let Some((parent, key)) = self.parent(id) {
+            let parent = self.corresponding_child(parent, root);
+            self.child(parent, key)
+        } else {
+            root
+        }
     }
 
     fn recent_call_id(&mut self, order: OrderKey, base: AllocBase, singular: bool) -> AllocId {
@@ -1248,6 +1375,34 @@ impl AllocationLayer {
             && self.sharing.is_empty()
     }
 
+    fn has_base_rows(&self, base: AllocBase) -> bool {
+        let first = WrapperId::current(0);
+        let last = WrapperId::current(usize::MAX).retired(|_| true);
+        self.edges.by_base.contains_key(&base)
+            || self.cells_by_base.contains_key(&base)
+            || self.sharing.by_base.contains_key(&base)
+            || self
+                .observations_by_base
+                .range((base, 0)..=(base, usize::MAX))
+                .next()
+                .is_some()
+            || self
+                .bound_by_base
+                .range((base, first)..=(base, last))
+                .next()
+                .is_some()
+            || self
+                .wrappers_by_base
+                .range((base, first)..=(base, last))
+                .next()
+                .is_some()
+            || self
+                .detached_by_base
+                .range((base, 0, AllocId::MIN)..=(base, u32::MAX, AllocId::MAX))
+                .next()
+                .is_some()
+    }
+
     #[cfg(feature = "benchmark_counters")]
     pub(super) fn row_count(&self) -> usize {
         self.edges.stored_row_count()
@@ -1540,7 +1695,13 @@ impl AllocationLayer {
         }
     }
 
-    fn views_may_share(&self, table: &AllocTable, left: AllocId, right: AllocId) -> bool {
+    fn views_may_share(
+        &self,
+        table: &AllocTable,
+        left: AllocId,
+        right: AllocId,
+        include_call_backing: bool,
+    ) -> bool {
         if left == right {
             return true;
         }
@@ -1554,12 +1715,19 @@ impl AllocationLayer {
         {
             return false;
         }
-        if let Some(share) = self.sharing.possible_pair(left, right) {
+        if let Some(share) = self.sharing.possible_pair(left, right)
+            && (include_call_backing
+                || (table.call_family_backing(left).is_none()
+                    && table.call_family_backing(right).is_none()))
+        {
             return share;
         }
         let mut overlap = false;
         self.with_members(left, |a| {
-            self.with_members(right, |b| overlap |= a == b);
+            self.with_members(right, |b| {
+                overlap |=
+                    a == b || include_call_backing && table.call_family_paths_may_share(a, b);
+            });
         });
         overlap
     }
@@ -1797,9 +1965,19 @@ impl AllocationLayer {
         descendant: AllocId,
         writable_only: bool,
     ) -> bool {
+        self.any_covered_ancestor(table, descendant, writable_only, |id| id == ancestor)
+    }
+
+    fn any_covered_ancestor(
+        &self,
+        table: &AllocTable,
+        descendant: AllocId,
+        writable_only: bool,
+        mut matches: impl FnMut(AllocId) -> bool,
+    ) -> bool {
         let mut current = descendant;
         loop {
-            if current == ancestor {
+            if matches(current) {
                 return true;
             }
             let Some(parent) = self.covered_parent(table, current, writable_only, false) else {
@@ -2135,7 +2313,7 @@ impl AllocationLayer {
             if !left_views.iter().any(|&a| {
                 right_views
                     .iter()
-                    .any(|&b| self.views_may_share(table, a, b))
+                    .any(|&b| self.views_may_share(table, a, b, true))
             }) {
                 continue;
             }
@@ -3723,6 +3901,71 @@ impl BorrowState {
             .base_id(AllocBase::OpaqueCall(order, error, scope, ty), false)
     }
 
+    pub(in super::super) fn opaque_route_id(
+        &self,
+        order: OrderKey,
+        error: bool,
+        destination: &typed::OpaqueDestination,
+        ty: u32,
+    ) -> AllocId {
+        if let typed::OpaqueDestination::Location(typed::OutputPort::Result(slot)) = destination {
+            return self.routed_call_family_id(
+                order,
+                error,
+                &typed::ExportPort::Result(CallResultPath {
+                    slot: *slot,
+                    path: Vec::new(),
+                }),
+                ty,
+            );
+        }
+        let anchor = match destination {
+            typed::OpaqueDestination::Location(location) => CallRoute::Location(location),
+            // The type filter is not a route coordinate: the family key
+            // already carries the type below these roots and region.
+            typed::OpaqueDestination::WritableReach(bound) => {
+                CallRoute::Reach(bound.region, &bound.roots)
+            }
+        };
+        self.layer
+            .table
+            .borrow_mut()
+            .routed_call_id(order, error, ty, anchor)
+    }
+
+    pub(in super::super) fn routed_call_family_id(
+        &self,
+        order: OrderKey,
+        error: bool,
+        anchor: &typed::ExportPort,
+        ty: u32,
+    ) -> AllocId {
+        self.layer
+            .table
+            .borrow_mut()
+            .routed_call_id(order, error, ty, CallRoute::Export(anchor))
+    }
+
+    pub(in super::super) fn typed_call_family_id(
+        &self,
+        order: OrderKey,
+        error: bool,
+        ty: u32,
+    ) -> AllocId {
+        self.layer
+            .table
+            .borrow_mut()
+            .base_id(AllocBase::TypedCallFamily(order, error, ty), false)
+    }
+
+    pub(in super::super) fn is_routed_call_family(&self, id: AllocId) -> bool {
+        id != AllocId::EMPTY
+            && matches!(
+                self.layer.table.borrow().base(id),
+                AllocBase::RoutedCall(..)
+            )
+    }
+
     pub(in super::super) fn entry_allocation_id(&self, source: u32) -> AllocId {
         self.layer
             .table
@@ -3866,6 +4109,29 @@ impl BorrowState {
         right: &[AllocId],
         right_views: &[AllocId],
     ) -> bool {
+        self.alloc_paths_overlap(left, left_views, right, right_views, true)
+    }
+
+    /// Reading a scoped family follows its own graph, not the backing family
+    /// used to prove that two independently published routes may overlap.
+    pub(in super::super) fn alloc_paths_share_view(
+        &self,
+        left: &[AllocId],
+        left_views: &[AllocId],
+        right: &[AllocId],
+        right_views: &[AllocId],
+    ) -> bool {
+        self.alloc_paths_overlap(left, left_views, right, right_views, false)
+    }
+
+    fn alloc_paths_overlap(
+        &self,
+        left: &[AllocId],
+        left_views: &[AllocId],
+        right: &[AllocId],
+        right_views: &[AllocId],
+        include_call_backing: bool,
+    ) -> bool {
         let left = if left_views.is_empty() {
             left
         } else {
@@ -3878,9 +4144,10 @@ impl BorrowState {
         };
         let table = self.layer.table.borrow();
         left.iter().any(|&a| {
-            right
-                .iter()
-                .any(|&b| self.layer.views_may_share(&table, a, b))
+            right.iter().any(|&b| {
+                self.layer
+                    .views_may_share(&table, a, b, include_call_backing)
+            })
         })
     }
 
@@ -3909,12 +4176,29 @@ impl BorrowState {
         mut each: impl FnMut((AllocId, AllocId)) -> std::ops::ControlFlow<()>,
     ) -> std::ops::ControlFlow<()> {
         each((id, id))?;
+        self.visit_call_family_incidence(id, &mut each)?;
         increment_frontend_counter(FrontendCounter::BorrowOperandSharingRows);
         for member in self.layer.sharing.members(id) {
             increment_frontend_counter(FrontendCounter::BorrowOperandSharingRows);
             each((member, member))?;
+            self.visit_call_family_incidence(member, &mut each)?;
         }
         self.layer.sharing.pairs.visit_incidence(id, each)
+    }
+
+    fn visit_call_family_incidence(
+        &self,
+        id: AllocId,
+        each: &mut impl FnMut((AllocId, AllocId)) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        let backing = self.layer.table.borrow().call_family_backing(id);
+        if let Some(backing) = backing
+            && backing != id
+        {
+            // Incidence only. The overlap query still checks selectors and views.
+            each((backing, backing))?;
+        }
+        ControlFlow::Continue(())
     }
 
     // The call index adds paths to argument targets without enumerating the state's interner.
@@ -4074,6 +4358,13 @@ impl BorrowState {
                 }
             };
             let name = match info.key {
+                AllocKey::Base(AllocBase::RoutedCall(backing, root)) => {
+                    format!(
+                        "route({},{})",
+                        key_of(backing),
+                        table.call_routes[&backing].test_name(root)
+                    )
+                }
                 AllocKey::Base(base) => format!("{base:?}"),
                 AllocKey::Child(parent, selector) => {
                     format!("child({},{selector:?})", key_of(parent))
@@ -4725,7 +5016,7 @@ impl BorrowState {
                             .iter()
                             .copied()
                             .filter(|&view| {
-                                self.alloc_paths_may_share(&[holder], &[], &[view], &[])
+                                self.alloc_paths_share_view(&[holder], &[], &[view], &[])
                             })
                             .collect(),
                         layer_only: true,
@@ -5401,8 +5692,13 @@ impl BorrowState {
         let children = self.alloc_closure(right, false);
         self.alloc_reaches_where(left, false, |table, current| {
             right.iter().chain(&children).any(|&target| {
-                self.layer.covers(table, current, target)
-                    || self.layer.covers(table, target, current)
+                self.layer.any_covered_ancestor(table, target, false, |id| {
+                    table.call_family_paths_may_share(current, id)
+                }) || self
+                    .layer
+                    .any_covered_ancestor(table, current, false, |id| {
+                        table.call_family_paths_may_share(target, id)
+                    })
             })
         })
     }
@@ -5517,40 +5813,7 @@ impl BorrowState {
         if self.layer.is_empty() {
             return false;
         }
-        let root = AllocBase::Root(local as u32);
-        self.layer.edges.by_base.contains_key(&root)
-            || self.layer.cells_by_base.contains_key(&root)
-            || self
-                .layer
-                .observations_by_base
-                .range((root, 0)..=(root, usize::MAX))
-                .next()
-                .is_some()
-            || self.layer.sharing.by_base.contains_key(&root)
-            || self
-                .layer
-                .bound_by_base
-                .range(
-                    (root, WrapperId::current(0))
-                        ..=(root, WrapperId::current(usize::MAX).retired(|_| true)),
-                )
-                .next()
-                .is_some()
-            || self
-                .layer
-                .wrappers_by_base
-                .range(
-                    (root, WrapperId::current(0))
-                        ..=(root, WrapperId::current(usize::MAX).retired(|_| true)),
-                )
-                .next()
-                .is_some()
-            || self
-                .layer
-                .detached_by_base
-                .range((root, 0, AllocId::MIN)..=(root, u32::MAX, AllocId::MAX))
-                .next()
-                .is_some()
+        self.layer.has_base_rows(AllocBase::Root(local as u32))
     }
 
     fn can_rebind_uninitialised(&self, local: usize) -> bool {
@@ -5920,7 +6183,61 @@ impl BorrowState {
         }
     }
 
-    pub(in super::super) fn store_alloc_field_with_views(
+    /// Expand real mutations to the same original child path in other live views.
+    /// The shared interner can also contain names from other flow states, which
+    /// are not evidence that the corresponding route exists on this path.
+    fn overlapping_call_family_holders(&self, holder: AllocId, into: &mut Vec<AllocId>) {
+        let mut table = self.layer.table.borrow_mut();
+        let Some(backing) = table.call_family_backing(holder) else {
+            return;
+        };
+        let source_base = table.base(holder);
+        let first = into.len();
+        let candidates = table
+            .call_routes
+            .get(&backing)
+            .into_iter()
+            .flat_map(CallRoutes::roots)
+            .chain(std::iter::once(backing));
+        for root in candidates {
+            let base = table.base(root);
+            if base != source_base
+                && (self.layer.has_base_rows(base)
+                    || self.layer.held_rows().iter().any(|row| {
+                        let mut present = false;
+                        row.visit_allocations(|id| {
+                            present |= id != AllocId::EMPTY && table.base(id) == base;
+                        });
+                        present
+                    }))
+            {
+                into.push(root);
+            }
+        }
+        // Do not require a prior read to have interned a lazy counterpart.
+        // An explicit address can still retain that child after its original
+        // parent field has acquired an explicit replacement.
+        for counterpart in &mut into[first..] {
+            *counterpart = table.corresponding_child(holder, *counterpart);
+        }
+    }
+
+    fn overlapping_projected_cells(&self, cells: &[CellId]) -> Vec<CellId> {
+        let mut holders = Vec::new();
+        let mut overlaps = Vec::new();
+        for &cell in cells {
+            if let CellId::Projected(holder, key) = cell {
+                self.overlapping_call_family_holders(holder, &mut holders);
+                overlaps.extend(holders.drain(..).map(|id| CellId::Projected(id, key)));
+            }
+        }
+        overlaps.sort_unstable();
+        overlaps.dedup();
+        overlaps.retain(|cell| cells.binary_search(cell).is_err());
+        overlaps
+    }
+
+    fn store_alloc_field_with_views(
         &mut self,
         holders: &[AllocId],
         key: FieldKey,
@@ -5932,12 +6249,18 @@ impl BorrowState {
         if holders.is_empty() || (!strong && values.is_empty()) {
             return;
         }
-        self.store_view_projections(holders, key, values, views, strong);
+        self.store_view_projections(holders, key, values, views, strong, false);
         if !values.is_empty() {
             self.invalidate_detachments();
         }
         for &holder in holders {
-            self.prepare_edge_group(holder, key, strong, true);
+            let supersede_empty = self
+                .layer
+                .table
+                .borrow()
+                .call_family_backing(holder)
+                .is_none();
+            self.prepare_edge_group(holder, key, strong, supersede_empty);
             for value in values {
                 let single = distinct_occurrence
                     && if matches!(key, FieldKey::Elem | FieldKey::MapKey) {
@@ -6025,26 +6348,65 @@ impl BorrowState {
         replace: Replacement,
         members: &[FamilyMember],
     ) -> PublicationCarriers {
+        self.publish_family_members_in(receivers, coverage, key, replace, members, false)
+    }
+
+    pub(in super::super) fn publish_route_family_initialisation(
+        &mut self,
+        receivers: &[AllocId],
+        key: FieldKey,
+        members: &[FamilyMember],
+    ) -> PublicationCarriers {
+        self.publish_family_members_in(
+            receivers,
+            Coverage::Partial,
+            key,
+            Replacement::May,
+            members,
+            true,
+        )
+    }
+
+    fn publish_family_members_in(
+        &mut self,
+        receivers: &[AllocId],
+        coverage: Coverage,
+        key: FieldKey,
+        replace: Replacement,
+        members: &[FamilyMember],
+        constructing: bool,
+    ) -> PublicationCarriers {
         debug_assert!(matches!(key, FieldKey::Elem | FieldKey::MapKey));
         let mut receipt = PublicationCarriers::default();
+        if receivers.is_empty() || (members.is_empty() && replace == Replacement::May) {
+            return receipt;
+        }
+        let mut overlaps = Vec::new();
+        if !constructing {
+            for &receiver in receivers {
+                self.overlapping_call_family_holders(receiver, &mut overlaps);
+            }
+        }
+        let receivers = if overlaps.is_empty() {
+            receivers
+        } else {
+            overlaps.extend_from_slice(receivers);
+            overlaps.sort_unstable();
+            overlaps.dedup();
+            &overlaps
+        };
         let definite_receiver = coverage == Coverage::Complete
             && matches!(receivers, [receiver] if self.alloc_singular(*receiver));
         let exact = replace == Replacement::Must && definite_receiver;
         if exact && let Some(resets) = self.layer.extras.family_resets_mut() {
             resets.insert((receivers[0], key));
         }
-        if members.is_empty() && replace == Replacement::May {
-            return receipt;
-        }
-        if !self.layer.observations.is_empty() {
+        if !constructing && !self.layer.observations.is_empty() {
             let cells: Vec<_> = receivers
                 .iter()
                 .map(|&receiver| CellId::Projected(receiver, key))
                 .collect();
             self.invalidate_observations(&cells, coverage);
-        }
-        if receivers.is_empty() {
-            return receipt;
         }
         let scalar = [ValueAlt::plain(ValueKind::Scalar)];
         let (mut batch_values, mut batch_views, mut batch_alternatives);
@@ -6099,7 +6461,9 @@ impl BorrowState {
         let possibly_absent =
             members.is_empty() || alternatives.iter().any(|alt| alt.kind == ValueKind::Absent);
         let must_add_member = definite_receiver && !possibly_absent;
-        let publication = if exact {
+        let publication = if constructing {
+            CellPublication::Construct
+        } else if exact {
             CellPublication::Replace
         } else if must_add_member {
             CellPublication::Append
@@ -6108,7 +6472,7 @@ impl BorrowState {
         };
         for &holder in receivers {
             let cell = CellId::Projected(holder, key);
-            if !exact && members.is_empty() {
+            if !constructing && !exact && members.is_empty() {
                 // The edge sentinel is enough unless there is an explicit payload row.
                 if !self.layer.contents(cell).is_empty() {
                     self.publish_cell_contents(
@@ -6123,12 +6487,14 @@ impl BorrowState {
             }
             self.publish_cell_contents(cell, values, alternatives, publication, Some(&mut receipt));
         }
-        self.store_view_projections(receivers, key, values, views, exact);
+        self.store_view_projections(receivers, key, values, views, exact, constructing);
         if !values.is_empty() {
             self.invalidate_detachments();
         }
         for &holder in receivers {
-            self.prepare_edge_group(holder, key, exact, must_add_member);
+            if !constructing {
+                self.prepare_edge_group(holder, key, exact, must_add_member);
+            }
             for member in members {
                 for value in &member.value.values {
                     self.layer.insert_edge(
@@ -6163,6 +6529,7 @@ impl BorrowState {
         values: &[StoredValue],
         views: &[AllocId],
         strong: bool,
+        constructing: bool,
     ) {
         if self.layer.sharing.is_empty() && views.is_empty() {
             return;
@@ -6193,12 +6560,26 @@ impl BorrowState {
                     .clear_projection(&self.layer.table.borrow(), view, key);
             } else if !existing {
                 let mut previous = Vec::new();
-                self.layer.project_members(
-                    &mut self.layer.table.borrow_mut(),
-                    view,
-                    key,
-                    &mut previous,
-                );
+                if constructing {
+                    self.layer.with_members(view, |holder| {
+                        previous.extend(
+                            self.layer
+                                .edges
+                                .group(holder, key)
+                                .iter()
+                                .filter_map(|edge| {
+                                    (edge.held != AllocId::EMPTY).then_some(edge.held)
+                                }),
+                        );
+                    });
+                } else {
+                    self.layer.project_members(
+                        &mut self.layer.table.borrow_mut(),
+                        view,
+                        key,
+                        &mut previous,
+                    );
+                }
                 for id in previous {
                     self.link_view(view, key, id);
                 }
@@ -6482,6 +6863,54 @@ impl BorrowState {
         self.layer.contents(cell)
     }
 
+    /// Recover stored scalar provenance before adding this route's loans.
+    pub(in super::super) fn scalar_cell_preimages<'a>(
+        &'a self,
+        cell: CellId,
+        address: &'a AddressSet,
+        observed: &'a ValueAlt,
+    ) -> impl Iterator<Item = usize> + 'a {
+        let route = address
+            .retained_routes()
+            .iter()
+            .find(|(target, _)| *target == cell);
+        self.value_cell(cell)
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, stored)| {
+                if stored.kind.scalar() != observed.kind {
+                    return None;
+                }
+                let same_dependencies = if let Some((_, extra)) = route {
+                    stored
+                        .deps
+                        .iter()
+                        .chain(extra)
+                        .all(|dep| observed.deps.contains(dep))
+                        && observed
+                            .deps
+                            .iter()
+                            .all(|dep| stored.deps.contains(dep) || extra.contains(dep))
+                } else {
+                    stored.deps == observed.deps
+                };
+                same_dependencies.then_some(index)
+            })
+    }
+
+    pub(in super::super) fn condition_exact_scalar(&mut self, cell: CellId, allowed: &[usize]) {
+        let contents = self.layer.contents(cell);
+        if allowed.is_empty() || allowed.len() == contents.len() {
+            return;
+        }
+        let retained = allowed
+            .iter()
+            .map(|&index| contents[index].clone())
+            .collect();
+        self.layer.set_contents(cell, retained);
+        self.invalidate_observations(&[cell], Coverage::Complete);
+    }
+
     /// Select an already represented value of one exact live cell. This is a
     /// restriction of the predecessor, not a write: keep edge permissions,
     /// occurrence evidence, provenance and the cell's storage identity.
@@ -6544,7 +6973,7 @@ impl BorrowState {
         let matches = |cell| {
             cells.iter().any(|&allowed| match (cell, allowed) {
                 (CellId::Projected(a, x), CellId::Projected(b, y)) => {
-                    x == y && self.alloc_paths_may_share(&[a], &[], &[b], &[])
+                    x == y && self.alloc_paths_share_view(&[a], &[], &[b], &[])
                 }
                 _ => cell == allowed,
             })
@@ -6727,6 +7156,30 @@ impl BorrowState {
         }
     }
 
+    /// Reconstruct outgoing shape without writing through another route that
+    /// might represent an overlapping allocation.
+    pub(in super::super) fn publish_route_initialisation(
+        &mut self,
+        store: &TypedStore,
+    ) -> PublicationCarriers {
+        let TypedStore::Write(write) = store else {
+            unreachable!("route cell initialisation requires a projected store");
+        };
+        let mut receipt = PublicationCarriers::default();
+        for &cell in write.addresses.cells() {
+            let CellId::Projected(holder, key) = cell else {
+                unreachable!("a call allocation route has no wrapper slot");
+            };
+            receipt.append(self.record_constructed_value(
+                holder,
+                key,
+                &write.value,
+                write.distinct_occurrence,
+            ));
+        }
+        receipt
+    }
+
     /// Publish a captured payload without re-evaluating the operation's destination.
     pub(in super::super) fn publish_store(
         &mut self,
@@ -6834,8 +7287,9 @@ impl BorrowState {
             alternatives = Cow::Owned(rebased);
         }
         let mut receipt = StoreReceipt::default();
+        let overlaps = self.overlapping_projected_cells(&cells);
         if !alternatives.is_empty() || !self.layer.contents.is_empty() {
-            for &cell in cells.as_ref() {
+            for &cell in cells.iter().chain(&overlaps) {
                 self.publish_cell_contents(
                     cell,
                     &values,
@@ -6904,6 +7358,12 @@ impl BorrowState {
                     ),
                 }
             }
+        }
+        for cell in overlaps {
+            let CellId::Projected(holder, key) = cell else {
+                unreachable!("only projected cells have a call family backing");
+            };
+            self.store_alloc_field_with_views(&[holder], key, &values, &views, false, false);
         }
         if let Some((local, readonly)) = *observer
             && addresses.coverage == Coverage::Complete
@@ -7298,6 +7758,38 @@ impl BorrowState {
         })
     }
 
+    /// Conflict queries compare backing identity at the end of a scoped walk.
+    /// Following another route's outgoing edges would expose its certificate.
+    pub(in super::super) fn alloc_may_reach_typed(
+        &self,
+        ids: &[AllocId],
+        target: AllocId,
+        deep: bool,
+        writable_only: bool,
+    ) -> bool {
+        if self
+            .layer
+            .table
+            .borrow()
+            .call_family_backing(target)
+            .is_none()
+        {
+            return self.alloc_reaches_typed(ids, target, deep, writable_only);
+        }
+        if !deep {
+            let table = self.layer.table.borrow();
+            return ids
+                .iter()
+                .any(|&id| table.call_family_paths_may_share(id, target));
+        }
+        self.alloc_reaches_where(ids, writable_only, |table, current| {
+            self.layer
+                .any_covered_ancestor(table, target, writable_only, |id| {
+                    table.call_family_paths_may_share(current, id)
+                })
+        })
+    }
+
     fn alloc_reaches_where(
         &self,
         from: &[AllocId],
@@ -7361,7 +7853,7 @@ impl BorrowState {
         self.walk_explicit_allocations(from, from_writable, from_writable, |_, id| {
             if roots != 0 {
                 roots -= 1;
-            } else if self.alloc_reaches_typed(other, id, true, other_writable) {
+            } else if self.alloc_may_reach_typed(other, id, true, other_writable) {
                 return ControlFlow::Break(());
             }
             ControlFlow::Continue(())
@@ -7723,7 +8215,7 @@ impl BorrowState {
                 let possible = shares
                     || (could_exist(a)
                         && could_exist(b)
-                        && opposite_state.layer.views_may_share(&table, a, b));
+                        && opposite_state.layer.views_may_share(&table, a, b, true));
                 sharing.pairs.union(a, b, possible);
             }
         }
@@ -8063,6 +8555,8 @@ fn base_local(base: AllocBase) -> Option<usize> {
         | AllocBase::CallWrapperRecent(..)
         | AllocBase::CallWrapperPrior(..)
         | AllocBase::OpaqueCall(..)
+        | AllocBase::TypedCallFamily(..)
+        | AllocBase::RoutedCall(..)
         | AllocBase::CallView(..)
         | AllocBase::CallRowView(..)
         | AllocBase::CallPriorRowView(..)

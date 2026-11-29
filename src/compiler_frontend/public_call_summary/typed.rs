@@ -263,6 +263,13 @@ pub(crate) enum ObjectRef {
     Entry(PortId),
     Exact(ExportPort),
     Family(StorageKind, CanonicalTypeIdentity),
+    RoutedFamily(ExportPort, CanonicalTypeIdentity),
+}
+
+impl ObjectRef {
+    pub(crate) fn is_family(&self) -> bool {
+        matches!(self, Self::Family(..) | Self::RoutedFamily(..))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -369,9 +376,32 @@ fn guards_cover(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Footprint {
-    Locations(Vec<OutputPort>),
+pub(crate) enum OpaqueDestination {
+    Location(OutputPort),
     WritableReach(ReachBound),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum OpaqueSource {
+    Value(PortId),
+    Reach(ReachBound),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct OpaqueSources {
+    pub values: Vec<OpaqueSource>,
+    pub links: Vec<PortId>,
+    pub dependencies: Vec<OpaqueSource>,
+    /// Loans already issued against receivers, independent of carried loans.
+    pub loans: Vec<ReceiverDependency>,
+}
+
+/// A source certificate belongs to one destination, even if actual
+/// substitution makes that destination overlap another clause's.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct OpaqueClause {
+    pub destination: OpaqueDestination,
+    pub sources: OpaqueSources,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -458,7 +488,16 @@ pub(crate) enum FamilyPost {
 pub(crate) enum Coverage {
     #[default]
     Complete,
-    Unresolved(Footprint),
+    Unresolved(Vec<OpaqueClause>),
+}
+
+impl Coverage {
+    pub(crate) fn clauses(&self) -> &[OpaqueClause] {
+        match self {
+            Self::Complete => &[],
+            Self::Unresolved(clauses) => clauses,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -472,18 +511,21 @@ pub(crate) struct Post {
 }
 
 impl Post {
+    fn unresolved_result_slots(&self) -> impl Iterator<Item = usize> + '_ {
+        self.coverage
+            .clauses()
+            .iter()
+            .filter_map(|clause| match &clause.destination {
+                OpaqueDestination::Location(OutputPort::Result(slot)) => Some(*slot),
+                _ => None,
+            })
+    }
+
     fn result_slots(&self) -> impl Iterator<Item = usize> + '_ {
-        let locations = match &self.coverage {
-            Coverage::Unresolved(Footprint::Locations(locations)) => locations.as_slice(),
-            _ => &[],
-        };
         self.results
             .iter()
             .map(|(slot, _)| *slot)
-            .chain(locations.iter().filter_map(|location| match location {
-                OutputPort::Result(slot) => Some(*slot),
-                _ => None,
-            }))
+            .chain(self.unresolved_result_slots())
     }
 
     pub(crate) fn visit_entry_ports(
@@ -511,12 +553,23 @@ impl Post {
                 ports.iter().copied().for_each(&mut *self.0);
             }
 
+            fn opaque_source(&mut self, source: &OpaqueSource) {
+                match source {
+                    OpaqueSource::Value(port) => (self.0)(*port),
+                    OpaqueSource::Reach(bound) => self.ports(&bound.roots),
+                }
+            }
+
             fn route(&mut self, access: &PathAccess, dependencies: &[ReceiverDependency]) {
                 match &access.derived_from {
                     Some(Derivation::Entry(port)) => (self.0)(*port),
                     Some(Derivation::Retained(object)) => self.object(object),
                     None => {}
                 }
+                self.dependencies(dependencies);
+            }
+
+            fn dependencies(&mut self, dependencies: &[ReceiverDependency]) {
                 for dependency in dependencies {
                     match dependency {
                         ReceiverDependency::Known(objects) => {
@@ -581,27 +634,32 @@ impl Post {
         for (_, value) in &self.results {
             walk.value(value);
         }
-        if !include_destinations {
-            if let Coverage::Unresolved(Footprint::WritableReach(bound)) = &self.coverage {
-                walk.ports(&bound.roots);
+        for clause in self.coverage.clauses() {
+            for source in clause
+                .sources
+                .values
+                .iter()
+                .chain(&clause.sources.dependencies)
+            {
+                walk.opaque_source(source);
             }
-            return;
-        }
-        for (object, _, _) in &self.retained {
-            walk.object(object);
-        }
-        match &self.coverage {
-            Coverage::Complete => {}
-            Coverage::Unresolved(Footprint::WritableReach(bound)) => walk.ports(&bound.roots),
-            Coverage::Unresolved(Footprint::Locations(outputs)) => {
-                for output in outputs {
-                    match output {
+            walk.ports(&clause.sources.links);
+            walk.dependencies(&clause.sources.loans);
+            if include_destinations {
+                match &clause.destination {
+                    OpaqueDestination::WritableReach(bound) => walk.ports(&bound.roots),
+                    OpaqueDestination::Location(output) => match output {
                         OutputPort::Result(_) => {}
                         OutputPort::Binding(object) => walk.object(object),
                         OutputPort::Cell(cell) => walk.cell(cell),
                         OutputPort::Family(family) => walk.object(&family.receiver),
-                    }
+                    },
                 }
+            }
+        }
+        if include_destinations {
+            for (object, _, _) in &self.retained {
+                walk.object(object);
             }
         }
     }
@@ -659,6 +717,8 @@ impl Product {
             let Some(next) = upper.next_if(|next| next.support == component.support) else {
                 return false;
             };
+            // A whole post is the unit of containment, including each opaque
+            // destination's source certificate.
             if !sorted_subset(&component.alternatives, &next.alternatives) {
                 return false;
             }
@@ -809,13 +869,7 @@ impl Lane {
                     .iter()
                     .flat_map(|component| &component.alternatives)
                 {
-                    if let Coverage::Unresolved(Footprint::Locations(locations)) = &post.coverage {
-                        for location in locations {
-                            if let OutputPort::Result(slot) = location {
-                                visit(*slot);
-                            }
-                        }
-                    }
+                    post.unresolved_result_slots().for_each(&mut *visit);
                 }
             }
             Self::Decision(test) => {
@@ -1168,6 +1222,16 @@ fn remap_lane(lane: &Lane, ports: &[PortId], supports: &[SupportId]) -> Lane {
             ports.sort_unstable();
         }
 
+        fn opaque_sources(&self, sources: &mut [OpaqueSource]) {
+            for source in &mut *sources {
+                match source {
+                    OpaqueSource::Value(port) => self.port(port),
+                    OpaqueSource::Reach(bound) => self.ports(&mut bound.roots),
+                }
+            }
+            sources.sort_unstable();
+        }
+
         fn object(&self, object: &mut ObjectRef) {
             if let ObjectRef::Entry(port) = object {
                 self.port(port);
@@ -1187,6 +1251,10 @@ fn remap_lane(lane: &Lane, ports: &[PortId], supports: &[SupportId]) -> Lane {
                 Some(Derivation::Retained(object)) => self.object(object),
                 None => {}
             }
+            self.dependencies(dependencies);
+        }
+
+        fn dependencies(&self, dependencies: &mut [ReceiverDependency]) {
             for dependency in &mut *dependencies {
                 match dependency {
                     ReceiverDependency::Known(objects) => {
@@ -1254,22 +1322,23 @@ fn remap_lane(lane: &Lane, ports: &[PortId], supports: &[SupportId]) -> Lane {
             for (object, _, _) in &mut post.retained {
                 self.object(object);
             }
-            match &mut post.coverage {
-                Coverage::Complete => {}
-                Coverage::Unresolved(Footprint::WritableReach(bound)) => {
-                    self.ports(&mut bound.roots);
-                }
-                Coverage::Unresolved(Footprint::Locations(outputs)) => {
-                    for output in &mut *outputs {
-                        match output {
+            if let Coverage::Unresolved(clauses) = &mut post.coverage {
+                for clause in &mut *clauses {
+                    match &mut clause.destination {
+                        OpaqueDestination::WritableReach(bound) => self.ports(&mut bound.roots),
+                        OpaqueDestination::Location(output) => match output {
                             OutputPort::Result(_) => {}
                             OutputPort::Binding(object) => self.object(object),
                             OutputPort::Cell(cell) => self.cell(cell),
                             OutputPort::Family(family) => self.object(&mut family.receiver),
-                        }
+                        },
                     }
-                    outputs.sort_unstable();
+                    self.opaque_sources(&mut clause.sources.values);
+                    self.ports(&mut clause.sources.links);
+                    self.opaque_sources(&mut clause.sources.dependencies);
+                    self.dependencies(&mut clause.sources.loans);
                 }
+                clauses.sort_unstable();
             }
             post.bindings.sort_unstable();
             post.cells.sort_unstable();
@@ -1473,7 +1542,7 @@ impl TypedCallAllocationFacts {
                 return Err(allocation_error("typed call postconditions narrowed"));
             }
             // Explicit result slots are declaration coordinates, unlike guards and
-            // footprints tied to entry ports. Compare may-unresolved coverage by slot.
+            // clauses tied to entry ports. Compare may-unresolved coverage by slot.
             before.visit_unresolved_result_slots(&mut |slot| {
                 unresolved.insert(slot);
             });
@@ -1611,7 +1680,7 @@ impl<L: Layout> LayoutCheck<'_, L> {
         }
     }
 
-    fn exact_endpoint(&self, export: &ExportPort) -> Option<CallEndpoint<L::Type>> {
+    fn export_endpoint(&self, export: &ExportPort) -> Option<CallEndpoint<L::Type>> {
         let (root, path) = match export {
             ExportPort::Result(path) => (
                 self.layout.result(self.error, path.slot),
@@ -1628,8 +1697,8 @@ impl<L: Layout> LayoutCheck<'_, L> {
     fn object(&self, object: &ObjectRef, post: &Post) -> Option<CallEndpoint<L::Type>> {
         match object {
             ObjectRef::Entry(port) => self.entry_type(&self.ports[port.0 as usize]),
-            ObjectRef::Exact(export) => self.exact_endpoint(export),
-            _ => {
+            ObjectRef::Exact(export) => self.export_endpoint(export),
+            ObjectRef::Family(..) | ObjectRef::RoutedFamily(..) => {
                 let index = post
                     .retained
                     .binary_search_by(|(key, _, _)| key.cmp(object))
@@ -1658,15 +1727,19 @@ impl<L: Layout> LayoutCheck<'_, L> {
         self.layout.child(&holder.ty, selector)
     }
 
-    fn bound(&self, bound: &ReachBound, endpoint: impl Fn(&CallEndpoint<L::Type>) -> bool) -> bool {
+    fn bound(
+        &self,
+        bound: &ReachBound,
+        mut endpoint: impl FnMut(&CallEndpoint<L::Type>) -> bool,
+    ) -> bool {
         let mut remaining = BTreeSet::new();
         for ty in &bound.types {
-            let Some(resolved) = self.layout.stable(ty).filter(&endpoint) else {
+            let Some(resolved) = self.layout.stable(ty).filter(&mut endpoint) else {
                 return false;
             };
             remaining.insert(resolved.ty);
         }
-        let mut pending: Vec<_> = bound
+        let pending = bound
             .roots
             .iter()
             .filter_map(|port| {
@@ -1674,19 +1747,122 @@ impl<L: Layout> LayoutCheck<'_, L> {
                 (bound.region != ReachKind::Referent || root.allocation).then(|| root.ty.clone())
             })
             .collect();
+        self.reaches_types(pending, remaining, bound.region != ReachKind::Cell)
+    }
+
+    fn reaches_types(
+        &self,
+        mut pending: Vec<L::Type>,
+        mut remaining: BTreeSet<L::Type>,
+        descend: bool,
+    ) -> bool {
         let mut visited = BTreeSet::new();
         while let Some(ty) = pending.pop() {
             remaining.remove(&ty);
             if remaining.is_empty() {
                 return true;
             }
-            if bound.region != ReachKind::Cell && !visited.contains(&ty) {
+            if descend && visited.insert(ty.clone()) {
                 self.layout
                     .children(&ty, &mut |child| pending.push(child.ty));
-                visited.insert(ty);
             }
         }
         false
+    }
+
+    fn opaque_bound(
+        &self,
+        bound: &ReachBound,
+        endpoint: impl FnMut(&CallEndpoint<L::Type>) -> bool,
+    ) -> bool {
+        (bound.region != ReachKind::Referent
+            || bound
+                .roots
+                .iter()
+                .all(|port| self.entries[port.0 as usize].allocation))
+            && self.bound(bound, endpoint)
+    }
+
+    fn opaque_values(&self, sources: &[OpaqueSource], target: &CallEndpoint<L::Type>) -> bool {
+        let mut reachable = None;
+        let mut relevant = |source: &CallEndpoint<L::Type>| {
+            source.ty == target.ty
+                || reachable
+                    .get_or_insert_with(|| {
+                        let mut visited = BTreeSet::new();
+                        let mut pending = Vec::new();
+                        self.layout
+                            .children(&target.ty, &mut |child| pending.push(child.ty));
+                        while let Some(ty) = pending.pop() {
+                            if !visited.contains(&ty) {
+                                self.layout
+                                    .children(&ty, &mut |child| pending.push(child.ty));
+                                visited.insert(ty);
+                            }
+                        }
+                        visited
+                    })
+                    .contains(&source.ty)
+        };
+        sources.iter().all(|source| match source {
+            OpaqueSource::Value(port) => relevant(&self.entries[port.0 as usize]),
+            OpaqueSource::Reach(bound) => self.opaque_bound(bound, &mut relevant),
+        })
+    }
+
+    fn opaque_clause(&self, clause: &OpaqueClause, post: &Post) -> bool {
+        let sources = &clause.sources;
+        if !self.dependencies(&sources.loans, post)
+            || !sources.dependencies.iter().all(|source| match source {
+                OpaqueSource::Value(_) => true,
+                OpaqueSource::Reach(bound) => self.opaque_bound(bound, |_| true),
+            })
+        {
+            return false;
+        }
+        match &clause.destination {
+            OpaqueDestination::Location(location) => {
+                let target = match location {
+                    OutputPort::Binding(wrapper) => self.object(wrapper, post),
+                    OutputPort::Cell(cell) => self.cell(cell, post),
+                    OutputPort::Family(family) => {
+                        self.field(&family.receiver, family.selector, post)
+                    }
+                    OutputPort::Result(slot) => self.layout.result(self.error, *slot),
+                };
+                target.is_some_and(|target| {
+                    (sources.links.is_empty()
+                        || matches!(location, OutputPort::Binding(_))
+                            && sources
+                                .links
+                                .iter()
+                                .all(|port| self.entries[port.0 as usize].ty == target.ty))
+                        && self.opaque_values(&sources.values, &target)
+                })
+            }
+            OpaqueDestination::WritableReach(bound) => {
+                self.opaque_bound(bound, |target| self.opaque_values(&sources.values, target))
+                    && sources.links.iter().all(|source| {
+                        self.opaque_reach_can_link(bound, &self.entries[source.0 as usize].ty)
+                    })
+            }
+        }
+    }
+
+    fn opaque_reach_can_link(&self, bound: &ReachBound, ty: &L::Type) -> bool {
+        bound.region == ReachKind::EntryStructure
+            && bound
+                .types
+                .iter()
+                .any(|identity| self.layout.matches_identity(ty, identity))
+            && bound.roots.iter().any(|root| {
+                let binding = match &self.ports[root.0 as usize] {
+                    EntryPort::Wrapper(_) | EntryPort::Immediate(_) => true,
+                    EntryPort::Value { path, .. } => path.is_empty(),
+                    EntryPort::Terminal(_) | EntryPort::Edge(..) => false,
+                };
+                binding && &self.entries[root.0 as usize].ty == ty
+            })
     }
 
     fn dependencies(&self, dependencies: &[ReceiverDependency], post: &Post) -> bool {
@@ -1729,7 +1905,7 @@ impl<L: Layout> LayoutCheck<'_, L> {
     fn validate_retained(&self, post: &Post) -> Result<(), InfrastructureFailure> {
         for (object, kind, stable) in &post.retained {
             let valid = match object {
-                ObjectRef::Exact(export) => self.exact_endpoint(export).is_some_and(|endpoint| {
+                ObjectRef::Exact(export) => self.export_endpoint(export).is_some_and(|endpoint| {
                     (*kind == StorageKind::Wrapper || endpoint.allocation)
                         && self.layout.matches_identity(&endpoint.ty, stable)
                 }),
@@ -1737,6 +1913,30 @@ impl<L: Layout> LayoutCheck<'_, L> {
                     .layout
                     .stable(stable)
                     .is_some_and(|endpoint| *kind == StorageKind::Wrapper || endpoint.allocation),
+                ObjectRef::RoutedFamily(anchor, _) => {
+                    let endpoint = self.export_endpoint(anchor);
+                    let family = self.layout.stable(stable).filter(|ty| ty.allocation);
+                    endpoint.zip(family).is_some_and(|(endpoint, family)| {
+                        // Only an elided suffix can change the type below the anchor.
+                        let descend = match anchor {
+                            ExportPort::Result(path) => {
+                                path.path.last().is_some_and(|key| key.is_collapsed())
+                            }
+                            ExportPort::Cell(path) => {
+                                path.path.last().is_some_and(|key| key.is_collapsed())
+                            }
+                            ExportPort::Binding(_) | ExportPort::PrivateTerminal(_) => true,
+                        };
+                        endpoint.allocation
+                            && (endpoint.ty == family.ty
+                                || descend
+                                    && self.reaches_types(
+                                        vec![endpoint.ty],
+                                        BTreeSet::from([family.ty]),
+                                        true,
+                                    ))
+                    })
+                }
                 ObjectRef::Entry(_) => false,
             };
             if !valid {
@@ -1813,26 +2013,11 @@ impl<L: Layout> LayoutCheck<'_, L> {
             "result payload",
         )?;
         require(
-            match &post.coverage {
-                Coverage::Complete => true,
-                Coverage::Unresolved(Footprint::WritableReach(bound)) => {
-                    self.bound(bound, |_| true)
-                }
-                Coverage::Unresolved(Footprint::Locations(locations)) => {
-                    locations.iter().all(|location| {
-                        match location {
-                            OutputPort::Binding(wrapper) => self.object(wrapper, post),
-                            OutputPort::Cell(cell) => self.cell(cell, post),
-                            OutputPort::Family(family) => {
-                                self.field(&family.receiver, family.selector, post)
-                            }
-                            OutputPort::Result(slot) => self.layout.result(self.error, *slot),
-                        }
-                        .is_some()
-                    })
-                }
-            },
-            "uncertainty footprint",
+            post.coverage
+                .clauses()
+                .iter()
+                .all(|clause| self.opaque_clause(clause, post)),
+            "opaque destination or source certificate",
         )
     }
 
@@ -2042,21 +2227,23 @@ impl Shape<'_> {
                         ));
                     }
                 }
-                if let Coverage::Unresolved(Footprint::Locations(bounds)) = &post.coverage {
-                    for location in bounds {
-                        let location =
-                            Self::canonical_location(location.clone(), facts, &equivalents);
-                        if owners
-                            .insert(location, component.support)
-                            .is_some_and(|owner| owner != component.support)
-                        {
-                            return Err(allocation_error(
-                                "typed uncertainty crosses support ownership",
-                            ));
+                for clause in post.coverage.clauses() {
+                    let bound = match &clause.destination {
+                        OpaqueDestination::Location(location) => {
+                            let location =
+                                Self::canonical_location(location.clone(), facts, &equivalents);
+                            if owners
+                                .insert(location, component.support)
+                                .is_some_and(|owner| owner != component.support)
+                            {
+                                return Err(allocation_error(
+                                    "typed uncertainty crosses support ownership",
+                                ));
+                            }
+                            continue;
                         }
-                    }
-                }
-                if let Coverage::Unresolved(Footprint::WritableReach(bound)) = &post.coverage {
+                        OpaqueDestination::WritableReach(bound) => bound,
+                    };
                     for &root in &bound.roots {
                         if let Some(location) =
                             self.reach_root_location(root, bound.region, facts, &equivalents)
@@ -2419,6 +2606,24 @@ impl Shape<'_> {
                     ObjectRef::Family(family_kind, family_type) => {
                         family_kind == kind && family_type == ty
                     }
+                    ObjectRef::RoutedFamily(anchor, family_type) => {
+                        let finite = |path: &[CallField]| {
+                            path.iter()
+                                .take(path.len().saturating_sub(1))
+                                .all(|selector| !selector.is_collapsed())
+                        };
+                        *kind == StorageKind::Allocation
+                            && family_type == ty
+                            && match anchor {
+                                ExportPort::Result(path) => path.slot < slots && finite(&path.path),
+                                ExportPort::Binding(param) | ExportPort::PrivateTerminal(param) => {
+                                    *param < self.parameters.len()
+                                }
+                                ExportPort::Cell(path) => {
+                                    path.index < self.parameters.len() && finite(&path.path)
+                                }
+                            }
+                    }
                     ObjectRef::Entry(_) => false,
                 })
     }
@@ -2449,13 +2654,13 @@ impl Shape<'_> {
                     StorageKind::Allocation => IdentityKind::Allocation,
                 },
             ),
-            ObjectRef::Exact(_) | ObjectRef::Family(..) => post
+            ObjectRef::Exact(_) | ObjectRef::Family(..) | ObjectRef::RoutedFamily(..) => post
                 .retained
                 .binary_search_by(|(key, _, _)| key.cmp(reference))
                 .ok()
                 .is_some_and(|index| post.retained[index].1 == kind),
         };
-        let singleton = |reference: &ObjectRef| !matches!(reference, ObjectRef::Family(..));
+        let singleton = |reference: &ObjectRef| !reference.is_family();
         let writable = |reference: &ObjectRef| match reference {
             ObjectRef::Entry(port) => writable_port(*port),
             _ => true,
@@ -2548,19 +2753,63 @@ impl Shape<'_> {
                 && alternatives.iter().flatten().all(value)
         };
         let result = |slot| slot < slots;
+        let readable_value = |port| {
+            matches!(
+                self.port(port),
+                Some(EntryPort::Value { .. } | EntryPort::Immediate(_))
+            )
+        };
+        let source_reach = |bound: &ReachBound| {
+            reach(bound, false)
+                && (bound.region != ReachKind::Cell
+                    || bound
+                        .roots
+                        .iter()
+                        .all(|&port| self.identity(port, IdentityKind::Cell)))
+        };
+        let opaque_sources = |sources: &OpaqueSources| {
+            strictly_sorted(&sources.values)
+                && sources.values.iter().all(|source| match source {
+                    OpaqueSource::Value(port) => readable_value(*port),
+                    OpaqueSource::Reach(bound) => source_reach(bound),
+                })
+                && strictly_sorted(&sources.links)
+                && sources.links.iter().all(|&port| {
+                    matches!(self.port(port), Some(EntryPort::Wrapper(_)))
+                        || self.identity(port, IdentityKind::Cell)
+                })
+                && strictly_sorted(&sources.dependencies)
+                && sources.dependencies.iter().all(|source| match source {
+                    OpaqueSource::Value(port) => self.port(*port).is_some(),
+                    OpaqueSource::Reach(bound) => source_reach(bound),
+                })
+                && dependencies(&sources.loans)
+        };
         let coverage = match &post.coverage {
             Coverage::Complete => true,
-            Coverage::Unresolved(Footprint::WritableReach(bound)) => reach(bound, true),
-            Coverage::Unresolved(Footprint::Locations(locations)) => {
-                !locations.is_empty()
-                    && strictly_sorted(locations)
-                    && locations.iter().all(|location| match location {
-                        OutputPort::Result(slot) => result(*slot),
-                        OutputPort::Binding(wrapper) => {
-                            object(wrapper, StorageKind::Wrapper) && writable(wrapper)
-                        }
-                        OutputPort::Cell(target) => cell(target, true),
-                        OutputPort::Family(port) => family(port),
+            Coverage::Unresolved(clauses) => {
+                !clauses.is_empty()
+                    && strictly_sorted(clauses)
+                    && clauses.iter().all(|clause| {
+                        let valid_destination = match &clause.destination {
+                            OpaqueDestination::WritableReach(bound) => {
+                                reach(bound, true)
+                                    && (bound.region != ReachKind::Cell
+                                        || bound.roots.iter().all(|&port| {
+                                            matches!(self.port(port), Some(EntryPort::Wrapper(_)))
+                                                || self.identity(port, IdentityKind::Cell)
+                                        }))
+                            }
+                            OpaqueDestination::Location(location) => match location {
+                                OutputPort::Result(slot) => result(*slot),
+                                OutputPort::Binding(wrapper) => {
+                                    object(wrapper, StorageKind::Wrapper) && writable(wrapper)
+                                }
+                                OutputPort::Cell(target) => cell(target, true),
+                                OutputPort::Family(port) => family(port),
+                            },
+                        };
+                        valid_destination && opaque_sources(&clause.sources)
                     })
             }
         };

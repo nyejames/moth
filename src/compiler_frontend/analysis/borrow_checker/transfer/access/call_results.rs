@@ -8,6 +8,7 @@ use super::{CallArgumentTransfer, CallTransferContext};
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 #[cfg(feature = "detailed_timers")]
 use crate::compiler_frontend::analysis::borrow_checker::BorrowTiming;
+use crate::compiler_frontend::analysis::borrow_checker::state::remap_dependencies;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
     AddressSet, AllocId, AllocationRetirement, BindingAlt, BindingTarget, BorrowState, CellId,
     Coverage, DependencySet, FamilyMember, FieldKey, OrderKey, Origin, PlaceResolution,
@@ -68,6 +69,32 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn capture_boundary_v
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) enum BoundaryChoice {
+    Cell(CellId),
+    View(AllocId),
+    Expression(HirValueId),
+}
+
+pub(in crate::compiler_frontend::analysis::borrow_checker) fn boundary_choice(
+    context: &BorrowTransferContext<'_>,
+    view: super::super::super::OperationView<'_>,
+    state: &BorrowState,
+    expression: HirValueId,
+    capture: &CapturedValue,
+) -> (BoundaryChoice, Option<AddressSet>) {
+    if let HirExpressionKind::Load(place) = &context.expressions.expression(expression).kind
+        && let Some(place) = resolve_place(view, state, context.expressions, place)
+        && let Some(cell) = place.address.definite()
+    {
+        return (BoundaryChoice::Cell(cell), Some(place.address));
+    }
+    if let [id] = capture.views.as_slice() {
+        return (BoundaryChoice::View(*id), None);
+    }
+    (BoundaryChoice::Expression(expression), None)
+}
+
 /// Canonical predecessor observations. A wrapper, its terminal cell and its
 /// value are independent observations, even when they share one local spelling.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,6 +104,9 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct EntryCapture {
     pub role: Option<typed::Role>,
     pub writable: Option<bool>,
     pub address: Option<AddressSet>,
+    /// This port observes a cell; intermediate wrapper facts are for guards,
+    /// not targets that a certificate may link or rebind.
+    pub cell_only: bool,
     pub route_wrapper: Option<WrapperId>,
     pub value: CapturedValue,
     pub allocation_coverage: Option<Coverage>,
@@ -256,6 +286,7 @@ pub(super) fn capture_typed_actuals(
             let mut capture = EntryCapture {
                 ty: Some(ty),
                 value: actual.value.clone(),
+                cell_only: matches!(port, EntryPort::Terminal(_)),
                 derivation_roots,
                 ..Default::default()
             };
@@ -381,6 +412,7 @@ pub(super) fn capture_typed_actuals(
                 &captured[holder.0 as usize],
                 *selector,
             )?;
+            captured[at].cell_only = true;
         }
     }
     Ok(captured)
@@ -451,6 +483,7 @@ impl Default for EntryCapture {
             role: None,
             writable: None,
             address: None,
+            cell_only: false,
             route_wrapper: None,
             value: CapturedValue::default(),
             allocation_coverage: None,
@@ -480,7 +513,6 @@ impl CallReachLayouts {
             Rc::new(ReachLayout {
                 types: Rc::clone(&self.types),
                 error,
-                scope: 1,
             })
         }))
     }
@@ -496,7 +528,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct TypedCallCache
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseActuals {
     entries: InlineVec<EntryCapture>,
     parameters: InlineVec<TypeId>,
-    basis: Rc<[typed::Predicate]>,
+    basis: Option<Rc<[typed::Predicate]>>,
     selection: Option<Box<[typed::SupportId]>>,
 }
 
@@ -535,10 +567,6 @@ impl MatchInput for CallerMatch<'_, '_> {
         boundary_child(self.context, holder, selector)
             .ok()
             .map(|(key, _)| key)
-    }
-
-    fn entry_count(&self) -> usize {
-        self.actuals.len()
     }
 
     fn reach_layout(&self) -> Option<&Rc<ReachLayout>> {
@@ -601,16 +629,21 @@ pub(super) fn prepare_sparse_actuals(
     parameters: InlineVec<TypeId>,
     facts: &typed::TypedCallAllocationFacts,
 ) -> Result<Rc<SparseActuals>, BorrowCheckError> {
-    let context = input.context;
-    // The context borrows one immutable set of installed summaries. Its site
-    // key names a fixed declaration and port table, not a delivered lane.
-    let site = (input.block_id, input.current_order);
-    let mut bases = context.typed_call_cache.bases.borrow_mut();
-    let basis = Rc::clone(
-        bases
-            .entry(site)
-            .or_insert_with(|| presentation_basis(&facts.ports, &entries).into()),
-    );
+    let unguarded =
+        |lane: &typed::Lane| matches!(lane, typed::Lane::Bottom | typed::Lane::Returning(_));
+    let basis = (!(unguarded(&facts.success) && unguarded(&facts.error))
+        || entries.len() >= 2 && entries.iter().any(has_sparse_identity_choices))
+    .then(|| {
+        // The context borrows one immutable set of installed summaries. Its site
+        // key names a fixed declaration and port table, not a delivered lane.
+        let site = (input.block_id, input.current_order);
+        let mut bases = input.context.typed_call_cache.bases.borrow_mut();
+        Rc::clone(
+            bases
+                .entry(site)
+                .or_insert_with(|| presentation_basis(&facts.ports, &entries).into()),
+        )
+    });
     Ok(Rc::new(SparseActuals {
         entries,
         parameters,
@@ -643,7 +676,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_sparse_call(
             visit_sparse_tuples(
                 matched,
                 &call.lane,
-                &actuals.basis,
+                actuals.basis.as_deref().unwrap_or_default(),
                 selection,
                 |presentation, posts| {
                     if let Some(conditions) = presentation.exact_conditions() {
@@ -675,7 +708,7 @@ fn post_needs_reach_layout(post: &typed::Post) -> bool {
         || post
             .retained
             .iter()
-            .any(|(object, _, _)| matches!(object, typed::ObjectRef::Family(..)))
+            .any(|(object, _, _)| object.is_family())
         || post.bindings.iter().any(|(_, edit)| match edit {
             BindingPost::OwnSlot => false,
             BindingPost::Link(_, route) | BindingPost::Projected(_, route) => {
@@ -767,18 +800,28 @@ fn with_call_match<R>(
         )
     });
     let reach_only = selection == Some(&[]);
-    let mut needs_layout = !sparse;
+    let mut needs_layout = false;
     let mut retained = RetainedTypes::new();
     if !reach_only {
         lane.visit_compatible(
             |_| Ok::<_, BorrowCheckError>(None),
-            |_, product| {
-                for post in selected_components(product, selection)
-                    .flat_map(|component| &component.alternatives)
-                {
-                    needs_layout = needs_layout || post_needs_reach_layout(post);
-                    for (object, kind, identity) in &post.retained {
-                        retained.entry(object).or_insert((*kind, identity));
+            |guard, product| {
+                for component in selected_components(product, selection) {
+                    let isolate_results =
+                        !sparse && (component.alternatives.len() > 1 || !guard.is_empty());
+                    for post in &component.alternatives {
+                        needs_layout = needs_layout
+                            || post_needs_reach_layout(post)
+                            || isolate_results
+                                && post.results.iter().any(|(_, value)| {
+                                    matches!(
+                                        value.source,
+                                        typed::ValueSource::Allocation(typed::ObjectRef::Exact(_))
+                                    )
+                                });
+                        for (object, kind, identity) in &post.retained {
+                            retained.entry(object).or_insert((*kind, identity));
+                        }
                     }
                 }
                 Ok(())
@@ -803,18 +846,23 @@ fn with_call_match<R>(
                 identity,
                 reach.as_ref().map(|layout| &*layout.types),
             )?;
-            let summarized = matches!(object, typed::ObjectRef::Family(..));
-            let node = state.call_export_coordinate(object);
+            let summarized = object.is_family();
             let capture = match kind {
                 typed::StorageKind::Allocation => {
-                    let id = state.call_site_id(
-                        order,
-                        error,
-                        node,
-                        summarized,
-                        block,
-                        operations.block_successors,
-                    );
+                    let id = if let typed::ObjectRef::RoutedFamily(anchor, _) = object {
+                        state.routed_call_family_id(order, error, anchor, ty.0)
+                    } else if summarized {
+                        state.typed_call_family_id(order, error, ty.0)
+                    } else {
+                        state.call_site_id(
+                            order,
+                            error,
+                            state.call_export_coordinate(object),
+                            false,
+                            block,
+                            operations.block_successors,
+                        )
+                    };
                     EntryCapture {
                         value: CapturedValue::new(
                             vec![StoredValue { id, writable: true }],
@@ -830,7 +878,7 @@ fn with_call_match<R>(
                     let id = state.call_wrapper_id(
                         order,
                         error,
-                        node,
+                        state.call_export_coordinate(object),
                         summarized,
                         block,
                         operations.block_successors,
@@ -1295,12 +1343,8 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) trait MatchInput {
     fn entry(&self, port: typed::PortId) -> Option<&EntryCapture>;
     fn retained(&self, object: &typed::ObjectRef) -> Option<&EntryCapture>;
     fn field(&self, holder: TypeId, selector: CallField) -> Option<FieldKey>;
-    fn entry_count(&self) -> usize;
-    fn opaque_source_ports(&self) -> Option<&[typed::PortId]> {
-        None
-    }
-
-    fn uncertain_effects(&self, _footprint: &typed::Footprint) -> Option<&CapturedUncertainty> {
+    #[cfg(test)]
+    fn uncertain_effects(&self, _clause: &typed::OpaqueClause) -> Option<&CapturedUncertainty> {
         None
     }
     fn reach_layout(&self) -> Option<&Rc<ReachLayout>> {
@@ -1316,9 +1360,6 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) trait MatchInput {
     fn result_type(&self, _slot: usize) -> Option<TypeId> {
         None
     }
-    fn allocation_type(&self, _value: AllocId) -> Option<TypeId> {
-        None
-    }
 }
 
 #[cfg(test)]
@@ -1326,7 +1367,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct ExplicitMatchI
     pub state: &'a BorrowState,
     pub entries: &'a [EntryCapture],
     pub retained: &'a [(typed::ObjectRef, EntryCapture)],
-    pub uncertainty: &'a [(typed::Footprint, CapturedUncertainty)],
+    pub uncertainty: &'a [(typed::OpaqueClause, CapturedUncertainty)],
 }
 
 #[cfg(test)]
@@ -1337,10 +1378,6 @@ impl MatchInput for ExplicitMatchInput<'_> {
 
     fn entry(&self, port: typed::PortId) -> Option<&EntryCapture> {
         self.entries.get(port.0 as usize)
-    }
-
-    fn entry_count(&self) -> usize {
-        self.entries.len()
     }
 
     fn retained(&self, object: &typed::ObjectRef) -> Option<&EntryCapture> {
@@ -1358,10 +1395,10 @@ impl MatchInput for ExplicitMatchInput<'_> {
         })
     }
 
-    fn uncertain_effects(&self, footprint: &typed::Footprint) -> Option<&CapturedUncertainty> {
+    fn uncertain_effects(&self, clause: &typed::OpaqueClause) -> Option<&CapturedUncertainty> {
         self.uncertainty
             .iter()
-            .find_map(|(key, value)| (key == footprint).then_some(value))
+            .find_map(|(key, value)| (key == clause).then_some(value))
     }
 }
 
@@ -1400,6 +1437,12 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) enum CapturedEdit {
         replace: Replacement,
         members: Vec<FamilyMember>,
     },
+    RouteCell(TypedStore),
+    RouteFamily {
+        receivers: Vec<AllocId>,
+        key: FieldKey,
+        members: Vec<FamilyMember>,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1407,7 +1450,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct CapturedUncert
     pub bindings: Vec<CapturedBinding>,
     pub edits: Vec<CapturedEdit>,
     pub results: Vec<(usize, CapturedValue)>,
-    pub reach: Option<CapturedReach>,
+    pub reaches: Vec<CapturedReach>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1421,17 +1464,24 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct ReachType {
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct ReachLayout {
     pub types: Rc<ReachTypes>,
     pub error: bool,
-    pub scope: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct CapturedReach {
-    bound: typed::ReachBound,
+    destination: typed::OpaqueDestination,
     layout: Rc<ReachLayout>,
     roots: Vec<EntryCapture>,
-    sources: Vec<(TypeId, CapturedValue)>,
+    sources: CapturedSources,
     locations: Vec<(TypeId, AddressSet)>,
     results: Vec<(usize, TypeId)>,
+}
+
+/// A clause reads the matched predecessor, not stores made by its known
+/// prefix or by another opaque destination in the tuple.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct CapturedSources {
+    values: FxHashMap<TypeId, CapturedValue>,
+    dependencies: DependencySet,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1629,6 +1679,33 @@ impl CapturedPosts for InlineVec<CapturedPost> {
             }
             tuple => tuple,
         };
+        if tuple.iter().any(|post| post.uncertainty.is_some()) {
+            // Capture destination reach once over the whole known prefix.
+            // In particular, an aliased suffix must not discover the fresh
+            // graph allocated by a sibling certificate.
+            let prefixes: InlineVec<_> = match tuple {
+                Cow::Owned(rows) => rows
+                    .into_iter()
+                    .map(|post| CapturedPost::apply_prefix(Cow::Owned(post), state, order))
+                    .collect(),
+                Cow::Borrowed(rows) => rows
+                    .iter()
+                    .map(|post| CapturedPost::apply_prefix(Cow::Borrowed(post), state, order))
+                    .collect(),
+            };
+            let targets = prefixes
+                .iter()
+                .map(|prefix| prefix.writable_targets(state, mutable))
+                .collect::<Result<InlineVec<_>, InfrastructureFailure>>()?;
+            let (mut results, mut receipt) = (Vec::new(), PublicationCarriers::default());
+            for (prefix, targets) in prefixes.into_iter().zip(targets) {
+                let (mut captured, publication) = prefix.finish(targets, state, mutable, order);
+                results.append(&mut captured);
+                receipt.append(publication);
+            }
+            results.sort_unstable_by_key(|result| result.slot);
+            return Ok((results, receipt));
+        }
         let (mut results, mut publication) = (Vec::new(), PublicationCarriers::default());
         let mut apply = |post| {
             let (mut captured, receipt) = CapturedPost::apply_post(post, state, mutable, order)?;
@@ -1676,6 +1753,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseTuple {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) enum GuardCondition {
     Allocation(CellId, SmallSet<AllocId>),
+    Scalar(CellId, SmallSet<usize>),
     Binding(WrapperId, SmallSet<BindingTarget>),
 }
 
@@ -1688,6 +1766,7 @@ impl GuardCondition {
             Self::Allocation(cell, allowed) => {
                 state.condition_exact_allocation(*cell, allowed.as_slice())
             }
+            Self::Scalar(cell, allowed) => state.condition_exact_scalar(*cell, allowed.as_slice()),
             Self::Binding(wrapper, allowed) => {
                 state.condition_exact_binding(*wrapper, allowed.as_slice())
             }
@@ -2026,8 +2105,160 @@ fn visit_sparse_product<'rows, I: MatchInput>(
         }
         return Ok(());
     }
+    // A value transported to several outputs is one observation, not a
+    // separate choice at each result, replacement or family edit.
+    let mut ports = InlineVec::Empty;
+    for post in rows.iter() {
+        let values = post
+            .results
+            .iter()
+            .map(|(_, value)| value)
+            .chain(post.cells.iter().flat_map(|(_, edit)| match edit {
+                typed::CellPost::Replace(values) | typed::CellPost::WeakJoin(values) => {
+                    values.iter().flatten()
+                }
+            }))
+            .chain(post.families.iter().flat_map(|(_, edit)| match edit {
+                typed::FamilyPost::Extend(members) | typed::FamilyPost::ReplaceAll(members) => {
+                    members.iter().map(|(value, _)| value)
+                }
+            }));
+        for value in values {
+            use typed::{ObjectRef, ScalarSource, ValueSource};
+            let (port, kind) = match value.source {
+                ValueSource::Allocation(ObjectRef::Entry(port)) => {
+                    (port, TransportKind::Allocation)
+                }
+                ValueSource::Scalar(ScalarSource::EntryValue(port)) => {
+                    (port, TransportKind::Scalar)
+                }
+                _ => continue,
+            };
+            if !ports.contains(&(port, kind))
+                && input.entry(port).is_some_and(|entry| match kind {
+                    TransportKind::Allocation => {
+                        has_identity_choices(entry, typed::IdentityKind::Allocation)
+                            && entry
+                                .value
+                                .alternatives
+                                .iter()
+                                .all(|alt| matches!(alt.kind, PayloadKind::Allocation(_)))
+                    }
+                    TransportKind::Scalar => {
+                        entry.value.alternatives.len() > 1
+                            && entry
+                                .address
+                                .as_ref()
+                                .is_none_or(|address| address.may_coverage() == Coverage::Complete)
+                            && entry.value.alternatives.iter().all(|alt| {
+                                alt.kind == PayloadKind::Scalar
+                                    && alt
+                                        .deps
+                                        .iter()
+                                        .all(|dep| dep.coverage == Coverage::Complete)
+                            })
+                    }
+                })
+            {
+                ports.push((port, kind));
+            }
+        }
+    }
+    if ports.is_empty() {
+        capture_sparse_tuple(input, rows, visit)
+    } else {
+        visit_sparse_values(input, &ports, &mut InlineVec::Empty, &mut |presentation| {
+            capture_sparse_tuple(presentation, rows, visit)
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TransportKind {
+    Allocation,
+    Scalar,
+}
+
+#[derive(Clone, Copy)]
+enum TransportChoice {
+    Allocation(AllocId),
+    Scalar(usize),
+}
+
+fn visit_sparse_values<I: MatchInput>(
+    input: &GuardPresentation<'_, I>,
+    ports: &[(typed::PortId, TransportKind)],
+    chosen: &mut InlineVec<(typed::PortId, TransportChoice)>,
+    visit: &mut impl FnMut(&GuardPresentation<'_, I>) -> Result<(), InfrastructureFailure>,
+) -> Result<(), InfrastructureFailure> {
+    let Some((&(port, kind), rest)) = ports.split_first() else {
+        let mut entries = input.entries.clone();
+        for &(port, choice) in chosen.iter() {
+            let entry = entries
+                .entry(port)
+                .or_insert_with(|| input.entry(port).unwrap().clone());
+            match choice {
+                TransportChoice::Allocation(id) => {
+                    entry.value.values.retain(|value| value.id == id);
+                    entry.value.alternatives.retain(
+                        |alt| matches!(alt.kind, PayloadKind::Allocation(value) if value.id == id),
+                    );
+                    // A view may still stand for multiple pre-choice allocations.
+                    entry.value.views.retain(|&view| view == id);
+                }
+                TransportChoice::Scalar(index) => {
+                    let alternative = entry.value.alternatives.swap_remove(index);
+                    entry.value.alternatives.clear();
+                    entry.value.alternatives.push(alternative);
+                }
+            }
+        }
+        return visit(&GuardPresentation {
+            input: input.input,
+            entries,
+        });
+    };
+    let entry = required(input.entry(port))?;
+    if kind == TransportKind::Scalar {
+        for index in 0..entry.value.alternatives.len() {
+            chosen.push((port, TransportChoice::Scalar(index)));
+            visit_sparse_values(input, rest, chosen, visit)?;
+            chosen.pop();
+        }
+        return Ok(());
+    }
+    let shared = chosen.iter().find_map(|&(prior, choice)| {
+        let TransportChoice::Allocation(id) = choice else { return None };
+        let prior = input.entry(prior)?;
+        let same_cell = entry.address.as_ref().and_then(AddressSet::definite).is_some_and(|cell| {
+            prior.address.as_ref().and_then(AddressSet::definite) == Some(cell)
+        });
+        (same_cell || matches!(entry.value.views.as_slice(), [view] if prior.value.views.as_slice() == [*view]))
+            .then_some(id)
+    });
+    let mut previous = None;
+    for value in &entry.value.values {
+        if previous == Some(value.id) || shared.is_some_and(|id| value.id != id) {
+            continue;
+        }
+        previous = Some(value.id);
+        chosen.push((port, TransportChoice::Allocation(value.id)));
+        visit_sparse_values(input, rest, chosen, visit)?;
+        chosen.pop();
+    }
+    Ok(())
+}
+
+fn capture_sparse_tuple<I: MatchInput>(
+    input: &GuardPresentation<'_, I>,
+    rows: &[&typed::Post],
+    visit: &mut impl FnMut(
+        &GuardPresentation<'_, I>,
+        InlineVec<CapturedPost>,
+    ) -> Result<(), InfrastructureFailure>,
+) -> Result<(), InfrastructureFailure> {
     let mut tuple = InlineVec::Empty;
-    for &post in rows.iter() {
+    for &post in rows {
         #[cfg(feature = "benchmark_counters")]
         add_frontend_counter(FrontendCounter::BorrowCapturePostVisits, 1);
         tuple.push(capture_typed_post(input, post)?);
@@ -2421,6 +2652,30 @@ impl<I: MatchInput> GuardPresentation<'_, I> {
                     }
                 }
             }
+            if let [observed] = selected.value.alternatives.as_slice()
+                && observed.kind == PayloadKind::Scalar
+                && original.value.alternatives.len() > 1
+                && let Some(address) = &original.address
+                && let Some(cell) = address.definite()
+            {
+                let state = self.input.state();
+                let mut allowed: SmallSet<_> = state
+                    .scalar_cell_preimages(cell, address, observed)
+                    .collect();
+                if !allowed.as_slice().is_empty() {
+                    if let Some(GuardCondition::Scalar(_, old)) = conditions.iter_mut().find(|condition|
+                        matches!(condition, GuardCondition::Scalar(other, _) if *other == cell))
+                    {
+                        allowed = allowed.as_slice().iter().copied().filter(|index| old.as_slice().contains(index)).collect();
+                        if allowed.as_slice().is_empty() {
+                            return None;
+                        }
+                        *old = allowed;
+                    } else if allowed.as_slice().len() < state.value_cell(cell).len() {
+                        conditions.push(GuardCondition::Scalar(cell, allowed));
+                    }
+                }
+            }
             if original.allocation_coverage != Some(Coverage::Complete)
                 || selected.allocation_coverage != Some(Coverage::Complete)
                 || original.value.values.len() <= selected.value.values.len()
@@ -2444,8 +2699,9 @@ impl<I: MatchInput> GuardPresentation<'_, I> {
             }
         }
         conditions.sort_unstable_by_key(|condition| match condition {
-            GuardCondition::Allocation(cell, _) => (*cell, false),
-            GuardCondition::Binding(wrapper, _) => (CellId::Slot(*wrapper), true),
+            GuardCondition::Allocation(cell, _) => (*cell, 0),
+            GuardCondition::Scalar(cell, _) => (*cell, 1),
+            GuardCondition::Binding(wrapper, _) => (CellId::Slot(*wrapper), 2),
         });
         Some(conditions)
     }
@@ -2458,20 +2714,15 @@ impl<I: MatchInput> MatchInput for GuardPresentation<'_, I> {
     fn entry(&self, port: typed::PortId) -> Option<&EntryCapture> {
         self.entries.get(&port).or_else(|| self.input.entry(port))
     }
-    fn entry_count(&self) -> usize {
-        self.input.entry_count()
-    }
-    fn opaque_source_ports(&self) -> Option<&[typed::PortId]> {
-        self.input.opaque_source_ports()
-    }
     fn retained(&self, object: &typed::ObjectRef) -> Option<&EntryCapture> {
         self.input.retained(object)
     }
     fn field(&self, holder: TypeId, selector: CallField) -> Option<FieldKey> {
         self.input.field(holder, selector)
     }
-    fn uncertain_effects(&self, footprint: &typed::Footprint) -> Option<&CapturedUncertainty> {
-        self.input.uncertain_effects(footprint)
+    #[cfg(test)]
+    fn uncertain_effects(&self, clause: &typed::OpaqueClause) -> Option<&CapturedUncertainty> {
+        self.input.uncertain_effects(clause)
     }
     fn reach_layout(&self) -> Option<&Rc<ReachLayout>> {
         self.input.reach_layout()
@@ -2484,9 +2735,6 @@ impl<I: MatchInput> MatchInput for GuardPresentation<'_, I> {
     }
     fn result_type(&self, slot: usize) -> Option<TypeId> {
         self.input.result_type(slot)
-    }
-    fn allocation_type(&self, value: AllocId) -> Option<TypeId> {
-        self.input.allocation_type(value)
     }
 }
 
@@ -3235,7 +3483,13 @@ fn capture_typed_post(
         } else {
             store
         };
-        capture.edits.push(CapturedEdit::Cell(store));
+        let edit = match cell {
+            typed::CellPort::Edge(holder, _) if holder.is_family() => {
+                CapturedEdit::RouteCell(store)
+            }
+            _ => CapturedEdit::Cell(store),
+        };
+        capture.edits.push(edit);
     }
     for (family, edit) in &post.families {
         let holder = resolve_object(input, &family.receiver)?;
@@ -3253,60 +3507,150 @@ fn capture_typed_post(
                 at_most_once: *occurrence == typed::Occurrence::AtMostOnce,
             });
         }
-        capture.edits.push(CapturedEdit::Family {
-            receivers,
-            coverage,
-            key,
-            replace,
-            members: captured,
-        });
+        let edit = if family.receiver.is_family() {
+            CapturedEdit::RouteFamily {
+                receivers,
+                key,
+                members: captured,
+            }
+        } else {
+            CapturedEdit::Family {
+                receivers,
+                coverage,
+                key,
+                replace,
+                members: captured,
+            }
+        };
+        capture.edits.push(edit);
     }
     for (slot, descriptor) in &post.results {
         let mut result = capture_typed_value(input, descriptor)?;
         result.slot = *slot;
         capture.results.push(result);
     }
-    if let typed::Coverage::Unresolved(footprint) = &post.coverage {
-        capture.uncertainty = Some(Box::new(capture_uncertainty(input, footprint)?));
+    if let typed::Coverage::Unresolved(clauses) = &post.coverage {
+        capture.uncertainty = Some(Box::new(capture_uncertainty(input, clauses)?));
     }
     Ok(capture)
 }
 
 fn capture_uncertainty(
     input: &impl MatchInput,
-    footprint: &typed::Footprint,
+    clauses: &[typed::OpaqueClause],
 ) -> Result<CapturedUncertainty, InfrastructureFailure> {
-    match footprint {
-        typed::Footprint::Locations(locations) => match input.uncertain_effects(footprint) {
-            Some(capture) => {
-                if capture.reach.is_some()
-                    || !UncertainLocations::capture(input, locations)?.matches(input, capture)
-                {
-                    return Err(unresolved_footprint_error());
+    use typed::OpaqueDestination;
+    let mut captured = CapturedUncertainty::default();
+    for clause in clauses {
+        let sources = capture_opaque_sources(input, &clause.sources)?;
+        let links = clause
+            .sources
+            .links
+            .iter()
+            .map(|&port| required(input.entry(port)))
+            .collect::<Result<InlineVec<_>, _>>()?;
+        let mut reach = match &clause.destination {
+            OpaqueDestination::Location(location) => {
+                #[cfg(test)]
+                if let Some(suffix) = input.uncertain_effects(clause) {
+                    if !suffix.reaches.is_empty()
+                        || !UncertainLocations::capture(input, location)?
+                            .matches(input, &sources, &links, suffix)
+                    {
+                        return Err(unresolved_footprint_error());
+                    }
+                    captured.bindings.extend(suffix.bindings.iter().cloned());
+                    captured.edits.extend(suffix.edits.iter().cloned());
+                    captured.results.extend(suffix.results.iter().cloned());
+                    continue;
                 }
-                Ok(capture.clone())
+                capture_opaque_location(input, location, sources)?
             }
-            None => capture_opaque_locations(input, locations),
-        },
-        typed::Footprint::WritableReach(bound) => {
-            if input.uncertain_effects(footprint).is_some() {
-                return Err(allocation_error(
-                    "writable reach cannot accept pre-lowered writes",
-                ));
+            OpaqueDestination::WritableReach(bound) => {
+                #[cfg(test)]
+                if input.uncertain_effects(clause).is_some() {
+                    return Err(allocation_error(
+                        "writable reach cannot accept pre-lowered writes",
+                    ));
+                }
+                capture_writable_reach(input, bound, sources)?
             }
-            let reach = capture_writable_reach(input, bound)?;
-            let bindings = if bound.region == typed::ReachKind::EntryStructure {
-                capture_reach_bindings(input, &reach, true)?
-            } else {
-                Vec::new()
-            };
-            Ok(CapturedUncertainty {
-                bindings,
-                reach: Some(reach),
-                ..Default::default()
-            })
+        };
+        match &clause.destination {
+            OpaqueDestination::Location(_) => {
+                capture_reach_bindings(
+                    input.state(),
+                    &reach,
+                    &links,
+                    false,
+                    &mut captured.bindings,
+                )?;
+                reach.roots.clear();
+            }
+            OpaqueDestination::WritableReach(bound)
+                if bound.region == typed::ReachKind::EntryStructure =>
+            {
+                capture_reach_bindings(
+                    input.state(),
+                    &reach,
+                    &links,
+                    true,
+                    &mut captured.bindings,
+                )?;
+            }
+            OpaqueDestination::WritableReach(_) => {}
+        }
+        captured.reaches.push(reach);
+    }
+    Ok(captured)
+}
+
+fn capture_opaque_sources(
+    input: &impl MatchInput,
+    sources: &typed::OpaqueSources,
+) -> Result<CapturedSources, InfrastructureFailure> {
+    fn visit(
+        input: &impl MatchInput,
+        source: &typed::OpaqueSource,
+        mut observe: impl FnMut(TypeId, &CapturedValue),
+    ) -> Result<(), InfrastructureFailure> {
+        match source {
+            typed::OpaqueSource::Value(port) => {
+                let entry = required(input.entry(*port))?;
+                observe(required(entry.ty)?, &entry.value);
+                Ok(())
+            }
+            typed::OpaqueSource::Reach(bound) => visit_bound_values(input, bound, observe),
         }
     }
+    let mut captured = CapturedSources {
+        dependencies: capture_dependencies(input, &sources.loans)?,
+        ..Default::default()
+    };
+    for source in &sources.values {
+        visit(input, source, |ty, value| {
+            if !value.is_empty() {
+                let entry = captured.values.entry(ty).or_default();
+                merge_capture(entry, value.clone());
+            }
+        })?;
+    }
+    for value in captured.values.values_mut() {
+        canonicalise_capture(value);
+    }
+    for carrier in &sources.dependencies {
+        visit(input, carrier, |_, value| {
+            captured.dependencies.extend(
+                value
+                    .alternatives
+                    .iter()
+                    .flat_map(|alt| alt.deps.iter().cloned()),
+            );
+        })?;
+    }
+    captured.dependencies.sort_unstable();
+    captured.dependencies.dedup();
+    Ok(captured)
 }
 
 fn unresolved_footprint_error() -> InfrastructureFailure {
@@ -3314,6 +3658,7 @@ fn unresolved_footprint_error() -> InfrastructureFailure {
 }
 
 #[derive(Default)]
+#[cfg(test)]
 struct UncertainLocations {
     bindings: FxHashMap<WrapperId, Option<TypeId>>,
     cells: FxHashMap<CellId, Option<TypeId>>,
@@ -3321,87 +3666,93 @@ struct UncertainLocations {
     results: FxHashMap<usize, Option<TypeId>>,
 }
 
+#[cfg(test)]
 impl UncertainLocations {
     fn capture(
         input: &impl MatchInput,
-        locations: &[typed::OutputPort],
+        location: &typed::OutputPort,
     ) -> Result<Self, InfrastructureFailure> {
         use typed::OutputPort;
         let mut expected = Self::default();
-        for location in locations {
-            match location {
-                OutputPort::Binding(wrapper) => {
-                    let wrapper = resolve_object(input, wrapper)?;
-                    if wrapper.writable == Some(false) {
-                        return Err(unresolved_footprint_error());
-                    }
-                    expected.bindings.extend(
-                        wrapper
-                            .wrappers
-                            .as_slice()
-                            .iter()
-                            .map(|&target| (target, wrapper.ty)),
-                    );
+        match location {
+            OutputPort::Binding(wrapper) => {
+                let wrapper = resolve_object(input, wrapper)?;
+                if wrapper.writable == Some(false) {
+                    return Err(unresolved_footprint_error());
                 }
-                OutputPort::Cell(cell) => {
-                    let address = resolve_writable_cell(input, cell)?;
-                    if !cell_may_write(input, cell)? {
-                        return Err(unresolved_footprint_error());
-                    }
-                    let ty = cell_value_type(input, cell)?;
-                    expected
-                        .cells
-                        .extend(address.cells().iter().map(|&cell| (cell, ty)));
+                expected.bindings.extend(
+                    wrapper
+                        .wrappers
+                        .as_slice()
+                        .iter()
+                        .map(|&target| (target, wrapper.ty)),
+                );
+            }
+            OutputPort::Cell(cell) => {
+                let address = resolve_writable_cell(input, cell)?;
+                if !cell_may_write(input, cell)? {
+                    return Err(unresolved_footprint_error());
                 }
-                OutputPort::Family(family) => {
-                    let receiver = resolve_object(input, &family.receiver)?;
-                    if receiver.writable == Some(false)
-                        || !receiver.value.values.is_empty()
-                            && receiver.value.values.iter().all(|value| !value.writable)
-                    {
-                        return Err(unresolved_footprint_error());
-                    }
-                    let holder_type = required(receiver.ty)?;
-                    let field = required(input.field(holder_type, family.selector))?;
-                    expected.families.extend(
-                        receiver
-                            .value
-                            .values
-                            .iter()
-                            .filter(|holder| holder.writable)
-                            .map(|holder| {
-                                let ty = input.field_value_type(holder_type, family.selector);
-                                ((holder.id, field), ty)
-                            }),
-                    );
+                let ty = cell_value_type(input, cell)?;
+                expected
+                    .cells
+                    .extend(address.cells().iter().map(|&cell| (cell, ty)));
+            }
+            OutputPort::Family(family) => {
+                let receiver = resolve_object(input, &family.receiver)?;
+                if receiver.writable == Some(false)
+                    || !receiver.value.values.is_empty()
+                        && receiver.value.values.iter().all(|value| !value.writable)
+                {
+                    return Err(unresolved_footprint_error());
                 }
-                OutputPort::Result(slot) => {
-                    expected.results.insert(*slot, input.result_type(*slot));
-                }
+                let holder_type = required(receiver.ty)?;
+                let field = required(input.field(holder_type, family.selector))?;
+                expected.families.extend(
+                    receiver
+                        .value
+                        .values
+                        .iter()
+                        .filter(|holder| holder.writable)
+                        .map(|holder| {
+                            let ty = input.field_value_type(holder_type, family.selector);
+                            ((holder.id, field), ty)
+                        }),
+                );
+            }
+            OutputPort::Result(slot) => {
+                expected.results.insert(*slot, input.result_type(*slot));
             }
         }
         Ok(expected)
     }
 
-    fn matches(mut self, input: &impl MatchInput, capture: &CapturedUncertainty) -> bool {
+    fn matches(
+        mut self,
+        input: &impl MatchInput,
+        sources: &CapturedSources,
+        links: &[&EntryCapture],
+        capture: &CapturedUncertainty,
+    ) -> bool {
         // Consume each declared location once so missing and duplicate edits both fail.
         let bindings_match = capture.bindings.iter().all(|binding| {
-            self.bindings
-                .remove(&binding.target)
-                .is_some_and(|ty| suffix_binding_matches(input, ty, &binding.update))
+            self.bindings.remove(&binding.target).is_some_and(|ty| {
+                suffix_binding_matches(input.state(), links, &sources.dependencies, ty, binding)
+            })
         });
         if !bindings_match {
             return false;
         }
         let edits_match = capture.edits.iter().all(|edit| match edit {
             CapturedEdit::Cell(store) => store
-                .captured_cells()
+                .captured_address()
+                .map(AddressSet::cells)
                 .zip(store.captured_value())
                 .is_some_and(|(targets, value)| {
                     targets.iter().all(|cell| {
                         self.cells
                             .remove(cell)
-                            .is_some_and(|ty| suffix_value_matches(input, ty, value))
+                            .is_some_and(|ty| suffix_value_matches(input, sources, ty, value))
                     })
                 }),
             CapturedEdit::Family {
@@ -3413,12 +3764,13 @@ impl UncertainLocations {
                 !members.is_empty()
                     && receivers.iter().all(|holder| {
                         self.families.remove(&(*holder, *key)).is_some_and(|ty| {
-                            members
-                                .iter()
-                                .all(|member| suffix_value_matches(input, ty, &member.value))
+                            members.iter().all(|member| {
+                                suffix_value_matches(input, sources, ty, &member.value)
+                            })
                         })
                     })
             }
+            CapturedEdit::RouteCell(_) | CapturedEdit::RouteFamily { .. } => false,
         });
         if !edits_match {
             return false;
@@ -3426,7 +3778,7 @@ impl UncertainLocations {
         capture.results.iter().all(|(slot, value)| {
             self.results
                 .remove(slot)
-                .is_some_and(|ty| suffix_value_matches(input, ty, value))
+                .is_some_and(|ty| suffix_value_matches(input, sources, ty, value))
         }) && self.bindings.is_empty()
             && self.cells.is_empty()
             && self.families.is_empty()
@@ -3447,50 +3799,50 @@ fn cell_value_type(
     })
 }
 
+#[cfg(test)]
 fn suffix_value_matches(
     input: &impl MatchInput,
+    sources: &CapturedSources,
     ty: Option<TypeId>,
     value: &CapturedValue,
 ) -> bool {
-    if value.is_empty() {
-        return false;
-    }
-    let expected = |id| ty.is_some_and(|expected| input.allocation_type(id) == Some(expected));
+    let certified = ty.and_then(|ty| sources.values.get(&ty));
     let allocation = ty
         .and_then(|ty| input.reach_layout()?.types.get(&ty))
         .map(|descriptor| descriptor.allocation);
     let permitted = |value: &StoredValue| {
-        expected(value.id)
-            && (!value.writable
-                || (0..input.entry_count()).any(|index| {
-                    input
-                        .entry(typed::PortId(index as u32))
-                        .is_some_and(|entry| {
-                            entry.ty == ty
-                                && entry.writable != Some(false)
-                                && entry
-                                    .value
-                                    .values
-                                    .iter()
-                                    .any(|source| source.id == value.id && source.writable)
-                        })
-                }))
+        allocation != Some(false)
+            && certified.is_some_and(|source| {
+                source.values.iter().any(|candidate| {
+                    candidate.id == value.id && (!value.writable || candidate.writable)
+                })
+            })
     };
-    if allocation == Some(true)
-        && value.values.is_empty()
-        && !value
-            .alternatives
+    !value.is_empty()
+        && value.values.iter().all(permitted)
+        && value
+            .views
             .iter()
-            .any(|alt| matches!(alt.kind, PayloadKind::Allocation(_) | PayloadKind::Absent))
-    {
-        return false;
-    }
-    value.values.iter().all(permitted)
-        && value.views.iter().copied().all(expected)
-        && value.alternatives.iter().all(|alt| match alt.kind {
-            PayloadKind::Allocation(value) => allocation != Some(false) && permitted(&value),
-            PayloadKind::Scalar => allocation != Some(true),
-            _ => true,
+            .all(|id| certified.is_some_and(|source| source.views.contains(id)))
+        && value.alternatives.iter().all(|alt| {
+            let mut own = certified
+                .into_iter()
+                .flat_map(|source| &source.alternatives)
+                .filter(|known| match (known.kind, alt.kind) {
+                    (PayloadKind::Allocation(a), PayloadKind::Allocation(b)) => {
+                        a.id == b.id && (!b.writable || a.writable)
+                    }
+                    (a, b) => a == b,
+                });
+            alt.deps.iter().all(|dep| {
+                sources.dependencies.contains(dep)
+                    || own.clone().any(|source| source.deps.contains(dep))
+            }) && match alt.kind {
+                PayloadKind::Allocation(value) => permitted(&value),
+                PayloadKind::Scalar => allocation != Some(true),
+                PayloadKind::Unknown => own.next().is_some(),
+                PayloadKind::Absent => true,
+            }
         })
 }
 
@@ -3579,31 +3931,38 @@ fn resolve_writable_cell(
     Ok(address)
 }
 
-fn suffix_binding_matches(input: &impl MatchInput, ty: Option<TypeId>, edit: &BindingEdit) -> bool {
+#[cfg(test)]
+fn suffix_binding_matches(
+    state: &BorrowState,
+    links: &[&EntryCapture],
+    dependencies: &[ReceiverDependency],
+    ty: Option<TypeId>,
+    binding: &CapturedBinding,
+) -> bool {
     let compatible = |test: &dyn Fn(&EntryCapture) -> bool| {
-        (0..input.entry_count()).any(|index| {
-            input
-                .entry(typed::PortId(index as u32))
-                .is_some_and(|source| ty.is_some() && source.ty == ty && test(source))
+        links.iter().any(|source| {
+            ty.is_some() && source.ty == ty && binding.roots == source.roots && test(source)
         })
     };
+    let edit = &binding.update;
     match edit {
-        BindingEdit::Slot => true,
+        BindingEdit::Slot => binding.roots.is_none(),
         BindingEdit::Link {
             targets,
             writable,
             routes,
             origin,
-            ..
+            coverage,
         } => {
-            !targets.as_slice().is_empty()
+            !*writable
+                && !targets.as_slice().is_empty()
                 && targets.as_slice().iter().all(|target| {
                     compatible(&|source| {
-                        source.wrappers.as_slice().contains(target)
-                            && (!*writable || source.writable == Some(true))
-                            && routes
-                                .as_ref()
-                                .is_none_or(|routes| source.address.as_ref() == Some(routes))
+                        !source.cell_only
+                            && source.wrappers.as_slice().contains(target)
+                            && (*coverage == Coverage::Partial
+                                || source.wrapper_coverage == Some(Coverage::Complete))
+                            && *routes == opaque_link_routes(source, dependencies)
                             && origin.is_none_or(|origin| source.origin == Some(origin))
                     })
                 })
@@ -3613,113 +3972,78 @@ fn suffix_binding_matches(input: &impl MatchInput, ty: Option<TypeId>, edit: &Bi
             writable,
             origin,
         } => {
-            !addresses.cells().is_empty()
+            !*writable
+                && !addresses.cells().is_empty()
                 && addresses
                     .cells()
                     .iter()
                     .all(|cell| matches!(cell, CellId::Projected(..)))
                 && compatible(&|source| {
-                    source.address.as_ref() == Some(addresses)
-                        && (!*writable || source.writable == Some(true))
+                    opaque_projected_link(state, source, dependencies).as_ref() == Some(addresses)
                         && origin.is_none_or(|origin| source.origin == Some(origin))
                 })
         }
     }
 }
 
-fn opaque_sources(
+fn capture_opaque_location(
     input: &impl MatchInput,
-    layout: &ReachLayout,
-) -> Result<Vec<(TypeId, CapturedValue)>, InfrastructureFailure> {
-    let mut sources = Vec::new();
-    for index in 0..input.entry_count() {
-        let port = typed::PortId(index as u32);
-        if input
-            .opaque_source_ports()
-            .is_some_and(|ports| !ports.contains(&port))
-        {
-            continue;
-        }
-        let Some(entry) = input.entry(port) else {
-            continue;
-        };
-        if !entry.value.is_empty() {
-            let ty = required(entry.ty)?;
-            required(layout.types.get(&ty))?;
-            sources.push((ty, entry.value.clone()));
-        }
-    }
-    Ok(sources)
-}
-
-fn capture_opaque_locations(
-    input: &impl MatchInput,
-    locations: &[typed::OutputPort],
-) -> Result<CapturedUncertainty, InfrastructureFailure> {
+    location: &typed::OutputPort,
+    sources: CapturedSources,
+) -> Result<CapturedReach, InfrastructureFailure> {
     let layout = required(input.reach_layout())?.clone();
     let mut reach = CapturedReach {
-        bound: typed::ReachBound {
-            roots: Vec::new(),
-            region: typed::ReachKind::Cell,
-            types: Vec::new(),
-        },
-        sources: opaque_sources(input, &layout)?,
+        destination: typed::OpaqueDestination::Location(location.clone()),
+        sources,
         layout,
         roots: Vec::new(),
         locations: Vec::new(),
         results: Vec::new(),
     };
-    for location in locations {
-        use typed::{CellPort, OutputPort};
-        match location {
-            OutputPort::Binding(object) => {
-                let root = resolve_object(input, object)?;
-                if root.writable == Some(false) {
-                    return Err(allocation_error("bounded binding target is read-only"));
-                }
-                required(reach.layout.types.get(&required(root.ty)?))?;
-                reach.roots.push(root.clone());
+    use typed::{CellPort, OutputPort};
+    match location {
+        OutputPort::Binding(object) => {
+            let root = resolve_object(input, object)?;
+            if root.writable == Some(false) {
+                return Err(allocation_error("bounded binding target is read-only"));
             }
-            OutputPort::Cell(cell) => {
-                if !cell_may_write(input, cell)? {
-                    return Err(allocation_error("bounded cell target is read-only"));
-                }
-                let ty = required(cell_value_type(input, cell)?)?;
-                required(reach.layout.types.get(&ty))?;
-                let address = resolve_writable_cell(input, cell)?;
-                reach.locations.push((ty, address));
+            required(reach.layout.types.get(&required(root.ty)?))?;
+            reach.roots.push(root.clone());
+        }
+        OutputPort::Cell(cell) => {
+            if !cell_may_write(input, cell)? {
+                return Err(allocation_error("bounded cell target is read-only"));
             }
-            OutputPort::Family(family) => {
-                let cell = CellPort::Edge(family.receiver.clone(), family.selector);
-                if !cell_may_write(input, &cell)? {
-                    return Err(allocation_error("bounded family target is read-only"));
-                }
-                let receiver = resolve_object(input, &family.receiver)?;
-                let ty = required(input.field_value_type(required(receiver.ty)?, family.selector))?;
-                required(reach.layout.types.get(&ty))?;
-                reach
-                    .locations
-                    .push((ty, resolve_writable_cell(input, &cell)?));
+            let ty = required(cell_value_type(input, cell)?)?;
+            required(reach.layout.types.get(&ty))?;
+            let address = resolve_writable_cell(input, cell)?;
+            reach.locations.push((ty, address));
+        }
+        OutputPort::Family(family) => {
+            let cell = CellPort::Edge(family.receiver.clone(), family.selector);
+            if !cell_may_write(input, &cell)? {
+                return Err(allocation_error("bounded family target is read-only"));
             }
-            OutputPort::Result(slot) => {
-                let ty = required(input.result_type(*slot))?;
-                required(reach.layout.types.get(&ty))?;
-                reach.results.push((*slot, ty));
-            }
+            let receiver = resolve_object(input, &family.receiver)?;
+            let ty = required(input.field_value_type(required(receiver.ty)?, family.selector))?;
+            required(reach.layout.types.get(&ty))?;
+            reach
+                .locations
+                .push((ty, resolve_writable_cell(input, &cell)?));
+        }
+        OutputPort::Result(slot) => {
+            let ty = required(input.result_type(*slot))?;
+            required(reach.layout.types.get(&ty))?;
+            reach.results.push((*slot, ty));
         }
     }
-    let bindings = capture_reach_bindings(input, &reach, false)?;
-    reach.roots.clear();
-    Ok(CapturedUncertainty {
-        bindings,
-        reach: Some(reach),
-        ..Default::default()
-    })
+    Ok(reach)
 }
 
 fn capture_writable_reach(
     input: &impl MatchInput,
     bound: &typed::ReachBound,
+    sources: CapturedSources,
 ) -> Result<CapturedReach, InfrastructureFailure> {
     let layout = required(input.reach_layout())?.clone();
     if layout.types.values().any(|descriptor| {
@@ -3768,9 +4092,8 @@ fn capture_writable_reach(
             "writable reach contains a type outside its root layout",
         ));
     }
-    let sources = opaque_sources(input, &layout)?;
     Ok(CapturedReach {
-        bound: bound.clone(),
+        destination: typed::OpaqueDestination::WritableReach(bound.clone()),
         layout,
         roots,
         sources,
@@ -3779,20 +4102,73 @@ fn capture_writable_reach(
     })
 }
 
+fn opaque_link_routes(
+    source: &EntryCapture,
+    dependencies: &[ReceiverDependency],
+) -> Option<AddressSet> {
+    let mut routes = source.address.clone().or_else(|| {
+        (!dependencies.is_empty()).then(|| {
+            AddressSet::from_cells(
+                source.wrappers.as_slice().iter().copied().map(CellId::Slot),
+                source.wrapper_coverage.unwrap_or(Coverage::Partial),
+            )
+        })
+    })?;
+    routes.add_retained_dependencies(dependencies);
+    Some(routes)
+}
+
+fn opaque_projected_link(
+    state: &BorrowState,
+    source: &EntryCapture,
+    dependencies: &[ReceiverDependency],
+) -> Option<AddressSet> {
+    if !source.cell_only
+        && source.wrapper_coverage == Some(Coverage::Complete)
+        && !source.wrappers.as_slice().is_empty()
+    {
+        return None;
+    }
+    let address = source.address.as_ref()?;
+    let mut cells = address
+        .cells()
+        .iter()
+        .copied()
+        .filter(|cell| matches!(cell, CellId::Projected(..)))
+        .peekable();
+    cells.peek()?;
+    let mut projected = address.clone();
+    if address
+        .cells()
+        .iter()
+        .any(|cell| matches!(cell, CellId::Slot(_)))
+    {
+        projected.restrict_cells(cells, address.coverage == Coverage::Complete, state);
+    }
+    projected.add_retained_dependencies(dependencies);
+    Some(projected)
+}
+
 fn capture_reach_bindings(
-    input: &impl MatchInput,
+    state: &BorrowState,
     reach: &CapturedReach,
+    links: &[&EntryCapture],
     restrict_types: bool,
-) -> Result<Vec<CapturedBinding>, InfrastructureFailure> {
-    let mut edits = Vec::new();
+    edits: &mut Vec<CapturedBinding>,
+) -> Result<(), InfrastructureFailure> {
     for root in &reach.roots {
         let ty = required(root.ty)?;
-        if root.wrappers.as_slice().is_empty()
+        if root.cell_only
+            || root.wrappers.as_slice().is_empty()
             || restrict_types
                 && !reach.layout.types[&ty]
                     .identity
                     .as_ref()
-                    .is_some_and(|identity| reach.bound.types.binary_search(identity).is_ok())
+                    .is_some_and(|identity| {
+                        reach
+                            .bound()
+                            .is_some_and(|bound| bound.types.binary_search(identity).is_ok())
+                    })
         {
             continue;
         }
@@ -3804,21 +4180,22 @@ fn capture_reach_bindings(
                 replace: Replacement::May,
             };
             edits.push(edit(BindingEdit::Slot, None));
-            for index in 0..input.entry_count() {
-                let Some(source) = input.entry(typed::PortId(index as u32)) else {
-                    continue;
-                };
+            for source in links {
                 if source.ty != Some(ty) {
                     continue;
                 }
-                let targets = SmallSet::from_iter(
-                    source
-                        .wrappers
-                        .as_slice()
-                        .iter()
-                        .copied()
-                        .filter(|&wrapper| wrapper != target),
-                );
+                let targets = if source.cell_only {
+                    SmallSet::Empty
+                } else {
+                    SmallSet::from_iter(
+                        source
+                            .wrappers
+                            .as_slice()
+                            .iter()
+                            .copied()
+                            .filter(|&wrapper| wrapper != target),
+                    )
+                };
                 if !targets.as_slice().is_empty() {
                     edits.push(edit(
                         BindingEdit::Link {
@@ -3826,21 +4203,17 @@ fn capture_reach_bindings(
                             writable: false,
                             coverage: source.wrapper_coverage.unwrap_or(Coverage::Partial),
                             origin: source.origin,
-                            routes: source.address.clone(),
+                            routes: opaque_link_routes(source, &reach.sources.dependencies),
                         },
                         source.roots.clone(),
                     ));
                 }
-                if let Some(addresses) = &source.address
-                    && !addresses.cells().is_empty()
-                    && addresses
-                        .cells()
-                        .iter()
-                        .all(|cell| matches!(cell, CellId::Projected(..)))
+                if let Some(addresses) =
+                    opaque_projected_link(state, source, &reach.sources.dependencies)
                 {
                     edits.push(edit(
                         BindingEdit::Projected {
-                            addresses: addresses.clone(),
+                            addresses,
                             writable: false,
                             origin: source.origin,
                         },
@@ -3850,7 +4223,7 @@ fn capture_reach_bindings(
             }
         }
     }
-    Ok(edits)
+    Ok(())
 }
 
 fn visit_typed_values(
@@ -3920,7 +4293,7 @@ fn visit_typed_values(
 fn visit_bound_values(
     input: &impl MatchInput,
     bound: &typed::ReachBound,
-    mut visit: impl FnMut(&CapturedValue),
+    mut visit: impl FnMut(TypeId, &CapturedValue),
 ) -> Result<(), InfrastructureFailure> {
     let layout = required(input.reach_layout())?;
     let roots = bound
@@ -3945,7 +4318,7 @@ fn visit_bound_values(
                 .as_ref()
                 .is_some_and(|identity| bound.types.binary_search(identity).is_ok())
             {
-                visit(value);
+                visit(ty, value);
             }
         },
     );
@@ -3953,55 +4326,43 @@ fn visit_bound_values(
 }
 
 impl CapturedReach {
-    fn apply(
-        self,
-        state: &mut BorrowState,
-        mutable: &[bool],
-        order: OrderKey,
-    ) -> Result<(PublicationCarriers, Vec<(usize, CapturedValue)>), InfrastructureFailure> {
-        let mut opaque = OpaqueInputs {
-            scope: self.layout.scope,
-            ..Default::default()
-        };
-        visit_typed_values(
-            state,
-            &self.layout,
-            mutable,
-            self.sources,
-            true,
-            |ty, value| {
-                state.extend_possible_dependencies(value, &mut opaque.dependencies);
-                opaque
-                    .inputs
-                    .entry(ty)
-                    .or_default()
-                    .extend(value.values.iter().copied());
-            },
-        );
-        for values in opaque.inputs.values_mut() {
-            values.sort_unstable();
-            values.dedup();
+    fn bound(&self) -> Option<&typed::ReachBound> {
+        match &self.destination {
+            typed::OpaqueDestination::WritableReach(bound) => Some(bound),
+            typed::OpaqueDestination::Location(_) => None,
         }
-        opaque.dependencies.sort_unstable();
-        opaque.dependencies.dedup();
+    }
 
+    fn region(&self) -> typed::ReachKind {
+        self.bound()
+            .map_or(typed::ReachKind::Cell, |bound| bound.region)
+    }
+
+    fn writable_targets(
+        &self,
+        state: &BorrowState,
+        mutable: &[bool],
+    ) -> Result<FxHashMap<TypeId, Vec<CellId>>, InfrastructureFailure> {
         let includes = |ty| {
             self.layout.types[&ty]
                 .identity
                 .as_ref()
-                .is_some_and(|identity| self.bound.types.binary_search(identity).is_ok())
+                .is_some_and(|identity| {
+                    self.bound()
+                        .is_some_and(|bound| bound.types.binary_search(identity).is_ok())
+                })
         };
         let mut targets = FxHashMap::<TypeId, Vec<CellId>>::default();
-        for (ty, address) in self.locations {
+        for (ty, address) in &self.locations {
             targets
-                .entry(ty)
+                .entry(*ty)
                 .or_default()
                 .extend_from_slice(address.cells());
         }
         let mut pending = Vec::new();
-        for root in self.roots {
+        for root in &self.roots {
             let ty = root.ty.unwrap();
-            if self.bound.region != typed::ReachKind::Referent
+            if self.region() != typed::ReachKind::Referent
                 && includes(ty)
                 && let Some(address) = &root.address
             {
@@ -4015,15 +4376,15 @@ impl CapturedReach {
                     .or_default()
                     .extend_from_slice(address.cells());
             }
-            if self.bound.region != typed::ReachKind::Cell && self.layout.types[&ty].allocation {
-                let mut value = if self.bound.region == typed::ReachKind::EntryStructure
+            if self.region() != typed::ReachKind::Cell && self.layout.types[&ty].allocation {
+                let mut value = if self.region() == typed::ReachKind::EntryStructure
                     && let Some(address) = &root.address
                 {
                     let mut resolved = state.resolve_captured_allocs(address, None);
                     state.mark_alloc_provenance_readonly(mutable, &mut resolved);
                     capture_graph_values(resolved)
                 } else {
-                    root.value
+                    root.value.clone()
                 };
                 if value.values.is_empty() {
                     value
@@ -4077,6 +4438,16 @@ impl CapturedReach {
                 }
             }
         }
+        Ok(targets)
+    }
+
+    fn apply(
+        self,
+        targets: FxHashMap<TypeId, Vec<CellId>>,
+        state: &mut BorrowState,
+        order: OrderKey,
+    ) -> (PublicationCarriers, Vec<(usize, CapturedValue)>) {
+        let mut built = FxHashSet::default();
 
         let mut receipt = PublicationCarriers::default();
         let mut targets: Vec<_> = targets.into_iter().collect();
@@ -4087,8 +4458,7 @@ impl CapturedReach {
             }
             cells.sort_unstable();
             cells.dedup();
-            let value =
-                Self::opaque_value(&self.layout, &mut opaque, state, order, ty, &mut receipt);
+            let value = self.opaque_value(&mut built, state, order, ty, &mut receipt);
             for selector in [FieldKey::Elem, FieldKey::MapKey] {
                 let holders: Vec<_> = cells
                     .extract_if(.., |cell| {
@@ -4106,6 +4476,17 @@ impl CapturedReach {
                     member
                         .alternatives
                         .push(ValueAlt::plain(PayloadKind::Absent));
+                    if self.initialises_retained_family() {
+                        receipt.append(state.publish_route_family_initialisation(
+                            &holders,
+                            selector,
+                            &[FamilyMember {
+                                value: member,
+                                at_most_once: false,
+                            }],
+                        ));
+                        continue;
+                    }
                     receipt.append(state.publish_family_members(
                         &holders,
                         Coverage::Partial,
@@ -4126,25 +4507,23 @@ impl CapturedReach {
                 }
             }
             if !cells.is_empty() {
-                receipt.append(
-                    state.publish_store(
-                        &TypedStore::write_cells(
-                            AddressSet::from_cells(cells, Coverage::Partial),
-                            value,
-                        )
-                        .with_explicit_slot_payload(),
-                        order,
-                        None,
-                    ),
-                );
+                let write = TypedStore::write_cells(
+                    AddressSet::from_cells(cells, Coverage::Partial),
+                    value,
+                )
+                .with_explicit_slot_payload();
+                receipt.append(if self.initialises_retained_family() {
+                    state.publish_route_initialisation(&write)
+                } else {
+                    state.publish_store(&write, order, None)
+                });
             }
         }
         let results = self
             .results
-            .into_iter()
-            .map(|(slot, ty)| {
-                let mut value =
-                    Self::opaque_value(&self.layout, &mut opaque, state, order, ty, &mut receipt);
+            .iter()
+            .map(|&(slot, ty)| {
+                let mut value = self.opaque_value(&mut built, state, order, ty, &mut receipt);
                 if self.layout.types[&ty].allocation && value.values.len() > 1 {
                     // A loaded opaque result is one occurrence even when its
                     // predecessor may supply any of several allocations.
@@ -4157,7 +4536,18 @@ impl CapturedReach {
                 (slot, value)
             })
             .collect();
-        Ok((receipt, results))
+        (receipt, results)
+    }
+
+    fn initialises_retained_family(&self) -> bool {
+        use typed::{CellPort, OpaqueDestination, OutputPort};
+        match &self.destination {
+            OpaqueDestination::Location(OutputPort::Cell(CellPort::Edge(holder, _))) => {
+                holder.is_family()
+            }
+            OpaqueDestination::Location(OutputPort::Family(family)) => family.receiver.is_family(),
+            _ => false,
+        }
     }
 
     fn has_bounded_descendant(
@@ -4184,39 +4574,68 @@ impl CapturedReach {
     }
 
     fn opaque_value(
-        layout: &ReachLayout,
-        opaque: &mut OpaqueInputs,
+        &self,
+        built: &mut FxHashSet<TypeId>,
         state: &mut BorrowState,
         order: OrderKey,
         ty: TypeId,
         receipt: &mut PublicationCarriers,
     ) -> CapturedValue {
-        let descriptor = &layout.types[&ty];
-        let mut value = if descriptor.allocation {
-            let fresh = state.opaque_call_id(order, layout.error, opaque.scope, ty.0);
-            let mut values = opaque.values(ty);
-            values.push(StoredValue {
+        let descriptor = &self.layout.types[&ty];
+        let mut value = self.sources.values.get(&ty).cloned().unwrap_or_default();
+        if descriptor.allocation {
+            let fresh = state.opaque_route_id(order, self.layout.error, &self.destination, ty.0);
+            let fresh = StoredValue {
                 id: fresh,
                 writable: true,
-            });
-            if opaque.built.insert(ty) {
+            };
+            value
+                .alternatives
+                .retain(|alt| alt.kind != PayloadKind::Absent);
+            merge_capture(&mut value, CapturedValue::new(vec![fresh], Vec::new()));
+            if built.insert(ty) {
                 for &(key, child) in &descriptor.children {
-                    let child = Self::opaque_value(layout, opaque, state, order, child, receipt);
-                    receipt.append(state.publish_store(
-                        &TypedStore::write_projected([fresh], key, Coverage::Partial, child, false),
-                        order,
-                        None,
-                    ));
+                    let child = self.opaque_value(built, state, order, child, receipt);
+                    if matches!(key, FieldKey::Elem | FieldKey::MapKey) {
+                        receipt.append(state.publish_route_family_initialisation(
+                            &[fresh.id],
+                            key,
+                            &[FamilyMember {
+                                value: child,
+                                at_most_once: false,
+                            }],
+                        ));
+                    } else {
+                        receipt.append(state.publish_route_initialisation(
+                            &TypedStore::write_projected(
+                                [fresh.id],
+                                key,
+                                Coverage::Partial,
+                                child,
+                                false,
+                            ),
+                        ));
+                    }
                 }
             }
-            CapturedValue::new(values, Vec::new())
         } else {
-            CapturedValue {
-                alternatives: vec![ValueAlt::plain(PayloadKind::Unknown)],
-                ..Default::default()
+            // A certified opaque scalar may be independently computed. Its
+            // captured alternatives already name the possible predecessor
+            // values; an unqualified Unknown would reopen that source bound
+            // when the caller publishes its own summary.
+            value
+                .alternatives
+                .push(ValueAlt::plain(PayloadKind::Scalar));
+        }
+        if !self.sources.dependencies.is_empty() {
+            for alternative in &mut value.alternatives {
+                alternative
+                    .deps
+                    .extend_from_slice(&self.sources.dependencies);
+                alternative.deps.sort_unstable();
+                alternative.deps.dedup();
             }
-        };
-        opaque.add_uncertain_dependencies(&mut value, !descriptor.allocation);
+        }
         canonicalise_capture(&mut value);
         value
     }
@@ -4348,7 +4767,7 @@ fn capture_dependencies(
             }
             typed::ReceiverDependency::Unresolved(bound) => {
                 coverage = Coverage::Partial;
-                visit_bound_values(input, bound, |capture| {
+                visit_bound_values(input, bound, |_, capture| {
                     receivers.extend(capture.values.iter().map(|value| value.id));
                 })?;
             }
@@ -4397,7 +4816,7 @@ fn capture_typed_value(
                     }
                 }
                 ScalarSourceBound::Reach(bound) => {
-                    visit_bound_values(input, bound, |value| {
+                    visit_bound_values(input, bound, |_, value| {
                         input
                             .state()
                             .extend_possible_dependencies(value, &mut dependencies);
@@ -4627,8 +5046,11 @@ impl CapturedEdit {
 
     fn remap(&mut self, state: &BorrowState, retirement: AllocationRetirement) {
         match self {
-            Self::Cell(store) => store.remap(state, retirement),
+            Self::Cell(store) | Self::RouteCell(store) => store.remap(state, retirement),
             Self::Family {
+                receivers, members, ..
+            }
+            | Self::RouteFamily {
                 receivers, members, ..
             } => {
                 for receiver in receivers {
@@ -4648,11 +5070,19 @@ impl CapturedEdit {
         possible: bool,
     ) -> PublicationCarriers {
         let owned = matches!(&edit, Cow::Owned(_));
-        if let Cow::Owned(Self::Family { receivers, .. }) = &mut edit {
+        if let Cow::Owned(Self::Family { receivers, .. } | Self::RouteFamily { receivers, .. }) =
+            &mut edit
+        {
             receivers.sort_unstable();
             receivers.dedup();
         }
         match edit.as_ref() {
+            Self::RouteCell(store) => state.publish_route_initialisation(store),
+            Self::RouteFamily {
+                receivers,
+                key,
+                members,
+            } => state.publish_route_family_initialisation(receivers, *key, members),
             Self::Cell(store) if !possible => state.publish_store(store, order, None),
             Self::Cell(_) => {
                 let Self::Cell(store) = edit.into_owned() else {
@@ -4743,6 +5173,7 @@ impl CapturedPost {
                         .map(|&holder| CellId::Projected(holder, *key)),
                     *coverage,
                 ),
+                CapturedEdit::RouteCell(_) | CapturedEdit::RouteFamily { .. } => return None,
             };
             Some(AccessFootprint::cells(address, PlaceUse::Replace))
         })
@@ -4757,12 +5188,12 @@ impl CapturedPost {
             .into_iter()
             .flat_map(|suffix| Self::edit_footprints(&suffix.edits));
         let reach = suffix
-            .and_then(|suffix| suffix.reach.as_ref())
             .into_iter()
+            .flat_map(|suffix| &suffix.reaches)
             .flat_map(|reach| {
                 reach.roots.iter().map(|root| {
-                    let direct = reach.bound.region != typed::ReachKind::Referent;
-                    let deep = reach.bound.region != typed::ReachKind::Cell;
+                    let direct = reach.region() != typed::ReachKind::Referent;
+                    let deep = reach.region() != typed::ReachKind::Cell;
                     let mut access = AccessFootprint::cells(
                         root.address
                             .as_ref()
@@ -4782,8 +5213,9 @@ impl CapturedPost {
                 })
             });
         let direct_suffix = suffix
-            .and_then(|suffix| suffix.reach.as_ref())
             .into_iter()
+            .flat_map(|suffix| &suffix.reaches)
+            .filter(|reach| !reach.initialises_retained_family())
             .flat_map(|reach| {
                 reach
                     .locations
@@ -4791,14 +5223,21 @@ impl CapturedPost {
                     .map(|(_, address)| AccessFootprint::cells(address.clone(), PlaceUse::Replace))
             });
         let prefix_reachable = suffix
-            .and_then(|suffix| suffix.reach.as_ref())
-            .filter(|reach| reach.bound.region != typed::ReachKind::Cell)
+            .filter(|suffix| {
+                suffix
+                    .reaches
+                    .iter()
+                    .any(|reach| reach.region() != typed::ReachKind::Cell)
+            })
             .into_iter()
             .flat_map(|_| {
                 self.edits.iter().flat_map(|edit| {
                     let (cell, members) = match edit {
-                        CapturedEdit::Cell(store) => (store.captured_value(), &[][..]),
-                        CapturedEdit::Family { members, .. } => (None, members.as_slice()),
+                        CapturedEdit::Cell(store) | CapturedEdit::RouteCell(store) => {
+                            (store.captured_value(), &[][..])
+                        }
+                        CapturedEdit::Family { members, .. }
+                        | CapturedEdit::RouteFamily { members, .. } => (None, members.as_slice()),
                     };
                     cell.into_iter()
                         .chain(members.iter().map(|member| &member.value))
@@ -4867,6 +5306,7 @@ impl CapturedPost {
                         member.at_most_once = false;
                     }
                 }
+                CapturedEdit::RouteCell(_) | CapturedEdit::RouteFamily { .. } => {}
             }
         }
     }
@@ -4885,7 +5325,7 @@ impl CapturedPost {
                     .iter()
                     .any(|binding| binding.names_wrapper(wrapper))
                     || unknown.edits.iter().any(|edit| edit.names_wrapper(wrapper))
-                    || unknown.reach.as_ref().is_some_and(|reach| {
+                    || unknown.reaches.iter().any(|reach| {
                         reach.roots.iter().any(|root| {
                             root.wrappers.as_slice().contains(&wrapper)
                                 || root.address.as_ref().is_some_and(|address| {
@@ -4923,16 +5363,20 @@ impl CapturedPost {
             for (_, value) in &mut unknown.results {
                 value.remap(state, retirement);
             }
-            if let Some(reach) = &mut unknown.reach {
+            for reach in &mut unknown.reaches {
                 for root in &mut reach.roots {
                     if let Some(address) = &mut root.address {
                         address.remap_allocations(state, retirement);
                     }
                     root.value.remap(state, retirement);
                 }
-                for (_, value) in &mut reach.sources {
+                for value in reach.sources.values.values_mut() {
                     value.remap(state, retirement);
                 }
+                remap_dependencies(&mut reach.sources.dependencies, |mut id| {
+                    retirement.remap_id(state, &mut id);
+                    id
+                });
                 for (_, address) in &mut reach.locations {
                     address.remap_allocations(state, retirement);
                 }
@@ -4967,7 +5411,17 @@ impl CapturedPost {
             };
             return Ok((results, PublicationCarriers::default()));
         }
-        let (bindings, edits, mut results, uncertainty, result_views) = match post {
+        let prefix = Self::apply_prefix(post, state, order);
+        let targets = prefix.writable_targets(state, mutable)?;
+        Ok(prefix.finish(targets, state, mutable, order))
+    }
+
+    fn apply_prefix<'a>(
+        post: Cow<'a, Self>,
+        state: &mut BorrowState,
+        order: OrderKey,
+    ) -> PostPrefix<'a> {
+        let (bindings, edits, results, uncertainty, result_views) = match post {
             Cow::Owned(post) => (
                 Cow::Owned(post.bindings),
                 Cow::Owned(post.edits),
@@ -4998,21 +5452,65 @@ impl CapturedPost {
         for edit in capture_rows(edits) {
             receipt.append(CapturedEdit::apply(edit, state, order, false));
         }
+        PostPrefix {
+            results,
+            uncertainty,
+            result_views,
+            receipt,
+        }
+    }
+}
+
+struct PostPrefix<'a> {
+    results: Vec<CapturedResult>,
+    uncertainty: Option<Cow<'a, CapturedUncertainty>>,
+    result_views: Option<Cow<'a, CorrelatedResultViews>>,
+    receipt: PublicationCarriers,
+}
+
+type WritableTargets = InlineVec<FxHashMap<TypeId, Vec<CellId>>>;
+
+impl PostPrefix<'_> {
+    fn writable_targets(
+        &self,
+        state: &BorrowState,
+        mutable: &[bool],
+    ) -> Result<WritableTargets, InfrastructureFailure> {
+        self.uncertainty
+            .iter()
+            .flat_map(|suffix| &suffix.reaches)
+            .map(|reach| reach.writable_targets(state, mutable))
+            .collect()
+    }
+
+    fn finish(
+        self,
+        targets: WritableTargets,
+        state: &mut BorrowState,
+        mutable: &[bool],
+        order: OrderKey,
+    ) -> (Vec<CapturedResult>, PublicationCarriers) {
+        let Self {
+            mut results,
+            uncertainty,
+            result_views,
+            mut receipt,
+        } = self;
         if let Some(unknown) = uncertainty {
             // Unknown suffixes operate on the prefix's state, and cannot
             // establish a definite replacement of their own.
-            let (bindings, edits, mut suffix_results, reach) = match unknown {
+            let (bindings, edits, mut suffix_results, reaches) = match unknown {
                 Cow::Owned(unknown) => (
                     Cow::Owned(unknown.bindings),
                     Cow::Owned(unknown.edits),
                     unknown.results,
-                    unknown.reach,
+                    Cow::Owned(unknown.reaches),
                 ),
                 Cow::Borrowed(unknown) => (
                     Cow::Borrowed(unknown.bindings.as_slice()),
                     Cow::Borrowed(unknown.edits.as_slice()),
                     unknown.results.clone(),
-                    unknown.reach.clone(),
+                    Cow::Borrowed(unknown.reaches.as_slice()),
                 ),
             };
             for edit in capture_rows(bindings) {
@@ -5021,8 +5519,9 @@ impl CapturedPost {
             for edit in capture_rows(edits) {
                 receipt.append(CapturedEdit::apply(edit, state, order, true));
             }
-            if let Some(reach) = reach {
-                let (suffix_receipt, bounded_results) = reach.apply(state, mutable, order)?;
+            for (reach, targets) in capture_rows(reaches).zip(targets) {
+                let (suffix_receipt, bounded_results) =
+                    reach.into_owned().apply(targets, state, order);
                 receipt.append(suffix_receipt);
                 suffix_results.extend(bounded_results);
             }
@@ -5045,7 +5544,7 @@ impl CapturedPost {
         if let Some(views) = result_views {
             views.install(state, mutable, order, &mut results);
         }
-        Ok((results, receipt))
+        (results, receipt)
     }
 }
 

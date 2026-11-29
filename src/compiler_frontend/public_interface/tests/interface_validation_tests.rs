@@ -33,9 +33,9 @@ use crate::compiler_frontend::external_packages::{
     ExternalSymbolCategory, ExternalSymbolPath, ExternalTypeDef, ExternalTypeId,
 };
 use crate::compiler_frontend::public_call_summary::typed::{
-    CellPort, CellPost, Component, Coverage, EntryPort, ExportPort, Footprint, Lane, ObjectRef,
-    OutputPort, PathAccess, PortId, Post, Product, ScalarSource, StorageKind, SupportId,
-    TypedCallAllocationFacts, ValueRef, ValueSource,
+    CellPort, CellPost, Component, Coverage, EntryPort, ExportPort, Lane, ObjectRef, OpaqueClause,
+    OpaqueDestination, OpaqueSources, OutputPort, PathAccess, PortId, Post, Product, ScalarSource,
+    StorageKind, SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
 };
 use crate::compiler_frontend::public_call_summary::{
     CallField, CallResultPath, FunctionReturnAliasSummary, PublicCallMutationEffect,
@@ -1055,7 +1055,10 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
         return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
             support_count: 1,
             success: returning_post(Post {
-                coverage: Coverage::Unresolved(Footprint::Locations(vec![OutputPort::Result(0)])),
+                coverage: Coverage::Unresolved(vec![OpaqueClause {
+                    destination: OpaqueDestination::Location(OutputPort::Result(0)),
+                    sources: OpaqueSources::default(),
+                }]),
                 ..Default::default()
             }),
             ..Default::default()

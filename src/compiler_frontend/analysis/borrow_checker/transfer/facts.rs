@@ -580,7 +580,7 @@ pub(super) fn selected_members<'a>(
         .filter(move |(cell, _)| match *cell {
             CellId::Projected(holder, FieldKey::Elem) => {
                 receiver.holder_coverage() == Coverage::Partial
-                    || state.alloc_paths_may_share(&[holder], &[], &receiver.ids, &receiver.views)
+                    || state.alloc_paths_share_view(&[holder], &[], &receiver.ids, &receiver.views)
             }
             _ => false,
         })

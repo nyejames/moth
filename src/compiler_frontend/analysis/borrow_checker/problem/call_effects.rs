@@ -25,7 +25,7 @@ use crate::compiler_frontend::hir::utils::collect_structural_blocks;
 #[cfg(test)]
 use crate::compiler_frontend::public_call_summary::CallField;
 use crate::compiler_frontend::public_call_summary::typed::{
-    CellPort, Coverage, EntryPort, ExportPort, Footprint, IdentityKind, Lane, ObjectRef,
+    CellPort, Coverage, EntryPort, ExportPort, IdentityKind, Lane, ObjectRef, OpaqueDestination,
     OutputPort, PortId, Predicate, ScalarSource, TypedCallAllocationFacts, ValueSource,
 };
 use crate::compiler_frontend::public_call_summary::{
@@ -61,11 +61,13 @@ pub(super) fn typed_lane_has_opaque_stores(
                         .families
                         .iter()
                         .any(|(family, _)| matches!(family.receiver, ObjectRef::Entry(_)))
-                    || match &post.coverage {
-                        Coverage::Complete => false,
-                        Coverage::Unresolved(Footprint::WritableReach(_)) => true,
-                        Coverage::Unresolved(Footprint::Locations(locations)) => {
-                            locations.iter().any(|location| match location {
+                    || post
+                        .coverage
+                        .clauses()
+                        .iter()
+                        .any(|clause| match &clause.destination {
+                            OpaqueDestination::WritableReach(_) => true,
+                            OpaqueDestination::Location(location) => match location {
                                 OutputPort::Result(_) => false,
                                 OutputPort::Binding(wrapper) => {
                                     matches!(wrapper, ObjectRef::Entry(_))
@@ -74,9 +76,8 @@ pub(super) fn typed_lane_has_opaque_stores(
                                 OutputPort::Family(family) => {
                                     matches!(family.receiver, ObjectRef::Entry(_))
                                 }
-                            })
-                        }
-                    }
+                            },
+                        })
             });
         Ok(())
     })?;
@@ -85,43 +86,78 @@ pub(super) fn typed_lane_has_opaque_stores(
 
 #[cfg(test)]
 #[test]
-fn typed_family_store_refusal_is_limited_to_selected_guard_and_outcome() {
+fn typed_store_refusal_is_limited_to_selected_guard_and_outcome() {
+    use crate::compiler_frontend::canonical_type_identity::{
+        CanonicalBuiltinType, CanonicalTypeIdentity,
+    };
     use crate::compiler_frontend::public_call_summary::typed::{
-        Component, FamilyPort, FamilyPost, Guard, PortId, Post, Product, SupportId,
-        TypedCallAllocationFacts,
+        Component, FamilyPort, FamilyPost, Guard, OpaqueClause, OpaqueSources, PortId, Post,
+        Product, ReachBound, ReachKind, SupportId, TypedCallAllocationFacts,
     };
     let receiver = PortId(0);
     let writable = Predicate::Writable(receiver);
-    let product = Product::new(vec![Component {
-        support: SupportId(0),
-        alternatives: vec![Post {
-            families: vec![(
-                FamilyPort {
-                    receiver: ObjectRef::Entry(receiver),
-                    selector: CallField::Elem,
-                },
-                FamilyPost::ReplaceAll(Vec::new()),
-            )],
-            ..Default::default()
-        }],
-    }])
-    .unwrap();
-    let returning = Lane::Returning(Product::default());
-    let facts = TypedCallAllocationFacts {
-        success: Lane::guarded(Guard::new([(writable, true)]).unwrap(), product).union(&returning),
-        error: returning,
+    let family = FamilyPort {
+        receiver: ObjectRef::Entry(receiver),
+        selector: CallField::Elem,
+    };
+    let opaque = |destination| Post {
+        coverage: Coverage::Unresolved(vec![OpaqueClause {
+            destination,
+            sources: OpaqueSources::default(),
+        }]),
         ..Default::default()
     };
-    for (error, writable, expected) in [
-        (false, Some(true), true),
-        (false, Some(false), false),
-        (false, None, true),
-        (true, Some(true), false),
+    for (post, refuses_store) in [
+        (
+            Post {
+                families: vec![(family, FamilyPost::ReplaceAll(Vec::new()))],
+                ..Default::default()
+            },
+            true,
+        ),
+        (
+            opaque(OpaqueDestination::Location(OutputPort::Cell(
+                CellPort::Terminal(receiver),
+            ))),
+            true,
+        ),
+        (
+            opaque(OpaqueDestination::WritableReach(ReachBound {
+                roots: vec![receiver],
+                region: ReachKind::Cell,
+                types: vec![CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)],
+            })),
+            true,
+        ),
+        (
+            opaque(OpaqueDestination::Location(OutputPort::Result(0))),
+            false,
+        ),
     ] {
-        assert_eq!(
-            typed_lane_has_opaque_stores(facts.lane(error), |_| Ok(writable), |_| true).unwrap(),
-            expected
-        );
+        let product = Product::new(vec![Component {
+            support: SupportId(0),
+            alternatives: vec![post],
+        }])
+        .unwrap();
+        let returning = Lane::Returning(Product::default());
+        let facts = TypedCallAllocationFacts {
+            success: Lane::guarded(Guard::new([(writable, true)]).unwrap(), product)
+                .union(&returning),
+            error: returning,
+            ..Default::default()
+        };
+        for (error, writable, expected) in [
+            (false, Some(true), refuses_store),
+            (false, Some(false), false),
+            (false, None, refuses_store),
+            (true, Some(true), false),
+        ] {
+            assert_eq!(
+                typed_lane_has_opaque_stores(facts.lane(error), |_| Ok(writable), |_| true)
+                    .unwrap(),
+                expected
+            );
+        }
     }
 }
 
