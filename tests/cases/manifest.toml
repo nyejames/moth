@@ -25023,3 +25023,31 @@ path = "borrow_retained_implicit_slot_copied_holder_allowed"
 tags = ["integration", "language", "borrows", "js-backend"]
 contract = "language.borrows.call_preserves_sharing_with_a_retained_implicit_slot"
 role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_exclusive_operands_rejected"
+path = "borrow_entry_sibling_exclusive_operands_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "js-backend"]
+contract = "language.bindings.multiple_mutable_borrows_rejected"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_exclusive_invoke_rejected"
+path = "borrow_entry_sibling_exclusive_invoke_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "js-backend"]
+contract = "language.bindings.multiple_mutable_borrows_rejected"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_exclusive_staged_rejected"
+path = "borrow_entry_sibling_exclusive_staged_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "js-backend"]
+contract = "language.bindings.multiple_mutable_borrows_rejected"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_distinct_exclusive_operands_allowed"
+path = "borrow_entry_distinct_exclusive_operands_allowed"
+tags = ["integration", "language", "borrows", "runtime", "functions", "js-backend"]
+contract = "language.borrows.disjoint_heap_children_allow_sibling_mutation"
+role = "boundary"

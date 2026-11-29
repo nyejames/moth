@@ -14,6 +14,7 @@ use super::index::{
     Snapshot, SparseCfg, SparseFunction, SparseTransferIndex,
 };
 use super::is_heap;
+use crate::compiler_frontend::analysis::borrow_checker::state::SmallSet;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::InlineVec;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::access::collection::{
     CallStorage, call_member_result, call_member_writes,
@@ -29,11 +30,13 @@ use crate::compiler_frontend::hir::expression_store::{HirExpressionStore, HirPro
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirMapOp, ValueKind};
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
 use crate::compiler_frontend::hir::hir_side_table::{
-    CallOperandDispatch, CallOperandSite, CallOperandStage, CallOperandStageKind,
+    CallOperandCallee, CallOperandDispatch, CallOperandSite, CallOperandStage, CallOperandStageKind,
 };
 use crate::compiler_frontend::hir::ids::{BlockId, FieldId, FunctionId, HirValueId, LocalId};
 use crate::compiler_frontend::hir::places::HirPlace;
-use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
+use crate::compiler_frontend::hir::statements::{
+    CallOperandSiteId, HirStatementKind, HirWriteTarget,
+};
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 use crate::compiler_frontend::public_call_summary::typed::{
     EntryPort, PortId, ReachKind, SupportId,
@@ -130,11 +133,15 @@ pub(super) enum ValidationAccess {
     Replace,
     Mutate,
     MutateGraph,
+    Acquire { operand: usize, deep: bool },
 }
 
 impl ValidationAccess {
     fn writes(self) -> bool {
-        matches!(self, Self::Replace | Self::Mutate | Self::MutateGraph)
+        matches!(
+            self,
+            Self::Replace | Self::Mutate | Self::MutateGraph | Self::Acquire { .. }
+        )
     }
 }
 
@@ -159,6 +166,24 @@ struct AccessSites {
 }
 
 type ValidationAccesses = BTreeMap<(TypeId, Option<CallField>), BTreeMap<EntryPort, AccessSites>>;
+
+struct AcquisitionRoutes {
+    node: usize,
+    by_type: BTreeMap<TypeId, BTreeSet<(Option<CallField>, EntryPort)>>,
+}
+
+#[derive(Clone, Copy)]
+struct MutableOperand {
+    value: HirValueId,
+    deep: bool,
+    held: Option<CallOperandSiteId>,
+}
+
+#[derive(Default)]
+struct MutableOperandEvent {
+    acquisitions: InlineVec<usize>,
+    dispatch: Option<CallOperandSiteId>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum DemandKind {
@@ -315,6 +340,7 @@ pub(super) struct DemandBuilder<'a, 'module> {
     port_index: FxHashMap<EntryPort, PortId>,
     port_nodes: Vec<usize>,
     validation_accesses: ValidationAccesses,
+    acquisition_routes: FxHashMap<usize, AcquisitionRoutes>,
     // Match locations by the containing allocation's type and the selector,
     // not by the type of what was previously stored there.
     selector_index: BTreeMap<(TypeId, CallField), BTreeMap<PortId, Vec<usize>>>,
@@ -346,6 +372,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             callees,
             call_contracts: Vec::with_capacity(snapshot.calls.len()),
             validation_accesses: BTreeMap::new(),
+            acquisition_routes: FxHashMap::default(),
             declaration_routes,
             call_sources: FxHashMap::default(),
             call_inputs: FxHashMap::default(),
@@ -445,10 +472,13 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             // new coordinate each time this path crosses a call or loop.
             place.path = place.path[..prefix].into();
             kind = if let DemandKind::Validation(access) = kind {
-                DemandKind::Validation(if access.writes() {
-                    ValidationAccess::MutateGraph
-                } else {
-                    ValidationAccess::ReadGraph
+                DemandKind::Validation(match access {
+                    ValidationAccess::Acquire { operand, .. } => ValidationAccess::Acquire {
+                        operand,
+                        deep: true,
+                    },
+                    access if access.writes() => ValidationAccess::MutateGraph,
+                    _ => ValidationAccess::ReadGraph,
                 })
             } else {
                 DemandKind::Reach(if kind.writes() {
@@ -644,6 +674,10 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         access: ValidationAccess,
         node: usize,
     ) {
+        if let ValidationAccess::Acquire { operand, deep } = access {
+            self.record_acquisition_routes(parameter, place, operand, deep);
+            return;
+        }
         let mut ty = self.checker.local_types[&place.local];
         let record = |this: &mut Self, ty, path: &[CallField], field, writes| {
             let location = EntryPort::Value {
@@ -704,6 +738,62 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     if !path.is_empty() && !path.iter().any(|field| field.is_collapsed()) {
                         let path = join_selectors(&place.path, path);
                         record(self, *child, &path, None, access.writes());
+                    }
+                }
+            }
+        }
+    }
+
+    fn record_acquisition_routes(
+        &mut self,
+        parameter: usize,
+        place: &IndexedPlace,
+        operand: usize,
+        deep: bool,
+    ) {
+        let mut ty = self.checker.local_types[&place.local];
+        let record = |this: &mut Self, ty, field, path: &[CallField]| {
+            this.acquisition_routes
+                .get_mut(&operand)
+                .expect("competing acquisition has a demand node")
+                .by_type
+                .entry(ty)
+                .or_default()
+                .insert((
+                    field,
+                    EntryPort::Value {
+                        parameter,
+                        path: path.into(),
+                    },
+                ));
+        };
+        for (depth, &field) in place.path.iter().enumerate() {
+            if field.is_collapsed() {
+                record(self, ty, None, &place.path[..depth]);
+                return;
+            }
+            if depth + 1 == place.path.len() {
+                record(self, ty, Some(field), &place.path[..depth]);
+            }
+            ty = field
+                .type_child(ty, self.checker.type_environment)
+                .expect("validated acquisition path");
+        }
+        let writable = |ty| {
+            classify_hir_type(ty, self.checker.type_environment)
+                .is_ok_and(|shape| shape.has_in_place_mutation_surface())
+        };
+        if writable(ty) {
+            record(self, ty, None, &place.path);
+        }
+        if deep {
+            for (child, paths) in self.typed_routes(ty).iter() {
+                if writable(*child) {
+                    for path in paths.iter().filter(|path| {
+                        !path.is_empty() && !path.iter().any(|field| field.is_collapsed())
+                    }) {
+                        let path = join_selectors(&place.path, path);
+                        record(self, *child, None, &path);
                     }
                 }
             }
@@ -1385,6 +1475,231 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
     }
 
+    fn validation_acquisitions(
+        &mut self,
+        transfer: &SparseTransferIndex,
+    ) -> BTreeSet<(usize, usize)> {
+        let mut operands = Vec::new();
+        let mut events = BTreeMap::<IndexedSite, MutableOperandEvent>::new();
+        let mut record = |site, value, usage, held| {
+            events
+                .entry(site)
+                .or_default()
+                .acquisitions
+                .push(operands.len());
+            operands.push(MutableOperand {
+                value,
+                deep: matches!(usage, PlaceUse::Mutate { deep: true }),
+                held,
+            });
+        };
+        let schedule = self
+            .checker
+            .call_operand_schedule(self.snapshot.function.id);
+        let blocks = &self.checker.module.blocks;
+        let expressions = &self.checker.module.expressions;
+        let mut has_staged_mutable = false;
+        if let Some(schedule) = schedule {
+            for &block_id in &self.snapshot.blocks {
+                let Some(positions) = transfer.scheduled_positions.get(&block_id) else {
+                    continue;
+                };
+                let block = &blocks[self.checker.block_index_by_id[&block_id]];
+                for &position in &**positions {
+                    let Some(statement) = block.statements.get(position) else {
+                        continue;
+                    };
+                    let Some(stage) = schedule.at_stage(statement.id) else {
+                        continue;
+                    };
+                    if !matches!(
+                        stage.kind,
+                        CallOperandStageKind::Whole
+                            | CallOperandStageKind::ProjectedPin
+                            | CallOperandStageKind::FreshMutableValue
+                    ) {
+                        continue;
+                    }
+                    if stage.kind == CallOperandStageKind::FreshMutableValue
+                        && let HirStatementKind::Write { value, .. } = statement.kind
+                        && matches!(
+                            expressions.expression(value).kind,
+                            HirExpressionKind::Copy(_)
+                        )
+                    {
+                        // This compiler-only operand owns the new graph. A
+                        // named copy reached by the reverse walk, by contrast,
+                        // can preserve shared children within that graph.
+                        continue;
+                    }
+                    let site = schedule
+                        .site(stage.key.site)
+                        .expect("validated operand stage");
+                    let storage = match &site.callee {
+                        CallOperandCallee::Callable(target) => CallStorage::for_target(target),
+                        CallOperandCallee::Map(op) => CallStorage::for_map_op(*op),
+                    };
+                    record(
+                        (block_id.0, position),
+                        stage.presentation,
+                        storage.argument_usage(stage.key.abi_slot as usize, true),
+                        Some(stage.key.site),
+                    );
+                    has_staged_mutable = true;
+                }
+            }
+        }
+        for (call, contract) in self.snapshot.calls.iter().zip(&self.call_contracts) {
+            let mutable = (0..call.args.len()).filter(|&index| contract.is_mutable(index));
+            if !has_staged_mutable && mutable.clone().nth(1).is_none() {
+                continue;
+            }
+            let staged = self.call_operand_schedule(call);
+            let storage = CallStorage::for_target(call.target);
+            for index in mutable {
+                if matches!(
+                    expressions.expression(call.args[index]).kind,
+                    HirExpressionKind::Copy(_)
+                ) {
+                    continue;
+                }
+                if staged.is_none_or(|site| {
+                    site.stages()
+                        .all(|stage| stage.key.abi_slot as usize != index)
+                }) {
+                    record(
+                        call.site,
+                        call.args[index],
+                        storage.argument_usage(index, true),
+                        None,
+                    );
+                }
+            }
+        }
+        if has_staged_mutable {
+            for &(site, op, receiver, _) in &self.snapshot.maps {
+                if op.requires_mutable_receiver()
+                    && self
+                        .operand_site(site)
+                        .is_none_or(|site| site.stages().all(|stage| stage.key.abi_slot != 0))
+                {
+                    record(
+                        site,
+                        receiver,
+                        CallStorage::for_map_op(op).argument_usage(0, true),
+                        None,
+                    );
+                }
+            }
+        }
+
+        let mut pairs = BTreeSet::new();
+        for event in events.values() {
+            // Unstaged operands keep their acquisitions through dispatch. Their
+            // authored order is used by transfer to diagnose the later operand.
+            for (index, &operand) in event.acquisitions.iter().enumerate() {
+                for &prior in &event.acquisitions[..index] {
+                    pairs.insert((prior, operand));
+                }
+            }
+        }
+
+        if let Some(schedule) = schedule.filter(|_| has_staged_mutable && operands.len() > 1) {
+            for (&block, positions) in &transfer.scheduled_positions {
+                let body = &blocks[self.checker.block_index_by_id[&block]];
+                for &position in &**positions {
+                    let dispatch = body
+                        .statements
+                        .get(position)
+                        .map_or(CallOperandDispatch::Terminator(block), |statement| {
+                            CallOperandDispatch::Statement(statement.id)
+                        });
+                    if let Some(site) = schedule.at_dispatch(dispatch) {
+                        events.entry((block.0, position)).or_default().dispatch = Some(site);
+                    }
+                }
+            }
+            let entry = self.snapshot.function.entry;
+            let mut incoming = FxHashMap::default();
+            incoming.insert(entry, SmallSet::<(CallOperandSiteId, usize)>::Empty);
+            let mut pending = VecDeque::from([entry]);
+            let mut queued = FxHashSet::from_iter([entry]);
+            while let Some(block) = pending.pop_front() {
+                queued.remove(&block);
+                let mut held = incoming[&block].clone();
+                for (_, event) in events.range((block.0, 0)..=(block.0, usize::MAX)) {
+                    for &operand in event.acquisitions.iter() {
+                        // Never pair incoming alternatives with one another. A
+                        // later acquisition competes with each only while held.
+                        for &(_, prior) in held.as_slice() {
+                            if prior != operand {
+                                pairs.insert((prior.min(operand), prior.max(operand)));
+                            }
+                        }
+                        if let Some(site) = operands[operand].held {
+                            held.insert((site, operand));
+                        }
+                    }
+                    if let Some(site) = event.dispatch {
+                        held = held
+                            .as_slice()
+                            .iter()
+                            .copied()
+                            .filter(|entry| entry.0 != site)
+                            .collect();
+                    }
+                }
+                for (edge, &target) in transfer.successors[&block].iter().enumerate() {
+                    let exits = schedule.successor_exits(block, edge);
+                    let surviving = held
+                        .as_slice()
+                        .iter()
+                        .copied()
+                        .filter(|entry| !exits.contains(&entry.0));
+                    let changed = match incoming.entry(target) {
+                        Entry::Vacant(entry) => {
+                            entry.insert(surviving.collect());
+                            true
+                        }
+                        Entry::Occupied(mut entry) => {
+                            let incoming = entry.get_mut();
+                            let size = incoming.as_slice().len();
+                            for occupant in surviving {
+                                incoming.insert(occupant);
+                            }
+                            incoming.as_slice().len() != size
+                        }
+                    };
+                    if changed && queued.insert(target) {
+                        pending.push_back(target);
+                    }
+                }
+            }
+        }
+
+        // Reverse demands are needed only for operands with an actual rival,
+        // not for unrelated sequential writes or single-operand calls.
+        let competing: BTreeSet<_> = pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
+        for operand in competing {
+            let MutableOperand { value, deep, .. } = operands[operand];
+            let node = self.supports.insert();
+            self.acquisition_routes.insert(
+                operand,
+                AcquisitionRoutes {
+                    node,
+                    by_type: BTreeMap::new(),
+                },
+            );
+            self.demand_value(
+                value,
+                &[],
+                DemandKind::Validation(ValidationAccess::Acquire { operand, deep }),
+                node,
+            );
+        }
+        pairs
+    }
+
     fn index_store(
         &mut self,
         place: IndexedPlace,
@@ -2019,6 +2334,42 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         guards.into_iter().collect()
     }
 
+    fn validation_acquisition_guards(&mut self, pairs: BTreeSet<(usize, usize)>) -> Vec<Predicate> {
+        let mut guards = BTreeSet::new();
+        let routes = std::mem::take(&mut self.acquisition_routes);
+        for (left, right) in pairs {
+            let left_routes = &routes[&left];
+            let right_routes = &routes[&right];
+            for (ty, a) in &left_routes.by_type {
+                let Some(b) = right_routes.by_type.get(ty) else {
+                    continue;
+                };
+                for (a_field, a) in a {
+                    for (b_field, b) in b {
+                        // Distinct cells of one holder remain disjoint unless
+                        // one acquisition also touches the holder's contents.
+                        if a_field.is_some() && b_field.is_some() && a_field != b_field
+                            || a == b
+                            || self.abi_excludes_equal_entries(a, b)
+                        {
+                            continue;
+                        }
+                        let left = self.validation_value_port(a);
+                        let right = self.validation_value_port(b);
+                        self.couple(self.port_nodes[left.0 as usize], left_routes.node);
+                        self.couple(self.port_nodes[right.0 as usize], right_routes.node);
+                        guards.insert(Predicate::Equal(
+                            IdentityKind::Allocation,
+                            left.min(right),
+                            left.max(right),
+                        ));
+                    }
+                }
+            }
+        }
+        guards.into_iter().collect()
+    }
+
     fn connect_local_accesses(&mut self) {
         // A local can carry a fresh component that has no entry port. A
         // whole-value observation must still be coupled to writes beneath it.
@@ -2289,8 +2640,10 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         if let Some(validation_supports) = &mut validation_supports {
             std::mem::swap(validation_supports, &mut self.supports);
             self.collect_validation_roots(&transfer);
+            let acquisitions = self.validation_acquisitions(&transfer);
             self.drain_demands();
             validation_guards = self.validation_access_guards();
+            validation_guards.extend(self.validation_acquisition_guards(acquisitions));
             std::mem::swap(validation_supports, &mut self.supports);
             // The shared port table also names validation-only coordinates,
             // but those coordinates cannot select a sparse operation.
@@ -2730,15 +3083,21 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
     }
 
     fn call_operand_schedule(&self, call: &IndexedCall<'_>) -> Option<&'a CallOperandSite> {
-        let block_id = BlockId(call.site.0);
+        self.operand_site(call.site)
+    }
+
+    fn operand_site(&self, site: IndexedSite) -> Option<&'a CallOperandSite> {
+        let block_id = BlockId(site.0);
         let block = &self.checker.module.blocks[self.checker.block_index_by_id[&block_id]];
         let schedule = self.checker.module.side_table.call_operands();
-        block
+        let dispatch = block
             .statements
-            .get(call.site.1)
-            .and_then(|statement| {
-                schedule.at_dispatch(CallOperandDispatch::Statement(statement.id))
-            })
+            .get(site.1)
+            .map_or(CallOperandDispatch::Terminator(block_id), |statement| {
+                CallOperandDispatch::Statement(statement.id)
+            });
+        schedule
+            .at_dispatch(dispatch)
             .and_then(|site| schedule.site(site))
     }
 

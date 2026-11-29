@@ -2,6 +2,8 @@
 
 use super::super::CallField;
 use super::{EntryPort, PortId};
+#[cfg(feature = "benchmark_counters")]
+use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -50,7 +52,7 @@ pub(crate) type Literal = (Predicate, bool);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProjectionCongruence {
     projections: BTreeMap<(PortId, CallField), Projection>,
-    origins: BTreeMap<PortId, (PortId, Option<PortId>)>,
+    origins: BTreeMap<PortId, (PortId, CallField, Option<PortId>)>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -64,9 +66,31 @@ struct ProjectionWork {
     holders: BTreeMap<PortId, BTreeMap<CallField, Projection>>,
     incoming: BTreeMap<PortId, PortId>,
     pending: Vec<(IdentityKind, PortId, PortId)>,
+    #[cfg(feature = "benchmark_counters")]
+    adjacency_visits: usize,
 }
 
 impl ProjectionWork {
+    fn add_holder(
+        &mut self,
+        congruence: &ProjectionCongruence,
+        source: PortId,
+        leader: PortId,
+        facts: &GuardFacts,
+    ) {
+        let routes = congruence
+            .projections
+            .range((source, CallField::Field(0))..)
+            .take_while(|&(&(holder, _), _)| holder == source);
+        for (&(_, field), &route) in routes {
+            #[cfg(feature = "benchmark_counters")]
+            {
+                self.adjacency_visits += 1;
+            }
+            self.add_route(leader, field, route, facts);
+        }
+    }
+
     fn bind_cell(&mut self, cell: PortId, incoming: PortId) {
         let first = *self.incoming.entry(cell).or_insert(incoming);
         if first != incoming {
@@ -159,14 +183,14 @@ impl ProjectionCongruence {
                     .incoming = Some(*incoming);
             }
         }
-        for (&(holder, _), projection) in &relations.projections {
+        for (&(holder, field), projection) in &relations.projections {
             if let Some(cell) = projection.cell {
-                relations.origins.insert(cell, (holder, Some(cell)));
+                relations.origins.insert(cell, (holder, field, Some(cell)));
             }
             if let Some(incoming) = projection.incoming {
                 relations
                     .origins
-                    .insert(incoming, (holder, projection.cell));
+                    .insert(incoming, (holder, field, projection.cell));
             }
         }
         relations
@@ -182,12 +206,20 @@ impl ProjectionCongruence {
             })
     }
 
+    fn cell_value(&self, cell: PortId) -> Option<PortId> {
+        let &(holder, field, declared_cell) = self.origins.get(&cell)?;
+        if declared_cell != Some(cell) {
+            return None;
+        }
+        self.projections[&(holder, field)].incoming
+    }
+
     pub(crate) fn visit_ancestry(
         &self,
         mut port: PortId,
         mut visit: impl FnMut(IdentityKind, PortId),
     ) {
-        while let Some(&(holder, cell)) = self.origins.get(&port) {
+        while let Some(&(holder, _, cell)) = self.origins.get(&port) {
             if let Some(cell) = cell {
                 visit(IdentityKind::Cell, cell);
             }
@@ -208,13 +240,20 @@ impl ProjectionCongruence {
         }
 
         let mut work = ProjectionWork::default();
-        for (&(holder, field), &route) in &self.projections {
-            work.add_route(
-                facts.representative(IdentityKind::Allocation, holder),
-                field,
-                route,
-                &facts,
-            );
+        // Only named routes leaving an active equality class can imply
+        // anything. Leave singleton buckets in the declaration until a
+        // projected equality reaches them.
+        for (&(kind, member), _) in facts.parents.range((IdentityKind::Cell, PortId(0))..) {
+            let leader = facts.representative(kind, member);
+            match kind {
+                IdentityKind::Cell => {
+                    if let Some(value) = self.cell_value(member) {
+                        work.bind_cell(leader, value);
+                    }
+                }
+                IdentityKind::Allocation => work.add_holder(self, member, leader, &facts),
+                IdentityKind::Wrapper => unreachable!("wrappers do not project a named field"),
+            }
         }
         while let Some((kind, left, right)) = work.pending.pop() {
             let Some((leader, absorbed)) = facts.merge(kind, left, right) else {
@@ -223,19 +262,40 @@ impl ProjectionCongruence {
             // Only the absorbed class's projection bucket changes key.
             match kind {
                 IdentityKind::Allocation => {
+                    if !work.holders.contains_key(&leader) {
+                        work.add_holder(self, leader, leader, &facts);
+                    }
                     if let Some(routes) = work.holders.remove(&absorbed) {
                         for (field, route) in routes {
                             work.add_route(leader, field, route, &facts);
                         }
+                    } else {
+                        work.add_holder(self, absorbed, leader, &facts);
                     }
                 }
                 IdentityKind::Cell => {
-                    if let Some(incoming) = work.incoming.remove(&absorbed) {
+                    if !work.incoming.contains_key(&leader)
+                        && let Some(value) = self.cell_value(leader)
+                    {
+                        work.bind_cell(leader, value);
+                    }
+                    if let Some(incoming) = work
+                        .incoming
+                        .remove(&absorbed)
+                        .or_else(|| self.cell_value(absorbed))
+                    {
                         work.bind_cell(leader, incoming);
                     }
                 }
                 IdentityKind::Wrapper => unreachable!("wrappers do not project a named field"),
             }
+        }
+        #[cfg(feature = "benchmark_counters")]
+        if work.adjacency_visits != 0 {
+            add_frontend_counter(
+                FrontendCounter::BorrowProjectionAdjacencyVisits,
+                work.adjacency_visits,
+            );
         }
         facts
             .unequal

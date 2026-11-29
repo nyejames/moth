@@ -926,6 +926,119 @@ fn staged_collection_relay_entry_work() {
 }
 
 #[test]
+fn mandatory_projection_work_follows_only_the_active_component() {
+    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+    use crate::compiler_frontend::instrumentation::{
+        FrontendCounter, capture_counters_for_test, frontend_counter_test_values,
+        lock_counter_test, reset_frontend_counters,
+    };
+    use std::fmt::Write as _;
+
+    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+    let (_lock, _capture) = (lock_counter_test(), capture_counters_for_test());
+    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+    let mut work_per_component = None;
+    for width in [4, 8, 16] {
+        let mut source = String::new();
+        for i in 0..width {
+            writeln!(
+                source,
+                "Cell{i} = |n I32|\nLeaf{i} = |inner Cell{i}, mark I32|\nPair{i} = |left Leaf{i}, right Leaf{i}|",
+            )
+            .unwrap();
+        }
+        source.push_str("probe |");
+        for i in 0..width {
+            if i != 0 {
+                source.push_str(", ");
+            }
+            write!(source, "p{i} ~Pair{i}").unwrap();
+        }
+        source.push_str("|:\n");
+        for i in 0..width {
+            writeln!(
+                source,
+                "    ~p{i}.left.mark = p{i}.right.mark\n    ~p{i}.left.inner.n = p{i}.right.inner.n",
+            )
+            .unwrap();
+        }
+        source.push_str(";\n");
+
+        let fixture = ResultFixture::new(&source);
+        let (checker, indices) = fixture.indexed();
+        let probe = named_function(&checker, "probe");
+        let mut presentations = 0;
+        #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+        reset_frontend_counters();
+        indices[&probe.id]
+            .visit_validation_entries(probe, |entry| {
+                assert!(entry.equal_alternative);
+                presentations += 1;
+                Ok(())
+            })
+            .unwrap();
+        // Per nominal pair: equal outer leaves imply equal inner cells; with
+        // distinct outer leaves their inner cells can still be shared.
+        assert_eq!(presentations, width * 2, "width {width}");
+        #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+        {
+            let visits =
+                frontend_counter_test_values(&[FrontendCounter::BorrowProjectionAdjacencyVisits])
+                    [0];
+            let baseline = work_per_component.get_or_insert(visits / width);
+            assert!(
+                *baseline > 0,
+                "the equal leaf pair must project to its children"
+            );
+            assert_eq!(visits, width * *baseline, "width {width}");
+        }
+    }
+}
+
+#[test]
+fn completed_staged_calls_do_not_compete_with_later_acquisitions() {
+    use crate::compiler_frontend::hir::hir_side_table::CallOperandStageKind;
+
+    let fixture = ResultFixture::new(
+        "
+Leaf = |x I32, y I32|
+Pair = |left Leaf, right Leaf|
+set_x |leaf ~Leaf, n I32|:
+    ~leaf.x = n
+;
+set_y |leaf ~Leaf, n I32|:
+    ~leaf.y = n
+;
+next || -> I32:
+    return 7
+;
+probe |p ~Pair|:
+    set_x(~p.left, next())
+    set_y(~p.right, next())
+;
+",
+    );
+    let (checker, indices) = fixture.indexed();
+    let probe = named_function(&checker, "probe");
+    let schedule = checker.call_operand_schedule(probe.id).unwrap();
+    assert_eq!(
+        schedule
+            .sites()
+            .filter(|(_, site)| site.owner == probe.id)
+            .flat_map(|(_, site)| site.stages())
+            .filter(|stage| stage.kind == CallOperandStageKind::ProjectedPin)
+            .count(),
+        2,
+    );
+    indices[&probe.id]
+        .visit_validation_entries(probe, |entry| {
+            assert!(!entry.equal_alternative, "completed pins cannot compete");
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
 fn interleaved_two_arm_gates_bound_lane_and_permission_work() {
     use crate::compiler_frontend::public_call_summary::typed::{
         ScalarSource,

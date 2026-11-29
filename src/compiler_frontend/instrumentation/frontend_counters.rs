@@ -167,6 +167,8 @@ pub(crate) enum FrontendCounter {
     #[cfg(feature = "benchmark_counters")]
     BorrowEntryGuardPresentations,
     #[cfg(feature = "benchmark_counters")]
+    BorrowProjectionAdjacencyVisits,
+    #[cfg(feature = "benchmark_counters")]
     BorrowIndexEntryPorts,
     #[cfg(feature = "benchmark_counters")]
     BorrowIndexAccessIncidences,
@@ -490,6 +492,7 @@ mod detailed {
     static BORROW_MATCHER_PRODUCT_VISITS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_CAPTURE_POST_VISITS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ENTRY_GUARD_PRESENTATIONS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_PROJECTION_ADJACENCY_VISITS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_INDEX_ENTRY_PORTS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_INDEX_ACCESS_INCIDENCES: AtomicUsize = AtomicUsize::new(0);
     static BORROW_INDEX_REACH_INCIDENCES: AtomicUsize = AtomicUsize::new(0);
@@ -803,6 +806,7 @@ mod detailed {
             FrontendCounter::BorrowMatcherProductVisits,
             FrontendCounter::BorrowCapturePostVisits,
             FrontendCounter::BorrowEntryGuardPresentations,
+            FrontendCounter::BorrowProjectionAdjacencyVisits,
             FrontendCounter::BorrowIndexEntryPorts,
             FrontendCounter::BorrowIndexAccessIncidences,
             FrontendCounter::BorrowIndexReachIncidences,
@@ -1132,6 +1136,7 @@ mod detailed {
             FrontendCounter::BorrowMatcherProductVisits => &BORROW_MATCHER_PRODUCT_VISITS,
             FrontendCounter::BorrowCapturePostVisits => &BORROW_CAPTURE_POST_VISITS,
             FrontendCounter::BorrowEntryGuardPresentations => &BORROW_ENTRY_GUARD_PRESENTATIONS,
+            FrontendCounter::BorrowProjectionAdjacencyVisits => &BORROW_PROJECTION_ADJACENCY_VISITS,
             FrontendCounter::BorrowValueFactCount => &BORROW_VALUE_FACT_COUNT,
             FrontendCounter::BorrowIndexEntryPorts => &BORROW_INDEX_ENTRY_PORTS,
             FrontendCounter::BorrowIndexAccessIncidences => &BORROW_INDEX_ACCESS_INCIDENCES,
@@ -1603,6 +1608,9 @@ mod detailed {
             FrontendCounter::BorrowMatcherProductVisits => "borrow_matcher_product_visits",
             FrontendCounter::BorrowCapturePostVisits => "borrow_capture_post_visits",
             FrontendCounter::BorrowEntryGuardPresentations => "borrow_entry_guard_presentations",
+            FrontendCounter::BorrowProjectionAdjacencyVisits => {
+                "borrow_projection_adjacency_visits"
+            }
             FrontendCounter::BorrowIndexEntryPorts => "borrow_index_entry_ports",
             FrontendCounter::BorrowIndexAccessIncidences => "borrow_index_access_incidences",
             FrontendCounter::BorrowIndexReachIncidences => "borrow_index_reach_incidences",
