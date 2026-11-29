@@ -10,7 +10,8 @@
     "generate": "node scripts/grammar.cjs generate",
     "test": "node scripts/grammar.cjs test",
     "test:lexical": "node --test tests/lexical.test.cjs",
-    "validate": "npm run test:lexical && npm run generate && npm test && node --test tests/runner.test.cjs"
+    "test:scanner": "node --test tests/scanner-parity.test.cjs",
+    "validate": "npm run test:lexical && npm run generate && npm test && node --test tests/runner.test.cjs tests/captures.test.cjs"
   },
   "devDependencies": {
     "tree-sitter-cli": "0.25.10"

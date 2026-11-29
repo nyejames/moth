@@ -5,6 +5,7 @@
       "camelcase": "Moth",
       "scope": "source.moth",
       "path": "grammars/moth",
+      "external-files": ["common/scanner.h"],
       "file-types": [
         "moth"
       ],
@@ -17,6 +18,7 @@
       "camelcase": "MothTemplate",
       "scope": "source.mtf",
       "path": "grammars/mtf",
+      "external-files": ["common/scanner.h"],
       "file-types": [
         "mtf"
       ],
@@ -28,6 +30,7 @@
       "camelcase": "Mon",
       "scope": "source.mon",
       "path": "grammars/mon",
+      "external-files": ["common/scanner.h"],
       "file-types": [
         "mon"
       ],

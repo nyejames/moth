@@ -1,0 +1,158 @@
+==================
+Unicode names and numeric spellings
+==================
+λ² = -1_000
+𐐀٣ = -0.5
+exponent = -1e+6
+precise = 1.0e-21
+wide = 18446744073709551615
+---
+
+(source_file
+  (binding (identifier) (number))
+  (binding (identifier) (float))
+  (binding (identifier) (float))
+  (binding (identifier) (float))
+  (binding (identifier) (number)))
+
+==================
+Literal words are exact
+==================
+a = true
+b = false
+c = none
+d = trueish
+e = False
+f = None
+---
+
+(source_file
+  (binding (identifier) (boolean))
+  (binding (identifier) (boolean))
+  (binding (identifier) (none))
+  (binding (identifier) (identifier))
+  (binding (identifier) (identifier))
+  (binding (identifier) (identifier)))
+
+==================
+Numeric type identity is distinct from tolerant names
+==================
+a Dec = 0
+b Dec0 = 0
+c Dec256 = 0
+d Dec01 = 0
+e Dec257 = 0
+f DecBox = 0
+g Int = 0
+---
+
+(source_file
+  (binding (identifier) (type_annotation (type_name (builtin_type))) (number))
+  (binding (identifier) (type_annotation (type_name (builtin_type))) (number))
+  (binding (identifier) (type_annotation (type_name (builtin_type))) (number))
+  (binding (identifier) (type_annotation (type_name (identifier))) (number))
+  (binding (identifier) (type_annotation (type_name (identifier))) (number))
+  (binding (identifier) (type_annotation (type_name (identifier))) (number))
+  (binding (identifier) (type_annotation (type_name (identifier))) (number)))
+
+==================
+Retired words and tolerant names outside keyword-bearing syntax
+==================
+async = checked
+yield = case
+exact = into
+mixed = Case
+upper = Into
+reserved = config
+reserved_variant = _Config
+---
+
+(source_file
+  (binding (identifier) (identifier))
+  (binding (identifier) (identifier))
+  (binding (identifier) (identifier))
+  (binding (identifier) (identifier))
+  (binding (identifier) (identifier))
+  (binding (identifier) (identifier))
+  (binding (identifier) (identifier)))
+
+==================
+Quoted text keeps interior whitespace and comment markers
+==================
+text = -- outside
+  "-- first \\\"-- after escape \n \r \t [literal]"
+raw = '🦋'
+space = ' '
+quote = '\''
+empty = ""
+---
+
+(source_file
+  (binding (identifier) (comment)
+    (string (escape_sequence) (escape_sequence) (escape_sequence) (escape_sequence) (escape_sequence)))
+  (binding (identifier) (character))
+  (binding (identifier) (character))
+  (binding (identifier) (character (escape_sequence)))
+  (binding (identifier) (string)))
+
+==================
+MON Unicode escape is not Moth syntax
+==================
+bad = "\u{41}"
+next = true
+---
+
+(source_file
+  (binding (identifier) (ERROR (UNEXPECTED 'u')) (identifier))
+  (ERROR (UNEXPECTED '{') (number) (UNEXPECTED '}'))
+  (binding (identifier) (boolean)))
+
+==================
+Unknown Moth character escape recovers before the following item
+==================
+bad = ['\x', true]
+next = true
+---
+
+(source_file
+  (binding (identifier)
+    (construction (ERROR (UNEXPECTED 'x') (identifier)) (construction_head (boolean))))
+  (binding (identifier) (boolean)))
+
+==================
+Moth cannot escape a physical line break
+==================
+bad = "first\
+last"
+next = true
+---
+
+(source_file
+  (binding (identifier) (ERROR (UNEXPECTED '\n')) (identifier))
+  (ERROR)
+  (binding (identifier) (boolean)))
+
+==================
+Non-ASCII digits are not numeric literals
+==================
+bad = [٣]
+next = true
+---
+
+(source_file
+  (binding (identifier) (construction (ERROR (UNEXPECTED 1635))))
+  (binding (identifier) (boolean)))
+
+==================
+Comment trivia cannot complete an invalid character
+==================
+bad = ['a-- outside
+', true]
+next = false
+---
+
+(source_file
+  (binding (identifier)
+    (construction (ERROR)
+      (construction_head (identifier) (comment) (ERROR (UNEXPECTED ''')) (boolean))))
+  (binding (identifier) (boolean)))

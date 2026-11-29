@@ -34,6 +34,6 @@ letter = '\u{1F98B}', name = "\u{41}",
 
 (document
   (record_fields
-    (record_field (identifier) (field_separator) (character))
-    (record_field (identifier) (field_separator) (string))))
+    (record_field (identifier) (field_separator) (character (unicode_escape)))
+    (record_field (identifier) (field_separator) (string (unicode_escape)))))
 

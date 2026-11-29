@@ -58,6 +58,10 @@
             "named": true
           },
           {
+            "type": "float",
+            "named": true
+          },
+          {
             "type": "identifier",
             "named": true
           },
@@ -90,6 +94,21 @@
     "type": "builtin_type",
     "named": true,
     "fields": {}
+  },
+  {
+    "type": "character",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "escape_sequence",
+          "named": true
+        }
+      ]
+    }
   },
   {
     "type": "code_directive",
@@ -166,6 +185,10 @@
           "named": true
         },
         {
+          "type": "float",
+          "named": true
+        },
+        {
           "type": "formatter_directive",
           "named": true
         },
@@ -210,6 +233,10 @@
         },
         {
           "type": "construction",
+          "named": true
+        },
+        {
+          "type": "float",
           "named": true
         },
         {
@@ -325,6 +352,10 @@
             "named": true
           },
           {
+            "type": "float",
+            "named": true
+          },
+          {
             "type": "identifier",
             "named": true
           },
@@ -346,6 +377,16 @@
           }
         ]
       },
+      "operator": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "map_separator",
+            "named": true
+          }
+        ]
+      },
       "value": {
         "multiple": false,
         "required": true,
@@ -360,6 +401,10 @@
           },
           {
             "type": "construction",
+            "named": true
+          },
+          {
+            "type": "float",
             "named": true
           },
           {
@@ -384,16 +429,6 @@
           }
         ]
       }
-    },
-    "children": {
-      "multiple": false,
-      "required": true,
-      "types": [
-        {
-          "type": "map_separator",
-          "named": true
-        }
-      ]
     }
   },
   {
@@ -464,6 +499,16 @@
           }
         ]
       },
+      "operator": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "field_separator",
+            "named": true
+          }
+        ]
+      },
       "value": {
         "multiple": false,
         "required": true,
@@ -478,6 +523,10 @@
           },
           {
             "type": "construction",
+            "named": true
+          },
+          {
+            "type": "float",
             "named": true
           },
           {
@@ -502,16 +551,6 @@
           }
         ]
       }
-    },
-    "children": {
-      "multiple": false,
-      "required": true,
-      "types": [
-        {
-          "type": "field_separator",
-          "named": true
-        }
-      ]
     }
   },
   {
@@ -548,6 +587,21 @@
         },
         {
           "type": "documentation",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "string",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "escape_sequence",
           "named": true
         }
       ]
@@ -612,6 +666,10 @@
     }
   },
   {
+    "type": "\"",
+    "named": false
+  },
+  {
     "type": "#",
     "named": false
   },
@@ -645,6 +703,10 @@
   },
   {
     "type": "$raw",
+    "named": false
+  },
+  {
+    "type": "'",
     "named": false
   },
   {
@@ -752,13 +814,13 @@
     "named": false
   },
   {
-    "type": "character",
-    "named": true
-  },
-  {
     "type": "comment",
     "named": true,
     "extra": true
+  },
+  {
+    "type": "escape_sequence",
+    "named": true
   },
   {
     "type": "false",
@@ -766,6 +828,10 @@
   },
   {
     "type": "field_separator",
+    "named": true
+  },
+  {
+    "type": "float",
     "named": true
   },
   {
@@ -786,10 +852,6 @@
   },
   {
     "type": "number",
-    "named": true
-  },
-  {
-    "type": "string",
     "named": true
   },
   {

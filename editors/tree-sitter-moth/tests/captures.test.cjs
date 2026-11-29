@@ -1,0 +1,70 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { parserFixture } = require("./tree-sitter.cjs");
+
+function captureRanges(t, language, text, status = 0) {
+    const fixture = parserFixture(t, language);
+    const source = Buffer.from(text);
+    fixture.write(source);
+    const parsed = fixture.run("parse", "--quiet", fixture.sourcePath);
+    assert.equal(parsed.status, status, parsed.stdout + parsed.stderr);
+    const result = fixture.run("query", "--captures", "queries/highlights.scm", fixture.sourcePath);
+    assert.equal(result.status, 0, result.stderr);
+    const captures = result.stdout;
+
+    // Native Tree-sitter counts byte columns and advances rows only on LF.
+    const lineStarts = [0];
+    for (let offset = source.indexOf(10); offset !== -1; offset = source.indexOf(10, offset + 1)) {
+        lineStarts.push(offset + 1);
+    }
+    return Array.from(captures.matchAll(/^ +pattern: +\d+, capture: +\d+ - (\S+), start: \((\d+), (\d+)\), end: \((\d+), (\d+)\), text:/gm),
+        ([, role, startRow, startColumn, endRow, endColumn]) => [
+            role,
+            lineStarts[startRow] + Number(startColumn),
+            lineStarts[endRow] + Number(endColumn),
+        ]);
+}
+
+test("MON operators and comments exclude surrounding trivia", (t) => {
+    const text = 'λ²\u00a0= 1,\r\nitems = ["🦋" --comment\r\n = 2],\rnext\u0085=\n3';
+    const captures = captureRanges(t, "mon", text)
+        .filter(([role]) => role === "operator" || role === "comment");
+    assert.deepEqual(captures, [
+        ["operator", 6, 7],
+        ["operator", 18, 19],
+        ["comment", 28, 37],
+        ["operator", 40, 41],
+        ["operator", 52, 53],
+    ]);
+});
+
+test("numeric and quoted literal captures use original UTF-8 ranges", (t) => {
+    const cases = [
+        ["moth", "letter = '🦋'\r\nlabel = \"é\\n\"\rvalue = -2.5e+3", [
+            ["character", "'🦋'"],
+            ["string.escape", "\\n"],
+            ["number.float", "-2.5e+3"],
+        ]],
+        ["mon", 'value = -42,\r\ntext = "one\r\ntwo\rthree\\u{1F98B}\\t"', [
+            ["number", "-42"],
+            ["string", '"one\r\ntwo\rthree\\u{1F98B}\\t"'],
+            ["string.escape", "\\u{1F98B}"],
+            ["string.escape", "\\t"],
+        ]],
+    ];
+    for (const [language, text, expected] of cases) {
+        const source = Buffer.from(text);
+        const roles = new Set(expected.map(([role]) => role));
+        const captures = captureRanges(t, language, text).filter(([role]) => roles.has(role));
+        assert.deepEqual(captures, expected.map(([role, spelling]) => {
+            const start = source.indexOf(spelling);
+            return [role, start, start + Buffer.byteLength(spelling)];
+        }), language);
+    }
+});
+
+test("recovery does not highlight an unquoted escape as string syntax", (t) => {
+    const captures = captureRanges(t, "mon", String.raw`bad = [\n, \u{41}, true], next = false`, 1);
+    assert.deepEqual(captures.filter(([role]) => role === "string.escape"), []);
+    assert.ok(captures.some(([role, start, end]) => role === "property" && start === 26 && end === 30));
+});

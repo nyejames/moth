@@ -31,16 +31,163 @@
     },
     "number": {
       "type": "PATTERN",
-      "value": "-?[0-9](_?[0-9])*(\\.[0-9](_?[0-9])*)?(e[+-]?[0-9](_?[0-9])*)?"
+      "value": "-?[0-9](_?[0-9])*"
+    },
+    "float": {
+      "type": "TOKEN",
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "PATTERN",
+            "value": "-?[0-9](_?[0-9])*"
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SEQ",
+                "members": [
+                  {
+                    "type": "PATTERN",
+                    "value": "\\.[0-9](_?[0-9])*"
+                  },
+                  {
+                    "type": "CHOICE",
+                    "members": [
+                      {
+                        "type": "PATTERN",
+                        "value": "e[+-]?[0-9](_?[0-9])*"
+                      },
+                      {
+                        "type": "BLANK"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "PATTERN",
+                "value": "e[+-]?[0-9](_?[0-9])*"
+              }
+            ]
+          }
+        ]
+      }
     },
     "string": {
-      "type": "PATTERN",
-      "value": "\"([^\"\\\\]|\\\\([\"\\\\nrt]|u\\{[0-9a-fA-F]{1,6}\\}))*\""
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "\""
+        },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "IMMEDIATE_TOKEN",
+                "content": {
+                  "type": "PREC",
+                  "value": 1,
+                  "content": {
+                    "type": "PATTERN",
+                    "value": "[^\"\\\\]+"
+                  }
+                }
+              },
+              {
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "ALIAS",
+                    "content": {
+                      "type": "IMMEDIATE_TOKEN",
+                      "content": {
+                        "type": "PATTERN",
+                        "value": "\\\\[\"\\\\nrt]"
+                      }
+                    },
+                    "named": true,
+                    "value": "escape_sequence"
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "unicode_escape"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "IMMEDIATE_TOKEN",
+          "content": {
+            "type": "STRING",
+            "value": "\""
+          }
+        }
+      ]
     },
     "character": {
-      "type": "PATTERN",
-      "value": "'([^'\\\\]|\\\\(['\\\\nrt]|u\\{[0-9a-fA-F]{1,6}\\}))'",
-      "flags": "u"
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "PATTERN",
+          "value": "'[^'\\\\]'"
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "ALIAS",
+              "content": {
+                "type": "SYMBOL",
+                "name": "_char_escape_quote"
+              },
+              "named": false,
+              "value": "'"
+            },
+            {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "ALIAS",
+                  "content": {
+                    "type": "IMMEDIATE_TOKEN",
+                    "content": {
+                      "type": "PATTERN",
+                      "value": "\\\\['\\\\nrt]"
+                    }
+                  },
+                  "named": true,
+                  "value": "escape_sequence"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "unicode_escape"
+                }
+              ]
+            },
+            {
+              "type": "IMMEDIATE_TOKEN",
+              "content": {
+                "type": "STRING",
+                "value": "'"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "unicode_escape": {
+      "type": "IMMEDIATE_TOKEN",
+      "content": {
+        "type": "PATTERN",
+        "value": "\\\\u\\{[0-9a-fA-F]{1,6}\\}"
+      }
     },
     "boolean": {
       "type": "CHOICE",
@@ -89,6 +236,10 @@
         {
           "type": "SYMBOL",
           "name": "number"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "float"
         },
         {
           "type": "SYMBOL",
@@ -174,8 +325,12 @@
           }
         },
         {
-          "type": "SYMBOL",
-          "name": "field_separator"
+          "type": "FIELD",
+          "name": "operator",
+          "content": {
+            "type": "SYMBOL",
+            "name": "field_separator"
+          }
         },
         {
           "type": "FIELD",
@@ -186,13 +341,6 @@
           }
         }
       ]
-    },
-    "field_separator": {
-      "type": "IMMEDIATE_TOKEN",
-      "content": {
-        "type": "PATTERN",
-        "value": "[^\\S\\r\\n]+=\\s+"
-      }
     },
     "map_entries": {
       "type": "SEQ",
@@ -243,8 +391,12 @@
           }
         },
         {
-          "type": "SYMBOL",
-          "name": "map_separator"
+          "type": "FIELD",
+          "name": "operator",
+          "content": {
+            "type": "SYMBOL",
+            "name": "map_separator"
+          }
         },
         {
           "type": "FIELD",
@@ -255,13 +407,6 @@
           }
         }
       ]
-    },
-    "map_separator": {
-      "type": "IMMEDIATE_TOKEN",
-      "content": {
-        "type": "PATTERN",
-        "value": "\\s+=\\s+"
-      }
     },
     "_value": {
       "type": "CHOICE",
@@ -372,7 +517,8 @@
   "extras": [
     {
       "type": "PATTERN",
-      "value": "\\s+"
+      "value": "\\p{White_Space}+",
+      "flags": "u"
     },
     {
       "type": "SYMBOL",
@@ -381,7 +527,20 @@
   ],
   "conflicts": [],
   "precedences": [],
-  "externals": [],
+  "externals": [
+    {
+      "type": "SYMBOL",
+      "name": "field_separator"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "map_separator"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_char_escape_quote"
+    }
+  ],
   "inline": [],
   "supertypes": [],
   "reserved": {}

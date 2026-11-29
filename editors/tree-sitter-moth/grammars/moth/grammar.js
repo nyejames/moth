@@ -1,8 +1,10 @@
+const { codeExternals, codeExtras } = require("../../common/lexical");
 const { mothRules } = require("../../common/moth");
 
 module.exports = grammar({
     name: "moth",
-    extras: $ => [/\s+/, $.comment],
+    extras: codeExtras,
+    externals: codeExternals,
     word: $ => $.identifier,
     rules: {
         source_file: $ => repeat(choice($.binding, $.construction, $.documentation)),

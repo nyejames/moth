@@ -20,10 +20,12 @@ npm run validate
 
 `npm ci` uses the tracked lockfile and the package-local `allowScripts` approval for `tree-sitter-cli@0.25.10`. Use an npm release that supports `allowScripts` in `package.json`: npm 10 ignores it. Keep the exact approval without changing global npm permissions. If the CLI executable is missing, rerun `npm ci` here and check that npm ran the approved install script.
 
-`npm run validate` runs `npm run test:lexical`, `npm run generate`, `npm test` and `node --test tests/runner.test.cjs` in order. The lexical tests exercise the JavaScript spelling rules, not the generated parser or codec. Generation targets ABI 14. The native tests check corpus trees and compile the queries for each root but do not assert highlight ranges. The final regression checks the remedy shown when the local CLI executable is missing.
+`npm run validate` runs the JavaScript spelling checks, generates the ABI 14 artifacts and runs the native corpus and query checks in each root. It then tests the missing-CLI remedy and exact native highlight ranges for entry operators, comments and literal spelling. These tests do not establish compiler or codec conformance. MON's editor grammar captures the written Unicode escape form without decoding or validating the scalar.
 
-Track generated C and metadata, not binaries. Do not hand-edit generated files. Native/Wasm equivalence, host versions and package layout remain prototype gates.
+With Emscripten SDK 4.0.21 active in the current shell, run `npm run test:scanner` to compare native and Wasm trees after edits around separators and character literals. It builds both parsers from the same generated source and checks incremental parsing against a fresh parse. It does not exercise editor hosts or the VS Code Wasm runtime.
 
-The initial subset covers shared literal and record syntax, bracket heads, raw bodies, basic formatter heads, balanced notes and code listings. It does not cover full statements, precedence, qualified constructors, typed containers, slots and controls, spacing and comment edge cases or recovery rules. The injection queries cover individual HTML/CSS chunks and a literal Moth code listing. They do not prove guest parsing, group ranges by parent body or implement Moth Markdown.
+Track generated C and metadata, not binaries. Do not hand-edit generated files. Full native/Wasm equivalence, host versions and package layout remain prototype gates.
+
+The current subset covers shared literal and record syntax, bracket heads, raw bodies, basic formatter heads, balanced notes and code listings. It does not cover full statements, precedence, qualified constructors, typed containers or slots and controls. The injection queries cover individual HTML/CSS chunks and a literal Moth code listing. They do not prove guest parsing, group ranges by parent body or implement Moth Markdown.
 
 Use the delivered syntax authorities before expanding the grammar. No legacy dialect, fake semantic validation or editor-specific grammar copy.

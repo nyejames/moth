@@ -1,9 +1,10 @@
-const { lexicalRules } = require("../../common/lexical");
+const { codeExternals, codeExtras, lexicalRules } = require("../../common/lexical");
 const { commaList, recordRules } = require("../../common/records");
 
 module.exports = grammar({
     name: "mon",
-    extras: $ => [/\s+/, $.comment],
+    extras: codeExtras,
+    externals: codeExternals,
     word: $ => $.identifier,
     rules: {
         document: $ => optional(choice($.record, $.record_fields)),
