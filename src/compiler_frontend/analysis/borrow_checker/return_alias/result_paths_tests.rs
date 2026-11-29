@@ -30,7 +30,7 @@ fn operation_locals_keep_the_load_prefix_and_deduplicate_writes() {
 
 #[test]
 fn entry_identity_presentations_respect_transitive_equality() {
-    use super::{allocation_classes, visit_entry_identities};
+    use super::visit_entry_identities;
     use crate::compiler_frontend::public_call_summary::typed::{IdentityKind, Predicate};
 
     let [a, b, c] = [PortId(0), PortId(1), PortId(2)];
@@ -39,8 +39,13 @@ fn entry_identity_presentations_respect_transitive_equality() {
     visit_entry_identities(
         &[equal(a, b), equal(a, c), equal(b, c)],
         &mut Vec::new(),
-        &mut |literals, _| {
-            let classes = allocation_classes(literals);
+        &mut |guard| {
+            let classes: std::collections::BTreeMap<_, _> = guard.allocation_members().collect();
+            assert!(
+                classes
+                    .values()
+                    .all(|leader| classes.get(leader) == Some(leader))
+            );
             let root = |port| classes.get(&port).copied().unwrap_or(port);
             presentations.push([root(a), root(b), root(c)]);
             Ok::<_, Infallible>(())
@@ -2447,7 +2452,7 @@ fn captured_option_payload_and_new_stored_subtree_keep_distinct_store_coordinate
     };
     use crate::compiler_frontend::analysis::borrow_checker::{
         engine::apply_captured_call_batch,
-        transfer::{CapturedCallBatch, CapturedDestination, EdgeTransferView, OperationView},
+        transfer::{CapturedCallBatch, CapturedDestination, OperationView},
     };
     use crate::compiler_frontend::canonical_type_identity::{
         CanonicalBuiltinType, CanonicalTypeIdentity,
@@ -2456,7 +2461,7 @@ fn captured_option_payload_and_new_stored_subtree_keep_distinct_store_coordinate
     use crate::compiler_frontend::public_call_summary::CallResultPath;
     use crate::compiler_frontend::public_call_summary::typed::{
         CellPort, CellPost, Component, ExportPort, Lane, ObjectRef, PathAccess, PortId, Post,
-        Product, StorageKind, SupportId, ValueRef, ValueSource,
+        Product, SupportId, ValueRef, ValueSource,
     };
 
     let mut state = BorrowState::new_uninitialized(6);
@@ -2496,14 +2501,10 @@ fn captured_option_payload_and_new_stored_subtree_keep_distinct_store_coordinate
     ] {
         let address = AddressSet::from_cells([CellId::Projected(holder, key)], Coverage::Complete)
             .with_singleton_proof();
-        state.publish_store(
-            &TypedStore::replace_cells(
-                address,
-                CapturedValue::new(vec![stored(value)], Vec::new()),
-            ),
-            UNKNOWN_ORDER_KEY,
-            None,
-        );
+        state.publish_store(&TypedStore::replace_cells(
+            address,
+            CapturedValue::new(vec![stored(value)], Vec::new()),
+        ));
     }
     let mut old_payload = state.resolve_place_path(0, &[true; 6], [option_key]);
     state.load_place_content(&mut old_payload, &[true; 6], false);
@@ -2538,8 +2539,7 @@ fn captured_option_payload_and_new_stored_subtree_keep_distinct_store_coordinate
         results: vec![(0, value(returned.clone()))],
         retained: vec![(
             returned.clone(),
-            StorageKind::Allocation,
-            CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Range),
+            Some(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Range)),
         )],
         ..Default::default()
     };
@@ -2599,7 +2599,7 @@ fn captured_option_payload_and_new_stored_subtree_keep_distinct_store_coordinate
         entry_roots: None,
     };
     apply_captured_call_batch(
-        EdgeTransferView { operations },
+        operations,
         CapturedCallBatch {
             post,
             destinations: [CapturedDestination::Define(4)].into_iter().collect(),

@@ -30,7 +30,7 @@ use crate::compiler_frontend::public_call_summary::typed::{
 };
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
-    PublicCallParameterSummary, PublicCallSummary, PublicCallTransferEffect,
+    PublicCallParameterSummary, PublicCallSummary,
 };
 use crate::compiler_frontend::semantic_identity::{
     OriginDeclarationId, OriginFunctionId, OriginTypeId,
@@ -58,11 +58,7 @@ fn public_call_summary_for_access(access: PublicCallParameterAccess) -> PublicCa
     };
 
     PublicCallSummary {
-        parameters: vec![PublicCallParameterSummary {
-            access,
-            mutation,
-            transfer_effect: PublicCallTransferEffect::MayConsume,
-        }],
+        parameters: vec![PublicCallParameterSummary { access, mutation }],
         ..empty_public_call_summary()
     }
 }
@@ -515,7 +511,7 @@ fn finalization_rejects_signature_summary_shape_mismatch() {
 }
 
 #[test]
-fn finalization_rejects_declared_access_and_invalid_transfer_effect() {
+fn finalization_rejects_declared_access_mismatch() {
     let function_origin = OriginFunctionId::new_free(module_origin(), "render".to_owned());
     let hir = public_hir_for_origins(&[(FunctionId(1), function_origin.clone())]);
 
@@ -525,30 +521,13 @@ fn finalization_rejects_declared_access_and_invalid_transfer_effect() {
         public_call_summary_for_access(PublicCallParameterAccess::Mutable),
     );
     let access_mismatch = draft_with_records(vec![function_draft_record(
-        function_origin.clone(),
+        function_origin,
         vec![public_parameter()],
     )])
     .finalize_after_borrow_validation(&access_mismatch_analysis, &hir);
     assert!(
         access_mismatch.is_err(),
         "borrow-observed access must agree with the declaration-owned access contract"
-    );
-
-    let mut invalid_effect_summary =
-        public_call_summary_for_access(PublicCallParameterAccess::Shared);
-    invalid_effect_summary.parameters[0].transfer_effect = PublicCallTransferEffect::AlwaysConsumes;
-    let mut invalid_effect_analysis = BorrowAnalysis::default();
-    invalid_effect_analysis
-        .public_call_summaries
-        .insert(FunctionId(1), invalid_effect_summary);
-    let invalid_effect = draft_with_records(vec![function_draft_record(
-        function_origin,
-        vec![public_parameter()],
-    )])
-    .finalize_after_borrow_validation(&invalid_effect_analysis, &hir);
-    assert!(
-        invalid_effect.is_err(),
-        "invalid optional-transfer facts must fail at the summary join boundary"
     );
 }
 

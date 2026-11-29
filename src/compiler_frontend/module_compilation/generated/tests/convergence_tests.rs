@@ -56,12 +56,11 @@ use crate::compiler_frontend::module_compilation::generated::transaction::{
 use crate::compiler_frontend::public_call_summary::typed::{
     CellPort, CellPost, Component, EntryPort, ExportPort, FamilyPort, FamilyPost, Guard,
     IdentityKind, Lane, ObjectRef, Occurrence, PathAccess, PortId, Post, Predicate, Product,
-    StorageKind, SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
+    SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
 };
 use crate::compiler_frontend::public_call_summary::{
     CallField, CallResultPath, FunctionReturnAliasSummary, PublicCallMutationEffect,
     PublicCallParameterAccess, PublicCallParameterSummary, PublicCallSummary,
-    PublicCallTransferEffect,
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedDeclarationIdentity, GeneratedFunctionIdentity, ModulePrivateExecutableCategory,
@@ -175,8 +174,7 @@ fn builtin_error_post() -> Post {
         results: vec![(0, allocation_value(error.clone()))],
         retained: vec![(
             error,
-            StorageKind::Allocation,
-            CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error),
+            Some(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error)),
         )],
         ..Default::default()
     }
@@ -793,7 +791,6 @@ fn installing_settled_bottom_then_retention_only_refreshes_the_direct_caller() {
     pending.parameters.push(PublicCallParameterSummary {
         access: PublicCallParameterAccess::Shared,
         mutation: PublicCallMutationEffect::NoWrite,
-        transfer_effect: PublicCallTransferEffect::MayConsume,
     });
     pending.return_alias = FunctionReturnAliasSummary::Pending;
     let bottom = PublicCallSummary {
@@ -1782,12 +1779,10 @@ fn generated_error_store_widens_pending_and_cannot_be_removed() {
         PublicCallParameterSummary {
             access: PublicCallParameterAccess::Mutable,
             mutation: PublicCallMutationEffect::Writes,
-            transfer_effect: PublicCallTransferEffect::MayConsume,
         },
         PublicCallParameterSummary {
             access: PublicCallParameterAccess::Shared,
             mutation: PublicCallMutationEffect::NoWrite,
-            transfer_effect: PublicCallTransferEffect::MayConsume,
         },
     ];
     pending.return_alias = FunctionReturnAliasSummary::Pending;
@@ -1852,7 +1847,6 @@ fn publication_store_summary(sources: &[u32]) -> PublicCallSummary {
             } else {
                 PublicCallMutationEffect::NoWrite
             },
-            transfer_effect: PublicCallTransferEffect::MayConsume,
         })
         .collect();
     row.return_alias = FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {

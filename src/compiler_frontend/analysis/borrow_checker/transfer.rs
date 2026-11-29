@@ -371,20 +371,6 @@ impl<'a> OperationView<'a> {
     }
 }
 
-/// Captures and retirement use the same coordinate queries even when no diagnostic sink exists.
-#[derive(Clone, Copy)]
-pub(super) struct EdgeTransferView<'a> {
-    pub operations: OperationView<'a>,
-}
-
-impl<'a> From<&'a FunctionLayout> for EdgeTransferView<'a> {
-    fn from(layout: &'a FunctionLayout) -> Self {
-        Self {
-            operations: OperationView::from_layout(layout),
-        }
-    }
-}
-
 /// Per-block orders are packed alongside the HIR operations, not across every local.
 pub(super) struct SparseBlockView<'a> {
     pub operations: OperationView<'a>,
@@ -394,8 +380,8 @@ pub(super) struct SparseBlockView<'a> {
     pub terminator_order: i32,
     pub transfer_terminator: bool,
     pub scheduled_terminator: bool,
-    pub structural_calls: &'a [(usize, usize)],
-    pub structural_terminator: Option<usize>,
+    pub structural_calls: &'a [usize],
+    pub structural_terminator: bool,
     pub call_components: Option<&'a BTreeMap<usize, Vec<SupportId>>>,
     pub replay: Option<SparseReplayOverrides<'a>>,
 }
@@ -490,11 +476,7 @@ pub(super) fn transfer_sparse_block(
     }
     let mut selected = view.statement_positions.iter().copied().peekable();
     let mut scheduled = view.scheduled_positions.iter().copied().peekable();
-    let mut structural = view
-        .structural_calls
-        .iter()
-        .map(|&(position, _)| position)
-        .peekable();
+    let mut structural = view.structural_calls.iter().copied().peekable();
     let positions = std::iter::from_fn(|| {
         let position = selected
             .peek()
@@ -589,9 +571,7 @@ fn transfer_sparse_positions(
                         context,
                         block.id,
                         &[],
-                        EdgeTransferView {
-                            operations: view.operations,
-                        },
+                        view.operations,
                         batch,
                         &[],
                         order,
@@ -627,10 +607,7 @@ fn transfer_sparse_positions(
             schedule_only: !view.transfer_terminator,
             ..Default::default()
         };
-        if view.transfer_terminator
-            || view.scheduled_terminator
-            || view.structural_terminator.is_some()
-        {
+        if view.transfer_terminator || view.scheduled_terminator || view.structural_terminator {
             let mut transfer = CallTransferContext::new(
                 context,
                 view.operations,

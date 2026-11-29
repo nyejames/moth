@@ -678,7 +678,6 @@ pub(super) fn publish_slot_capture(
     observer: Option<usize>,
     capture: SlotCapture,
     roots: RootSet,
-    order: OrderKey,
 ) -> StoreReceipt {
     let addresses = AddressSet::from_cells(
         [CellId::Slot(WrapperId::current(local))],
@@ -692,7 +691,7 @@ pub(super) fn publish_slot_capture(
     if let Some(observer) = observer {
         store = store.with_actor_observation(observer);
     }
-    let mut receipt = state.publish_store(&store, order, None);
+    let mut receipt = state.publish_store(&store);
     if !capture.construction.0.is_empty() {
         let (holders, _) = state.local_alloc_ids(local);
         for holder in holders {

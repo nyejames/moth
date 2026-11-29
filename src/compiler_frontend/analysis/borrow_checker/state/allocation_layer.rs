@@ -15,8 +15,7 @@ use super::{
     CapturedRoutes, CapturedValue, CellId, Coverage, DependencySet, EntryFamilies, FamilyMember,
     FamilyUpdate, HolderViews, Init, LocalState, OWN_SLOT, OrderKey, Origin, PublicationCarriers,
     Replacement, RootSet, SmallSet, StoreReceipt, TypedStore, TypedWrite, ValueAlt,
-    ValueAlternatives, ValueKind, WrapperAge, WrapperId, remap_invoke_capture,
-    remap_value_alternatives,
+    ValueAlternatives, ValueKind, WrapperAge, WrapperId, remap_value_alternatives,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::AccessFootprint;
 use crate::compiler_frontend::analysis::borrow_checker::types::LocalMode;
@@ -7140,62 +7139,29 @@ impl BorrowState {
     }
 
     /// Publish a captured payload without re-evaluating the operation's destination.
-    pub(in super::super) fn publish_store(
-        &mut self,
-        operation: &TypedStore,
-        order: OrderKey,
-        retires: Option<&dyn Fn(usize) -> bool>,
-    ) -> StoreReceipt {
+    pub(in super::super) fn publish_store(&mut self, operation: &TypedStore) -> StoreReceipt {
         match operation {
             TypedStore::Family {
                 receivers,
                 coverage,
                 update,
-            } => {
-                let remap = |state: &Self, id| {
-                    retires.map_or(id, |retire| state.remap_retired_alloc_id(id, order, retire))
-                };
-                let mut receivers =
-                    remap_invoke_capture(receivers.as_slice(), |id| remap(self, id));
-                if let Cow::Owned(receivers) = &mut receivers {
-                    receivers.sort_unstable();
-                    receivers.dedup();
+            } => match update {
+                FamilyUpdate::Reset(keys) => {
+                    self.reset_family_members(receivers.as_slice(), *coverage, *keys)
                 }
-                match update {
-                    FamilyUpdate::Reset(keys) => {
-                        self.reset_family_members(&receivers, *coverage, *keys)
-                    }
-                    FamilyUpdate::Extend(key, member) => {
-                        let mut rebased;
-                        let member = if retires.is_some()
-                            && member.value.names_allocation(&|id| remap(self, id) != id)
-                        {
-                            rebased = member.clone();
-                            rebased.value.remap_allocations(|id| remap(self, id));
-                            &rebased
-                        } else {
-                            member
-                        };
-                        self.publish_family_members(
-                            &receivers,
-                            *coverage,
-                            *key,
-                            Replacement::May,
-                            std::slice::from_ref(member),
-                        )
-                    }
-                }
-            }
-            TypedStore::Write(write) => self.publish_write(write, order, retires),
+                FamilyUpdate::Extend(key, member) => self.publish_family_members(
+                    receivers.as_slice(),
+                    *coverage,
+                    *key,
+                    Replacement::May,
+                    std::slice::from_ref(member),
+                ),
+            },
+            TypedStore::Write(write) => self.publish_write(write),
         }
     }
 
-    fn publish_write(
-        &mut self,
-        write: &TypedWrite,
-        order: OrderKey,
-        retires: Option<&dyn Fn(usize) -> bool>,
-    ) -> StoreReceipt {
+    fn publish_write(&mut self, write: &TypedWrite) -> StoreReceipt {
         let TypedWrite {
             addresses,
             value,
@@ -7205,21 +7171,9 @@ impl BorrowState {
             slot_roots,
             explicit_slot_payload,
         } = write;
-        let remap =
-            |id| retires.map_or(id, |retire| self.remap_retired_alloc_id(id, order, retire));
-        let remap_cell = |cell: CellId| {
-            cell.remap(
-                |wrapper| wrapper.retired(|local| retires.is_some_and(|retire| retire(local))),
-                remap,
-            )
-        };
         // Partial coverage withholds a kill, not permission to write outside the capture.
-        let mut cells = remap_invoke_capture(addresses.cells(), remap_cell);
-        if let Cow::Owned(cells) = &mut cells {
-            cells.sort_unstable();
-            cells.dedup();
-        }
-        let definite = if let [cell] = cells.as_ref()
+        let cells = addresses.cells();
+        let definite = if let [cell] = cells
             && *replace == Replacement::Must
             && addresses.definite().is_some()
             && self.cell_is_exact(*cell)
@@ -7228,25 +7182,17 @@ impl BorrowState {
         } else {
             None
         };
-        let values = remap_invoke_capture(&value.values, |mut value| {
-            value.id = remap(value.id);
-            value
-        });
-        let views = remap_invoke_capture(&value.views, remap);
-        let mut alternatives = Cow::Borrowed(value.alternatives.as_slice());
-        if !alternatives.is_empty() && retires.is_some() {
-            let mut rebased = value.alternatives.clone();
-            remap_value_alternatives(&mut rebased, remap);
-            alternatives = Cow::Owned(rebased);
-        }
+        let values = value.values.as_slice();
+        let views = value.views.as_slice();
+        let alternatives = value.alternatives.as_slice();
         let mut receipt = StoreReceipt::default();
-        let overlaps = self.overlapping_projected_cells(&cells);
+        let overlaps = self.overlapping_projected_cells(cells);
         if !alternatives.is_empty() || !self.layer.contents.is_empty() {
             for &cell in cells.iter().chain(&overlaps) {
                 self.publish_cell_contents(
                     cell,
-                    &values,
-                    &alternatives,
+                    values,
+                    alternatives,
                     if definite == Some(cell) {
                         CellPublication::Replace
                     } else {
@@ -7256,16 +7202,16 @@ impl BorrowState {
                 );
             }
         }
-        self.invalidate_observations(&cells, addresses.coverage);
+        self.invalidate_observations(cells, addresses.coverage);
 
         let readonly = observer.is_some_and(|(_, readonly)| readonly);
-        for &cell in cells.as_ref() {
+        for &cell in cells {
             let exact = definite == Some(cell);
             match cell {
                 CellId::Slot(slot) => self.store_slot_payload(
                     slot,
-                    &values,
-                    &views,
+                    values,
+                    views,
                     slot_roots.as_ref(),
                     exact,
                     readonly,
@@ -7274,8 +7220,8 @@ impl BorrowState {
                 CellId::Projected(holder, key) => self.store_projected_payload(
                     holder,
                     key,
-                    &values,
-                    &views,
+                    values,
+                    views,
                     exact,
                     *distinct_occurrence,
                 ),
@@ -7285,13 +7231,13 @@ impl BorrowState {
             let CellId::Projected(holder, key) = cell else {
                 unreachable!("only projected cells have a call family backing");
             };
-            self.store_projected_payload(holder, key, &values, &views, false, false);
+            self.store_projected_payload(holder, key, values, views, false, false);
         }
         if let Some((local, readonly)) = *observer
             && addresses.coverage == Coverage::Complete
             && !cells.is_empty()
             && self.binding_mode(local).contains(LocalMode::ALIAS)
-            && self.resolve_cells(local).cells() == cells.as_ref()
+            && self.resolve_cells(local).cells() == cells
         {
             if let Some(roots) = slot_roots {
                 let roots = if roots.is_empty() {
@@ -7305,9 +7251,9 @@ impl BorrowState {
             if definite.is_none() {
                 let mut entry = Observation {
                     local,
-                    values: values.into_owned(),
-                    views: views.into_owned(),
-                    alternatives: alternatives.into_owned(),
+                    values: values.to_vec(),
+                    views: views.to_vec(),
+                    alternatives: alternatives.to_vec(),
                     readonly,
                 };
                 normalize_observation(&mut entry);
@@ -8679,8 +8625,6 @@ mod tests {
                 CapturedValue::fresh(recent),
             )
             .with_explicit_slot_payload(),
-            order,
-            None,
         );
         state.initialize_entry_binding(
             0,
@@ -8909,7 +8853,7 @@ mod tests {
         );
         let write = TypedStore::replace_cells(addresses, Default::default())
             .with_slot_roots(RootSet::empty(1));
-        state.publish_store(&write, 1, None);
+        state.publish_store(&write);
         assert_eq!(state.layer.wrappers.capacity(), 0);
         assert!(state.layer.bound.is_empty());
         assert!(state.layer.table.borrow().infos.is_empty());

@@ -13,8 +13,7 @@ use crate::compiler_frontend::external_packages::{
     CallTarget, ExternalAccessKind, ExternalFunctionDef, ExternalReturnAlias, ExternalReturnSlot,
 };
 use crate::compiler_frontend::public_call_summary::{
-    FunctionReturnAliasSummary, PublicCallParameterAccess, PublicCallParameterSummary,
-    PublicCallTransferEffect,
+    FunctionReturnAliasSummary, PublicCallParameterAccess,
 };
 
 use super::BorrowTransferContext;
@@ -172,7 +171,10 @@ impl<'a> BorrowedCall<'a> {
                 ExternalAccessKind::Shared => ArgEffect::SharedBorrow,
                 ExternalAccessKind::Mutable => ArgEffect::MutableBorrow,
             },
-            Self::User(summary) => parameter_arg_effect(&summary.parameters[index]),
+            Self::User(summary) => match summary.parameters[index].access {
+                PublicCallParameterAccess::Shared => ArgEffect::MayConsumeShared,
+                PublicCallParameterAccess::Mutable => ArgEffect::MayConsumeMutable,
+            },
         }
     }
 
@@ -185,18 +187,5 @@ impl<'a> BorrowedCall<'a> {
             Self::Host(host) => CallReturns::External(host.hir_return_sources()),
             Self::User(summary) => CallReturns::Summary(&summary.return_alias),
         }
-    }
-}
-
-fn parameter_arg_effect(parameter: &PublicCallParameterSummary) -> ArgEffect {
-    match (parameter.access, parameter.transfer_effect) {
-        (
-            PublicCallParameterAccess::Shared,
-            PublicCallTransferEffect::MayConsume | PublicCallTransferEffect::AlwaysConsumes,
-        ) => ArgEffect::MayConsumeShared,
-        (
-            PublicCallParameterAccess::Mutable,
-            PublicCallTransferEffect::MayConsume | PublicCallTransferEffect::AlwaysConsumes,
-        ) => ArgEffect::MayConsumeMutable,
     }
 }

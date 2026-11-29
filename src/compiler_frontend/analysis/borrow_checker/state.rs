@@ -13,7 +13,6 @@ use crate::compiler_frontend::hir::ids::{BlockId, HirNodeId, LocalId};
 use crate::compiler_frontend::hir::statements::{CallOperandKey, CallOperandSiteId};
 use crate::compiler_frontend::public_call_summary::typed::Role;
 use rustc_hash::FxHashMap;
-use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -1070,24 +1069,6 @@ impl EntryFamilies {
             Self::MapEntries => &[FieldKey::Elem, FieldKey::MapKey],
         }
     }
-}
-
-/// Keep captures borrowed unless retirement changes at least one identity.
-pub(super) fn remap_invoke_capture<T: Copy + PartialEq>(
-    capture: &[T],
-    remap: impl Fn(T) -> T,
-) -> Cow<'_, [T]> {
-    for (index, &original) in capture.iter().enumerate() {
-        let rebased = remap(original);
-        if rebased != original {
-            let mut result = Vec::with_capacity(capture.len());
-            result.extend_from_slice(&capture[..index]);
-            result.push(rebased);
-            result.extend(capture[index + 1..].iter().copied().map(remap));
-            return Cow::Owned(result);
-        }
-    }
-    Cow::Borrowed(capture)
 }
 
 /// Projected directly from the current or retained wrapper row, including the

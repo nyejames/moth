@@ -522,8 +522,6 @@ impl Default for EntryCapture {
 type ReachTypes = FxHashMap<TypeId, ReachType>;
 type CallSite = (crate::compiler_frontend::hir::ids::BlockId, OrderKey);
 type PresentationSite = (CallSite, InlineVec<typed::SupportId>);
-type RetainedTypes<'a> =
-    BTreeMap<&'a typed::ObjectRef, (typed::StorageKind, &'a CanonicalTypeIdentity)>;
 
 #[derive(Default)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct TypedCallCache {
@@ -718,10 +716,7 @@ fn post_needs_reach_layout(post: &typed::Post) -> bool {
         ) || bounded(&value.dependencies)
     };
     post.coverage != typed::Coverage::Complete
-        || post
-            .retained
-            .iter()
-            .any(|(object, _, _)| object.is_family())
+        || post.retained.iter().any(|(object, _)| object.is_family())
         || post.bindings.iter().any(|(_, edit)| match edit {
             BindingPost::OwnSlot => false,
             BindingPost::Link(_, route) | BindingPost::Projected(_, route) => {
@@ -820,7 +815,7 @@ fn with_call_match<R>(
     });
     let reach_only = selection == Some(&[]);
     let mut needs_layout = false;
-    let mut retained = RetainedTypes::new();
+    let mut retained = BTreeMap::new();
     if !reach_only {
         lane.visit_products(|guarded, product| {
             for component in selected_components(product, selection) {
@@ -835,8 +830,8 @@ fn with_call_match<R>(
                                     typed::ValueSource::Allocation(typed::ObjectRef::Exact(_))
                                 )
                             });
-                    for (object, kind, identity) in &post.retained {
-                        retained.entry(object).or_insert((*kind, identity));
+                    for (object, identity) in &post.retained {
+                        retained.entry(object).or_insert(identity.as_ref());
                     }
                 }
             }
@@ -853,7 +848,7 @@ fn with_call_match<R>(
     };
     let retained = retained
         .into_iter()
-        .filter_map(|(object, (kind, identity))| {
+        .filter_map(|(object, identity)| {
             let ty = retained_type(
                 context,
                 parameters,
@@ -863,7 +858,7 @@ fn with_call_match<R>(
                 reach.as_ref().map(|layout| &*layout.types),
             )?;
             let summarized = object.is_family();
-            let capture = match kind {
+            let capture = match object.retained_kind()? {
                 typed::StorageKind::Allocation => {
                     let id = if let typed::ObjectRef::RoutedFamily(anchor, _) = object {
                         state.routed_call_family_id(order, error, anchor, ty.0)
@@ -1655,7 +1650,7 @@ fn retained_type(
     parameters: &[TypeId],
     results: &[TypeId],
     object: &typed::ObjectRef,
-    identity: &CanonicalTypeIdentity,
+    witness: Option<&CanonicalTypeIdentity>,
     layout: Option<&ReachTypes>,
 ) -> Option<TypeId> {
     use typed::{ExportPort, ObjectRef};
@@ -1679,6 +1674,10 @@ fn retained_type(
         }
         Some(ty)
     } else {
+        let identity = match object {
+            ObjectRef::Family(_, identity) | ObjectRef::RoutedFamily(_, identity) => identity,
+            _ => witness?,
+        };
         layout?
             .iter()
             .find_map(|(&ty, shape)| (shape.identity.as_ref() == Some(identity)).then_some(ty))
@@ -2084,11 +2083,11 @@ impl CapturedPosts for InlineVec<CapturedPost> {
             let prefixes: InlineVec<_> = match tuple {
                 Cow::Owned(rows) => rows
                     .into_iter()
-                    .map(|post| CapturedPost::apply_prefix(Cow::Owned(post), state, order))
+                    .map(|post| CapturedPost::apply_prefix(Cow::Owned(post), state))
                     .collect(),
                 Cow::Borrowed(rows) => rows
                     .iter()
-                    .map(|post| CapturedPost::apply_prefix(Cow::Borrowed(post), state, order))
+                    .map(|post| CapturedPost::apply_prefix(Cow::Borrowed(post), state))
                     .collect(),
             };
             let targets = prefixes
@@ -5201,7 +5200,7 @@ impl CapturedReach {
                 receipt.append(if self.initialises_retained_family() {
                     state.publish_route_initialisation(&write)
                 } else {
-                    state.publish_store(&write, order, None)
+                    state.publish_store(&write)
                 });
             }
         }
@@ -5753,7 +5752,6 @@ impl CapturedEdit {
     fn apply(
         mut edit: Cow<'_, Self>,
         state: &mut BorrowState,
-        order: OrderKey,
         possible: bool,
     ) -> PublicationCarriers {
         let owned = matches!(&edit, Cow::Owned(_));
@@ -5770,12 +5768,12 @@ impl CapturedEdit {
                 key,
                 members,
             } => state.publish_route_family_initialisation(receivers, *key, members),
-            Self::Cell(store) if !possible => state.publish_store(store, order, None),
+            Self::Cell(store) if !possible => state.publish_store(store),
             Self::Cell(_) => {
                 let Self::Cell(store) = edit.into_owned() else {
                     unreachable!()
                 };
-                state.publish_store(&store.without_kill(), order, None)
+                state.publish_store(&store.without_kill())
             }
             Self::Family {
                 receivers,
@@ -6112,16 +6110,12 @@ impl CapturedPost {
             };
             return Ok((results, PublicationCarriers::default()));
         }
-        let prefix = Self::apply_prefix(post, state, order);
+        let prefix = Self::apply_prefix(post, state);
         let targets = prefix.writable_targets(state, mutable)?;
         Ok(prefix.finish(targets, state, mutable, order))
     }
 
-    fn apply_prefix<'a>(
-        post: Cow<'a, Self>,
-        state: &mut BorrowState,
-        order: OrderKey,
-    ) -> PostPrefix<'a> {
+    fn apply_prefix<'a>(post: Cow<'a, Self>, state: &mut BorrowState) -> PostPrefix<'a> {
         let (bindings, edits, results, uncertainty, result_views) = match post {
             Cow::Owned(post) => (
                 Cow::Owned(post.bindings),
@@ -6151,7 +6145,7 @@ impl CapturedPost {
             state.refresh_captured_link_derivation(wrapper);
         }
         for edit in capture_rows(edits) {
-            receipt.append(CapturedEdit::apply(edit, state, order, false));
+            receipt.append(CapturedEdit::apply(edit, state, false));
         }
         PostPrefix {
             results,
@@ -6218,7 +6212,7 @@ impl PostPrefix<'_> {
                 receipt.append(edit.into_owned().apply(state, true));
             }
             for edit in capture_rows(edits) {
-                receipt.append(CapturedEdit::apply(edit, state, order, true));
+                receipt.append(CapturedEdit::apply(edit, state, true));
             }
             for (reach, targets) in capture_rows(reaches).zip(targets) {
                 let (suffix_receipt, bounded_results) =

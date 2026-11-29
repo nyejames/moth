@@ -339,8 +339,6 @@ probe |item ~Pair|:
                         },
                     )
                     .with_explicit_slot_payload(),
-                    0,
-                    None,
                 );
             }
             let mut stats = BlockTransferStats::default();
@@ -546,7 +544,7 @@ probe |item ~Pair|:
 
     fn check_typed_lookup(copied: bool) {
         use crate::compiler_frontend::analysis::borrow_checker::{
-            engine::apply_captured_call_batch, state::StoredValue, transfer::EdgeTransferView,
+            engine::apply_captured_call_batch, state::StoredValue,
         };
         let source = if copied {
             "items = {1}\nobserved = (copy items).get(0) catch then 0\n"
@@ -607,27 +605,23 @@ probe |item ~Pair|:
         derived.insert(0);
         state.mark_slot_derivation(0, derived);
         let holder = state.local_alloc_ids(0).0[0];
-        state.publish_store(
-            &TypedStore::Family {
-                receivers: SmallSet::One(holder),
-                coverage: Coverage::Partial,
-                update: FamilyUpdate::Extend(
-                    FieldKey::Elem,
-                    FamilyMember {
-                        value: CapturedValue::new(
-                            vec![StoredValue {
-                                id: holder,
-                                writable: true,
-                            }],
-                            Vec::new(),
-                        ),
-                        at_most_once: false,
-                    },
-                ),
-            },
-            0,
-            None,
-        );
+        state.publish_store(&TypedStore::Family {
+            receivers: SmallSet::One(holder),
+            coverage: Coverage::Partial,
+            update: FamilyUpdate::Extend(
+                FieldKey::Elem,
+                FamilyMember {
+                    value: CapturedValue::new(
+                        vec![StoredValue {
+                            id: holder,
+                            writable: true,
+                        }],
+                        Vec::new(),
+                    ),
+                    at_most_once: false,
+                },
+            ),
+        });
         let mut stats = BlockTransferStats::default();
         let args = [CallArgumentTransfer {
             argument,
@@ -651,14 +645,7 @@ probe |item ~Pair|:
         )
         .unwrap()
         .expect("populated lookup can return");
-        apply_captured_call_batch(
-            EdgeTransferView { operations: view },
-            batch,
-            [],
-            3,
-            &mut state,
-        )
-        .unwrap();
+        apply_captured_call_batch(view, batch, [], 3, &mut state).unwrap();
         assert_eq!(state.effective_roots(1).contains(0), !copied);
         assert_eq!(state.derived_roots_from_source(1).contains(0), !copied);
         let result = state.resolve_captured_allocs(&state.resolve_cells(1), None);
@@ -2733,9 +2720,7 @@ fn publish_immediate_call(
 ) -> Result<(), BorrowCheckError> {
     if let Some(success) = success {
         let observations = apply_captured_call_batch_from(
-            super::super::EdgeTransferView {
-                operations: input.view,
-            },
+            input.view,
             Cow::Owned(success),
             [],
             input.current_order,

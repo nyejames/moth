@@ -30,20 +30,16 @@ fn scalar_preimages_cover_every_route_to_one_definite_cell() {
     let first = dependency(0);
     let second = dependency(1);
     let stored = dependency(2);
-    state.publish_store(
-        &TypedStore::replace_cells(
-            address.clone().with_singleton_proof(),
-            CapturedValue {
-                alternatives: vec![ValueAlt {
-                    kind: ValueKind::Scalar,
-                    deps: vec![stored.clone()],
-                }],
-                ..CapturedValue::default()
-            },
-        ),
-        0,
-        None,
-    );
+    state.publish_store(&TypedStore::replace_cells(
+        address.clone().with_singleton_proof(),
+        CapturedValue {
+            alternatives: vec![ValueAlt {
+                kind: ValueKind::Scalar,
+                deps: vec![stored.clone()],
+            }],
+            ..CapturedValue::default()
+        },
+    ));
     let mut other = state.clone();
     for (branch, route) in [(&mut state, &first), (&mut other, &second)] {
         let mut address = address.clone();
@@ -1031,7 +1027,7 @@ fn opaque_routes_keep_construction_scoped_and_publish_overlapping_writes() {
         } else {
             TypedStore::write_cells(address(left), value)
         };
-        state.publish_store(&write, 8, None);
+        state.publish_store(&write);
         let updated = state.resolve_captured_allocs(&address(right), None);
         assert_eq!(updated.ids, [b, written]);
         assert_eq!(updated.alternatives.len(), 2);
@@ -1142,20 +1138,16 @@ fn opaque_route_writes_reach_implicit_children_in_merged_state() {
     let inner = FieldKey::Field(1);
     let holder = state.alloc_child(left, outer);
     let written = state.entry_allocation_id(0);
-    state.publish_store(
-        &TypedStore::write_cells(
-            AddressSet::from_cells([CellId::Projected(holder, inner)], Coverage::Complete),
-            CapturedValue::new(
-                vec![StoredValue {
-                    id: written,
-                    writable: true,
-                }],
-                Vec::new(),
-            ),
+    state.publish_store(&TypedStore::write_cells(
+        AddressSet::from_cells([CellId::Projected(holder, inner)], Coverage::Complete),
+        CapturedValue::new(
+            vec![StoredValue {
+                id: written,
+                writable: true,
+            }],
+            Vec::new(),
         ),
-        8,
-        None,
-    );
+    ));
     let corresponding = state.alloc_child(right, outer);
     let old = state.alloc_child(corresponding, inner);
     let cell = CellId::Projected(corresponding, inner);

@@ -21,8 +21,8 @@ use crate::compiler_frontend::analysis::borrow_checker::transfer::typed_call::{
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{
     BlockTransferStats, BorrowTransferContext, CapturedCallBatch, CapturedDestination,
-    CapturedDetachment, EdgeTransferView, InlineVec, InvokeTransfer, OperationView, ReplayStates,
-    SparseCall, transfer_block,
+    CapturedDetachment, InlineVec, InvokeTransfer, OperationView, ReplayStates, SparseCall,
+    transfer_block,
 };
 use crate::compiler_frontend::analysis::borrow_checker::types::{
     BorrowAnalysis, BorrowCheckReport, BorrowCheckStats, BorrowDropSite, BorrowDropSiteKind,
@@ -68,7 +68,7 @@ pub(super) struct ForwardEdgeSource<'a> {
     pub(super) function: FunctionId,
     pub(super) block: BlockId,
     pub(super) terminator: &'a HirTerminator,
-    pub(super) view: EdgeTransferView<'a>,
+    pub(super) view: OperationView<'a>,
     pub(super) order: OrderKey,
 }
 
@@ -815,7 +815,7 @@ impl<'a> BorrowChecker<'a> {
                         function: function.id,
                         block: block.id,
                         terminator: &block.terminator,
-                        view: EdgeTransferView::from(layout),
+                        view: OperationView::from_layout(layout),
                         order: layout.terminator_order_or_unknown(block_id),
                     },
                     successor,
@@ -1237,14 +1237,12 @@ impl<'a> BorrowChecker<'a> {
                     function: function.id,
                     block: block.id,
                     terminator: &block.terminator,
-                    view: EdgeTransferView {
-                        operations: view.operations,
-                    },
+                    view: view.operations,
                     order: view.terminator_order,
                 };
                 let transfer_terminator = view.transfer_terminator
                     || view.scheduled_terminator
-                    || view.structural_terminator.is_some();
+                    || view.structural_terminator;
                 for (state, invoke) in transfer_sparse_block(
                     context,
                     view,
@@ -1346,7 +1344,7 @@ impl<'a> BorrowChecker<'a> {
                 return Ok(());
             }
             if !super::transfer::access::option_edge_is_possible(
-                source.view.operations,
+                source.view,
                 &state,
                 &self.module.expressions,
                 terminator,
@@ -1399,7 +1397,7 @@ impl<'a> BorrowChecker<'a> {
                 let outcomes: InlineVec<_> = success_results
                     .iter()
                     .chain(std::iter::once(error_result))
-                    .filter_map(|&local| source.view.operations.index_of(local))
+                    .filter_map(|&local| source.view.index_of(local))
                     .collect();
                 replay_sparse_call(
                     context,
@@ -1417,7 +1415,7 @@ impl<'a> BorrowChecker<'a> {
             } else {
                 let mut incoming = state;
                 let changes_outcomes = lane.as_ref().is_some_and(|lane| {
-                    let operations = source.view.operations;
+                    let operations = source.view;
                     lane.captured.is_some()
                         || matches!(terminator, HirTerminator::Invoke { success_results, error_result, .. }
                             if success_results.iter().chain(std::iter::once(error_result))
@@ -1469,7 +1467,7 @@ impl<'a> BorrowChecker<'a> {
             let outcomes = success_results
                 .iter()
                 .chain(std::iter::once(error_result))
-                .filter_map(|&local| view.operations.index_of(local));
+                .filter_map(|&local| view.index_of(local));
             // Schedule-only replay still retires the old outcomes if they
             // are present in this support, but publishes no selected values.
             let batch = captured.unwrap_or_else(|| {
@@ -1509,7 +1507,7 @@ impl<'a> BorrowChecker<'a> {
             order,
             ..
         } = *source;
-        let layout = view.operations;
+        let layout = view;
         let mut observations = ValueObservations::default();
         let HirTerminator::Jump { target, args } = terminator else {
             successor_input.close_call_operand_sites(exits);
@@ -1655,7 +1653,7 @@ impl<'a> BorrowChecker<'a> {
                 } else {
                     store
                 };
-                observations.publish(successor_input.publish_store(&store, order, None));
+                observations.publish(successor_input.publish_store(&store));
             }
             if !detached.is_empty() {
                 successor_input.bind_detached_holders(destination_index, detached);
@@ -1851,7 +1849,7 @@ pub(super) fn replay_sparse_call(
     context: &BorrowTransferContext<'_>,
     block: BlockId,
     exits: &[CallOperandSiteId],
-    view: EdgeTransferView<'_>,
+    view: OperationView<'_>,
     batch: SparseCall,
     outcomes: &[usize],
     order: OrderKey,
@@ -1897,7 +1895,7 @@ pub(super) fn replay_sparse_call(
         CallMatchSite {
             context,
             state: &state,
-            operations: view.operations,
+            operations: view,
             block,
             order,
         },
@@ -1921,7 +1919,7 @@ pub(super) fn replay_sparse_call(
 
 #[cfg(test)]
 pub(super) fn apply_captured_call_batch(
-    view: EdgeTransferView<'_>,
+    view: OperationView<'_>,
     batch: CapturedCallBatch<impl CapturedPosts>,
     outcomes: impl IntoIterator<Item = usize>,
     order: OrderKey,
@@ -1942,7 +1940,7 @@ pub(super) fn apply_captured_call_batch(
 /// Reads use entry coordinates; a receiving destination never supplies a
 /// source for another captured operation.
 pub(super) fn apply_captured_call_batch_from<P: CapturedPosts>(
-    view: EdgeTransferView<'_>,
+    view: OperationView<'_>,
     batch: Cow<'_, CapturedCallBatch<P>>,
     outcomes: impl IntoIterator<Item = usize>,
     order: OrderKey,
@@ -1968,7 +1966,7 @@ pub(super) fn apply_captured_call_batch_from<P: CapturedPosts>(
             TimingMetric::FrontendGeneratedBorrowPublication,
         )
     });
-    let layout = view.operations;
+    let layout = view;
     let mut observations = ValueObservations::default();
     let (mut post, mut destinations, mut detachment) = match batch {
         Cow::Owned(batch) => {
@@ -2138,7 +2136,7 @@ pub(super) fn apply_captured_call_batch_from<P: CapturedPosts>(
                     .unwrap_or_else(|| RootSet::empty(layout.local_count())),
             );
         }
-        observations.publish(state.publish_store(&store, order, None));
+        observations.publish(state.publish_store(&store));
         state.mark_slot_derivation(slot, derivation);
     }
     if let Some(detachment) = detachment {

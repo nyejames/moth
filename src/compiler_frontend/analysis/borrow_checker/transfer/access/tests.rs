@@ -6,8 +6,8 @@ use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
     AddressSet, AllocId, BindingSpec, BorrowState, CapturedValue, CellId, Coverage, EntryFamilies,
     FamilyMember, FamilyUpdate, FieldKey, LocalState, ReceiverDependency, Replacement,
-    ResolvedPlace, RootSet, SmallSet, StoredValue, TypedStore, UNKNOWN_ORDER_KEY, ValueAlt,
-    ValueKind, WrapperAge, WrapperId,
+    ResolvedPlace, RootSet, SmallSet, StoredValue, TypedStore, ValueAlt, ValueKind, WrapperAge,
+    WrapperId,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::InvalidMutableAccessView;
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
@@ -270,17 +270,13 @@ fn sparse_matcher_preserves_conditioned_stores_when_widening_exposes_equality() 
 
     let (mut state, [a, b, source]) = parameter_allocations::<3>();
     let address = state.resolve_cells(0);
-    state.publish_store(
-        &TypedStore::replace_cells(
-            address.clone(),
-            CapturedValue::new(
-                [a, b].map(|id| StoredValue { id, writable: true }).into(),
-                Vec::new(),
-            ),
+    state.publish_store(&TypedStore::replace_cells(
+        address.clone(),
+        CapturedValue::new(
+            [a, b].map(|id| StoredValue { id, writable: true }).into(),
+            Vec::new(),
         ),
-        UNKNOWN_ORDER_KEY,
-        None,
-    );
+    ));
     let mut entries = [
         typed_test_either_allocation(a, b),
         typed_test_allocation(a, Coverage::Complete),
@@ -655,7 +651,7 @@ fn sparse_matcher_weakens_only_the_tuple_with_a_physical_collision() {
             let collision = first_cell == second_cell;
             let mut replay = state.clone();
             for store in [first, second] {
-                replay.publish_store(store, UNKNOWN_ORDER_KEY, None);
+                replay.publish_store(store);
             }
             let values = replay.resolve_alloc_path(0, &[true; 5], [field]).ids;
             assert!(values.contains(&new_first));
@@ -1309,12 +1305,7 @@ fn typed_matcher_weakens_exact_and_partial_write_collisions_in_both_orders() {
             let CapturedEdit::Cell(store) = edit else {
                 panic!("expected a cell write")
             };
-            assert!(
-                replay
-                    .publish_store(&store, 0, None)
-                    .definite_old
-                    .is_empty()
-            );
+            assert!(replay.publish_store(&store).definite_old.is_empty());
         }
         assert!(
             replay
@@ -1380,7 +1371,7 @@ fn distinct_guard_preserves_both_permutations_of_a_two_cell_swap() {
             let CapturedEdit::Cell(store) = edit else {
                 panic!("expected a cell write")
             };
-            replay.publish_store(store, 0, None);
+            replay.publish_store(store);
         }
         assert_eq!(replay.resolve_alloc_path(0, &[true; 2], [key]).ids, [y]);
         assert_eq!(replay.resolve_alloc_path(1, &[true; 2], [key]).ids, [x]);
@@ -1481,11 +1472,10 @@ fn weakened_family_coverage_reaches_other_supports_before_publication() {
             for rekey in [false, true] {
                 for collides in [false, true] {
                     let mut state = base.clone();
-                    state.publish_store(
-                        &TypedStore::replace_cells(address(target), scalar_value(old.clone())),
-                        0,
-                        None,
-                    );
+                    state.publish_store(&TypedStore::replace_cells(
+                        address(target),
+                        scalar_value(old.clone()),
+                    ));
                     let mut components = vec![
                         MatchedComponent {
                             support: typed::SupportId(0),
@@ -1802,17 +1792,11 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
         panic!("the exact sibling should publish one write");
     };
     let mut suffix_state = state.clone();
-    suffix_state.publish_store(
-        &TypedStore::replace_cells(address, entries[2].value.clone()),
-        0,
-        None,
-    );
-    assert!(
-        suffix_state
-            .publish_store(write, 1, None)
-            .definite_old
-            .is_empty()
-    );
+    suffix_state.publish_store(&TypedStore::replace_cells(
+        address,
+        entries[2].value.clone(),
+    ));
+    assert!(suffix_state.publish_store(write).definite_old.is_empty());
     assert_eq!(suffix_state.value_cell(target).len(), 2);
 
     let injected = [(bound, suffix(outside, inside, entries[2].value.clone()))];
@@ -2178,7 +2162,7 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
                 value,
             )
         };
-        branch.publish_store(&store, 20, None);
+        branch.publish_store(&store);
         let updated = load(&branch, right);
         assert_eq!(updated.ids, [replacement, outside]);
         assert!(
@@ -2200,7 +2184,7 @@ fn typed_scalar_matcher_expresses_all_seven_receiver_dependency_probes() {
     use super::conflicts::record_call_observations;
     use crate::compiler_frontend::analysis::borrow_checker::engine::apply_captured_call_batch;
     use crate::compiler_frontend::analysis::borrow_checker::transfer::{
-        CapturedCallBatch, CapturedDestination, EdgeTransferView, OperationView,
+        CapturedCallBatch, CapturedDestination, OperationView,
         facts::{AccessReservation, StatementAccessTracker, ValueObservations},
     };
     use crate::compiler_frontend::canonical_type_identity::ModulePrivateNominalIdentity;
@@ -2276,7 +2260,7 @@ fn typed_scalar_matcher_expresses_all_seven_receiver_dependency_probes() {
         acyclic_entry_block: None,
         entry_roots: None,
     };
-    let view = EdgeTransferView { operations };
+    let view = operations;
     let value_path = |parameter, fields: &[CallField]| EntryPort::Value {
         parameter,
         path: fields.into(),
@@ -2393,8 +2377,6 @@ fn typed_scalar_matcher_expresses_all_seven_receiver_dependency_probes() {
                     },
                 )
                 .with_explicit_slot_payload(),
-                UNKNOWN_ORDER_KEY,
-                None,
             );
             let mut read_local = 4;
             let mut read_key = None;
@@ -2458,11 +2440,7 @@ fn typed_scalar_matcher_expresses_all_seven_receiver_dependency_probes() {
                             ),
                         ],
                         results: vec![(0, typed_test_value(ValueSource::Allocation(pack.clone())))],
-                        retained: vec![(
-                            pack.clone(),
-                            typed::StorageKind::Allocation,
-                            saved.clone(),
-                        )],
+                        retained: vec![(pack.clone(), Some(saved.clone()))],
                         ..Default::default()
                     },
                     &ports[..width],
@@ -2523,7 +2501,7 @@ fn typed_scalar_matcher_expresses_all_seven_receiver_dependency_probes() {
 fn typed_lane_matches_inlined_transfer_on_both_outcomes() {
     use crate::compiler_frontend::analysis::borrow_checker::engine::apply_captured_call_batch;
     use crate::compiler_frontend::analysis::borrow_checker::transfer::{
-        CapturedCallBatch, CapturedDestination, EdgeTransferView, OperationView,
+        CapturedCallBatch, CapturedDestination, OperationView,
         facts::{Carrier, CarrierValue, ValueObservations},
     };
     use crate::compiler_frontend::hir::ids::LocalId;
@@ -2545,42 +2523,35 @@ fn typed_lane_matches_inlined_transfer_on_both_outcomes() {
     };
     let old_cell = CellId::Projected(holder, FieldKey::Field(0));
     let exact = |cell| AddressSet::from_cells([cell], Coverage::Complete).with_singleton_proof();
-    predecessor.publish_store(
-        &TypedStore::replace_cells(exact(old_cell), captured(old.clone())),
-        0,
-        None,
-    );
+    predecessor.publish_store(&TypedStore::replace_cells(
+        exact(old_cell),
+        captured(old.clone()),
+    ));
     let keys = [FieldKey::Elem, FieldKey::MapKey];
     for key in keys {
-        predecessor.publish_store(
-            &TypedStore::Family {
-                receivers: SmallSet::One(holder),
-                coverage: Coverage::Complete,
-                update: FamilyUpdate::Extend(
-                    key,
-                    FamilyMember {
-                        value: captured(old.clone()),
-                        at_most_once: true,
-                    },
-                ),
-            },
-            0,
-            None,
-        );
+        predecessor.publish_store(&TypedStore::Family {
+            receivers: SmallSet::One(holder),
+            coverage: Coverage::Complete,
+            update: FamilyUpdate::Extend(
+                key,
+                FamilyMember {
+                    value: captured(old.clone()),
+                    at_most_once: true,
+                },
+            ),
+        });
     }
 
     let local_ids = [LocalId(0), LocalId(1), LocalId(2), LocalId(3)];
-    let view = EdgeTransferView {
-        operations: OperationView {
-            local_ids: &local_ids,
-            local_indices: &Default::default(),
-            local_mutable: &[true; 4],
-            local_has_in_place_mutation_surface: &[false; 4],
-            block_successors: &Default::default(),
-            local_first_write_order: &[0; 4],
-            acyclic_entry_block: None,
-            entry_roots: None,
-        },
+    let view = OperationView {
+        local_ids: &local_ids,
+        local_indices: &Default::default(),
+        local_mutable: &[true; 4],
+        local_has_in_place_mutation_surface: &[false; 4],
+        block_successors: &Default::default(),
+        local_first_write_order: &[0; 4],
+        acyclic_entry_block: None,
+        entry_roots: None,
     };
     for candidates in [vec![holder], vec![holder, other]] {
         let candidate_cell = |holder| CellId::Projected(holder, FieldKey::Field(0));
@@ -2669,16 +2640,12 @@ fn typed_lane_matches_inlined_transfer_on_both_outcomes() {
                 } else {
                     TypedStore::write_cells(addresses.clone(), value)
                 };
-                let mut receipt = inline.publish_store(&write, 1, None);
-                receipt.append(inline.publish_store(
-                    &TypedStore::reset_families(
-                        candidates.clone(),
-                        Coverage::Complete,
-                        EntryFamilies::MapEntries,
-                    ),
-                    1,
-                    None,
-                ));
+                let mut receipt = inline.publish_store(&write);
+                receipt.append(inline.publish_store(&TypedStore::reset_families(
+                    candidates.clone(),
+                    Coverage::Complete,
+                    EntryFamilies::MapEntries,
+                )));
                 expected.publish(receipt);
             }
             expected.publish(
@@ -2686,8 +2653,6 @@ fn typed_lane_matches_inlined_transfer_on_both_outcomes() {
                     &TypedStore::receive_result(destination, captured(old.clone()), 3, false)
                         .with_explicit_slot_payload()
                         .with_slot_roots(RootSet::empty(4)),
-                    1,
-                    None,
                 ),
             );
             assert_eq!(actual, expected);
@@ -3383,19 +3348,14 @@ fn allocation_incidence_tracks_store_rekey_join_and_narrow() {
         AddressSet::from_cells([CellId::Projected(holder, field)], Coverage::Complete)
             .with_singleton_proof()
     };
-    state.publish_store(
-        &TypedStore::replace_cells(address(), writable_value(first)),
-        0,
-        None,
-    );
+    state.publish_store(&TypedStore::replace_cells(address(), writable_value(first)));
     state.relate_views(root, second, true);
     state.assert_allocation_incidence();
     let mut other = state.clone();
-    other.publish_store(
-        &TypedStore::replace_cells(address(), writable_value(second)),
-        1,
-        None,
-    );
+    other.publish_store(&TypedStore::replace_cells(
+        address(),
+        writable_value(second),
+    ));
     other.assert_allocation_incidence();
     assert!(state.join_in_place(&other));
     state.assert_allocation_incidence();
@@ -3585,11 +3545,7 @@ fn projected_replacement_inspects_only_the_addressed_group() {
             Coverage::Complete,
         )
         .with_singleton_proof();
-        state.publish_store(
-            &TypedStore::replace_cells(address, writable_value(value)),
-            0,
-            None,
-        );
+        state.publish_store(&TypedStore::replace_cells(address, writable_value(value)));
     };
     for selector in 1..=64 {
         replace(&mut state, holder, selector, old);
@@ -3618,11 +3574,10 @@ fn publish_projected_fixture(
 ) {
     let addresses = AddressSet::from_cells([CellId::Projected(holder, key)], Coverage::Complete)
         .with_singleton_proof();
-    state.publish_store(
-        &TypedStore::replace_cells(addresses, CapturedValue::new(values.to_vec(), Vec::new())),
-        UNKNOWN_ORDER_KEY,
-        None,
-    );
+    state.publish_store(&TypedStore::replace_cells(
+        addresses,
+        CapturedValue::new(values.to_vec(), Vec::new()),
+    ));
 }
 
 #[test]
@@ -4367,11 +4322,10 @@ fn known_address_does_not_depend_on_terminal_payload() {
     assert!(!content.may_be_absent);
     assert_eq!(content.coverage, Coverage::Complete);
 
-    state.publish_store(
-        &TypedStore::replace_cells(place.address, CapturedValue::default()),
-        UNKNOWN_ORDER_KEY,
-        None,
-    );
+    state.publish_store(&TypedStore::replace_cells(
+        place.address,
+        CapturedValue::default(),
+    ));
     let mut absent = state.resolve_place_path(0, &[true, false], [field]);
     state.load_place_content(&mut absent, &[true, false], false);
     assert_eq!(absent.address.definite(), Some(cell));
@@ -4415,11 +4369,10 @@ fn nested_field_replacement_observes_prefixes_but_not_old_payload() {
     );
     assert!(destination.content.is_none());
     assert!(!destination.permission.holder_readonly);
-    state.publish_store(
-        &TypedStore::replace_cells(destination.address, writable_value(new)),
-        UNKNOWN_ORDER_KEY,
-        None,
-    );
+    state.publish_store(&TypedStore::replace_cells(
+        destination.address,
+        writable_value(new),
+    ));
     let captured = state.resolve_alloc_path(0, &mutability, [field, key]);
     assert_eq!(captured.ids, [new]);
     assert!(!captured.readonly);
@@ -4477,7 +4430,7 @@ fn call_result_preserves_sharing_at_a_possible_whole_referent() {
     assert_eq!(addresses.definite(), None);
     let store = TypedStore::receive_result(addresses, writable_value(result), WRITER, false)
         .with_slot_roots(roots(LOCAL_COUNT, &[RESULT]));
-    state.publish_store(&store, UNKNOWN_ORDER_KEY, None);
+    state.publish_store(&store);
 
     assert_eq!(state.local_alloc_ids(WRITER).0, [result]);
     let (whole_ids, _) = state.local_alloc_ids(WHOLE);
@@ -4573,7 +4526,7 @@ fn assert_joined_projected_write(routes: [(usize, FieldKey); 2]) {
     assert_eq!(addresses.definite(), None);
     let store =
         TypedStore::write_through(addresses, writable_value(new), Replacement::Must, WRITER);
-    state.publish_store(&store, UNKNOWN_ORDER_KEY, None);
+    state.publish_store(&store);
 
     let writer = state.resolve_local_allocs(WRITER);
     assert_eq!(writer.ids, [new]);
@@ -4730,11 +4683,10 @@ fn projected_capture_keeps_its_cell_and_reads_updated_conservative_payloads() {
     let retirement = state.retire_slot_value(HOLDER, 0);
     let mut retired_holder = holder;
     retirement.remap_id(&state, &mut retired_holder);
-    state.publish_store(
-        &TypedStore::replace_cells(state.resolve_cells(HOLDER), writable_value(replacement)),
-        0,
-        None,
-    );
+    state.publish_store(&TypedStore::replace_cells(
+        state.resolve_cells(HOLDER),
+        writable_value(replacement),
+    ));
 
     let addresses = state.resolve_cells(WRITER);
     assert_ne!(retired_holder, holder);
@@ -4747,20 +4699,16 @@ fn projected_capture_keeps_its_cell_and_reads_updated_conservative_payloads() {
     // The retained address still names only the old holder. Its retired allocation
     // is not singular, so an ordinary store joins the new payload with the old.
     let retained_cell = CellId::Projected(retired_holder, field);
-    state.publish_store(
-        &TypedStore::replace_cells(
-            AddressSet::from_cells([retained_cell], Coverage::Complete).with_singleton_proof(),
-            writable_value(replacement),
-        ),
-        1,
-        None,
-    );
+    state.publish_store(&TypedStore::replace_cells(
+        AddressSet::from_cells([retained_cell], Coverage::Complete).with_singleton_proof(),
+        writable_value(replacement),
+    ));
     let mut payloads = [old, replacement];
     payloads.sort_unstable();
     assert_eq!(state.local_alloc_ids(WRITER).0, payloads);
     let store =
         TypedStore::write_through(addresses, writable_value(new), Replacement::Must, WRITER);
-    state.publish_store(&store, 2, None);
+    state.publish_store(&store);
     assert_eq!(state.local_alloc_ids(WRITER).0, [new]);
     assert_eq!(
         state
@@ -4897,7 +4845,7 @@ fn publisher_kills_scalar_payload_only_for_an_exact_definite_replacement() {
             Replacement::May => TypedStore::write_cells(addresses, replacement_value.clone()),
             Replacement::Must => TypedStore::replace_cells(addresses, replacement_value.clone()),
         };
-        let receipt = state.publish_store(&store, 0, None);
+        let receipt = state.publish_store(&store);
         if exact {
             assert_eq!(receipt.definite_old, [(cell, vec![old.clone()])]);
             assert_eq!(state.value_cell(cell), std::slice::from_ref(&fresh));
@@ -5067,11 +5015,11 @@ fn family_erase_receipt_distinguishes_exact_partial_and_multiple_receivers() {
         (vec![receiver, other], Coverage::Complete, false),
     ] {
         let mut state = entry.clone();
-        let receipt = state.publish_store(
-            &TypedStore::reset_families(receivers, coverage, EntryFamilies::MapEntries),
-            0,
-            None,
-        );
+        let receipt = state.publish_store(&TypedStore::reset_families(
+            receivers,
+            coverage,
+            EntryFamilies::MapEntries,
+        ));
         let erased = receipt
             .definite_old
             .into_iter()
@@ -5109,21 +5057,17 @@ fn setting_and_clearing_entries_do_not_replace_the_receiver_slot() {
     for key in keys {
         entry.record_constructed_value(receiver, key, &capture(&old), true);
         entry.record_constructed_value(replacement, key, &capture(&new), true);
-        let receipt = entry.publish_store(
-            &TypedStore::Family {
-                receivers: SmallSet::One(receiver),
-                coverage: Coverage::Complete,
-                update: FamilyUpdate::Extend(
-                    key,
-                    FamilyMember {
-                        value: capture(&new),
-                        at_most_once: true,
-                    },
-                ),
-            },
-            1,
-            None,
-        );
+        let receipt = entry.publish_store(&TypedStore::Family {
+            receivers: SmallSet::One(receiver),
+            coverage: Coverage::Complete,
+            update: FamilyUpdate::Extend(
+                key,
+                FamilyMember {
+                    value: capture(&new),
+                    at_most_once: true,
+                },
+            ),
+        });
         let family = entry.value_cell(CellId::Projected(receiver, key));
         assert!(family.contains(&old) && family.contains(&new));
         assert!(receipt.definite_old.is_empty());
@@ -5131,15 +5075,11 @@ fn setting_and_clearing_entries_do_not_replace_the_receiver_slot() {
     assert_eq!(entry.local_alloc_ids(0).0, [receiver]);
 
     let mut cleared = entry.clone();
-    let clear = cleared.publish_store(
-        &TypedStore::reset_families(
-            vec![receiver],
-            Coverage::Complete,
-            EntryFamilies::MapEntries,
-        ),
-        2,
-        None,
-    );
+    let clear = cleared.publish_store(&TypedStore::reset_families(
+        vec![receiver],
+        Coverage::Complete,
+        EntryFamilies::MapEntries,
+    ));
     assert_eq!(cleared.local_alloc_ids(0).0, [receiver]);
     for key in keys {
         let cell = CellId::Projected(receiver, key);
@@ -5156,11 +5096,10 @@ fn setting_and_clearing_entries_do_not_replace_the_receiver_slot() {
     let retirement = entry.retire_slot_value(0, 2);
     let mut retained = receiver;
     retirement.remap_id(&entry, &mut retained);
-    let replace = entry.publish_store(
-        &TypedStore::replace_cells(entry.resolve_cells(0), writable_value(replacement)),
-        2,
-        None,
-    );
+    let replace = entry.publish_store(&TypedStore::replace_cells(
+        entry.resolve_cells(0),
+        writable_value(replacement),
+    ));
     assert_eq!(entry.local_alloc_ids(0).0, [replacement]);
     for key in keys {
         let cell = CellId::Projected(retained, key);
@@ -5201,11 +5140,7 @@ fn proven_sole_remove_erases_member_and_keeps_detachment() {
     };
     state.record_constructed_value(holder, FieldKey::Elem, &value, true);
     let result = state.resolve_cells(2);
-    state.publish_store(
-        &TypedStore::receive_result(result, value.clone(), 2, false),
-        0,
-        None,
-    );
+    state.publish_store(&TypedStore::receive_result(result, value.clone(), 2, false));
     let receipt = state.remove_alloc_element(&[holder], false, Some(2));
     assert_eq!(
         receipt.definite_old,
@@ -5260,16 +5195,8 @@ fn exact_store_replaces_view_but_weak_store_preserves_old_value_and_siblings() {
     assert!(state.alloc_singular(root));
     let exact = AddressSet::from_cells([cell], Coverage::Complete).with_singleton_proof();
     let mut weak = state.clone();
-    weak.publish_store(
-        &TypedStore::replace_cells(partial, writable_value(new)),
-        UNKNOWN_ORDER_KEY,
-        None,
-    );
-    state.publish_store(
-        &TypedStore::replace_cells(exact, writable_value(new)),
-        UNKNOWN_ORDER_KEY,
-        None,
-    );
+    weak.publish_store(&TypedStore::replace_cells(partial, writable_value(new)));
+    state.publish_store(&TypedStore::replace_cells(exact, writable_value(new)));
     let left_now = state.resolve_alloc_path(0, &[true; 6], [left]);
     let left_weak = weak.resolve_alloc_path(0, &[true; 6], [left]);
     assert!(left_weak.ids.contains(&old) && left_weak.ids.contains(&new));
@@ -5791,17 +5718,13 @@ fn escaping_scalar_call_writes_both_projected_cells() {
                 coverage: Coverage::Complete,
             }],
         };
-        state.publish_store(
-            &TypedStore::replace_cells(
-                AddressSet::from_cells([cell], Coverage::Complete).with_singleton_proof(),
-                CapturedValue {
-                    alternatives: vec![old.clone()],
-                    ..Default::default()
-                },
-            ),
-            0,
-            None,
-        );
+        state.publish_store(&TypedStore::replace_cells(
+            AddressSet::from_cells([cell], Coverage::Complete).with_singleton_proof(),
+            CapturedValue {
+                alternatives: vec![old.clone()],
+                ..Default::default()
+            },
+        ));
         assert_eq!(state.value_cell(cell), std::slice::from_ref(&old));
     }
     let block = checker.block_by_id_or_error(probe.entry, probe.id).unwrap();

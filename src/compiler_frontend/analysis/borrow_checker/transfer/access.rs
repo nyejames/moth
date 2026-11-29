@@ -504,8 +504,7 @@ fn publish_assignment(
             has_layer || values.materialise_replacement,
         )?;
         if has_layer || values.materialise_replacement || !stored.is_empty() {
-            let receipt =
-                state.publish_store(&TypedStore::replace_cells(addresses, stored), order, None);
+            let receipt = state.publish_store(&TypedStore::replace_cells(addresses, stored));
             observations.publish(receipt);
         }
         return Ok(());
@@ -622,7 +621,7 @@ fn publish_assignment(
                 RootSet::empty(values.view.local_count()),
                 derivation,
             );
-            let receipt = layer::publish_slot_capture(state, local, None, slot, rhs_roots, order);
+            let receipt = layer::publish_slot_capture(state, local, None, slot, rhs_roots);
             observations.publish(receipt);
         } else {
             let receipt = state.set_binding(local, binding, rhs_roots, derivation);
@@ -668,8 +667,6 @@ fn publish_assignment(
             let receipt = state.publish_store(
                 &TypedStore::write_through(addresses, stored, Replacement::May, local)
                     .with_slot_roots(rhs_roots.clone()),
-                order,
-                None,
             );
             observations.publish(receipt);
         }
@@ -695,7 +692,6 @@ fn publish_assignment(
             (local != wrapper.local).then_some(local),
             captured,
             rhs_roots,
-            order,
         );
         observations.publish(receipt);
     } else if !preserve_slot || mode.contains(LocalMode::ALIAS) {
@@ -715,7 +711,7 @@ fn publish_assignment(
         if mode.contains(LocalMode::SLOT) && !preserve_slot {
             state.mark_slot_derivation(local, derivation);
         }
-        let receipt = state.publish_store(&store, order, None);
+        let receipt = state.publish_store(&store);
         observations.publish(receipt);
     }
     Ok(())

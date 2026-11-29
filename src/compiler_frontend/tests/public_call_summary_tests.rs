@@ -1,9 +1,8 @@
 use super::super::public_call_summary::{
     CallEndpoint, CallField, CallFieldHir, CallParameterPath, FunctionReturnAliasSummary,
     PublicCallMutationEffect, PublicCallParameterAccess, PublicCallParameterSummary,
-    PublicCallSummary, PublicCallSummaryTransition, PublicCallTransferEffect,
-    same_typed_allocation_transfer_as, validate_public_call_summary_transition,
-    validate_typed_allocation_transition,
+    PublicCallSummary, PublicCallSummaryTransition, same_typed_allocation_transfer_as,
+    validate_public_call_summary_transition, validate_typed_allocation_transition,
 };
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
@@ -32,8 +31,8 @@ use super::super::public_call_summary::typed::{
     IdentityKind, Lane, ObjectRef, OpaqueClause, OpaqueDestination, OpaqueSource, OpaqueSources,
     OutputPort, PathAccess, Permission, PermissionRequirement, PermissionTarget, PortId, Post,
     Predicate, Product, ReachBound, ReachKind, ReceiverDependency, RetainedRoute, Role,
-    ScalarSource, ScalarSourceBound, Shape, StorageKind, SupportId, TypedCallAllocationFacts,
-    ValueRef, ValueSource,
+    ScalarSource, ScalarSourceBound, Shape, SupportId, TypedCallAllocationFacts, ValueRef,
+    ValueSource,
 };
 
 fn scalar(source: ScalarSource) -> ValueRef {
@@ -866,7 +865,7 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
         }),
         string(),
     );
-    post.retained = vec![(family.clone(), StorageKind::Allocation, string())];
+    post.retained = vec![(family.clone(), None)];
     post.families = vec![(
         FamilyPort {
             receiver,
@@ -1712,8 +1711,7 @@ fn typed_projected_routes_keep_their_own_loans_and_retained_derivation() {
         ],
         retained: vec![(
             anchor.clone(),
-            StorageKind::Wrapper,
-            CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+            Some(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)),
         )],
         ..Post::default()
     };
@@ -1737,11 +1735,7 @@ fn parameter(
     access: PublicCallParameterAccess,
     mutation: PublicCallMutationEffect,
 ) -> PublicCallParameterSummary {
-    PublicCallParameterSummary {
-        access,
-        mutation,
-        transfer_effect: PublicCallTransferEffect::MayConsume,
-    }
+    PublicCallParameterSummary { access, mutation }
 }
 
 fn summary(
@@ -1926,23 +1920,13 @@ fn invariant_parameter_access_cannot_change() {
 }
 
 #[test]
-fn invalid_transfer_effect_and_parameter_count_are_rejected() {
+fn parameter_count_change_is_rejected() {
     let current = summary(
         vec![parameter(
             PublicCallParameterAccess::Mutable,
             PublicCallMutationEffect::NoWrite,
         )],
         known_empty_success(),
-    );
-
-    let mut invalid_transfer = current.parameters[0].clone();
-    invalid_transfer.transfer_effect = PublicCallTransferEffect::AlwaysConsumes;
-    assert!(
-        validate_public_call_summary_transition(
-            &current,
-            &summary(vec![invalid_transfer], current.return_alias.clone())
-        )
-        .is_err()
     );
 
     let extra_parameter = parameter(

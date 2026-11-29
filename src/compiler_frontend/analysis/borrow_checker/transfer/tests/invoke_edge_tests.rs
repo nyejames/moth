@@ -13,7 +13,7 @@ use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTermin
 
 use super::apply_captured_call_batch;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{
-    CapturedCallBatch, CapturedDestination, CapturedDetachment,
+    CapturedCallBatch, CapturedDestination, CapturedDetachment, OperationView,
     typed_call::{CapturedEdit, CapturedLane, CapturedPost, CapturedResult, CapturedUncertainty},
 };
 
@@ -115,8 +115,6 @@ fn retirement_skips_carrier_snapshot_only_when_the_carrier_is_unchanged() {
             },
         )
         .with_explicit_slot_payload(),
-        0,
-        None,
     );
 
     for (target, binding, changes_carrier) in [(1, true, false), (0, false, true), (2, true, true)]
@@ -263,6 +261,7 @@ fn selected_invoke_outcome_records_one_attributed_publication() {
 fn typed_invoke_retires_both_outcomes_and_rebases_retained_entry_cell() {
     use crate::compiler_frontend::analysis::borrow_checker::state::{BindingSpec, SmallSet};
     let (layout, _) = invoke_fixture(5);
+    let view = OperationView::from_layout(&layout);
     let mut predecessor = BorrowState::new_uninitialized(5);
     for index in 0..5 {
         predecessor.initialize_parameter(index);
@@ -285,8 +284,6 @@ fn typed_invoke_retires_both_outcomes_and_rebases_retained_entry_cell() {
             },
         )
         .with_explicit_slot_payload(),
-        0,
-        None,
     );
     predecessor.initialize_entry_binding(
         3,
@@ -321,7 +318,7 @@ fn typed_invoke_retires_both_outcomes_and_rebases_retained_entry_cell() {
             ..Default::default()
         };
         apply_captured_call_batch(
-            (&layout).into(),
+            view,
             call_batch(post, vec![CapturedDestination::Define(result)]),
             [1, 2],
             1,
@@ -352,6 +349,7 @@ fn typed_invoke_retires_both_outcomes_and_rebases_retained_entry_cell() {
 fn typed_receiving_preserves_each_selected_write_result_tuple() {
     use crate::compiler_frontend::analysis::borrow_checker::state::SmallSet;
     let (layout, _) = invoke_fixture(3);
+    let view = OperationView::from_layout(&layout);
     let mut predecessor = BorrowState::new_uninitialized(3);
     predecessor.initialize_parameter(0);
     let holder = predecessor.local_alloc_ids(0).0[0];
@@ -386,7 +384,7 @@ fn typed_receiving_preserves_each_selected_write_result_tuple() {
         };
         let mut edge = predecessor.clone();
         apply_captured_call_batch(
-            (&layout).into(),
+            view,
             call_batch(post, vec![CapturedDestination::Define(1)]),
             [1, 2],
             1,
@@ -402,6 +400,7 @@ fn typed_receiving_preserves_each_selected_write_result_tuple() {
 fn typed_strong_write_kills_old_carrier_but_unresolved_suffix_preserves_it() {
     use crate::compiler_frontend::analysis::borrow_checker::state::SmallSet;
     let (layout, _) = invoke_fixture(1);
+    let view = OperationView::from_layout(&layout);
     let mut predecessor = BorrowState::new_uninitialized(1);
     predecessor.initialize_parameter(0);
     let holder = predecessor.local_alloc_ids(0).0[0];
@@ -422,7 +421,7 @@ fn typed_strong_write_kills_old_carrier_but_unresolved_suffix_preserves_it() {
             },
         )
     };
-    predecessor.publish_store(&store(old.clone()), 0, None);
+    predecessor.publish_store(&store(old.clone()));
     let plain = ValueAlt::plain(ValueKind::Scalar);
     for (replace, unresolved) in [(true, false), (false, false), (true, true)] {
         let mut edge = predecessor.clone();
@@ -447,14 +446,9 @@ fn typed_strong_write_kills_old_carrier_but_unresolved_suffix_preserves_it() {
         } else {
             post.edits.push(edit);
         }
-        let observations = apply_captured_call_batch(
-            (&layout).into(),
-            call_batch(post, Vec::new()),
-            [],
-            1,
-            &mut edge,
-        )
-        .unwrap();
+        let observations =
+            apply_captured_call_batch(view, call_batch(post, Vec::new()), [], 1, &mut edge)
+                .unwrap();
         assert!(edge.value_cell(cell).contains(&plain));
         let killed = replace && !unresolved;
         assert_eq!(edge.value_cell(cell).contains(&old), !killed);
@@ -473,6 +467,7 @@ fn typed_strong_write_kills_old_carrier_but_unresolved_suffix_preserves_it() {
 #[test]
 fn mixed_lane_unknown_starts_at_its_own_prefix() {
     let (layout, _) = invoke_fixture(5);
+    let view = OperationView::from_layout(&layout);
     let mut predecessor = BorrowState::new_uninitialized(5);
     for index in 0..5 {
         predecessor.initialize_parameter(index);
@@ -493,7 +488,7 @@ fn mixed_lane_unknown_starts_at_its_own_prefix() {
         let CapturedEdit::Cell(store) = replace(key, old) else {
             unreachable!()
         };
-        predecessor.publish_store(&store, 0, None);
+        predecessor.publish_store(&store);
     }
 
     for order in [[success, error], [error, success]] {
@@ -507,14 +502,8 @@ fn mixed_lane_unknown_starts_at_its_own_prefix() {
                 })),
                 ..Default::default()
             };
-            apply_captured_call_batch(
-                (&layout).into(),
-                call_batch(post, Vec::new()),
-                [],
-                1,
-                &mut edge,
-            )
-            .unwrap();
+            apply_captured_call_batch(view, call_batch(post, Vec::new()), [], 1, &mut edge)
+                .unwrap();
             assert_eq!(
                 edge.resolve_alloc_path(0, &[true; 5], [outside]).ids,
                 [prefix]
@@ -542,6 +531,7 @@ fn family_replacement_replays_clear_only_and_refill_in_both_lane_orders() {
     };
 
     let (layout, _) = invoke_fixture(4);
+    let view = OperationView::from_layout(&layout);
     let mut predecessor = BorrowState::new_uninitialized(4);
     for local in 0..4 {
         predecessor.initialize_parameter(local);
@@ -567,21 +557,17 @@ fn family_replacement_replays_clear_only_and_refill_in_both_lane_orders() {
     ];
     for (_, key) in selectors {
         for receiver in [holder, old_source] {
-            predecessor.publish_store(
-                &TypedStore::Family {
-                    receivers: SmallSet::One(receiver),
-                    coverage: Coverage::Complete,
-                    update: FamilyUpdate::Extend(
-                        key,
-                        FamilyMember {
-                            value: capture(old.clone()),
-                            at_most_once: true,
-                        },
-                    ),
-                },
-                0,
-                None,
-            );
+            predecessor.publish_store(&TypedStore::Family {
+                receivers: SmallSet::One(receiver),
+                coverage: Coverage::Complete,
+                update: FamilyUpdate::Extend(
+                    key,
+                    FamilyMember {
+                        value: capture(old.clone()),
+                        at_most_once: true,
+                    },
+                ),
+            });
         }
     }
     let value = ValueRef {
@@ -659,7 +645,7 @@ fn family_replacement_replays_clear_only_and_refill_in_both_lane_orders() {
                 for lane in delivery {
                     let mut replay = predecessor.clone();
                     let observations = apply_captured_call_batch(
-                        (&layout).into(),
+                        view,
                         CapturedCallBatch {
                             post: batches[lane].1.clone(),
                             destinations: Default::default(),
@@ -712,6 +698,7 @@ fn typed_removal_reads_entry_member_and_detaches_after_receiving() {
         FamilyMember, Replacement, SmallSet,
     };
     let (layout, _) = invoke_fixture(5);
+    let view = OperationView::from_layout(&layout);
     let mut state = BorrowState::new_uninitialized(5);
     for index in 0..5 {
         state.initialize_parameter(index);
@@ -770,8 +757,7 @@ fn typed_removal_reads_entry_member_and_detaches_after_receiving() {
         map: false,
         result: Some(0),
     });
-    let observations =
-        apply_captured_call_batch((&layout).into(), batch, [1, 2], 1, &mut state).unwrap();
+    let observations = apply_captured_call_batch(view, batch, [1, 2], 1, &mut state).unwrap();
     assert!(observations.tail.upward_reads.iter().chain(
         observations.splits.iter().flat_map(|(segment, _)| segment.upward_reads.iter())
     ).any(|carrier| matches!(carrier, Carrier::Cell(CellId::Projected(id, FieldKey::Elem), _, _) if *id == holder)));
@@ -792,6 +778,7 @@ fn typed_receive_uses_predecessor_address_and_follows_callee_writes() {
         BindingEdit, CapturedBinding,
     };
     let (layout, _) = invoke_fixture(5);
+    let view = OperationView::from_layout(&layout);
     let mut state = BorrowState::new_uninitialized(5);
     for local in 0..5 {
         state.initialize_parameter(local);
@@ -809,11 +796,7 @@ fn typed_receive_uses_predecessor_address_and_follows_callee_writes() {
     let stored = |id| StoredValue { id, writable: true };
     let capture = |id| CapturedValue::new(vec![stored(id)], Vec::new());
     for key in [first, second] {
-        state.publish_store(
-            &TypedStore::replace_cells(address(key), capture(initial)),
-            0,
-            None,
-        );
+        state.publish_store(&TypedStore::replace_cells(address(key), capture(initial)));
     }
     state.initialize_entry_binding(
         1,
@@ -850,14 +833,7 @@ fn typed_receive_uses_predecessor_address_and_follows_callee_writes() {
         }],
         ..Default::default()
     };
-    apply_captured_call_batch(
-        (&layout).into(),
-        call_batch(post, vec![update]),
-        [],
-        1,
-        &mut state,
-    )
-    .unwrap();
+    apply_captured_call_batch(view, call_batch(post, vec![update]), [], 1, &mut state).unwrap();
     assert_eq!(
         state.resolve_cells(1).cells(),
         &[CellId::Projected(holder, second)]
@@ -934,6 +910,7 @@ fn native_result_publication_preserves_receipts_on_immediate_and_invoke_paths() 
         state::SmallSet, transfer::facts::ObservationBoundary,
     };
     let (layout, _) = invoke_fixture(3);
+    let view = OperationView::from_layout(&layout);
     for update in [false, true] {
         let mut predecessor = BorrowState::new_uninitialized(3);
         predecessor.initialize_parameter(0);
@@ -965,19 +942,13 @@ fn native_result_publication_preserves_receipts_on_immediate_and_invoke_paths() 
         }
         let mut immediate = predecessor.clone();
         let immediate_receipts =
-            apply_captured_call_batch((&layout).into(), batch.clone(), [], 0, &mut immediate)
-                .unwrap();
+            apply_captured_call_batch(view, batch.clone(), [], 0, &mut immediate).unwrap();
         // An Invoke update writes through a captured address; that actor is
         // not one of the synthetic previous outcome bindings.
         let outcomes: &[usize] = if update { &[2] } else { &[1, 2] };
-        let invoke_receipts = apply_captured_call_batch(
-            (&layout).into(),
-            batch,
-            outcomes.iter().copied(),
-            0,
-            &mut predecessor,
-        )
-        .unwrap();
+        let invoke_receipts =
+            apply_captured_call_batch(view, batch, outcomes.iter().copied(), 0, &mut predecessor)
+                .unwrap();
         assert_eq!(immediate, predecessor);
         assert_eq!(
             predecessor.value_cell(cell),
@@ -994,6 +965,7 @@ fn native_result_publication_preserves_receipts_on_immediate_and_invoke_paths() 
 #[test]
 fn native_mixed_results_freeze_implicit_definition_before_receiving_update() {
     let (layout, _) = invoke_fixture(3);
+    let view = OperationView::from_layout(&layout);
     let mut state = BorrowState::new_uninitialized(3);
     state.initialize_parameter(0);
     state.initialize_parameter(2);
@@ -1026,7 +998,7 @@ fn native_mixed_results_freeze_implicit_definition_before_receiving_update() {
     .into_iter()
     .collect();
 
-    apply_captured_call_batch((&layout).into(), batch, [], 1, &mut state).unwrap();
+    apply_captured_call_batch(view, batch, [], 1, &mut state).unwrap();
 
     let retired = state.remap_retired_alloc_id(initial, 1, |local| local == 0);
     assert_ne!(retired, initial);
@@ -1049,6 +1021,7 @@ fn native_update_uses_the_retained_call_wrapper_not_a_layout_local() {
         BindingAlt, BindingSpec, BindingTarget, Replacement, SmallSet,
     };
     let (layout, _) = invoke_fixture(2);
+    let view = OperationView::from_layout(&layout);
     let mut state = BorrowState::new_uninitialized(2);
     state.initialize_parameter(1);
     let replacement = state.local_alloc_ids(1).0[0];
@@ -1076,8 +1049,6 @@ fn native_update_uses_the_retained_call_wrapper_not_a_layout_local() {
             CapturedValue::fresh(initial),
         )
         .with_explicit_slot_payload(),
-        0,
-        None,
     );
     state.initialize_entry_binding(
         0,
@@ -1092,7 +1063,7 @@ fn native_update_uses_the_retained_call_wrapper_not_a_layout_local() {
     let mut batch = native_call_batch(0, CapturedValue::fresh(replacement), None, []);
     batch.destinations[0] = CapturedDestination::Update { actor: 0, address };
 
-    apply_captured_call_batch((&layout).into(), batch, [], 1, &mut state).unwrap();
+    apply_captured_call_batch(view, batch, [], 1, &mut state).unwrap();
 
     assert_eq!(state.resolve_cells(0).definite(), Some(cell));
     assert_eq!(state.local_alloc_ids(0).0, [replacement]);
@@ -1102,6 +1073,7 @@ fn native_update_uses_the_retained_call_wrapper_not_a_layout_local() {
 #[test]
 fn invoke_edges_retire_both_previous_outcomes_before_selected_definitions() {
     let (layout, _) = invoke_fixture(3);
+    let view = OperationView::from_layout(&layout);
     let mut output = BorrowState::new_uninitialized(3);
     output.initialize_parameter(0);
     let mut roots = RootSet::empty(3);
@@ -1112,28 +1084,21 @@ fn invoke_edges_retire_both_previous_outcomes_before_selected_definitions() {
     let success_lane = native_call_batch(1, CapturedValue::default(), Some(roots), []);
     let error_lane = native_call_batch(2, CapturedValue::default(), None, []);
     let mut success = output.clone();
-    apply_captured_call_batch(
-        (&layout).into(),
-        success_lane.clone(),
-        [1, 2],
-        0,
-        &mut success,
-    )
-    .unwrap();
+    apply_captured_call_batch(view, success_lane.clone(), [1, 2], 0, &mut success).unwrap();
     assert_eq!(success.binding_mode(2), LocalMode::UNINIT);
     assert!(success.binding(1).value_roots().contains(0));
     assert!(success.binding(2).value_roots().is_empty());
 
     // A following failure cannot observe the preceding successful iteration's payload.
     let mut failure = success;
-    apply_captured_call_batch((&layout).into(), error_lane, [1, 2], 0, &mut failure).unwrap();
+    apply_captured_call_batch(view, error_lane, [1, 2], 0, &mut failure).unwrap();
     assert_eq!(failure.binding_mode(1), LocalMode::UNINIT);
     assert!(failure.binding(1).value_roots().is_empty());
     assert_eq!(failure.binding_mode(2), LocalMode::SLOT);
     assert!(failure.binding(2).value_roots().is_empty());
 
     // Returning to success similarly discards the preceding error.
-    apply_captured_call_batch((&layout).into(), success_lane, [1, 2], 0, &mut failure).unwrap();
+    apply_captured_call_batch(view, success_lane, [1, 2], 0, &mut failure).unwrap();
     assert_eq!(failure.binding_mode(2), LocalMode::UNINIT);
     assert!(failure.binding(1).value_roots().contains(0));
 }
@@ -1141,6 +1106,7 @@ fn invoke_edges_retire_both_previous_outcomes_before_selected_definitions() {
 #[test]
 fn invoke_success_rebases_captures_through_reused_outcomes() {
     let (layout, _) = invoke_fixture(6);
+    let view = OperationView::from_layout(&layout);
     let mut state = BorrowState::new_uninitialized(layout.local_count());
     for index in [0, 1, 2, 5] {
         state.initialize_parameter(index);
@@ -1207,7 +1173,7 @@ fn invoke_success_rebases_captures_through_reused_outcomes() {
         )],
     );
     let mut failure = state.clone();
-    apply_captured_call_batch((&layout).into(), error_lane, [1, 2], 1, &mut failure).unwrap();
+    apply_captured_call_batch(view, error_lane, [1, 2], 1, &mut failure).unwrap();
     let retired_success = failure.local_alloc_ids(3).0[0];
     assert_ne!(retired_success, previous_success);
     let retired_error = failure.local_alloc_ids(4).0[0];
@@ -1231,7 +1197,7 @@ fn invoke_success_rebases_captures_through_reused_outcomes() {
         [marker],
     );
 
-    apply_captured_call_batch((&layout).into(), success_lane, [1, 2], 1, &mut state).unwrap();
+    apply_captured_call_batch(view, success_lane, [1, 2], 1, &mut state).unwrap();
     let observed_error = state.resolve_alloc_path(4, &layout.local_mutable, [field]);
     let observed_store = state.resolve_alloc_path(3, &layout.local_mutable, [stored]);
     assert_ne!(observed_error.ids, [previous_error_child]);
@@ -1273,6 +1239,7 @@ fn invoke_success_rebases_captures_through_reused_outcomes() {
 #[test]
 fn invoke_weak_cell_store_does_not_replace_a_new_outcome_slot() {
     let (layout, _) = invoke_fixture(4);
+    let view = OperationView::from_layout(&layout);
     let mut state = BorrowState::new_uninitialized(layout.local_count());
     for slot in [0, 1, 3] {
         state.initialize_parameter(slot);
@@ -1297,7 +1264,7 @@ fn invoke_weak_cell_store_does_not_replace_a_new_outcome_slot() {
             ),
         )],
     );
-    apply_captured_call_batch((&layout).into(), success, [1, 2], 1, &mut state).unwrap();
+    apply_captured_call_batch(view, success, [1, 2], 1, &mut state).unwrap();
     assert!(!state.local_alloc_ids(1).0.contains(&marker));
     let (live_contents, _) = state.local_alloc_ids(3);
     assert!(live_contents.contains(&marker));
@@ -1307,6 +1274,7 @@ fn invoke_weak_cell_store_does_not_replace_a_new_outcome_slot() {
 #[test]
 fn invoke_erase_clears_key_and_element_families_only_on_complete_success() {
     let (layout, _) = invoke_fixture(3);
+    let view = OperationView::from_layout(&layout);
     let mut entry = BorrowState::new_uninitialized(layout.local_count());
     entry.initialize_parameter(0);
     let receiver = entry.local_alloc_ids(0).0[0];
@@ -1336,7 +1304,7 @@ fn invoke_erase_clears_key_and_element_families_only_on_complete_success() {
         (failure_lane, false),
     ] {
         let mut state = entry.clone();
-        apply_captured_call_batch((&layout).into(), selected, [1, 2], 1, &mut state).unwrap();
+        apply_captured_call_batch(view, selected, [1, 2], 1, &mut state).unwrap();
         for (key, old) in keys.into_iter().zip(old_members) {
             let mut place = state.resolve_place_path(0, &layout.local_mutable, [key]);
             state.load_place_content(&mut place, &layout.local_mutable, false);
@@ -1353,6 +1321,7 @@ fn invoke_erase_clears_key_and_element_families_only_on_complete_success() {
 #[test]
 fn invoke_success_observes_entry_member_and_rebases_lookup_payload() {
     let (layout, _) = invoke_fixture(3);
+    let view = OperationView::from_layout(&layout);
     let mut entry = BorrowState::new_uninitialized(layout.local_count());
     entry.initialize_parameter(0);
     entry.initialize_parameter(1);
@@ -1395,8 +1364,7 @@ fn invoke_success_observes_entry_member_and_rebases_lookup_payload() {
     let failure = native_call_batch(2, CapturedValue::default(), None, []);
     for (lane, succeeds) in [(success, true), (failure, false)] {
         let mut state = entry.clone();
-        let summary =
-            apply_captured_call_batch((&layout).into(), lane, [1, 2], 7, &mut state).unwrap();
+        let summary = apply_captured_call_batch(view, lane, [1, 2], 7, &mut state).unwrap();
         let mut reads = Default::default();
         summary.backward(&mut reads, |_, _| {
             panic!("a lookup does not mutate its receiver")

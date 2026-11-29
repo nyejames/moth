@@ -104,7 +104,7 @@ struct EntryObservations {
 /// control communicates returning guard classes between those components.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LinearReplay {
-    calls: BTreeMap<SupportId, Box<[(usize, usize)]>>,
+    calls: BTreeMap<SupportId, Box<[usize]>>,
     projected_calls: BTreeMap<usize, Rc<[SupportId]>>,
     pure: BTreeSet<SupportId>,
 }
@@ -235,8 +235,8 @@ struct SparseBlockOrders {
     statements: Box<[i32]>,
     operands: Box<[OperationLocals]>,
     terminator: i32,
-    structural_calls: Box<[(usize, usize)]>,
-    structural_terminator: Option<usize>,
+    structural_calls: Box<[usize]>,
+    structural_terminator: bool,
 }
 
 #[derive(Debug)]
@@ -352,9 +352,8 @@ impl SparseTransferIndex {
                 .enumerate()
                 .map(|(position, statement)| {
                     let at = first_order + position as OrderKey;
-                    if let HirStatementKind::Call { args, .. } = &statement.kind {
-                        structural_calls
-                            .push((position, checker.module.expressions.values(*args).len()));
+                    if matches!(statement.kind, HirStatementKind::Call { .. }) {
+                        structural_calls.push(position);
                     }
                     let mut loads = Vec::new();
                     collect_statement_loaded_locals(
@@ -469,14 +468,14 @@ impl SparseTransferIndex {
                     operands: operands.into_boxed_slice(),
                     terminator: order,
                     structural_calls: structural_calls.into_boxed_slice(),
-                    structural_terminator: match &block.terminator {
-                        HirTerminator::NeverCall { args, .. }
-                        | HirTerminator::Invoke {
-                            operation: HirFallibleOperation::Call { args, .. },
-                            ..
-                        } => Some(checker.module.expressions.values(*args).len()),
-                        _ => None,
-                    },
+                    structural_terminator: matches!(
+                        block.terminator,
+                        HirTerminator::NeverCall { .. }
+                            | HirTerminator::Invoke {
+                                operation: HirFallibleOperation::Call { .. },
+                                ..
+                            }
+                    ),
                 },
             );
         }
@@ -502,7 +501,7 @@ impl SparseTransferIndex {
             }
             if matches!(block.terminator, HirTerminator::Uninitialized)
                 || !orders.structural_calls.is_empty()
-                || orders.structural_terminator.is_some()
+                || orders.structural_terminator
             {
                 result.structural_barriers.insert(result.ranks[&block.id]);
             }
@@ -950,10 +949,9 @@ impl BoundaryExport<'_, '_> {
             return Some(object.clone());
         }
         let identity = self.checker.project_type(ty)?;
-        let kind = StorageKind::Allocation;
-        let object = match exact {
+        let (object, witness) = match exact {
             Some(anchor) if self.state.is_routed_call_family(id) => {
-                ObjectRef::RoutedFamily(anchor, identity.clone())
+                (ObjectRef::RoutedFamily(anchor, identity), None)
             }
             Some(anchor)
                 if self.state.alloc_exact_at_boundary(id, self.acyclic)
@@ -961,12 +959,12 @@ impl BoundaryExport<'_, '_> {
                         .iter()
                         .all(|selector| !selector.is_collapsed()) =>
             {
-                ObjectRef::Exact(anchor)
+                (ObjectRef::Exact(anchor), Some(identity))
             }
-            _ => ObjectRef::Family(kind, identity.clone()),
+            _ => (ObjectRef::Family(StorageKind::Allocation, identity), None),
         };
         self.retained.insert(id, object.clone());
-        self.post.retained.push((object.clone(), kind, identity));
+        self.post.retained.push((object.clone(), witness));
         let mut children = Vec::new();
         let _: Result<(), std::convert::Infallible> =
             CallField::for_each_child(ty, self.checker.type_environment, |selector, child| {
@@ -1498,14 +1496,14 @@ fn visit_entry_roles<E>(
 fn visit_entry_identities<E>(
     remaining: &[Predicate],
     literals: &mut Vec<typed::Literal>,
-    visit: &mut impl FnMut(&[typed::Literal], typed::Guard) -> Result<(), E>,
+    visit: &mut impl FnMut(typed::Guard) -> Result<(), E>,
 ) -> Result<(), E> {
     let Some((&predicate, remaining)) = remaining.split_first() else {
         return match typed::Guard::new(literals.iter().copied()) {
             Some(guard) => {
                 #[cfg(feature = "benchmark_counters")]
                 add_frontend_counter(FrontendCounter::BorrowEntryGuardPresentations, 1);
-                visit(literals, guard)
+                visit(guard)
             }
             None => Ok(()),
         };
@@ -1519,33 +1517,6 @@ fn visit_entry_identities<E>(
         literals.pop();
     }
     Ok(())
-}
-
-fn allocation_classes(presentation: &[typed::Literal]) -> BTreeMap<PortId, PortId> {
-    fn root(classes: &BTreeMap<PortId, PortId>, mut port: PortId) -> PortId {
-        while let Some(&parent) = classes.get(&port) {
-            if parent == port {
-                break;
-            }
-            port = parent;
-        }
-        port
-    }
-    let mut classes = BTreeMap::new();
-    for &(predicate, truth) in presentation {
-        if let (Predicate::Equal(IdentityKind::Allocation, left, right), true) = (predicate, truth)
-        {
-            let left = root(&classes, left);
-            let right = root(&classes, right);
-            let leader = left.min(right);
-            classes.insert(leader, leader);
-            classes.insert(left.max(right), leader);
-        }
-    }
-    classes
-        .keys()
-        .map(|&port| (port, root(&classes, port)))
-        .collect()
 }
 
 impl SparseFunction {
@@ -1600,9 +1571,9 @@ impl SparseFunction {
                     .iter()
                     .map(|&(port, _, role)| (Predicate::Role(port, role), true))
                     .collect();
-                visit_entry_identities(identities, &mut literals, &mut |presentation, guard| {
+                visit_entry_identities(identities, &mut literals, &mut |guard| {
                     let (entry, entries) =
-                        self.seed_support(checker, function, &projection, presentation)?;
+                        self.seed_support(checker, function, &projection, &guard)?;
                     let mut entry_allocations = FxHashMap::default();
                     for (port, entry) in &entries {
                         for value in &entry.value.values {
@@ -1631,7 +1602,7 @@ impl SparseFunction {
                     )?;
                     if let Some(prepared) = &prepared {
                         let view = projected.block_view(function.entry);
-                        for &(position, _) in view.structural_calls {
+                        for &position in view.structural_calls {
                             trace
                                 .0
                                 .entry((view.statement_orders[position], support))
@@ -1840,7 +1811,7 @@ impl SparseFunction {
         let components = self.call_components.get(&(support, block));
         let mut projected = BTreeMap::new();
         let pure = !identities.is_empty() && plan.pure.contains(&support);
-        for &(position, arity) in plan.calls.get(&support).into_iter().flatten() {
+        for &position in plan.calls.get(&support).into_iter().flatten() {
             let selection = plan
                 .projected_calls
                 .get(&position)
@@ -1853,10 +1824,11 @@ impl SparseFunction {
                 .call_routes
                 .binary_search_by_key(&order, |c| c.order)
                 .expect("linear call site has its structural route")];
-            let semantics =
-                checker
-                    .call_signatures()
-                    .resolve(&call.target, arity, &checker.diagnostics)?;
+            let semantics = checker.call_signatures().resolve(
+                &call.target,
+                call.args.len(),
+                &checker.diagnostics,
+            )?;
             let CallReturns::Summary(summary) = semantics.returns() else {
                 continue;
             };
@@ -2185,11 +2157,10 @@ impl SparseFunction {
                                 return None;
                             }
                         }
-                        export.post.retained.push((
-                            source_ref.clone(),
-                            typed::StorageKind::Wrapper,
-                            identity,
-                        ));
+                        export
+                            .post
+                            .retained
+                            .push((source_ref.clone(), Some(identity)));
                         export
                             .post
                             .bindings
@@ -2485,7 +2456,7 @@ impl SparseFunction {
         checker: &BorrowChecker<'_>,
         function: &HirFunction,
         projection: &EntryProjection<'_>,
-        presentation: &[typed::Literal],
+        guard: &typed::Guard,
     ) -> Result<(BorrowState, Vec<(PortId, EntryCapture)>), BorrowCheckError> {
         let projected = &projection.layout;
         let ports = self
@@ -2517,9 +2488,8 @@ impl SparseFunction {
                 },
             )
         };
-        let classes = allocation_classes(presentation);
-        let mut equal_values = classes
-            .into_iter()
+        let mut equal_values = guard
+            .allocation_members()
             .map(|(port, leader)| {
                 let EntryPort::Value { parameter, path } = &self.ports[port.0 as usize] else {
                     unreachable!("allocation identity requires entry values");
@@ -2527,6 +2497,8 @@ impl SparseFunction {
                 (path.as_ref(), *parameter, leader, port)
             })
             .collect::<Vec<_>>();
+        // Retain the port order before sorting the predecessor writes top-down.
+        equal_values.sort_unstable_by_key(|&(_, _, _, port)| port);
         equal_values
             .sort_unstable_by_key(|(path, parameter, leader, _)| (path.len(), *parameter, *leader));
         for (path, parameter, leader, port) in equal_values {
@@ -2541,8 +2513,6 @@ impl SparseFunction {
             value.views.push(view);
             state.publish_store(
                 &TypedStore::replace_cells(address, value).with_explicit_slot_payload(),
-                UNKNOWN_ORDER_KEY,
-                None,
             );
         }
         for &port in ports {
@@ -2598,7 +2568,7 @@ impl SparseFunction {
                     .acyclic_entry
                     .expect("linear replay has an entry");
                 let rank = coordinates.ranks[&block];
-                for &(position, _) in calls {
+                for &position in calls {
                     for &local in &coordinates.blocks[&block].operands[position].slots {
                         let last = locals.entry(local).or_insert(rank);
                         *last = (*last).min(rank);
@@ -5220,19 +5190,16 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             let block = self.snapshot.function.entry;
             let orders = &transfer.blocks[&block];
             let mut calls = BTreeMap::<_, Vec<_>>::new();
-            for &call @ (position, _) in &orders.structural_calls {
+            for &position in &orders.structural_calls {
                 if let Some(&owner) = reach_supports.get(&orders.statements[position]) {
-                    calls.entry(owner).or_default().push(call);
+                    calls.entry(owner).or_default().push(position);
                 }
             }
             for (&(support, _), positions) in &support_positions {
                 let owned = calls.entry(support).or_default();
                 for &position in positions {
-                    if let Ok(found) = orders
-                        .structural_calls
-                        .binary_search_by_key(&position, |&(site, _)| site)
-                    {
-                        owned.push(orders.structural_calls[found]);
+                    if orders.structural_calls.binary_search(&position).is_ok() {
+                        owned.push(position);
                     }
                 }
                 owned.sort_unstable();
@@ -5240,7 +5207,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             }
             calls.retain(|_, owned| !owned.is_empty());
             let mut projected_calls = BTreeMap::new();
-            for (&(site, _), (_, projected)) in orders.structural_calls.iter().zip(&contracts) {
+            for (&site, (_, projected)) in orders.structural_calls.iter().zip(&contracts) {
                 if let Some(projected) = projected {
                     projected_calls.insert(site, Rc::clone(&projected.port_supports));
                 }
@@ -5248,13 +5215,10 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             let pure = calls
                 .iter()
                 .filter_map(|(&support, owned)| {
-                    let [(site, _)] = owned.as_slice() else {
+                    let [site] = owned.as_slice() else {
                         return None;
                     };
-                    let at = orders
-                        .structural_calls
-                        .binary_search_by_key(site, |&(site, _)| site)
-                        .ok()?;
+                    let at = orders.structural_calls.binary_search(site).ok()?;
                     let (whole_shared_loads, projected) = &contracts[at];
                     let positions = support_positions
                         .get(&(support, block))

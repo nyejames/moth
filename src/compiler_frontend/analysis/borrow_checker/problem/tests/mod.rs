@@ -41,12 +41,11 @@ use crate::compiler_frontend::hir::terminators::{
 };
 use crate::compiler_frontend::public_call_summary::typed::{
     Component, EntryPort, ExportPort, Lane, ObjectRef, PathAccess, PortId, Post, Product,
-    StorageKind, SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
+    SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
 };
 use crate::compiler_frontend::public_call_summary::{
     CallResultPath, FunctionReturnAliasSummary, PublicCallMutationEffect,
     PublicCallParameterAccess, PublicCallParameterSummary, PublicCallSummary,
-    PublicCallTransferEffect,
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedDeclarationIdentity, GeneratedFunctionIdentity, ModulePrivateExecutableCategory,
@@ -1468,11 +1467,7 @@ fn fresh_result(ty: CanonicalBuiltinType) -> Lane {
     }));
     returning_post(Post {
         results: vec![allocation_result(result.clone())],
-        retained: vec![(
-            result,
-            StorageKind::Allocation,
-            CanonicalTypeIdentity::Builtin(ty),
-        )],
+        retained: vec![(result, Some(CanonicalTypeIdentity::Builtin(ty)))],
         ..Default::default()
     })
 }
@@ -1556,7 +1551,6 @@ fn borrow_problem_hir_extractor_imports_call_access_and_result_alias_facts() {
             parameters: vec![PublicCallParameterSummary {
                 access: PublicCallParameterAccess::Mutable,
                 mutation: PublicCallMutationEffect::Writes,
-                transfer_effect: PublicCallTransferEffect::MayConsume,
             }],
             return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
                 ports: vec![EntryPort::Value {
@@ -2133,7 +2127,6 @@ fn boracle_refuses_family_only_store_on_selected_outcome() {
                 parameters: vec![PublicCallParameterSummary {
                     access: PublicCallParameterAccess::Mutable,
                     mutation: PublicCallMutationEffect::Writes,
-                    transfer_effect: PublicCallTransferEffect::MayConsume,
                 }],
                 return_alias: FunctionReturnAliasSummary::Known(Box::new(
                     TypedCallAllocationFacts {
@@ -3199,7 +3192,6 @@ fn borrow_problem_never_call_ends_argument_liveness_at_the_terminator() {
             parameters: vec![PublicCallParameterSummary {
                 access: PublicCallParameterAccess::Shared,
                 mutation: PublicCallMutationEffect::NoWrite,
-                transfer_effect: PublicCallTransferEffect::MayConsume,
             }],
             return_alias: FunctionReturnAliasSummary::Known(Box::default()),
             escapes_builtin_failure: false,
@@ -3653,7 +3645,6 @@ fn no_store_call_summary(
             .map(|access| PublicCallParameterSummary {
                 access,
                 mutation: PublicCallMutationEffect::NoWrite,
-                transfer_effect: PublicCallTransferEffect::MayConsume,
             })
             .collect(),
         return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {

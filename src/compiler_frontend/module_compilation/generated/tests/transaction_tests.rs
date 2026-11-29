@@ -14,7 +14,7 @@ use crate::compiler_frontend::public_call_summary::typed::{
 };
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
-    PublicCallParameterSummary, PublicCallTransferEffect,
+    PublicCallParameterSummary,
 };
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
 use rustc_hash::FxHashSet;
@@ -174,8 +174,6 @@ fn transaction_summary_lookup_stays_inside_its_own_boundary() {
                 crate::compiler_frontend::public_call_summary::PublicCallParameterAccess::Shared,
             mutation:
                 crate::compiler_frontend::public_call_summary::PublicCallMutationEffect::NoWrite,
-            transfer_effect:
-                crate::compiler_frontend::public_call_summary::PublicCallTransferEffect::MayConsume,
         },
     );
     let first_boundary = PublishedBoundary::with(identity.clone(), first_summary.clone());
@@ -202,7 +200,6 @@ fn graph_epoch_reset_clears_only_dirty_unpublished_root_payloads() {
         parameters: vec![PublicCallParameterSummary {
             access: PublicCallParameterAccess::Mutable,
             mutation: PublicCallMutationEffect::NoWrite,
-            transfer_effect: PublicCallTransferEffect::MayConsume,
         }],
         return_alias: FunctionReturnAliasSummary::Pending,
         escapes_builtin_failure: true,

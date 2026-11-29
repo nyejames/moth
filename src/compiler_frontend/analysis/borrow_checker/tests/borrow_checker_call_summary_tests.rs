@@ -84,7 +84,6 @@ use crate::compiler_frontend::public_call_summary::typed::{
 };
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
-    PublicCallTransferEffect,
 };
 use crate::compiler_frontend::semantic_identity::{
     ModuleRootRole, OriginFunctionId, StableModuleOriginIdentity, StablePackageIdentity,
@@ -626,10 +625,6 @@ fn public_call_summaries_cover_zero_parameter_and_parameter_effects() {
         target_summary.parameters[0].mutation,
         PublicCallMutationEffect::NoWrite
     );
-    assert_eq!(
-        target_summary.parameters[0].transfer_effect,
-        PublicCallTransferEffect::MayConsume
-    );
 
     assert_eq!(
         target_summary.parameters[1].access,
@@ -638,10 +633,6 @@ fn public_call_summaries_cover_zero_parameter_and_parameter_effects() {
     assert_eq!(
         target_summary.parameters[1].mutation,
         PublicCallMutationEffect::Writes
-    );
-    assert_eq!(
-        target_summary.parameters[1].transfer_effect,
-        PublicCallTransferEffect::MayConsume
     );
 
     assert_eq!(
@@ -925,10 +916,6 @@ fn parameter_alias_definition_does_not_publish_a_parameter_write() {
     assert_eq!(
         summary.parameters[0].mutation,
         PublicCallMutationEffect::NoWrite
-    );
-    assert_eq!(
-        summary.parameters[0].transfer_effect,
-        PublicCallTransferEffect::MayConsume
     );
 }
 
@@ -5486,7 +5473,7 @@ probe |slot ~I32, n I32| -> I32:
                         transfer_terminator: true,
                         scheduled_terminator: false,
                         structural_calls: &[],
-                        structural_terminator: None,
+                        structural_terminator: false,
                         call_components: None,
                         replay: None,
                     },

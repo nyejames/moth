@@ -41,7 +41,7 @@ use crate::compiler_frontend::module_compilation::ProviderMaterialisationRegistr
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
-    PublicCallParameterSummary, PublicCallTransferEffect,
+    PublicCallParameterSummary,
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedDeclarationIdentity, GeneratedFunctionIdentity,
@@ -1020,7 +1020,6 @@ pub(crate) fn bootstrap_call_summary_from_signature(
             PublicCallParameterSummary {
                 access,
                 mutation: PublicCallMutationEffect::NoWrite,
-                transfer_effect: PublicCallTransferEffect::MayConsume,
             }
         })
         .collect();

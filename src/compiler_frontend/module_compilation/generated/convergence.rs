@@ -733,9 +733,7 @@ fn preflight_allocation_input<'a>(
                 .parameters
                 .iter()
                 .zip(&next.parameters)
-                .any(|(before, after)| {
-                    before.access != after.access || before.transfer_effect != after.transfer_effect
-                }))
+                .any(|(before, after)| before.access != after.access))
     {
         return Err(allocation_error(
             "typed call input changed its parameter declaration",

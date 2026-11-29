@@ -30,22 +30,11 @@ pub(crate) enum PublicCallMutationEffect {
     Writes,
 }
 
-/// The analysis/lowering transfer category for one parameter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PublicCallTransferEffect {
-    MayConsume,
-    /// Reserved for a specialised already-proven path. Ordinary local source calls remain
-    /// optional and use `MayConsume` instead.
-    #[allow(dead_code)]
-    AlwaysConsumes,
-}
-
 /// Owned semantic facts for one parameter, retained in source parameter order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PublicCallParameterSummary {
     pub access: PublicCallParameterAccess,
     pub mutation: PublicCallMutationEffect,
-    pub transfer_effect: PublicCallTransferEffect,
 }
 
 /// Allocation evidence at the call boundary. Pending is the fixed-point seed, not fresh
@@ -391,14 +380,6 @@ pub(in crate::compiler_frontend) fn validate_public_call_summary_transition(
     {
         validate_parameter_summary(parameter_index, previous.access, previous)?;
         validate_parameter_summary(parameter_index, previous.access, next)?;
-        if previous.transfer_effect != next.transfer_effect {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "public call summary transition changed parameter {parameter_index} transfer effect"
-                ),
-            ));
-        }
 
         match (previous.mutation, next.mutation) {
             (PublicCallMutationEffect::NoWrite, PublicCallMutationEffect::NoWrite)
@@ -449,17 +430,9 @@ fn validate_parameter_summary(
         ));
     }
 
-    let valid = match declared_access {
-        PublicCallParameterAccess::Shared => {
-            parameter.mutation == PublicCallMutationEffect::NoWrite
-                && parameter.transfer_effect == PublicCallTransferEffect::MayConsume
-        }
-        PublicCallParameterAccess::Mutable => {
-            parameter.transfer_effect == PublicCallTransferEffect::MayConsume
-        }
-    };
-
-    if !valid {
+    if declared_access == PublicCallParameterAccess::Shared
+        && parameter.mutation == PublicCallMutationEffect::Writes
+    {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             format!(

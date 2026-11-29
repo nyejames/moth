@@ -172,7 +172,7 @@ return source_a
         function: function_id,
         block: entry,
         terminator: &module.blocks[entry.0 as usize].terminator,
-        view: (&layout).into(),
+        view: super::super::transfer::OperationView::from_layout(&layout),
         order: 0,
     };
     checker
@@ -280,17 +280,13 @@ return source_a
         }],
     };
     let addresses = state.resolve_cells(slot_destination_index);
-    state.publish_store(
-        &TypedStore::replace_cells(
-            addresses,
-            CapturedValue {
-                alternatives: vec![alternative.clone()],
-                ..Default::default()
-            },
-        ),
-        2,
-        None,
-    );
+    state.publish_store(&TypedStore::replace_cells(
+        addresses,
+        CapturedValue {
+            alternatives: vec![alternative.clone()],
+            ..Default::default()
+        },
+    ));
     let same_slot = HirTerminator::Jump {
         target: entry,
         args: vec![HirJumpArgument {
@@ -421,23 +417,19 @@ probe |flag Bool, nested Bool, saved I32, previous I32| -> I32, Error!:
             RootSet::empty(count),
             RootSet::empty(count),
         );
-        entry.publish_store(
-            &TypedStore::replace_cells(
-                entry.resolve_cells(previous),
-                CapturedValue {
-                    alternatives: vec![ValueAlt {
-                        kind: ValueKind::Scalar,
-                        deps: vec![ReceiverDependency {
-                            entries: [receiver].into_iter().collect(),
-                            coverage: Coverage::Complete,
-                        }],
+        entry.publish_store(&TypedStore::replace_cells(
+            entry.resolve_cells(previous),
+            CapturedValue {
+                alternatives: vec![ValueAlt {
+                    kind: ValueKind::Scalar,
+                    deps: vec![ReceiverDependency {
+                        entries: [receiver].into_iter().collect(),
+                        coverage: Coverage::Complete,
                     }],
-                    ..Default::default()
-                },
-            ),
-            0,
-            None,
-        );
+                }],
+                ..Default::default()
+            },
+        ));
         entry.retire_binding_allocation(previous, -2);
         entry.initialize_parameter(previous);
 

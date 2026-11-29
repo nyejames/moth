@@ -199,6 +199,23 @@ impl Guard {
         &self.0
     }
 
+    /// GuardFacts emits each positive equality in leader/member form. Include
+    /// the leader as a member of its own class for predecessor seeding.
+    pub(crate) fn allocation_members(&self) -> impl Iterator<Item = (PortId, PortId)> + '_ {
+        let mut previous_leader = None;
+        self.0
+            .iter()
+            .filter_map(move |&(test, holds)| match test {
+                Predicate::Equal(IdentityKind::Allocation, leader, member) if holds => {
+                    let first = previous_leader.replace(leader) != Some(leader);
+                    Some([first.then_some((leader, leader)), Some((member, leader))])
+                }
+                _ => None,
+            })
+            .flatten()
+            .flatten()
+    }
+
     pub(crate) fn implied_by(literals: &[Literal], predicate: Predicate) -> Option<bool> {
         GuardFacts::under(literals).meaning(predicate)
     }
@@ -264,6 +281,19 @@ pub(crate) enum ObjectRef {
 impl ObjectRef {
     pub(crate) fn is_family(&self) -> bool {
         matches!(self, Self::Family(..) | Self::RoutedFamily(..))
+    }
+
+    pub(crate) fn retained_kind(&self) -> Option<StorageKind> {
+        match self {
+            Self::Entry(_) => None,
+            Self::Exact(ExportPort::Binding(_) | ExportPort::PrivateTerminal(_)) => {
+                Some(StorageKind::Wrapper)
+            }
+            Self::Exact(ExportPort::Result(_) | ExportPort::Cell(_)) | Self::RoutedFamily(..) => {
+                Some(StorageKind::Allocation)
+            }
+            Self::Family(kind, _) => Some(*kind),
+        }
     }
 }
 
@@ -467,7 +497,8 @@ pub(crate) struct Post {
     pub cells: Vec<(CellPort, CellPost)>,
     pub families: Vec<(FamilyPort, FamilyPost)>,
     pub results: Vec<(usize, ValueRef)>,
-    pub retained: Vec<(ObjectRef, StorageKind, CanonicalTypeIdentity)>,
+    // Exact exports need a type witness; families carry their identity in the key.
+    pub retained: Vec<(ObjectRef, Option<CanonicalTypeIdentity>)>,
     pub coverage: Coverage,
 }
 
@@ -640,7 +671,7 @@ impl Post {
             }
         }
         if include_destinations {
-            for (object, _, _) in &self.retained {
+            for (object, _) in &self.retained {
                 walk.object(object);
             }
         }
@@ -2218,12 +2249,11 @@ impl<L: Layout> LayoutCheck<'_, L> {
         match object {
             ObjectRef::Entry(port) => Some(Cow::Borrowed(self.entry(*port))),
             ObjectRef::Exact(export) => self.export_endpoint(export).map(Cow::Owned),
-            ObjectRef::Family(..) | ObjectRef::RoutedFamily(..) => {
-                let index = post
-                    .retained
-                    .binary_search_by(|(key, _, _)| key.cmp(object))
+            ObjectRef::Family(_, identity) | ObjectRef::RoutedFamily(_, identity) => {
+                post.retained
+                    .binary_search_by(|(key, _)| key.cmp(object))
                     .ok()?;
-                self.layout.stable(&post.retained[index].2).map(Cow::Owned)
+                self.layout.stable(identity).map(Cow::Owned)
             }
         }
     }
@@ -2421,19 +2451,21 @@ impl<L: Layout> LayoutCheck<'_, L> {
     }
 
     fn validate_retained(&self, post: &Post) -> Result<(), InfrastructureFailure> {
-        for (object, kind, stable) in &post.retained {
+        for (object, witness) in &post.retained {
             let valid = match object {
                 ObjectRef::Exact(export) => self.export_endpoint(export).is_some_and(|endpoint| {
-                    (*kind == StorageKind::Wrapper || endpoint.allocation)
-                        && self.layout.matches_identity(&endpoint.ty, stable)
+                    (object.retained_kind() == Some(StorageKind::Wrapper) || endpoint.allocation)
+                        && witness.as_ref().is_some_and(|stable| {
+                            self.layout.matches_identity(&endpoint.ty, stable)
+                        })
                 }),
-                ObjectRef::Family(..) => self
+                ObjectRef::Family(kind, identity) => self
                     .layout
-                    .stable(stable)
+                    .stable(identity)
                     .is_some_and(|endpoint| *kind == StorageKind::Wrapper || endpoint.allocation),
-                ObjectRef::RoutedFamily(anchor, _) => {
+                ObjectRef::RoutedFamily(anchor, identity) => {
                     let endpoint = self.export_endpoint(anchor);
-                    let family = self.layout.stable(stable).filter(|ty| ty.allocation);
+                    let family = self.layout.stable(identity).filter(|ty| ty.allocation);
                     endpoint.zip(family).is_some_and(|(endpoint, family)| {
                         // Only an elided suffix can change the type below the anchor.
                         let descend = match anchor {
@@ -2458,6 +2490,10 @@ impl<L: Layout> LayoutCheck<'_, L> {
                 ObjectRef::Entry(_) => false,
             };
             if !valid {
+                let stable = match object {
+                    ObjectRef::Family(_, stable) | ObjectRef::RoutedFamily(_, stable) => stable,
+                    _ => witness.as_ref().expect("validated retained type witness"),
+                };
                 let lane = if self.error { "error" } else { "success" };
                 return Err(allocation_error(format!(
                     "incompatible typed call layout: retained {object:?} as {stable:?} in {lane} lane"
@@ -3144,47 +3180,44 @@ impl Shape<'_> {
     }
 
     fn validate_retained_objects(&self, post: &Post, slots: usize) -> bool {
-        strictly_sorted(post.retained.iter().map(|(reference, _, _)| reference))
-            && post
-                .retained
-                .iter()
-                .all(|(reference, kind, ty)| match reference {
-                    ObjectRef::Exact(ExportPort::Result(result)) => {
-                        *kind == StorageKind::Allocation
-                            && result.slot < slots
-                            && result.path.iter().all(|selector| !selector.is_collapsed())
+        if !strictly_sorted(post.retained.iter().map(|(reference, _)| reference)) {
+            return false;
+        }
+        post.retained.iter().all(|(reference, witness)| {
+            if witness.is_some() != matches!(reference, ObjectRef::Exact(_)) {
+                return false;
+            }
+            match reference {
+                ObjectRef::Exact(ExportPort::Result(path)) => {
+                    path.slot < slots && path.path.iter().all(|selector| !selector.is_collapsed())
+                }
+                ObjectRef::Exact(
+                    ExportPort::Binding(param) | ExportPort::PrivateTerminal(param),
+                ) => *param < self.parameters.len(),
+                ObjectRef::Exact(ExportPort::Cell(path)) => {
+                    path.index < self.parameters.len()
+                        && path.path.iter().all(|selector| !selector.is_collapsed())
+                }
+                ObjectRef::Family(..) => true,
+                ObjectRef::RoutedFamily(anchor, _) => {
+                    let finite = |path: &[CallField]| {
+                        path.iter()
+                            .take(path.len().saturating_sub(1))
+                            .all(|selector| !selector.is_collapsed())
+                    };
+                    match anchor {
+                        ExportPort::Result(path) => path.slot < slots && finite(&path.path),
+                        ExportPort::Binding(param) | ExportPort::PrivateTerminal(param) => {
+                            *param < self.parameters.len()
+                        }
+                        ExportPort::Cell(path) => {
+                            path.index < self.parameters.len() && finite(&path.path)
+                        }
                     }
-                    ObjectRef::Exact(
-                        ExportPort::Binding(param) | ExportPort::PrivateTerminal(param),
-                    ) => *kind == StorageKind::Wrapper && *param < self.parameters.len(),
-                    ObjectRef::Exact(ExportPort::Cell(path)) => {
-                        *kind == StorageKind::Allocation
-                            && path.index < self.parameters.len()
-                            && path.path.iter().all(|selector| !selector.is_collapsed())
-                    }
-                    ObjectRef::Family(family_kind, family_type) => {
-                        family_kind == kind && family_type == ty
-                    }
-                    ObjectRef::RoutedFamily(anchor, family_type) => {
-                        let finite = |path: &[CallField]| {
-                            path.iter()
-                                .take(path.len().saturating_sub(1))
-                                .all(|selector| !selector.is_collapsed())
-                        };
-                        *kind == StorageKind::Allocation
-                            && family_type == ty
-                            && match anchor {
-                                ExportPort::Result(path) => path.slot < slots && finite(&path.path),
-                                ExportPort::Binding(param) | ExportPort::PrivateTerminal(param) => {
-                                    *param < self.parameters.len()
-                                }
-                                ExportPort::Cell(path) => {
-                                    path.index < self.parameters.len() && finite(&path.path)
-                                }
-                            }
-                    }
-                    ObjectRef::Entry(_) => false,
-                })
+                }
+                ObjectRef::Entry(_) => false,
+            }
+        })
     }
 
     fn validate_post(
@@ -3213,11 +3246,13 @@ impl Shape<'_> {
                     StorageKind::Allocation => IdentityKind::Allocation,
                 },
             ),
-            ObjectRef::Exact(_) | ObjectRef::Family(..) | ObjectRef::RoutedFamily(..) => post
-                .retained
-                .binary_search_by(|(key, _, _)| key.cmp(reference))
-                .ok()
-                .is_some_and(|index| post.retained[index].1 == kind),
+            ObjectRef::Exact(_) | ObjectRef::Family(..) | ObjectRef::RoutedFamily(..) => {
+                reference.retained_kind() == Some(kind)
+                    && post
+                        .retained
+                        .binary_search_by(|(key, _)| key.cmp(reference))
+                        .is_ok()
+            }
         };
         let singleton = |reference: &ObjectRef| !reference.is_family();
         let writable = |reference: &ObjectRef| match reference {

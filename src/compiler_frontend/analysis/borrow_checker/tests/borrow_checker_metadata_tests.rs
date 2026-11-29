@@ -895,7 +895,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
         engine::replay_sparse_call,
         state::{BindingSpec, BorrowState, CellId, WrapperId},
         transfer::typed_call::{boundary_child, capture_boundary_value},
-        transfer::{EdgeTransferView, OperationView, SparseBlockView, transfer_sparse_block},
+        transfer::{OperationView, SparseBlockView, transfer_sparse_block},
     };
     use crate::compiler_frontend::hir::hir_side_table::CallOperandDispatch;
     use crate::compiler_frontend::public_call_summary::typed::{Guard, IdentityKind, Predicate};
@@ -997,7 +997,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
         let run = |context: &crate::compiler_frontend::analysis::borrow_checker::transfer::BorrowTransferContext<'_>,
                    block: &crate::compiler_frontend::hir::blocks::HirBlock,
                    state, selected: &[usize], scheduled: &[usize], selected_terminator,
-                   scheduled_terminator, structural_calls: &[(usize, usize)], structural_terminator,
+                   scheduled_terminator, structural_calls: &[usize], structural_terminator,
                    retained: &mut _| {
             let orders: Vec<_> = block.statements.iter()
                 .map(|statement| layout.statement_order_or_unknown(statement.id))
@@ -1051,10 +1051,6 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
                 })
                 .map(|(at, _)| at)
                 .collect();
-            let structural: Vec<_> = statement
-                .map(|position| (position, 4))
-                .into_iter()
-                .collect();
             let scheduled_statements: Vec<_> = if scheduled {
                 let mut scheduled = stage_positions.clone();
                 scheduled.extend(statement);
@@ -1072,8 +1068,8 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
                 &scheduled_statements,
                 selected_call || !invoke,
                 scheduled && invoke,
-                &structural,
-                invoke.then_some(4),
+                statement.as_slice(),
+                invoke,
                 &mut retained,
             );
             assert!(
@@ -1095,7 +1091,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
                     &context,
                     block.id,
                     &[],
-                    EdgeTransferView { operations },
+                    operations,
                     batch,
                     &[],
                     layout.terminator_order_or_unknown(block.id),
@@ -1125,7 +1121,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
                         true,
                         false,
                         &[],
-                        None,
+                        false,
                         &mut retained,
                     ),
                     success,
@@ -1401,22 +1397,18 @@ fn i7_uniform_reach_widening_preserves_exact_downstream_replacements() {
         entry.initialize_parameter(local);
     }
     let [a, b] = [a, b].map(|local| entry.local_alloc_ids(local).0[0]);
-    entry.publish_store(
-        &TypedStore::replace_cells(
-            entry.resolve_cells(p),
-            CapturedValue::new(
-                [a, b]
-                    .map(|id| StoredValue {
-                        id,
-                        writable: false,
-                    })
-                    .into(),
-                Vec::new(),
-            ),
+    entry.publish_store(&TypedStore::replace_cells(
+        entry.resolve_cells(p),
+        CapturedValue::new(
+            [a, b]
+                .map(|id| StoredValue {
+                    id,
+                    writable: false,
+                })
+                .into(),
+            Vec::new(),
         ),
-        layout.statement_order_or_unknown(block.statements[dispatch].id) - 1,
-        None,
-    );
+    ));
     assert_eq!(entry.local_alloc_ids(p).0.len(), 2);
     let entry = Rc::new(entry);
     let context = checker.transfer_context(probe.id);
@@ -1505,7 +1497,6 @@ fn fixed_basis_probe(
     let selected: Vec<_> = (0..orders.len())
         .filter(|i| Some(*i) != omitted_call)
         .collect();
-    let structural: Vec<_> = omitted_call.map(|i| (i, 2)).into_iter().collect();
     transfer_sparse_block(
         &checker.transfer_context(function),
         SparseBlockView {
@@ -1516,8 +1507,8 @@ fn fixed_basis_probe(
             terminator_order: layout.terminator_order_or_unknown(block.id),
             transfer_terminator: true,
             scheduled_terminator: false,
-            structural_calls: &structural,
-            structural_terminator: None,
+            structural_calls: omitted_call.as_slice(),
+            structural_terminator: false,
             call_components: None,
             replay: None,
         },

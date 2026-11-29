@@ -32,7 +32,7 @@ use crate::compiler_frontend::instrumentation::{
 };
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
-    PublicCallParameterSummary, PublicCallSummary, PublicCallTransferEffect, allocation_error,
+    PublicCallParameterSummary, PublicCallSummary, allocation_error,
 };
 #[cfg(feature = "detailed_timers")]
 use crate::timing::TimingMetric;
@@ -550,7 +550,6 @@ impl<'a> BorrowChecker<'a> {
                 parameters.push(PublicCallParameterSummary {
                     access,
                     mutation: PublicCallMutationEffect::NoWrite,
-                    transfer_effect: PublicCallTransferEffect::MayConsume,
                 });
             }
 

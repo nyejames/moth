@@ -35,12 +35,11 @@ use crate::compiler_frontend::external_packages::{
 use crate::compiler_frontend::public_call_summary::typed::{
     CellPort, CellPost, Component, Coverage, EntryPort, ExportPort, Lane, ObjectRef, OpaqueClause,
     OpaqueDestination, OpaqueSources, OutputPort, PathAccess, PortId, Post, Product, ScalarSource,
-    StorageKind, SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
+    SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
 };
 use crate::compiler_frontend::public_call_summary::{
     CallField, CallResultPath, FunctionReturnAliasSummary, PublicCallMutationEffect,
     PublicCallParameterAccess, PublicCallParameterSummary, PublicCallSummary,
-    PublicCallTransferEffect,
 };
 use crate::compiler_frontend::semantic_identity::{
     ExportBinding, ModuleRootRole, OriginDeclarationId, OriginFunctionId, OriginTraitId,
@@ -99,7 +98,6 @@ fn shared_summary(parameter_count: usize) -> PublicCallSummary {
             .map(|_| PublicCallParameterSummary {
                 access: PublicCallParameterAccess::Shared,
                 mutation: PublicCallMutationEffect::NoWrite,
-                transfer_effect: PublicCallTransferEffect::MayConsume,
             })
             .collect(),
         ..empty_summary()
@@ -903,7 +901,7 @@ fn scalar_result_cannot_publish_an_allocation_source() {
                         support_count: 1,
                         success: returning_post(Post {
                             results: vec![(0, value(ValueSource::Allocation(allocation.clone())))],
-                            retained: vec![(allocation, StorageKind::Allocation, string)],
+                            retained: vec![(allocation, Some(string))],
                             ..Default::default()
                         }),
                         ..Default::default()
@@ -965,8 +963,7 @@ fn unpublished_error_channel_requires_the_private_builtin_failure_reservation() 
                 results: vec![(0, value(ValueSource::Allocation(error.clone())))],
                 retained: vec![(
                     error,
-                    StorageKind::Allocation,
-                    CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error),
+                    Some(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error)),
                 )],
                 ..Default::default()
             }),
@@ -1196,8 +1193,7 @@ fn accepts_source_owned_evidence_for_canonical_core_trait() {
                 results: vec![(0, value(ValueSource::Allocation(result.clone())))],
                 retained: vec![(
                     result,
-                    StorageKind::Allocation,
-                    CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                    Some(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)),
                 )],
                 ..Default::default()
             }),
