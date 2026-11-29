@@ -10,6 +10,7 @@ use super::{
 };
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -887,7 +888,12 @@ impl Lane {
             if let [index] = group.as_slice() {
                 return factors[*index].can_return();
             }
-            DecisionCursor::new(group.into_iter().map(|index| factors[index])).can_return()
+            Self::visit_compatible_guards(
+                group.into_iter().map(|index| factors[index]),
+                |_| Ok(None),
+                |_| Err(()),
+            )
+            .is_err()
         })
     }
 
@@ -963,34 +969,58 @@ impl Lane {
     /// combinations of the same typed observations.
     pub(crate) fn visit_compatible<E>(
         &self,
-        mut observe: impl FnMut(Predicate) -> Result<Option<bool>, E>,
+        observe: impl FnMut(Predicate) -> Result<Option<bool>, E>,
         mut visit: impl FnMut(&[Literal], &Product) -> Result<(), E>,
     ) -> Result<(), E> {
-        if !self.is_conjunction() {
-            return self.visit_arms(&mut Vec::new(), &mut observe, &mut visit);
-        }
-        let mut cursor = DecisionCursor::new(self.flat_factors());
-        cursor.walk(
-            cursor.lanes.len(),
-            &mut Vec::new(),
-            &mut observe,
-            &mut |path, leaves| {
-                let product = Product::compose(leaves.iter().filter_map(|lane| lane.product()))
-                    .expect("simultaneous products have disjoint supports");
-                visit(path, &product)
-            },
-        )
+        Self::visit_compatible_leaves([self], observe, |path, leaves| {
+            if let [Self::Returning(product)] = leaves {
+                return visit(path, product);
+            }
+            let product = Product::compose(leaves.iter().filter_map(|lane| lane.product()))
+                .expect("simultaneous products have disjoint supports");
+            visit(path, &product)
+        })
     }
 
-    fn visit_arms<E>(
-        &self,
+    /// Visit the feasible returning paths of borrowed factors without joining their posts.
+    pub(crate) fn visit_compatible_guards<'lane, E>(
+        factors: impl IntoIterator<Item = &'lane Self>,
+        observe: impl FnMut(Predicate) -> Result<Option<bool>, E>,
+        mut visit: impl FnMut(&[Literal]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        Self::visit_compatible_leaves(factors, observe, |path, _| visit(path))
+    }
+
+    fn visit_compatible_leaves<'lane, E>(
+        factors: impl IntoIterator<Item = &'lane Self>,
+        mut observe: impl FnMut(Predicate) -> Result<Option<bool>, E>,
+        mut visit: impl FnMut(&[Literal], &[&'lane Self]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut path = Vec::new();
+        let mut factors = factors.into_iter().peekable();
+        let mut borrowed = Vec::new();
+        if let Some(first) = factors.next() {
+            if factors.peek().is_none() && !first.is_conjunction() {
+                return first.visit_arms(&mut path, &mut observe, &mut visit);
+            }
+            first.visit_factors(|factor| borrowed.push(factor));
+            for lane in factors {
+                lane.visit_factors(|factor| borrowed.push(factor));
+            }
+        }
+        let mut cursor = DecisionCursor::new(borrowed);
+        cursor.walk(cursor.lanes.len(), &mut path, &mut observe, &mut visit)
+    }
+
+    fn visit_arms<'lane, E>(
+        &'lane self,
         path: &mut Vec<Literal>,
         observe: &mut impl FnMut(Predicate) -> Result<Option<bool>, E>,
-        visit: &mut impl FnMut(&[Literal], &Product) -> Result<(), E>,
+        visit: &mut impl FnMut(&[Literal], &[&'lane Self]) -> Result<(), E>,
     ) -> Result<(), E> {
         match self {
             Self::Bottom => Ok(()),
-            Self::Returning(product) => visit(path, product),
+            Self::Returning(_) => visit(path, &[self]),
             Self::Decision(test) => {
                 let observation = observe(test.predicate)?;
                 let implied = GuardFacts::under(path).meaning(test.predicate);
@@ -1104,56 +1134,58 @@ impl Lane {
             .expect("simultaneous products have disjoint supports")
     }
 
-    pub(crate) fn visit_predicates(&self, mut visit: impl FnMut(Predicate)) {
-        let _: Result<(), std::convert::Infallible> = self.visit_nodes(
-            |test| {
-                visit(test);
-                Ok(())
-            },
-            |_, _| Ok(()),
-        );
-    }
-
     /// Metadata can inspect borrowed local leaves without constructing joint
     /// rows or traversing all their returning paths.
     pub(crate) fn visit_products<'lane, E>(
         &'lane self,
-        visit: impl FnMut(bool, &'lane Product) -> Result<(), E>,
+        mut visit: impl FnMut(bool, &'lane Product) -> Result<(), E>,
     ) -> Result<(), E> {
-        self.visit_nodes(|_| Ok(()), visit)
+        self.visit_nodes(
+            &mut visit,
+            |_, _| Ok(()),
+            |visit, guarded, product| visit(guarded, product),
+        )
     }
 
     pub(crate) fn visit_entry_ports(&self, mut visit: impl FnMut(PortId)) {
         let _: Result<(), std::convert::Infallible> = self.visit_nodes(
-            |test| {
-                test.visit_ports(&mut visit);
+            &mut visit,
+            |visit, test| {
+                test.visit_ports(visit);
                 Ok(())
             },
-            |_, _| Ok(()),
+            |visit, _, product| {
+                for post in product
+                    .components()
+                    .iter()
+                    .flat_map(|component| &component.alternatives)
+                {
+                    post.visit_entry_ports(true, visit);
+                }
+                Ok(())
+            },
         );
-        let _: Result<(), std::convert::Infallible> = self.visit_products(|_, product| {
-            for post in product
-                .components()
-                .iter()
-                .flat_map(|component| &component.alternatives)
-            {
-                post.visit_entry_ports(true, &mut visit);
-            }
-            Ok(())
-        });
     }
 
     #[cfg(test)]
     pub(crate) fn decision_count(&self) -> usize {
         let mut count = 0;
-        self.visit_predicates(|_| count += 1);
+        let _: Result<(), std::convert::Infallible> = self.visit_nodes(
+            &mut count,
+            |count, _| {
+                *count += 1;
+                Ok(())
+            },
+            |_, _, _| Ok(()),
+        );
         count
     }
 
-    fn visit_nodes<'lane, E>(
+    fn visit_nodes<'lane, S, E>(
         &'lane self,
-        mut test: impl FnMut(Predicate) -> Result<(), E>,
-        mut leaf: impl FnMut(bool, &'lane Product) -> Result<(), E>,
+        state: &mut S,
+        mut test: impl FnMut(&mut S, Predicate) -> Result<(), E>,
+        mut leaf: impl FnMut(&mut S, bool, &'lane Product) -> Result<(), E>,
     ) -> Result<(), E> {
         #[derive(Default)]
         struct Seen {
@@ -1162,36 +1194,37 @@ impl Lane {
             conjunctions: BTreeSet<*const Lane>,
         }
 
-        fn walk<'lane, E>(
+        fn walk<'lane, S, E>(
             lane: &'lane Lane,
             guarded: bool,
             seen: &mut Seen,
-            test: &mut impl FnMut(Predicate) -> Result<(), E>,
-            leaf: &mut impl FnMut(bool, &'lane Product) -> Result<(), E>,
+            state: &mut S,
+            test: &mut impl FnMut(&mut S, Predicate) -> Result<(), E>,
+            leaf: &mut impl FnMut(&mut S, bool, &'lane Product) -> Result<(), E>,
         ) -> Result<(), E> {
             match lane {
                 Lane::Bottom => Ok(()),
-                Lane::Returning(product) => leaf(guarded, product),
+                Lane::Returning(product) => leaf(state, guarded, product),
                 Lane::Decision(decision) => {
                     if seen.decisions.insert(Arc::as_ptr(decision)) {
-                        test(decision.predicate)?;
-                        walk(&decision.no, true, seen, test, leaf)?;
-                        walk(&decision.yes, true, seen, test, leaf)?;
+                        test(state, decision.predicate)?;
+                        walk(&decision.no, true, seen, state, test, leaf)?;
+                        walk(&decision.yes, true, seen, state, test, leaf)?;
                     }
                     Ok(())
                 }
                 Lane::Conjunction(factors) => {
                     if seen.conjunctions.insert(factors.0.as_ptr()) {
                         for factor in factors.0.iter() {
-                            walk(factor, guarded, seen, test, leaf)?;
+                            walk(factor, guarded, seen, state, test, leaf)?;
                         }
                     }
                     Ok(())
                 }
                 Lane::ReachPrefix(prefix) => {
                     if seen.prefixes.insert(Arc::as_ptr(prefix)) {
-                        walk(&prefix.earlier, guarded, seen, test, leaf)?;
-                        walk(&prefix.next, guarded, seen, test, leaf)?;
+                        walk(&prefix.earlier, guarded, seen, state, test, leaf)?;
+                        walk(&prefix.next, guarded, seen, state, test, leaf)?;
                     }
                     Ok(())
                 }
@@ -1200,8 +1233,15 @@ impl Lane {
 
         match self {
             Self::Bottom => Ok(()),
-            Self::Returning(product) => leaf(false, product),
-            _ => walk(self, false, &mut Seen::default(), &mut test, &mut leaf),
+            Self::Returning(product) => leaf(state, false, product),
+            _ => walk(
+                self,
+                false,
+                &mut Seen::default(),
+                state,
+                &mut test,
+                &mut leaf,
+            ),
         }
     }
 
@@ -1636,12 +1676,11 @@ fn align_factors(factors: &[&Lane], ports: Option<&[EntryPort]>) -> Vec<Vec<usiz
     let mut owners = BTreeMap::new();
     let mut routes = Vec::new();
     for (index, lane) in factors.iter().enumerate() {
-        let mut own = |key| {
+        let own = |key| {
             if let Some(other) = owners.insert(key, index) {
                 connect(&mut parents, index, other);
             }
         };
-        let mut factor_routes = FactorRoutes::default();
         let visit_port = |port: PortId, own: &mut dyn FnMut(FactorKey)| {
             own(FactorKey::Port(port));
             match ports.and_then(|ports| ports.get(port.0 as usize)) {
@@ -1660,20 +1699,26 @@ fn align_factors(factors: &[&Lane], ports: Option<&[EntryPort]>) -> Vec<Vec<usiz
                 _ => {}
             }
         };
-        lane.visit_predicates(|test| {
-            test.visit_ports(&mut |port| visit_port(port, &mut own));
-            if ports.is_some()
-                && let Predicate::Equal(IdentityKind::Allocation, a, b) = test
-            {
-                factor_routes.equalities.extend([a, b]);
-            }
-        });
-        if let Some(ports) = ports {
-            let _: Result<(), std::convert::Infallible> = lane.visit_products(|_, product| {
+        let mut state = (own, FactorRoutes::default());
+        let _: Result<(), std::convert::Infallible> = lane.visit_nodes(
+            &mut state,
+            |(own, routes), test| {
+                test.visit_ports(&mut |port| visit_port(port, own));
+                if ports.is_some()
+                    && let Predicate::Equal(IdentityKind::Allocation, a, b) = test
+                {
+                    routes.equalities.extend([a, b]);
+                }
+                Ok(())
+            },
+            |(own, routes), _, product| {
+                let Some(ports) = ports else {
+                    return Ok(());
+                };
                 for component in product.components() {
                     own(FactorKey::Support(component.support));
                     for post in &component.alternatives {
-                        post.visit_entry_ports(true, &mut |port| visit_port(port, &mut own));
+                        post.visit_entry_ports(true, &mut |port| visit_port(port, own));
                         let mut own_location = |location, routes: &mut FactorRoutes| {
                             if let OutputPort::Cell(CellPort::Edge(ObjectRef::Entry(holder), _))
                             | OutputPort::Family(FamilyPort {
@@ -1686,23 +1731,23 @@ fn align_factors(factors: &[&Lane], ports: Option<&[EntryPort]>) -> Vec<Vec<usiz
                             own(FactorKey::Location(location));
                         };
                         for location in post.locations() {
-                            own_location(location, &mut factor_routes);
+                            own_location(location, routes);
                         }
                         for clause in post.coverage.clauses() {
                             match &clause.destination {
                                 OpaqueDestination::Location(location) => {
-                                    own_location(location.clone(), &mut factor_routes);
+                                    own_location(location.clone(), routes);
                                 }
                                 OpaqueDestination::WritableReach(bound) => {
                                     if bound.region != ReachKind::Cell {
-                                        factor_routes.reaches.extend(&bound.roots);
+                                        routes.reaches.extend(&bound.roots);
                                     }
                                     if bound.region != ReachKind::Referent {
                                         for root in &bound.roots {
                                             if let Some(EntryPort::Edge(holder, _)) =
                                                 ports.get(root.0 as usize)
                                             {
-                                                factor_routes.holders.insert(*holder);
+                                                routes.holders.insert(*holder);
                                             }
                                         }
                                     }
@@ -1712,8 +1757,10 @@ fn align_factors(factors: &[&Lane], ports: Option<&[EntryPort]>) -> Vec<Vec<usiz
                     }
                 }
                 Ok(())
-            });
-            routes.push(factor_routes);
+            },
+        );
+        if ports.is_some() {
+            routes.push(state.1);
         }
     }
 
@@ -1906,7 +1953,7 @@ pub(crate) trait Layout {
 
 struct LayoutCheck<'a, L: Layout> {
     layout: &'a L,
-    entries: Vec<CallEndpoint<L::Type>>,
+    entries: Vec<Option<CallEndpoint<L::Type>>>,
     ports: &'a [EntryPort],
     error: bool,
 }
@@ -2081,21 +2128,20 @@ impl TypedCallAllocationFacts {
         self.validate(shape)?;
         let mut check = LayoutCheck {
             layout,
-            entries: Vec::with_capacity(shape.ports.len()),
+            entries: vec![None; shape.ports.len()],
             ports: shape.ports,
             error: false,
         };
-        for port in shape.ports {
-            check.entries.push(
-                check.entry_type(port).ok_or_else(|| {
-                    allocation_error("typed entry port has no declaration endpoint")
-                })?,
-            );
+        // Keep declaration failure order: an unavailable provider path can defer validation.
+        for index in 0..shape.ports.len() {
+            check
+                .resolve_entry(index)
+                .ok_or_else(|| allocation_error("typed entry port has no declaration endpoint"))?;
         }
         for requirement in &self.permissions {
             let valid = match &requirement.target {
                 PermissionTarget::Cell(_) => true,
-                PermissionTarget::Referent(port) => check.entries[port.0 as usize].allocation,
+                PermissionTarget::Referent(port) => check.entry(*port).allocation,
                 PermissionTarget::Reach(bound) => check.bound(bound, |endpoint| {
                     bound.region != ReachKind::Referent || endpoint.allocation
                 }),
@@ -2125,20 +2171,33 @@ impl<L: Layout> LayoutCheck<'_, L> {
         Some(endpoint)
     }
 
-    fn entry_type(&self, port: &EntryPort) -> Option<CallEndpoint<L::Type>> {
-        match port {
-            EntryPort::Wrapper(parameter)
-            | EntryPort::Immediate(parameter)
-            | EntryPort::Terminal(parameter) => self.layout.parameter(*parameter),
-            EntryPort::Value { parameter, path } => {
-                self.path(self.layout.parameter(*parameter)?, path)
-            }
-            EntryPort::Edge(holder, selector) => {
-                let root = self.entry_type(self.ports.get(holder.0 as usize)?)?;
-                root.allocation.then_some(())?;
-                self.layout.child(&root.ty, *selector)
-            }
+    fn resolve_entry(&mut self, index: usize) -> Option<&CallEndpoint<L::Type>> {
+        if self.entries[index].is_none() {
+            let layout = self.layout;
+            let endpoint = match self.ports[index] {
+                EntryPort::Wrapper(parameter)
+                | EntryPort::Immediate(parameter)
+                | EntryPort::Terminal(parameter) => layout.parameter(parameter)?,
+                EntryPort::Value {
+                    parameter,
+                    ref path,
+                } => self.path(layout.parameter(parameter)?, path)?,
+                EntryPort::Edge(holder, selector) => {
+                    // The shape check requires a Value holder, which may follow this edge.
+                    let root = self.resolve_entry(holder.0 as usize)?;
+                    root.allocation.then_some(())?;
+                    layout.child(&root.ty, selector)?
+                }
+            };
+            self.entries[index] = Some(endpoint);
         }
+        self.entries[index].as_ref()
+    }
+
+    fn entry(&self, port: PortId) -> &CallEndpoint<L::Type> {
+        self.entries[port.0 as usize]
+            .as_ref()
+            .expect("resolved entry endpoint")
     }
 
     fn export_endpoint(&self, export: &ExportPort) -> Option<CallEndpoint<L::Type>> {
@@ -2155,25 +2214,25 @@ impl<L: Layout> LayoutCheck<'_, L> {
         self.path(root?, path)
     }
 
-    fn object(&self, object: &ObjectRef, post: &Post) -> Option<CallEndpoint<L::Type>> {
+    fn object(&self, object: &ObjectRef, post: &Post) -> Option<Cow<'_, CallEndpoint<L::Type>>> {
         match object {
-            ObjectRef::Entry(port) => self.entry_type(&self.ports[port.0 as usize]),
-            ObjectRef::Exact(export) => self.export_endpoint(export),
+            ObjectRef::Entry(port) => Some(Cow::Borrowed(self.entry(*port))),
+            ObjectRef::Exact(export) => self.export_endpoint(export).map(Cow::Owned),
             ObjectRef::Family(..) | ObjectRef::RoutedFamily(..) => {
                 let index = post
                     .retained
                     .binary_search_by(|(key, _, _)| key.cmp(object))
                     .ok()?;
-                self.layout.stable(&post.retained[index].2)
+                self.layout.stable(&post.retained[index].2).map(Cow::Owned)
             }
         }
     }
 
-    fn cell(&self, cell: &CellPort, post: &Post) -> Option<CallEndpoint<L::Type>> {
+    fn cell(&self, cell: &CellPort, post: &Post) -> Option<Cow<'_, CallEndpoint<L::Type>>> {
         match cell {
             CellPort::Slot(wrapper) => self.object(wrapper, post),
-            CellPort::Terminal(port) => self.entry_type(&self.ports[port.0 as usize]),
-            CellPort::Edge(holder, selector) => self.field(holder, *selector, post),
+            CellPort::Terminal(port) => Some(Cow::Borrowed(self.entry(*port))),
+            CellPort::Edge(holder, selector) => self.field(holder, *selector, post).map(Cow::Owned),
         }
     }
 
@@ -2204,7 +2263,7 @@ impl<L: Layout> LayoutCheck<'_, L> {
             .roots
             .iter()
             .filter_map(|port| {
-                let root = &self.entries[port.0 as usize];
+                let root = self.entry(*port);
                 (bound.region != ReachKind::Referent || root.allocation).then(|| root.ty.clone())
             })
             .collect();
@@ -2237,10 +2296,7 @@ impl<L: Layout> LayoutCheck<'_, L> {
         endpoint: impl FnMut(&CallEndpoint<L::Type>) -> bool,
     ) -> bool {
         (bound.region != ReachKind::Referent
-            || bound
-                .roots
-                .iter()
-                .all(|port| self.entries[port.0 as usize].allocation))
+            || bound.roots.iter().all(|port| self.entry(*port).allocation))
             && self.bound(bound, endpoint)
     }
 
@@ -2266,7 +2322,7 @@ impl<L: Layout> LayoutCheck<'_, L> {
                     .contains(&source.ty)
         };
         sources.iter().all(|source| match source {
-            OpaqueSource::Value(port) => relevant(&self.entries[port.0 as usize]),
+            OpaqueSource::Value(port) => relevant(self.entry(*port)),
             OpaqueSource::Reach(bound) => self.opaque_bound(bound, &mut relevant),
         })
     }
@@ -2286,10 +2342,12 @@ impl<L: Layout> LayoutCheck<'_, L> {
                 let target = match location {
                     OutputPort::Binding(wrapper) => self.object(wrapper, post),
                     OutputPort::Cell(cell) => self.cell(cell, post),
-                    OutputPort::Family(family) => {
-                        self.field(&family.receiver, family.selector, post)
+                    OutputPort::Family(family) => self
+                        .field(&family.receiver, family.selector, post)
+                        .map(Cow::Owned),
+                    OutputPort::Result(slot) => {
+                        self.layout.result(self.error, *slot).map(Cow::Owned)
                     }
-                    OutputPort::Result(slot) => self.layout.result(self.error, *slot),
                 };
                 target.is_some_and(|target| {
                     (sources.links.is_empty()
@@ -2297,15 +2355,16 @@ impl<L: Layout> LayoutCheck<'_, L> {
                             && sources
                                 .links
                                 .iter()
-                                .all(|port| self.entries[port.0 as usize].ty == target.ty))
+                                .all(|port| self.entry(*port).ty == target.ty))
                         && self.opaque_values(&sources.values, &target)
                 })
             }
             OpaqueDestination::WritableReach(bound) => {
                 self.opaque_bound(bound, |target| self.opaque_values(&sources.values, target))
-                    && sources.links.iter().all(|source| {
-                        self.opaque_reach_can_link(bound, &self.entries[source.0 as usize].ty)
-                    })
+                    && sources
+                        .links
+                        .iter()
+                        .all(|source| self.opaque_reach_can_link(bound, &self.entry(*source).ty))
             }
         }
     }
@@ -2322,7 +2381,7 @@ impl<L: Layout> LayoutCheck<'_, L> {
                     EntryPort::Value { path, .. } => path.is_empty(),
                     EntryPort::Terminal(_) | EntryPort::Edge(..) => false,
                 };
-                binding && &self.entries[root.0 as usize].ty == ty
+                binding && &self.entry(*root).ty == ty
             })
     }
 
@@ -2348,12 +2407,10 @@ impl<L: Layout> LayoutCheck<'_, L> {
                 !target.allocation
                     && match source {
                         ScalarSource::Independent => true,
-                        ScalarSource::EntryValue(port) => {
-                            self.entries[port.0 as usize].ty == target.ty
+                        ScalarSource::EntryValue(port) => self.entry(*port).ty == target.ty,
+                        ScalarSource::Unresolved(ScalarSourceBound::Values(ports)) => {
+                            ports.iter().all(|port| self.entry(*port).ty == target.ty)
                         }
-                        ScalarSource::Unresolved(ScalarSourceBound::Values(ports)) => ports
-                            .iter()
-                            .all(|port| self.entries[port.0 as usize].ty == target.ty),
                         ScalarSource::Unresolved(ScalarSourceBound::Reach(bound)) => {
                             self.bound(bound, |source| source.ty == target.ty)
                         }
@@ -2484,17 +2541,18 @@ impl<L: Layout> LayoutCheck<'_, L> {
 
     fn lane(&self, lane: &Lane) -> Result<(), InfrastructureFailure> {
         lane.visit_nodes(
-            |predicate| {
+            &mut (),
+            |_, predicate| {
                 if let Predicate::Equal(kind, left, right) = predicate {
-                    let left = &self.entries[left.0 as usize];
-                    let right = &self.entries[right.0 as usize];
+                    let left = self.entry(left);
+                    let right = self.entry(right);
                     if left.ty != right.ty || kind == IdentityKind::Allocation && !left.allocation {
                         return Err(allocation_error("incompatible endpoints in typed guard"));
                     }
                 }
                 Ok(())
             },
-            |_, product| {
+            |_, _, product| {
                 product
                     .components()
                     .iter()

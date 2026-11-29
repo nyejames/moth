@@ -20,6 +20,15 @@ use std::convert::Infallible;
 use std::ops::RangeInclusive;
 
 #[test]
+fn operation_locals_keep_the_load_prefix_and_deduplicate_writes() {
+    let locals = super::OperationLocals::record(vec![7, 1, 7], |slots| {
+        slots.extend([40, 2, 7, 40, 0, 2, 1]);
+    });
+    assert_eq!(locals.loads(), [1, 7]);
+    assert_eq!(locals.slots.as_ref(), [1, 7, 0, 2, 40]);
+}
+
+#[test]
 fn entry_identity_presentations_respect_transitive_equality() {
     use super::{allocation_classes, visit_entry_identities};
     use crate::compiler_frontend::public_call_summary::typed::{IdentityKind, Predicate};
@@ -310,12 +319,12 @@ fn independent_reach_gates_do_not_multiply_entry_presentations() {
             })
             .collect();
         expected.sort_unstable();
-        let guards: Vec<_> = index
-            .guards
-            .iter()
-            .copied()
-            .filter(|guard| matches!(guard, Predicate::Equal(IdentityKind::Allocation, ..)))
+        let mut guards: Vec<_> = index
+            .observations
+            .values()
+            .flat_map(|entry| entry.identities.iter().copied())
             .collect();
+        guards.sort_unstable();
         assert_eq!(guards, expected);
         guards
     };
@@ -714,10 +723,14 @@ forward_shared |p0 ~Holder, {tail}|:
         let index = &indices[&function.id];
         let support = |port: PortId| index.port_supports[port.0 as usize];
         let gate = support(root_port(&index.ports, 1));
-        let gate_equalities = index.guards.iter().filter(|&&predicate| {
-            matches!(predicate, Predicate::Equal(IdentityKind::Allocation, left, right)
+        let gate_equalities = index
+            .observations
+            .values()
+            .flat_map(|entry| &entry.identities)
+            .filter(|&&predicate| {
+                matches!(predicate, Predicate::Equal(IdentityKind::Allocation, left, right)
                 if support(left) == gate && support(right) == gate)
-        });
+            });
         assert_eq!(gate_equalities.count(), WIDTH * (WIDTH - 1) / 2, "{name}");
         let holder = root_port(&index.ports, if shared { 0 } else { WIDTH });
         let edge = field_port(&index.ports, holder, field);
@@ -1239,7 +1252,12 @@ routed |left ~Holder, right Holder, incoming {I32}, spare {Holder}| -> {I32}:
                 super::DemandKind::Route,
             )));
         }
-        assert_eq!(index.guards, [predicate], "{name}");
+        let guards: Vec<_> = index
+            .observations
+            .values()
+            .flat_map(|entry| entry.identities.iter().copied())
+            .collect();
+        assert_eq!(guards, [predicate], "{name}");
 
         let facts = index.evaluate_canonical(&checker, function).unwrap();
         for (equal, (parameter, path)) in [
@@ -1962,7 +1980,7 @@ forward |take Bool| -> !:
                 .position(|function| function.id == caller)
                 .unwrap();
             let indices = SparseFunction::build_sparse(checker).unwrap();
-            let callees = &indices[&caller].callees;
+            let callees = indices[&caller].callees();
             assert_eq!(callees.len(), 3);
             for callee in ["ordinary", "fallible", "stop"] {
                 assert!(callees.contains(&function(callee)), "{callee}");
@@ -3246,13 +3264,11 @@ stop |dest ~I32, value ~I32| -> !:
         let leaf = named_function(&checker, leaf);
         let indices = SparseFunction::build_sparse(&checker).unwrap();
         let classify = |checker: &BorrowChecker<'_>, function: &HirFunction| {
-            let FunctionReturnAliasSummary::Known(facts) = checker
-                .classify_function_return_alias(function, &indices[&function.id])
-                .unwrap()
-            else {
-                panic!("extraction must produce a provisional transfer summary")
-            };
-            facts
+            Box::new(
+                indices[&function.id]
+                    .evaluate_canonical(checker, function)
+                    .unwrap(),
+            )
         };
         let before = classify(&checker, forward);
         assert_eq!(before.success, Lane::Bottom);

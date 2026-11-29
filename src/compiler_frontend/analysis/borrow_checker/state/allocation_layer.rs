@@ -13,9 +13,10 @@ use super::HeldOperandRow;
 use super::{
     AddressSet, BindingAlt, BindingRow, BindingSpec, BindingTarget, BorrowState, BoundaryBinding,
     CapturedRoutes, CapturedValue, CellId, Coverage, DependencySet, EntryFamilies, FamilyMember,
-    FamilyUpdate, Init, LocalState, OWN_SLOT, OrderKey, Origin, PublicationCarriers, Replacement,
-    RootSet, SmallSet, StoreReceipt, TypedStore, TypedWrite, ValueAlt, ValueAlternatives,
-    ValueKind, WrapperAge, WrapperId, remap_invoke_capture, remap_value_alternatives,
+    FamilyUpdate, HolderViews, Init, LocalState, OWN_SLOT, OrderKey, Origin, PublicationCarriers,
+    Replacement, RootSet, SmallSet, StoreReceipt, TypedStore, TypedWrite, ValueAlt,
+    ValueAlternatives, ValueKind, WrapperAge, WrapperId, remap_invoke_capture,
+    remap_value_alternatives,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::AccessFootprint;
 use crate::compiler_frontend::analysis::borrow_checker::types::LocalMode;
@@ -59,6 +60,16 @@ pub(in super::super) enum FieldKey {
     /// All collection elements or all map values.
     Elem,
     MapKey,
+}
+
+impl FieldKey {
+    fn is_family(self) -> bool {
+        matches!(self, Self::Elem | Self::MapKey)
+    }
+
+    pub(super) fn is_named_cell(self) -> bool {
+        matches!(self, Self::Field(_) | Self::Payload { .. })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -250,9 +261,10 @@ impl AllocTable {
         if left == right {
             return true;
         }
-        if !self
-            .call_family_backing(left)
-            .is_some_and(|backing| self.call_family_backing(right) == Some(backing))
+        if self.call_routes.is_empty()
+            || !self
+                .call_family_backing(left)
+                .is_some_and(|backing| self.call_family_backing(right) == Some(backing))
         {
             return false;
         }
@@ -311,7 +323,7 @@ impl AllocTable {
         let info = &self.infos[parent.0 as usize];
         let base = info.base;
         // Every element of one collection shares a key, so an element id is a summary.
-        let singular = info.singular && !matches!(key, FieldKey::Elem | FieldKey::MapKey);
+        let singular = info.singular && !key.is_family();
         self.intern(AllocKey::Child(parent, key), base, singular)
     }
 
@@ -501,10 +513,9 @@ impl ResolvedCells {
             self.addresses.coverage = Coverage::Partial;
         }
         self.addresses.all_candidates_known &= suffix.addresses.all_candidates_known;
-        AddressSet::merge_holder_views(
-            &mut self.addresses.holder_views,
-            &suffix.addresses.holder_views,
-        );
+        self.addresses
+            .holder_views
+            .merge(&suffix.addresses.holder_views);
         self.addresses
             .routes
             .extend_from_slice(&suffix.addresses.routes);
@@ -585,6 +596,12 @@ impl EdgeRows {
 
     fn group(&self, holder: AllocId, key: FieldKey) -> &[Edge] {
         self.groups.get(&(holder, key)).map_or(&[], Vec::as_slice)
+    }
+
+    fn present_children(&self, holder: AllocId, key: FieldKey) -> impl Iterator<Item = AllocId> {
+        self.group(holder, key)
+            .iter()
+            .filter_map(|edge| (edge.held != AllocId::EMPTY).then_some(edge.held))
     }
 
     fn has_outgoing(&self, holder: AllocId) -> bool {
@@ -762,7 +779,7 @@ impl EdgeRows {
         for mut edge in moved {
             edge.holder = rename(edge.holder, table);
             edge.held = rename(edge.held, table);
-            edge.single &= if matches!(edge.key, FieldKey::Elem | FieldKey::MapKey) {
+            edge.single &= if edge.key.is_family() {
                 table.singular(edge.holder)
             } else {
                 edge.held == AllocId::EMPTY || table.singular(edge.held)
@@ -1184,8 +1201,6 @@ fn slot_group<T>(
     start..start + count
 }
 
-type BoundRow = (WrapperId, AllocId, bool);
-
 #[derive(Clone, Copy)]
 enum CellPublication {
     Construct,
@@ -1271,7 +1286,7 @@ pub(in super::super) struct AllocationLayer {
     table: Rc<RefCell<AllocTable>>,
     edges: EdgeRows,
     /// A missing current slot payload is described by its ordinary value roots.
-    bound: BTreeMap<WrapperId, Vec<BoundRow>>,
+    bound: BTreeMap<WrapperId, Vec<StoredValue>>,
     bound_by_base: BTreeSet<(AllocBase, WrapperId)>,
     /// Exceptional contents, by cell; dependency-free allocation edges stay compact.
     contents: BTreeMap<CellId, ValueAlternatives>,
@@ -1441,6 +1456,20 @@ impl AllocationLayer {
                 .sum::<usize>()
     }
 
+    fn edit_wrapper_row(
+        table: &AllocTable,
+        bases: &mut BTreeSet<(AllocBase, WrapperId)>,
+        slots: &mut BTreeSet<(usize, usize)>,
+        users: &mut BTreeSet<(WrapperId, WrapperId)>,
+        route_rows: &mut usize,
+        row: &BindingRow,
+        insert: bool,
+    ) {
+        Self::index_wrapper_allocations(table, bases, row, insert);
+        Self::index_wrapper_slot_roots(slots, row, insert);
+        Self::edit_wrapper_incidence(users, route_rows, row, insert);
+    }
+
     fn edit_wrapper_incidence(
         users: &mut BTreeSet<(WrapperId, WrapperId)>,
         route_rows: &mut usize,
@@ -1502,14 +1531,15 @@ impl AllocationLayer {
         self.wrappers.retain(|row| {
             let keep = keep(row.wrapper);
             if !keep {
-                Self::edit_wrapper_incidence(
+                Self::edit_wrapper_row(
+                    &table,
+                    &mut self.wrappers_by_base,
+                    &mut self.slot_root_users,
                     &mut self.wrapper_users,
                     &mut self.route_rows,
                     row,
                     false,
                 );
-                Self::index_wrapper_slot_roots(&mut self.slot_root_users, row, false);
-                Self::index_wrapper_allocations(&table, &mut self.wrappers_by_base, row, false);
             }
             keep
         });
@@ -1522,9 +1552,15 @@ impl AllocationLayer {
         let table = self.table.borrow();
         self.route_rows = 0;
         for row in &self.wrappers {
-            Self::edit_wrapper_incidence(&mut self.wrapper_users, &mut self.route_rows, row, true);
-            Self::index_wrapper_slot_roots(&mut self.slot_root_users, row, true);
-            Self::index_wrapper_allocations(&table, &mut self.wrappers_by_base, row, true);
+            Self::edit_wrapper_row(
+                &table,
+                &mut self.wrappers_by_base,
+                &mut self.slot_root_users,
+                &mut self.wrapper_users,
+                &mut self.route_rows,
+                row,
+                true,
+            );
         }
     }
 
@@ -1537,7 +1573,7 @@ impl AllocationLayer {
             && row.has_slot()
             && let Some(roots) = &row.slot_roots
         {
-            super::index_roots(users, row.wrapper.local, roots, insert);
+            super::index_roots(users, row.wrapper.local, roots.iter_ones(), insert);
         }
     }
 
@@ -1664,7 +1700,8 @@ impl AllocationLayer {
         key: FieldKey,
         ids: &mut Vec<AllocId>,
     ) {
-        self.with_members(view, |holder| self.project_alloc(table, holder, key, ids));
+        self.members_or_self(view)
+            .for_each(|holder| self.project_alloc(table, holder, key, ids));
     }
 
     fn project_alloc(
@@ -1686,13 +1723,12 @@ impl AllocationLayer {
         }
     }
 
-    fn with_members(&self, view: AllocId, mut each: impl FnMut(AllocId)) {
+    fn members_or_self(&self, view: AllocId) -> impl Iterator<Item = AllocId> + '_ {
         let mut members = self.sharing.members(view).peekable();
-        if members.peek().is_none() {
-            each(view);
-        } else {
-            members.for_each(each);
-        }
+        let untracked = members.peek().is_none();
+        std::iter::once(view)
+            .filter(move |_| untracked)
+            .chain(members)
     }
 
     fn views_may_share(
@@ -1707,11 +1743,12 @@ impl AllocationLayer {
         }
         // Different alternatives of one support are different worlds of the
         // same call. Prior occurrences may have come from different executions.
+        let (left_base, right_base) = (table.base(left), table.base(right));
         if let (AllocBase::CallRowView(a, _, sa, _), AllocBase::CallRowView(b, _, sb, _)) =
-            (table.base(left), table.base(right))
+            (left_base, right_base)
             && a == b
             && sa == sb
-            && table.base(left) != table.base(right)
+            && left_base != right_base
         {
             return false;
         }
@@ -1722,17 +1759,14 @@ impl AllocationLayer {
         {
             return share;
         }
-        let mut overlap = false;
-        self.with_members(left, |a| {
-            self.with_members(right, |b| {
-                overlap |=
-                    a == b || include_call_backing && table.call_family_paths_may_share(a, b);
-            });
-        });
-        overlap
+        let compare_backing = include_call_backing && !table.call_routes.is_empty();
+        self.members_or_self(left).any(|a| {
+            self.members_or_self(right)
+                .any(|b| a == b || compare_backing && table.call_family_paths_may_share(a, b))
+        })
     }
 
-    fn bound_of(&self, local: WrapperId) -> &[(WrapperId, AllocId, bool)] {
+    fn bound_of(&self, local: WrapperId) -> &[StoredValue] {
         self.bound
             .get(&local)
             .map(Vec::as_slice)
@@ -1742,40 +1776,45 @@ impl AllocationLayer {
     fn index_bound(
         table: &AllocTable,
         index: &mut BTreeSet<(AllocBase, WrapperId)>,
-        rows: &[BoundRow],
+        owner: WrapperId,
+        rows: &[StoredValue],
         insert: bool,
     ) {
-        for &(owner, id, _) in rows {
-            index_base_rows(table, index, owner, [id], insert);
-        }
+        index_base_rows(
+            table,
+            index,
+            owner,
+            rows.iter().map(|value| value.id),
+            insert,
+        );
     }
 
-    fn set_bound(&mut self, owner: WrapperId, rows: Vec<BoundRow>) {
+    fn set_bound(&mut self, owner: WrapperId, rows: Vec<StoredValue>) {
         let old = self.bound.remove(&owner);
         if old.is_none() && rows.is_empty() {
             return;
         }
         let table = self.table.borrow();
         if let Some(old) = old {
-            Self::index_bound(&table, &mut self.bound_by_base, &old, false);
+            Self::index_bound(&table, &mut self.bound_by_base, owner, &old, false);
         }
         if !rows.is_empty() {
-            Self::index_bound(&table, &mut self.bound_by_base, &rows, true);
+            Self::index_bound(&table, &mut self.bound_by_base, owner, &rows, true);
             self.bound.insert(owner, rows);
         }
     }
 
-    fn replace_bound(&mut self, mut rows: BTreeMap<WrapperId, Vec<BoundRow>>) -> bool {
+    fn replace_bound(&mut self, mut rows: BTreeMap<WrapperId, Vec<StoredValue>>) -> bool {
         for group in rows.values_mut() {
-            normalize_bindings(group);
+            normalize_stored_values(group);
         }
         if self.bound == rows {
             return false;
         }
         let table = self.table.borrow();
         self.bound_by_base.clear();
-        for group in rows.values() {
-            Self::index_bound(&table, &mut self.bound_by_base, group, true);
+        for (&owner, group) in &rows {
+            Self::index_bound(&table, &mut self.bound_by_base, owner, group, true);
         }
         self.bound = rows;
         true
@@ -1786,23 +1825,24 @@ impl AllocationLayer {
         self.bound.retain(|&slot, rows| {
             let keep = keep(slot);
             if !keep {
-                Self::index_bound(&table, &mut self.bound_by_base, rows, false);
+                Self::index_bound(&table, &mut self.bound_by_base, slot, rows, false);
             }
             keep
         });
     }
 
-    fn extend_bound(&mut self, owner: WrapperId, rows: impl IntoIterator<Item = BoundRow>) {
+    fn extend_bound(&mut self, owner: WrapperId, rows: impl IntoIterator<Item = StoredValue>) {
         let group = self.bound.entry(owner).or_default();
         let start = group.len();
         group.extend(rows);
         Self::index_bound(
             &self.table.borrow(),
             &mut self.bound_by_base,
+            owner,
             &group[start..],
             true,
         );
-        normalize_bindings(group);
+        normalize_stored_values(group);
         if group.is_empty() {
             self.bound.remove(&owner);
         }
@@ -2121,7 +2161,7 @@ impl AllocationLayer {
             .bound
             .values()
             .flatten()
-            .any(|&(_, id, _)| id != AllocId::EMPTY && table.base(id) == base)
+            .any(|value| value.id != AllocId::EMPTY && table.base(value.id) == base)
             || self
                 .projected_holders()
                 .any(|holder| table.base(holder) == base);
@@ -2162,8 +2202,7 @@ impl AllocationLayer {
             views: Vec<AllocId>,
             children: Vec<(FieldKey, Option<usize>)>,
         }
-        let mut ids = Vec::new();
-        self.with_members(view, |id| ids.push(id));
+        let ids = self.members_or_self(view).collect();
         let mut routes = vec![Route {
             copy: root,
             ids,
@@ -2218,7 +2257,7 @@ impl AllocationLayer {
                     }
                 } else {
                     for &view in &views {
-                        self.with_members(view, |id| ids.push(id));
+                        ids.extend(self.members_or_self(view));
                     }
                 }
                 ids.sort_unstable();
@@ -2548,12 +2587,12 @@ impl AllocationLayer {
         for owner in bound {
             let rows = self.bound.get_mut(&owner).expect("indexed slot payload");
             add_frontend_counter(FrontendCounter::BorrowRetirementAllocationRows, rows.len());
-            Self::index_bound(&table, &mut self.bound_by_base, rows, false);
-            for (_, id, _) in rows.iter_mut() {
-                *id = rename(*id, &mut table);
+            Self::index_bound(&table, &mut self.bound_by_base, owner, rows, false);
+            for value in rows.iter_mut() {
+                value.id = rename(value.id, &mut table);
             }
-            normalize_bindings(rows);
-            Self::index_bound(&table, &mut self.bound_by_base, rows, true);
+            normalize_stored_values(rows);
+            Self::index_bound(&table, &mut self.bound_by_base, owner, rows, true);
         }
         let mut pending = Vec::with_capacity(cells.len());
         for cell in cells {
@@ -2630,26 +2669,19 @@ impl AllocationLayer {
     }
 }
 
-fn normalize_bindings(bindings: &mut Vec<(WrapperId, AllocId, bool)>) {
-    bindings.sort_unstable();
-    bindings.dedup_by(|later, earlier| {
-        if (later.0, later.1) != (earlier.0, earlier.1) {
-            return false;
-        }
-        earlier.2 |= later.2;
-        true
-    });
-}
-
-fn normalize_observation(entry: &mut Observation) {
-    entry.values.sort_unstable_by_key(|value| value.id);
-    entry.values.dedup_by(|later, earlier| {
+fn normalize_stored_values(values: &mut Vec<StoredValue>) {
+    values.sort_unstable_by_key(|value| value.id);
+    values.dedup_by(|later, earlier| {
         if later.id != earlier.id {
             return false;
         }
         earlier.writable &= later.writable;
         true
     });
+}
+
+fn normalize_observation(entry: &mut Observation) {
+    normalize_stored_values(&mut entry.values);
     entry.views.sort_unstable();
     entry.views.dedup();
 }
@@ -2915,6 +2947,12 @@ pub(in super::super) struct StoredValue {
     pub writable: bool,
 }
 
+impl StoredValue {
+    fn new(id: AllocId, writable: bool) -> Self {
+        Self { id, writable }
+    }
+}
+
 /// Rebase captures of a previous binding, even when no sparse fact named it before the rebind.
 #[derive(Clone, Copy)]
 pub(in super::super) struct AllocationRetirement {
@@ -2934,10 +2972,6 @@ impl AllocationRetirement {
 
     pub(in super::super) fn remap_id(self, state: &BorrowState, id: &mut AllocId) {
         *id = state.remap_retired_alloc_id(*id, self.order, |local| self.retires_local(local));
-    }
-
-    pub(in super::super) fn remap_value(self, state: &BorrowState, value: &mut StoredValue) {
-        self.remap_id(state, &mut value.id);
     }
 }
 
@@ -3156,59 +3190,27 @@ impl BorrowState {
         let wrapper = row.wrapper;
         let layer = &mut self.layer;
         let table = layer.table.borrow();
-        match layer
+        let mut edit = |row: &BindingRow, insert| {
+            AllocationLayer::edit_wrapper_row(
+                &table,
+                &mut layer.wrappers_by_base,
+                &mut layer.slot_root_users,
+                &mut layer.wrapper_users,
+                &mut layer.route_rows,
+                row,
+                insert,
+            );
+        };
+        let index = layer
             .wrappers
-            .binary_search_by_key(&row.wrapper, |row| row.wrapper)
-        {
-            Ok(index) => {
-                let old = std::mem::replace(&mut layer.wrappers[index], row);
-                AllocationLayer::index_wrapper_allocations(
-                    &table,
-                    &mut layer.wrappers_by_base,
-                    &old,
-                    false,
-                );
-                AllocationLayer::index_wrapper_allocations(
-                    &table,
-                    &mut layer.wrappers_by_base,
-                    &layer.wrappers[index],
-                    true,
-                );
-                AllocationLayer::index_wrapper_slot_roots(&mut layer.slot_root_users, &old, false);
-                AllocationLayer::index_wrapper_slot_roots(
-                    &mut layer.slot_root_users,
-                    &layer.wrappers[index],
-                    true,
-                );
-                AllocationLayer::edit_wrapper_incidence(
-                    &mut layer.wrapper_users,
-                    &mut layer.route_rows,
-                    &old,
-                    false,
-                );
-                AllocationLayer::edit_wrapper_incidence(
-                    &mut layer.wrapper_users,
-                    &mut layer.route_rows,
-                    &layer.wrappers[index],
-                    true,
-                );
-            }
-            Err(index) => {
-                AllocationLayer::index_wrapper_slot_roots(&mut layer.slot_root_users, &row, true);
-                AllocationLayer::index_wrapper_allocations(
-                    &table,
-                    &mut layer.wrappers_by_base,
-                    &row,
-                    true,
-                );
-                AllocationLayer::edit_wrapper_incidence(
-                    &mut layer.wrapper_users,
-                    &mut layer.route_rows,
-                    &row,
-                    true,
-                );
-                layer.wrappers.insert(index, row);
-            }
+            .binary_search_by_key(&wrapper, |row| row.wrapper);
+        if let Ok(index) = index {
+            edit(&layer.wrappers[index], false);
+        }
+        edit(&row, true);
+        match index {
+            Ok(index) => layer.wrappers[index] = row,
+            Err(index) => layer.wrappers.insert(index, row),
         }
         drop(table);
         self.refresh_linked_observations(wrapper);
@@ -3228,14 +3230,10 @@ impl BorrowState {
             .binary_search_by_key(&wrapper, |row| row.wrapper)
         {
             let old = self.layer.wrappers.remove(index);
-            AllocationLayer::index_wrapper_allocations(
+            AllocationLayer::edit_wrapper_row(
                 &self.layer.table.borrow(),
                 &mut self.layer.wrappers_by_base,
-                &old,
-                false,
-            );
-            AllocationLayer::index_wrapper_slot_roots(&mut self.layer.slot_root_users, &old, false);
-            AllocationLayer::edit_wrapper_incidence(
+                &mut self.layer.slot_root_users,
                 &mut self.layer.wrapper_users,
                 &mut self.layer.route_rows,
                 &old,
@@ -3257,7 +3255,7 @@ impl BorrowState {
                 Coverage::Complete,
                 RootSet::empty(self.locals.len()),
                 Vec::new(),
-                SmallSet::Empty,
+                HolderViews::default(),
             ),
             #[cfg(test)]
             BindingSpec::Alias {
@@ -3341,15 +3339,11 @@ impl BorrowState {
         let cell = CellId::Slot(wrapper);
         let exact = replace == Replacement::Must && wrapper.is_singleton();
         receipt.record_routes(wrapper, self.retained_value_routes(wrapper), &routes, exact);
-        let holder_views = if alts
-            .as_slice()
-            .iter()
-            .any(|alt| matches!(alt.target, BindingTarget::Projected(..)))
-        {
-            SmallSet::One(AddressSet::UNKNOWN_HOLDER_VIEW)
-        } else {
-            SmallSet::Empty
-        };
+        let holder_views = HolderViews::for_projection(
+            alts.as_slice()
+                .iter()
+                .any(|alt| matches!(alt.target, BindingTarget::Projected(..))),
+        );
         let mut row = BindingRow {
             wrapper,
             alts,
@@ -3361,12 +3355,8 @@ impl BorrowState {
         };
         if !exact {
             if let Some(old) = self.binding_row(wrapper) {
-                row.union_row_alts(old);
-                row.route_roots.union_with(&old.route_roots);
+                row.join_explicit(old);
                 row.slot_roots.clone_from(&old.slot_roots);
-                if old.coverage == Coverage::Partial {
-                    row.coverage = Coverage::Partial;
-                }
             } else {
                 row.union_alts(Self::implicit_binding_alternatives(
                     self.current_wrapper_init(wrapper),
@@ -3448,11 +3438,7 @@ impl BorrowState {
         );
         self.invalidate_observations(&[CellId::Slot(wrapper)], Coverage::Complete);
         if let Some(old) = self.binding_row(wrapper) {
-            row.union_row_alts(old);
-            row.route_roots.union_with(&old.route_roots);
-            if old.coverage == Coverage::Partial {
-                row.coverage = Coverage::Partial;
-            }
+            row.join_explicit(old);
             let mut derivation = derivation;
             if self.binding(local).mode().contains(LocalMode::ALIAS) {
                 derivation.intersect_with(&self.locals[local].derived_from_roots);
@@ -3590,15 +3576,8 @@ impl BorrowState {
                 }
             } else {
                 let mut result = suffix;
-                if !result.prior
-                    && match result.addresses.cells() {
-                        [CellId::Projected(holder, key)] => {
-                            self.projected_cell_is_exact(*holder, *key)
-                        }
-                        _ => true,
-                    }
-                {
-                    result.addresses = result.addresses.with_singleton_proof();
+                if !result.prior {
+                    result.addresses.certify_current_cell(self);
                 }
                 return result;
             }
@@ -3708,7 +3687,7 @@ impl BorrowState {
     }
 
     pub(in super::super) fn projected_cell_is_exact(&self, holder: AllocId, key: FieldKey) -> bool {
-        matches!(key, FieldKey::Field(_) | FieldKey::Payload { .. }) && self.alloc_singular(holder)
+        key.is_named_cell() && self.alloc_singular(holder)
     }
 
     fn slot_roots(&self, wrapper: WrapperId) -> &RootSet {
@@ -4292,6 +4271,7 @@ impl BorrowState {
 
     fn walk_explicit_allocations(
         &self,
+        table: &AllocTable,
         from: &[AllocId],
         writable_edges: bool,
         writable_paths: bool,
@@ -4300,9 +4280,8 @@ impl BorrowState {
         if from.is_empty() {
             return ControlFlow::Continue(());
         }
-        let table = self.layer.table.borrow();
         for &root in from {
-            visit(&table, root)?;
+            visit(table, root)?;
         }
         if self.layer.edges.is_empty() || !from.iter().any(|&id| self.layer.edges.has_outgoing(id))
         {
@@ -4316,7 +4295,7 @@ impl BorrowState {
                 if !explicit
                     && self
                         .layer
-                        .covered_parent(&table, next, writable_paths, false)
+                        .covered_parent(table, next, writable_paths, false)
                         .is_none()
                 {
                     return ControlFlow::Continue(());
@@ -4326,7 +4305,7 @@ impl BorrowState {
                     false
                 });
                 if explicit && !std::mem::replace(emitted, true) {
-                    visit(&table, next)?;
+                    visit(table, next)?;
                 }
                 ControlFlow::Continue(())
             })?;
@@ -4410,8 +4389,14 @@ impl BorrowState {
                 edge.single
             ));
         }
-        for &(slot, id, readonly) in layer.bound.values().flatten() {
-            rows.push(format!("bound {slot:?} {:?} {readonly}", map(id)));
+        for (slot, values) in &layer.bound {
+            for value in values {
+                rows.push(format!(
+                    "bound {slot:?} {:?} {}",
+                    map(value.id),
+                    !value.writable
+                ));
+            }
         }
         for (&cell, values) in &layer.contents {
             let mut values = values.clone();
@@ -4475,6 +4460,20 @@ impl BorrowState {
 
     #[cfg(test)]
     pub(in super::super) fn assert_allocation_incidence(&self) {
+        let mut value_users = BTreeSet::new();
+        let mut derivation_users = BTreeSet::new();
+        for (owner, local) in self.locals.iter().enumerate() {
+            value_users.extend(local.value_roots.iter_ones().map(|root| (root, owner)));
+            derivation_users.extend(
+                local
+                    .derived_from_roots
+                    .iter_ones()
+                    .map(|root| (root, owner)),
+            );
+        }
+        assert_eq!(self.value_root_users, value_users);
+        assert_eq!(self.derivation_users, derivation_users);
+
         let table = self.layer.table.borrow();
         let mut children = BTreeSet::new();
         let mut incoming = BTreeSet::new();
@@ -4607,10 +4606,13 @@ impl BorrowState {
         let bounds = self
             .layer
             .bound
-            .values()
-            .flatten()
-            .filter(|&&(_, id, _)| id != AllocId::EMPTY)
-            .map(|&(slot, id, _)| (table.base(id), slot))
+            .iter()
+            .flat_map(|(&slot, rows)| {
+                let table = &*table;
+                rows.iter()
+                    .filter(|value| value.id != AllocId::EMPTY)
+                    .map(move |value| (table.base(value.id), slot))
+            })
             .collect();
         assert_eq!(self.layer.bound_by_base, bounds);
         let mut wrappers = BTreeSet::new();
@@ -4789,7 +4791,7 @@ impl BorrowState {
         // A lexical retirement can only have one occurrence in an acyclic
         // invocation. It does not make collapsed children into singletons.
         while let Some((parent, key)) = table.parent(id) {
-            if matches!(key, FieldKey::Elem | FieldKey::MapKey) {
+            if key.is_family() {
                 return false;
             }
             id = parent;
@@ -4851,21 +4853,14 @@ impl BorrowState {
         (resolved.ids, resolved.layer_only)
     }
 
-    #[cfg(test)]
-    pub(in super::super) fn alloc_binding_readonly(&self, local: usize) -> bool {
-        self.resolve_local_allocs(local).readonly
-    }
-
     fn slot_values(&self, slot: WrapperId) -> impl Iterator<Item = StoredValue> + '_ {
         let bound = self.layer.bound_of(slot);
         let roots = (!slot.is_call_owned() && bound.is_empty()).then(|| self.slot_roots(slot));
         let implicit = roots.is_some_and(RootSet::is_empty).then_some(slot.local);
-        let override_values = bound.iter().filter_map(|&(_, id, readonly)| {
-            (id != AllocId::EMPTY).then_some(StoredValue {
-                id,
-                writable: !readonly,
-            })
-        });
+        let override_values = bound
+            .iter()
+            .copied()
+            .filter(|value| value.id != AllocId::EMPTY);
         let lazy_values = roots
             .into_iter()
             .flat_map(RootSet::iter_ones)
@@ -5009,16 +5004,20 @@ impl BorrowState {
                     }
                 }
                 CellId::Projected(holder, key) => {
-                    let mut projected = ResolvedPlace {
-                        ids: vec![holder],
-                        views: addresses
-                            .holder_views()
+                    let views = addresses.holder_views();
+                    let views = if views.is_empty() {
+                        Vec::new()
+                    } else {
+                        let table = self.layer.table.borrow();
+                        views
                             .iter()
                             .copied()
-                            .filter(|&view| {
-                                self.alloc_paths_share_view(&[holder], &[], &[view], &[])
-                            })
-                            .collect(),
+                            .filter(|&view| self.layer.views_may_share(&table, holder, view, false))
+                            .collect()
+                    };
+                    let mut projected = ResolvedPlace {
+                        ids: vec![holder],
+                        views,
                         layer_only: true,
                         readonly: false,
                         readonly_retained: false,
@@ -5027,16 +5026,14 @@ impl BorrowState {
                         may_be_absent: false,
                         alternatives: Vec::new(),
                     };
-                    for (target, deps) in &addresses.routes {
-                        if *target == cell {
-                            projected.alternatives.push(ValueAlt {
-                                kind: ValueKind::Allocation(StoredValue {
-                                    id: holder,
-                                    writable: true,
-                                }),
-                                deps: deps.clone(),
-                            });
-                        }
+                    for deps in addresses.routes_to(cell) {
+                        projected.alternatives.push(ValueAlt {
+                            kind: ValueKind::Allocation(StoredValue {
+                                id: holder,
+                                writable: true,
+                            }),
+                            deps: deps.clone(),
+                        });
                     }
                     self.step_resolved(&mut projected, key, local_mutable);
                     projected
@@ -5221,7 +5218,7 @@ impl BorrowState {
                     id != AllocId::EMPTY && matches!(table.base(id), AllocBase::EntryView(_))
                 })
             {
-                address.holder_views = views.iter().copied().collect();
+                address.holder_views = HolderViews::tracked(views);
             }
         }
     }
@@ -5238,8 +5235,8 @@ impl BorrowState {
                 holders.holder_coverage()
             },
         );
-        if matches!(holders.ids.as_slice(), [holder] if self.alloc_singular(*holder)) {
-            address = address.with_singleton_proof();
+        if holders.ids.len() == 1 {
+            address.certify_current_cell(self);
         }
         address.all_candidates_known = holders.coverage == Coverage::Complete;
         self.capture_holder_views(&mut address, &holders.views);
@@ -5339,10 +5336,7 @@ impl BorrowState {
                 _ => ValueKind::Scalar,
             };
             let before = alternatives.len();
-            for (target, deps) in address.retained_routes() {
-                if *target != cell {
-                    continue;
-                }
+            for deps in address.routes_to(cell) {
                 if group.is_empty() {
                     alternatives.push(ValueAlt {
                         kind: implicit_kind,
@@ -5569,10 +5563,10 @@ impl BorrowState {
         self.layer.clear_detachments(local_index);
         if ids.is_empty() {
             self.layer
-                .set_bound(slot, vec![(slot, AllocId::EMPTY, readonly)]);
+                .set_bound(slot, vec![StoredValue::new(AllocId::EMPTY, !readonly)]);
         } else {
             self.layer
-                .extend_bound(slot, ids.iter().map(|&id| (slot, id, readonly)));
+                .extend_bound(slot, ids.iter().map(|&id| StoredValue::new(id, !readonly)));
         }
     }
 
@@ -5690,7 +5684,7 @@ impl BorrowState {
 
     fn graphs_overlap(&self, left: &[AllocId], right: &[AllocId]) -> bool {
         let children = self.alloc_closure(right, false);
-        self.alloc_reaches_where(left, false, |table, current| {
+        self.alloc_reaches_where(&self.layer.table.borrow(), left, false, |table, current| {
             right.iter().chain(&children).any(|&target| {
                 self.layer.any_covered_ancestor(table, target, false, |id| {
                     table.call_family_paths_may_share(current, id)
@@ -5728,38 +5722,22 @@ impl BorrowState {
         retirement
     }
 
-    /// Publish a binding after its incoming allocation facts have been captured.
-    pub(in super::super) fn rebind_local_after_capture(
-        &mut self,
-        local_index: usize,
-        new_state: LocalState,
-        order: OrderKey,
-        pristine_definition: Option<usize>,
-        eager_retirement: bool,
-    ) -> Option<AllocationRetirement> {
-        let retirement = if pristine_definition == Some(local_index)
-            && self.can_rebind_uninitialised(local_index)
-        {
-            None
-        } else if eager_retirement {
-            Some(self.retire_binding_allocation(local_index, order))
-        } else {
-            // Even an empty layer can need a token to remap a captured lazy child.
-            return Some(self.rebind_local(local_index, new_state, order));
-        };
-        self.update_local_state(local_index, new_state);
-        retirement
-    }
-
     /// Cheap exception check for a definition whose HIR prefix proves no earlier references.
     pub(in super::super) fn is_virgin_definition(&self, local: usize) -> bool {
+        if self.locals[local].init != Init::No {
+            return false;
+        }
+        let layer = &self.layer;
         let current = WrapperId::current(local);
-        self.locals[local].init == Init::No
-            && self.binding_row(current).is_none()
-            && self.binding_row(current.retired(|_| true)).is_none()
-            && self.layer.bound_of(current).is_empty()
-            && self.layer.contents(CellId::Slot(current)).is_empty()
-            && self.layer.observation(local).is_none()
+        let first = layer
+            .wrappers
+            .partition_point(|row| row.wrapper.local < local);
+        !layer.wrappers.get(first).is_some_and(|row| {
+            row.wrapper.local == local
+                && matches!(row.wrapper.age, WrapperAge::Current | WrapperAge::Prior)
+        }) && layer.bound_of(current).is_empty()
+            && layer.contents(CellId::Slot(current)).is_empty()
+            && layer.observation(local).is_none()
     }
 
     /// The HIR first-write proof excludes earlier coarse aliases, but captures can create
@@ -5862,7 +5840,7 @@ impl BorrowState {
                 route_roots: RootSet::empty(self.locals.len()),
                 slot_roots: None,
                 routes: Vec::new(),
-                holder_views: SmallSet::Empty,
+                holder_views: HolderViews::default(),
             });
         row.wrapper = prior;
         if init == Init::Maybe {
@@ -5871,22 +5849,9 @@ impl BorrowState {
         if row.has_slot() {
             let current_cell = CellId::Slot(current);
             let prior_cell = CellId::Slot(prior);
-            let now = self.layer.contents(current_cell);
-            let previous = self.layer.contents(prior_cell);
-            if !now.is_empty() || !previous.is_empty() {
-                let mut alternatives = if previous.is_empty() {
-                    self.implicit_cell_alternatives(prior_cell, now, false)
-                } else {
-                    previous.to_vec()
-                };
-                if now.is_empty() {
-                    merge_alternatives(
-                        &mut alternatives,
-                        self.implicit_cell_alternatives(current_cell, previous, false),
-                    );
-                } else {
-                    merge_alternatives(&mut alternatives, now.iter().cloned());
-                }
+            if let Some(alternatives) =
+                Self::join_cell_payload((self, prior_cell), (self, current_cell))
+            {
                 self.layer.set_contents(prior_cell, alternatives);
             }
             let explicit_prior = !self.layer.bound_of(prior).is_empty();
@@ -5894,22 +5859,17 @@ impl BorrowState {
             let mut views: Vec<_> = self.layer.sharing.bindings(current).collect();
             let payload = self.layer.bound_of(current);
             let mut values: Vec<_> = if !payload.is_empty() {
-                payload
-                    .iter()
-                    .map(|&(_, id, readonly)| (prior, id, readonly))
-                    .collect()
+                payload.to_vec()
             } else {
                 // The reached Prior wrapper keeps the current value even if nobody has yet
                 // looked up its implicit root. Capture before renaming to the retired base.
-                self.slot_values(current)
-                    .map(|value| (prior, value.id, !value.writable))
-                    .collect()
+                self.slot_values(current).collect()
             };
             if prior_has_views && views.is_empty() {
                 views.extend(
                     values
                         .iter()
-                        .filter_map(|&(_, id, _)| (id != AllocId::EMPTY).then_some(id)),
+                        .filter_map(|value| (value.id != AllocId::EMPTY).then_some(value.id)),
                 );
             }
             if self.owns_slot(prior) {
@@ -5920,7 +5880,7 @@ impl BorrowState {
                         // A bound group hides the old lazy alternative; view correlation
                         // likewise needs the ordinary allocation when only one side has views.
                         if capture_lazy {
-                            values.push((prior, old.id, !old.writable));
+                            values.push(old);
                         }
                         if capture_views {
                             views.push(old.id);
@@ -5942,11 +5902,7 @@ impl BorrowState {
             row.slot_roots = Some(RootSet::empty(self.locals.len()));
         }
         if let Some(old) = self.binding_row(prior) {
-            row.union_row_alts(old);
-            row.route_roots.union_with(&old.route_roots);
-            if old.coverage == Coverage::Partial {
-                row.coverage = Coverage::Partial;
-            }
+            row.join_explicit(old);
             if row.has_slot() && row.slot_roots.is_none() {
                 row.slot_roots.clone_from(&old.slot_roots);
             }
@@ -6038,7 +5994,7 @@ impl BorrowState {
             let mut table = self.layer.table.borrow_mut();
             let values: Vec<_> = roots
                 .iter_ones()
-                .map(|root| (slot, table.root(root), false))
+                .map(|root| StoredValue::new(table.root(root), true))
                 .collect();
             drop(table);
             self.layer.set_bound(slot, values);
@@ -6186,8 +6142,12 @@ impl BorrowState {
     /// Expand real mutations to the same original child path in other live views.
     /// The shared interner can also contain names from other flow states, which
     /// are not evidence that the corresponding route exists on this path.
-    fn overlapping_call_family_holders(&self, holder: AllocId, into: &mut Vec<AllocId>) {
-        let mut table = self.layer.table.borrow_mut();
+    fn overlapping_call_family_holders(
+        &self,
+        table: &mut AllocTable,
+        holder: AllocId,
+        into: &mut Vec<AllocId>,
+    ) {
         let Some(backing) = table.call_family_backing(holder) else {
             return;
         };
@@ -6223,11 +6183,19 @@ impl BorrowState {
     }
 
     fn overlapping_projected_cells(&self, cells: &[CellId]) -> Vec<CellId> {
+        // The sorted address set puts projected cells after slots.
+        if !matches!(cells.last(), Some(CellId::Projected(..))) {
+            return Vec::new();
+        }
+        let mut table = self.layer.table.borrow_mut();
+        if table.call_routes.is_empty() {
+            return Vec::new();
+        }
         let mut holders = Vec::new();
         let mut overlaps = Vec::new();
         for &cell in cells {
             if let CellId::Projected(holder, key) = cell {
-                self.overlapping_call_family_holders(holder, &mut holders);
+                self.overlapping_call_family_holders(&mut table, holder, &mut holders);
                 overlaps.extend(holders.drain(..).map(|id| CellId::Projected(id, key)));
             }
         }
@@ -6237,57 +6205,51 @@ impl BorrowState {
         overlaps
     }
 
-    fn store_alloc_field_with_views(
+    fn store_projected_payload(
         &mut self,
-        holders: &[AllocId],
+        holder: AllocId,
         key: FieldKey,
         values: &[StoredValue],
         views: &[AllocId],
         strong: bool,
         distinct_occurrence: bool,
     ) {
-        if holders.is_empty() || (!strong && values.is_empty()) {
+        if !strong && values.is_empty() {
             return;
         }
-        self.store_view_projections(holders, key, values, views, strong, false);
+        self.store_view_projections(&[holder], key, values, views, strong, false);
         if !values.is_empty() {
             self.invalidate_detachments();
         }
-        for &holder in holders {
-            let supersede_empty = self
-                .layer
-                .table
-                .borrow()
-                .call_family_backing(holder)
-                .is_none();
-            self.prepare_edge_group(holder, key, strong, supersede_empty);
-            for value in values {
-                let single = distinct_occurrence
-                    && if matches!(key, FieldKey::Elem | FieldKey::MapKey) {
-                        holders == [holder] && self.alloc_singular(holder)
-                    } else {
-                        self.alloc_singular(value.id)
-                    };
-                self.layer.insert_edge(
-                    Edge {
-                        holder,
-                        key,
-                        held: value.id,
-                        writable: value.writable,
-                        single,
-                    },
-                    distinct_occurrence,
-                );
-            }
-            if strong && values.is_empty() {
-                self.layer.add_edge(Edge {
+        let supersede_empty = self
+            .layer
+            .table
+            .borrow()
+            .call_family_backing(holder)
+            .is_none();
+        self.prepare_edge_group(holder, key, strong, supersede_empty);
+        for value in values {
+            let single = distinct_occurrence
+                && self.alloc_singular(if key.is_family() { holder } else { value.id });
+            self.layer.insert_edge(
+                Edge {
                     holder,
                     key,
-                    held: AllocId::EMPTY,
-                    writable: true,
-                    single: true,
-                });
-            }
+                    held: value.id,
+                    writable: value.writable,
+                    single,
+                },
+                distinct_occurrence,
+            );
+        }
+        if strong && values.is_empty() {
+            self.layer.add_edge(Edge {
+                holder,
+                key,
+                held: AllocId::EMPTY,
+                writable: true,
+                single: true,
+            });
         }
     }
 
@@ -6376,15 +6338,18 @@ impl BorrowState {
         members: &[FamilyMember],
         constructing: bool,
     ) -> PublicationCarriers {
-        debug_assert!(matches!(key, FieldKey::Elem | FieldKey::MapKey));
+        debug_assert!(key.is_family());
         let mut receipt = PublicationCarriers::default();
         if receivers.is_empty() || (members.is_empty() && replace == Replacement::May) {
             return receipt;
         }
         let mut overlaps = Vec::new();
         if !constructing {
-            for &receiver in receivers {
-                self.overlapping_call_family_holders(receiver, &mut overlaps);
+            let mut table = self.layer.table.borrow_mut();
+            if !table.call_routes.is_empty() {
+                for &receiver in receivers {
+                    self.overlapping_call_family_holders(&mut table, receiver, &mut overlaps);
+                }
             }
         }
         let receivers = if overlaps.is_empty() {
@@ -6551,9 +6516,11 @@ impl BorrowState {
             if !existing && views.is_empty() {
                 continue;
             }
-            let mut exact = strong;
-            self.layer
-                .with_members(view, |id| exact &= holders.contains(&id));
+            let exact = strong
+                && self
+                    .layer
+                    .members_or_self(view)
+                    .all(|id| holders.contains(&id));
             if exact {
                 self.layer
                     .sharing
@@ -6561,17 +6528,11 @@ impl BorrowState {
             } else if !existing {
                 let mut previous = Vec::new();
                 if constructing {
-                    self.layer.with_members(view, |holder| {
-                        previous.extend(
-                            self.layer
-                                .edges
-                                .group(holder, key)
-                                .iter()
-                                .filter_map(|edge| {
-                                    (edge.held != AllocId::EMPTY).then_some(edge.held)
-                                }),
-                        );
-                    });
+                    previous.extend(
+                        self.layer
+                            .members_or_self(view)
+                            .flat_map(|holder| self.layer.edges.present_children(holder, key)),
+                    );
                 } else {
                     self.layer.project_members(
                         &mut self.layer.table.borrow_mut(),
@@ -6651,13 +6612,7 @@ impl BorrowState {
         );
         let tracked = self.layer.sharing.projections(holder, key).next().is_some();
         if !tracked && !views.is_empty() {
-            let previous: Vec<_> = self
-                .layer
-                .edges
-                .group(holder, key)
-                .iter()
-                .filter_map(|edge| (edge.held != AllocId::EMPTY).then_some(edge.held))
-                .collect();
+            let previous: Vec<_> = self.layer.edges.present_children(holder, key).collect();
             for id in previous {
                 self.link_view(holder, key, id);
             }
@@ -6718,7 +6673,7 @@ impl BorrowState {
     ) {
         let table = self.layer.table.borrow();
         let fresh = table.singular(holder);
-        let single = if matches!(key, FieldKey::Elem | FieldKey::MapKey) {
+        let single = if key.is_family() {
             fresh
         } else {
             table.singular(value.id)
@@ -6765,13 +6720,18 @@ impl BorrowState {
         }
         let correlated = !source.views.is_empty()
             || (!self.layer.sharing.projections.is_empty()
-                && self.alloc_reaches_where(sources, false, |table, current| {
-                    self.layer
-                        .sharing
-                        .projections
-                        .keys()
-                        .any(|&(holder, _)| self.layer.covers(table, current, holder))
-                }));
+                && self.alloc_reaches_where(
+                    &self.layer.table.borrow(),
+                    sources,
+                    false,
+                    |table, current| {
+                        self.layer
+                            .sharing
+                            .projections
+                            .keys()
+                            .any(|&(holder, _)| self.layer.covers(table, current, holder))
+                    },
+                ));
         let mut table = self.layer.table.borrow_mut();
         let singular = table.singular(site);
         let mut copied = Vec::new();
@@ -6870,10 +6830,8 @@ impl BorrowState {
         address: &'a AddressSet,
         observed: &'a ValueAlt,
     ) -> impl Iterator<Item = usize> + 'a {
-        let route = address
-            .retained_routes()
-            .iter()
-            .find(|(target, _)| *target == cell);
+        let routes = address.routes_to(cell);
+        let implicit = routes.clone().next().is_none();
         self.value_cell(cell)
             .iter()
             .enumerate()
@@ -6881,18 +6839,20 @@ impl BorrowState {
                 if stored.kind.scalar() != observed.kind {
                     return None;
                 }
-                let same_dependencies = if let Some((_, extra)) = route {
-                    stored
-                        .deps
-                        .iter()
-                        .chain(extra)
-                        .all(|dep| observed.deps.contains(dep))
-                        && observed
+                let same_dependencies = if implicit {
+                    stored.deps == observed.deps
+                } else {
+                    routes.clone().any(|extra| {
+                        stored
                             .deps
                             .iter()
-                            .all(|dep| stored.deps.contains(dep) || extra.contains(dep))
-                } else {
-                    stored.deps == observed.deps
+                            .chain(extra)
+                            .all(|dep| observed.deps.contains(dep))
+                            && observed
+                                .deps
+                                .iter()
+                                .all(|dep| stored.deps.contains(dep) || extra.contains(dep))
+                    })
                 };
                 same_dependencies.then_some(index)
             })
@@ -6924,7 +6884,6 @@ impl BorrowState {
                 let retained: Vec<_> = self
                     .slot_values(slot)
                     .filter(|value| allowed.contains(&value.id))
-                    .map(|value| (slot, value.id, !value.writable))
                     .collect();
                 if retained.is_empty() {
                     return;
@@ -7035,7 +6994,7 @@ impl BorrowState {
         (!payload.is_empty()).then(|| {
             payload
                 .iter()
-                .map(|&(_, id, readonly)| stored_value_kind(id, !readonly))
+                .map(|value| stored_value_kind(value.id, value.writable))
         })
     }
 
@@ -7244,7 +7203,6 @@ impl BorrowState {
             distinct_occurrence,
             observer,
             slot_roots,
-            batch_receiver,
             explicit_slot_payload,
         } = write;
         let remap =
@@ -7264,14 +7222,9 @@ impl BorrowState {
         let definite = if let [cell] = cells.as_ref()
             && *replace == Replacement::Must
             && addresses.definite().is_some()
+            && self.cell_is_exact(*cell)
         {
-            match *cell {
-                CellId::Slot(wrapper) if wrapper.is_singleton() => Some(*cell),
-                CellId::Projected(holder, key) if self.projected_cell_is_exact(holder, key) => {
-                    Some(*cell)
-                }
-                _ => None,
-            }
+            Some(*cell)
         } else {
             None
         };
@@ -7306,64 +7259,33 @@ impl BorrowState {
         self.invalidate_observations(&cells, addresses.coverage);
 
         let readonly = observer.is_some_and(|(_, readonly)| readonly);
-        if *batch_receiver {
-            match cells.as_ref() {
-                [CellId::Projected(holder, key)] => self.store_alloc_field_with_views(
-                    std::slice::from_ref(holder),
-                    *key,
+        for &cell in cells.as_ref() {
+            let exact = definite == Some(cell);
+            match cell {
+                CellId::Slot(slot) => self.store_slot_payload(
+                    slot,
                     &values,
                     &views,
-                    false,
+                    slot_roots.as_ref(),
+                    exact,
+                    readonly,
+                    *explicit_slot_payload,
+                ),
+                CellId::Projected(holder, key) => self.store_projected_payload(
+                    holder,
+                    key,
+                    &values,
+                    &views,
+                    exact,
                     *distinct_occurrence,
                 ),
-                [CellId::Projected(_, key), ..] => {
-                    let holders: Vec<_> = cells
-                        .iter()
-                        .filter_map(|&cell| match cell {
-                            CellId::Projected(holder, _) => Some(holder),
-                            CellId::Slot(_) => None,
-                        })
-                        .collect();
-                    self.store_alloc_field_with_views(
-                        &holders,
-                        *key,
-                        &values,
-                        &views,
-                        false,
-                        *distinct_occurrence,
-                    );
-                }
-                _ => {}
-            }
-        } else {
-            for &cell in cells.as_ref() {
-                let exact = definite == Some(cell);
-                match cell {
-                    CellId::Slot(slot) => self.store_slot_payload(
-                        slot,
-                        &values,
-                        &views,
-                        slot_roots.as_ref(),
-                        exact,
-                        readonly,
-                        *explicit_slot_payload,
-                    ),
-                    CellId::Projected(holder, key) => self.store_alloc_field_with_views(
-                        &[holder],
-                        key,
-                        &values,
-                        &views,
-                        exact,
-                        *distinct_occurrence,
-                    ),
-                }
             }
         }
         for cell in overlaps {
             let CellId::Projected(holder, key) = cell else {
                 unreachable!("only projected cells have a call family backing");
             };
-            self.store_alloc_field_with_views(&[holder], key, &values, &views, false, false);
+            self.store_projected_payload(holder, key, &values, &views, false, false);
         }
         if let Some((local, readonly)) = *observer
             && addresses.coverage == Coverage::Complete
@@ -7645,9 +7567,10 @@ impl BorrowState {
         }
         if exact || !values.is_empty() {
             let bound = self.layer.bound_of(slot);
-            let incoming = |value: &StoredValue| (slot, value.id, readonly || !value.writable);
+            let incoming =
+                |value: &StoredValue| StoredValue::new(value.id, !readonly && value.writable);
             let mut group = match (exact, values) {
-                (true, []) => vec![(slot, AllocId::EMPTY, readonly)],
+                (true, []) => vec![StoredValue::new(AllocId::EMPTY, !readonly)],
                 (true, [value]) => vec![incoming(value)],
                 _ => {
                     // Retiring captures can reorder or collapse ids, so normalise this slot only.
@@ -7656,7 +7579,7 @@ impl BorrowState {
                     );
                     if !exact {
                         if bound.is_empty() {
-                            group.extend(old.iter().map(|value| (slot, value.id, !value.writable)));
+                            group.extend_from_slice(&old);
                         } else {
                             group.extend_from_slice(bound);
                         }
@@ -7665,7 +7588,7 @@ impl BorrowState {
                     group
                 }
             };
-            normalize_bindings(&mut group);
+            normalize_stored_values(&mut group);
             self.layer.set_bound(slot, group);
         }
         if retained.is_empty() {
@@ -7752,10 +7675,15 @@ impl BorrowState {
         if !deep {
             return ids.contains(&target);
         }
-        self.alloc_reaches_where(ids, writable_only, |table, current| {
-            self.layer
-                .covers_through(table, current, target, writable_only)
-        })
+        self.alloc_reaches_where(
+            &self.layer.table.borrow(),
+            ids,
+            writable_only,
+            |table, current| {
+                self.layer
+                    .covers_through(table, current, target, writable_only)
+            },
+        )
     }
 
     /// Conflict queries compare backing identity at the end of a scoped walk.
@@ -7767,22 +7695,26 @@ impl BorrowState {
         deep: bool,
         writable_only: bool,
     ) -> bool {
-        if self
-            .layer
-            .table
-            .borrow()
-            .call_family_backing(target)
-            .is_none()
-        {
-            return self.alloc_reaches_typed(ids, target, deep, writable_only);
+        if ids.is_empty() {
+            return false;
         }
+        let table = self.layer.table.borrow();
+        let routed = !table.call_routes.is_empty() && table.call_family_backing(target).is_some();
         if !deep {
-            let table = self.layer.table.borrow();
-            return ids
-                .iter()
-                .any(|&id| table.call_family_paths_may_share(id, target));
+            return if routed {
+                ids.iter()
+                    .any(|&id| table.call_family_paths_may_share(id, target))
+            } else {
+                ids.contains(&target)
+            };
         }
-        self.alloc_reaches_where(ids, writable_only, |table, current| {
+        if !routed {
+            return self.alloc_reaches_where(&table, ids, writable_only, |table, current| {
+                self.layer
+                    .covers_through(table, current, target, writable_only)
+            });
+        }
+        self.alloc_reaches_where(&table, ids, writable_only, |table, current| {
             self.layer
                 .any_covered_ancestor(table, target, writable_only, |id| {
                     table.call_family_paths_may_share(current, id)
@@ -7792,11 +7724,12 @@ impl BorrowState {
 
     fn alloc_reaches_where(
         &self,
+        table: &AllocTable,
         from: &[AllocId],
         writable_only: bool,
         matches: impl Fn(&AllocTable, AllocId) -> bool,
     ) -> bool {
-        self.walk_explicit_allocations(from, writable_only, writable_only, |table, id| {
+        self.walk_explicit_allocations(table, from, writable_only, writable_only, |table, id| {
             if matches(table, id) {
                 ControlFlow::Break(())
             } else {
@@ -7850,14 +7783,20 @@ impl BorrowState {
         other_writable: bool,
     ) -> bool {
         let mut roots = from.len();
-        self.walk_explicit_allocations(from, from_writable, from_writable, |_, id| {
-            if roots != 0 {
-                roots -= 1;
-            } else if self.alloc_may_reach_typed(other, id, true, other_writable) {
-                return ControlFlow::Break(());
-            }
-            ControlFlow::Continue(())
-        })
+        self.walk_explicit_allocations(
+            &self.layer.table.borrow(),
+            from,
+            from_writable,
+            from_writable,
+            |_, id| {
+                if roots != 0 {
+                    roots -= 1;
+                } else if self.alloc_may_reach_typed(other, id, true, other_writable) {
+                    return ControlFlow::Break(());
+                }
+                ControlFlow::Continue(())
+            },
+        )
         .is_break()
     }
 
@@ -7868,14 +7807,20 @@ impl BorrowState {
     fn alloc_closure(&self, ids: &[AllocId], writable_only: bool) -> Vec<AllocId> {
         let mut seeds = ids.len();
         let mut closure = Vec::new();
-        let _ = self.walk_explicit_allocations(ids, writable_only, false, |_, id| {
-            if seeds == 0 {
-                closure.push(id);
-            } else {
-                seeds -= 1;
-            }
-            ControlFlow::Continue(())
-        });
+        let _ = self.walk_explicit_allocations(
+            &self.layer.table.borrow(),
+            ids,
+            writable_only,
+            false,
+            |_, id| {
+                if seeds == 0 {
+                    closure.push(id);
+                } else {
+                    seeds -= 1;
+                }
+                ControlFlow::Continue(())
+            },
+        );
         closure
     }
 
@@ -7936,6 +7881,32 @@ impl BorrowState {
         changed
     }
 
+    /// Expand a lazy payload using the other predecessor's explicit row as its type hint.
+    fn join_cell_payload(
+        (left, left_cell): (&Self, CellId),
+        (right, right_cell): (&Self, CellId),
+    ) -> Option<ValueAlternatives> {
+        let a = left.layer.contents(left_cell);
+        let b = right.layer.contents(right_cell);
+        if a.is_empty() && b.is_empty() {
+            return None;
+        }
+        let mut merged = if a.is_empty() {
+            left.implicit_cell_alternatives(left_cell, b, false)
+        } else {
+            a.to_vec()
+        };
+        if b.is_empty() {
+            merge_alternatives(
+                &mut merged,
+                right.implicit_cell_alternatives(right_cell, a, false),
+            );
+        } else {
+            merge_alternatives(&mut merged, b.iter().cloned());
+        }
+        Some(merged)
+    }
+
     fn join_layer(&mut self, other: &Self) -> bool {
         if self.layer.is_empty() && other.layer.is_empty() {
             return false;
@@ -7953,23 +7924,9 @@ impl BorrowState {
             cells.dedup();
             let contents = cells
                 .into_iter()
-                .map(|cell| {
-                    let a = self.layer.contents(cell);
-                    let b = other.layer.contents(cell);
-                    let mut merged = if a.is_empty() {
-                        self.implicit_cell_alternatives(cell, b, false)
-                    } else {
-                        a.to_vec()
-                    };
-                    if b.is_empty() {
-                        merge_alternatives(
-                            &mut merged,
-                            other.implicit_cell_alternatives(cell, a, false),
-                        );
-                    } else {
-                        merge_alternatives(&mut merged, b.iter().cloned());
-                    }
-                    (cell, merged)
+                .filter_map(|cell| {
+                    Self::join_cell_payload((self, cell), (other, cell))
+                        .map(|merged| (cell, merged))
                 })
                 .collect();
             changed |= self.layer.contents != contents;
@@ -8002,11 +7959,10 @@ impl BorrowState {
             for (source, opposite) in [(&*self, other), (other, &*self)] {
                 for &slot in source.layer.bound.keys() {
                     if opposite.owns_slot(slot) && opposite.layer.bound_of(slot).is_empty() {
-                        bound.entry(slot).or_default().extend(
-                            opposite
-                                .slot_values(slot)
-                                .map(|value| (slot, value.id, !value.writable)),
-                        );
+                        bound
+                            .entry(slot)
+                            .or_default()
+                            .extend(opposite.slot_values(slot));
                     }
                 }
             }
@@ -8131,11 +8087,7 @@ impl BorrowState {
             let b = theirs.next_if(|row| row.wrapper == wrapper);
             let mut row = a.or(b).expect("merge key belongs to one input").clone();
             if let (Some(_), Some(b)) = (a, b) {
-                row.union_row_alts(b);
-                row.route_roots.union_with(&b.route_roots);
-                if b.coverage == Coverage::Partial {
-                    row.coverage = Coverage::Partial;
-                }
+                row.join_explicit(b);
             } else if (a.is_none() && self.owns_slot(wrapper))
                 || (b.is_none() && other.owns_slot(wrapper))
             {
@@ -8227,6 +8179,45 @@ impl BorrowState {
         changed
     }
 
+    /// Without a graph sweep, the sparse layer is unchanged if every retained row
+    /// is already in visible coordinates and no visible slot needs freezing.
+    pub(super) fn layer_needs_visibility_narrowing(&self, visible: &RootSet) -> bool {
+        let layer = &self.layer;
+        if !layer.edges.is_empty()
+            || !layer.contents.is_empty()
+            || !layer.sharing.is_empty()
+            || !layer.extras.is_empty()
+            || !layer.observations.is_empty()
+            || !layer.detached.is_empty()
+        {
+            return true;
+        }
+        let visible_current = |wrapper: WrapperId| {
+            wrapper.age == WrapperAge::Current && visible.contains(wrapper.local)
+        };
+        self.value_root_users
+            .iter()
+            .chain(&layer.slot_root_users)
+            .any(|&(root, owner)| visible.contains(owner) && !visible.contains(root))
+            || layer.wrappers.iter().any(|row| {
+                !visible_current(row.wrapper)
+                    || row.route_roots.has_members_outside(visible)
+                    || row
+                        .slot_roots
+                        .as_ref()
+                        .is_some_and(|roots| roots.has_members_outside(visible))
+            })
+            || layer.wrapper_users.iter().any(|&(target, _)| {
+                target.age == WrapperAge::Current && !visible.contains(target.local)
+            })
+            || layer.bound.keys().any(|&slot| !visible_current(slot))
+            || layer
+                .bound_by_base
+                .iter()
+                .chain(&layer.wrappers_by_base)
+                .any(|&(base, _)| departed_base(base, visible).is_some())
+    }
+
     /// Keep departing bindings' allocations named and drop facts no visible binding reaches.
     ///
     /// WHY: runs before the locals are narrowed. A visible binding whose roots name a departing
@@ -8302,21 +8293,14 @@ impl BorrowState {
             let tracks_slot = row.has_slot() && row.wrapper.age == WrapperAge::Current;
             if let Some(roots) = &mut row.slot_roots {
                 if tracks_slot {
-                    super::index_roots(
+                    super::narrow_indexed_roots(
                         &mut self.layer.slot_root_users,
                         row.wrapper.local,
                         roots,
-                        false,
+                        visible,
                     );
-                }
-                roots.intersect_with(visible);
-                if tracks_slot {
-                    super::index_roots(
-                        &mut self.layer.slot_root_users,
-                        row.wrapper.local,
-                        roots,
-                        true,
-                    );
+                } else {
+                    roots.intersect_with(visible);
                 }
             }
         }
@@ -8439,11 +8423,40 @@ impl BorrowState {
                 .bound
                 .values()
                 .flatten()
-                .filter_map(|&(_, id, _)| (id != AllocId::EMPTY).then_some(id)),
+                .filter_map(|value| (value.id != AllocId::EMPTY).then_some(value.id)),
         );
         let table = self.layer.table.borrow();
         let mut reached: FxHashSet<AllocId> = live.iter().copied().collect();
-        let mut stack = live;
+        // Holder paths are fully indexed. If every holder has a live seed
+        // ancestor and there are no views to prune, a walk cannot remove a row.
+        let has_seed_ancestor = |mut id| loop {
+            if reached.contains(&id) {
+                return true;
+            }
+            let Some((parent, _)) = table.parent(id) else {
+                return false;
+            };
+            id = parent;
+        };
+        if self.layer.sharing.is_empty()
+            && self
+                .layer
+                .edges
+                .groups
+                .keys()
+                .all(|&(holder, _)| has_seed_ancestor(holder))
+            && self.layer.contents.keys().all(|cell| match *cell {
+                CellId::Slot(_) => true,
+                CellId::Projected(holder, _) => has_seed_ancestor(holder),
+            })
+        {
+            return;
+        }
+        let mut stack = if self.layer.edges.is_empty() {
+            Vec::new()
+        } else {
+            live
+        };
         let mut kept_holders = FxHashSet::default();
         while let Some(current) = stack.pop() {
             increment_frontend_counter(FrontendCounter::BorrowRetirementAllocationRows);
@@ -8868,7 +8881,7 @@ mod tests {
                 .layer
                 .bound_of(WrapperId::current(1))
                 .iter()
-                .any(|&(_, id, _)| id == rebased)
+                .any(|value| value.id == rebased)
         );
         state.assert_allocation_incidence();
 
@@ -8953,7 +8966,7 @@ mod tests {
 
         state
             .layer
-            .set_bound(slot, vec![(slot, AllocId::EMPTY, false)]);
+            .set_bound(slot, vec![StoredValue::new(AllocId::EMPTY, true)]);
         assert_eq!(
             state
                 .retained_slot_payload(slot)
@@ -8962,17 +8975,16 @@ mod tests {
             [ValueKind::Absent],
         );
         let allocation = state.layer.table.borrow_mut().root(0);
-        state.layer.extend_bound(slot, [(slot, allocation, true)]);
+        state
+            .layer
+            .extend_bound(slot, [StoredValue::new(allocation, false)]);
         assert_eq!(
             state
                 .retained_slot_payload(slot)
                 .unwrap()
                 .collect::<Vec<_>>(),
             [
-                ValueKind::Allocation(StoredValue {
-                    id: allocation,
-                    writable: false
-                }),
+                ValueKind::Allocation(StoredValue::new(allocation, false)),
                 ValueKind::Absent
             ],
         );

@@ -149,7 +149,6 @@ fn exact_metadata_rebuilds_after_real_remap_and_call_edit() {
     let leaf_summary = report.analysis.public_call_summaries[&leaf].clone();
     let old_entry = fixture.hir.functions[report.metadata.bodies[&caller].position].entry;
     let old_index = report.metadata.indices[&caller].clone();
-    let epoch = report.metadata.bodies[&caller].graph_epoch;
     assert_eq!(report.metadata.callers[&leaf].len(), 1);
 
     fixture.hir.blocks.remove(0);
@@ -157,11 +156,11 @@ fn exact_metadata_rebuilds_after_real_remap_and_call_edit() {
     assert_ne!(remap.get(old_entry), Some(old_entry));
     report.metadata.apply_block_remap(&remap);
     assert!(report.metadata.pending().is_empty());
+    assert!(report.metadata.validation_index(caller).is_none());
     let mut remap_only = report.clone();
     stabilize(&fixture, &mut report);
     assert!(report.metadata.visits.is_empty());
     assert!(old_index.same_canonical_schema(report.metadata.validation_index(caller).unwrap()));
-    assert_eq!(report.metadata.bodies[&caller].graph_epoch, epoch);
     assert_eq!(report.analysis.public_call_summaries[&leaf], leaf_summary);
 
     let target = fixture
@@ -199,9 +198,8 @@ fn exact_metadata_rebuilds_after_real_remap_and_call_edit() {
 
     report.metadata.refresh_inputs([caller, caller]);
     assert_eq!(report.metadata.pending(), &FxHashSet::from_iter([caller]));
-    assert_eq!(report.metadata.bodies[&caller].graph_epoch, epoch);
+    assert!(old_index.same_canonical_schema(report.metadata.validation_index(caller).unwrap()));
     report.invalidate_call_metadata(&fixture.hir, [caller]);
-    assert_eq!(report.metadata.bodies[&caller].graph_epoch, epoch + 1);
     assert!(!report.metadata.indices.contains_key(&caller));
     assert!(!report.metadata.callers.contains_key(&leaf));
     assert_eq!(
@@ -555,8 +553,6 @@ fn generated_result_delivery_keeps_the_solved_caller_schema() {
     );
     assert!(relay_schema.same_canonical_schema(report.metadata.validation_index(relay).unwrap()));
     assert!(caller_schema.same_canonical_schema(report.metadata.validation_index(caller).unwrap()));
-    assert_eq!(report.metadata.bodies[&relay].graph_epoch, 0);
-    assert_eq!(report.metadata.bodies[&caller].graph_epoch, 0);
     assert_eq!(report.metadata.visits[&relay], 1);
     assert_eq!(report.metadata.visits[&caller], 1);
     assert_eq!(
@@ -880,7 +876,6 @@ fn editing_a_body_resets_all_reverse_dependants_before_extraction() {
     report.invalidate_call_metadata(&fixture.hir, [leaf, leaf]);
     assert_eq!(report.metadata.pending(), &rewrite_closure);
     for id in rewrite_closure {
-        assert_eq!(report.metadata.bodies[&id].graph_epoch, 1);
         assert!(!report.metadata.indices.contains_key(&id));
         assert_eq!(
             report.analysis.public_call_summaries[&id].return_alias,
@@ -2306,7 +2301,11 @@ fn assert_store_replay_orders(source: &str, invoke: bool) {
             .unwrap();
         for summary in [&loaned, &split_prior] {
             checker
-                .validate_local_allocation_summary(provider_body, summary)
+                .validate_local_allocation_summary(
+                    provider_body,
+                    &summary.parameters,
+                    summary.return_alias.facts().unwrap(),
+                )
                 .unwrap();
         }
         assert!(validate_public_call_summary_transition(&loaned, &split_prior).is_err());
@@ -2718,6 +2717,49 @@ recover |dest ~{I32}|:
     assert_eq!(roles_of(&report, function(&result, "call")), [0, 1]);
     assert_eq!(roles_of(&report, function(&result, "multi")), [0]);
     assert_eq!(roles_of(&report, function(&result, "recover")), [0]);
+
+    // The mixed result update and Invoke both transfer existing operand loads
+    // into validation liveness without treating result definitions as loads.
+    let checker = super::BorrowChecker::new(
+        &result.hir,
+        &result.hir.type_environment,
+        &result.packages,
+        &result.paths,
+        &result.strings,
+    );
+    for name in ["multi", "recover"] {
+        let id = function(&result, name);
+        let function = result
+            .hir
+            .functions
+            .iter()
+            .find(|body| body.id == id)
+            .unwrap();
+        let blocks = checker.collect_reachable_blocks(function).unwrap();
+        let unindexed = checker.build_function_layout(function, &blocks).unwrap();
+        let indexed = checker
+            .build_function_layout_with_index(
+                function,
+                &blocks,
+                Some(report.metadata.validation_index(id).unwrap()),
+            )
+            .unwrap();
+        assert_eq!(
+            indexed.local_first_write_order,
+            unindexed.local_first_write_order
+        );
+        assert_eq!(indexed.local_last_use_order, unindexed.local_last_use_order);
+        assert_eq!(
+            indexed.block_local_max_use_order,
+            unindexed.block_local_max_use_order
+        );
+        assert_eq!(indexed.may_use_from_block, unindexed.may_use_from_block);
+        assert_eq!(indexed.must_use_from_block, unindexed.must_use_from_block);
+        assert_eq!(
+            indexed.may_assign_from_block,
+            unindexed.may_assign_from_block
+        );
+    }
 }
 
 #[test]

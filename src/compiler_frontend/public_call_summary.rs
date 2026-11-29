@@ -417,7 +417,7 @@ pub(in crate::compiler_frontend) fn validate_public_call_summary_transition(
         }
     }
 
-    widened |= validate_call_allocation_transition(previous, next, None)?
+    widened |= validate_call_allocation_transition(Some(previous), next, None)?
         == PublicCallSummaryTransition::Widened;
 
     Ok(if widened {
@@ -477,16 +477,16 @@ fn validate_parameter_summary(
 /// The retained declaration supplies parameter access. Where the caller has the
 /// declaration's outcome arities, use them rather than inferring them from the rows.
 pub(crate) fn validate_call_allocation_transition(
-    previous: &PublicCallSummary,
+    previous: Option<&PublicCallSummary>,
     next: &PublicCallSummary,
     declared_outcomes: Option<(Option<usize>, bool)>,
 ) -> Result<PublicCallSummaryTransition, InfrastructureFailure> {
-    let before = previous.return_alias.facts();
+    let before = previous.and_then(|summary| summary.return_alias.facts());
     let after = next.return_alias.facts();
     let Some(facts) = after.or(before) else {
         return Ok(PublicCallSummaryTransition::Unchanged);
     };
-    let access: Vec<_> = previous
+    let access: Vec<_> = next
         .parameters
         .iter()
         .map(|parameter| parameter.access)
@@ -521,6 +521,7 @@ pub(crate) enum CallPathType<T> {
 
 /// A typed endpoint may be a scalar cell or an allocation. Unavailable provider
 /// layouts are not evidence for either classification.
+#[derive(Clone)]
 pub(crate) struct CallEndpoint<T> {
     pub ty: T,
     pub allocation: bool,

@@ -9,20 +9,20 @@ use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::analysis::borrow_checker::diagnostics::BorrowDiagnostics;
 use crate::compiler_frontend::analysis::borrow_checker::metadata::SparseFunction;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    AllocId, AllocationRetirement, BorrowState, CapturedValue, CellId, FunctionLayout, LocalState,
-    OrderKey, RootSet, SmallSet, StoreReceipt, TypedStore, UNKNOWN_ORDER_KEY, WrapperId,
+    AllocId, AllocationRetirement, BorrowState, CellId, FunctionLayout, LocalState, OrderKey,
+    RootSet, SmallSet, TypedStore, WrapperId,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::{
     AccessFootprint, Carrier, Demand, ObservationBoundary, ObservationCheckpoint, PlaceUse,
     ValueFactBuffer, ValueObservations,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::typed_call::{
-    CallMatchSite, CapturedPosts, MatchedLane, SparseTuple, has_effects, visit_sparse_call,
+    CallMatchSite, CapturedLane, CapturedPosts, SparseTuple, has_effects, visit_sparse_call,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{
     BlockTransferStats, BorrowTransferContext, CapturedCallBatch, CapturedDestination,
-    CapturedDetachment, EdgeTransferView, InlineVec, InvokeLayerOp, InvokeTransfer, OperationView,
-    ReplayStates, SparseCall, transfer_block,
+    CapturedDetachment, EdgeTransferView, InlineVec, InvokeTransfer, OperationView, ReplayStates,
+    SparseCall, transfer_block,
 };
 use crate::compiler_frontend::analysis::borrow_checker::types::{
     BorrowAnalysis, BorrowCheckReport, BorrowCheckStats, BorrowDropSite, BorrowDropSiteKind,
@@ -432,9 +432,11 @@ impl<'a> BorrowChecker<'a> {
         report: &mut BorrowCheckReport,
     ) -> Result<FunctionBorrowSummary, BorrowCheckError> {
         let reachable_blocks = self.collect_reachable_blocks(function)?;
-        let mut layout = self.build_function_layout(function, &reachable_blocks)?;
+        let index = index();
+        let mut layout =
+            self.build_function_layout_with_index(function, &reachable_blocks, index)?;
         let role_parameters = if layout.has_mutable_formals {
-            index()
+            index
                 .ok_or_else(|| {
                     self.diagnostics.internal_error(format!(
                         "borrow validation has no fresh entry-role index for '{}'",
@@ -801,11 +803,11 @@ impl<'a> BorrowChecker<'a> {
                 // A single-visit block does not retain its invoke for later comparison.
                 let captured = if consume_states {
                     lane.as_mut()
-                        .and_then(|lane| lane.typed.take())
+                        .and_then(|lane| lane.captured.take())
                         .map(Cow::Owned)
                 } else {
                     lane.as_deref()
-                        .and_then(|lane| lane.typed.as_ref())
+                        .and_then(|lane| lane.captured.as_ref())
                         .map(Cow::Borrowed)
                 };
                 let mut edge_observations = self.apply_forward_edge(
@@ -818,7 +820,7 @@ impl<'a> BorrowChecker<'a> {
                     },
                     successor,
                     transfer_context.call_operand_edge_exits(block_id, edge_index),
-                    lane.as_deref(),
+                    invoked,
                     captured,
                     &mut successor_input,
                 )?;
@@ -1416,9 +1418,7 @@ impl<'a> BorrowChecker<'a> {
                 let mut incoming = state;
                 let changes_outcomes = lane.as_ref().is_some_and(|lane| {
                     let operations = source.view.operations;
-                    !lane.operations.is_empty()
-                    || lane.typed.is_some()
-                        || lane.results.iter().any(|(local, _)| operations.index_of(*local).is_some())
+                    lane.captured.is_some()
                         || matches!(terminator, HirTerminator::Invoke { success_results, error_result, .. }
                             if success_results.iter().chain(std::iter::once(error_result))
                                 .any(|&local| operations.index_of(local).is_some()))
@@ -1428,9 +1428,9 @@ impl<'a> BorrowChecker<'a> {
                         source,
                         successor,
                         exits,
-                        lane.as_ref(),
+                        lane.is_some(),
                         lane.as_ref()
-                            .and_then(|lane| lane.typed.as_ref())
+                            .and_then(|lane| lane.captured.as_ref())
                             .map(Cow::Borrowed),
                         Rc::make_mut(&mut incoming),
                     )?;
@@ -1448,58 +1448,48 @@ impl<'a> BorrowChecker<'a> {
         source: &ForwardEdgeSource<'_>,
         successor: BlockId,
         exits: &[CallOperandSiteId],
-        invoke: Option<&super::transfer::InvokeLaneTransfer>,
-        captured: Option<Cow<'_, CapturedCallBatch<MatchedLane>>>,
+        invoke: bool,
+        captured: Option<Cow<'_, CapturedCallBatch<CapturedLane>>>,
         state: &mut BorrowState,
     ) -> Result<ValueObservations, BorrowCheckError> {
         let ForwardEdgeSource {
             terminator,
-            block,
             view,
             order,
             ..
         } = *source;
-        if let Some(lane) = invoke {
+        if invoke
+            && let HirTerminator::Invoke {
+                success_results,
+                error_result,
+                ..
+            } = terminator
+        {
             state.close_call_operand_sites(exits);
-            if let Some(batch) = captured
-                && let HirTerminator::Invoke {
-                    success_results,
-                    error_result,
-                    ..
-                } = terminator
-            {
-                let outcomes = success_results
-                    .iter()
-                    .chain(std::iter::once(error_result))
-                    .filter_map(|&local| view.operations.index_of(local));
-                return Ok(apply_captured_call_batch_from(
-                    view,
-                    batch,
-                    outcomes,
-                    order,
-                    state,
-                    #[cfg(feature = "detailed_timers")]
-                    self.timing,
-                )?);
-            }
-            let operations = view.operations;
-            let fresh = lane.operations.is_empty()
-                && !state.layer_is_empty()
-                && !state.block_may_repeat(block, operations.block_successors);
-            Ok(apply_invoke_edge_transfer(
+            let outcomes = success_results
+                .iter()
+                .chain(std::iter::once(error_result))
+                .filter_map(|&local| view.operations.index_of(local));
+            // Schedule-only replay still retires the old outcomes if they
+            // are present in this support, but publishes no selected values.
+            let batch = captured.unwrap_or_else(|| {
+                Cow::Owned(CapturedCallBatch {
+                    post: CapturedLane::Single(Default::default()),
+                    destinations: InlineVec::Empty,
+                    member_reads: Demand::default(),
+                    checkpoints: Vec::new(),
+                    detachment: None,
+                })
+            });
+            Ok(apply_captured_call_batch_from(
                 view,
-                terminator,
-                lane,
+                batch,
+                outcomes,
                 order,
-                |index| {
-                    fresh && operations.local_first_write_order[index] == order
-                        && matches!(
-                            self.diagnostics.local_origin_kind(operations.local_ids[index]),
-                            Some(crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind::CompilerTemp)
-                        )
-                },
                 state,
-            ))
+                #[cfg(feature = "detailed_timers")]
+                self.timing,
+            )?)
         } else {
             self.apply_jump_argument_transfer(source, successor, exits, state)
         }
@@ -2029,6 +2019,11 @@ pub(super) fn apply_captured_call_batch_from<P: CapturedPosts>(
         if !retained
             && layout.local_first_write_order[index] == order
             && state.can_publish_first_definition(index)
+            && !post.posts().any(|post| post.names_current_allocation(state, index))
+            && !destinations.iter().any(|destination| {
+                matches!(destination, CapturedDestination::Update { address, .. }
+                    if address.captures_current(index, |id| state.is_current_allocation_of(id, index)))
+            })
         {
             continue;
         }
@@ -2043,8 +2038,19 @@ pub(super) fn apply_captured_call_batch_from<P: CapturedPosts>(
         remap_receivers(&mut destinations, &mut detachment, state, retirement);
     }
 
-    let (results, receipt) = P::apply_capture(post, state, layout.local_mutable, order)?;
+    let (mut results, receipt) = P::apply_capture(post, state, layout.local_mutable, order)?;
     observations.publish(receipt);
+    // Native definitions can implicitly observe allocations that receiving
+    // updates retire. Install those observers before freezing the old contents.
+    if results.len() > 1 && !results[0].explicit_slot_payload {
+        let is_update = |slot| matches!(destinations[slot], CapturedDestination::Update { .. });
+        if results
+            .windows(2)
+            .any(|pair| is_update(pair[0].slot) && !is_update(pair[1].slot))
+        {
+            results.sort_unstable_by_key(|result| (is_update(result.slot), result.slot));
+        }
+    }
     let mut receiving = results.into_iter();
     let mut detached_result = None;
     while let Some(mut result) = receiving.next() {
@@ -2066,12 +2072,29 @@ pub(super) fn apply_captured_call_batch_from<P: CapturedPosts>(
             }
             remap_receivers(&mut destinations, &mut detachment, state, retirement);
         }
-        let (actor, address) = match &destinations[result.slot] {
+        let (actor, address, definition) = match &destinations[result.slot] {
             CapturedDestination::Define(index) => {
-                state.update_local_state(*index, LocalState::slot(layout.local_count()));
-                (*index, Cow::Owned(state.resolve_cells(*index)))
+                let local = if result.explicit_slot_payload {
+                    LocalState::slot(layout.local_count())
+                } else {
+                    LocalState::slot_from_value_roots(
+                        result
+                            .roots
+                            .take()
+                            .unwrap_or_else(|| RootSet::empty(layout.local_count())),
+                    )
+                };
+                state.update_local_state(*index, local);
+                // A native definition without a payload denotes the implicit
+                // slot. An update with that same value still publishes a write.
+                if !result.explicit_slot_payload && result.value.is_empty() {
+                    continue;
+                }
+                (*index, Cow::Owned(state.resolve_cells(*index)), true)
             }
-            CapturedDestination::Update { actor, address } => (*actor, Cow::Borrowed(address)),
+            CapturedDestination::Update { actor, address } => {
+                (*actor, Cow::Borrowed(address), false)
+            }
         };
         use super::transfer::typed_call::CapturedDerivation;
         let derivation = match result.derivation {
@@ -2103,13 +2126,18 @@ pub(super) fn apply_captured_call_batch_from<P: CapturedPosts>(
                 _ => None,
             };
         }
-        let store = TypedStore::receive_result(address.into_owned(), result.value, actor, readonly)
-            .with_explicit_slot_payload()
-            .with_slot_roots(
+        let mut store =
+            TypedStore::receive_result(address.into_owned(), result.value, actor, readonly);
+        if result.explicit_slot_payload {
+            store = store.with_explicit_slot_payload();
+        }
+        if result.explicit_slot_payload || !definition {
+            store = store.with_slot_roots(
                 result
                     .roots
                     .unwrap_or_else(|| RootSet::empty(layout.local_count())),
             );
+        }
         observations.publish(state.publish_store(&store, order, None));
         state.mark_slot_derivation(slot, derivation);
     }
@@ -2144,178 +2172,6 @@ fn remap_receivers(
     if let Some(detachment) = detachment {
         for holder in &mut detachment.to_mut().holders {
             retirement.remap_id(state, holder);
-        }
-    }
-}
-
-/// Retire both previous outcomes before installing the selected lane's captures.
-fn apply_invoke_edge_transfer(
-    view: EdgeTransferView<'_>,
-    terminator: &HirTerminator,
-    lane: &super::transfer::InvokeLaneTransfer,
-    order: OrderKey,
-    virgin_outcome: impl Fn(usize) -> bool,
-    edge_state: &mut BorrowState,
-) -> ValueObservations {
-    let HirTerminator::Invoke {
-        success_results,
-        error_result,
-        ..
-    } = terminator
-    else {
-        return ValueObservations::default();
-    };
-    let layout = view.operations;
-    let mut observations = ValueObservations::default();
-    for checkpoint in &lane.checkpoints {
-        observations.split(ObservationBoundary::Checkpoint(checkpoint.clone()));
-    }
-    observations.tail.read(lane.member_reads.iter().cloned());
-    let apply_layer_effects = !lane.operations.is_empty();
-    let outcomes = || success_results.iter().chain(std::iter::once(error_result));
-    for local in outcomes() {
-        if let Some(index) = layout.index_of(*local) {
-            // An acyclic first write to compiler-owned result storage has no old capture.
-            if virgin_outcome(index) && edge_state.can_publish_first_definition(index) {
-                edge_state.update_local_state(index, LocalState::uninit(layout.local_count()));
-                continue;
-            }
-            let before = observations.before_retirement(edge_state, index, true);
-            let retirement = if apply_layer_effects {
-                if lane.operations.iter().any(
-                    |op| matches!(op, InvokeLayerOp::Store(store) if store.captures_slot(index)),
-                ) {
-                    edge_state.retain_captured_wrapper(index);
-                }
-                // Captures can create the first sparse facts on this edge. Still snapshot any
-                // existing root-only observers before changing the result binding.
-                let retirement = edge_state.retire_binding_allocation(index, order);
-                edge_state.update_local_state(index, LocalState::uninit(layout.local_count()));
-                retirement
-            } else {
-                edge_state.rebind_local(index, LocalState::uninit(layout.local_count()), order)
-            };
-            observations.after_retirement(before, edge_state, retirement);
-        }
-    }
-    for (local, result) in &lane.results {
-        if let Some(index) = layout.index_of(*local) {
-            let mut result = result.clone();
-            for retired in outcomes() {
-                if let Some(retired) = layout.index_of(*retired) {
-                    result.derived_from_roots.remove(retired);
-                }
-            }
-            edge_state.update_local_state(index, result);
-        }
-    }
-    let retires = |index| {
-        let local = layout.local_ids[index];
-        local == *error_result || success_results.contains(&local)
-    };
-    for op in &lane.operations {
-        observations.publish(op.apply_with_indices(
-            &|local| layout.index_of(local),
-            edge_state,
-            Some((order, &retires)),
-        ));
-    }
-    observations.prune_retired_wrappers(edge_state);
-    observations
-}
-
-impl InvokeLayerOp {
-    pub(super) fn captures_current(
-        &self,
-        local: usize,
-        names: &impl Fn(super::state::AllocId) -> bool,
-    ) -> bool {
-        match self {
-            Self::Store(store) => store.captures_current(local, names),
-            Self::Contribute { holder, value, .. } => names(*holder) || names(value.id),
-            Self::Bind { value, .. } => value.names_allocation(names),
-        }
-    }
-
-    pub(super) fn apply_owned(
-        self,
-        view: super::transfer::OperationView<'_>,
-        state: &mut BorrowState,
-    ) -> StoreReceipt {
-        let index_of = |local| view.index_of(local);
-        match self {
-            Self::Bind { local, value } => {
-                Self::publish_bound_value(&index_of, state, local, value)
-            }
-            other => other.apply_with_indices(&index_of, state, None),
-        }
-    }
-
-    fn publish_bound_value(
-        index_of: &impl Fn(LocalId) -> Option<usize>,
-        state: &mut BorrowState,
-        local: LocalId,
-        value: CapturedValue,
-    ) -> StoreReceipt {
-        let Some(index) = index_of(local) else {
-            return StoreReceipt::default();
-        };
-        // The receiving place is resolved after retirement. Only the value uses entry IDs.
-        let readonly = value.readonly();
-        let store = TypedStore::receive_result(state.resolve_cells(index), value, index, readonly);
-        state.publish_store(&store, UNKNOWN_ORDER_KEY, None)
-    }
-
-    fn apply_with_indices(
-        &self,
-        index_of: &impl Fn(LocalId) -> Option<usize>,
-        state: &mut BorrowState,
-        rebase: Option<(OrderKey, &dyn Fn(usize) -> bool)>,
-    ) -> StoreReceipt {
-        let remap_id = |state: &BorrowState, id| match rebase {
-            Some((order, retires)) => state.remap_retired_alloc_id(id, order, retires),
-            None => id,
-        };
-        match self {
-            Self::Store(store) => {
-                let (order, retires) = rebase
-                    .map_or((UNKNOWN_ORDER_KEY, None), |(order, retires)| {
-                        (order, Some(retires))
-                    });
-                state.publish_store(store, order, retires)
-            }
-            Self::Contribute { holder, key, value } => {
-                let holder = remap_id(state, *holder);
-                let mut value = *value;
-                value.id = remap_id(state, value.id);
-                let store = TypedStore::write_projected(
-                    [holder],
-                    *key,
-                    super::state::Coverage::Partial,
-                    CapturedValue::new(vec![value], Vec::new()),
-                    false,
-                );
-                state.publish_store(&store, UNKNOWN_ORDER_KEY, None)
-            }
-            Self::Bind { local, value } => {
-                let mut value = value.clone();
-                if rebase.is_some() {
-                    value.remap_allocations(|id| remap_id(state, id));
-                }
-                Self::publish_bound_value(index_of, state, *local, value)
-            }
-        }
-    }
-
-    /// Carry owned captures across one result rebind before publishing any of their effects.
-    pub(super) fn remap(&mut self, state: &BorrowState, retirement: AllocationRetirement) {
-        match self {
-            Self::Store(store) => store.remap(state, retirement),
-            Self::Contribute { holder, value, .. } => {
-                retirement.remap_id(state, holder);
-                retirement.remap_value(state, value);
-            }
-            Self::Bind { value, .. } => value.remap(state, retirement),
         }
     }
 }

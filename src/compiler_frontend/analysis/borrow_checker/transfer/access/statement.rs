@@ -7,7 +7,6 @@
 #[path = "call_results.rs"]
 pub(in crate::compiler_frontend::analysis::borrow_checker) mod call_results;
 
-use super::super::call_semantics::{TypedContinuation, classify_typed_continuation};
 use super::conflicts::{
     OperandAccessIndex, Overlap, overlap, publish_access, record_call_observations,
     validate_call_access,
@@ -16,17 +15,16 @@ use super::layer::needs_layer_store_capture;
 use super::*;
 use crate::compiler_frontend::analysis::borrow_checker::engine::apply_captured_call_batch_from;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    AddressSet, AllocId, AllocationRetirement, CapturedValue, Coverage, EntryFamilies, FieldKey,
-    ReceiverDependency, ResolvedPlace, RootSet, SmallSet, StoredValue, TypedStore, ValueAlt,
-    ValueKind as PayloadKind, WrapperId,
+    AddressSet, AllocId, CapturedValue, Coverage, EntryFamilies, FamilyMember, FamilyUpdate,
+    FieldKey, ReceiverDependency, ResolvedPlace, RootSet, SmallSet, StoredValue, TypedStore,
+    ValueAlt, ValueKind as PayloadKind, WrapperId,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics::CallReturns;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::{
     Demand, HeldCallOperand, ReservationIndex, selected_members,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{
-    CapturedCallBatch, CapturedDestination, CapturedDetachment, InlineVec, InvokeLane,
-    InvokeLayerOp, SparseCall,
+    CapturedCallBatch, CapturedDestination, CapturedDetachment, InlineVec, InvokeLane, SparseCall,
 };
 use crate::compiler_frontend::builtins::CollectionBuiltinOp;
 use crate::compiler_frontend::external_packages::CallTarget;
@@ -45,6 +43,7 @@ use crate::compiler_frontend::public_call_summary::typed::{
     Lane, SupportId, TypedCallAllocationFacts,
 };
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 #[cfg(test)]
@@ -60,9 +59,39 @@ mod typed_argument_tests {
 
     #[test]
     fn pending_arguments_execute_without_settling_optional_transfer_or_a_lane() {
-        let (ast, mut paths, mut strings) = parse_single_file_ast("x = 1");
+        use crate::compiler_frontend::hir::ids::{FunctionId, HirNodeId};
+        let (ast, mut paths, mut strings) =
+            parse_single_file_ast("probe |x I32| -> I32:\n    return x\n;");
         let packages = default_external_package_registry(&mut strings);
         let (module, types) = lower_ast(ast, &mut strings, &mut paths, &packages).unwrap();
+        let (argument, local) = (0..module.expressions.expression_count())
+            .find_map(|index| {
+                let id = HirValueId(index as u32);
+                match &module.expressions.expression(id).kind {
+                    HirExpressionKind::Load(place) => Some((id, place.root)),
+                    _ => None,
+                }
+            })
+            .expect("the argument reads a local");
+        let mut schedule = CallOperandSchedule::default();
+        let owner = FunctionId(0);
+        let site = schedule
+            .insert_site(
+                owner,
+                CallOperandCallee::Callable(CallTarget::Local(owner)),
+                1,
+                None,
+            )
+            .unwrap();
+        let key = CallOperandKey { site, abi_slot: 0 };
+        schedule
+            .insert_stage(CallOperandStage {
+                key,
+                statement: HirNodeId(0),
+                kind: CallOperandStageKind::SharedPin,
+                presentation: argument,
+            })
+            .unwrap();
         let context = BorrowTransferContext {
             external_package_registry: &packages,
             public_call_summaries: &Default::default(),
@@ -73,7 +102,7 @@ mod typed_argument_tests {
             structs: &module.structs,
             choices: &module.choices,
             expressions: &module.expressions,
-            call_operands: None,
+            call_operands: Some(&schedule),
             scoped_operand_holders: None,
             type_environment: &types,
             typed_call_cache: Default::default(),
@@ -85,23 +114,21 @@ mod typed_argument_tests {
                 ),
             diagnostics: BorrowDiagnostics::new(&module, &paths, &strings),
         };
+        let indices = [(local, 0)].into_iter().collect();
         let view = OperationView {
-            local_ids: &[],
-            local_indices: &Default::default(),
-            local_mutable: &[],
-            local_has_in_place_mutation_surface: &[],
+            local_ids: &[local],
+            local_indices: &indices,
+            local_mutable: &[false],
+            local_has_in_place_mutation_surface: &[false],
             block_successors: &Default::default(),
-            local_first_write_order: &[],
+            local_first_write_order: &[0],
             acyclic_entry_block: None,
             entry_roots: None,
         };
         let args = [CallArgumentTransfer {
-            argument: HirValueId(0),
+            argument,
             effect: ArgEffect::MayConsumeShared,
         }];
-        let mut state = BorrowState::new_uninitialized(0);
-        let mut stats = BlockTransferStats::default();
-        let pending = None;
         let bottom = TypedCallAllocationFacts {
             may_retain: vec![0],
             ..Default::default()
@@ -122,72 +149,86 @@ mod typed_argument_tests {
             ),
             ..Default::default()
         };
-        let mut executed = Vec::new();
-        {
-            let mut input = CallTransferContext::new(
-                &context,
-                view,
-                &mut state,
-                BlockId(0),
-                0,
-                None,
-                &mut stats,
-                None,
-            );
-            for facts in [pending, Some(&bottom), Some(&unresolved)] {
-                account_typed_call_arguments(
-                    &mut input,
-                    &mut CallActuals::new(&args),
-                    TypedCallArguments {
-                        facts,
-                        site: None,
-                        on_edge: true,
-                    },
-                    |_| false,
-                    |argument, effect, retains| executed.push((argument, effect, retains)),
-                )
-                .unwrap();
-            }
+        let run = |state: &mut BorrowState, facts, transfer| {
+            let mut stats = BlockTransferStats {
+                sparse: true,
+                schedule_only: true,
+                ..Default::default()
+            };
+            transfer_typed_user_call(
+                &mut CallTransferContext::new(
+                    &context,
+                    view,
+                    state,
+                    BlockId(0),
+                    0,
+                    None,
+                    &mut stats,
+                    None,
+                ),
+                &args,
+                std::iter::empty(),
+                facts,
+                transfer,
+                Some(site),
+            )?;
+            Ok::<_, BorrowCheckError>(stats)
+        };
+        let mut entry = BorrowState::new_uninitialized(1);
+        entry.initialize_parameter(0);
+        // Pending metadata does not excuse an undispatched staged operand.
+        assert!(run(&mut entry, None, CallResultTransfer::Immediate).is_err());
+        entry.hold_call_operand(HeldCallOperand {
+            key,
+            access: None,
+            actor: Some(0),
+            presentation: Some(WrapperId::current(0)),
+            issue: None,
+            start_order: 0,
+        });
+        for (facts, transfer, deferred, diverges, retained) in [
+            (None, CallResultTransfer::Immediate, true, false, false),
+            (
+                Some(&bottom),
+                CallResultTransfer::Immediate,
+                false,
+                true,
+                true,
+            ),
+            (
+                Some(&bottom),
+                CallResultTransfer::Diverges,
+                false,
+                true,
+                true,
+            ),
+            (
+                Some(&unresolved),
+                CallResultTransfer::Immediate,
+                false,
+                false,
+                false,
+            ),
+        ] {
+            let mut state = entry.clone();
+            let stats = run(&mut state, facts, transfer).unwrap();
+            assert!(state.held_call_operand(key).is_none());
+            assert_eq!(stats.deferred, deferred);
+            assert_eq!(stats.diverges, diverges);
+            assert_eq!(stats.executed_retention.contains(&0), retained);
+            assert!(stats.sparse_call.is_none() && stats.observations.is_empty());
+            assert_eq!(stats.invoke.success.unreachable, deferred);
+            assert_eq!(stats.invoke.error.unreachable, deferred);
         }
-        assert_eq!(
-            executed,
-            [
-                (HirValueId(0), None, false),
-                (HirValueId(0), Some(ArgEffect::SharedBorrow), true),
-                (HirValueId(0), Some(ArgEffect::SharedBorrow), false),
-            ]
-        );
-        assert!(stats.invoke.is_empty() && stats.observations.is_empty() && !stats.diverges);
-        for terminal in [false, true] {
-            for error in [false, true] {
-                let classify = |facts, mandatory| {
-                    classify_typed_continuation(
-                        facts,
-                        terminal,
-                        error,
-                        mandatory,
-                        &context.diagnostics,
-                    )
-                };
-                assert!(matches!(
-                    classify(pending, false),
-                    Ok(TypedContinuation::Deferred)
-                ));
-                assert!(classify(pending, true).is_err());
-                assert!(matches!(
-                    classify(Some(&bottom), false),
-                    Ok(TypedContinuation::NoContinuation)
-                ));
-                let selected = classify(Some(&unresolved), true).unwrap();
-                if terminal || error {
-                    assert!(matches!(selected, TypedContinuation::NoContinuation));
-                } else {
-                    assert!(
-                        matches!(selected, TypedContinuation::Match(lane) if std::ptr::eq(lane, &unresolved.success))
-                    );
-                }
-            }
-        }
+        let mut state = entry;
+        let edge = run(
+            &mut state,
+            Some(&unresolved),
+            CallResultTransfer::Edge(local),
+        )
+        .unwrap();
+        assert!(!edge.invoke.success.unreachable && edge.invoke.error.unreachable);
+        assert!(state.held_call_operand(key).is_none());
     }
 
     #[test]
@@ -367,6 +408,137 @@ probe |item ~Pair|:
     }
 
     #[test]
+    fn absorbed_permission_guard_does_not_restrict_a_writable_heap_copy() {
+        use crate::compiler_frontend::analysis::borrow_checker::engine::BorrowChecker;
+        use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::InvalidMutableAccessView;
+        use crate::compiler_frontend::public_call_summary::{
+            CallField, PublicCallParameterAccess,
+            typed::{EntryPort, Guard, PermissionRequirement, PermissionTarget, PortId, Predicate},
+        };
+        use crate::compiler_frontend::tests::borrow_fixture_support::assert_borrow_error_view;
+        use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
+
+        let fixture = PreparedHirFixture::new(
+            "Pair = |flags {Bool}|\nprobe |item ~Pair| -> Pair:\n    return copy item\n;",
+        );
+        let module = &fixture.hir;
+        let projection = fixture.type_projection();
+        let checker = BorrowChecker::new(
+            module,
+            &module.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+        )
+        .with_type_projection(&projection);
+        let probe = module
+            .functions
+            .iter()
+            .find(|function| function.params.len() == 1)
+            .unwrap();
+        let (argument, source) = (0..module.expressions.expression_count())
+            .find_map(|index| {
+                let id = HirValueId(index as u32);
+                match &module.expressions.expression(id).kind {
+                    HirExpressionKind::Copy(place) => Some((id, place.root)),
+                    _ => None,
+                }
+            })
+            .expect("the actual is a heap copy without a caller cell");
+        let args = [CallArgumentTransfer {
+            argument,
+            effect: ArgEffect::MutableBorrow,
+        }];
+        let reachable = checker.collect_reachable_blocks(probe).unwrap();
+        let layout = checker.build_function_layout(probe, &reachable).unwrap();
+        let source = layout.index_of(source).unwrap();
+        let context = checker.transfer_context(probe.id);
+        let mut state = BorrowState::new_uninitialized(layout.local_count());
+        state.initialize_parameter(source);
+        let holder = state.local_alloc_ids(source).0[0];
+        let field = CallField::Field(0);
+        let (key, _) = call_results::boundary_child(
+            &context,
+            module.expressions.expression(argument).ty,
+            field,
+        )
+        .unwrap();
+        let child = state.site_id(argument.0, probe.entry, &layout.block_successors);
+        state.add_alloc_edge(
+            holder,
+            key,
+            StoredValue {
+                id: child,
+                writable: true,
+            },
+        );
+        let [wrapper, value, projected] = [PortId(0), PortId(1), PortId(2)];
+        let writable = Predicate::Writable(value);
+        let derived = Predicate::DerivedFrom(value, wrapper);
+        let guard = |predicate, truth| Guard::new([(predicate, truth)]).unwrap();
+        let lane = |predicate, truth| Lane::guarded(guard(predicate, truth), Product::default());
+        let mut facts = TypedCallAllocationFacts {
+            ports: vec![
+                EntryPort::Wrapper(0),
+                EntryPort::Value {
+                    parameter: 0,
+                    path: Box::new([]),
+                },
+                EntryPort::Value {
+                    parameter: 0,
+                    path: Box::new([field]),
+                },
+            ],
+            success: Lane::Returning(Product::default()),
+            permissions: vec![PermissionRequirement {
+                target: PermissionTarget::Referent(projected),
+                guard: guard(derived, true),
+                prefix: Some(lane(writable, true).union(&lane(derived, true))),
+            }],
+            ..Default::default()
+        };
+        facts
+            .validate(&facts.shape(&[PublicCallParameterAccess::Mutable], Some(0), false))
+            .unwrap();
+        let mut tracker = StatementAccessTracker::new(layout.local_count());
+        let mut value_facts = ValueFactBuffer::new(layout.local_count());
+        let mut stats = BlockTransferStats::default();
+        let mut input = CallTransferContext::new(
+            &context,
+            OperationView::from_layout(&layout),
+            &mut state,
+            probe.entry,
+            1,
+            None,
+            &mut stats,
+            Some(ValidationSink {
+                layout: &layout,
+                tracker: &mut tracker,
+                value_facts: &mut value_facts,
+            }),
+        );
+        let entries = call_results::capture_typed_actuals(
+            &mut input,
+            &mut call_results::CallActuals::new(&args),
+            &facts.ports,
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(entries[value.0 as usize].writable, None);
+        assert_eq!(entries[projected.0 as usize].value.values.len(), 1);
+        assert!(entries[projected.0 as usize].value.values[0].writable);
+
+        call_results::account_permissions(&mut input, &facts, &entries, &args, None)
+            .expect("(writable OR derived) AND derived only tests derivation");
+
+        facts.permissions[0].prefix = Some(lane(writable, false));
+        let error = call_results::account_permissions(&mut input, &facts, &entries, &args, None)
+            .expect_err("a surviving negative writable guard restricts the projected referent");
+        assert_borrow_error_view::<InvalidMutableAccessView>(error);
+    }
+
+    #[test]
     fn typed_lookup_captures_a_real_receiver_before_receiving() {
         check_typed_lookup(false);
         check_typed_lookup(true);
@@ -436,19 +608,23 @@ probe |item ~Pair|:
         state.mark_slot_derivation(0, derived);
         let holder = state.local_alloc_ids(0).0[0];
         state.publish_store(
-            &TypedStore::write_projected(
-                [holder],
-                FieldKey::Elem,
-                Coverage::Partial,
-                CapturedValue::new(
-                    vec![StoredValue {
-                        id: holder,
-                        writable: true,
-                    }],
-                    Vec::new(),
+            &TypedStore::Family {
+                receivers: SmallSet::One(holder),
+                coverage: Coverage::Partial,
+                update: FamilyUpdate::Extend(
+                    FieldKey::Elem,
+                    FamilyMember {
+                        value: CapturedValue::new(
+                            vec![StoredValue {
+                                id: holder,
+                                writable: true,
+                            }],
+                            Vec::new(),
+                        ),
+                        at_most_once: false,
+                    },
                 ),
-                false,
-            ),
+            },
             0,
             None,
         );
@@ -500,12 +676,13 @@ probe |item ~Pair|:
 }
 use super::super::PermissionSink;
 use crate::compiler_frontend::public_call_summary::typed::{
-    EntryPort, PermissionTarget, ReachBound, ReachKind,
+    EntryPort, PermissionTarget, PortId, ReachBound, ReachKind,
 };
 use crate::compiler_frontend::source::SourceSpan;
 use call_results::{
-    CallActuals, CallLane, MatchedLane, call_result_ops, capture_graph_values,
-    capture_typed_actuals, match_call_actuals, prepare_sparse_actuals,
+    CallActuals, CallLane, CapturedEdit, CapturedLane, CapturedPost, CapturedResult,
+    capture_graph_values, capture_native_post, capture_typed_actuals, match_call_actuals,
+    prepare_sparse_actuals,
 };
 
 pub(crate) fn transfer_statement(
@@ -951,21 +1128,50 @@ fn transfer_statement_write(
         record_assignment_value_reads(&mut reads, &place, is_definition, value, location)?;
     }
 
-    if input.validation.is_none() {
-        let Some(local) = local else {
-            return Err(input.context.diagnostics.internal_error(format!(
-                "Assignment target local '{}' is not in the active function layout",
-                input.context.diagnostics.local_name(place.root)
-            )));
-        };
-        let mut values = LayerValueContext {
-            context: input.context,
-            view: input.view,
-            block_id: input.block_id,
-            materialise_contents: input.stats.sparse,
-            materialise_replacement: false,
-        };
-        let plan = plan_assignment(&values, input.state, &place, value, is_definition, local)?;
+    let Some(local) = local else {
+        return Err(input.context.diagnostics.internal_error(format!(
+            "Assignment target local '{}' is not in the active function layout",
+            input.context.diagnostics.local_name(place.root)
+        )));
+    };
+    if let Some(validation) = &input.validation
+        && !is_definition
+    {
+        require_initialized_update_target(
+            validation.layout,
+            input.state,
+            local,
+            &input.context.diagnostics,
+            location,
+        )?;
+    }
+    let mut values = LayerValueContext {
+        context: input.context,
+        view: input.view,
+        block_id: input.block_id,
+        materialise_contents: input.validation.is_none() && input.stats.sparse,
+        materialise_replacement: false,
+    };
+    let plan = plan_assignment(&values, input.state, &place, value, is_definition, local)?;
+    if let Some(validation) = &mut input.validation {
+        check_assignment(
+            &mut AssignTransferContext {
+                context: input.context,
+                layout: validation.layout,
+                state: input.state,
+                block_id: input.block_id,
+                current_order: input.current_order,
+                tracker: validation.tracker,
+                value_fact_buffer: validation.value_facts,
+                location,
+                span: location,
+                stats: input.stats,
+            },
+            &place,
+            value,
+            &plan,
+        )?;
+    } else {
         let ty = input.context.expressions.expression(value).ty;
         if let Some(destination) = &plan.destination {
             values.materialise_replacement = record_cell_permission(input, destination, ty)?
@@ -986,38 +1192,15 @@ fn transfer_statement_write(
         {
             record_executed_retention(input, value);
         }
-        return publish_assignment(
-            &values,
-            input.state,
-            &mut input.stats.observations,
-            input.current_order,
-            value,
-            plan,
-            pristine_definition,
-        );
     }
 
-    let validation = input
-        .validation
-        .as_mut()
-        .expect("statement writes always validate");
-    transfer_assign_target(
-        &mut AssignTransferContext {
-            context: input.context,
-            layout: validation.layout,
-            state: input.state,
-            block_id: input.block_id,
-            current_order: input.current_order,
-            tracker: validation.tracker,
-            value_fact_buffer: validation.value_facts,
-            location,
-            span: location,
-            stats: input.stats,
-        },
-        &place,
+    publish_assignment(
+        &values,
+        input.state,
+        &mut input.stats.observations,
+        input.current_order,
         value,
-        is_definition,
-        local,
+        plan,
         pristine_definition,
     )
 }
@@ -1168,19 +1351,12 @@ pub(super) fn transfer_immediate_call(
     results: &[HirLocalDestination],
     site: Option<CallOperandSiteId>,
 ) -> Result<(), BorrowCheckError> {
-    let result_transfer = CallResultTransfer::for_call_definition(
-        input.view,
-        input.state,
-        input.block_id,
-        input.current_order,
-        results,
-    );
     transfer_target_call(
         input,
         target,
         args,
         results.iter().copied(),
-        result_transfer,
+        CallResultTransfer::Immediate,
         site,
     )
 }
@@ -1516,25 +1692,8 @@ impl<'a, 'module, 'state, 'tracker, 'stats, 'facts>
 #[derive(Clone, Copy)]
 enum CallResultTransfer {
     Immediate,
-    FirstDefinition(usize),
     Edge(crate::compiler_frontend::hir::ids::LocalId),
     Diverges,
-}
-
-impl CallResultTransfer {
-    fn for_call_definition(
-        view: OperationView<'_>,
-        state: &BorrowState,
-        block: BlockId,
-        order: i32,
-        results: &[HirLocalDestination],
-    ) -> Self {
-        let [HirLocalDestination::Define(local)] = results else {
-            return Self::Immediate;
-        };
-        first_definition_index(view, state, block, order, || view.index_of(*local))
-            .map_or(Self::Immediate, Self::FirstDefinition)
-    }
 }
 
 fn transfer_call_arguments_and_result(
@@ -1583,8 +1742,7 @@ fn transfer_call_arguments_and_result(
     // WHY: `Fresh` results and calls without a result never inspect them, so building the sets
     //      would walk every argument expression for no consumer.
     let mut arg_value_roots = InlineVec::Empty;
-    if retains_success || retains_error {
-        actuals.capture_derivations(input);
+    if retains_error || (retains_success && !matches!(success_lane, CallLane::Lookup)) {
         for arg in args {
             let argument_location = input
                 .context
@@ -1617,7 +1775,7 @@ fn transfer_call_arguments_and_result(
             }
         }
     }
-    check_call_arguments(
+    let checkpoints = check_call_arguments(
         input,
         &mut actuals,
         plans,
@@ -1656,20 +1814,103 @@ fn transfer_call_arguments_and_result(
         input.consume_site(site);
         return Ok(());
     }
-    publish_call_continuations(
-        input,
-        &mut actuals,
-        CallContinuations {
-            results,
-            error,
-            success_lane,
-            error_lane,
+    // Capture both posts before closing the operand scope. Capture receiving
+    // addresses after closing it and before either outcome can publish.
+    let member_call = matches!(storage, CallStorage::Remove { .. } | CallStorage::Get);
+    let success_post = match storage {
+        CallStorage::Store(positions) => CapturedPost {
+            edits: capture_builtin_store(input, &mut actuals, positions)?,
+            ..CapturedPost::default()
         },
-        &arg_value_roots,
-        storage,
-        result_transfer,
-        site,
-    )
+        CallStorage::ClearMap => {
+            let mut post = CapturedPost::default();
+            if let Some(receiver) = call_receiver_allocs(input, &mut actuals)?
+                && !receiver.ids.is_empty()
+            {
+                let coverage = receiver.holder_coverage();
+                post.edits
+                    .push(CapturedEdit::Cell(TypedStore::reset_families(
+                        receiver.ids,
+                        coverage,
+                        EntryFamilies::MapEntries,
+                    )));
+            }
+            post
+        }
+        CallStorage::Remove { .. } | CallStorage::Get => CapturedPost::default(),
+        CallStorage::User | CallStorage::Native | CallStorage::Plain | CallStorage::Builtin => {
+            capture_native_post(
+                input,
+                &mut actuals,
+                results.clone(),
+                success_lane,
+                InvokeLane::Success,
+                &arg_value_roots,
+            )?
+        }
+    };
+    let error_post = error
+        .map(|error| {
+            capture_native_post(
+                input,
+                &mut actuals,
+                std::iter::once(error),
+                error_lane,
+                InvokeLane::Error,
+                &arg_value_roots,
+            )
+        })
+        .transpose()?;
+    let success = if member_call {
+        capture_typed_builtin_element_batch(
+            input,
+            &mut actuals,
+            results.clone().next(),
+            storage,
+            site,
+        )?
+        .map(|mut batch| {
+            batch.checkpoints = checkpoints;
+            batch
+        })
+    } else {
+        input.consume_site(site);
+        let mut post = success_post;
+        let destinations = capture_call_destinations(input, results)?;
+        // Store and clear produce no value payload, but still initialise any
+        // receiving definition or replace any explicitly addressed update.
+        if matches!(storage, CallStorage::Store(_) | CallStorage::ClearMap) {
+            post.results
+                .extend((0..destinations.len()).map(|slot| CapturedResult {
+                    slot,
+                    value: CapturedValue::default(),
+                    roots: None,
+                    explicit_slot_payload: false,
+                    derivation: None,
+                }));
+        }
+        Some(CapturedCallBatch {
+            post: CapturedLane::Single(post),
+            destinations,
+            checkpoints,
+            member_reads: Demand::default(),
+            detachment: None,
+        })
+    };
+    if let Some((error, post)) = error.zip(error_post) {
+        input.stats.invoke.success.unreachable = success.is_none();
+        input.stats.invoke.success.captured = success;
+        input.stats.invoke.error.captured = Some(CapturedCallBatch {
+            post: CapturedLane::Single(post),
+            destinations: capture_call_destinations(input, std::iter::once(error))?,
+            checkpoints: Vec::new(),
+            member_reads: Demand::default(),
+            detachment: None,
+        });
+    } else {
+        publish_immediate_call(input, success)?;
+    }
+    Ok(())
 }
 
 fn evaluate_call_operands(
@@ -2010,10 +2251,14 @@ fn record_cells(
     };
     let mut predecessor = false;
     for &cell in cells {
-        if !holder_views.is_empty()
-            && let CellId::Projected(holder, key) = cell
-            && let Some((ports, true)) =
-                state.permission_entry_ancestor(holder, |id| entries.allocations.get(&id))
+        let observed_ancestor = match cell {
+            CellId::Projected(holder, _) if !holder_views.is_empty() => {
+                Some(state.permission_entry_ancestor(holder, |id| entries.allocations.get(&id)))
+            }
+            _ => None,
+        };
+        if let CellId::Projected(_, key) = cell
+            && let Some(Some((ports, true))) = observed_ancestor
             && let Some(observed) = entries.observed_views(ports, holder_views)
         {
             predecessor = true;
@@ -2037,17 +2282,19 @@ fn record_cells(
             predecessor = true;
             requirements.extend(ports.as_slice().iter().copied().map(PermissionTarget::Cell));
         } else if let CellId::Projected(holder, _) = cell
-            && let Some((ports, exact)) =
+            && let Some((ports, exact)) = observed_ancestor.unwrap_or_else(|| {
                 state.permission_entry_ancestor(holder, |id| entries.allocations.get(&id))
+            })
         {
             predecessor = true;
-            for &port in ports.as_slice() {
-                requirements.insert(if exact {
-                    PermissionTarget::Referent(port)
-                } else {
-                    bounded_permission(context, port, ReachKind::EntryStructure, ty)?
-                });
-            }
+            record_ancestor_permissions(
+                context,
+                requirements,
+                ports,
+                exact,
+                ReachKind::EntryStructure,
+                ty,
+            )?;
         }
     }
     Ok(predecessor)
@@ -2088,14 +2335,33 @@ fn record_referents(
             } else {
                 None
             };
-            for &port in observed.as_ref().unwrap_or(ports).as_slice() {
-                requirements.insert(if exact {
-                    PermissionTarget::Referent(port)
-                } else {
-                    bounded_permission(context, port, ReachKind::Referent, ty)?
-                });
-            }
+            record_ancestor_permissions(
+                context,
+                requirements,
+                observed.as_ref().unwrap_or(ports),
+                exact,
+                ReachKind::Referent,
+                ty,
+            )?;
         }
+    }
+    Ok(())
+}
+
+fn record_ancestor_permissions(
+    context: &BorrowTransferContext<'_>,
+    requirements: &mut BTreeSet<PermissionTarget>,
+    ports: &SmallSet<PortId>,
+    exact: bool,
+    region: ReachKind,
+    ty: crate::compiler_frontend::datatypes::ids::TypeId,
+) -> Result<(), BorrowCheckError> {
+    for &port in ports.as_slice() {
+        requirements.insert(if exact {
+            PermissionTarget::Referent(port)
+        } else {
+            bounded_permission(context, port, region, ty)?
+        });
     }
     Ok(())
 }
@@ -2160,52 +2426,38 @@ fn record_executed_retention(
     });
 }
 
-struct TypedCallArguments<'a> {
-    facts: Option<&'a TypedCallAllocationFacts>,
-    site: Option<CallOperandSiteId>,
-    on_edge: bool,
-}
-
 /// Record argument execution once, not once per feasible continuation. For a
 /// deferred call only operand evaluation is known; no optional transfer is final.
 fn account_typed_call_arguments(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     actuals: &mut CallActuals<'_>,
-    call: TypedCallArguments<'_>,
+    facts: Option<&TypedCallAllocationFacts>,
+    site: Option<CallOperandSiteId>,
     mut selected_retention: impl FnMut(usize) -> bool,
-    mut executed: impl FnMut(HirValueId, Option<ArgEffect>, bool),
 ) -> Result<Option<InlineVec<call_results::EntryCapture>>, BorrowCheckError> {
-    let TypedCallArguments {
-        facts,
-        site,
-        on_edge,
-    } = call;
-    let settled = classify_typed_continuation(
-        facts,
-        false,
-        false,
-        input.validation.is_some(),
-        &input.context.diagnostics,
-    )?;
+    if facts.is_none() && input.validation.is_some() {
+        return Err(input
+            .context
+            .diagnostics
+            .internal_error("Unsolved typed call reached mandatory borrow validation"));
+    }
     let plans = evaluate_call_operands(input, actuals, CallStorage::User, site)?;
     let args = actuals.arguments();
-    for (index, arg) in args.iter().enumerate() {
-        let effect = (!matches!(settled, TypedContinuation::Deferred))
-            .then(|| fallback_call_argument_effect(arg.effect));
-        let retained = facts.is_some_and(|facts| facts.executed_may_retain(index));
-        if input.stats.sparse && retained {
-            record_executed_retention(input, arg.argument);
-        }
-        executed(arg.argument, effect, retained);
-    }
     if let Some(facts) = facts {
+        if input.stats.sparse {
+            for (index, arg) in args.iter().enumerate() {
+                if facts.executed_may_retain(index) {
+                    record_executed_retention(input, arg.argument);
+                }
+            }
+        }
         check_call_arguments(
             input,
             actuals,
             plans,
             CallStorage::User,
             |index| facts.executed_may_retain(index) || selected_retention(index),
-            on_edge,
+            false,
         )?;
         let entries = if !facts.permissions.is_empty()
             && (input.permissions.is_some()
@@ -2334,17 +2586,9 @@ fn transfer_typed_user_call(
             })?;
         }
     }
-    let captured = account_typed_call_arguments(
-        input,
-        &mut actuals,
-        TypedCallArguments {
-            facts,
-            site,
-            on_edge: error.is_some(),
-        },
-        |index| retained.as_ref().is_some_and(|slots| slots[index]),
-        |_, _, _| {},
-    )?;
+    let captured = account_typed_call_arguments(input, &mut actuals, facts, site, |index| {
+        retained.as_ref().is_some_and(|slots| slots[index])
+    })?;
     let Some(facts) = facts else {
         input.consume_site(site);
         input.stats.deferred = true;
@@ -2442,7 +2686,7 @@ fn transfer_typed_user_call(
         }
     }
     if input.stats.sparse {
-        let actuals = prepare_sparse_actuals(input, entries, parameters, facts)?;
+        let actuals = prepare_sparse_actuals(input, entries, parameters, facts);
         let success =
             capture_sparse_user_lane(input, Rc::clone(&actuals), success_lane, results, false)?;
         if let Some(error) = error {
@@ -2463,16 +2707,7 @@ fn transfer_typed_user_call(
         }
         return Ok(());
     }
-    let checkpoints = std::mem::take(&mut input.stats.invoke.success.checkpoints);
-    let success = capture_typed_user_lane(
-        input,
-        &entries,
-        &parameters,
-        facts,
-        results,
-        false,
-        checkpoints,
-    )?;
+    let success = capture_typed_user_lane(input, &entries, &parameters, facts, results, false)?;
     if let Some(error) = error {
         let failure = capture_typed_user_lane(
             input,
@@ -2481,13 +2716,22 @@ fn transfer_typed_user_call(
             facts,
             std::iter::once(error),
             true,
-            Vec::new(),
         )?;
         input.stats.invoke.success.unreachable = success.is_none();
         input.stats.invoke.error.unreachable = failure.is_none();
-        input.stats.invoke.success.typed = success;
-        input.stats.invoke.error.typed = failure;
-    } else if let Some(success) = success {
+        input.stats.invoke.success.captured = success;
+        input.stats.invoke.error.captured = failure;
+    } else {
+        publish_immediate_call(input, success)?;
+    }
+    Ok(())
+}
+
+fn publish_immediate_call(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    success: Option<CapturedCallBatch<CapturedLane>>,
+) -> Result<(), BorrowCheckError> {
+    if let Some(success) = success {
         let observations = apply_captured_call_batch_from(
             super::super::EdgeTransferView {
                 operations: input.view,
@@ -2551,18 +2795,11 @@ fn capture_typed_user_lane(
     facts: &TypedCallAllocationFacts,
     destinations: impl Iterator<Item = HirLocalDestination> + Clone,
     error: bool,
-    checkpoints: Vec<super::super::ObservationCheckpoint>,
-) -> Result<Option<CapturedCallBatch<MatchedLane>>, BorrowCheckError> {
-    let TypedContinuation::Match(lane) = classify_typed_continuation(
-        Some(facts),
-        false,
-        error,
-        input.validation.is_some(),
-        &input.context.diagnostics,
-    )?
-    else {
+) -> Result<Option<CapturedCallBatch<CapturedLane>>, BorrowCheckError> {
+    let lane = facts.lane(error);
+    if !lane.can_return() {
         return Ok(None);
-    };
+    }
     let types = call_destination_types(input, destinations.clone());
     let post = match_call_actuals(input, entries, parameters, &types, lane, error)?;
     if post.is_empty() {
@@ -2570,9 +2807,9 @@ fn capture_typed_user_lane(
     }
     let destinations = capture_call_destinations(input, destinations)?;
     Ok(Some(CapturedCallBatch {
-        post,
+        post: CapturedLane::Matched(post),
         destinations,
-        checkpoints,
+        checkpoints: Vec::new(),
         member_reads: Demand::default(),
         detachment: None,
     }))
@@ -2596,204 +2833,6 @@ fn capture_call_destinations(
         .collect()
 }
 
-struct CallContinuations<'a, Results> {
-    results: Results,
-    error: Option<HirLocalDestination>,
-    success_lane: CallLane<'a>,
-    error_lane: CallLane<'a>,
-}
-
-fn publish_call_continuations(
-    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
-    actuals: &mut CallActuals<'_>,
-    continuations: CallContinuations<'_, impl Iterator<Item = HirLocalDestination> + Clone>,
-    arg_value_roots: &[RootSet],
-    storage: CallStorage,
-    result_transfer: CallResultTransfer,
-    site: Option<CallOperandSiteId>,
-) -> Result<(), BorrowCheckError> {
-    // Capture both lanes against entry storage before either lane installs stores or bindings.
-    if matches!(storage, CallStorage::Remove { .. } | CallStorage::Get) {
-        let batch = capture_typed_builtin_element_batch(
-            input,
-            actuals,
-            continuations.results.clone().next(),
-            storage,
-            site,
-        )?;
-        if let Some(error) = continuations.error {
-            let lane = continuations.error_lane;
-            let operations = call_result_ops(
-                input,
-                actuals,
-                std::iter::once(error),
-                lane,
-                InvokeLane::Error,
-            )?;
-            let result = call_result_local_state(
-                input,
-                lane.root_sources(0),
-                arg_value_roots,
-                lane.derive_result(0, actuals, input.view.local_count()),
-            )?;
-            input
-                .stats
-                .invoke
-                .error
-                .results
-                .push((error.local(), result));
-            input.stats.invoke.error.operations = operations;
-            let checkpoints = std::mem::take(&mut input.stats.invoke.success.checkpoints);
-            if let Some(batch) = batch {
-                input.stats.invoke.success.typed = Some(CapturedCallBatch {
-                    post: vec![call_results::MatchedStratum {
-                        #[cfg(test)]
-                        guard: Vec::new(),
-                        components: InlineVec::One(call_results::MatchedComponent {
-                            support: SupportId(0),
-                            alternatives: InlineVec::One(batch.post),
-                        }),
-                    }],
-                    destinations: batch.destinations,
-                    member_reads: batch.member_reads,
-                    checkpoints,
-                    detachment: batch.detachment,
-                });
-            } else {
-                input.stats.invoke.success.unreachable = true;
-            }
-        } else if let Some(batch) = batch {
-            let observations = apply_captured_call_batch_from(
-                super::super::EdgeTransferView {
-                    operations: input.view,
-                },
-                Cow::Owned(batch),
-                [],
-                input.current_order,
-                input.state,
-                #[cfg(feature = "detailed_timers")]
-                input.context.timing,
-            )?;
-            input.stats.observations.append(observations);
-        } else {
-            input.stats.diverges = true;
-        }
-        return Ok(());
-    }
-    let (mut success_ops, error_ops) =
-        capture_call_continuations(input, actuals, &continuations, storage)?;
-    input.consume_site(site);
-    let CallContinuations {
-        results,
-        error,
-        success_lane,
-        error_lane,
-    } = continuations;
-    let mut writes = Vec::new();
-    if matches!(result_transfer, CallResultTransfer::Immediate) {
-        // Capture and check every update before installing any result definition.
-        for (slot, result) in results.clone().enumerate() {
-            let HirLocalDestination::Update(local) = result else {
-                continue;
-            };
-            let value = call_result_local_state(
-                input,
-                success_lane.root_sources(slot),
-                arg_value_roots,
-                success_lane.derive_result(slot, actuals, input.view.local_count()),
-            )?;
-            writes.push(capture_call_result_write(
-                input,
-                local,
-                value,
-                &mut success_ops,
-            )?);
-        }
-    }
-    for (slot, result) in results.enumerate() {
-        if error.is_none() && matches!(result, HirLocalDestination::Update(_)) {
-            continue;
-        }
-        let derived = success_lane.derive_result(slot, actuals, input.view.local_count());
-        prepare_call_result_definition(
-            input,
-            result.local(),
-            success_lane.root_sources(slot),
-            arg_value_roots,
-            derived,
-            result_transfer,
-            &mut success_ops,
-            &mut writes,
-        )?;
-    }
-    if let Some(error) = error {
-        let state = call_result_local_state(
-            input,
-            error_lane.root_sources(0),
-            arg_value_roots,
-            error_lane.derive_result(0, actuals, input.view.local_count()),
-        )?;
-        input
-            .stats
-            .invoke
-            .error
-            .results
-            .push((error.local(), state));
-        input.stats.invoke.success.operations = success_ops;
-        input.stats.invoke.error.operations = error_ops;
-    } else {
-        apply_immediate_call_operations(input, success_ops, writes);
-        input.state.prune_retired_wrappers();
-    }
-    Ok(())
-}
-
-fn capture_call_continuations(
-    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
-    actuals: &mut CallActuals<'_>,
-    continuations: &CallContinuations<'_, impl Iterator<Item = HirLocalDestination> + Clone>,
-    storage: CallStorage,
-) -> Result<(Vec<InvokeLayerOp>, Vec<InvokeLayerOp>), BorrowCheckError> {
-    let CallContinuations {
-        results,
-        error,
-        success_lane,
-        error_lane,
-    } = continuations;
-    let results = results.clone();
-    let success_ops = match storage {
-        CallStorage::User | CallStorage::Native | CallStorage::Plain | CallStorage::Builtin => {
-            call_result_ops(input, actuals, results, *success_lane, InvokeLane::Success)?
-        }
-        CallStorage::Store(positions) => capture_builtin_store(input, actuals, positions)?,
-        CallStorage::ClearMap => call_receiver_allocs(input, actuals)?
-            .filter(|receiver| !receiver.ids.is_empty())
-            .map_or_else(Vec::new, |receiver| {
-                let coverage = receiver.holder_coverage();
-                vec![InvokeLayerOp::Store(TypedStore::reset_families(
-                    receiver.ids,
-                    coverage,
-                    EntryFamilies::MapEntries,
-                ))]
-            }),
-        CallStorage::Remove { .. } | CallStorage::Get => {
-            unreachable!("member calls are captured first")
-        }
-    };
-    let error_ops = if error.is_some() {
-        call_result_ops(
-            input,
-            actuals,
-            error.iter().copied(),
-            *error_lane,
-            InvokeLane::Error,
-        )?
-    } else {
-        Vec::new()
-    };
-    Ok((success_ops, error_ops))
-}
-
 fn check_call_arguments(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     actuals: &mut CallActuals<'_>,
@@ -2801,7 +2840,7 @@ fn check_call_arguments(
     storage: CallStorage,
     mut retains_argument: impl FnMut(usize) -> bool,
     on_edge: bool,
-) -> Result<(), BorrowCheckError> {
+) -> Result<Vec<super::super::ObservationCheckpoint>, BorrowCheckError> {
     let mut operand_index = None;
     let location = input.location;
     for order in 0..plans.len() {
@@ -2919,10 +2958,10 @@ fn check_call_arguments(
             transferred,
         );
     }
-    if let Some(validation) = &input.validation
+    let checkpoints = if let Some(validation) = &input.validation
         && input.state.has_dependency_carriers()
     {
-        input.stats.invoke.success.checkpoints = record_call_observations(
+        record_call_observations(
             &mut input.stats.observations,
             input.state,
             validation.tracker,
@@ -2930,13 +2969,15 @@ fn check_call_arguments(
             input.location,
             storage.reaches_children(),
             on_edge && !storage.reaches_children(),
-        );
-    }
+        )
+    } else {
+        Vec::new()
+    };
     // Call loans end before any result destination is written.
     if let Some(validation) = &mut input.validation {
         validation.tracker.clear_reservations();
     }
-    Ok(())
+    Ok(checkpoints)
 }
 
 /// Allocations the receiver argument reaches, when the layer has anything to say about them.
@@ -2958,7 +2999,7 @@ fn capture_builtin_store(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     actuals: &mut CallActuals<'_>,
     positions: &[(usize, FieldKey)],
-) -> Result<Vec<InvokeLayerOp>, BorrowCheckError> {
+) -> Result<Vec<CapturedEdit>, BorrowCheckError> {
     let Some(holders) = call_receiver_allocs(input, actuals)? else {
         return Ok(Vec::new());
     };
@@ -2978,14 +3019,18 @@ fn capture_builtin_store(
         {
             continue;
         }
-        let stored = actuals.root(input, index)?.clone();
-        ops.push(InvokeLayerOp::Store(TypedStore::write_projected(
-            holders.ids.iter().copied(),
-            key,
-            holders.holder_coverage(),
-            stored,
-            true,
-        )));
+        let value = actuals.root(input, index)?.clone();
+        ops.push(CapturedEdit::Cell(TypedStore::Family {
+            receivers: holders.ids.iter().copied().collect(),
+            coverage: holders.holder_coverage(),
+            update: FamilyUpdate::Extend(
+                key,
+                FamilyMember {
+                    value,
+                    at_most_once: true,
+                },
+            ),
+        }));
     }
     Ok(ops)
 }
@@ -3090,7 +3135,7 @@ fn capture_typed_builtin_element_batch(
     result: Option<HirLocalDestination>,
     storage: CallStorage,
     site: Option<CallOperandSiteId>,
-) -> Result<Option<CapturedCallBatch>, BorrowCheckError> {
+) -> Result<Option<CapturedCallBatch<CapturedLane>>, BorrowCheckError> {
     let mut member_reads = Demand::default();
     let receiver = if actuals.entry_place(input, 0)?.is_none() {
         Some(ResolvedPlace::from_capture(actuals.root(input, 0)?))
@@ -3114,9 +3159,7 @@ fn capture_typed_builtin_element_batch(
     }
     let capture = capture_builtin_element(input, result, storage, &mut member_reads, receiver);
     input.consume_site(site);
-    let mut post = call_results::CapturedPost::default();
-    let mut destinations = InlineVec::Empty;
-    let mut result_index = None;
+    let mut post = CapturedPost::default();
     if let Some(destination) = result {
         let (roots, derivation) = if matches!(storage, CallStorage::Get) {
             let receiver = actuals.expression(0).ok_or_else(|| {
@@ -3151,7 +3194,6 @@ fn capture_typed_builtin_element_batch(
             (None, None)
         };
         let actor = call_result_index(input, destination.local())?;
-        result_index = Some(0);
         let mut value = capture.result.unwrap_or_default();
         let heap_result = input.view.local_has_in_place_mutation_surface[actor];
         // A successful heap removal with captured holders needs a concrete member to detach.
@@ -3180,29 +3222,23 @@ fn capture_typed_builtin_element_batch(
                 PayloadKind::Scalar
             }));
         }
-        post.results.push(call_results::CapturedResult {
+        post.results.push(CapturedResult {
             slot: 0,
             value,
             roots,
+            explicit_slot_payload: true,
             derivation,
-        });
-        destinations.push(match destination {
-            HirLocalDestination::Define(_) => CapturedDestination::Define(actor),
-            HirLocalDestination::Update(_) => CapturedDestination::Update {
-                actor,
-                address: capture_call_result_address(input, actor)?,
-            },
         });
     }
     Ok(Some(CapturedCallBatch {
-        post,
-        destinations,
+        post: CapturedLane::Single(post),
+        destinations: capture_call_destinations(input, result.into_iter())?,
         member_reads,
         checkpoints: Vec::new(),
         detachment: capture.removal.map(|(holders, map)| CapturedDetachment {
             holders,
             map,
-            result: result_index,
+            result: result.map(|_| 0),
         }),
     }))
 }
@@ -3519,148 +3555,6 @@ fn record_call_argument_fact(
         );
 }
 
-#[allow(clippy::too_many_arguments)]
-fn prepare_call_result_definition(
-    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
-    result_local: LocalId,
-    alias_arguments: Option<&[usize]>,
-    arg_value_roots: &[RootSet],
-    derived_roots: RootSet,
-    result_transfer: CallResultTransfer,
-    operations: &mut [InvokeLayerOp],
-    writes: &mut [CallResultWrite],
-) -> Result<(), BorrowCheckError> {
-    let local_index = call_result_index(input, result_local)?;
-    let on_edge = matches!(result_transfer, CallResultTransfer::Edge(_));
-    if !on_edge
-        && (operations.iter().any(
-            |op| matches!(op, InvokeLayerOp::Store(store) if store.captures_slot(local_index)),
-        ) || writes
-            .iter()
-            .any(|write| write.store.captures_slot(local_index)))
-    {
-        input.state.retain_captured_wrapper(local_index);
-    }
-    let new_local_state =
-        call_result_local_state(input, alias_arguments, arg_value_roots, derived_roots)?;
-    if on_edge {
-        input
-            .stats
-            .invoke
-            .success
-            .results
-            .push((result_local, new_local_state));
-        return Ok(());
-    }
-
-    if matches!(result_transfer, CallResultTransfer::FirstDefinition(index) if index == local_index)
-        && input.state.can_publish_first_definition(local_index)
-        && !arg_value_roots
-            .iter()
-            .any(|roots| roots.contains(local_index))
-        && {
-            let names = |id| input.state.is_current_allocation_of(id, local_index);
-            !operations
-                .iter()
-                .any(|op| op.captures_current(local_index, &names))
-                && !writes
-                    .iter()
-                    .any(|write| write.store.captures_current(local_index, &names))
-        }
-    {
-        input.state.update_local_state(local_index, new_local_state);
-        return Ok(());
-    }
-    let before = input
-        .stats
-        .observations
-        .before_retirement(input.state, local_index, true);
-    let retirement = if !input.view.local_has_in_place_mutation_surface[local_index]
-        && !matches!(result_transfer, CallResultTransfer::FirstDefinition(_))
-    {
-        Some(
-            input
-                .state
-                .rebind_local(local_index, new_local_state, input.current_order),
-        )
-    } else {
-        // A captured old wrapper takes the normal retirement path, even on a first definition.
-        input.state.rebind_local_after_capture(
-            local_index,
-            new_local_state,
-            input.current_order,
-            None,
-            true,
-        )
-    };
-    if let Some(retirement) = retirement {
-        input
-            .stats
-            .observations
-            .after_retirement(before, input.state, retirement);
-        for op in operations {
-            op.remap(input.state, retirement);
-        }
-        for write in writes {
-            write.derivation.remove(local_index);
-            write.remap(input.state, retirement);
-        }
-    }
-    Ok(())
-}
-
-struct CallResultWrite {
-    actor: usize,
-    definite_slot: Option<usize>,
-    derivation: RootSet,
-    store: TypedStore,
-}
-
-impl CallResultWrite {
-    fn remap(&mut self, state: &BorrowState, retirement: AllocationRetirement) {
-        if let Some(slot) = self.definite_slot {
-            let wrapper = WrapperId::current(slot);
-            if retirement.remap_wrapper(wrapper) != wrapper {
-                self.definite_slot = None;
-            }
-        }
-        self.store.remap(state, retirement);
-    }
-}
-
-fn capture_call_result_write(
-    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
-    result: LocalId,
-    value: LocalState,
-    ops: &mut Vec<InvokeLayerOp>,
-) -> Result<CallResultWrite, BorrowCheckError> {
-    let actor = call_result_index(input, result)?;
-    let addresses = capture_call_result_address(input, actor)?;
-
-    // Bind carries the captured value for either call form. Immediate updates already
-    // captured their receiving address, so move the payload out instead of applying Bind.
-    let captured = match ops
-        .iter()
-        .position(|op| matches!(op, InvokeLayerOp::Bind { local, .. } if *local == result))
-        .map(|index| ops.remove(index))
-    {
-        Some(InvokeLayerOp::Bind { value, .. }) => value,
-        _ => CapturedValue::default(),
-    };
-    let readonly = captured.readonly();
-    let definite_slot = match addresses.definite() {
-        Some(CellId::Slot(wrapper)) => Some(wrapper.local),
-        _ => None,
-    };
-    Ok(CallResultWrite {
-        actor,
-        definite_slot,
-        derivation: value.derived_from_roots,
-        store: TypedStore::receive_result(addresses, captured, actor, readonly)
-            .with_slot_roots(value.value_roots),
-    })
-}
-
 fn capture_call_result_address(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     actor: usize,
@@ -3688,46 +3582,6 @@ fn capture_call_result_address(
     Ok(resolved.address)
 }
 
-fn apply_immediate_call_operations(
-    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
-    ops: Vec<InvokeLayerOp>,
-    writes: Vec<CallResultWrite>,
-) {
-    for op in ops {
-        input
-            .stats
-            .observations
-            .publish(op.apply_owned(input.view, input.state));
-    }
-    let mut writes = writes.into_iter();
-    while let Some(mut write) = writes.next() {
-        if let Some(slot) = write.definite_slot
-            && input.view.local_has_in_place_mutation_surface[slot]
-        {
-            let before = input
-                .stats
-                .observations
-                .before_retirement(input.state, slot, false);
-            let retirement = input.state.retire_slot_value(slot, input.current_order);
-            input
-                .stats
-                .observations
-                .after_retirement(before, input.state, retirement);
-            write.remap(input.state, retirement);
-            for pending in writes.as_mut_slice() {
-                pending.remap(input.state, retirement);
-            }
-        }
-        let receipt = input
-            .state
-            .publish_store(&write.store, input.current_order, None);
-        input.stats.observations.publish(receipt);
-        input
-            .state
-            .mark_slot_derivation(write.definite_slot.unwrap_or(write.actor), write.derivation);
-    }
-}
-
 fn call_result_index(
     input: &CallTransferContext<'_, '_, '_, '_, '_, '_>,
     local: LocalId,
@@ -3738,34 +3592,6 @@ fn call_result_index(
             input.context.diagnostics.local_name(local)
         ))
     })
-}
-
-fn call_result_local_state(
-    input: &CallTransferContext<'_, '_, '_, '_, '_, '_>,
-    alias_arguments: Option<&[usize]>,
-    arg_value_roots: &[RootSet],
-    derived_roots: RootSet,
-) -> Result<LocalState, BorrowCheckError> {
-    let local_count = input.view.local_count();
-    let mut alias_roots = RootSet::empty(local_count);
-    // Coarse value roots are a may-set. The independently computed derivation stays a must-set.
-    if let Some(indices) = alias_arguments {
-        for &index in indices {
-            let Some(roots) = arg_value_roots.get(index) else {
-                return Err(input.context.diagnostics.internal_error(format!(
-                    "Borrow checker found out-of-range return-alias index {index} at call site"
-                )));
-            };
-            alias_roots.union_with(roots);
-        }
-    } else {
-        for roots in arg_value_roots {
-            alias_roots.union_with(roots);
-        }
-    }
-    let mut state = LocalState::slot_from_value_roots(alias_roots);
-    state.derived_from_roots = derived_roots;
-    Ok(state)
 }
 
 fn map_slot_effect(op: HirMapOp, slot: usize) -> ArgEffect {

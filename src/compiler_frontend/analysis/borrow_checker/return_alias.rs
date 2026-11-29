@@ -4,9 +4,9 @@ use super::{BorrowCheckError, BorrowChecker};
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::hir::functions::HirFunction;
-use crate::compiler_frontend::public_call_summary::typed::Layout;
+use crate::compiler_frontend::public_call_summary::typed::{Layout, TypedCallAllocationFacts};
 use crate::compiler_frontend::public_call_summary::{
-    CallEndpoint, CallField, FunctionReturnAliasSummary, PublicCallSummary,
+    CallEndpoint, CallField, PublicCallParameterSummary,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
@@ -47,7 +47,7 @@ impl Layout for LocalCallLayout<'_, '_> {
 
     fn child(&self, ty: &TypeId, selector: CallField) -> Option<CallEndpoint<TypeId>> {
         CallEndpoint::hir(
-            self.checker.call_child_type(*ty, selector)?,
+            selector.type_child(*ty, self.checker.type_environment)?,
             self.checker.type_environment,
         )
     }
@@ -102,27 +102,13 @@ impl Layout for LocalCallLayout<'_, '_> {
 }
 
 impl BorrowChecker<'_> {
-    pub(super) fn classify_function_return_alias(
-        &self,
-        function: &HirFunction,
-        index: &SparseFunction,
-    ) -> Result<FunctionReturnAliasSummary, BorrowCheckError> {
-        Ok(FunctionReturnAliasSummary::Known(Box::new(
-            index.evaluate_canonical(self, function)?,
-        )))
-    }
-
     pub(super) fn validate_local_allocation_summary(
         &self,
         function: &HirFunction,
-        summary: &PublicCallSummary,
+        parameters: &[PublicCallParameterSummary],
+        facts: &TypedCallAllocationFacts,
     ) -> Result<(), BorrowCheckError> {
-        let Some(facts) = summary.return_alias.facts() else {
-            return Err(self
-                .diagnostics
-                .internal_error("completed call contract is still pending"));
-        };
-        let parameters: Vec<_> = summary.parameters.iter().map(|arg| arg.access).collect();
+        let parameters: Vec<_> = parameters.iter().map(|arg| arg.access).collect();
         let returns = function.return_contract.ordinary();
         let shape = facts.shape(
             &parameters,
@@ -138,9 +124,5 @@ impl BorrowChecker<'_> {
             },
         )?;
         Ok(())
-    }
-
-    fn call_child_type(&self, ty: TypeId, field: CallField) -> Option<TypeId> {
-        field.type_child(ty, self.type_environment)
     }
 }

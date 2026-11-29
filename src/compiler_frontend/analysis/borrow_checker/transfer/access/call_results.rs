@@ -1,8 +1,8 @@
 //! Instantiate validated return shapes, or conservatively connect compatible opaque paths.
 
 use super::super::layer::{
-    CapturedValue, LayerValueContext, Restriction, capture_copy, cell_restriction,
-    referent_restriction, resolve_place, stored_allocation_values, stored_values,
+    CapturedValue, LayerValueContext, Restriction, capture_copy, capture_resolved_allocations,
+    cell_restriction, referent_restriction, resolve_place, stored_values,
 };
 use super::{CallArgumentTransfer, CallTransferContext};
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
@@ -11,13 +11,13 @@ use crate::compiler_frontend::analysis::borrow_checker::BorrowTiming;
 use crate::compiler_frontend::analysis::borrow_checker::state::remap_dependencies;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
     AddressSet, AllocId, AllocationRetirement, BindingAlt, BindingTarget, BorrowState, CellId,
-    Coverage, DependencySet, FamilyMember, FieldKey, OrderKey, Origin, PlaceResolution,
-    PublicationCarriers, ReceiverDependency, Replacement, ResolvedPlace, RootSet, SmallSet,
-    StoredValue, TypedStore, ValueAlt, ValueKind as PayloadKind, WrapperAge, WrapperId,
+    Coverage, DependencySet, FamilyMember, FamilyUpdate, FieldKey, OrderKey, Origin,
+    PlaceResolution, PublicationCarriers, ReceiverDependency, Replacement, ResolvedPlace, RootSet,
+    SmallSet, StoredValue, TypedStore, ValueAlt, ValueKind as PayloadKind, WrapperAge, WrapperId,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics::CallReturns;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{
-    BorrowTransferContext, InlineVec, InvokeLane, InvokeLayerOp, OperationView, SparseCall,
+    BorrowTransferContext, InlineVec, InvokeLane, OperationView, SparseCall,
 };
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalTypeIdentity, project_type_id_to_canonical_identity,
@@ -215,8 +215,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn capture_local_valu
     let mut place = state.resolve_place_path(local, mutable, selectors);
     let heap = allocation(ty);
     state.load_place_content(&mut place, mutable, !heap);
-    let writable =
-        place.permission.wrapper_readonly_source.is_none() && !place.permission.holder_readonly;
+    let writable = cell_restriction(&place).is_none();
     let origin = place.captured_origin();
     let content = required(place.content)?;
     let coverage = content.holder_coverage();
@@ -331,10 +330,7 @@ pub(super) fn capture_typed_actuals(
                     .origin
                     .map(|origin| origin.wrapper)
                     .or_else(|| place.projection_owner());
-                capture.writable = Some(
-                    place.permission.wrapper_readonly_source.is_none()
-                        && !place.permission.holder_readonly,
-                );
+                capture.writable = Some(cell_restriction(place).is_none());
                 let acquired = site.map_or(&[][..], |site| {
                     input.state.held_call_operand_wrappers(CallOperandKey {
                         site,
@@ -529,25 +525,9 @@ type PresentationSite = (CallSite, InlineVec<typed::SupportId>);
 type RetainedTypes<'a> =
     BTreeMap<&'a typed::ObjectRef, (typed::StorageKind, &'a CanonicalTypeIdentity)>;
 
-struct CallReachLayouts {
-    types: Rc<ReachTypes>,
-    lanes: [Option<Rc<ReachLayout>>; 2],
-}
-
-impl CallReachLayouts {
-    fn for_lane(&mut self, error: bool) -> Rc<ReachLayout> {
-        Rc::clone(self.lanes[usize::from(error)].get_or_insert_with(|| {
-            Rc::new(ReachLayout {
-                types: Rc::clone(&self.types),
-                error,
-            })
-        }))
-    }
-}
-
 #[derive(Default)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct TypedCallCache {
-    reach: RefCell<FxHashMap<InlineVec<TypeId>, CallReachLayouts>>,
+    reach: RefCell<FxHashMap<InlineVec<TypeId>, Rc<ReachTypes>>>,
     bases: RefCell<FxHashMap<PresentationSite, Rc<[typed::Predicate]>>>,
 }
 
@@ -574,7 +554,7 @@ struct CallerMatch<'a, 'hir> {
     retained: BTreeMap<&'a typed::ObjectRef, EntryCapture>,
     result_types: &'a [TypeId],
     local_mutable: &'a [bool],
-    reach: Option<Rc<ReachLayout>>,
+    reach: Option<ReachLayout>,
 }
 
 impl MatchInput for CallerMatch<'_, '_> {
@@ -596,7 +576,7 @@ impl MatchInput for CallerMatch<'_, '_> {
             .map(|(key, _)| key)
     }
 
-    fn reach_layout(&self) -> Option<&Rc<ReachLayout>> {
+    fn reach_layout(&self) -> Option<&ReachLayout> {
         self.reach.as_ref()
     }
 
@@ -655,7 +635,7 @@ pub(super) fn prepare_sparse_actuals(
     entries: InlineVec<EntryCapture>,
     parameters: InlineVec<TypeId>,
     facts: &typed::TypedCallAllocationFacts,
-) -> Result<Rc<SparseActuals>, BorrowCheckError> {
+) -> Rc<SparseActuals> {
     let projection = input.projected_call.zip(input.call_components);
     let success = projection.map_or(&facts.success, |(projected, _)| &projected.success);
     let unguarded =
@@ -682,7 +662,7 @@ pub(super) fn prepare_sparse_actuals(
             .into()
         }))
     });
-    Ok(Rc::new(SparseActuals {
+    Rc::new(SparseActuals {
         entries,
         parameters,
         basis,
@@ -691,7 +671,7 @@ pub(super) fn prepare_sparse_actuals(
         } else {
             input.call_components.map(Into::into)
         },
-    }))
+    })
 }
 
 pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_sparse_call(
@@ -716,12 +696,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_sparse_call(
                 &call.lane,
                 actuals.basis.as_deref().unwrap_or_default(),
                 selection,
-                |presentation, posts| {
-                    if let Some(conditions) = presentation.exact_conditions() {
-                        visit(SparseTuple { posts, conditions })?;
-                    }
-                    Ok(())
-                },
+                |conditions, posts| visit(SparseTuple { posts, conditions }),
             )
         },
     )
@@ -868,13 +843,14 @@ fn with_call_match<R>(
             Ok::<_, BorrowCheckError>(())
         })?;
     }
-    let reach = (!reach_only && needs_layout)
-        .then(|| {
-            with_reachable_call_layouts(context, entries, parameters, result_types, |layouts| {
-                layouts.for_lane(error)
-            })
+    let reach = if needs_layout {
+        Some(ReachLayout {
+            types: reachable_call_types(context, entries, parameters, result_types)?,
+            error,
         })
-        .transpose()?;
+    } else {
+        None
+    };
     let retained = retained
         .into_iter()
         .filter_map(|(object, (kind, identity))| {
@@ -983,7 +959,7 @@ pub(super) fn account_permissions(
     let projection = input.projected_call;
     if let Some(projection) = projection {
         for condition in &projection.observed {
-            if returns_in_presentation(&matched, condition, true, None)? {
+            if returns_in_presentation(&matched, &[condition], true, None)? {
                 input.stats.returning_conditions.insert(condition.clone());
             }
         }
@@ -1068,13 +1044,7 @@ pub(super) fn account_permissions(
                     }
                     PermissionTarget::Reach(bound) => {
                         if layout.is_none() {
-                            layout = Some(with_reachable_call_layouts(
-                                context,
-                                entries,
-                                &[],
-                                &[],
-                                |layouts| Rc::clone(&layouts.types),
-                            )?);
+                            layout = Some(reachable_call_types(context, entries, &[], &[])?);
                         }
                         visit_permission_reach(
                             &matched,
@@ -1173,14 +1143,17 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_permission_p
     prefix.visit_factors(|factor| factors.push(factor));
     let groups = substituted_guard_groups(input, &factors, requirement.target.roots())?;
     for group in &groups[1..] {
-        if !returns_in_presentation(input, &joint_guard_group(group), false, None)? {
+        if !returns_in_presentation(input, group, false, None)? {
             return Ok(());
         }
     }
+    // A permission presentation refines the actual's authority. Drop absorbed
+    // tests before visiting it so redundant literals cannot restrict that authority.
     let subject = joint_guard_group(&groups[0]);
-    subject.visit_compatible(
+    typed::Lane::visit_compatible_guards(
+        [subject.as_ref()],
         |predicate| Ok::<_, E>(observe_typed_guard(input, predicate)?),
-        |path, _| {
+        |path| {
             if let Some(presentation) = guard_presentation(input, path, &[], false)? {
                 visit(&presentation)?;
             }
@@ -1198,14 +1171,23 @@ fn joint_guard_group<'a>(group: &[&'a typed::Lane]) -> Cow<'a, typed::Lane> {
 
 fn returns_in_presentation(
     input: &impl MatchInput,
-    lane: &typed::Lane,
+    factors: &[&typed::Lane],
     sparse: bool,
     basis: Option<&[typed::Predicate]>,
 ) -> Result<bool, InfrastructureFailure> {
-    if let Some(reachable) = lane.structural_reach() {
-        return Ok(reachable);
+    let mut unguarded_reach = true;
+    for factor in factors {
+        match factor.structural_reach() {
+            Some(false) => return Ok(false),
+            Some(true) => {}
+            None => unguarded_reach = false,
+        }
     }
-    match lane.visit_compatible(
+    if unguarded_reach {
+        return Ok(true);
+    }
+    match typed::Lane::visit_compatible_guards(
+        factors.iter().copied(),
         |predicate| {
             #[cfg(feature = "benchmark_counters")]
             add_frontend_counter(FrontendCounter::BorrowMatcherGuardTests, 1);
@@ -1217,7 +1199,7 @@ fn returns_in_presentation(
             }
             Ok(observed)
         },
-        |path, _| {
+        |path| {
             if guard_presentation(input, path, &[], sparse)
                 .map_err(Some)?
                 .is_some()
@@ -1403,9 +1385,8 @@ fn relevant_caller_groups<'l>(
                 Ok::<_, InfrastructureFailure>(())
             })?;
         }
-        let group = joint_guard_group(&group);
         if observed {
-            selected.push(group);
+            selected.push(joint_guard_group(&group));
         } else if !returns_in_presentation(input, &group, basis.is_some(), basis)? {
             return Ok(None);
         }
@@ -1619,13 +1600,12 @@ fn visit_permission_reach(
     Ok(restriction)
 }
 
-fn with_reachable_call_layouts<R>(
+fn reachable_call_types(
     context: &BorrowTransferContext<'_>,
     entries: &[EntryCapture],
     parameters: &[TypeId],
     results: &[TypeId],
-    project: impl FnOnce(&mut CallReachLayouts) -> R,
-) -> Result<R, BorrowCheckError> {
+) -> Result<Rc<ReachTypes>, BorrowCheckError> {
     let roots: InlineVec<_> = entries
         .iter()
         .filter_map(|entry| entry.ty)
@@ -1634,8 +1614,8 @@ fn with_reachable_call_layouts<R>(
     // Only immutable structural data from the caller type environment is
     // cached here. Selected products and retained exports are still per lane.
     let mut cache = context.typed_call_cache.reach.borrow_mut();
-    if let Some(layouts) = cache.get_mut(&roots) {
-        return Ok(project(layouts));
+    if let Some(types) = cache.get(&roots) {
+        return Ok(Rc::clone(types));
     }
     let types = context.type_environment;
     let mut reachable = roots.clone();
@@ -1665,13 +1645,9 @@ fn with_reachable_call_layouts<R>(
             },
         );
     }
-    let mut layouts = CallReachLayouts {
-        types: Rc::new(layout),
-        lanes: [None, None],
-    };
-    let projected = project(&mut layouts);
-    cache.insert(roots, layouts);
-    Ok(projected)
+    let layout = Rc::new(layout);
+    cache.insert(roots, Rc::clone(&layout));
+    Ok(layout)
 }
 
 fn retained_type(
@@ -1718,7 +1694,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) trait MatchInput {
     fn uncertain_effects(&self, _clause: &typed::OpaqueClause) -> Option<&CapturedUncertainty> {
         None
     }
-    fn reach_layout(&self) -> Option<&Rc<ReachLayout>> {
+    fn reach_layout(&self) -> Option<&ReachLayout> {
         None
     }
     fn local_mutable(&self) -> &[bool] {
@@ -1840,7 +1816,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct ReachLayout {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct CapturedReach {
     destination: typed::OpaqueDestination,
-    layout: Rc<ReachLayout>,
+    layout: ReachLayout,
     roots: Vec<EntryCapture>,
     sources: CapturedSources,
     locations: Vec<(TypeId, AddressSet)>,
@@ -1860,6 +1836,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct CapturedResult
     pub slot: usize,
     pub value: CapturedValue,
     pub roots: Option<RootSet>,
+    pub explicit_slot_payload: bool,
     pub derivation: Option<CapturedDerivation>,
 }
 
@@ -1880,7 +1857,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct CapturedPost {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct CorrelatedResultViews {
-    layout: Rc<ReachLayout>,
+    layout: ReachLayout,
     row: u32,
     support: typed::SupportId,
     results: Vec<(usize, TypeId)>,
@@ -1952,6 +1929,56 @@ impl CorrelatedResultViews {
 
 /// Keep independent supports separate; callers need not enumerate their product.
 pub(in crate::compiler_frontend::analysis::borrow_checker) type MatchedLane = Vec<MatchedStratum>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) enum CapturedLane {
+    Single(CapturedPost),
+    Matched(MatchedLane),
+}
+
+impl CapturedPosts for CapturedLane {
+    fn posts(&self) -> impl Iterator<Item = &CapturedPost> {
+        let (single, matched) = match self {
+            Self::Single(post) => (Some(post), &[][..]),
+            Self::Matched(lane) => (None, lane.as_slice()),
+        };
+        single.into_iter().chain(matched.iter().flat_map(|stratum| {
+            stratum
+                .components
+                .iter()
+                .flat_map(|component| component.alternatives.iter())
+        }))
+    }
+
+    fn remap(&mut self, state: &BorrowState, retirement: AllocationRetirement) {
+        match self {
+            Self::Single(post) => post.remap(state, retirement),
+            Self::Matched(lane) => lane.remap(state, retirement),
+        }
+    }
+
+    fn apply_capture(
+        lane: Cow<'_, Self>,
+        state: &mut BorrowState,
+        mutable: &[bool],
+        order: OrderKey,
+    ) -> Result<(Vec<CapturedResult>, PublicationCarriers), InfrastructureFailure> {
+        match lane {
+            Cow::Owned(Self::Single(post)) => {
+                CapturedPost::apply_post(Cow::Owned(post), state, mutable, order)
+            }
+            Cow::Borrowed(Self::Single(post)) => {
+                CapturedPost::apply_post(Cow::Borrowed(post), state, mutable, order)
+            }
+            Cow::Owned(Self::Matched(lane)) => {
+                MatchedLane::apply_capture(Cow::Owned(lane), state, mutable, order)
+            }
+            Cow::Borrowed(Self::Matched(lane)) => {
+                MatchedLane::apply_capture(Cow::Borrowed(lane), state, mutable, order)
+            }
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct MatchedStratum {
@@ -2129,6 +2156,14 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) enum GuardCondition {
 }
 
 impl GuardCondition {
+    fn key(&self) -> (CellId, u8) {
+        match self {
+            Self::Allocation(cell, _) => (*cell, 0),
+            Self::Scalar(cell, _) => (*cell, 1),
+            Self::Binding(wrapper, _) => (CellId::Slot(*wrapper), 2),
+        }
+    }
+
     pub(in crate::compiler_frontend::analysis::borrow_checker) fn apply(
         &self,
         state: &mut BorrowState,
@@ -2296,7 +2331,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_sparse_tuple
     basis: &[typed::Predicate],
     selection: Option<&[typed::SupportId]>,
     mut visit: impl FnMut(
-        &GuardPresentation<'_, I>,
+        InlineVec<GuardCondition>,
         InlineVec<CapturedPost>,
     ) -> Result<(), InfrastructureFailure>,
 ) -> Result<(), InfrastructureFailure> {
@@ -2314,9 +2349,9 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_sparse_tuple
             })
         })
         .collect();
-    let mut emit = |presentation: &GuardPresentation<'_, I>, mut posts: InlineVec<CapturedPost>| {
+    let mut emit = |conditions, mut posts: InlineVec<CapturedPost>| {
         weaken_product_collisions(input.state(), &mut posts);
-        visit(presentation, posts)
+        visit(conditions, posts)
     };
     if active.is_empty() && lane.factors().len() > 1 {
         return visit_sparse_groups(input, lane, basis, selection, &mut emit);
@@ -2327,7 +2362,10 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_sparse_tuple
         basis,
         &active,
         selection,
-        &mut |presentation, _, posts| emit(presentation, posts),
+        &mut |presentation, _, posts| match presentation.exact_conditions() {
+            Some(conditions) => emit(conditions, posts),
+            None => Ok(()),
+        },
     )
 }
 
@@ -2337,7 +2375,7 @@ fn visit_sparse_groups<I: MatchInput>(
     basis: &[typed::Predicate],
     selection: Option<&[typed::SupportId]>,
     visit: &mut impl FnMut(
-        &GuardPresentation<'_, I>,
+        InlineVec<GuardCondition>,
         InlineVec<CapturedPost>,
     ) -> Result<(), InfrastructureFailure>,
 ) -> Result<(), InfrastructureFailure> {
@@ -2345,25 +2383,22 @@ fn visit_sparse_groups<I: MatchInput>(
         return Ok(());
     };
     match groups {
-        InlineVec::Empty => visit(
-            &GuardPresentation {
-                input,
-                entries: FxHashMap::default(),
-            },
-            InlineVec::Empty,
-        ),
+        InlineVec::Empty => visit(InlineVec::Empty, InlineVec::Empty),
         InlineVec::One(group) => visit_sparse_lane(
             input,
             &group,
             basis,
             &[],
             selection,
-            &mut |presentation, _, posts| visit(presentation, posts),
+            &mut |presentation, _, posts| match presentation.exact_conditions() {
+                Some(conditions) => visit(conditions, posts),
+                None => Ok(()),
+            },
         ),
         InlineVec::Many(groups) => {
             let mut tables = Vec::with_capacity(groups.len());
             for group in groups {
-                let mut classes: Vec<(_, SparseGroupRow)> = Vec::new();
+                let mut classes: Vec<SparseGroupRow> = Vec::new();
                 visit_sparse_lane(
                     input,
                     &group,
@@ -2373,8 +2408,8 @@ fn visit_sparse_groups<I: MatchInput>(
                     &mut |presentation, components, posts| {
                         let supports = || components.iter().map(|component| component.support);
                         if let Some(conditions) = presentation.exact_conditions()
-                            && !classes.iter().any(|(before, row)| {
-                                *before == conditions
+                            && !classes.iter().any(|row| {
+                                row.conditions == conditions
                                     && row
                                         .posts
                                         .iter()
@@ -2382,13 +2417,10 @@ fn visit_sparse_groups<I: MatchInput>(
                                         .eq(supports().zip(posts.iter()))
                             })
                         {
-                            classes.push((
+                            classes.push(SparseGroupRow {
                                 conditions,
-                                SparseGroupRow {
-                                    entries: presentation.entries.clone(),
-                                    posts: supports().zip(posts).collect(),
-                                },
-                            ));
+                                posts: supports().zip(posts).collect(),
+                            });
                         }
                         Ok(())
                     },
@@ -2396,15 +2428,15 @@ fn visit_sparse_groups<I: MatchInput>(
                 if classes.is_empty() {
                     return Ok(());
                 }
-                tables.push((0, classes.into_iter().map(|(_, row)| row).collect()));
+                tables.push((0, classes));
             }
-            visit_sparse_group_product(input, tables, visit)
+            visit_sparse_group_product(tables, visit)
         }
     }
 }
 
 struct SparseGroupRow {
-    entries: FxHashMap<typed::PortId, EntryCapture>,
+    conditions: InlineVec<GuardCondition>,
     posts: Vec<(typed::SupportId, CapturedPost)>,
 }
 
@@ -2419,11 +2451,10 @@ thread_local! {
 
 /// A table owns the coalesced rows for one group and its current index.
 /// Only the selected tuple is assembled, in the original product order.
-fn visit_sparse_group_product<I: MatchInput>(
-    input: &I,
+fn visit_sparse_group_product(
     mut tables: Vec<(usize, Vec<SparseGroupRow>)>,
     visit: &mut impl FnMut(
-        &GuardPresentation<'_, I>,
+        InlineVec<GuardCondition>,
         InlineVec<CapturedPost>,
     ) -> Result<(), InfrastructureFailure>,
 ) -> Result<(), InfrastructureFailure> {
@@ -2431,46 +2462,43 @@ fn visit_sparse_group_product<I: MatchInput>(
     SPARSE_TUPLE_STREAM_COUNTS.with(|counts| {
         counts.set((tables.iter().map(|(_, rows)| rows.len()).sum(), 0));
     });
-    let mut presentation = GuardPresentation {
-        input,
-        entries: FxHashMap::default(),
-    };
+    let mut conditions = Vec::new();
     let mut posts = Vec::new();
     loop {
         let last = tables.iter().all(|(index, rows)| *index + 1 == rows.len());
         for (index, rows) in &mut tables {
-            // Port and concrete route incidence already joined any groups
-            // that could condition the same observation.
+            // Substituted route incidence puts every shared condition key in one group.
             if last {
                 let row = rows.pop().expect("each sparse group has a row");
-                presentation.entries.extend(row.entries);
+                conditions.extend(row.conditions);
                 posts.extend(row.posts);
             } else {
                 let row = &rows[*index];
-                presentation.entries.extend(
-                    row.entries
-                        .iter()
-                        .map(|(&port, entry)| (port, entry.clone())),
-                );
+                conditions.extend(row.conditions.iter().cloned());
                 posts.extend(row.posts.iter().cloned());
             }
         }
         // Collision weakening and publication see the same support order
         // as a joint typed product.
         posts.sort_unstable_by_key(|&(support, _)| support);
+        conditions.sort_unstable_by_key(GuardCondition::key);
+        debug_assert!(
+            conditions
+                .windows(2)
+                .all(|pair| pair[0].key() != pair[1].key())
+        );
         #[cfg(test)]
         SPARSE_TUPLE_STREAM_COUNTS.with(|counts| {
             let (buffered, assembled) = counts.get();
             counts.set((buffered, assembled + 1));
         });
         visit(
-            &presentation,
+            conditions.drain(..).collect(),
             posts.drain(..).map(|(_, post)| post).collect(),
         )?;
         if last {
             return Ok(());
         }
-        presentation.entries.clear();
         // The final group changes fastest, as in the typed product.
         for (index, rows) in tables.iter_mut().rev() {
             *index += 1;
@@ -2848,7 +2876,7 @@ fn capture_row(
                 results,
                 row: input.state().call_view_row(post),
                 support,
-                layout: Rc::clone(layout),
+                layout: layout.clone(),
             });
         }
     }
@@ -3336,11 +3364,7 @@ impl<I: MatchInput> GuardPresentation<'_, I> {
                 conditions.push(GuardCondition::Allocation(cell, ids().collect()));
             }
         }
-        conditions.sort_unstable_by_key(|condition| match condition {
-            GuardCondition::Allocation(cell, _) => (*cell, 0),
-            GuardCondition::Scalar(cell, _) => (*cell, 1),
-            GuardCondition::Binding(wrapper, _) => (CellId::Slot(*wrapper), 2),
-        });
+        conditions.sort_unstable_by_key(GuardCondition::key);
         Some(conditions)
     }
 }
@@ -3362,7 +3386,7 @@ impl<I: MatchInput> MatchInput for GuardPresentation<'_, I> {
     fn uncertain_effects(&self, clause: &typed::OpaqueClause) -> Option<&CapturedUncertainty> {
         self.input.uncertain_effects(clause)
     }
-    fn reach_layout(&self) -> Option<&Rc<ReachLayout>> {
+    fn reach_layout(&self) -> Option<&ReachLayout> {
         self.input.reach_layout()
     }
     fn local_mutable(&self) -> &[bool] {
@@ -5269,12 +5293,12 @@ impl CapturedReach {
                         ));
                     } else {
                         receipt.append(state.publish_route_initialisation(
-                            &TypedStore::write_projected(
-                                [fresh.id],
-                                key,
-                                Coverage::Partial,
+                            &TypedStore::write_cells(
+                                AddressSet::from_cells(
+                                    [CellId::Projected(fresh.id, key)],
+                                    Coverage::Partial,
+                                ),
                                 child,
-                                false,
                             ),
                         ));
                     }
@@ -5533,6 +5557,7 @@ fn capture_typed_value(
         slot: 0,
         value,
         roots: transported.and_then(|source| source.roots.clone()),
+        explicit_slot_payload: true,
         derivation,
     })
 }
@@ -5973,6 +5998,20 @@ impl CapturedPost {
         }
     }
 
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn names_current_allocation(
+        &self,
+        state: &BorrowState,
+        local: usize,
+    ) -> bool {
+        let names = |id| state.is_current_allocation_of(id, local);
+        self.results.iter().any(|result| {
+            result.roots.as_ref().is_some_and(|roots| roots.contains(local))
+                || result.value.names_allocation(&names)
+        }) || self.edits.iter().any(|edit| {
+            matches!(edit, CapturedEdit::Cell(store) if store.captures_current(local, &names))
+        })
+    }
+
     pub(in crate::compiler_frontend::analysis::borrow_checker) fn names_wrapper(
         &self,
         wrapper: WrapperId,
@@ -6197,6 +6236,7 @@ impl PostPrefix<'_> {
                         slot,
                         value,
                         roots: None,
+                        explicit_slot_payload: true,
                         derivation: None,
                     });
                 }
@@ -6290,70 +6330,71 @@ impl<'a> CallLane<'a> {
             Self::Opaque(Inputs::Fresh) => false,
         }
     }
-
-    pub(super) fn root_sources(self, slot: usize) -> Option<&'a [usize]> {
-        match self {
-            Self::Lookup => Some(if slot == 0 { &[0] } else { &[] }),
-            _ => match self.opaque_inputs(slot) {
-                Inputs::Fresh => Some(&[]),
-                Inputs::Args(indices) => Some(indices),
-                Inputs::Any => None,
-            },
-        }
-    }
-
-    pub(super) fn derive_result(
-        self,
-        slot: usize,
-        actuals: &CallActuals<'_>,
-        local_count: usize,
-    ) -> RootSet {
-        if matches!(self, Self::Lookup)
-            && slot == 0
-            && let Some(roots) = actuals.derivations.first()
-        {
-            return roots.clone();
-        }
-        RootSet::empty(local_count)
-    }
 }
 
-pub(super) fn call_result_ops(
+pub(super) fn capture_native_post(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     actuals: &mut CallActuals<'_>,
     results: impl Iterator<Item = HirLocalDestination> + Clone,
     lane: CallLane<'_>,
     outcome: InvokeLane,
-) -> Result<Vec<InvokeLayerOp>, BorrowCheckError> {
-    let mut ops = Vec::new();
+    arg_value_roots: &[RootSet],
+) -> Result<CapturedPost, BorrowCheckError> {
+    let mut post = CapturedPost::default();
     let mut opaque = FxHashMap::default();
     let multiple = results.clone().nth(1).is_some();
     for (slot, dest) in results.enumerate() {
-        let Some(ty) = result_type(input, dest)? else {
-            if input.state.has_value_alternatives() {
-                let inputs = lane.opaque_inputs(slot);
-                let opaque = opaque_inputs(&mut opaque, input, actuals, inputs)?;
-                let mut captured = CapturedValue::default();
-                opaque.add_uncertain_dependencies(&mut captured, true);
-                bind_result(&mut ops, dest, captured);
-            }
-            continue;
-        };
+        let mut value = CapturedValue::default();
         let inputs = lane.opaque_inputs(slot);
-        let opaque = opaque_inputs(&mut opaque, input, actuals, inputs)?;
-        let mut values = opaque.values(ty);
-        if opaque.has_inputs()
-            || multiple
-            || matches!(dest, HirLocalDestination::Update(_))
-            || !heap_children(input.context, ty)?.is_empty()
-        {
-            values.extend(opaque.add_result_type(input, ty, outcome, &mut ops)?);
+        if let Some(ty) = result_type(input, dest)? {
+            let opaque = opaque_inputs(&mut opaque, input, actuals, inputs)?;
+            let mut values = opaque.values(ty);
+            if opaque.has_inputs()
+                || multiple
+                || matches!(dest, HirLocalDestination::Update(_))
+                || !heap_children(input.context, ty)?.is_empty()
+            {
+                values.extend(opaque.add_result_type(input, ty, outcome, &mut post.edits)?);
+            }
+            value = CapturedValue::new(values, Vec::new());
+            opaque.add_uncertain_dependencies(&mut value, false);
+        } else if input.state.has_value_alternatives() {
+            let opaque = opaque_inputs(&mut opaque, input, actuals, inputs)?;
+            opaque.add_uncertain_dependencies(&mut value, true);
         }
-        let mut captured = CapturedValue::new(values, Vec::new());
-        opaque.add_uncertain_dependencies(&mut captured, false);
-        bind_result(&mut ops, dest, captured);
+        value.restrict_permission(value.readonly());
+        // Coarse value roots are a may-set, not guaranteed derivation.
+        let roots = match inputs {
+            Inputs::Fresh => None,
+            Inputs::Args(indices) => {
+                let mut roots = RootSet::empty(input.view.local_count());
+                for &index in indices {
+                    let Some(argument) = arg_value_roots.get(index) else {
+                        return Err(input.context.diagnostics.internal_error(format!(
+                            "Borrow checker found out-of-range return-alias index {index} at call site"
+                        )));
+                    };
+                    roots.union_with(argument);
+                }
+                Some(roots)
+            }
+            Inputs::Any => {
+                let mut roots = RootSet::empty(input.view.local_count());
+                for argument in arg_value_roots {
+                    roots.union_with(argument);
+                }
+                Some(roots)
+            }
+        };
+        post.results.push(CapturedResult {
+            slot,
+            value,
+            roots,
+            explicit_slot_payload: false,
+            derivation: None,
+        });
     }
-    Ok(ops)
+    Ok(post)
 }
 
 fn captured_scalar(deps: DependencySet) -> CapturedValue {
@@ -6394,22 +6435,6 @@ fn result_type(
         })
 }
 
-pub(super) fn bind_result(
-    ops: &mut Vec<InvokeLayerOp>,
-    dest: HirLocalDestination,
-    mut value: CapturedValue,
-) {
-    if !value.is_empty() {
-        // Allocation permission is a meet over the possible result values.
-        let readonly = value.readonly();
-        value.restrict_permission(readonly);
-        ops.push(InvokeLayerOp::Bind {
-            local: dest.local(),
-            value,
-        });
-    }
-}
-
 fn heap_type(context: &BorrowTransferContext<'_>, ty: TypeId) -> Result<bool, BorrowCheckError> {
     Ok(classify_hir_type(ty, context.type_environment)?.has_in_place_mutation_surface())
 }
@@ -6418,7 +6443,6 @@ fn heap_type(context: &BorrowTransferContext<'_>, ty: TypeId) -> Result<bool, Bo
 pub(super) struct CallActuals<'a> {
     args: &'a [CallArgumentTransfer],
     entries: InlineVec<Option<CallActual>>,
-    derivations: InlineVec<RootSet>,
 }
 
 struct CallActual {
@@ -6438,30 +6462,11 @@ impl<'a> CallActuals<'a> {
         Self {
             args,
             entries: (0..args.len()).map(|_| None).collect(),
-            derivations: InlineVec::Empty,
         }
     }
 
     pub(super) fn arguments(&self) -> &'a [CallArgumentTransfer] {
         self.args
-    }
-
-    pub(super) fn capture_derivations(
-        &mut self,
-        input: &CallTransferContext<'_, '_, '_, '_, '_, '_>,
-    ) {
-        self.derivations = self
-            .args
-            .iter()
-            .map(|arg| {
-                super::alias_derivation_roots_from_expression(
-                    input.view,
-                    input.state,
-                    input.context.expressions,
-                    arg.argument,
-                )
-            })
-            .collect();
     }
 
     fn argument(
@@ -6582,16 +6587,12 @@ impl<'a> CallActuals<'a> {
                     .content
                     .as_ref()
                     .expect("captured place requests content");
-                let captured = CapturedValue {
-                    values: stored_allocation_values(
-                        input.view.local_mutable,
-                        input.state,
-                        content,
-                        place.permission.wrapper_readonly_source.is_none(),
-                    ),
-                    views: content.views.clone(),
-                    alternatives: content.alternatives.clone(),
-                };
+                let captured = capture_resolved_allocations(
+                    input.view.local_mutable,
+                    input.state,
+                    Cow::Borrowed(content),
+                    place.permission.wrapper_readonly_source.is_none(),
+                );
                 if heap {
                     captured
                 } else {
@@ -6871,7 +6872,7 @@ impl OpaqueInputs {
         input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
         ty: TypeId,
         outcome: InvokeLane,
-        ops: &mut Vec<InvokeLayerOp>,
+        edits: &mut Vec<CapturedEdit>,
     ) -> Result<Vec<StoredValue>, BorrowCheckError> {
         let error = matches!(outcome, InvokeLane::Error);
         let detached = input
@@ -6883,23 +6884,15 @@ impl OpaqueInputs {
         if self.built.insert(ty) {
             for (key, child) in heap_children(input.context, ty)? {
                 let mut unknown = self
-                    .add_result_type(input, child, outcome, ops)?
+                    .add_result_type(input, child, outcome, edits)?
                     .into_iter();
                 let fresh = unknown
                     .next()
                     .expect("every opaque type has a fresh alternative");
-                ops.push(InvokeLayerOp::Contribute {
-                    holder: detached,
-                    key,
-                    value: fresh,
-                });
+                edits.push(opaque_child_store(detached, key, fresh));
                 if self.has_inputs() {
                     for value in self.values(child).into_iter().chain([fresh]).chain(unknown) {
-                        ops.push(InvokeLayerOp::Contribute {
-                            holder: connected,
-                            key,
-                            value,
-                        });
+                        edits.push(opaque_child_store(connected, key, value));
                     }
                 }
             }
@@ -6916,6 +6909,29 @@ impl OpaqueInputs {
         }
         Ok(values)
     }
+}
+
+fn opaque_child_store(holder: AllocId, key: FieldKey, value: StoredValue) -> CapturedEdit {
+    let value = CapturedValue::new(vec![value], Vec::new());
+    let store = if matches!(key, FieldKey::Elem | FieldKey::MapKey) {
+        TypedStore::Family {
+            receivers: SmallSet::One(holder),
+            coverage: Coverage::Partial,
+            update: FamilyUpdate::Extend(
+                key,
+                FamilyMember {
+                    value,
+                    at_most_once: false,
+                },
+            ),
+        }
+    } else {
+        TypedStore::write_cells(
+            AddressSet::from_cells([CellId::Projected(holder, key)], Coverage::Partial),
+            value,
+        )
+    };
+    CapturedEdit::Cell(store)
 }
 
 fn heap_children(

@@ -5,8 +5,9 @@ use super::{AccessFootprint, PlaceUse};
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
     AddressSet, AllocId, BindingSpec, BorrowState, CapturedValue, CellId, Coverage, EntryFamilies,
-    FieldKey, LocalState, ReceiverDependency, Replacement, ResolvedPlace, RootSet, SmallSet,
-    StoredValue, TypedStore, UNKNOWN_ORDER_KEY, ValueAlt, ValueKind, WrapperAge, WrapperId,
+    FamilyMember, FamilyUpdate, FieldKey, LocalState, ReceiverDependency, Replacement,
+    ResolvedPlace, RootSet, SmallSet, StoredValue, TypedStore, UNKNOWN_ORDER_KEY, ValueAlt,
+    ValueKind, WrapperAge, WrapperId,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::InvalidMutableAccessView;
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
@@ -212,14 +213,18 @@ fn sparse_matcher_prunes_repeated_singleton_actuals_before_enumerating_truths() 
         }
     }
 
-    let (state, [a, b, c, d]) = parameter_allocations::<4>();
+    let (mut state, [a, b, c, d]) = parameter_allocations::<4>();
+    state.bind_alloc_ids(0, &[a, b], false);
+    state.bind_alloc_ids(2, &[c, d], false);
     let mut entries = vec![typed_test_either_allocation(a, b)];
+    entries[0].address = Some(state.resolve_cells(0));
     entries.extend(std::iter::repeat_n(
         typed_test_allocation(a, Coverage::Complete),
         32,
     ));
     let unrelated = PortId(entries.len() as u32);
     entries.push(typed_test_either_allocation(c, d));
+    entries[unrelated.0 as usize].address = Some(state.resolve_cells(2));
     let basis: Vec<_> = (0..entries.len() as u32)
         .flat_map(|left| {
             ((left + 1)..entries.len() as u32).map(move |right| {
@@ -238,21 +243,17 @@ fn sparse_matcher_prunes_repeated_singleton_actuals_before_enumerating_truths() 
         &Lane::Returning(Product::default()),
         &basis,
         Some(&[]),
-        |presentation, _| {
-            let [candidate] = presentation
-                .entry(PortId(0))
-                .unwrap()
-                .value
-                .values
-                .as_slice()
-            else {
+        |conditions, _| {
+            let mut successor = state.clone();
+            for condition in conditions {
+                condition.apply(&mut successor);
+            }
+            let ids = successor.local_alloc_ids(0).0;
+            let &[candidate] = ids.as_slice() else {
                 panic!("expected a conditioned actual");
             };
-            values.push(candidate.id);
-            assert_eq!(
-                presentation.entry(unrelated).unwrap(),
-                &entries[unrelated.0 as usize]
-            );
+            values.push(candidate);
+            assert_eq!(successor.local_alloc_ids(2), state.local_alloc_ids(2));
             Ok(())
         },
     )
@@ -363,24 +364,15 @@ fn sparse_matcher_preserves_conditioned_stores_when_widening_exposes_equality() 
         &equal_addition,
         &basis,
         Some(&[]),
-        |presentation, tuple| {
+        |conditions, tuple| {
             assert!(tuple.is_empty());
-            let [holder] = presentation
-                .entry(PortId(0))
-                .unwrap()
-                .value
-                .values
-                .as_slice()
-            else {
-                panic!("reach-only selection must retain the actual refinement");
-            };
             let mut successor = state.clone();
-            for condition in presentation.exact_conditions().unwrap() {
+            for condition in conditions {
                 condition.apply(&mut successor);
             }
             assert_eq!(successor.local_alloc_ids(0).0, [a]);
             assert_eq!(state.local_alloc_ids(0).0.len(), 2);
-            reaching_holders.push(holder.id);
+            reaching_holders.extend(successor.local_alloc_ids(0).0);
             Ok(())
         },
     )
@@ -440,10 +432,10 @@ fn sparse_reach_conditions_covered_wrapper_and_terminal_routes() {
                 &lane,
                 &[equality],
                 Some(&[]),
-                |presentation, posts| {
+                |conditions, posts| {
                     assert!(posts.is_empty());
                     let mut successor = state.clone();
-                    for condition in presentation.exact_conditions().unwrap() {
+                    for condition in conditions {
                         condition.apply(&mut successor);
                     }
                     assert_eq!(successor.resolve_cells(0).definite(), Some(CellId::Slot(a)));
@@ -1152,6 +1144,94 @@ fn independent_guard_arms_only_multiply_distinct_scalar_results() {
 }
 
 #[test]
+fn sparse_group_rows_condition_each_independent_transport() {
+    use super::typed_call::SPARSE_TUPLE_STREAM_COUNTS;
+    use typed::{
+        Component, Guard, IdentityKind, Lane, ObjectRef, PortId, Predicate, Product, ValueSource,
+    };
+
+    let (mut state, [a, b, c, d]) = parameter_allocations::<4>();
+    let mut entries = Vec::new();
+    let mut basis = Vec::new();
+    let factors = [(0, a, b), (2, c, d)]
+        .into_iter()
+        .enumerate()
+        .map(|(slot, (local, first, second))| {
+            state.bind_alloc_ids(local, &[first, second], false);
+            let actual = PortId(entries.len() as u32);
+            let guard_left = PortId(actual.0 + 1);
+            let guard_right = PortId(actual.0 + 2);
+            let ty = Some(TypeId(slot as u32));
+            entries.push(EntryCapture {
+                ty,
+                address: Some(state.resolve_cells(local)),
+                ..typed_test_either_allocation(first, second)
+            });
+            entries.extend([first, second].map(|id| EntryCapture {
+                ty,
+                ..typed_test_allocation(id, Coverage::Partial)
+            }));
+            let equal = Predicate::Equal(IdentityKind::Allocation, guard_left, guard_right);
+            basis.push(equal);
+            let post = typed::Post {
+                results: vec![(
+                    slot,
+                    typed_test_value(ValueSource::Allocation(ObjectRef::Entry(actual))),
+                )],
+                ..Default::default()
+            };
+            Lane::guarded(
+                Guard::new([(equal, true)]).unwrap(),
+                Product::new(vec![Component {
+                    support: typed::SupportId(slot as u32),
+                    alternatives: vec![post],
+                }])
+                .unwrap(),
+            )
+        })
+        .collect();
+    let lane = Lane::compose_supports(factors);
+    assert_eq!(lane.factors().len(), 2);
+    let mut rows = Vec::new();
+    SPARSE_TUPLE_STREAM_COUNTS.with(|counts| counts.set((0, 0)));
+    visit_sparse_tuples(
+        &typed_test_input(&state, &entries),
+        &lane,
+        &basis,
+        None,
+        |conditions, posts| {
+            assert_eq!(conditions.len(), 2);
+            let mut successor = state.clone();
+            for condition in conditions {
+                condition.apply(&mut successor);
+            }
+            let pair = [0, 2].map(|local| {
+                let ids = successor.local_alloc_ids(local).0;
+                let &[id] = ids.as_slice() else {
+                    panic!("each transported cell has one selected value")
+                };
+                id
+            });
+            assert_eq!(posts.len(), pair.len());
+            for (post, id) in posts.iter().zip(pair) {
+                assert_eq!(
+                    post.results[0].value.values,
+                    [StoredValue { id, writable: true }]
+                );
+            }
+            rows.push(pair);
+            Ok(())
+        },
+    )
+    .unwrap();
+    SPARSE_TUPLE_STREAM_COUNTS.with(|counts| assert_eq!(counts.get(), (4, 4)));
+    rows.sort_unstable();
+    let mut expected = [[a, c], [a, d], [b, c], [b, d]];
+    expected.sort_unstable();
+    assert_eq!(rows, expected);
+}
+
+#[test]
 fn collapsed_elements_do_not_prove_a_guarded_cell_equality() {
     use typed::{Guard, IdentityKind, PortId, Predicate, ScalarSource, ValueSource};
     let (state, [holder]) = parameter_allocations::<1>();
@@ -1551,14 +1631,13 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
         BindingEdit, CapturedUncertainty, ReachLayout, ReachType,
     };
     use crate::compiler_frontend::canonical_type_identity::CanonicalBuiltinType;
-    use std::rc::Rc;
     use typed::{
         CellPort, CellPost, ObjectRef, OpaqueClause, OpaqueDestination, OpaqueSource,
         OpaqueSources, PortId, ReachBound, ReachKind, ValueSource,
     };
     struct Input<'a> {
         captures: ExplicitMatchInput<'a>,
-        layout: &'a Rc<ReachLayout>,
+        layout: &'a ReachLayout,
     }
     impl MatchInput for Input<'_> {
         fn state(&self) -> &BorrowState {
@@ -1576,7 +1655,7 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
         fn uncertain_effects(&self, clause: &OpaqueClause) -> Option<&CapturedUncertainty> {
             self.captures.uncertain_effects(clause)
         }
-        fn reach_layout(&self) -> Option<&Rc<ReachLayout>> {
+        fn reach_layout(&self) -> Option<&ReachLayout> {
             Some(self.layout)
         }
         fn local_mutable(&self) -> &[bool] {
@@ -1598,7 +1677,7 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
     let stored = |id| StoredValue { id, writable: true };
     publish_projected_fixture(&mut state, root, edge, &[stored(original)]);
     let scalar = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool);
-    let layout = Rc::new(ReachLayout {
+    let layout = ReachLayout {
         types: [
             (
                 TypeId(0),
@@ -1629,7 +1708,7 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
         .collect::<rustc_hash::FxHashMap<_, _>>()
         .into(),
         error: false,
-    });
+    };
     let mut replacement_capture = typed_test_allocation(replacement, Coverage::Complete);
     replacement_capture.ty = Some(TypeId(1));
     let dep = ReceiverDependency {
@@ -2080,17 +2159,26 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
             sibling.alternatives,
             with_loan(replacement, replacement).alternatives
         );
-        branch.publish_store(
-            &TypedStore::write_projected(
-                [left],
-                key,
-                Coverage::Complete,
-                with_loan(outside, outside),
-                false,
-            ),
-            20,
-            None,
-        );
+        let value = with_loan(outside, outside);
+        let store = if family_member {
+            TypedStore::Family {
+                receivers: SmallSet::One(left),
+                coverage: Coverage::Complete,
+                update: FamilyUpdate::Extend(
+                    key,
+                    FamilyMember {
+                        value,
+                        at_most_once: false,
+                    },
+                ),
+            }
+        } else {
+            TypedStore::write_cells(
+                AddressSet::from_cells([CellId::Projected(left, key)], Coverage::Complete),
+                value,
+            )
+        };
+        branch.publish_store(&store, 20, None);
         let updated = load(&branch, right);
         assert_eq!(updated.ids, [replacement, outside]);
         assert!(
@@ -2465,13 +2553,17 @@ fn typed_lane_matches_inlined_transfer_on_both_outcomes() {
     let keys = [FieldKey::Elem, FieldKey::MapKey];
     for key in keys {
         predecessor.publish_store(
-            &TypedStore::write_projected(
-                [holder],
-                key,
-                Coverage::Complete,
-                captured(old.clone()),
-                true,
-            ),
+            &TypedStore::Family {
+                receivers: SmallSet::One(holder),
+                coverage: Coverage::Complete,
+                update: FamilyUpdate::Extend(
+                    key,
+                    FamilyMember {
+                        value: captured(old.clone()),
+                        at_most_once: true,
+                    },
+                ),
+            },
             0,
             None,
         );
@@ -4581,11 +4673,9 @@ fn escaped_slot_retains_prior_address_but_pristine_definition_does_not_retire() 
     assert_eq!(state.resolve_cells(0).definite(), Some(slot(0)));
 
     assert!(state.has_pristine_alloc_binding(2));
-    assert!(
-        state
-            .rebind_local_after_capture(2, fresh_slot(), 1, Some(2), true)
-            .is_none(),
-    );
+    assert!(state.can_publish_first_definition(2));
+    state.rebind_local(2, fresh_slot(), 1);
+    assert!(!state.has_wrapped_binding(2));
     assert_eq!(state.resolve_cells(2).definite(), Some(slot(2)));
 }
 
@@ -5020,7 +5110,17 @@ fn setting_and_clearing_entries_do_not_replace_the_receiver_slot() {
         entry.record_constructed_value(receiver, key, &capture(&old), true);
         entry.record_constructed_value(replacement, key, &capture(&new), true);
         let receipt = entry.publish_store(
-            &TypedStore::write_projected([receiver], key, Coverage::Complete, capture(&new), true),
+            &TypedStore::Family {
+                receivers: SmallSet::One(receiver),
+                coverage: Coverage::Complete,
+                update: FamilyUpdate::Extend(
+                    key,
+                    FamilyMember {
+                        value: capture(&new),
+                        at_most_once: true,
+                    },
+                ),
+            },
             1,
             None,
         );
@@ -5396,6 +5496,99 @@ probe |flag Bool| -> I32:\n\
         "owned.a.push",
         InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
     );
+}
+
+#[test]
+fn an_observer_only_candidate_survives_a_disjoint_plain_origin_candidate() {
+    use super::conflicts::validate_call_access;
+    use super::{AccessCheckContext, BlockTransferStats, StatementAccessTracker};
+    use crate::compiler_frontend::analysis::borrow_checker::engine::BorrowChecker;
+
+    let fixture = PreparedHirFixture::new(
+        "probe |writer ~{I32}, dual {I32}, observer {I32}| -> I32:\n\
+             ~writer.push(4)\n\
+             return dual.length() + observer.length()\n;",
+    );
+    let module = &fixture.hir;
+    let function = module
+        .functions
+        .iter()
+        .find(|function| function.params.len() == 3)
+        .unwrap();
+    let checker = BorrowChecker::new(
+        module,
+        &module.type_environment,
+        &fixture.packages,
+        &fixture.paths,
+        &fixture.strings,
+    );
+    let blocks = checker.collect_reachable_blocks(function).unwrap();
+    let layout = checker.build_function_layout(function, &blocks).unwrap();
+    let [writer, dual, observer] =
+        std::array::from_fn(|slot| layout.index_of(function.params[slot]).unwrap());
+    assert!(dual < observer);
+    let context = checker.transfer_context(function.id);
+    let count = layout.local_count();
+    let mut state = BorrowState::new_uninitialized(count);
+    for local in [writer, dual, observer] {
+        state.initialize_parameter(local);
+    }
+    let unrelated = state.local_alloc_ids(writer).0[0];
+    let target = state.local_alloc_ids(dual).0[0];
+    assert_eq!(state.alloc_origin_local(target), Some(dual));
+    let access = graph_access(target, Vec::new(), PlaceUse::WriteEntries);
+    for dual_conflicts in [false, true] {
+        state.bind_alloc_ids(
+            dual,
+            &[if dual_conflicts { target } else { unrelated }],
+            false,
+        );
+        state.bind_alloc_ids(observer, &[target], false);
+        for local in [dual, observer] {
+            assert!(
+                state
+                    .allocation_observer_locals()
+                    .any(|observer| observer == local)
+            );
+            assert!(!state.has_wrapped_binding(local));
+            assert!(state.binding(local).value_roots().is_empty());
+        }
+        let check = AccessCheckContext {
+            context: &context,
+            layout: &layout,
+            state: &state,
+            block_id: function.entry,
+            tracker: &mut StatementAccessTracker::new(count),
+            location: None,
+            span: None,
+            stats: &mut BlockTransferStats::default(),
+            actor_index_hint: Some(writer),
+            current_order: 0,
+        };
+        let draft = validate_call_access(&check, &access, None)
+            .expect_err("an overlapping live observer must be rejected")
+            .into_draft_or_infrastructure()
+            .expect("typed borrow diagnostic");
+        let bag = compact_bag_for_test(DiagnosticBag::from(draft), None);
+        let report = bag
+            .first()
+            .unwrap()
+            .family_view::<InvalidMutableAccessView>()
+            .unwrap();
+        assert_eq!(
+            report.reason,
+            InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess
+        );
+        let conflicting = if dual_conflicts { dual } else { observer };
+        assert_eq!(
+            report.related_place.map(|place| place.diagnostic_place()),
+            Some(
+                context
+                    .diagnostics
+                    .local_place(layout.local_ids[conflicting])
+            ),
+        );
+    }
 }
 
 #[test]

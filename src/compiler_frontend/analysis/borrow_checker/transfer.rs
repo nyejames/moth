@@ -13,8 +13,7 @@ pub(super) mod facts;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::analysis::borrow_checker::diagnostics::BorrowDiagnostics;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    AllocId, BorrowState, CapturedValue, CellId, FieldKey, FunctionLayout, LocalState, RootSet,
-    SmallSet, StoredValue, TypedStore,
+    AllocId, BorrowState, CellId, FieldKey, FunctionLayout, RootSet, SmallSet,
 };
 #[cfg(any(test, feature = "show_borrow_checker"))]
 use crate::compiler_frontend::analysis::borrow_checker::types::BorrowStateSnapshot;
@@ -147,26 +146,82 @@ impl<T> IntoIterator for InlineVec<T> {
     }
 }
 
-/// Pending replay inputs retain first-arrival order. A singleton does not
-/// need hashing, and only blocks that may revisit keep processed keys alive.
+const INLINE_REPLAY_STATES: usize = 3;
+
+pub(super) enum PendingReplayStates {
+    Inline([Option<Rc<BorrowState>>; INLINE_REPLAY_STATES]),
+    Many(Vec<Rc<BorrowState>>),
+}
+
+impl Default for PendingReplayStates {
+    fn default() -> Self {
+        Self::Inline(Default::default())
+    }
+}
+
+impl PendingReplayStates {
+    fn push(&mut self, state: Rc<BorrowState>) {
+        match self {
+            Self::Inline(inline) => {
+                if let Some(empty) = inline.iter_mut().find(|slot| slot.is_none()) {
+                    *empty = Some(state);
+                } else {
+                    let mut states = Vec::with_capacity(inline.len() * 2);
+                    states.extend(inline.iter_mut().filter_map(Option::take));
+                    states.push(state);
+                    *self = Self::Many(states);
+                }
+            }
+            Self::Many(states) => states.push(state),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        matches!(self, Self::Inline([None, ..]))
+    }
+}
+
+impl IntoIterator for PendingReplayStates {
+    type Item = Rc<BorrowState>;
+    type IntoIter = std::iter::Chain<
+        std::iter::Flatten<std::array::IntoIter<Option<Rc<BorrowState>>, INLINE_REPLAY_STATES>>,
+        std::vec::IntoIter<Self::Item>,
+    >;
+
+    fn into_iter(self) -> Self::IntoIter {
+        let (inline, many) = match self {
+            Self::Inline(inline) => (inline, Vec::new()),
+            Self::Many(states) => (Default::default(), states),
+        };
+        inline.into_iter().flatten().chain(many)
+    }
+}
+
+/// Pending replay inputs retain first-arrival order. Small acyclic sets use
+/// exact equality; recurring blocks keep processed keys alive.
 #[derive(Default)]
 pub(super) struct ReplayStates {
-    pending: InlineVec<Rc<BorrowState>>,
+    pending: PendingReplayStates,
     seen: FxHashSet<Rc<BorrowState>>,
 }
 
 impl ReplayStates {
     pub(super) fn insert(&mut self, state: Rc<BorrowState>, revisits: bool) -> bool {
-        if !revisits && self.seen.is_empty() {
-            if let InlineVec::One(first) = &self.pending {
-                if first == &state {
-                    return false;
+        if !revisits
+            && self.seen.is_empty()
+            && let PendingReplayStates::Inline(inline) = &mut self.pending
+        {
+            for slot in inline.iter_mut() {
+                match slot {
+                    Some(prior) if *prior == state => return false,
+                    Some(_) => continue,
+                    None => {
+                        *slot = Some(state);
+                        return true;
+                    }
                 }
-                self.seen.insert(Rc::clone(first));
-            } else {
-                self.pending.push(state);
-                return true;
             }
+            self.seen.extend(inline.iter().flatten().cloned());
         }
         if !self.seen.insert(Rc::clone(&state)) {
             return false;
@@ -175,18 +230,18 @@ impl ReplayStates {
         true
     }
 
-    pub(super) fn take_pending(&mut self) -> InlineVec<Rc<BorrowState>> {
+    pub(super) fn take_pending(&mut self) -> PendingReplayStates {
         std::mem::take(&mut self.pending)
     }
 
-    pub(super) fn into_pending(self) -> InlineVec<Rc<BorrowState>> {
+    pub(super) fn into_pending(self) -> PendingReplayStates {
         self.pending
     }
 }
 
 impl IntoIterator for ReplayStates {
     type Item = Rc<BorrowState>;
-    type IntoIter = <InlineVec<Self::Item> as IntoIterator>::IntoIter;
+    type IntoIter = <PendingReplayStates as IntoIterator>::IntoIter;
 
     fn into_iter(self) -> Self::IntoIter {
         self.into_pending().into_iter()
@@ -473,7 +528,7 @@ fn transfer_sparse_positions(
     positions: impl Iterator<Item = (usize, bool)>,
 ) -> Result<InlineVec<(Rc<BorrowState>, InvokeTransfer)>, BorrowCheckError> {
     assert_eq!(block.statements.len(), view.statement_orders.len());
-    let mut states = InlineVec::One(state);
+    let mut states = PendingReplayStates::Inline([Some(state), None, None]);
     for (position, schedule_only) in positions {
         let statement = &block.statements[position];
         let order = view.statement_orders[position];
@@ -620,21 +675,6 @@ pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) struct Vali
     pub value_facts: &'facts mut ValueFactBuffer,
 }
 
-/// An allocation-layer effect captured before retiring a call's result bindings.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum InvokeLayerOp {
-    Store(TypedStore),
-    Contribute {
-        holder: AllocId,
-        key: FieldKey,
-        value: StoredValue,
-    },
-    Bind {
-        local: LocalId,
-        value: CapturedValue,
-    },
-}
-
 #[derive(Debug, Clone, Copy)]
 pub(super) enum InvokeLane {
     Success,
@@ -680,12 +720,8 @@ pub(super) struct SparseCall {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct InvokeLaneTransfer {
-    pub typed: Option<CapturedCallBatch<typed_call::MatchedLane>>,
+    pub captured: Option<CapturedCallBatch<typed_call::CapturedLane>>,
     pub sparse: Option<SparseCall>,
-    pub results: Vec<(LocalId, LocalState)>,
-    pub operations: Vec<InvokeLayerOp>,
-    pub member_reads: Demand,
-    pub checkpoints: Vec<ObservationCheckpoint>,
     pub unreachable: bool,
 }
 
@@ -697,15 +733,9 @@ pub(super) struct InvokeTransfer {
 
 impl InvokeTransfer {
     pub(super) fn is_empty(&self) -> bool {
-        [&self.success, &self.error].into_iter().all(|lane| {
-            lane.results.is_empty()
-                && lane.typed.is_none()
-                && lane.sparse.is_none()
-                && lane.operations.is_empty()
-                && lane.member_reads.is_empty()
-                && lane.checkpoints.is_empty()
-                && !lane.unreachable
-        })
+        [&self.success, &self.error]
+            .into_iter()
+            .all(|lane| lane.captured.is_none() && lane.sparse.is_none() && !lane.unreachable)
     }
 }
 

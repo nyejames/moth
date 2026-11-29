@@ -288,53 +288,6 @@ struct AssignmentAcquisition {
     resolved: PlaceResolution,
 }
 
-/// Check the planned pre-state accesses before publishing any store or role change.
-fn transfer_assign_target(
-    context: &mut AssignTransferContext<'_, '_>,
-    target: &HirPlace,
-    value: HirValueId,
-    is_definition: bool,
-    local_index: Option<usize>,
-    pristine_definition: Option<usize>,
-) -> Result<(), BorrowCheckError> {
-    let transfer = context.context;
-    let layout = context.layout;
-    let Some(local) = local_index else {
-        return Err(transfer.diagnostics.internal_error(format!(
-            "Assignment target local '{}' is not in the active function layout",
-            transfer.diagnostics.local_name(target.root)
-        )));
-    };
-    if !is_definition {
-        require_initialized_update_target(
-            layout,
-            context.state,
-            local,
-            &transfer.diagnostics,
-            context.span.or(context.location),
-        )?;
-    }
-
-    let values = LayerValueContext {
-        context: transfer,
-        view: OperationView::from_layout(layout),
-        block_id: context.block_id,
-        materialise_contents: false,
-        materialise_replacement: false,
-    };
-    let plan = plan_assignment(&values, context.state, target, value, is_definition, local)?;
-    check_assignment(context, target, value, &plan)?;
-    publish_assignment(
-        &values,
-        context.state,
-        &mut context.stats.observations,
-        context.current_order,
-        value,
-        plan,
-        pristine_definition,
-    )
-}
-
 fn plan_assignment(
     values: &LayerValueContext<'_, '_>,
     state: &BorrowState,

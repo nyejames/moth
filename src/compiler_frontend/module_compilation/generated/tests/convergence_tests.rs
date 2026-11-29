@@ -1904,12 +1904,17 @@ fn generated_row_preflights_the_transaction_and_all_mirrors_before_notifying() {
     assert_eq!(caller_id, FunctionId(0));
     assert!(settled.metadata.pending().is_empty());
 
-    for (stale_root, stale_mirror) in [(true, false), (false, true), (false, false)] {
-        let root_prior = if stale_root { &stale } else { &old };
-        let mirror_prior = if stale_mirror { &stale } else { &old };
+    for (root_prior, base_prior, mirror_prior, rejected) in [
+        (&stale, &old, &old, true),
+        (&old, &old, &stale, true),
+        (&old, &old, &old, false),
+        (&widened, &old, &widened, false),
+        (&widened, &widened, &old, false),
+        (&widened, &widened, &widened, false),
+    ] {
         let mut base = fixture.hir.hir_module.clone();
         base.generated_call_summaries
-            .insert(provider.clone(), old.clone());
+            .insert(provider.clone(), base_prior.clone());
         let mut base_report = settled.clone();
 
         let published = PublishedBoundary::empty();
@@ -1965,7 +1970,6 @@ fn generated_row_preflights_the_transaction_and_all_mirrors_before_notifying() {
             &graph,
             source,
         );
-        let rejected = stale_root || stale_mirror;
         if rejected {
             let error = result.expect_err("publication must reject loss of a retained store");
             assert!(error.message.contains("typed call postconditions narrowed"));
@@ -1978,15 +1982,18 @@ fn generated_row_preflights_the_transaction_and_all_mirrors_before_notifying() {
         );
         assert_eq!(
             &base.generated_call_summaries[&provider],
-            if rejected { &old } else { &widened },
+            if rejected { base_prior } else { &widened },
         );
         let caller_executable = &transaction.sidecar(&caller).module.executable;
         assert_eq!(
             &caller_executable.hir.generated_call_summaries[&provider],
             if rejected { mirror_prior } else { &widened },
         );
-        for report in [&base_report, &caller_executable.borrow_analysis] {
-            if rejected {
+        for (report, prior) in [
+            (&base_report, base_prior),
+            (&caller_executable.borrow_analysis, mirror_prior),
+        ] {
+            if rejected || prior == &widened {
                 assert!(report.metadata.pending().is_empty());
             } else {
                 assert_eq!(

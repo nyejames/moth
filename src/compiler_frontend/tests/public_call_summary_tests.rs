@@ -8,11 +8,23 @@ use super::super::public_call_summary::{
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
+use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::definitions::{FieldDefinition, StructTypeDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::NominalTypeId;
+use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::hir::ids::{FieldId, StructId};
 use crate::compiler_frontend::hir::structs::{HirField, HirStruct};
+use crate::compiler_frontend::public_interface::{
+    ConcreteCallSummaryRecord, LocalPublicInterface, PublicCallableReturnContract,
+    PublicDeclarationRecord, PublicDeclarationSemantics, PublicFunctionCategory,
+    PublicFunctionSemantics, PublicInterfaceDraft, PublicParameterContract,
+    PublicParameterTypeSlot, PublicSemanticInterface, SourceProviderDependencySet,
+};
+use crate::compiler_frontend::semantic_identity::{
+    ModuleRootRole, OriginDeclarationId, OriginFunctionId, OriginTypeCategory, OriginTypeId,
+    StableModuleOriginIdentity, StablePackageIdentity,
+};
 use crate::compiler_frontend::symbols::path_interner::PathId;
 
 use super::super::public_call_summary::typed::{
@@ -492,6 +504,91 @@ fn formerly_independent_stores_keep_all_four_joint_rows() {
 }
 
 #[test]
+fn typed_shallow_validation_rejects_an_invalid_edge_before_an_unavailable_provider_path() {
+    let module = |name: &str| {
+        StableModuleOriginIdentity::from_portable_path(
+            StablePackageIdentity::project_local(name),
+            name.to_owned(),
+            ModuleRootRole::Normal,
+        )
+    };
+    let module_origin = module("caller");
+    let origin = OriginFunctionId::new_free(module_origin.clone(), "stop".to_owned());
+    let provider_type = CanonicalTypeIdentity::SourceNominal(OriginTypeId::new(
+        module("provider"),
+        "Record".to_owned(),
+        OriginTypeCategory::Struct,
+    ));
+    let shared = PublicCallParameterAccess::Shared;
+    let draft = PublicInterfaceDraft {
+        module_origin,
+        export_bindings: vec![],
+        export_diagnostic_provenance: vec![],
+        binding_exports: vec![],
+        declarations: vec![PublicDeclarationRecord {
+            origin: OriginDeclarationId::Function(origin.clone()),
+            synthetic_interface_provenance: Default::default(),
+            semantics: PublicDeclarationSemantics::Function(PublicFunctionSemantics {
+                evaluation: CallableEvaluation::Runtime,
+                category: PublicFunctionCategory::ConcreteLocal,
+                parameters: [
+                    CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool),
+                    provider_type,
+                ]
+                .into_iter()
+                .map(|type_identity| PublicParameterTypeSlot {
+                    name: None,
+                    type_identity,
+                    access: shared,
+                    folded_default: None,
+                    contract: PublicParameterContract::Value,
+                })
+                .collect(),
+                return_contract: PublicCallableReturnContract::Never,
+            }),
+        }],
+        reusable_evidence: vec![],
+    };
+    let close = |ports| {
+        PublicSemanticInterface::close_from_local(
+            LocalPublicInterface {
+                draft: draft.clone(),
+                concrete_call_summaries: vec![ConcreteCallSummaryRecord {
+                    origin: origin.clone(),
+                    summary: summary(
+                        vec![parameter(shared, PublicCallMutationEffect::NoWrite); 2],
+                        FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+                            ports,
+                            ..Default::default()
+                        })),
+                    ),
+                }],
+            },
+            &SourceProviderDependencySet::default(),
+            &ExternalPackageRegistry::default(),
+        )
+    };
+    let mut ports = vec![
+        EntryPort::Value {
+            parameter: 0,
+            path: Box::new([]),
+        },
+        EntryPort::Value {
+            parameter: 1,
+            path: Box::new([CallField::Field(0)]),
+        },
+    ];
+    close(ports.clone()).expect("defer a missing provider layout on its own");
+    ports.insert(0, EntryPort::Edge(PortId(1), CallField::Elem));
+    let error = close(ports).expect_err("reject the edge whose holder is a scalar");
+    assert!(
+        error
+            .message
+            .contains("typed entry port has no declaration endpoint")
+    );
+}
+
+#[test]
 fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
     use super::super::canonical_type_identity::{
         CanonicalBuiltinType as Builtin, CanonicalTypeIdentity as Type,
@@ -500,10 +597,11 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
     use super::super::public_call_summary::typed::{FamilyPort, FamilyPost, Layout, Occurrence};
     let boolean = || Type::Builtin(Builtin::Bool);
     let string = || Type::Builtin(Builtin::String);
-    struct FixtureLayout(Type);
+    struct FixtureLayout(Type, std::cell::Cell<usize>);
     impl Layout for FixtureLayout {
         type Type = Type;
         fn parameter(&self, parameter: usize) -> Option<CallEndpoint<Type>> {
+            self.1.set(self.1.get() + 1);
             match parameter {
                 0 => self.stable(&self.0),
                 1 => self.stable(&Type::Builtin(Builtin::Bool)),
@@ -541,7 +639,7 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
         key: Box::new(string()),
         value: Box::new(boolean()),
     };
-    let layout = FixtureLayout(map);
+    let layout = FixtureLayout(map, Default::default());
     let path = |fields: &[CallField]| EntryPort::Value {
         parameter: 0,
         path: fields.into(),
@@ -590,6 +688,36 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
         ..Default::default()
     };
     assert!(facts(post.clone()).validate_layout(&shape, &layout).is_ok());
+
+    let forward_ports = [EntryPort::Edge(PortId(1), CallField::Elem), path(&[])];
+    let forward_shape = Shape {
+        ports: &forward_ports,
+        ..shape
+    };
+    layout.1.set(0);
+    facts(Post {
+        coverage: Coverage::Unresolved(vec![OpaqueClause {
+            destination: OpaqueDestination::Location(OutputPort::Result(0)),
+            sources: OpaqueSources {
+                values: vec![OpaqueSource::Reach(ReachBound {
+                    roots: vec![PortId(0)],
+                    region: ReachKind::Cell,
+                    types: vec![boolean()],
+                })],
+                loans: vec![ReceiverDependency::Known(vec![ObjectRef::Entry(PortId(1))])],
+                ..Default::default()
+            },
+        }]),
+        ..Default::default()
+    })
+    .validate_layout(&forward_shape, &layout)
+    .unwrap();
+    assert_eq!(
+        layout.1.get(),
+        1,
+        "the edge and loan share the resolved holder"
+    );
+
     post.results[0].1 = scalar(ScalarSource::EntryValue(PortId(2)));
     assert!(
         facts(post.clone())
@@ -980,6 +1108,57 @@ fn reach_arm(predicate: Predicate, truth: bool) -> Lane {
 }
 
 #[test]
+fn typed_guard_only_walk_matches_product_paths_without_joining_factors() {
+    let a = Predicate::Writable(PortId(2));
+    let b = Predicate::Writable(PortId(3));
+    let factor = |predicate, support| {
+        Lane::guarded(
+            Guard::new([(predicate, true)]).unwrap(),
+            Product::new(vec![Component {
+                support: SupportId(support),
+                alternatives: vec![binary_effect(support)],
+            }])
+            .unwrap(),
+        )
+    };
+    let left = factor(a, 0);
+    let right = factor(b, 1);
+    let prefix = left.append_reach(right.clone());
+    let observe = |test| Ok::<_, &str>((test == b).then_some(true));
+    let mut paths = Vec::new();
+    Lane::visit_compatible_guards([&left, &right], observe, |path| {
+        paths.push(path.to_vec());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(paths, [vec![(a, true), (b, true)]]);
+
+    for (lane, expected) in [(&left, 1), (&prefix, 2)] {
+        lane.visit_compatible(observe, |path, product| {
+            assert_eq!(path, &paths[0][..expected]);
+            assert_eq!(product.components().len(), expected);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            Lane::visit_compatible_guards([lane], observe, |path| {
+                assert_eq!(path, &paths[0][..expected]);
+                Err("early stop")
+            }),
+            Err("early stop"),
+        );
+    }
+    assert_eq!(
+        Lane::visit_compatible_guards([&prefix], |_| Err("cannot observe"), |_| Ok(())),
+        Err("cannot observe"),
+    );
+    let mut ports = Vec::new();
+    prefix.visit_entry_ports(|port| ports.push(port));
+    ports.sort_unstable();
+    assert_eq!(ports, [PortId(0), PortId(1), PortId(2), PortId(3)]);
+}
+
+#[test]
 fn typed_factored_supports_keep_interleaved_two_arm_gates_compact() {
     const WIDTH: usize = 12;
     use super::super::public_call_summary::typed::Layout;
@@ -1159,6 +1338,8 @@ fn typed_factored_equality_conflicts_are_jointly_bottom() {
     assert!(!incompatible.can_return());
     let factors: Vec<_> = incompatible.factors().iter().collect();
     assert_eq!(Lane::compose_joint(&factors), Lane::Bottom);
+    Lane::visit_compatible_guards(factors, |_| Ok::<_, &str>(None), |_| Err("impossible arm"))
+        .unwrap();
     let summary = TypedCallAllocationFacts {
         ports: (0..3)
             .map(|parameter| EntryPort::Value {
@@ -1594,6 +1775,19 @@ fn identical_summary_is_an_unchanged_transition() {
 }
 
 #[test]
+fn raw_public_allocation_transition_rejects_equal_malformed_rows() {
+    let malformed = summary(
+        vec![],
+        FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            may_retain: vec![0],
+            ..Default::default()
+        })),
+    );
+    let error = validate_public_call_summary_transition(&malformed, &malformed).unwrap_err();
+    assert!(error.message.contains("invalid executed retention set"));
+}
+
+#[test]
 fn builtin_failure_bit_widens_but_never_narrows() {
     let initial = summary(vec![], known_empty_success());
     let mut escaping = initial.clone();
@@ -1686,6 +1880,12 @@ fn result_slots_and_reachable_lanes_follow_the_callable_contract() {
             .is_err()
     );
     assert!(success.validate(&success.shape(&[], None, false)).is_err());
+    let no_results = summary(vec![], known_empty_success());
+    let single_result = summary(vec![], FunctionReturnAliasSummary::Known(Box::new(success)));
+    for (before, after) in [(&no_results, &single_result), (&single_result, &no_results)] {
+        let error = validate_public_call_summary_transition(before, after).unwrap_err();
+        assert!(error.message.contains("missing result descriptors"));
+    }
 
     let error = TypedCallAllocationFacts {
         support_count: 1,

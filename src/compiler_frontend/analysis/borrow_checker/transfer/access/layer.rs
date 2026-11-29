@@ -16,6 +16,7 @@ use crate::compiler_frontend::analysis::borrow_checker::state::{
 use crate::compiler_frontend::hir::expression_store::HirProjection;
 use crate::compiler_frontend::hir::expressions::{HirVariantCarrier, OPTION_SOME_VARIANT_INDEX};
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
+use std::borrow::Cow;
 
 pub(super) fn projection_key(projection: &HirProjection) -> FieldKey {
     match projection {
@@ -71,22 +72,19 @@ pub(super) fn stored_allocations(
     source_writable: bool,
 ) -> CapturedValue {
     let readonly = !source_writable || resolved.readonly;
-    let mut value = CapturedValue {
-        values: stored_allocation_values(local_mutable, state, &resolved, source_writable),
-        views: resolved.views,
-        alternatives: resolved.alternatives,
-    };
+    let mut value =
+        capture_resolved_allocations(local_mutable, state, Cow::Owned(resolved), source_writable);
     value.restrict_permission(readonly);
     value
 }
 
-pub(super) fn stored_allocation_values(
+pub(super) fn capture_resolved_allocations(
     local_mutable: &[bool],
     state: &BorrowState,
-    resolved: &ResolvedPlace,
+    resolved: Cow<'_, ResolvedPlace>,
     source_writable: bool,
-) -> Vec<StoredValue> {
-    resolved
+) -> CapturedValue {
+    let values = resolved
         .ids
         .iter()
         .map(|&id| StoredValue {
@@ -97,7 +95,16 @@ pub(super) fn stored_allocation_values(
                     .alloc_origin_local(id)
                     .is_none_or(|origin| local_mutable[origin]),
         })
-        .collect()
+        .collect();
+    let (views, alternatives) = match resolved {
+        Cow::Owned(place) => (place.views, place.alternatives),
+        Cow::Borrowed(place) => (place.views.clone(), place.alternatives.clone()),
+    };
+    CapturedValue {
+        values,
+        views,
+        alternatives,
+    }
 }
 
 pub(super) fn isolated_projected_binding(state: &BorrowState, resolved: &PlaceResolution) -> bool {
@@ -184,22 +191,21 @@ pub(super) fn is_heap_value(
     Ok(classify_hir_type(expression.ty, context.type_environment)?.has_in_place_mutation_surface())
 }
 
-/// Each child of a construction with the field it fills.
-fn construction_children(
+/// Visit authored children in storage order, stopping on the first result.
+fn visit_construction_children<T>(
     expressions: &HirExpressionStore,
-    expression_id: HirValueId,
-) -> Vec<(FieldKey, HirValueId)> {
-    match &expressions.expression(expression_id).kind {
+    kind: &HirExpressionKind,
+    mut visit: impl FnMut(FieldKey, HirValueId) -> Option<T>,
+) -> Option<T> {
+    match kind {
         HirExpressionKind::StructConstruct { fields, .. } => expressions
             .struct_fields(*fields)
             .iter()
-            .map(|(field, value)| (FieldKey::Field(field.0), *value))
-            .collect(),
+            .find_map(|(field, value)| visit(FieldKey::Field(field.0), *value)),
         HirExpressionKind::Collection(values) => expressions
             .values(*values)
             .iter()
-            .map(|value| (FieldKey::Elem, *value))
-            .collect(),
+            .find_map(|&value| visit(FieldKey::Elem, value)),
         HirExpressionKind::VariantConstruct {
             variant_index,
             fields,
@@ -213,14 +219,13 @@ fn construction_children(
             .variant_fields(*fields)
             .iter()
             .enumerate()
-            .map(|(index, field)| (payload_key(*variant_index, index), field.value))
-            .collect(),
-        HirExpressionKind::MapLiteral(entries) => expressions
-            .map_entries(*entries)
-            .iter()
-            .flat_map(|entry| [(FieldKey::MapKey, entry.key), (FieldKey::Elem, entry.value)])
-            .collect(),
-        _ => Vec::new(),
+            .find_map(|(index, field)| visit(payload_key(*variant_index, index), field.value)),
+        HirExpressionKind::MapLiteral(entries) => {
+            expressions.map_entries(*entries).iter().find_map(|entry| {
+                visit(FieldKey::MapKey, entry.key).or_else(|| visit(FieldKey::Elem, entry.value))
+            })
+        }
+        _ => None,
     }
 }
 
@@ -239,9 +244,10 @@ pub(super) fn visit_retained_locals(
             visit_retained_locals(expressions, *source, visit);
         }
         kind if kind.is_aggregate_construction() => {
-            for (_, child) in construction_children(expressions, value) {
+            visit_construction_children(expressions, kind, |_, child| {
                 visit_retained_locals(expressions, child, visit);
-            }
+                None::<()>
+            });
         }
         _ => {}
     }
@@ -324,12 +330,13 @@ fn needs_allocation_facts(
             && needs_allocation_facts(context, state, *source)?),
         kind if is_option_none(kind) => Ok(true),
         kind if kind.is_aggregate_construction() => {
-            for (_, child) in construction_children(context.expressions, expression_id) {
-                if needs_allocation_facts(context, state, child)? {
-                    return Ok(true);
+            visit_construction_children(context.expressions, kind, |_, child| {
+                match needs_allocation_facts(context, state, child) {
+                    Ok(false) => None,
+                    result => Some(result),
                 }
-            }
-            Ok(false)
+            })
+            .unwrap_or(Ok(false))
         }
         HirExpressionKind::Copy(_) => Ok(state.has_alloc_edges()),
         _ => Ok(false),
@@ -414,7 +421,8 @@ pub(super) fn stored_values(
                 values.block_id,
                 values.view.block_successors,
             );
-            let _ = capture_construction(values, state, expression_id)?.apply(state, site);
+            let _ = capture_construction(values, state, expression_id, !explicit_fresh)?
+                .apply(state, site);
             Ok(CapturedValue::fresh(site))
         }
         _ if heap && explicit_fresh => Ok(CapturedValue::fresh(state.site_id(
@@ -534,6 +542,7 @@ fn capture_construction(
     values: &LayerValueContext<'_, '_>,
     state: &mut BorrowState,
     expression_id: HirValueId,
+    needs_facts_proved: bool,
 ) -> Result<Construction, BorrowCheckError> {
     let context = values.context;
     let mut captured = Construction::default();
@@ -544,20 +553,32 @@ fn capture_construction(
             0,
         ))]));
     }
-    if !values.materialise_contents && !needs_allocation_facts(context, state, expression_id)? {
+    if !values.materialise_contents
+        && !needs_facts_proved
+        && !needs_allocation_facts(context, state, expression_id)?
+    {
         return Ok(captured);
     }
     // Once a collection lists references, list fresh elements too so removal can count them.
     let list_elements = is_collection_like(kind);
     let track_scalars = list_elements && state.has_value_alternatives();
-    let children = construction_children(context.expressions, expression_id);
-    if values.materialise_contents && list_elements && children.is_empty() {
-        captured.0.push(ConstructionEdge::Absent(FieldKey::Elem));
-        if matches!(kind, HirExpressionKind::MapLiteral(_)) {
-            captured.0.push(ConstructionEdge::Absent(FieldKey::MapKey));
+    if values.materialise_contents {
+        match kind {
+            HirExpressionKind::Collection(values)
+                if context.expressions.values(*values).is_empty() =>
+            {
+                captured.0.push(ConstructionEdge::Absent(FieldKey::Elem));
+            }
+            HirExpressionKind::MapLiteral(entries)
+                if context.expressions.map_entries(*entries).is_empty() =>
+            {
+                captured.0.push(ConstructionEdge::Absent(FieldKey::Elem));
+                captured.0.push(ConstructionEdge::Absent(FieldKey::MapKey));
+            }
+            _ => {}
         }
     }
-    for (key, child) in children {
+    let mut capture_child = |key, child| -> Result<(), BorrowCheckError> {
         if values.materialise_contents {
             let mut value = stored_values(values, state, child, true)?;
             if value.alternatives.is_empty() && !is_heap_value(context, child)? {
@@ -568,11 +589,11 @@ fn capture_construction(
             if !value.is_empty() {
                 captured.0.push(ConstructionEdge::Stored(key, value));
             }
-            continue;
+            return Ok(());
         }
         let child_kind = &context.expressions.expression(child).kind;
         if child_kind.is_aggregate_construction() && !list_elements {
-            let nested = capture_construction(values, state, child)?;
+            let nested = capture_construction(values, state, child, false)?;
             if !nested.0.is_empty() {
                 captured.0.push(ConstructionEdge::Nested(key, nested));
             }
@@ -584,6 +605,12 @@ fn capture_construction(
                     .push(ConstructionEdge::Stored(key, captured_value));
             }
         }
+        Ok(())
+    };
+    if let Some(error) = visit_construction_children(context.expressions, kind, |key, child| {
+        capture_child(key, child).err()
+    }) {
+        return Err(error);
     }
     if track_scalars && !values.materialise_contents {
         let is_dependent = |key| {
@@ -736,7 +763,7 @@ pub(super) fn capture_slot_value(
             capture.explicit_payload = true;
         }
         kind if kind.is_aggregate_construction() => {
-            capture.construction = capture_construction(values, state, value)?;
+            capture.construction = capture_construction(values, state, value, false)?;
         }
         HirExpressionKind::Load(place) if expression.value_kind != ValueKind::Const => {
             let heap = is_heap_value(values.context, value)?;

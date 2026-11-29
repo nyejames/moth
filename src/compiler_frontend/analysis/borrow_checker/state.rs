@@ -175,6 +175,44 @@ impl<T: Copy + Ord> SmallSet<T> {
     }
 }
 
+/// Evidence from the holder of a projected cell, independent of its payload's views.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+struct HolderViews(SmallSet<AllocId>);
+
+impl HolderViews {
+    const UNTRACKED: Self = Self(SmallSet::One(AllocId::MAX));
+
+    fn for_projection(projected: bool) -> Self {
+        if projected {
+            Self::UNTRACKED
+        } else {
+            Self::default()
+        }
+    }
+
+    fn tracked(views: &[AllocId]) -> Self {
+        Self(views.iter().copied().collect())
+    }
+
+    fn tracked_ids(&self) -> &[AllocId] {
+        if *self == Self::UNTRACKED {
+            &[]
+        } else {
+            self.0.as_slice()
+        }
+    }
+
+    fn merge(&mut self, incoming: &Self) {
+        if *incoming == Self::UNTRACKED {
+            *self = Self::UNTRACKED;
+        } else if *self != Self::UNTRACKED {
+            for &view in incoming.tracked_ids() {
+                self.0.insert(view);
+            }
+        }
+    }
+}
+
 /// An operand capture, with address evidence independent of its value provenance.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct AddressSet {
@@ -183,13 +221,10 @@ pub(super) struct AddressSet {
     definite: Option<CellId>,
     all_candidates_known: bool,
     routes: CapturedRoutes,
-    /// Empty for no projection, `UNKNOWN_HOLDER_VIEW` for an untracked projection.
-    holder_views: SmallSet<AllocId>,
+    holder_views: HolderViews,
 }
 
 impl AddressSet {
-    const UNKNOWN_HOLDER_VIEW: AllocId = AllocId::MAX;
-
     pub(super) fn from_cells(cells: impl IntoIterator<Item = CellId>, coverage: Coverage) -> Self {
         let cells = SmallSet::from_iter(cells);
         let untracked_projection = match &cells {
@@ -199,11 +234,7 @@ impl AddressSet {
                 .iter()
                 .any(|cell| matches!(cell, CellId::Projected(..))),
         };
-        let holder_views = if untracked_projection {
-            SmallSet::One(Self::UNKNOWN_HOLDER_VIEW)
-        } else {
-            SmallSet::Empty
-        };
+        let holder_views = HolderViews::for_projection(untracked_projection);
         Self {
             cells,
             coverage,
@@ -220,24 +251,7 @@ impl AddressSet {
 
     /// The projected cell's route remains available after loading its payload or pinning it.
     pub(super) fn holder_views(&self) -> &[AllocId] {
-        if matches!(self.holder_views, SmallSet::One(Self::UNKNOWN_HOLDER_VIEW)) {
-            &[]
-        } else {
-            self.holder_views.as_slice()
-        }
-    }
-
-    fn merge_holder_views(views: &mut SmallSet<AllocId>, incoming: &SmallSet<AllocId>) {
-        if matches!(incoming, SmallSet::Empty) {
-            return;
-        }
-        if matches!(incoming, SmallSet::One(Self::UNKNOWN_HOLDER_VIEW)) {
-            *views = SmallSet::One(Self::UNKNOWN_HOLDER_VIEW);
-        } else if !matches!(views, SmallSet::One(Self::UNKNOWN_HOLDER_VIEW)) {
-            for &view in incoming.as_slice() {
-                views.insert(view);
-            }
-        }
+        self.holder_views.tracked_ids()
     }
 
     pub(super) fn definite(&self) -> Option<CellId> {
@@ -259,14 +273,16 @@ impl AddressSet {
             Coverage::Partial
         };
         self.all_candidates_known = complete;
-        self.definite =
-            match self.cells.as_slice() {
-                [cell @ CellId::Slot(wrapper)] if complete && wrapper.is_singleton() => Some(*cell),
-                [
-                    cell @ CellId::Projected(holder, FieldKey::Field(_) | FieldKey::Payload { .. }),
-                ] if complete && state.alloc_singular(*holder) => Some(*cell),
-                _ => None,
-            };
+        self.certify_current_cell(state);
+    }
+
+    fn certify_current_cell(&mut self, state: &BorrowState) {
+        self.definite = match self.cells() {
+            &[cell] if self.coverage == Coverage::Complete && state.cell_is_exact(cell) => {
+                Some(cell)
+            }
+            _ => None,
+        };
     }
 
     pub(super) fn add_retained_dependencies(&mut self, dependencies: &[ReceiverDependency]) {
@@ -291,6 +307,14 @@ impl AddressSet {
 
     pub(super) fn retained_routes(&self) -> &[(CellId, DependencySet)] {
         &self.routes
+    }
+
+    fn routes_to(&self, cell: CellId) -> impl Iterator<Item = &DependencySet> + Clone {
+        let start = self.routes.partition_point(|(target, _)| *target < cell);
+        self.routes[start..]
+            .iter()
+            .take_while(move |(target, _)| *target == cell)
+            .map(|(_, deps)| deps)
     }
 
     pub(super) fn into_retained_routes(self) -> CapturedRoutes {
@@ -324,7 +348,7 @@ impl AddressSet {
         {
             match cell {
                 CellId::Slot(slot) if slot.is_singleton() => self.definite = Some(*cell),
-                CellId::Projected(_, FieldKey::Field(_) | FieldKey::Payload { .. }) => {
+                CellId::Projected(_, key) if key.is_named_cell() => {
                     self.definite = Some(*cell);
                 }
                 _ => {}
@@ -344,7 +368,7 @@ impl AddressSet {
         for &cell in incoming.cells() {
             self.cells.insert(cell);
         }
-        Self::merge_holder_views(&mut self.holder_views, &incoming.holder_views);
+        self.holder_views.merge(&incoming.holder_views);
         self.routes.extend_from_slice(&incoming.routes);
         self.routes.sort_unstable();
         self.routes.dedup();
@@ -441,11 +465,11 @@ struct BindingRow {
     /// Slot provenance when the local's may-set cannot describe the owned cell on its own.
     slot_roots: Option<RootSet>,
     routes: CapturedRoutes,
-    holder_views: SmallSet<AllocId>,
+    holder_views: HolderViews,
 }
 
 impl BindingRow {
-    fn union_row_alts(&mut self, incoming: &Self) {
+    fn join_explicit(&mut self, incoming: &Self) {
         if !self.routes.is_empty() || !incoming.routes.is_empty() {
             let implicit_routes = |alts: &SmallSet<BindingAlt>| {
                 alts.as_slice()
@@ -469,8 +493,12 @@ impl BindingRow {
             self.routes.sort_unstable();
             self.routes.dedup();
         }
-        AddressSet::merge_holder_views(&mut self.holder_views, &incoming.holder_views);
+        self.holder_views.merge(&incoming.holder_views);
         self.union_alts(incoming.alts.as_slice());
+        self.route_roots.union_with(&incoming.route_roots);
+        if incoming.coverage == Coverage::Partial {
+            self.coverage = Coverage::Partial;
+        }
     }
 
     fn union_alts(&mut self, incoming: &[BindingAlt]) {
@@ -855,7 +883,6 @@ pub(super) struct TypedWrite {
     distinct_occurrence: bool,
     observer: Option<(usize, bool)>,
     slot_roots: Option<RootSet>,
-    batch_receiver: bool,
     explicit_slot_payload: bool,
 }
 
@@ -872,43 +899,6 @@ impl TypedStore {
         }
     }
 
-    pub(super) fn write_projected(
-        holders: impl IntoIterator<Item = AllocId>,
-        key: FieldKey,
-        coverage: Coverage,
-        value: CapturedValue,
-        distinct_occurrence: bool,
-    ) -> Self {
-        if matches!(key, FieldKey::Elem | FieldKey::MapKey) {
-            return Self::Family {
-                receivers: holders.into_iter().collect(),
-                coverage,
-                update: FamilyUpdate::Extend(
-                    key,
-                    FamilyMember {
-                        value,
-                        at_most_once: distinct_occurrence,
-                    },
-                ),
-            };
-        }
-        Self::Write(TypedWrite {
-            addresses: AddressSet::from_cells(
-                holders
-                    .into_iter()
-                    .map(|holder| CellId::Projected(holder, key)),
-                coverage,
-            ),
-            value,
-            replace: Replacement::May,
-            distinct_occurrence,
-            observer: None,
-            slot_roots: None,
-            batch_receiver: true,
-            explicit_slot_payload: false,
-        })
-    }
-
     pub(super) fn write_cells(addresses: AddressSet, value: CapturedValue) -> Self {
         Self::Write(TypedWrite {
             addresses,
@@ -917,7 +907,6 @@ impl TypedStore {
             distinct_occurrence: false,
             observer: None,
             slot_roots: None,
-            batch_receiver: false,
             explicit_slot_payload: false,
         })
     }
@@ -935,7 +924,6 @@ impl TypedStore {
             distinct_occurrence: true,
             observer: (replace == Replacement::Must).then_some((actor, false)),
             slot_roots: None,
-            batch_receiver: false,
             explicit_slot_payload: false,
         })
     }
@@ -953,7 +941,6 @@ impl TypedStore {
             distinct_occurrence: true,
             observer: Some((actor, readonly)),
             slot_roots: None,
-            batch_receiver: false,
             explicit_slot_payload: false,
         })
     }
@@ -1517,8 +1504,13 @@ impl Hash for BorrowState {
     }
 }
 
-fn index_roots(map: &mut BTreeSet<(usize, usize)>, owner: usize, roots: &RootSet, insert: bool) {
-    for root in roots.iter_ones() {
+fn index_roots(
+    map: &mut BTreeSet<(usize, usize)>,
+    owner: usize,
+    roots: impl Iterator<Item = usize>,
+    insert: bool,
+) {
+    for root in roots {
         if insert {
             map.insert((root, owner));
         } else {
@@ -1527,7 +1519,32 @@ fn index_roots(map: &mut BTreeSet<(usize, usize)>, owner: usize, roots: &RootSet
     }
 }
 
+fn narrow_indexed_roots(
+    index: &mut BTreeSet<(usize, usize)>,
+    owner: usize,
+    roots: &mut RootSet,
+    keep: &RootSet,
+) -> bool {
+    if !roots.has_members_outside(keep) {
+        return false;
+    }
+    index_roots(
+        index,
+        owner,
+        roots.iter_ones().filter(|&root| !keep.contains(root)),
+        false,
+    );
+    roots.intersect_with(keep)
+}
+
 impl BorrowState {
+    fn cell_is_exact(&self, cell: CellId) -> bool {
+        match cell {
+            CellId::Slot(wrapper) => wrapper.is_singleton(),
+            CellId::Projected(holder, key) => self.projected_cell_is_exact(holder, key),
+        }
+    }
+
     pub(super) fn held_call_operands(&self) -> impl Iterator<Item = &HeldCallOperand> + '_ {
         self.layer.held_rows().iter().map(|row| &row.operand)
     }
@@ -1763,22 +1780,22 @@ impl BorrowState {
 
     fn set_local_value_roots(&mut self, local: usize, roots: RootSet) {
         let old = std::mem::replace(&mut self.locals[local].value_roots, roots);
-        index_roots(&mut self.value_root_users, local, &old, false);
+        index_roots(&mut self.value_root_users, local, old.iter_ones(), false);
         index_roots(
             &mut self.value_root_users,
             local,
-            &self.locals[local].value_roots,
+            self.locals[local].value_roots.iter_ones(),
             true,
         );
     }
 
     fn set_local_derivation(&mut self, local: usize, roots: RootSet) {
         let old = std::mem::replace(&mut self.locals[local].derived_from_roots, roots);
-        index_roots(&mut self.derivation_users, local, &old, false);
+        index_roots(&mut self.derivation_users, local, old.iter_ones(), false);
         index_roots(
             &mut self.derivation_users,
             local,
-            &self.locals[local].derived_from_roots,
+            self.locals[local].derived_from_roots.iter_ones(),
             true,
         );
     }
@@ -1787,11 +1804,16 @@ impl BorrowState {
         self.value_root_users.clear();
         self.derivation_users.clear();
         for (local, state) in self.locals.iter().enumerate() {
-            index_roots(&mut self.value_root_users, local, &state.value_roots, true);
+            index_roots(
+                &mut self.value_root_users,
+                local,
+                state.value_roots.iter_ones(),
+                true,
+            );
             index_roots(
                 &mut self.derivation_users,
                 local,
-                &state.derived_from_roots,
+                state.derived_from_roots.iter_ones(),
                 true,
             );
         }
@@ -1833,7 +1855,7 @@ impl BorrowState {
     /// a predecessor mask alone says nothing about newly bound locals or unreachable graph rows.
     pub(super) fn needs_visibility_narrowing(&self, visible: &RootSet) -> bool {
         !visible.covers_all(self.locals.len())
-            && (!self.layer_is_empty()
+            && (self.layer_needs_visibility_narrowing(visible)
                 || self.locals.iter().enumerate().any(|(index, local)| {
                     if visible.contains(index) {
                         local.value_roots.has_members_outside(visible)
@@ -1854,18 +1876,41 @@ impl BorrowState {
         if visible_mask.covers_all(self.locals.len()) {
             return;
         }
-        self.narrow_layer(visible_mask);
+        if self.layer_needs_visibility_narrowing(visible_mask) {
+            self.narrow_layer(visible_mask);
+        }
 
         for local_index in 0..self.locals.len() {
             let local = &mut self.locals[local_index];
-            if !visible_mask.contains(local_index) {
-                local.reset();
+            if visible_mask.contains(local_index) {
+                narrow_indexed_roots(
+                    &mut self.value_root_users,
+                    local_index,
+                    &mut local.value_roots,
+                    visible_mask,
+                );
+                narrow_indexed_roots(
+                    &mut self.derivation_users,
+                    local_index,
+                    &mut local.derived_from_roots,
+                    visible_mask,
+                );
             } else {
-                local.value_roots.intersect_with(visible_mask);
-                local.derived_from_roots.intersect_with(visible_mask);
+                index_roots(
+                    &mut self.value_root_users,
+                    local_index,
+                    local.value_roots.iter_ones(),
+                    false,
+                );
+                index_roots(
+                    &mut self.derivation_users,
+                    local_index,
+                    local.derived_from_roots.iter_ones(),
+                    false,
+                );
+                local.reset();
             }
         }
-        self.rebuild_local_incidence();
     }
 
     #[cfg(any(test, feature = "show_borrow_checker"))]
@@ -1898,7 +1943,7 @@ impl BorrowState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct LocalState {
     init: Init,
     // Allocation provenance, never a destination.
@@ -1908,6 +1953,22 @@ pub(super) struct LocalState {
     // in that chain. Joins intersect this set: a path that did not derive from the alias loses
     // the exemption.
     pub derived_from_roots: RootSet,
+}
+
+impl Hash for LocalState {
+    fn hash<H: Hasher>(&self, hasher: &mut H) {
+        // The common root-free local needs just its initialisation and presence bits.
+        let value = !self.value_roots.is_empty();
+        let derivation = !self.derived_from_roots.is_empty();
+        let marker = (self.init as u8) << 2 | u8::from(value) << 1 | u8::from(derivation);
+        marker.hash(hasher);
+        if value {
+            self.value_roots.hash(hasher);
+        }
+        if derivation {
+            self.derived_from_roots.hash(hasher);
+        }
+    }
 }
 
 impl LocalState {

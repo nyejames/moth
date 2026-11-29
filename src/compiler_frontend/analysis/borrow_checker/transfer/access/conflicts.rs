@@ -1267,12 +1267,12 @@ fn validate_access_in_scope<const SCOPED: bool>(
                 record_origin(holder);
             }
         }
-        let plain = |local| {
+        let matches_plain_origin = |local| {
             if Some(local) == actor {
                 return false;
             }
             let roots = check.state.binding(local).value_roots();
-            let matching_origin = if roots.is_empty() {
+            if roots.is_empty() {
                 origins.as_slice().contains(&local)
             } else {
                 graph_edges
@@ -1281,18 +1281,22 @@ fn validate_access_in_scope<const SCOPED: bool>(
                         .as_slice()
                         .iter()
                         .any(|&origin| roots.contains(origin))
-            };
-            matching_origin
-                && !check.state.has_wrapped_binding(local)
-                && candidate_conflicts(local, false, check.state.binding_mode(local))
+            }
         };
-        conflicting = (0..end).find(|&local| plain(local)).or(conflicting);
+        conflicting = (0..end)
+            .find(|&local| {
+                matches_plain_origin(local)
+                    && !check.state.has_wrapped_binding(local)
+                    && candidate_conflicts(local, false, check.state.binding_mode(local))
+            })
+            .or(conflicting);
         if let Some(local) = check
             .state
             .allocation_observer_locals()
             .filter(|&local| {
                 local < conflicting.unwrap_or(check.layout.local_count())
                     && !check.state.has_wrapped_binding(local)
+                    && !matches_plain_origin(local)
                     && candidate_conflicts(local, false, check.state.binding_mode(local))
             })
             .min()
@@ -1337,11 +1341,16 @@ fn validate_access_in_scope<const SCOPED: bool>(
             return false;
         }
         let prior = &existing.footprint;
-        let prior_writable = writable(prior);
-        if reserving_whole && !prior_writable || existing.whole_reservation && !mutable {
+        let prior_kind = prior.usage.kind();
+        if phases_compatible(
+            kind,
+            reserving_whole,
+            prior_kind,
+            existing.whole_reservation,
+        ) {
             return false;
         }
-        !(policy.allow_prior_shared && !prior_writable)
+        !(policy.allow_prior_shared && prior_kind != AccessKind::Mutable)
             && reservation_overlap(check.state, access, prior, call_argument)
     }) {
         let prior = existing.footprint.usage.kind();
@@ -1363,6 +1372,15 @@ fn validate_access_in_scope<const SCOPED: bool>(
         ));
     }
     Ok(())
+}
+
+fn phases_compatible(
+    kind: AccessKind,
+    whole: bool,
+    prior_kind: AccessKind,
+    prior_whole: bool,
+) -> bool {
+    whole && prior_kind != AccessKind::Mutable || prior_whole && kind != AccessKind::Mutable
 }
 
 #[cold]
@@ -1388,14 +1406,14 @@ fn validate_held_access(
             let Some(prior) = &held.access else {
                 return false;
             };
-            if reserving_whole && !writable(prior)
-                || !mutable
-                    && check
-                        .context
-                        .call_operands
-                        .and_then(|schedule| schedule.stage_for_slot(held.key))
-                        .is_some_and(|stage| stage.kind == CallOperandStageKind::Whole)
-            {
+            let prior_kind = prior.usage.kind();
+            let prior_whole = !mutable
+                && check
+                    .context
+                    .call_operands
+                    .and_then(|schedule| schedule.stage_for_slot(held.key))
+                    .is_some_and(|stage| stage.kind == CallOperandStageKind::Whole);
+            if phases_compatible(kind, reserving_whole, prior_kind, prior_whole) {
                 return false;
             }
             let same_call = call_argument && operand.is_some_and(|key| key.site == held.key.site);
@@ -1404,7 +1422,7 @@ fn validate_held_access(
             }
             // The tracked pin's binding still carries the typed rebound-holder route.
             !mutable
-                && writable(prior)
+                && prior_kind == AccessKind::Mutable
                 && actor.is_some_and(|actor| {
                     source.is_some_and(|source| {
                         source.route.projected

@@ -6,15 +6,80 @@
 //! WHY: these facts live in transfer state and cannot be inspected from rendered output.
 
 use super::super::state::{
-    AddressSet, BindingSpec, BorrowState, CapturedValue, CellId, Coverage, FamilyMember, FieldKey,
-    ReceiverDependency, RootSet, StoredValue, TypedStore, ValueAlt, ValueKind, WrapperAge,
-    WrapperId,
+    AddressSet, BindingSpec, BorrowState, CapturedValue, CellId, Coverage, FamilyMember,
+    FamilyUpdate, FieldKey, LocalState, ReceiverDependency, RootSet, StoredValue, TypedStore,
+    ValueAlt, ValueKind, WrapperAge, WrapperId,
 };
 use super::super::types::LocalMode;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::public_call_summary::{CallField, CallResultPath, typed};
+
+#[test]
+fn scalar_preimages_cover_every_route_to_one_definite_cell() {
+    let mut state = BorrowState::new_uninitialized(2);
+    state.initialize_parameter(0);
+    let holder = state.local_alloc_ids(0).0[0];
+    let cell = CellId::Projected(holder, FieldKey::Field(0));
+    let address = AddressSet::from_cells([cell], Coverage::Complete);
+    let dependency = |entry| ReceiverDependency {
+        entries: [state.entry_allocation_id(entry)].into_iter().collect(),
+        coverage: Coverage::Complete,
+    };
+    let first = dependency(0);
+    let second = dependency(1);
+    let stored = dependency(2);
+    state.publish_store(
+        &TypedStore::replace_cells(
+            address.clone().with_singleton_proof(),
+            CapturedValue {
+                alternatives: vec![ValueAlt {
+                    kind: ValueKind::Scalar,
+                    deps: vec![stored.clone()],
+                }],
+                ..CapturedValue::default()
+            },
+        ),
+        0,
+        None,
+    );
+    let mut other = state.clone();
+    for (branch, route) in [(&mut state, &first), (&mut other, &second)] {
+        let mut address = address.clone();
+        address.add_retained_dependencies(std::slice::from_ref(route));
+        branch.set_binding(
+            1,
+            BindingSpec::Alias {
+                addresses: address,
+                route_roots: RootSet::empty(2),
+            },
+            RootSet::empty(2),
+            RootSet::empty(2),
+        );
+    }
+    state.join_in_place(&other);
+
+    let mut place = state.resolve_place_path(1, &[true; 2], []);
+    assert_eq!(place.address.definite(), Some(cell));
+    assert_eq!(place.address.retained_routes().len(), 2);
+    state.load_place_content(&mut place, &[true; 2], true);
+    let values = place.content.unwrap().alternatives;
+    assert_eq!(values.len(), 2);
+    for route in [first, second] {
+        let observed = values
+            .iter()
+            .find(|value| value.deps.contains(&route))
+            .expect("scalar loading preserves each retained route");
+        assert_eq!(observed.deps, [route, stored.clone()]);
+        assert_eq!(
+            state
+                .scalar_cell_preimages(cell, &place.address, observed)
+                .collect::<Vec<_>>(),
+            [0]
+        );
+    }
+}
 
 #[test]
 fn slot_backed_alias_rebinding_clears_old_value_roots() {
@@ -256,45 +321,31 @@ fn visibility_edge_preserves_payloads_independently_of_interning() {
 #[test]
 fn rebind_preserves_uninitialised_root_observers_independently_of_interning() {
     let count = 3;
-    for after_capture in [false, true] {
-        let mut fresh = BorrowState::new_uninitialized(count);
-        fresh.set_binding(1, BindingSpec::Slot, roots(count, &[0]), roots(count, &[]));
-        fresh.initialize_parameter(2);
-        let unrelated = fresh.local_alloc_ids(2).0[0];
-        fresh.add_alloc_edge(
-            unrelated,
-            FieldKey::Elem,
-            StoredValue {
-                id: unrelated,
-                writable: true,
-            },
-        );
-        let rebind = |state: &mut BorrowState| {
-            let slot = super::super::state::LocalState::slot(count);
-            if after_capture {
-                assert!(
-                    state
-                        .rebind_local_after_capture(0, slot, 5, Some(0), true)
-                        .is_some()
-                );
-            } else {
-                state.rebind_local(0, slot, 5);
-            }
-        };
-        // A sibling state may intern the target's implicit root before its edge runs.
-        let mut preinterned = fresh.clone();
-        rebind(&mut fresh);
-        let mut sibling = preinterned.clone();
-        sibling.initialize_parameter(0);
-        let current = sibling.local_alloc_ids(0).0[0];
-        rebind(&mut preinterned);
-        assert_eq!(fresh, preinterned);
-        assert_eq!(fresh.local_alloc_ids(0).0, [current]);
-        let retained = fresh.local_alloc_ids(1).0;
-        assert_eq!(retained.len(), 1);
-        assert_ne!(retained[0], current);
-        assert_eq!(fresh.alloc_origin_local(retained[0]), Some(0));
-    }
+    let mut fresh = BorrowState::new_uninitialized(count);
+    fresh.set_binding(1, BindingSpec::Slot, roots(count, &[0]), roots(count, &[]));
+    fresh.initialize_parameter(2);
+    let unrelated = fresh.local_alloc_ids(2).0[0];
+    fresh.add_alloc_edge(
+        unrelated,
+        FieldKey::Elem,
+        StoredValue {
+            id: unrelated,
+            writable: true,
+        },
+    );
+    // A sibling state may intern the target's implicit root before its edge runs.
+    let mut preinterned = fresh.clone();
+    fresh.rebind_local(0, LocalState::slot(count), 5);
+    let mut sibling = preinterned.clone();
+    sibling.initialize_parameter(0);
+    let current = sibling.local_alloc_ids(0).0[0];
+    preinterned.rebind_local(0, LocalState::slot(count), 5);
+    assert_eq!(fresh, preinterned);
+    assert_eq!(fresh.local_alloc_ids(0).0, [current]);
+    let retained = fresh.local_alloc_ids(1).0;
+    assert_eq!(retained.len(), 1);
+    assert_ne!(retained[0], current);
+    assert_eq!(fresh.alloc_origin_local(retained[0]), Some(0));
 }
 
 #[test]
@@ -400,6 +451,7 @@ fn visibility_narrowing_prunes_each_root_set_independently() {
     );
 
     state.kill_invisible(&visible);
+    state.assert_allocation_incidence();
 
     let partially_visible = state.binding(1);
     assert_eq!(state.binding_mode(1), LocalMode::ALIAS);
@@ -578,6 +630,27 @@ fn cell_only_alias_survives_join_and_scope_narrowing() {
         &[prior_slot(0), prior_slot(3)]
     );
     assert_eq!(pruned.resolve_cells(1).definite(), None);
+}
+
+#[test]
+fn visibility_mask_preserving_sparse_aliases_needs_no_retirement() {
+    let count = 3;
+    let mut state = BorrowState::new_uninitialized(count);
+    state.initialize_parameter(0);
+    bind_whole(&mut state, 1, 0, roots(count, &[0]), RootSet::empty(count));
+    let mut copy = state.clone();
+    let visible = roots(count, &[0, 1]);
+
+    assert!(!copy.needs_visibility_narrowing(&visible));
+    copy.kill_invisible(&visible);
+    assert_eq!(copy, state);
+    copy.assert_allocation_incidence();
+
+    let hides_referent = roots(count, &[1]);
+    assert!(copy.needs_visibility_narrowing(&hides_referent));
+    copy.kill_invisible(&hides_referent);
+    assert_eq!(copy.resolve_cells(1).cells(), &[prior_slot(0)]);
+    copy.assert_allocation_incidence();
 }
 
 #[test]
@@ -925,13 +998,7 @@ fn opaque_routes_keep_construction_scoped_and_publish_overlapping_writes() {
                     }],
                 );
             } else {
-                state.publish_route_initialisation(&TypedStore::write_projected(
-                    [holder],
-                    key,
-                    Coverage::Partial,
-                    value,
-                    false,
-                ));
+                state.record_constructed_value(holder, key, &value, false);
             }
         }
         let original = state.resolve_captured_allocs(&address(right), None);
@@ -948,17 +1015,23 @@ fn opaque_routes_keep_construction_scoped_and_publish_overlapping_writes() {
             RootSet::empty(1),
             RootSet::empty(1),
         );
-        state.publish_store(
-            &TypedStore::write_projected(
-                [left],
-                key,
-                Coverage::Complete,
-                payload(written, true),
-                false,
-            ),
-            8,
-            None,
-        );
+        let value = payload(written, true);
+        let write = if key == FieldKey::Elem {
+            TypedStore::Family {
+                receivers: [left].into_iter().collect(),
+                coverage: Coverage::Complete,
+                update: FamilyUpdate::Extend(
+                    key,
+                    FamilyMember {
+                        value,
+                        at_most_once: false,
+                    },
+                ),
+            }
+        } else {
+            TypedStore::write_cells(address(left), value)
+        };
+        state.publish_store(&write, 8, None);
         let updated = state.resolve_captured_allocs(&address(right), None);
         assert_eq!(updated.ids, [b, written]);
         assert_eq!(updated.alternatives.len(), 2);
@@ -1070,10 +1143,8 @@ fn opaque_route_writes_reach_implicit_children_in_merged_state() {
     let holder = state.alloc_child(left, outer);
     let written = state.entry_allocation_id(0);
     state.publish_store(
-        &TypedStore::write_projected(
-            [holder],
-            inner,
-            Coverage::Complete,
+        &TypedStore::write_cells(
+            AddressSet::from_cells([CellId::Projected(holder, inner)], Coverage::Complete),
             CapturedValue::new(
                 vec![StoredValue {
                     id: written,
@@ -1081,7 +1152,6 @@ fn opaque_route_writes_reach_implicit_children_in_merged_state() {
                 }],
                 Vec::new(),
             ),
-            false,
         ),
         8,
         None,
