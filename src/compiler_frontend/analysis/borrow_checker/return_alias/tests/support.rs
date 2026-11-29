@@ -665,6 +665,104 @@ forward_shared |p0 ~Holder, {tail}|:
 }
 
 #[test]
+fn staged_collection_relay_entry_work() {
+    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+    use crate::compiler_frontend::instrumentation::{
+        FrontendCounter, capture_counters_for_test, frontend_counter_test_values,
+        lock_counter_test, reset_frontend_counters,
+    };
+    use std::fmt::Write as _;
+
+    for (width, retarget) in [(4, false), (6, false), (8, false), (1, true)] {
+        let label = if retarget { "retarget" } else { "push" };
+        let mut source = String::from(
+            "Holder = |tag I32|\ngate |left Holder, right Holder|:\n    return\n;\n",
+        );
+        if retarget {
+            source.push_str(
+                "next_set || -> {I32}:\n    return {7}\n;\n\
+                 put |dest ~{I32}, value ~{I32}|:\n    ~dest = value\n;\n",
+            );
+        } else {
+            source.push_str("next || -> I32:\n    return 7\n;\n");
+        }
+        source.push_str("relay |left Holder, right Holder");
+        for i in 0..width {
+            write!(source, ", items_{i} ~{{I32}}").unwrap();
+        }
+        source.push_str("|:\n    gate(left, right)\n");
+        if retarget {
+            source.push_str("    put(~items_0, next_set())\n");
+        } else {
+            for i in 0..width {
+                writeln!(source, "    ~items_{i}.push(next())").unwrap();
+            }
+        }
+        source.push_str("    return\n;\n");
+
+        let mut fixture = ResultFixture::new(&source);
+        guarded_generated_gate(&mut fixture, "gate", &[], true);
+        let (mut checker, indices) = fixture.indexed();
+        let relay = named_function(&checker, "relay");
+        let index = &indices[&relay.id];
+        assert!(index.linear.is_some(), "{label} width {width}: linear replay");
+        let block = &checker.module.blocks[checker.block_index_by_id[&relay.entry]];
+        let reservations = block
+            .statements
+            .iter()
+            .filter(|statement| matches!(statement.kind, HirStatementKind::ReserveCallOperand { .. }))
+            .count();
+        assert_eq!(reservations, width, "{label}: whole reservations");
+
+        let wrappers: Vec<_> = index
+            .ports
+            .iter()
+            .filter_map(|port| match *port {
+                EntryPort::Wrapper(parameter) => Some(parameter),
+                _ => None,
+            })
+            .collect();
+        if retarget {
+            assert_eq!(wrappers, [2], "the staged forwarded write needs the destination wrapper");
+            assert_eq!(index.validation_parameters(), [2]);
+        }
+        eprintln!("staged {label} width {width}: wrapper_ports={}", wrappers.len());
+
+        // The relay is the only caller. Settle its leaf contracts without counting their replay.
+        let module = checker.module;
+        for leaf in module.functions.iter().filter(|leaf| leaf.id != relay.id) {
+            let leaf_facts = indices[&leaf.id].evaluate_canonical(&checker, leaf).unwrap();
+            publish_facts(&mut checker, leaf.id, leaf_facts);
+        }
+        #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+        let (_lock, _capture) = (lock_counter_test(), capture_counters_for_test());
+        #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+        reset_frontend_counters();
+        let relay_facts = index.evaluate_canonical(&checker, relay).unwrap();
+        #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+        let presentations =
+            frontend_counter_test_values(&[FrontendCounter::BorrowEntryGuardPresentations])[0];
+        assert!(relay_facts.success.can_return(), "{label} width {width}: relay returns");
+        publish_facts(&mut checker, relay.id, relay_facts);
+
+        #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+        reset_frontend_counters();
+        checker.run_validation(|id| indices.get(&id)).unwrap();
+        #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+        {
+            let alternatives = frontend_counter_test_values(&[
+                FrontendCounter::BorrowEntryRoleAlternativeRuns,
+            ])[0];
+            // Only the retarget fixture has another mutable function (`put`).
+            eprintln!(
+                "staged {label} width {width}: sparse_presentations={presentations}, \
+                 mandatory_alternative_runs={alternatives}"
+            );
+        }
+    }
+}
+
+#[test]
 fn interleaved_two_arm_gates_bound_lane_and_permission_work() {
     use crate::compiler_frontend::public_call_summary::typed::{
         ScalarSource,

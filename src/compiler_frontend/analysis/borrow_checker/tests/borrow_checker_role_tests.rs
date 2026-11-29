@@ -1,16 +1,27 @@
 //! Regression tests for mandatory entry-role validation and publication of accepted facts.
 
-use super::{BorrowCheckReport, BorrowChecker, Role};
+use super::{BindingTarget, BorrowCheckReport, BorrowChecker, Role};
+use crate::build_system::create_project_modules::compile_project_frontend;
+use crate::builder_surface::BuilderSurface;
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::FieldKey;
 use crate::compiler_frontend::analysis::borrow_checker::types::{
     BorrowAnalysis, BorrowDropSite, BorrowDropSiteKind, LocalMode, OptionalTransferStatus,
     StatementBorrowFact, TerminatorBorrowFact, ValueBorrowFact,
 };
+use crate::compiler_frontend::compiler_errors::CompilationOutcome;
+use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::SharedMutableConflictView;
+use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::ids::{BlockId, HirNodeId, HirValueId, LocalId};
+use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
+use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tests::borrow_fixture_support::{
     assert_borrow_error_view, run_prepared_borrow_checker,
 };
 use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
+use crate::projects::settings::Config;
+use std::fs;
 
 fn checker(fixture: &PreparedHirFixture) -> BorrowChecker<'_> {
     BorrowChecker::new(
@@ -185,7 +196,7 @@ if opt is:
 
 #[test]
 fn factored_roles_match_small_exhaustive_oracle() {
-    let roles = [Role::Slot, Role::WholeAlias, Role::ProjectedAlias];
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let bodies = [
         ("disjoint writes", "~a = left\n    ~b = right", true),
         ("entry retarget chain", "~a = left\n    ~b = a", true),
@@ -211,58 +222,159 @@ fn factored_roles_match_small_exhaustive_oracle() {
             "put |dest ~{{I32}}, value ~{{I32}}|:\n    ~dest = value\n;\n\
              target |a ~{{I32}}, b ~{{I32}}|:\n    left ~= {{1}}\n    right ~= {{2}}\n    root ~= {{3}}\n    source ~= root\n    {body}\n;\n"
         ));
-        let mut checker = checker(&fixture);
-        let indices = checker
-            .build_public_call_summaries()
-            .expect("settled contracts");
+        let checker = checker(&fixture);
         let function = fixture
             .hir
             .functions
             .iter()
             .find(|function| checker.diagnostics.function_name(function.id) == "target")
             .expect("target function");
-        let index = &indices[&function.id];
-        assert_eq!(index.validation_parameters(), [0, 1], "{name}");
-        let factored =
-            checker.validate_function(function, || Some(index), &mut BorrowCheckReport::default());
-        let reachable = checker
-            .collect_reachable_blocks(function)
-            .expect("reachable blocks");
-        let mut layout = checker
-            .build_function_layout(function, &reachable)
-            .expect("function layout");
-        layout.append_entry_anchors(function.params.iter().copied());
-        let mut exhaustive_accepts = true;
-        for left in roles {
-            for right in roles {
-                let seeds = [(0, 0, left), (1, 1, right)]
-                    .into_iter()
-                    .filter(|&(_, _, role)| role != Role::Slot)
-                    .collect::<Vec<_>>();
-                let verdict = checker.analyze_presentation(
-                    function,
-                    &reachable,
-                    &layout,
-                    &seeds,
-                    &mut BorrowCheckReport::default(),
+        assert_factored_roles_match_oracle(checker, function, expected, name);
+    }
+
+    // A contextual result instantiates the template without adding a marker formal.
+    let directory = tempfile::tempdir().expect("generated oracle fixture directory");
+    let entry = directory.path().join("@entry.moth");
+    fs::write(
+        &entry,
+        r#"put |dest ~{I32}, value ~{I32}|:
+    ~dest = value
+;
+target type T |a ~{I32}, b ~{I32}| -> {T}:
+    left ~= {1}
+    right ~= {2}
+    put(~a, ~left)
+    put(~b, ~right)
+    return {}
+;
+a ~= {3}
+b ~= {4}
+result {I32} = target(~a, ~b)
+io.line([:[result.length()]])
+"#,
+    )
+    .expect("write generated oracle fixture");
+    let mut owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
+    let outcome = compile_project_frontend(
+        &mut Config::new(entry),
+        None,
+        &StyleDirectiveRegistry::built_ins(),
+        &mut BuilderSurface::with_mandatory_core(),
+        &mut owner,
+    )
+    .expect("compile generated oracle fixture");
+    let frontend = match outcome {
+        CompilationOutcome::Success { value, .. } => value,
+        CompilationOutcome::Diagnosed(reports) => panic!("generated oracle fixture: {reports:?}"),
+    };
+    let (module, function_id) = frontend
+        .successful_module_views()
+        .find_map(|module| {
+            module
+                .executable
+                .hir
+                .function_ids_by_generated
+                .iter()
+                .find(|(identity, _)| identity.declaration().defining_name() == "target")
+                .map(|(_, &id)| (module, id))
+        })
+        .expect("materialised target function");
+    let executable = &module.executable;
+    let function = executable
+        .hir
+        .functions
+        .iter()
+        .find(|function| function.id == function_id)
+        .expect("generated target HIR");
+    let table = &executable.path_table;
+    let mut paths = PathInternerFork::empty();
+    for index in 1..table.len() {
+        let path = PathId::try_from_index(index).unwrap();
+        assert_eq!(
+            paths.try_intern_child(table.parent(path).unwrap(), table.component(path).unwrap()),
+            Some(path)
+        );
+    }
+    let checker = BorrowChecker::new(
+        &executable.hir,
+        &executable.type_environment,
+        &module.link_facts.external_package_registry,
+        &paths,
+        owner.string_table(),
+    );
+    assert_factored_roles_match_oracle(checker, function, true, "generated forwarded disjoint writes");
+}
+
+fn assert_factored_roles_match_oracle(
+    mut checker: BorrowChecker<'_>,
+    function: &HirFunction,
+    expected: bool,
+    name: &str,
+) {
+    let roles = [Role::Slot, Role::WholeAlias, Role::ProjectedAlias];
+    let indices = checker
+        .build_public_call_summaries()
+        .expect("settled contracts");
+    let index = &indices[&function.id];
+    assert_eq!(function.params.len(), 2, "{name}");
+    assert_eq!(index.validation_parameters(), [0, 1], "{name}");
+    checker.entry_alias_routes = expected.then(Default::default);
+    let factored =
+        checker.validate_function(function, || Some(index), &mut BorrowCheckReport::default());
+    if let Some(routes) = checker.entry_alias_routes.take() {
+        // Inspect the binding actually installed by production, not the role it requested.
+        let routes = routes.into_inner();
+        assert_eq!(routes.len(), 4, "{name}: {routes:?}");
+        for (&parameter, pair) in function.params.iter().zip(routes.chunks_exact(2)) {
+            assert!(
+                matches!(
+                    pair,
+                    [
+                        (root, BindingTarget::Link(_)),
+                        (field, BindingTarget::Projected(_, FieldKey::Field(0))),
+                    ] if *root == parameter && *field == parameter
+                ),
+                "{name}: expected a root link and a projected cell for {parameter:?}, got {pair:?}"
+            );
+        }
+    }
+    let reachable = checker
+        .collect_reachable_blocks(function)
+        .expect("reachable blocks");
+    let mut layout = checker
+        .build_function_layout(function, &reachable)
+        .expect("function layout");
+    layout.append_entry_anchors(function.params.iter().copied());
+    let mut exhaustive_accepts = true;
+    for left in roles {
+        for right in roles {
+            let seeds = [(0, 0, left), (1, 1, right)]
+                .into_iter()
+                .filter(|&(_, _, role)| role != Role::Slot)
+                .collect::<Vec<_>>();
+            let verdict = checker.analyze_presentation(
+                function,
+                &reachable,
+                &layout,
+                &seeds,
+                &mut BorrowCheckReport::default(),
+            );
+            if left == Role::Slot && right == Role::Slot {
+                assert!(
+                    verdict.is_ok(),
+                    "{name}: slot baseline unexpectedly rejected: {verdict:?}"
                 );
-                if left == Role::Slot && right == Role::Slot {
-                    assert!(
-                        verdict.is_ok(),
-                        "{name}: slot baseline unexpectedly rejected: {verdict:?}"
-                    );
-                }
-                if let Err(error) = verdict {
-                    error
-                        .into_draft_or_infrastructure()
-                        .expect("oracle must never fail internally");
-                    exhaustive_accepts = false;
-                }
+            }
+            if let Err(error) = verdict {
+                error
+                    .into_draft_or_infrastructure()
+                    .expect("oracle must never fail internally");
+                exhaustive_accepts = false;
             }
         }
-        assert_eq!(factored.is_ok(), exhaustive_accepts, "{name}: {factored:?}");
-        assert_eq!(factored.is_ok(), expected, "{name}: {factored:?}");
     }
+    assert_eq!(factored.is_ok(), exhaustive_accepts, "{name}: {factored:?}");
+    assert_eq!(factored.is_ok(), expected, "{name}: {factored:?}");
 }
 
 #[test]

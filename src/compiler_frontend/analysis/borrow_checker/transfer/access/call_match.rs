@@ -17,7 +17,7 @@ use super::call_capture::{
 use super::call_opaque::CapturedUncertainty;
 use super::call_opaque::{
     capture_uncertainty, captured_scalar, resolve_writable_cell, visit_bound_values,
-    writable_holders,
+    writable_projection,
 };
 use super::layer::{Restriction, referent_restriction};
 use super::operands::CallArgumentTransfer;
@@ -2037,9 +2037,7 @@ pub(super) fn capture_typed_post(
     for (cell, edit) in &post.cells {
         let destination = match cell {
             typed::CellPort::Edge(holder, selector) if holder.is_family() => {
-                let entry = resolve_object(input, holder)?;
-                let key = required(input.field(required(entry.ty)?, *selector))?;
-                let (holders, _) = writable_holders(input, entry)?;
+                let (holders, key, ..) = writable_projection(input, holder, *selector)?;
                 CellDestination::Route(holders, key)
             }
             _ => CellDestination::Write(resolve_writable_cell(input, cell)?),
@@ -2050,7 +2048,9 @@ pub(super) fn capture_typed_post(
         for alternative in values {
             if let Some(alternative) = alternative {
                 let source = capture_typed_value(input, alternative)?;
-                union_optional_roots(&mut roots, source.roots);
+                if matches!(destination, CellDestination::Write(_)) {
+                    union_optional_roots(&mut roots, source.roots);
+                }
                 merge_capture(&mut value, source.value);
             } else {
                 value
@@ -2114,9 +2114,8 @@ pub(super) fn capture_typed_post(
         });
     }
     for (family, edit) in &post.families {
-        let holder = resolve_object(input, &family.receiver)?;
-        let key = required(input.field(required(holder.ty)?, family.selector))?;
-        let (receivers, coverage) = writable_holders(input, holder)?;
+        let (receivers, key, coverage, _) =
+            writable_projection(input, &family.receiver, family.selector)?;
         let (FamilyPost::Extend(members) | FamilyPost::ReplaceAll(members)) = edit;
         let replace = match edit {
             FamilyPost::Extend(_) => Replacement::May,

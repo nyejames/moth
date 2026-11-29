@@ -40,7 +40,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{ExternalReturnAlias, ExternalReturnSlot};
 use crate::compiler_frontend::hir::statements::HirLocalDestination;
-use crate::compiler_frontend::public_call_summary::{allocation_error, typed};
+use crate::compiler_frontend::public_call_summary::{CallField, allocation_error, typed};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -399,13 +399,16 @@ fn cell_may_write(
     })
 }
 
-pub(super) fn writable_holders(
-    input: &impl MatchInput,
-    entry: &EntryCapture,
-) -> Result<(Vec<AllocId>, Coverage), InfrastructureFailure> {
+pub(super) fn writable_projection<'a>(
+    input: &'a impl MatchInput,
+    holder: &typed::ObjectRef,
+    selector: CallField,
+) -> Result<(Vec<AllocId>, FieldKey, Coverage, &'a EntryCapture), InfrastructureFailure> {
+    let entry = resolve_object(input, holder)?;
+    let field = required(input.field(required(entry.ty)?, selector))?;
     let coverage = entry.allocation_coverage.unwrap_or(Coverage::Partial);
     if entry.writable == Some(false) {
-        return Ok((Vec::new(), coverage));
+        return Ok((Vec::new(), field, coverage, entry));
     }
     let mut holders: Vec<_> = entry
         .value
@@ -436,7 +439,7 @@ pub(super) fn writable_holders(
     }
     holders.sort_unstable();
     holders.dedup();
-    Ok((holders, coverage))
+    Ok((holders, field, coverage, entry))
 }
 
 pub(super) fn resolve_writable_cell(
@@ -444,9 +447,7 @@ pub(super) fn resolve_writable_cell(
     cell: &typed::CellPort,
 ) -> Result<AddressSet, InfrastructureFailure> {
     if let typed::CellPort::Edge(holder, selector) = cell {
-        let entry = resolve_object(input, holder)?;
-        let field = required(input.field(required(entry.ty)?, *selector))?;
-        let (holders, coverage) = writable_holders(input, entry)?;
+        let (holders, field, coverage, entry) = writable_projection(input, holder, *selector)?;
         let exact = matches!(&holders[..], [holder] if input.state().alloc_singular(*holder))
             && entry.value.values.iter().all(|value| value.writable);
         let address = AddressSet::from_cells(

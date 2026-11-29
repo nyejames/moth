@@ -8,7 +8,11 @@ use super::BorrowCheckError;
 use super::diagnostics::BorrowDiagnostics;
 use super::return_alias::index::SparseFunction;
 use super::return_alias::support::ProjectedSupport;
+#[cfg(test)]
+use super::state::allocation_layer::bindings::BindingTarget;
 use super::state::allocation_layer::identity::{AllocId, CellId};
+#[cfg(test)]
+use super::state::allocation_layer::identity::WrapperId;
 use super::state::layout::{FunctionLayout, OrderKey};
 use super::state::store::TypedStore;
 use super::state::{BorrowState, LocalState};
@@ -238,6 +242,8 @@ pub(super) struct BorrowChecker<'a> {
     pub(super) timing: Option<super::transfer::BorrowTiming>,
     #[cfg(test)]
     pub(super) forward_probe: Option<RefCell<ForwardProbe>>,
+    #[cfg(test)]
+    entry_alias_routes: Option<RefCell<Vec<(LocalId, BindingTarget)>>>,
 }
 
 impl<'a> BorrowChecker<'a> {
@@ -300,6 +306,8 @@ impl<'a> BorrowChecker<'a> {
             timing: None,
             #[cfg(test)]
             forward_probe: None,
+            #[cfg(test)]
+            entry_alias_routes: None,
         }
     }
 
@@ -606,6 +614,16 @@ impl<'a> BorrowChecker<'a> {
                 role,
                 layout.local_mutable[local],
             );
+            #[cfg(test)]
+            if let Some(routes) = &self.entry_alias_routes {
+                let binding = initial_state.boundary_binding(WrapperId::current(local));
+                routes.borrow_mut().extend(
+                    binding
+                        .alternatives
+                        .iter()
+                        .map(|alternative| (function.params[parameter], alternative.target)),
+                );
+            }
         }
         in_states.insert(function.entry, initial_state);
 
