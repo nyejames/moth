@@ -5293,6 +5293,34 @@ contract = "language.collections.empty_remove_keeps_error_lane"
 role = "primary"
 
 [[case]]
+id = "map_remove_blocks_live_lookup_on_success"
+path = "map_remove_blocks_live_lookup_on_success"
+tags = ["integration", "borrows", "diagnostics", "hashmaps"]
+contract = "language.maps.remove_blocks_live_lookup_on_success"
+role = "primary"
+
+[[case]]
+id = "collection_remove_blocks_live_lookup_on_success"
+path = "collection_remove_blocks_live_lookup_on_success"
+tags = ["integration", "borrows", "diagnostics", "collections"]
+contract = "language.collections.remove_blocks_live_lookup_on_success"
+role = "primary"
+
+[[case]]
+id = "remove_allows_lookup_last_use_before_mutation"
+path = "remove_allows_lookup_last_use_before_mutation"
+tags = ["integration", "borrows", "collections", "hashmaps"]
+contract = "language.collections.remove_allows_lookup_last_use_before_mutation"
+role = "primary"
+
+[[case]]
+id = "remove_allows_lookup_use_only_on_failure"
+path = "remove_allows_lookup_use_only_on_failure"
+tags = ["integration", "borrows", "collections", "hashmaps"]
+contract = "language.collections.remove_allows_lookup_use_only_on_failure"
+role = "primary"
+
+[[case]]
 id = "map_remove_after_aliased_refill_rejected"
 path = "map_remove_after_aliased_refill_rejected"
 tags = ["integration", "borrows", "diagnostics", "hashmaps"]

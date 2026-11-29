@@ -898,6 +898,29 @@ removed = ~dst.remove("k")!
 }
 
 #[test]
+fn invoke_remove_checks_live_lookup_dependencies_only_on_success() {
+    for source in [
+        include_str!(
+            "../../../../../tests/cases/map_remove_blocks_live_lookup_on_success/input/@entry.moth"
+        ),
+        include_str!(
+            "../../../../../tests/cases/collection_remove_blocks_live_lookup_on_success/input/@entry.moth"
+        ),
+    ] {
+        assert_lookup_conflict(source, "~receiver.remove");
+    }
+
+    check_place_access_source(include_str!(
+        "../../../../../tests/cases/remove_allows_lookup_last_use_before_mutation/input/@entry.moth"
+    ))
+    .expect("the last lookup use precedes removal");
+    check_place_access_source(include_str!(
+        "../../../../../tests/cases/remove_allows_lookup_use_only_on_failure/input/@entry.moth"
+    ))
+    .expect("the lookup is read only on the edge where removal did not happen");
+}
+
+#[test]
 fn same_call_projected_arguments_reserve_cells_not_holder_names() {
     let fixture = |parameter, first, second| {
         format!(

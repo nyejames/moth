@@ -2553,6 +2553,7 @@ fn publish_call_continuations(
                 .results
                 .push((error.local(), result));
             input.stats.invoke.error.operations = operations;
+            let checkpoints = std::mem::take(&mut input.stats.invoke.success.checkpoints);
             if let Some(batch) = batch {
                 input.stats.invoke.success.typed = Some(CapturedCallBatch {
                     post: vec![call_results::MatchedStratum {
@@ -2565,7 +2566,7 @@ fn publish_call_continuations(
                     }],
                     destinations: batch.destinations,
                     member_reads: batch.member_reads,
-                    checkpoints: batch.checkpoints,
+                    checkpoints,
                     detachment: batch.detachment,
                 });
             } else {
