@@ -148,7 +148,7 @@ pub(crate) fn raise_compiler_bug(
     std::panic::panic_any(CompilerBugReport {
         stage,
         location: Location::caller(),
-        version: env!("CARGO_PKG_VERSION"),
+        version: crate::RELEASE_VERSION,
         message: format!("{message}").into_boxed_str(),
         source,
     })

@@ -86,6 +86,10 @@ It's the CLI bundled with the compiler and build system.
 > [!NOTE]
 > Installation scripts will arrive for Beta, with tagged releases starting soon. For now you'll have to build from source.
 
+Public Moth compiler, official tooling and Moth-native package releases use
+[ObVer](https://nyejames.com/pages/obver). See [CONTRIBUTING.md](CONTRIBUTING.md)
+for the release workflow.
+
 ### Create a project
 
 ```bash
