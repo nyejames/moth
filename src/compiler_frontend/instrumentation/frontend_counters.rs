@@ -200,6 +200,8 @@ pub(crate) enum FrontendCounter {
     #[cfg(feature = "benchmark_counters")]
     BorrowValidationDenseLayoutSlots,
     BorrowOptionalTransferOverlapCalls,
+    BorrowEntryRoleAlternativeRuns,
+    BorrowEntryRoleAlternativeBlockVisits,
     ConvergenceInitialBaseBorrowPasses,
     ConvergenceBaseBorrowPasses,
     ConvergenceGeneratedSidecarBorrowPasses,
@@ -510,6 +512,8 @@ mod detailed {
     static BORROW_VALIDATION_ROWS_JOINED: AtomicUsize = AtomicUsize::new(0);
     static BORROW_VALIDATION_DENSE_LAYOUT_SLOTS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_OPTIONAL_TRANSFER_OVERLAP_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ENTRY_ROLE_ALTERNATIVE_RUNS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ENTRY_ROLE_ALTERNATIVE_BLOCK_VISITS: AtomicUsize = AtomicUsize::new(0);
     static CONVERGENCE_INITIAL_BASE_BORROW_PASSES: AtomicUsize = AtomicUsize::new(0);
     static CONVERGENCE_BASE_BORROW_PASSES: AtomicUsize = AtomicUsize::new(0);
     static CONVERGENCE_GENERATED_SIDECAR_BORROW_PASSES: AtomicUsize = AtomicUsize::new(0);
@@ -817,6 +821,8 @@ mod detailed {
             FrontendCounter::BorrowValidationRowsJoined,
             FrontendCounter::BorrowValidationDenseLayoutSlots,
             FrontendCounter::BorrowOptionalTransferOverlapCalls,
+            FrontendCounter::BorrowEntryRoleAlternativeRuns,
+            FrontendCounter::BorrowEntryRoleAlternativeBlockVisits,
             FrontendCounter::ConvergenceInitialBaseBorrowPasses,
             FrontendCounter::ConvergenceBaseBorrowPasses,
             FrontendCounter::ConvergenceGeneratedSidecarBorrowPasses,
@@ -1155,6 +1161,10 @@ mod detailed {
             }
             FrontendCounter::BorrowOptionalTransferOverlapCalls => {
                 &BORROW_OPTIONAL_TRANSFER_OVERLAP_CALLS
+            }
+            FrontendCounter::BorrowEntryRoleAlternativeRuns => &BORROW_ENTRY_ROLE_ALTERNATIVE_RUNS,
+            FrontendCounter::BorrowEntryRoleAlternativeBlockVisits => {
+                &BORROW_ENTRY_ROLE_ALTERNATIVE_BLOCK_VISITS
             }
 
             FrontendCounter::ConvergenceInitialBaseBorrowPasses => {
@@ -1614,6 +1624,10 @@ mod detailed {
             }
             FrontendCounter::BorrowOptionalTransferOverlapCalls => {
                 "borrow_optional_transfer_overlap_calls"
+            }
+            FrontendCounter::BorrowEntryRoleAlternativeRuns => "borrow_entry_role_alternative_runs",
+            FrontendCounter::BorrowEntryRoleAlternativeBlockVisits => {
+                "borrow_entry_role_alternative_block_visits"
             }
 
             FrontendCounter::ConvergenceInitialBaseBorrowPasses => {

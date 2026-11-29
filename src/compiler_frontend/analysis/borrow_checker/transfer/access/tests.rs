@@ -4464,6 +4464,7 @@ fn escaping_scalar_call_writes_both_projected_cells() {
         block,
         &mut state,
         &mut ValueFactBuffer::new(layout.local_count()),
+        true,
     )
     .expect("replay the authored projected-actual call");
 
@@ -5061,6 +5062,7 @@ probe |rows ~{Holder}| -> I32:\n\
         block,
         &mut state,
         &mut super::super::facts::ValueFactBuffer::new(layout.local_count()),
+        true,
     )
     .expect("transfer the authored append");
     let (root_ids, _) = state.local_alloc_ids(rows);

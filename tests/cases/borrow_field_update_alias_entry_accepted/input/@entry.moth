@@ -1,0 +1,11 @@
+AuditBox = |audit_child Leaf|
+Leaf = |item I32|
+f |metric ~Leaf|:
+    ~metric.item = metric.item + 1
+;
+audit_parent ~= AuditBox(Leaf(0))
+f(~audit_parent.audit_child)
+audit_origin ~= Leaf(0)
+audit_link ~= audit_origin
+f(~audit_link)
+~[:[audit_parent.audit_child.item],[audit_link.item]]

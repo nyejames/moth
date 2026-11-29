@@ -5,9 +5,10 @@
 //! WHY: the message is a runtime expression whose loads must contribute to terminal liveness.
 
 use crate::compiler_frontend::analysis::borrow_checker::{
-    BorrowCheckReport, check_borrows, seed_call_summaries, stabilize_call_metadata,
-    summarize_call_allocations_with_projection,
+    BorrowCheckReport, check_borrows, check_borrows_attributed, seed_call_summaries,
+    stabilize_call_metadata, summarize_call_allocations_with_projection,
 };
+use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
@@ -24,6 +25,7 @@ use crate::compiler_frontend::semantic_identity::{
     ModulePrivateExecutableIdentity, ModuleRootRole, StableModuleOriginIdentity,
     StablePackageIdentity,
 };
+use crate::compiler_frontend::tests::borrow_fixture_support::assert_infrastructure_error_contains;
 use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
 use rustc_hash::FxHashSet;
 
@@ -727,4 +729,134 @@ fn changing_result_only_supports_reindexes_callers_before_extraction() {
         report.analysis.public_call_summaries,
         cold(&fixture).analysis.public_call_summaries
     );
+}
+
+fn roles_of(report: &BorrowCheckReport, id: FunctionId) -> &[usize] {
+    report.metadata.indices[&id].validation_parameters()
+}
+
+fn stabilized(source: &str) -> (PreparedHirFixture, BorrowCheckReport) {
+    let fixture = PreparedHirFixture::new(source);
+    let mut report = seed(&fixture);
+    stabilize(&fixture, &mut report);
+    (fixture, report)
+}
+
+#[test]
+fn validation_role_selection_covers_direct_and_forwarded_retarget() {
+    let (direct, direct_report) =
+        stabilized("f |dest ~{I32}|:\n    source ~= {1}\n    ~dest = source\n;\n");
+    let direct_roles = roles_of(&direct_report, function(&direct, "f"));
+    assert_eq!(direct_roles, [0]);
+
+    let (forwarded, forwarded_report) = stabilized(
+        "set |dest ~{I32}, source ~{I32}|:\n    ~dest = source\n;\n\
+         f |dest ~{I32}|:\n    source ~= {1}\n    set(~dest, ~source)\n;\n",
+    );
+    assert_eq!(
+        roles_of(&forwarded_report, function(&forwarded, "f")),
+        [0],
+        "forwarding a mutable formal through a retarget must select that formal",
+    );
+    assert_eq!(
+        roles_of(&forwarded_report, function(&forwarded, "set")),
+        [0, 1],
+        "the retarget observes both formal roles in formal order",
+    );
+
+    let (result, report) = stabilized(
+        r#"pick |source ~{I32}| -> {I32}:
+    return source
+;
+both |source {I32}| -> {I32}, I32:
+    return source, 1
+;
+maybe |source {I32}| -> {I32}, Error!:
+    return source
+;
+call |dest ~{I32}, source ~{I32}|:
+    ~dest = pick(~source)
+;
+multi |dest ~{I32}|:
+    source ~= {1}
+    ~dest, n = both(source)
+;
+recover |dest ~{I32}|:
+    source ~= {1}
+    ~dest = maybe(source) catch then source
+;
+"#,
+    );
+    assert_eq!(roles_of(&report, function(&result, "call")), [0, 1]);
+    assert_eq!(roles_of(&report, function(&result, "multi")), [0]);
+    assert_eq!(roles_of(&report, function(&result, "recover")), [0]);
+}
+
+#[test]
+fn field_updates_with_and_without_a_loop_have_no_role_demand() {
+    for source in [
+        "Leaf = |item I32|\nf |metric ~Leaf|:\n    ~metric.item = metric.item + 1\n;\n",
+        "Box = |items {I32}|\nf |metric ~Box|:\n    ~metric.items = {1}\n;\n",
+        "Leaf = |item I32|\nf |metric ~Leaf, limit I32|:\n\
+             loop metric.item < limit:\n        ~metric.item = metric.item + 1\n    ;\n;\n",
+    ] {
+        let (fixture, report) = stabilized(source);
+        assert!(
+            roles_of(&report, function(&fixture, "f")).is_empty(),
+            "a field write does not observe the outer wrapper role: {source}"
+        );
+    }
+}
+
+#[test]
+fn validation_rejects_missing_or_stale_role_index() {
+    let mut fixture =
+        PreparedHirFixture::new("f |dest ~{I32}|:\n    source ~= {1}\n    ~dest = source\n;\n");
+    // Keep a leading unowned block until after indexing so compaction moves the body.
+    let mut unused = fixture.hir.blocks[0].clone();
+    unused.id = BlockId(fixture.hir.blocks.len() as u32);
+    fixture.hir.blocks.insert(0, unused);
+    fixture.hir.compact_block_ids();
+    let mut report = seed(&fixture);
+    stabilize(&fixture, &mut report);
+    let id = function(&fixture, "f");
+    let entry = report.metadata.bodies[&id].schema.as_ref().unwrap().entry;
+    assert!(report.metadata.validation_index(id).is_some());
+    fixture.hir.blocks.remove(0);
+    let remap = fixture.hir.compact_block_ids();
+    assert_ne!(remap.get(entry), Some(entry));
+    report.metadata.apply_block_remap(&remap);
+    assert!(report.metadata.indices.contains_key(&id));
+
+    let validate = |report: &BorrowCheckReport| {
+        check_borrows_attributed(
+            &fixture.hir,
+            &fixture.hir.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+            (
+                report.analysis.public_call_summaries.clone(),
+                &fixture.type_projection(),
+                &report.metadata,
+            ),
+            #[cfg(feature = "detailed_timers")]
+            None,
+        )
+    };
+    let assert_rejected = |result: Result<BorrowCheckReport, _>| {
+        let error = result.expect_err("validation must refuse an unusable role index");
+        assert_infrastructure_error_contains(
+            &error,
+            InfrastructureFailureKind::Internal,
+            &["no fresh entry-role index"],
+        );
+    };
+    assert_rejected(validate(&report));
+
+    stabilize(&fixture, &mut report);
+    validate(&report).expect("reindexing restores validation");
+    report.metadata.invalidate_body(id);
+    assert!(!report.metadata.indices.contains_key(&id));
+    assert_rejected(validate(&report));
 }

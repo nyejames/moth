@@ -6,7 +6,7 @@ use super::super::{
 };
 use super::{BorrowCheckError, BorrowChecker};
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    AllocId, BindingSpec, BorrowState, CapturedValue, Coverage, OrderKey, RootSet, TypedStore,
+    AllocId, BindingSpec, BorrowState, CapturedValue, OrderKey, RootSet, TypedStore,
     UNKNOWN_ORDER_KEY, ValueAlt, ValueKind as PayloadKind, cyclic_blocks,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics::{
@@ -71,7 +71,8 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseFunction
     result_supports: BTreeMap<(bool, usize), SupportId>,
     ports_by_support: Vec<Vec<PortId>>,
     pub(super) guards: Vec<Predicate>,
-    pub(super) compatibility: Vec<CompatibilityConstraint>,
+    tested_wrappers: Box<[(PortId, usize)]>,
+    validation_parameters: Box<[usize]>,
     #[cfg(test)]
     pub(super) operations: BTreeMap<IndexedSite, Box<[SupportId]>>,
     operations_by_support: BTreeMap<(SupportId, BlockId), Box<[usize]>>,
@@ -1061,40 +1062,36 @@ fn allocation_classes(presentation: &[typed::Literal]) -> BTreeMap<PortId, PortI
 }
 
 impl SparseFunction {
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn validation_parameters(
+        &self,
+    ) -> &[usize] {
+        &self.validation_parameters
+    }
+
     pub(super) fn evaluate_canonical(
         &self,
         checker: &BorrowChecker<'_>,
         function: &HirFunction,
     ) -> Result<typed::TypedCallAllocationFacts, BorrowCheckError> {
         let context = checker.transfer_context(function.id);
+        let has_mutable_formals = checker.public_call_summaries[&function.id]
+            .parameters
+            .iter()
+            .any(|parameter| parameter.access == PublicCallParameterAccess::Mutable);
         let mut lanes = [Vec::new(), Vec::new()];
         let mut may_retain = BTreeSet::new();
+        let mut permissions = BTreeSet::new();
         let mut roles = Vec::new();
         let mut roles_by_support = vec![Vec::new(); self.support_count];
         let mut equalities_by_support = vec![Vec::new(); self.support_count];
-        let mut tested_wrappers = BTreeSet::new();
         for &predicate in &self.guards {
-            match predicate {
-                Predicate::Role(port, _) => {
-                    tested_wrappers.insert(port);
-                }
-                Predicate::Equal(IdentityKind::Allocation, left, right) => {
-                    let support = self.port_supports[left.0 as usize];
-                    debug_assert_eq!(support, self.port_supports[right.0 as usize]);
-                    equalities_by_support[support.0 as usize].push(predicate);
-                }
-                _ => {}
+            if let Predicate::Equal(IdentityKind::Allocation, left, right) = predicate {
+                let support = self.port_supports[left.0 as usize];
+                debug_assert_eq!(support, self.port_supports[right.0 as usize]);
+                equalities_by_support[support.0 as usize].push(predicate);
             }
         }
-        for constraint in &self.compatibility {
-            if let CompatibilityConstraint::Equality(IdentityKind::Wrapper, group) = constraint {
-                tested_wrappers.extend(group.iter().copied());
-            }
-        }
-        for port in tested_wrappers {
-            let EntryPort::Wrapper(parameter) = self.ports[port.0 as usize] else {
-                continue;
-            };
+        for &(port, parameter) in &self.tested_wrappers {
             roles_by_support[self.port_supports[port.0 as usize].0 as usize]
                 .push((port, parameter));
         }
@@ -1139,17 +1136,29 @@ impl SparseFunction {
                             entry_allocations.entry(value.id).or_insert(*port);
                         }
                     }
+                    let permission_entries = if has_mutable_formals {
+                        self.permission_entries(&context, function, &projected, &entry, &entries)?
+                    } else {
+                        transfer::PermissionEntries::default()
+                    };
                     let evaluated = checker.evaluate_sparse_support(
                         &context,
                         function,
                         entry.clone(),
                         &projected,
+                        (!permission_entries.is_empty()).then_some(&permission_entries),
                     )?;
                     may_retain.extend(evaluated.retained.into_iter().filter_map(|index| {
                         self.transfer
                             .parameters
                             .get(&projected.local_ids[index])
                             .copied()
+                    }));
+                    permissions.extend(evaluated.permissions.into_iter().map(|target| {
+                        typed::PermissionRequirement {
+                            target,
+                            guard: guard.clone(),
+                        }
                     }));
                     let mut alternatives = [Vec::new(), Vec::new()];
                     for (block, exit) in evaluated.exits.into_iter().flat_map(|(block, states)| {
@@ -1253,8 +1262,69 @@ impl SparseFunction {
             success,
             error,
             may_retain: may_retain.into_iter().collect(),
+            permissions: permissions.into_iter().collect(),
         })
     }
+
+    fn permission_entries(
+        &self,
+        context: &transfer::BorrowTransferContext<'_>,
+        function: &HirFunction,
+        support: &ProjectedSupport<'_>,
+        state: &BorrowState,
+        entries: &[(PortId, EntryCapture)],
+    ) -> Result<transfer::PermissionEntries, BorrowCheckError> {
+        let mut result = transfer::PermissionEntries::default();
+        let Some(ports) = self.ports_by_support.get(support.support.0 as usize) else {
+            return Ok(result);
+        };
+        for &port in ports {
+            let parameter = port.parameter(&self.ports);
+            let index = support.local_indices[&function.params[parameter]];
+            if !support.mutable[index] {
+                continue;
+            }
+            match self.ports[port.0 as usize] {
+                EntryPort::Terminal(_) => {
+                    for &cell in state.resolve_cells(index).cells() {
+                        result.cells.entry(cell).or_default().insert(port);
+                    }
+                }
+                EntryPort::Value { .. } => {
+                    let entry = &entries[entries
+                        .binary_search_by_key(&port, |(id, _)| *id)
+                        .expect("a seeded value has its own capture")]
+                    .1;
+                    for value in &entry.value.values {
+                        result.allocations.entry(value.id).or_default().insert(port);
+                    }
+                    if let [view] = entry.value.views.as_slice()
+                        && *view == state.entry_view_id(port.0)
+                    {
+                        result.views.insert(*view, port);
+                    }
+                }
+                EntryPort::Edge(holder, selector) => {
+                    let Ok(index) = entries.binary_search_by_key(&holder, |(id, _)| *id) else {
+                        continue;
+                    };
+                    let entry = &entries[index].1;
+                    let (field, _) = boundary_child(context, entry.ty.unwrap(), selector)?;
+                    result.edges.insert((holder, field), port);
+                    for value in &entry.value.values {
+                        result
+                            .cells
+                            .entry(state::CellId::Projected(value.id, field))
+                            .or_default()
+                            .insert(port);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(result)
+    }
+
     fn has_structural_call_reach(
         &self,
         checker: &BorrowChecker<'_>,
@@ -1646,7 +1716,7 @@ impl SparseFunction {
             projected.mutable.push(projected.mutable[index]);
             projected.heap.push(projected.heap[index]);
             projected.first_write.push(UNKNOWN_ORDER_KEY);
-            alias_anchors.push((index, state::WrapperId::current(anchor), role));
+            alias_anchors.push((index, anchor, role));
         }
         let mut entry_roots = RootSet::empty(projected.local_ids.len());
         for (index, local) in projected.local_ids.iter().enumerate() {
@@ -1664,33 +1734,7 @@ impl SparseFunction {
                 .then_some((local, BindingSpec::Slot))
         }));
         for (index, anchor, role) in alias_anchors {
-            use state::{AddressSet, CellId, FieldKey, WrapperId};
-            state.initialize_entry_binding(anchor.local, BindingSpec::Slot);
-            let writable = projected.mutable[index];
-            let spec = match role {
-                Role::WholeAlias => BindingSpec::Link {
-                    source: anchor,
-                    writable,
-                },
-                Role::ProjectedAlias => {
-                    let holder = state.local_alloc_ids(anchor.local).0[0];
-                    let key = FieldKey::Field(0);
-                    let addresses = AddressSet::from_cells(
-                        [CellId::Projected(holder, key)],
-                        Coverage::Complete,
-                    );
-                    BindingSpec::Projected {
-                        addresses,
-                        origin: WrapperId::current(index),
-                        owner: Some(anchor),
-                        writable,
-                        isolated: false,
-                        route_roots: RootSet::empty(projected.local_ids.len()),
-                    }
-                }
-                Role::Slot => unreachable!("slot does not need a private entry anchor"),
-            };
-            state.initialize_entry_binding(index, spec);
+            state.initialize_entry_alias(index, anchor, role, projected.mutable[index]);
         }
         state.track_family_resets();
         let context = checker.transfer_context(function.id);
@@ -1715,17 +1759,21 @@ impl SparseFunction {
                 let EntryPort::Value { parameter, path } = &self.ports[port.0 as usize] else {
                     unreachable!("allocation identity requires entry values");
                 };
-                (path.as_ref(), *parameter, leader)
+                (path.as_ref(), *parameter, leader, port)
             })
             .collect::<Vec<_>>();
         equal_values
-            .sort_unstable_by_key(|(path, parameter, leader)| (path.len(), *parameter, *leader));
-        for (path, parameter, leader) in equal_values {
+            .sort_unstable_by_key(|(path, parameter, leader, _)| (path.len(), *parameter, *leader));
+        for (path, parameter, leader, port) in equal_values {
             let entry = capture(&state, parameter, path)?;
             let address = entry
                 .address
                 .expect("an entry value has its predecessor storage");
-            let value = CapturedValue::fresh(state.entry_allocation_id(leader.0));
+            let allocation = state.entry_allocation_id(leader.0);
+            let view = state.entry_view_id(port.0);
+            state.add_view_member(view, allocation);
+            let mut value = CapturedValue::fresh(allocation);
+            value.views.push(view);
             state.publish_store(
                 &TypedStore::replace_cells(address, value).with_explicit_slot_payload(),
                 UNKNOWN_ORDER_KEY,
@@ -2264,7 +2312,7 @@ enum Observation {
 struct Snapshot<'a> {
     function: &'a HirFunction,
     blocks: Vec<BlockId>,
-    writes: Vec<(IndexedSite, HirPlace, Option<HirValueId>)>,
+    writes: Vec<(IndexedSite, HirPlace, Option<Input>)>,
     returns: Vec<(IndexedSite, bool, usize, HirValueId)>,
     maps: Vec<(IndexedSite, HirMapOp, HirValueId, &'a [HirValueId])>,
     definitions: FxHashMap<LocalId, Vec<(IndexedSite, Input)>>,
@@ -2386,7 +2434,7 @@ impl<'a> Snapshot<'a> {
                 target: HirWriteTarget::AssignPlace(place),
                 value,
             } => {
-                self.writes.push((site, *place, Some(*value)));
+                self.writes.push((site, *place, Some(Input::Value(*value))));
                 if place.projections.is_empty() {
                     self.define_value(site, place.root, *value, Some(*place), expressions);
                 }
@@ -2396,6 +2444,7 @@ impl<'a> Snapshot<'a> {
                 args,
                 results,
             } => {
+                let call = self.calls.len();
                 self.call(
                     site,
                     target,
@@ -2406,8 +2455,12 @@ impl<'a> Snapshot<'a> {
                         .enumerate()
                         .map(|(slot, dest)| (dest.local(), Some(slot))),
                 );
-                for &destination in results {
-                    self.collect_update(site, destination);
+                for (slot, &destination) in results.iter().enumerate() {
+                    self.collect_update(
+                        site,
+                        destination,
+                        Some(Input::CallResult(call, Some(slot))),
+                    );
                 }
             }
             HirStatementKind::MapOp {
@@ -2427,15 +2480,15 @@ impl<'a> Snapshot<'a> {
             | HirStatementKind::LoopStepFailure { result, .. }
             | HirStatementKind::FormatFloat { result, .. }
             | HirStatementKind::ValidateFloat { result, .. } => {
-                self.collect_update(site, *result);
+                self.collect_update(site, *result, None);
             }
             HirStatementKind::RangeCandidate {
                 candidate_result,
                 in_range_result,
                 ..
             } => {
-                self.collect_update(site, *candidate_result);
-                self.collect_update(site, *in_range_result);
+                self.collect_update(site, *candidate_result, None);
+                self.collect_update(site, *in_range_result, None);
             }
             HirStatementKind::ReserveCallOperand { .. }
             | HirStatementKind::Expr(_)
@@ -2443,9 +2496,14 @@ impl<'a> Snapshot<'a> {
         }
     }
 
-    fn collect_update(&mut self, site: IndexedSite, destination: HirLocalDestination) {
+    fn collect_update(
+        &mut self,
+        site: IndexedSite,
+        destination: HirLocalDestination,
+        source: Option<Input>,
+    ) {
         if let HirLocalDestination::Update(local) = destination {
-            self.writes.push((site, HirPlace::local(local), None));
+            self.writes.push((site, HirPlace::local(local), source));
         }
     }
 
@@ -2536,6 +2594,26 @@ impl<'a> Snapshot<'a> {
             _ => {}
         }
     }
+}
+
+fn whole_write_can_retarget(
+    place: HirPlace,
+    source: Option<Input>,
+    expressions: &HirExpressionStore,
+) -> bool {
+    place.projections.is_empty()
+        && match source {
+            Some(Input::Value(value)) => {
+                let expression = expressions.expression(value);
+                // Multi-bind, catch and private failure lanes commit through staged loads,
+                // including rvalue loads of the edge local that Invoke defines.
+                (expression.value_kind == ValueKind::Place
+                    || matches!(expression.kind, HirExpressionKind::Load(_)))
+                    && !HirWriteTarget::AssignPlace(place).is_direct_self_update_of(expression)
+            }
+            Some(Input::CallResult(..)) => true,
+            Some(Input::Member(_) | Input::Jump(_)) | None => false,
+        }
 }
 
 #[derive(Default)]
@@ -2954,112 +3032,107 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     Input::Member(receiver) => {
                         self.demand_member(receiver, &place.path, kind, node);
                     }
-                    Input::CallResult(call_index, slot) => {
-                        let call = &self.snapshot.calls[call_index];
-                        if let Some(effects) = self.sites.get(&call.site) {
-                            for &effect in effects {
-                                count_index_work!(self.counts.support_candidates += 1);
-                                self.supports.couple(node, effect);
+                    Input::CallResult(call, slot) => {
+                        self.demand_call_result(call, slot, &place, kind, node);
+                    }
+                }
+            }
+        }
+    }
+
+    fn demand_call_result(
+        &mut self,
+        call_index: usize,
+        slot: Option<usize>,
+        place: &IndexedPlace,
+        kind: DemandKind,
+        node: usize,
+    ) {
+        let call = &self.snapshot.calls[call_index];
+        if let Some(effects) = self.sites.get(&call.site) {
+            for &effect in effects {
+                count_index_work!(self.counts.support_candidates += 1);
+                self.supports.couple(node, effect);
+            }
+        }
+        if let CallTarget::Local(target) = call.target
+            && let Some(&callee_support) = self
+                .callees
+                .get(target)
+                .and_then(|callee| callee.result_supports.get(&outcome_slot(slot)))
+        {
+            let site = self.site(call.site);
+            self.couple(node, site);
+            self.call_components.push((call.site, callee_support, node));
+        }
+        if slot == Some(0)
+            && let Some(receiver) = call_member_result(call.target)
+        {
+            self.demand_member(call.args[receiver], &place.path, kind, node);
+            return;
+        }
+        let reach = match kind {
+            DemandKind::Reach(reach) => reach,
+            kind if kind.writes() => ReachKind::EntryStructure,
+            _ => ReachKind::Referent,
+        };
+        let preserves_source = |output: &[CallField], tail: &[CallField]| {
+            (reach != ReachKind::Cell || output.is_empty())
+                && (!kind.writes() || matches!(kind, DemandKind::Reach(_)) || !tail.is_empty())
+        };
+        match self.call_contracts[call_index].returns() {
+            CallReturns::External(slots) => {
+                if let Some(slot) = slot.and_then(|index| slots.get(index))
+                    && let ExternalReturnAlias::AliasArgs(indices) = &slot.alias
+                {
+                    for &index in indices {
+                        self.demand_opaque_result(call.args[index], place, kind, reach, node);
+                    }
+                }
+            }
+            CallReturns::Summary(summary) => {
+                if let CallTarget::Local(target) = call.target {
+                    if reach != ReachKind::Cell {
+                        for &actual in call.args {
+                            self.demand_value(actual, &[], DemandKind::Reach(reach), node);
+                        }
+                    }
+                    if let Some(sources) = self
+                        .callees
+                        .get(target)
+                        .and_then(|callee| callee.result_sources.get(&outcome_slot(slot)))
+                    {
+                        count_index_work!(self.counts.reverse_visits += place.path.len() + 1);
+                        for (source, output, tail) in sources.select(&place.path) {
+                            count_index_work!(self.counts.reverse_visits += 1);
+                            if preserves_source(output, tail) {
+                                self.demand_value_path(
+                                    call.args[source.parameter],
+                                    join_selectors(&source.input, tail),
+                                    kind,
+                                    node,
+                                );
                             }
                         }
-                        if let CallTarget::Local(target) = call.target
-                            && let Some(&callee_support) = self
-                                .callees
-                                .get(target)
-                                .and_then(|callee| callee.result_supports.get(&outcome_slot(slot)))
-                        {
-                            let site = self.site(call.site);
-                            self.couple(node, site);
-                            self.call_components.push((call.site, callee_support, node));
-                        }
-                        if slot == Some(0)
-                            && let Some(receiver) = call_member_result(call.target)
-                        {
-                            self.demand_member(call.args[receiver], &place.path, kind, node);
-                            continue;
-                        }
-                        let reach = if kind.writes() {
-                            ReachKind::EntryStructure
-                        } else {
-                            ReachKind::Referent
-                        };
-                        match self.call_contracts[call_index].returns() {
-                            CallReturns::External(slots) => {
-                                if let Some(slot) = slot.and_then(|index| slots.get(index))
-                                    && let ExternalReturnAlias::AliasArgs(indices) = &slot.alias
-                                {
-                                    for &index in indices {
-                                        let actual = call.args[index];
-                                        self.demand_opaque_result(
-                                            actual, &place, kind, reach, node,
-                                        );
-                                    }
-                                }
-                            }
-                            CallReturns::Summary(summary) => {
-                                if let CallTarget::Local(target) = call.target {
-                                    for &actual in call.args {
-                                        self.demand_value(
-                                            actual,
-                                            &[],
-                                            DemandKind::Reach(reach),
-                                            node,
-                                        );
-                                    }
-                                    if let Some(sources) =
-                                        self.callees.get(target).and_then(|callee| {
-                                            callee.result_sources.get(&outcome_slot(slot))
-                                        })
-                                    {
-                                        count_index_work!(
-                                            self.counts.reverse_visits += place.path.len() + 1
-                                        );
-                                        for (source, _, tail) in sources.select(&place.path) {
-                                            count_index_work!(self.counts.reverse_visits += 1);
-                                            if kind.writes()
-                                                && !matches!(kind, DemandKind::Reach(_))
-                                                && tail.is_empty()
-                                            {
-                                                // A cell allocated by the callee is not a cell of its actual.
-                                                continue;
-                                            }
-                                            let path = join_selectors(&source.input, tail);
-                                            self.demand_value_path(
-                                                call.args[source.parameter],
-                                                path,
-                                                kind,
-                                                node,
-                                            );
-                                        }
-                                    }
-                                } else {
-                                    for &actual in call.args {
-                                        self.demand_opaque_result(
-                                            actual, &place, kind, reach, node,
-                                        );
-                                    }
-                                    let sources = ResultSources::from_settled_call(summary, slot);
-                                    for (source, _, tail) in sources.select(&place.path) {
-                                        if kind.writes()
-                                            && !matches!(kind, DemandKind::Reach(_))
-                                            && tail.is_empty()
-                                        {
-                                            continue;
-                                        }
-                                        self.demand_value_path(
-                                            call.args[source.parameter],
-                                            join_selectors(&source.input, tail),
-                                            kind,
-                                            node,
-                                        );
-                                    }
-                                }
-                            }
-                            CallReturns::Fresh => {}
+                    }
+                } else {
+                    for &actual in call.args {
+                        self.demand_opaque_result(actual, place, kind, reach, node);
+                    }
+                    let sources = ResultSources::from_settled_call(summary, slot);
+                    for (source, output, tail) in sources.select(&place.path) {
+                        if preserves_source(output, tail) {
+                            self.demand_value_path(
+                                call.args[source.parameter],
+                                join_selectors(&source.input, tail),
+                                kind,
+                                node,
+                            );
                         }
                     }
                 }
             }
+            CallReturns::Fresh => {}
         }
     }
 
@@ -3216,30 +3289,31 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
 
     fn collect_roots(&mut self) {
         let expressions = &self.checker.module.expressions;
-        for &(site, place, value) in &self.snapshot.writes {
+        for &(site, place, source) in &self.snapshot.writes {
             let node = self.site(site);
-            let retargets = place.projections.is_empty()
-                && value.is_some_and(|value| {
-                    let expression = expressions.expression(value);
-                    expression.value_kind == ValueKind::Place
-                        && !HirWriteTarget::AssignPlace(place).is_direct_self_update_of(expression)
-                });
+            let retargets = whole_write_can_retarget(place, source, expressions);
             let kind = if retargets {
                 DemandKind::Retarget
             } else {
                 DemandKind::Cell
             };
             self.observe(Observation::Place(place, kind), node);
-            if let Some(value) = value {
-                self.observe(Observation::Value(value), node);
-                if retargets
-                    && let HirExpressionKind::Load(source) = expressions.expression(value).kind
-                {
-                    self.observe(
-                        Observation::Place(source, DemandKind::Reach(ReachKind::Cell)),
-                        node,
-                    );
+            let cell_reach = DemandKind::Reach(ReachKind::Cell);
+            match source {
+                Some(Input::Value(value)) => {
+                    self.observe(Observation::Value(value), node);
+                    if retargets {
+                        self.demand_value(value, &[], cell_reach, node);
+                    }
                 }
+                Some(Input::CallResult(call, slot)) => self.demand_call_result(
+                    call,
+                    slot,
+                    &self.place_path(place, &[]),
+                    cell_reach,
+                    node,
+                ),
+                Some(Input::Member(_) | Input::Jump(_)) | None => {}
             }
         }
 
@@ -3361,6 +3435,16 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     let mut child_path = path.clone();
                     child_path.push(field);
                     self.demand_value(actual, &child_path, DemandKind::Cell, node);
+                    if classify_hir_type(child, env)
+                        .is_ok_and(|shape| shape.has_in_place_mutation_surface())
+                    {
+                        self.demand_value(
+                            actual,
+                            &child_path,
+                            DemandKind::Reach(ReachKind::EntryStructure),
+                            node,
+                        );
+                    }
                     if !field.is_collapsed() {
                         // A family owns everything below its collapsed selector.
                         pending.push((child, child_path));
@@ -3775,6 +3859,52 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         self.drain_demands();
         self.connect_local_accesses();
         let (guards, compatibility) = self.connect_compatibility();
+        let mut tested_wrappers = BTreeSet::new();
+        for &predicate in &guards {
+            if let Predicate::Role(port, _) = predicate {
+                tested_wrappers.insert(port);
+            }
+        }
+        for constraint in &compatibility {
+            if let CompatibilityConstraint::Equality(IdentityKind::Wrapper, group) = constraint {
+                tested_wrappers.extend(group.iter().copied());
+            }
+        }
+        // Extraction visits wrappers in port order; validation visits formal positions.
+        let tested_wrappers: Vec<_> = tested_wrappers
+            .into_iter()
+            .map(|port| {
+                let EntryPort::Wrapper(parameter) = self.ports[port.0 as usize] else {
+                    unreachable!("role predicates refer to entry wrappers");
+                };
+                (port, parameter)
+            })
+            .collect();
+        let mut validation_parameters: Vec<_> = tested_wrappers
+            .iter()
+            .filter_map(|&(_, parameter)| {
+                let local = self.snapshot.function.params[parameter];
+                transfer.mutable[transfer.local_indices[&local]].then_some(parameter)
+            })
+            .collect();
+        validation_parameters.sort_unstable();
+        validation_parameters.dedup();
+        // Direct retargets must survive indexing. Forwarded roles come from the demand walk.
+        #[cfg(debug_assertions)]
+        for &(_, place, source) in &self.snapshot.writes {
+            let Some(&parameter) = self.parameter_indices.get(&place.root) else {
+                continue;
+            };
+            if transfer.mutable[transfer.local_indices[&place.root]]
+                && whole_write_can_retarget(place, source, &self.checker.module.expressions)
+            {
+                debug_assert!(
+                    validation_parameters.binary_search(&parameter).is_ok(),
+                    "whole-formal write has no role demand: {:?}",
+                    place.root,
+                );
+            }
+        }
         let mut support_indices = BTreeMap::new();
         let mut support_of = |node| {
             let root = self.supports.root(node);
@@ -3883,7 +4013,8 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             result_supports,
             ports_by_support,
             guards,
-            compatibility,
+            tested_wrappers: tested_wrappers.into_boxed_slice(),
+            validation_parameters: validation_parameters.into_boxed_slice(),
             #[cfg(test)]
             operations,
             operations_by_support: support_positions
@@ -4339,7 +4470,7 @@ impl SparseFunction {
     }
 
     #[cfg(test)]
-    pub(in crate::compiler_frontend::analysis::borrow_checker::metadata) fn build_sparse(
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn build_sparse(
         checker: &BorrowChecker<'_>,
     ) -> Result<FxHashMap<FunctionId, SparseFunction>, BorrowCheckError> {
         let mut indices = FxHashMap::default();
@@ -4431,8 +4562,8 @@ impl SparseFunction {
             pending[position] = false;
             let snapshot = &snapshots[position];
             let mut builder = DemandBuilder::new(checker, snapshot, &fields, indices);
-            builder.collect_roots();
             builder.collect_call_roots()?;
+            builder.collect_roots();
             let index = builder.seal(Rc::clone(&transfer_indices[position]));
             let id = snapshot.function.id;
             let entry = indices.entry(id);

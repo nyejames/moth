@@ -3,6 +3,7 @@
 //! WHAT: verifies how call return aliases and host-call access summaries affect borrow facts.
 //! WHY: call boundaries are where alias metadata is easiest to get wrong and hardest to debug.
 
+use super::borrow_checker_fact_tests::check_place_access_source;
 use crate::compiler_frontend::analysis::borrow_checker::problem::{EventKind, from_hir};
 use crate::compiler_frontend::analysis::borrow_checker::{
     BorrowCheckError, check_borrows, seed_call_summaries, stabilize_call_metadata,
@@ -24,12 +25,12 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
-    MultipleMutableBorrowsView, SharedMutableConflictView,
+    InvalidMutableAccessView, MultipleMutableBorrowsView, ReadOnlyAccess, SharedMutableConflictView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
 use crate::compiler_frontend::compiler_messages::{
-    BorrowAccessKind, DiagnosticBag, InvalidMutableAccessReason,
+    BorrowAccessKind, DiagnosticBag, DiagnosticPlace, InvalidMutableAccessReason,
 };
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -61,9 +62,9 @@ use crate::compiler_frontend::tests::ast_fixture_support::{
     make_test_variable, node, param_with_type_id, symbol, test_source_location,
 };
 use crate::compiler_frontend::tests::borrow_fixture_support::{
-    assert_infrastructure_error_contains, assert_invalid_mutable_access_reason, run_borrow_checker,
-    run_borrow_checker_with_types, run_prepared_borrow_checker,
-    summarize_prepared_call_allocations,
+    assert_borrow_error_view, assert_infrastructure_error_contains,
+    assert_invalid_mutable_access_reason, run_borrow_checker, run_borrow_checker_with_types,
+    run_prepared_borrow_checker, summarize_prepared_call_allocations,
 };
 use crate::compiler_frontend::tests::external_package_support::{
     default_external_package_registry, register_external_function,
@@ -85,6 +86,323 @@ use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
     PublicCallTransferEffect,
 };
+use crate::compiler_frontend::semantic_identity::{
+    ModuleRootRole, OriginFunctionId, StableModuleOriginIdentity, StablePackageIdentity,
+};
+
+fn assert_retained_call_permission(
+    error: BorrowCheckError,
+    source: &str,
+    actual: &str,
+) -> InvalidMutableAccessView {
+    let draft = error
+        .into_draft_or_infrastructure()
+        .expect("typed borrow diagnostic");
+    let bag = compact_bag_for_test(DiagnosticBag::from(draft), None);
+    let diagnostic = bag.first().expect("borrow diagnostic");
+    assert_eq!(diagnostic.descriptor().code, "MOTH-BORROW-0007");
+    let view = diagnostic
+        .family_view::<InvalidMutableAccessView>()
+        .expect("invalid mutable access");
+    assert_eq!(view.reason, InvalidMutableAccessReason::ImmutablePlace);
+    assert_eq!(
+        view.read_only_access,
+        Some(ReadOnlyAccess::RetainedReference)
+    );
+    assert!(view.related_place.is_some(), "the retained source is known");
+    let start = source
+        .rfind(actual)
+        .expect("the fixture contains the actual");
+    let expected = start..start + actual.len();
+    assert!(
+        matches!(
+            diagnostic.primary_site(),
+            SiteRef::Local(span) if span.local().inline_range()
+                .is_some_and(|site| expected.contains(&(site.start() as usize)))
+        ),
+        "expected rejection at {actual}, got {:?}",
+        diagnostic.primary_site()
+    );
+    view
+}
+
+#[test]
+fn replacement_does_not_require_old_referent_permission() {
+    check_place_access_source(
+        r#"Box = |items {I32}|
+replace |right ~Box|:
+    ~right.items = {5}
+;
+forward |right ~Box|:
+    replace(~right)
+;
+items = {0}
+box ~= Box(items)
+forward(~box)
+io.line([:[items.length()]])
+"#,
+    )
+    .expect("replacing the edge does not mutate its old referent");
+}
+
+#[test]
+fn mutating_a_retained_referent_requires_actual_authority() {
+    let source = r#"Box = |items {I32}|
+push |right ~Box|:
+    ~right.items.push(5)
+;
+items = {0}
+box ~= Box(items)
+push(~box)
+io.line([:[items.length()]])
+"#;
+    let error = check_place_access_source(source).expect_err("the retained child is read-only");
+    assert_retained_call_permission(error, source, "~box");
+    check_place_access_source(&source.replace("Box(items)", "Box(copy items)"))
+        .expect("a copied child supplies independent writable storage");
+}
+
+#[test]
+fn retained_call_permission_does_not_name_a_fresh_actual_temporary() {
+    let source = r#"Box = |items {I32}|
+push |right ~Box|:
+    ~right.items.push(5)
+;
+original = {0}
+box ~= Box(original)
+push(Box(original))
+io.line([:[original.length()]])
+"#;
+    let fixture = PreparedHirFixture::new(source);
+    let error = run_prepared_borrow_checker(&fixture).expect_err("the retained child is read-only");
+    let view = assert_retained_call_permission(error, source, "Box(original)");
+    assert_eq!(view.place.diagnostic_place(), DiagnosticPlace::Unknown);
+    assert!(matches!(
+        view.related_place.map(|place| place.diagnostic_place()),
+        Some(DiagnosticPlace::Local(name)) if fixture.strings.resolve(name) == "original"
+    ));
+}
+
+#[test]
+fn replace_then_mutate_does_not_require_entry_payload() {
+    check_place_access_source(
+        r#"Box = |items {I32}|
+replace_then_push |right ~Box|:
+    ~right.items = {9}
+    ~right.items.push(1)
+;
+items = {0}
+box ~= Box(items)
+replace_then_push(~box)
+io.line([:[items.length()]])
+"#,
+    )
+    .expect("the push only needs the fresh replacement");
+}
+
+#[test]
+fn may_preserve_requires_entry_payload() {
+    let source = r#"Box = |items {I32}|
+maybe_replace_then_push |replace Bool, right ~Box|:
+    if replace:
+        ~right.items = {9}
+    ;
+    ~right.items.push(1)
+;
+probe |replace Bool|:
+    items = {0}
+    box ~= Box(items)
+    maybe_replace_then_push(replace, ~box)
+    io.line([:[items.length()]])
+;
+"#;
+    let error = check_place_access_source(source).expect_err("one path keeps the read-only child");
+    assert_retained_call_permission(error, source, "~box");
+}
+
+#[test]
+fn joined_actual_requires_authority_for_every_retained_referent() {
+    let source = r#"Box = |items {I32}|
+push |right ~Box|:
+    ~right.items.push(5)
+;
+probe |replace Bool|:
+    items = {0}
+    box ~= Box(items)
+    if replace:
+        ~box.items = {9}
+    ;
+    push(~box)
+    io.line([:[items.length()]])
+;
+"#;
+    let error = check_place_access_source(source).expect_err("one actual arm is read-only");
+    assert_retained_call_permission(error, source, "~box");
+}
+
+#[test]
+fn permission_check_ignores_retained_paths_excluded_by_the_identity_guard() {
+    let source = r#"Inner = |items {I32}|
+Pair = |left Inner, right Inner|
+update |pair ~Pair|:
+    ~pair.left.items = {2}
+    ~pair.right.items.push(3)
+;
+probe |separate Bool|:
+    original = {0}
+    holder ~= Inner(original)
+    pair ~= Pair(holder, holder)
+    if separate:
+        ~pair.right = Inner({4})
+    ;
+    update(~pair)
+    io.line([:[original.length()]])
+;
+probe(false)
+probe(true)
+"#;
+    check_place_access_source(source).expect(
+        "the equal arm replaces the child before mutation; the distinct arm has a fresh child",
+    );
+    let retained = source.replace("Inner({4})", "Inner(original)");
+    let error = check_place_access_source(&retained)
+        .expect_err("a distinct holder that retains the read-only child still needs authority");
+    assert_retained_call_permission(error, &retained, "~pair");
+}
+
+#[test]
+fn equal_entry_holders_keep_the_authority_of_each_written_route() {
+    let read_only = "io.line([:[pair.readonly.items.length()]])";
+    for (write, control) in [
+        ("~pair.readonly.items = {3}", read_only),
+        ("replace(~pair.readonly)", read_only),
+        (
+            "~pair.readonly.items.push(3)",
+            "~pair.writable.items.push(3)",
+        ),
+    ] {
+        let source = format!(
+            r#"Inner = |items {{I32}}|
+Pair = |writable Inner, readonly Inner|
+replace |choice ~Inner|:
+    ~choice.items = {{3}}
+;
+mutate |pair ~Pair|:
+    ~pair.writable.items = {{2}}
+    {write}
+;
+inner ~= Inner({{1}})
+shared = inner
+pair ~= Pair(inner, shared)
+mutate(~pair)
+"#
+        );
+        let error = check_place_access_source(&source)
+            .expect_err("equal holders do not make the retained route writable");
+        let view = assert_borrow_error_view::<InvalidMutableAccessView>(error);
+        assert_eq!(view.reason, InvalidMutableAccessReason::ImmutablePlace);
+        assert_eq!(
+            view.read_only_access,
+            Some(ReadOnlyAccess::RetainedReference)
+        );
+
+        check_place_access_source(&source.replace(write, control)).expect(
+            "the unmodified read-only route does not veto a write through its writable peer",
+        );
+    }
+}
+
+#[test]
+fn terminal_write_requires_authority_on_forwarding() {
+    let source = r#"Box = |items {I32}|
+push_forever |right ~Box| -> !:
+    ~right.items.push(5)
+    loop true:
+        io.line("busy")
+    ;
+;
+forward_forever |right ~Box| -> !:
+    push_forever(~right)
+;
+probe |items {I32}| -> !:
+    box ~= Box(items)
+    forward_forever(~box)
+;
+"#;
+    let error = check_place_access_source(source).expect_err("the write precedes nonreturn");
+    assert_retained_call_permission(error, source, "~box");
+    check_place_access_source(&source.replace("Box(items)", "Box(copy items)"))
+        .expect("the terminal write can use an independent child");
+}
+
+#[test]
+fn imported_call_keeps_retained_path_authority() {
+    let source = r#"Box = |items {I32}|
+push |right ~Box|:
+    ~right.items.push(5)
+;
+forward |right ~Box|:
+    push(~right)
+;
+items = {0}
+box ~= Box(items)
+forward(~box)
+io.line([:[items.length()]])
+"#;
+    let mut fixture = PreparedHirFixture::new(source);
+    let mut provider =
+        summarize_prepared_call_allocations(&fixture).expect("the provider summary should settle");
+    let push = fixture
+        .hir
+        .functions
+        .iter()
+        .find(|function| {
+            fixture.hir.side_table.resolve_function_name(
+                function.id,
+                &fixture.paths,
+                &fixture.strings,
+            ) == Some("push")
+        })
+        .expect("the fixture declares its provider")
+        .id;
+    let foreign = OriginFunctionId::new_free(
+        StableModuleOriginIdentity::from_portable_path(
+            StablePackageIdentity::project_local("entry-permissions"),
+            "provider".to_owned(),
+            ModuleRootRole::Normal,
+        ),
+        "push".to_owned(),
+    );
+    let target = fixture
+        .hir
+        .blocks
+        .iter_mut()
+        .flat_map(|block| &mut block.statements)
+        .find_map(|statement| match &mut statement.kind {
+            HirStatementKind::Call { target, .. }
+                if matches!(&*target, CallTarget::Local(id) if *id == push) =>
+            {
+                Some(target)
+            }
+            _ => None,
+        })
+        .expect("the forwarding call targets the fixture provider");
+    *target = CallTarget::CrossModule(foreign.clone());
+    let mut contract = provider
+        .analysis
+        .public_call_summaries
+        .remove(&push)
+        .expect("the provider has a settled public summary");
+    // A coarse NoWrite bit cannot suppress the imported executed requirement.
+    contract.parameters[0].mutation = PublicCallMutationEffect::NoWrite;
+    fixture
+        .hir
+        .imported_call_summaries
+        .insert(foreign, contract);
+    let error =
+        run_prepared_borrow_checker(&fixture).expect_err("the forwarded requirement still applies");
+    assert_retained_call_permission(error, source, "~box");
+}
 
 fn allocation_facts(summary: &FunctionReturnAliasSummary) -> &TypedCallAllocationFacts {
     let FunctionReturnAliasSummary::Known(facts) = summary else {
@@ -5046,6 +5364,7 @@ probe |slot ~I32, n I32| -> I32:
                 producer,
                 &mut state,
                 &mut ValueFactBuffer::new(layout.local_count()),
+                true,
             );
             let held = state
                 .held_call_operand(stage.key)
@@ -5085,6 +5404,7 @@ probe |slot ~I32, n I32| -> I32:
                     producer,
                     std::rc::Rc::new(entry.independent_test_state()),
                     &mut Default::default(),
+                    None,
                 )
                 .unwrap();
                 assert!(

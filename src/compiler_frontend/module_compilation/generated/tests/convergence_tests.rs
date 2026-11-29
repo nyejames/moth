@@ -18,7 +18,8 @@ use crate::compiler_frontend::compiler_messages::diagnostic_bag::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::InvalidFallibleHandlingView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
-    TypeMismatchView, type_mismatch,
+    InvalidMutableAccessView, ReadOnlyAccess, SharedMutableConflictView, TypeMismatchView,
+    type_mismatch,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
@@ -26,7 +27,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLab
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
-use crate::compiler_frontend::compiler_messages::{CompilerStage, TypeMismatchContext};
+use crate::compiler_frontend::compiler_messages::{
+    CompilerStage, DiagnosticSeverity, InvalidMutableAccessReason, TypeMismatchContext,
+};
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalFunctionId};
 use crate::compiler_frontend::hir::blocks::HirBlock;
@@ -3292,6 +3295,93 @@ result = probe(1)
                 && boundary.constraints.safe_math_active()),
         "the materialised annotated statement keeps its $safe_math boundary: {:?}",
         facts.constraint.boundaries
+    );
+}
+
+#[test]
+fn generated_body_validates_admitted_alias_entries() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    for source in [
+        include_str!(
+            "../../../../../tests/cases/borrow_generated_alias_entry_retarget_rejected/input/@entry.moth"
+        ),
+        include_str!(
+            "../../../../../tests/cases/borrow_generated_alias_entry_call_retarget_rejected/input/@entry.moth"
+        ),
+    ] {
+        let (frontend, _) = compile_owned_service_fixture(source, false, &[]);
+        let CompilationOutcome::Diagnosed(reports) = frontend else {
+            panic!("the generated body must reject the later read through an admitted alias");
+        };
+        assert_eq!(reports.counts().errors, 1);
+        let (report, diagnostic) = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .next()
+            .expect("generated borrow diagnostic");
+        assert_eq!(diagnostic.descriptor().code, "MOTH-BORROW-0003");
+        assert!(
+            diagnostic
+                .family_view::<SharedMutableConflictView>()
+                .is_some()
+        );
+        let (span, identity) = match diagnostic.primary_site() {
+            SiteRef::Local(span) => (span, report.context()),
+            SiteRef::Foreign {
+                span,
+                context: Some(identity),
+                ..
+            } => (span, identity),
+            site => panic!("the primary site must resolve to the generic template: {site:?}"),
+        };
+        let read = source.find("dest.length()").unwrap();
+        assert_eq!(span.byte_range(identity).start() as usize, read);
+    }
+}
+
+#[test]
+fn generated_call_keeps_retained_path_authority() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let source = r#"Box = |items {I32}|
+push |right ~Box|:
+    ~right.items.push(5)
+;
+forward type T |marker T, right ~Box|:
+    push(~right)
+;
+items = {0}
+box ~= Box(items)
+forward(true, ~box)
+io.line([:[items.length()]])
+"#;
+    let (frontend, _) = compile_owned_service_fixture(source, false, &[]);
+    let CompilationOutcome::Diagnosed(reports) = frontend else {
+        panic!("the completed generated call must reject the read-only child");
+    };
+    assert_eq!(reports.counts().errors, 1);
+    let (report, diagnostic) = reports
+        .iter_severity(DiagnosticSeverity::Error)
+        .next()
+        .expect("the generated call has a permission diagnostic");
+    assert_eq!(diagnostic.descriptor().code, "MOTH-BORROW-0007");
+    let access = diagnostic
+        .family_view::<InvalidMutableAccessView>()
+        .expect("the diagnostic reports invalid mutable access");
+    assert_eq!(access.reason, InvalidMutableAccessReason::ImmutablePlace);
+    assert_eq!(
+        access.read_only_access,
+        Some(ReadOnlyAccess::RetainedReference)
+    );
+    assert!(
+        access.related_place.is_some(),
+        "the retained source is known"
+    );
+    let SiteRef::Local(span) = diagnostic.primary_site() else {
+        panic!("the primary site is the caller's local actual");
+    };
+    let actual = source.find("~box").expect("the caller supplies the box");
+    assert!(
+        (actual..actual + "~box".len())
+            .contains(&(span.byte_range(report.context()).start() as usize))
     );
 }
 

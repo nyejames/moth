@@ -13,8 +13,10 @@ use std::cell::OnceCell;
 
 #[path = "return_alias/result_paths.rs"]
 mod result_paths;
-pub(in crate::compiler_frontend::analysis::borrow_checker) use result_paths::ProjectedSupport;
-pub(super) use result_paths::{DisplacedSupportSchema, SparseFunction};
+pub(super) use result_paths::DisplacedSupportSchema;
+pub(in crate::compiler_frontend::analysis::borrow_checker) use result_paths::{
+    ProjectedSupport, SparseFunction,
+};
 
 struct LocalCallLayout<'a, 'hir> {
     checker: &'a BorrowChecker<'hir>,

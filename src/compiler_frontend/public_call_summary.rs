@@ -57,8 +57,8 @@ pub(crate) enum FunctionReturnAliasSummary {
 }
 
 impl FunctionReturnAliasSummary {
-    /// A pending contract and two bottom lanes expose no continuation or allocation facts
-    /// to the internal fixed point. They differ at the mandatory validation boundary.
+    /// Pending and a solved contract with no continuations or executed effects
+    /// are equivalent during the fixed point, but not at mandatory validation.
     pub(crate) fn same_allocation_transfer_as(&self, next: &Self) -> bool {
         same_typed_allocation_transfer_as(self.facts(), next.facts())
     }
@@ -268,7 +268,7 @@ impl CallField {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PublicCallSummary {
     pub parameters: Vec<PublicCallParameterSummary>,
-    /// Executed retention and guarded postconditions for each continuation.
+    /// Executed retention and permissions, plus guarded postconditions for each continuation.
     pub return_alias: FunctionReturnAliasSummary,
     /// Whether unhandled implicit builtin failure escapes the function boundary.
     /// Signature-only `false` is the initial convergence value, not proof of infallibility.

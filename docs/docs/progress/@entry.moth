@@ -355,7 +355,7 @@ template comment, valid only as a template-body child. Presentation-only roles c
         [data:
             [: Borrow validation and local last-use analysis]
             [: Partial]
-            [: Production and Boracle source tests cover alias conflicts, CFG joins, loops, call effects, update legality, optional transfer and reference/oracle differential cases.]
+            [: Production and Boracle source tests cover alias conflicts, CFG joins, loops, call effects, update legality, optional transfer and reference/oracle differential cases. Production coverage also exercises slot and alias entry roles in ordinary, forwarded and generated bodies, and checks that calls preserve retained-reference permissions.]
             [: HIR analysis / all backends]
             [: Production access checking is mandatory and currently uses the alpha checker. The live verified implementation inventory, performance evidence, accepted production decisions, Boracle gaps and next work are maintained in @https://github.com/nyejames/moth/blob/main/docs/roadmap/plans/production-borrow-checker.md (the production borrow checker tracker).]
         ]

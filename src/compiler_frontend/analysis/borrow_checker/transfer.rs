@@ -13,8 +13,8 @@ pub(super) mod facts;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::analysis::borrow_checker::diagnostics::BorrowDiagnostics;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    AllocId, BorrowState, CapturedValue, FieldKey, FunctionLayout, LocalState, RootSet,
-    StoredValue, TypedStore,
+    AllocId, BorrowState, CapturedValue, CellId, FieldKey, FunctionLayout, LocalState, RootSet,
+    SmallSet, StoredValue, TypedStore,
 };
 #[cfg(any(test, feature = "show_borrow_checker"))]
 use crate::compiler_frontend::analysis::borrow_checker::types::BorrowStateSnapshot;
@@ -35,7 +35,7 @@ use crate::compiler_frontend::hir::statements::CallOperandSiteId;
 use crate::compiler_frontend::hir::structs::HirStruct;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
-use crate::compiler_frontend::public_call_summary::typed::SupportId;
+use crate::compiler_frontend::public_call_summary::typed::{PermissionTarget, PortId, SupportId};
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
 };
@@ -342,19 +342,63 @@ pub(super) struct SparseBlockView<'a> {
     pub call_components: Option<&'a BTreeMap<usize, Vec<SupportId>>>,
 }
 
+/// The mutable portion of one seeded predecessor's boundary vocabulary.
+#[derive(Default)]
+pub(super) struct PermissionEntries {
+    pub cells: FxHashMap<CellId, SmallSet<PortId>>,
+    pub allocations: FxHashMap<AllocId, SmallSet<PortId>>,
+    pub views: FxHashMap<AllocId, PortId>,
+    pub edges: FxHashMap<(PortId, FieldKey), PortId>,
+}
+
+impl PermissionEntries {
+    pub(super) fn is_empty(&self) -> bool {
+        self.cells.is_empty() && self.allocations.is_empty()
+    }
+
+    /// A quotient identifies storage, not authority. Use a known occurrence
+    /// to select its own route, never another entry route to the same allocation.
+    fn observed_views(
+        &self,
+        candidates: &SmallSet<PortId>,
+        views: &[AllocId],
+    ) -> Option<SmallSet<PortId>> {
+        let mut observed = SmallSet::Empty;
+        for view in views {
+            let &port = self.views.get(view)?;
+            if candidates.as_slice().contains(&port) {
+                observed.insert(port);
+            }
+        }
+        (!observed.as_slice().is_empty()).then_some(observed)
+    }
+}
+
+pub(super) type PermissionSink<'a> =
+    Option<(&'a PermissionEntries, &'a mut BTreeSet<PermissionTarget>)>;
+
 pub(super) fn transfer_sparse_block(
     context: &BorrowTransferContext<'_>,
     view: SparseBlockView<'_>,
     block: &HirBlock,
     state: Rc<BorrowState>,
     retained: &mut BTreeSet<usize>,
+    permissions: PermissionSink<'_>,
 ) -> Result<InlineVec<(Rc<BorrowState>, InvokeTransfer)>, BorrowCheckError> {
     if view.scheduled_positions.is_empty() {
         let positions = view
             .statement_positions
             .iter()
             .map(|&position| (position, false));
-        return transfer_sparse_positions(context, view, block, state, retained, positions);
+        return transfer_sparse_positions(
+            context,
+            view,
+            block,
+            state,
+            retained,
+            permissions,
+            positions,
+        );
     }
     let mut selected = view.statement_positions.iter().copied().peekable();
     let mut scheduled = view.scheduled_positions.iter().copied().peekable();
@@ -368,7 +412,15 @@ pub(super) fn transfer_sparse_block(
         scheduled.next_if_eq(&position);
         Some((position, selected.next_if_eq(&position).is_none()))
     });
-    transfer_sparse_positions(context, view, block, state, retained, positions)
+    transfer_sparse_positions(
+        context,
+        view,
+        block,
+        state,
+        retained,
+        permissions,
+        positions,
+    )
 }
 
 fn transfer_sparse_positions(
@@ -377,6 +429,7 @@ fn transfer_sparse_positions(
     block: &HirBlock,
     state: Rc<BorrowState>,
     retained: &mut BTreeSet<usize>,
+    mut permissions: PermissionSink<'_>,
     positions: impl Iterator<Item = (usize, bool)>,
 ) -> Result<InlineVec<(Rc<BorrowState>, InvokeTransfer)>, BorrowCheckError> {
     assert_eq!(block.statements.len(), view.statement_orders.len());
@@ -423,6 +476,9 @@ fn transfer_sparse_positions(
                 None,
             );
             transfer.call_components = call_components;
+            transfer.permissions = permissions
+                .as_mut()
+                .map(|(entries, targets)| (*entries, &mut **targets));
             transfer_statement_operation(&mut transfer, statement)?;
             retained.append(&mut stats.executed_retention);
             if !stats.diverges && !stats.deferred {
@@ -484,6 +540,9 @@ fn transfer_sparse_positions(
                 None,
             );
             transfer.call_components = call_components;
+            transfer.permissions = permissions
+                .as_mut()
+                .map(|(entries, targets)| (*entries, &mut **targets));
             transfer_terminator_operation(&mut transfer, context, &block.terminator)?;
             retained.append(&mut stats.executed_retention);
         } else if let Some(argc) = view.structural_terminator {
@@ -665,14 +724,17 @@ pub(super) fn transfer_block(
     block: &HirBlock,
     state: &mut BorrowState,
     value_fact_buffer: &mut ValueFactBuffer,
+    #[cfg(any(test, feature = "show_borrow_checker"))] capture_snapshots: bool,
 ) -> Result<BlockTransferStats, BorrowCheckError> {
     let mut stats = BlockTransferStats::default();
 
     for statement in &block.statements {
         #[cfg(any(test, feature = "show_borrow_checker"))]
-        stats
-            .statement_entry_states
-            .push((statement.id, state.to_snapshot(&layout.local_ids)));
+        if capture_snapshots {
+            stats
+                .statement_entry_states
+                .push((statement.id, state.to_snapshot(layout.authored_locals())));
+        }
         transfer_statement(
             context,
             layout,

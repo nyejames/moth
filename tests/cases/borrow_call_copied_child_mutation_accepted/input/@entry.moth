@@ -1,0 +1,8 @@
+Box = |items {I32}|
+f |right ~Box|:
+    ~right.items.push(5)
+;
+audit_items = {0}
+audit_box ~= Box(copy audit_items)
+f(~audit_box)
+~[:[audit_items.length()],[audit_box.items.length()]]

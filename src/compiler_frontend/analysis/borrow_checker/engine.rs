@@ -7,6 +7,7 @@
 use crate::borrow_log;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::analysis::borrow_checker::diagnostics::BorrowDiagnostics;
+use crate::compiler_frontend::analysis::borrow_checker::metadata::SparseFunction;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
     AllocId, AllocationRetirement, BorrowState, CapturedValue, CellId, FunctionLayout, LocalState,
     OrderKey, RootSet, SmallSet, StoreReceipt, TypedStore, UNKNOWN_ORDER_KEY, WrapperId,
@@ -24,8 +25,9 @@ use crate::compiler_frontend::analysis::borrow_checker::transfer::{
     ReplayStates, transfer_block,
 };
 use crate::compiler_frontend::analysis::borrow_checker::types::{
-    BorrowCheckReport, BorrowCheckStats, BorrowDropSite, BorrowDropSiteKind, FunctionBorrowSummary,
-    LocalMode, ValueBorrowFact,
+    BorrowAnalysis, BorrowCheckReport, BorrowCheckStats, BorrowDropSite, BorrowDropSiteKind,
+    FunctionBorrowSummary, LocalMode, OptionalTransferStatus, StatementBorrowFact,
+    TerminatorBorrowFact, ValueBorrowFact,
 };
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalTypeIdentity, CanonicalTypeProjectionContext, project_type_id_to_canonical_identity,
@@ -43,8 +45,10 @@ use crate::compiler_frontend::hir::statements::CallOperandSiteId;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::hir::utils::try_for_each_terminator_target;
 #[cfg(feature = "benchmark_counters")]
-use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter_lazy};
+use crate::compiler_frontend::instrumentation::add_frontend_counter_lazy;
+use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
+use crate::compiler_frontend::public_call_summary::typed::Role;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 #[cfg(feature = "detailed_timers")]
@@ -71,6 +75,8 @@ pub(super) struct ForwardEdgeSource<'a> {
 pub(super) struct SparseEvaluation {
     pub exits: FxHashMap<BlockId, ReplayStates>,
     pub retained: BTreeSet<usize>,
+    pub permissions:
+        BTreeSet<crate::compiler_frontend::public_call_summary::typed::PermissionTarget>,
 }
 
 #[derive(Default)]
@@ -365,21 +371,26 @@ impl<'a> BorrowChecker<'a> {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn run(
         mut self,
         summaries: FxHashMap<FunctionId, PublicCallSummary>,
     ) -> Result<BorrowCheckReport, BorrowCheckError> {
         self.public_call_summaries = summaries;
-        self.run_validation()
+        let indices = SparseFunction::build_sparse(&self)?;
+        self.run_validation(|id| indices.get(&id))
     }
 
     #[cfg(test)]
     pub(super) fn run_cold(mut self) -> Result<BorrowCheckReport, BorrowCheckError> {
-        self.build_public_call_summaries()?;
-        self.run_validation()
+        let indices = self.build_public_call_summaries()?;
+        self.run_validation(|id| indices.get(&id))
     }
 
-    fn run_validation(mut self) -> Result<BorrowCheckReport, BorrowCheckError> {
+    pub(super) fn run_validation<'index>(
+        mut self,
+        index: impl Fn(FunctionId) -> Option<&'index SparseFunction>,
+    ) -> Result<BorrowCheckReport, BorrowCheckError> {
         #[cfg(feature = "detailed_timers")]
         let _validation_timing = self.timing.map(|timing| {
             timing.start(
@@ -389,8 +400,9 @@ impl<'a> BorrowChecker<'a> {
         });
         let mut report = BorrowCheckReport::default();
 
-        for function_index in 0..self.module.functions.len() {
-            let function_stats = self.analyze_function(function_index, &mut report)?;
+        for function in &self.module.functions {
+            let function_stats =
+                self.validate_function(function, || index(function.id), &mut report)?;
             report.stats.functions_analyzed += 1;
             report.stats.blocks_analyzed += function_stats.reachable_blocks;
             report.stats.worklist_iterations += function_stats.worklist_iterations;
@@ -413,20 +425,134 @@ impl<'a> BorrowChecker<'a> {
         Ok(report)
     }
 
+    fn validate_function<'index>(
+        &self,
+        function: &HirFunction,
+        index: impl FnOnce() -> Option<&'index SparseFunction>,
+        report: &mut BorrowCheckReport,
+    ) -> Result<FunctionBorrowSummary, BorrowCheckError> {
+        let reachable_blocks = self.collect_reachable_blocks(function)?;
+        let mut layout = self.build_function_layout(function, &reachable_blocks)?;
+        let role_parameters = if layout.has_mutable_formals {
+            index()
+                .ok_or_else(|| {
+                    self.diagnostics.internal_error(format!(
+                        "borrow validation has no fresh entry-role index for '{}'",
+                        self.diagnostics.function_name(function.id)
+                    ))
+                })?
+                .validation_parameters()
+        } else {
+            &[]
+        };
+
+        // Stage facts only when separate presentations need to be merged.
+        let mut staged = (!role_parameters.is_empty()).then(|| {
+            layout.append_entry_anchors(
+                role_parameters
+                    .iter()
+                    .map(|&parameter| function.params[parameter]),
+            );
+            BorrowCheckReport::default()
+        });
+        let mut summary = self.analyze_presentation(
+            function,
+            &reachable_blocks,
+            &layout,
+            &[],
+            staged.as_mut().unwrap_or(&mut *report),
+        )?;
+        if let Some(mut base) = staged {
+            for (anchor, &parameter) in role_parameters.iter().enumerate() {
+                for role in [Role::WholeAlias, Role::ProjectedAlias] {
+                    let mut alternative = BorrowCheckReport::default();
+                    let work = self.analyze_presentation(
+                        function,
+                        &reachable_blocks,
+                        &layout,
+                        &[(anchor, parameter, role)],
+                        &mut alternative,
+                    )?;
+                    add_frontend_counter(FrontendCounter::BorrowEntryRoleAlternativeRuns, 1);
+                    add_frontend_counter(
+                        FrontendCounter::BorrowEntryRoleAlternativeBlockVisits,
+                        work.worklist_iterations,
+                    );
+                    summary.worklist_iterations += work.worklist_iterations;
+                    Self::merge_presentation_stats(&mut base.stats, &alternative.stats);
+                    Self::merge_role_facts(&mut base.analysis, alternative.analysis);
+                }
+            }
+
+            // Only accepted facts leave the staged report; its snapshots are baseline-only.
+            Self::merge_presentation_stats(&mut report.stats, &base.stats);
+            let facts = base.analysis;
+            report
+                .analysis
+                .statement_facts
+                .extend(facts.statement_facts);
+            report
+                .analysis
+                .terminator_facts
+                .extend(facts.terminator_facts);
+            report
+                .analysis
+                .advisory_drop_sites
+                .extend(facts.advisory_drop_sites);
+            merge_value_facts(&mut report.analysis.value_facts, facts.value_facts);
+            #[cfg(any(test, feature = "show_borrow_checker"))]
+            {
+                report
+                    .analysis
+                    .block_entry_states
+                    .extend(facts.block_entry_states);
+                report
+                    .analysis
+                    .block_exit_states
+                    .extend(facts.block_exit_states);
+                report
+                    .analysis
+                    .statement_entry_states
+                    .extend(facts.statement_entry_states);
+            }
+        }
+        report
+            .analysis
+            .function_summaries
+            .insert(function.id, summary.clone());
+        Ok(summary)
+    }
+
+    fn merge_presentation_stats(base: &mut BorrowCheckStats, extra: &BorrowCheckStats) {
+        base.statements_analyzed += extra.statements_analyzed;
+        base.terminators_analyzed += extra.terminators_analyzed;
+        base.conflicts_checked += extra.conflicts_checked;
+        base.state_joins += extra.state_joins;
+    }
+
+    /// Low-level tests exercise a deliberately supplied entry and worklist schedule, not the
+    /// function-signature verdict. Source and cold entry points call `validate_function`.
+    #[cfg(test)]
     pub(super) fn analyze_function(
-        &mut self,
+        &self,
         function_index: usize,
         report: &mut BorrowCheckReport,
     ) -> Result<FunctionBorrowSummary, BorrowCheckError> {
-        // Function analysis pipeline:
-        // 1) Build per-function local layout and visibility masks.
-        // 2) Run forward worklist transfer to fixed point.
-        // 3) Persist facts + entry/exit snapshots for reachable blocks.
         let function = &self.module.functions[function_index];
         let reachable_blocks = self.collect_reachable_blocks(function)?;
         let layout = self.build_function_layout(function, &reachable_blocks)?;
-        let visible_locals_by_block = &layout.visible_locals_by_block;
+        self.analyze_presentation(function, &reachable_blocks, &layout, &[], report)
+    }
 
+    fn analyze_presentation(
+        &self,
+        function: &HirFunction,
+        reachable_blocks: &[BlockId],
+        layout: &FunctionLayout,
+        entry_roles: &[(usize, usize, Role)],
+        report: &mut BorrowCheckReport,
+    ) -> Result<FunctionBorrowSummary, BorrowCheckError> {
+        let visible_locals_by_block = &layout.visible_locals_by_block;
         let transfer_context = self.transfer_context(function.id);
 
         let mut in_states: FxHashMap<BlockId, BorrowState> = FxHashMap::default();
@@ -462,9 +588,19 @@ impl<'a> BorrowChecker<'a> {
                 initial_state.initialize_parameter(param_index);
             }
         }
-
         if let Some(mask) = visible_locals_by_block.get(&function.entry) {
             initial_state.kill_invisible(mask);
+        }
+        for &(anchor, parameter, role) in entry_roles {
+            let local = layout
+                .index_of(function.params[parameter])
+                .expect("validated parameter");
+            initial_state.initialize_entry_alias(
+                local,
+                layout.authored_locals().len() + anchor,
+                role,
+                layout.local_mutable[local],
+            );
         }
         in_states.insert(function.entry, initial_state);
 
@@ -512,10 +648,12 @@ impl<'a> BorrowChecker<'a> {
                     continue;
                 };
                 #[cfg(any(test, feature = "show_borrow_checker"))]
-                report
-                    .analysis
-                    .block_entry_states
-                    .insert(block_id, state.to_snapshot(&layout.local_ids));
+                if entry_roles.is_empty() {
+                    report
+                        .analysis
+                        .block_entry_states
+                        .insert(block_id, state.to_snapshot(layout.authored_locals()));
+                }
                 state
             } else {
                 let Some(state) = in_states.get(&block_id) else {
@@ -529,10 +667,12 @@ impl<'a> BorrowChecker<'a> {
             // Transfer the block once and collect facts while the state is hot.
             let block_stats = transfer_block(
                 &transfer_context,
-                &layout,
+                layout,
                 block,
                 &mut output_state,
                 &mut value_fact_buffer,
+                #[cfg(any(test, feature = "show_borrow_checker"))]
+                entry_roles.is_empty(),
             )?;
             self.merge_block_stats(&mut report.stats, &block_stats);
             summary.mutable_call_sites += block_stats.mutable_call_sites;
@@ -547,24 +687,28 @@ impl<'a> BorrowChecker<'a> {
             for (statement_id, fact) in block_stats.statement_facts {
                 report.analysis.statement_facts.insert(statement_id, fact);
             }
+            let executes_terminator = block_stats.terminator_fact.is_some();
             if let Some((terminator_block, fact)) = block_stats.terminator_fact {
                 report
                     .analysis
                     .terminator_facts
                     .insert(terminator_block, fact);
+            } else {
+                report.analysis.terminator_facts.remove(&block_id);
+                report.analysis.advisory_drop_sites.remove(&block_id);
             }
-            let value_facts = value_fact_buffer.drain_serialized(&layout);
+            let value_facts = value_fact_buffer.drain_serialized(layout);
             if consume_states {
                 merge_value_facts(&mut report.analysis.value_facts, value_facts);
             } else {
                 final_value_facts_by_block.insert(block_id, value_facts.collect());
             }
             #[cfg(any(test, feature = "show_borrow_checker"))]
-            if consume_states {
+            if consume_states && entry_roles.is_empty() {
                 report
                     .analysis
                     .block_exit_states
-                    .insert(block_id, output_state.to_snapshot(&layout.local_ids));
+                    .insert(block_id, output_state.to_snapshot(layout.authored_locals()));
             }
             observations.record_origins(&block_stats.observations, &output_state);
             let divergence_changed =
@@ -590,7 +734,9 @@ impl<'a> BorrowChecker<'a> {
             } else {
                 observations.unreachable_invokes.remove(&block_id);
             }
-            self.record_advisory_drop_sites(function, block, &layout, &output_state, report)?;
+            if executes_terminator {
+                self.record_advisory_drop_sites(function, block, layout, &output_state, report)?;
+            }
 
             // Check feasibility against the common predecessor, not a state
             // already changed by a sibling edge.
@@ -620,7 +766,7 @@ impl<'a> BorrowChecker<'a> {
                 if block_stats.diverges
                     || invoke_lane.is_some_and(|lane| lane.unreachable)
                     || !super::transfer::access::option_edge_is_possible(
-                        OperationView::from_layout(&layout),
+                        OperationView::from_layout(layout),
                         &output_state,
                         &self.module.expressions,
                         &block.terminator,
@@ -667,7 +813,7 @@ impl<'a> BorrowChecker<'a> {
                         function: function.id,
                         block: block.id,
                         terminator: &block.terminator,
-                        view: EdgeTransferView::from(&layout),
+                        view: EdgeTransferView::from(layout),
                         order: layout.terminator_order_or_unknown(block_id),
                     },
                     successor,
@@ -753,7 +899,7 @@ impl<'a> BorrowChecker<'a> {
         }
 
         // The verdict uses final executable edges and cannot change forward state.
-        if let Some((_, at, carrier)) = observations.solve(&layout) {
+        if let Some((_, at, carrier)) = observations.solve(layout) {
             let local = match carrier {
                 Carrier::Cell(CellId::Slot(slot), ..) | Carrier::Route(slot, ..) => {
                     Some(slot.local)
@@ -776,7 +922,7 @@ impl<'a> BorrowChecker<'a> {
         if !final_value_facts_by_block.is_empty() {
             // Only merge the last visit to each block. Joins across final contexts are
             // order-independent (classification, sorted root union and transfer status).
-            for block_id in &reachable_blocks {
+            for block_id in reachable_blocks {
                 if let Some(value_facts) = final_value_facts_by_block.remove(block_id) {
                     merge_value_facts(&mut report.analysis.value_facts, value_facts);
                 }
@@ -786,28 +932,100 @@ impl<'a> BorrowChecker<'a> {
         // Borrow-state snapshots support developer presentation only; downstream analyses use
         // the immutable semantic facts and fixed-point states above.
         #[cfg(any(test, feature = "show_borrow_checker"))]
-        for block_id in &reachable_blocks {
-            if let Some(state) = in_states.get(block_id) {
-                report
-                    .analysis
-                    .block_entry_states
-                    .insert(*block_id, state.to_snapshot(&layout.local_ids));
-            }
-
-            if let Some(state) = out_states.get(block_id) {
-                report
-                    .analysis
-                    .block_exit_states
-                    .insert(*block_id, state.to_snapshot(&layout.local_ids));
+        if entry_roles.is_empty() {
+            for block_id in reachable_blocks {
+                if let Some(state) = in_states.get(block_id) {
+                    report
+                        .analysis
+                        .block_entry_states
+                        .insert(*block_id, state.to_snapshot(layout.authored_locals()));
+                }
+                if let Some(state) = out_states.get(block_id) {
+                    report
+                        .analysis
+                        .block_exit_states
+                        .insert(*block_id, state.to_snapshot(layout.authored_locals()));
+                }
             }
         }
 
-        report
-            .analysis
-            .function_summaries
-            .insert(function.id, summary.clone());
-
         Ok(summary)
+    }
+
+    fn merge_role_facts(base: &mut BorrowAnalysis, alt: BorrowAnalysis) {
+        for (id, fact) in alt.statement_facts {
+            match base.statement_facts.entry(id) {
+                Entry::Occupied(mut entry) => union_statement_fact(entry.get_mut(), &fact),
+                Entry::Vacant(entry) => {
+                    entry.insert(fact);
+                }
+            }
+        }
+        let mut alt_drops = alt.advisory_drop_sites;
+        for (block, fact) in alt.terminator_facts {
+            // Reaching the block is not enough: an earlier call can diverge before the
+            // drop site. Only executed terminators vote, even when they have no candidates.
+            match base.terminator_facts.entry(block) {
+                Entry::Occupied(mut entry) => {
+                    union_terminator_fact(entry.get_mut(), &fact);
+                    Self::intersect_drop_sites(
+                        base,
+                        block,
+                        alt_drops.get(&block).map(Vec::as_slice),
+                    );
+                }
+                Entry::Vacant(entry) => {
+                    entry.insert(fact);
+                    if let Some(sites) = alt_drops.remove(&block) {
+                        base.advisory_drop_sites.insert(block, sites);
+                    }
+                }
+            }
+        }
+
+        let mut alt_values = alt.value_facts;
+        let veto_missing_proof = |fact: &mut ValueBorrowFact| {
+            // Value rows don't carry a complete execution certificate for absent facts.
+            fact.optional_transfer = fact
+                .optional_transfer
+                .merge_completed_use(OptionalTransferStatus::NotAttempted);
+        };
+        for (id, fact) in &mut base.value_facts {
+            if let Some(other) = alt_values.remove(id) {
+                fact.merge(other);
+            } else {
+                veto_missing_proof(fact);
+            }
+        }
+        for (id, mut fact) in alt_values {
+            veto_missing_proof(&mut fact);
+            base.value_facts.insert(id, fact);
+        }
+    }
+
+    fn intersect_drop_sites(
+        base: &mut BorrowAnalysis,
+        block: BlockId,
+        alternative: Option<&[BorrowDropSite]>,
+    ) {
+        let Entry::Occupied(mut entry) = base.advisory_drop_sites.entry(block) else {
+            return;
+        };
+        let Some(alternative) = alternative else {
+            entry.remove();
+            return;
+        };
+        let sites = entry.get_mut();
+        sites.retain_mut(|site| {
+            let Some(other) = alternative.iter().find(|other| other.kind == site.kind) else {
+                return false;
+            };
+            site.locals.retain(|local| other.locals.contains(local));
+            !site.locals.is_empty()
+        });
+        if sites.is_empty() {
+            entry.remove();
+        }
     }
 
     pub(super) fn finalize_public_call_summary_effects_to_fixed_point(
@@ -896,7 +1114,7 @@ impl<'a> BorrowChecker<'a> {
     ) -> Vec<LocalId> {
         let mut locals = Vec::new();
 
-        for (index, local_id) in layout.local_ids.iter().enumerate() {
+        for (index, local_id) in layout.authored_locals().iter().enumerate() {
             if state.binding_mode(index).contains(LocalMode::SLOT) {
                 locals.push(*local_id);
             }
@@ -968,6 +1186,7 @@ impl<'a> BorrowChecker<'a> {
         function: &HirFunction,
         mut entry: BorrowState,
         support: &super::metadata::ProjectedSupport<'_>,
+        permission_entries: Option<&super::transfer::PermissionEntries>,
     ) -> Result<SparseEvaluation, BorrowCheckError> {
         use super::transfer::transfer_sparse_block;
 
@@ -987,6 +1206,7 @@ impl<'a> BorrowChecker<'a> {
         let mut result = SparseEvaluation {
             exits: FxHashMap::default(),
             retained: BTreeSet::new(),
+            permissions: BTreeSet::new(),
         };
         while let Some(block_id) = worklist.pop() {
             let block = self.block_by_id_or_error(block_id, function.id)?;
@@ -1021,9 +1241,14 @@ impl<'a> BorrowChecker<'a> {
                 let transfer_terminator = view.transfer_terminator
                     || view.scheduled_terminator
                     || view.structural_terminator.is_some();
-                for (state, invoke) in
-                    transfer_sparse_block(context, view, block, state, &mut result.retained)?
-                {
+                for (state, invoke) in transfer_sparse_block(
+                    context,
+                    view,
+                    block,
+                    state,
+                    &mut result.retained,
+                    permission_entries.map(|entries| (entries, &mut result.permissions)),
+                )? {
                     if matches!(
                         block.terminator,
                         HirTerminator::Return(_) | HirTerminator::ReturnError(_)
@@ -1076,6 +1301,7 @@ impl<'a> BorrowChecker<'a> {
                 function,
                 entry,
                 support,
+                None,
             )?
             .exits
             .into_iter()
@@ -1583,6 +1809,28 @@ pub(super) fn reverse_postorder_ranks(
         }
     }
     ranks
+}
+
+fn union_ids(left: &mut Vec<LocalId>, right: &[LocalId]) {
+    if right.is_empty() {
+        return;
+    }
+    left.extend_from_slice(right);
+    left.sort_unstable_by_key(|local| local.0);
+    left.dedup_by_key(|local| local.0);
+}
+
+fn union_statement_fact(left: &mut StatementBorrowFact, right: &StatementBorrowFact) {
+    union_ids(&mut left.shared_roots, &right.shared_roots);
+    union_ids(&mut left.mutable_roots, &right.mutable_roots);
+    union_ids(&mut left.written_roots, &right.written_roots);
+    left.conflicts_checked += right.conflicts_checked;
+}
+
+fn union_terminator_fact(left: &mut TerminatorBorrowFact, right: &TerminatorBorrowFact) {
+    union_ids(&mut left.shared_roots, &right.shared_roots);
+    union_ids(&mut left.mutable_roots, &right.mutable_roots);
+    left.conflicts_checked += right.conflicts_checked;
 }
 
 fn merge_value_facts(
@@ -2106,3 +2354,7 @@ impl InvokeLayerOp {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/borrow_checker_role_tests.rs"]
+mod role_tests;

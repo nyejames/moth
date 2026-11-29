@@ -851,7 +851,10 @@ pub(super) fn check_access(
     if check.state.has_dependency_carriers() {
         let terminal = matches!(
             access.usage,
-            PlaceUse::Read | PlaceUse::ReadEntries | PlaceUse::WriteEntries
+            PlaceUse::Read
+                | PlaceUse::ReadDiscriminant
+                | PlaceUse::ReadEntries
+                | PlaceUse::WriteEntries
         );
         check.stats.observations.tail.observe(
             check.state,

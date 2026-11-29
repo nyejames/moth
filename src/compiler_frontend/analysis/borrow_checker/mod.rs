@@ -28,6 +28,7 @@ mod transfer;
 mod types;
 
 pub(crate) use error::BorrowCheckError;
+use metadata::BorrowMetadataCache;
 #[cfg(feature = "detailed_timers")]
 pub(crate) use transfer::{BorrowTiming, BorrowTimingOwner};
 pub(crate) use types::{BorrowAnalysis, BorrowCheckReport, BorrowDropSiteKind};
@@ -83,16 +84,15 @@ pub(in crate::compiler_frontend) fn check_borrows(
         &CanonicalTypeProjectionContext<'_>,
     ),
 ) -> Result<BorrowCheckReport, BorrowCheckError> {
-    check_borrows_attributed(
+    BorrowChecker::new(
         module,
         type_environment,
         external_package_registry,
         path_fork,
         string_table,
-        inputs,
-        #[cfg(feature = "detailed_timers")]
-        None,
     )
+    .with_type_projection(inputs.1)
+    .run(inputs.0)
 }
 
 /// Validate against the already-converged contracts without replaying extraction.
@@ -102,13 +102,14 @@ pub(in crate::compiler_frontend) fn check_borrows_attributed(
     external_package_registry: &ExternalPackageRegistry,
     path_fork: &PathInternerFork,
     string_table: &StringTable,
-    (summaries, projection): (
+    (summaries, projection, metadata): (
         FxHashMap<FunctionId, PublicCallSummary>,
         &CanonicalTypeProjectionContext<'_>,
+        &BorrowMetadataCache,
     ),
     #[cfg(feature = "detailed_timers")] timing: Option<BorrowTiming>,
 ) -> Result<BorrowCheckReport, BorrowCheckError> {
-    let checker = BorrowChecker::new(
+    let mut checker = BorrowChecker::new(
         module,
         type_environment,
         external_package_registry,
@@ -117,8 +118,11 @@ pub(in crate::compiler_frontend) fn check_borrows_attributed(
     )
     .with_type_projection(projection);
     #[cfg(feature = "detailed_timers")]
-    let checker = checker.with_timing(timing);
-    checker.run(summaries)
+    {
+        checker = checker.with_timing(timing);
+    }
+    checker.public_call_summaries = summaries;
+    checker.run_validation(|id| metadata.validation_index(id))
 }
 
 #[cfg(test)]

@@ -43,9 +43,9 @@ use std::collections::{BTreeSet, VecDeque};
 
 #[path = "return_alias.rs"]
 mod return_alias;
-pub(super) use return_alias::ProjectedSupport;
+pub(super) use return_alias::{ProjectedSupport, SparseFunction};
 
-type ReturnAliasIndices = FxHashMap<FunctionId, return_alias::SparseFunction>;
+type ReturnAliasIndices = FxHashMap<FunctionId, SparseFunction>;
 type DisplacedSupportSchemas = FxHashMap<FunctionId, return_alias::DisplacedSupportSchema>;
 
 pub(super) fn scoped_operand_holders(module: &HirModule) -> FxHashSet<LocalId> {
@@ -206,6 +206,14 @@ impl BorrowMetadataCache {
             self.unindexed.insert(self.bodies[&id].position);
             self.pending.insert(id);
         }
+    }
+
+    pub(super) fn validation_index(&self, id: FunctionId) -> Option<&SparseFunction> {
+        let body = self.bodies.get(&id)?;
+        if body.indexed_revision != Some(body.revision) || self.unindexed.contains(&body.position) {
+            return None;
+        }
+        self.indices.get(&id)
     }
 
     #[cfg(test)]
@@ -626,7 +634,9 @@ impl<'a> BorrowChecker<'a> {
     }
 
     #[cfg(test)]
-    pub(super) fn build_public_call_summaries(&mut self) -> Result<(), BorrowCheckError> {
+    pub(super) fn build_public_call_summaries(
+        &mut self,
+    ) -> Result<ReturnAliasIndices, BorrowCheckError> {
         self.public_call_summaries =
             Self::seed_public_call_summaries(self.module, &self.diagnostics)?;
 
@@ -650,7 +660,7 @@ impl<'a> BorrowChecker<'a> {
             #[cfg(any(feature = "detailed_timers", feature = "benchmark_counters"))]
             None,
         )
-        .map(|_| ())
+        .map(|_| indices)
     }
 
     fn stabilize_return_alias_summaries<'b, I: IntoIterator<Item = &'b usize>>(
@@ -1055,14 +1065,16 @@ impl<'a> BorrowChecker<'a> {
             }
         }
 
+        let mut has_mutable_formals = false;
         for param in &function.params {
-            if !local_info_by_id.contains_key(param) {
+            let Some(info) = local_info_by_id.get(param) else {
                 return Err(self.diagnostics.internal_error(format!(
                     "Function '{}' parameter '{}' is missing from reachable local layout",
                     self.diagnostics.function_name(function.id),
                     self.diagnostics.local_name(*param)
                 )));
-            }
+            };
+            has_mutable_formals |= info.mutable;
         }
 
         let mut local_ids = local_info_by_id.keys().copied().collect::<Vec<_>>();
@@ -1283,6 +1295,7 @@ impl<'a> BorrowChecker<'a> {
             must_use_from_block,
             may_assign_from_block,
         });
+        layout.has_mutable_formals = has_mutable_formals;
         layout.acyclic_entry_block = (!entry_has_predecessor).then_some(function.entry);
         Ok(layout)
     }

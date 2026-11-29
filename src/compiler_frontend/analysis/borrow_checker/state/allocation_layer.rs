@@ -85,6 +85,8 @@ enum AllocBase {
     EntryScalar(u32),
     /// A shared allocation in one guarded predecessor presentation.
     EntryAllocation(u32),
+    /// One way to reach a predecessor allocation shared by equal entry paths.
+    EntryView(u32),
     /// A binding's previous allocation, renamed when the binding was rebound at an order key.
     Old(u32, OrderKey),
     /// A binding's allocation after the binding left lexical scope.
@@ -118,6 +120,7 @@ pub(in super::super) struct AllocTable {
     index: FxHashMap<AllocKey, AllocId>,
     // Fixed at entry and shared across flow states. Most functions need only a few markers.
     entry_roots: SmallSet<usize>,
+    has_entry_views: bool,
     cyclic_blocks: Option<RecurringBlocks>,
     call_exports: BTreeMap<crate::compiler_frontend::public_call_summary::typed::ObjectRef, u32>,
     call_view_rows: BTreeMap<crate::compiler_frontend::public_call_summary::typed::Post, u32>,
@@ -371,6 +374,10 @@ impl ResolvedCells {
             self.addresses.coverage = Coverage::Partial;
         }
         self.addresses.all_candidates_known &= suffix.addresses.all_candidates_known;
+        AddressSet::merge_holder_views(
+            &mut self.addresses.holder_views,
+            &suffix.addresses.holder_views,
+        );
         self.addresses
             .routes
             .extend_from_slice(&suffix.addresses.routes);
@@ -3061,7 +3068,7 @@ impl BorrowState {
 
     fn row_from_spec(&self, local: usize, spec: BindingSpec) -> Option<BindingRow> {
         let wrapper = WrapperId::current(local);
-        let (alts, coverage, route_roots, routes) = match spec {
+        let (alts, coverage, route_roots, routes, holder_views) = match spec {
             BindingSpec::Slot => return None,
             BindingSpec::Link { source, writable } => (
                 SmallSet::One(BindingAlt {
@@ -3072,6 +3079,7 @@ impl BorrowState {
                 Coverage::Complete,
                 RootSet::empty(self.locals.len()),
                 Vec::new(),
+                SmallSet::Empty,
             ),
             #[cfg(test)]
             BindingSpec::Alias {
@@ -3089,6 +3097,7 @@ impl BorrowState {
                 addresses.coverage,
                 route_roots,
                 addresses.routes,
+                addresses.holder_views,
             ),
             BindingSpec::Projected {
                 addresses,
@@ -3113,6 +3122,7 @@ impl BorrowState {
                 addresses.coverage,
                 route_roots,
                 addresses.routes,
+                addresses.holder_views,
             ),
         };
         Some(BindingRow {
@@ -3122,6 +3132,7 @@ impl BorrowState {
             route_roots,
             slot_roots: None,
             routes,
+            holder_views,
         })
     }
 
@@ -3152,6 +3163,15 @@ impl BorrowState {
         let cell = CellId::Slot(wrapper);
         let exact = replace == Replacement::Must && wrapper.is_singleton();
         receipt.record_routes(wrapper, self.retained_value_routes(wrapper), &routes, exact);
+        let holder_views = if alts
+            .as_slice()
+            .iter()
+            .any(|alt| matches!(alt.target, BindingTarget::Projected(..)))
+        {
+            SmallSet::One(AddressSet::UNKNOWN_HOLDER_VIEW)
+        } else {
+            SmallSet::Empty
+        };
         let mut row = BindingRow {
             wrapper,
             alts,
@@ -3159,6 +3179,7 @@ impl BorrowState {
             route_roots: route_roots.unwrap_or_else(|| RootSet::empty(self.locals.len())),
             slot_roots: None,
             routes,
+            holder_views,
         };
         if !exact {
             if let Some(old) = self.binding_row(wrapper) {
@@ -3453,6 +3474,7 @@ impl BorrowState {
                     );
                     addresses.all_candidates_known = row.coverage == Coverage::Complete;
                     addresses.routes.clone_from(&row.routes);
+                    addresses.holder_views.clone_from(&row.holder_views);
                     addresses
                 },
                 projected_origins: SmallSet::Empty,
@@ -3706,6 +3728,12 @@ impl BorrowState {
             .table
             .borrow_mut()
             .base_id(AllocBase::EntryAllocation(source), true)
+    }
+
+    pub(in super::super) fn entry_view_id(&self, source: u32) -> AllocId {
+        let mut table = self.layer.table.borrow_mut();
+        table.has_entry_views = true;
+        table.base_id(AllocBase::EntryView(source), false)
     }
 
     pub(super) fn mark_entry_root(&mut self, local: usize) {
@@ -4483,6 +4511,31 @@ impl BorrowState {
         base_local(self.layer.table.borrow().base(id))
     }
 
+    /// Follow only lazy predecessor provenance, never explicit stores made after entry.
+    pub(in super::super) fn permission_entry_ancestor<T>(
+        &self,
+        mut id: AllocId,
+        mut lookup: impl FnMut(AllocId) -> Option<T>,
+    ) -> Option<(T, bool)> {
+        if let Some(entry) = lookup(id) {
+            return Some((entry, true));
+        }
+        let mut table = self.layer.table.borrow_mut();
+        if let AllocBase::Old(local, _) | AllocBase::Departed(local) = table.base(id) {
+            id = table.rebase(id, AllocBase::Root(local), true);
+            if let Some(entry) = lookup(id) {
+                return Some((entry, true));
+            }
+        }
+        while let Some((parent, _)) = table.parent(id) {
+            if let Some(entry) = lookup(parent) {
+                return Some((entry, false));
+            }
+            id = parent;
+        }
+        None
+    }
+
     pub(in super::super) fn first_immutable_alloc_origin(
         &self,
         ids: &[AllocId],
@@ -4667,7 +4720,14 @@ impl BorrowState {
                 CellId::Projected(holder, key) => {
                     let mut projected = ResolvedPlace {
                         ids: vec![holder],
-                        views: Vec::new(),
+                        views: addresses
+                            .holder_views()
+                            .iter()
+                            .copied()
+                            .filter(|&view| {
+                                self.alloc_paths_may_share(&[holder], &[], &[view], &[])
+                            })
+                            .collect(),
                         layer_only: true,
                         readonly: false,
                         readonly_retained: false,
@@ -4858,6 +4918,23 @@ impl BorrowState {
         }
     }
 
+    pub(in super::super) fn capture_holder_views(
+        &self,
+        address: &mut AddressSet,
+        views: &[AllocId],
+    ) {
+        if !views.is_empty() {
+            let table = self.layer.table.borrow();
+            if table.has_entry_views
+                && views.iter().all(|&id| {
+                    id != AllocId::EMPTY && matches!(table.base(id), AllocBase::EntryView(_))
+                })
+            {
+                address.holder_views = views.iter().copied().collect();
+            }
+        }
+    }
+
     fn project_addresses(&self, holders: &ResolvedPlace, key: FieldKey) -> AddressSet {
         let mut address = AddressSet::from_cells(
             holders
@@ -4874,6 +4951,7 @@ impl BorrowState {
             address = address.with_singleton_proof();
         }
         address.all_candidates_known = holders.coverage == Coverage::Complete;
+        self.capture_holder_views(&mut address, &holders.views);
         if holders.alternatives.iter().any(|alt| !alt.deps.is_empty()) {
             for alt in &holders.alternatives {
                 match alt.kind {
@@ -5521,6 +5599,7 @@ impl BorrowState {
                 route_roots: RootSet::empty(self.locals.len()),
                 slot_roots: None,
                 routes: Vec::new(),
+                holder_views: SmallSet::Empty,
             });
         row.wrapper = prior;
         if init == Init::Maybe {
@@ -7874,7 +7953,8 @@ fn base_local(base: AllocBase) -> Option<usize> {
         | AllocBase::CallRowView(..)
         | AllocBase::CallPriorRowView(..)
         | AllocBase::EntryScalar(_)
-        | AllocBase::EntryAllocation(_) => None,
+        | AllocBase::EntryAllocation(_)
+        | AllocBase::EntryView(_) => None,
     }
 }
 

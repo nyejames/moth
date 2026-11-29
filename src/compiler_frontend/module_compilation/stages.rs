@@ -110,6 +110,7 @@ pub(in crate::compiler_frontend::module_compilation) fn check_borrows(
         (
             std::mem::take(&mut report.analysis.public_call_summaries),
             projection,
+            &report.metadata,
         ),
         #[cfg(feature = "detailed_timers")]
         timing,

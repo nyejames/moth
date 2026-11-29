@@ -21,9 +21,13 @@ use std::collections::hash_map::Entry;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(in super::super) enum PlaceUse {
     Read,
+    /// The enclosing variant is read, not the value carried in its payload.
+    ReadDiscriminant,
     Acquire,
     Replace,
-    Mutate { deep: bool },
+    Mutate {
+        deep: bool,
+    },
     ReadEntries,
     WriteEntries,
 }
@@ -31,7 +35,7 @@ pub(in super::super) enum PlaceUse {
 impl PlaceUse {
     pub(super) fn kind(self) -> AccessKind {
         match self {
-            Self::Read | Self::ReadEntries => AccessKind::Shared,
+            Self::Read | Self::ReadDiscriminant | Self::ReadEntries => AccessKind::Shared,
             _ => AccessKind::Mutable,
         }
     }
@@ -893,8 +897,14 @@ impl ValueFactBuffer {
 }
 
 pub(super) fn roots_to_local_ids(layout: &FunctionLayout, roots: &RootSet) -> Vec<LocalId> {
-    roots
+    let mut locals: Vec<_> = roots
         .iter_ones()
         .map(|index| layout.local_ids[index])
-        .collect::<Vec<_>>()
+        .collect();
+    // Anchors share their authored formal's label, but are appended outside LocalId order.
+    if layout.local_ids.len() != layout.authored_locals().len() && locals.len() > 1 {
+        locals.sort_unstable_by_key(|local| local.0);
+        locals.dedup();
+    }
+    locals
 }

@@ -2406,6 +2406,7 @@ fn transfer_isolated_statement(
         &isolated_block,
         state,
         &mut value_facts,
+        true,
     )?;
     Ok((stats, value_facts))
 }

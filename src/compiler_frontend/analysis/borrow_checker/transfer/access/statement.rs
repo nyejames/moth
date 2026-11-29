@@ -17,7 +17,7 @@ use super::*;
 use crate::compiler_frontend::analysis::borrow_checker::engine::apply_captured_call_batch_from;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
     AddressSet, AllocId, AllocationRetirement, CapturedValue, Coverage, EntryFamilies, FieldKey,
-    ReceiverDependency, ResolvedPlace, RootSet, SmallSet, TypedStore, ValueAlt,
+    ReceiverDependency, ResolvedPlace, RootSet, SmallSet, StoredValue, TypedStore, ValueAlt,
     ValueKind as PayloadKind, WrapperId,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics::CallReturns;
@@ -310,6 +310,7 @@ probe |item ~Pair|:
                 &mut call_results::CallActuals::new(&args),
                 &ports,
                 None,
+                false,
             )
             .unwrap();
             assert_eq!(entries[0].writable, Some(true));
@@ -489,6 +490,10 @@ probe |item ~Pair|:
         );
     }
 }
+use super::super::PermissionSink;
+use crate::compiler_frontend::public_call_summary::typed::{
+    EntryPort, PermissionTarget, ReachBound, ReachKind,
+};
 use crate::compiler_frontend::source::SourceSpan;
 use call_results::{
     CallActuals, CallLane, MatchedLane, call_result_ops, capture_graph_values,
@@ -731,6 +736,7 @@ fn transfer_staged_definition(
             view: input.view,
             block_id: input.block_id,
             materialise_contents: input.stats.sparse,
+            materialise_replacement: false,
         };
         let mut assignment = plan_assignment(
             &values,
@@ -944,13 +950,25 @@ fn transfer_statement_write(
                 input.context.diagnostics.local_name(place.root)
             )));
         };
-        let values = LayerValueContext {
+        let mut values = LayerValueContext {
             context: input.context,
             view: input.view,
             block_id: input.block_id,
             materialise_contents: input.stats.sparse,
+            materialise_replacement: false,
         };
         let plan = plan_assignment(&values, input.state, &place, value, is_definition, local)?;
+        let ty = input.context.expressions.expression(value).ty;
+        if let Some(destination) = &plan.destination {
+            values.materialise_replacement = record_cell_permission(input, destination, ty)?
+                || (input.permissions.is_some()
+                    && destination.address.may_coverage() == Coverage::Partial);
+        }
+        if let Some(acquisition) = &plan.acquisition
+            && acquisition.writable
+        {
+            record_cell_permission(input, &acquisition.resolved, ty)?;
+        }
         if !is_definition
             && plan.destination.as_ref().is_some_and(|place| {
                 writes_entry_storage(input.view, input.state, plan.local, &place.address)
@@ -1364,6 +1382,7 @@ pub(in super::super) struct CallTransferContext<'a, 'module, 'state, 'tracker, '
     current_order: i32,
     location: Option<SourceSpan>,
     pub(in super::super) call_components: Option<&'a [SupportId]>,
+    pub(in super::super) permissions: PermissionSink<'stats>,
     stats: &'stats mut BlockTransferStats,
     validation: Option<ValidationSink<'a, 'tracker, 'facts>>,
 }
@@ -1390,6 +1409,7 @@ impl<'a, 'module, 'state, 'tracker, 'stats, 'facts>
             current_order,
             location,
             call_components: None,
+            permissions: None,
             stats,
             validation,
         }
@@ -1447,15 +1467,37 @@ impl<'a, 'module, 'state, 'tracker, 'stats, 'facts>
         let mut env = self.shared_read_env(location);
         for argument in args {
             let place = HirPlace::local(argument.source);
-            check_shared_place_read(&mut env, None, &place, location)?;
+            check_shared_place_read(&mut env, None, &place, location, PlaceUse::Read)?;
         }
         Ok(())
     }
 
-    pub(super) fn read_match_pattern(&mut self, arm: &HirMatchArm) -> Result<(), BorrowCheckError> {
-        if self.validation.is_some() {
-            let location = self.location;
-            record_shared_reads_in_pattern(&mut self.shared_read_env(location), arm)?;
+    pub(super) fn read_match(
+        &mut self,
+        scrutinee: HirValueId,
+        arms: &[HirMatchArm],
+    ) -> Result<(), BorrowCheckError> {
+        if self.validation.is_none() {
+            return Ok(());
+        }
+        let location = self.location;
+        let mut env = self.shared_read_env(location);
+        let mut roots = RootSet::empty(env.layout.local_count());
+        // `OptionPresent` also lowers a payload capture, even if its arm never uses it.
+        let tag_only = arms
+            .iter()
+            .all(|arm| matches!(arm.pattern, HirPattern::OptionNone | HirPattern::Wildcard))
+            && env
+                .context
+                .type_environment
+                .is_option(env.context.expressions.expression(scrutinee).ty);
+        if tag_only {
+            record_discriminant_read(&mut env, scrutinee, location, &mut roots)?;
+        } else {
+            record_shared_reads_in_expression(&mut env, scrutinee, location, &mut roots)?;
+        }
+        for arm in arms {
+            record_shared_reads_in_pattern(&mut env, arm)?;
         }
         Ok(())
     }
@@ -1594,6 +1636,26 @@ fn transfer_call_arguments_and_result(
         },
         error.is_some(),
     )?;
+    if any_mutable && input.permissions.is_some() {
+        for (index, arg) in args.iter().enumerate().filter(|(_, arg)| arg.may_write()) {
+            let ty = input.context.expressions.expression(arg.argument).ty;
+            if layer::is_heap_value(input.context, arg.argument)? {
+                if let Some(place) = actuals.entry_place(input, index)? {
+                    record_projected_holder(
+                        input.context,
+                        input.state,
+                        &mut input.permissions,
+                        &place.address,
+                        ty,
+                    )?;
+                }
+                let actual = actuals.root(input, index)?;
+                record_referent_permission(input, actual, ty)?;
+            } else if let Some(place) = actuals.entry_place(input, index)? {
+                record_cell_permission(input, place, ty)?;
+            }
+        }
+    }
     if storage.reaches_children() && any_mutable {
         input.state.invalidate_detachments();
     }
@@ -1901,6 +1963,175 @@ fn evaluate_ordered_call_operands<const SCHEDULED: bool>(
     Ok(plans)
 }
 
+fn record_cell_permission(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    place: &PlaceResolution,
+    ty: crate::compiler_frontend::datatypes::ids::TypeId,
+) -> Result<bool, BorrowCheckError> {
+    record_cells(
+        input.context,
+        input.state,
+        &mut input.permissions,
+        place.address.cells(),
+        place.address.holder_views(),
+        ty,
+    )
+}
+
+/// An in-place write through a projected cell requires its holder even if
+/// the current payload is fresh and no longer depends on an entry referent.
+fn record_projected_holder(
+    context: &BorrowTransferContext<'_>,
+    state: &BorrowState,
+    permissions: &mut PermissionSink<'_>,
+    address: &AddressSet,
+    ty: crate::compiler_frontend::datatypes::ids::TypeId,
+) -> Result<(), BorrowCheckError> {
+    if permissions.is_some()
+        && address
+            .cells()
+            .iter()
+            .any(|cell| matches!(cell, CellId::Projected(..)))
+    {
+        record_cells(
+            context,
+            state,
+            permissions,
+            address.cells(),
+            address.holder_views(),
+            ty,
+        )?;
+    }
+    Ok(())
+}
+
+fn record_cells(
+    context: &BorrowTransferContext<'_>,
+    state: &BorrowState,
+    permissions: &mut PermissionSink<'_>,
+    cells: &[CellId],
+    holder_views: &[AllocId],
+    ty: crate::compiler_frontend::datatypes::ids::TypeId,
+) -> Result<bool, BorrowCheckError> {
+    let Some((entries, requirements)) = permissions.as_mut() else {
+        return Ok(false);
+    };
+    let mut predecessor = false;
+    for &cell in cells {
+        if !holder_views.is_empty()
+            && let CellId::Projected(holder, key) = cell
+            && let Some((ports, true)) =
+                state.permission_entry_ancestor(holder, |id| entries.allocations.get(&id))
+            && let Some(observed) = entries.observed_views(ports, holder_views)
+        {
+            predecessor = true;
+            for &port in observed.as_slice() {
+                let target = entries
+                    .edges
+                    .get(&(port, key))
+                    .map_or(PermissionTarget::Referent(port), |&edge| {
+                        PermissionTarget::Cell(edge)
+                    });
+                requirements.insert(target);
+            }
+            continue;
+        }
+        if let Some(ports) = entries.cells.get(&cell).or_else(|| match cell {
+            CellId::Slot(wrapper) if !wrapper.is_call_owned() => entries
+                .cells
+                .get(&CellId::Slot(WrapperId::current(wrapper.local))),
+            _ => None,
+        }) {
+            predecessor = true;
+            requirements.extend(ports.as_slice().iter().copied().map(PermissionTarget::Cell));
+        } else if let CellId::Projected(holder, _) = cell
+            && let Some((ports, exact)) =
+                state.permission_entry_ancestor(holder, |id| entries.allocations.get(&id))
+        {
+            predecessor = true;
+            for &port in ports.as_slice() {
+                requirements.insert(if exact {
+                    PermissionTarget::Referent(port)
+                } else {
+                    bounded_permission(context, port, ReachKind::EntryStructure, ty)?
+                });
+            }
+        }
+    }
+    Ok(predecessor)
+}
+
+fn record_referent_permission(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    value: &CapturedValue,
+    ty: crate::compiler_frontend::datatypes::ids::TypeId,
+) -> Result<(), BorrowCheckError> {
+    record_referents(
+        input.context,
+        input.state,
+        &mut input.permissions,
+        &value.values,
+        &value.views,
+        ty,
+    )
+}
+
+fn record_referents(
+    context: &BorrowTransferContext<'_>,
+    state: &BorrowState,
+    permissions: &mut PermissionSink<'_>,
+    values: &[StoredValue],
+    views: &[AllocId],
+    ty: crate::compiler_frontend::datatypes::ids::TypeId,
+) -> Result<(), BorrowCheckError> {
+    let Some((entries, requirements)) = permissions.as_mut() else {
+        return Ok(());
+    };
+    for value in values {
+        if let Some((ports, exact)) =
+            state.permission_entry_ancestor(value.id, |id| entries.allocations.get(&id))
+        {
+            let observed = if exact && ports.as_slice().len() > 1 {
+                entries.observed_views(ports, views)
+            } else {
+                None
+            };
+            for &port in observed.as_ref().unwrap_or(ports).as_slice() {
+                requirements.insert(if exact {
+                    PermissionTarget::Referent(port)
+                } else {
+                    bounded_permission(context, port, ReachKind::Referent, ty)?
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn bounded_permission(
+    context: &BorrowTransferContext<'_>,
+    port: crate::compiler_frontend::public_call_summary::typed::PortId,
+    region: ReachKind,
+    ty: crate::compiler_frontend::datatypes::ids::TypeId,
+) -> Result<PermissionTarget, BorrowCheckError> {
+    use crate::compiler_frontend::canonical_type_identity::project_type_id_to_canonical_identity;
+    let ty = project_type_id_to_canonical_identity(
+        ty,
+        context.type_environment,
+        &context.type_projection,
+    )
+    .map_err(|_| {
+        context
+            .diagnostics
+            .internal_error("Missing canonical type for executed write reach")
+    })?;
+    Ok(PermissionTarget::Reach(ReachBound {
+        roots: vec![port],
+        region,
+        types: vec![ty],
+    }))
+}
+
 fn writes_entry_storage(
     view: OperationView<'_>,
     state: &BorrowState,
@@ -1951,7 +2182,7 @@ fn account_typed_call_arguments(
     call: TypedCallArguments<'_>,
     mut selected_retention: impl FnMut(usize) -> bool,
     mut executed: impl FnMut(HirValueId, Option<ArgEffect>, bool),
-) -> Result<(), BorrowCheckError> {
+) -> Result<Option<InlineVec<call_results::EntryCapture>>, BorrowCheckError> {
     let TypedCallArguments {
         facts,
         site,
@@ -1984,12 +2215,55 @@ fn account_typed_call_arguments(
             |index| facts.executed_may_retain(index) || selected_retention(index),
             on_edge,
         )?;
+        let entries = if !facts.permissions.is_empty()
+            && (input.permissions.is_some()
+                || input.validation.is_some()
+                    && facts.permissions.iter().any(|requirement| {
+                        !root_permission_already_checked(
+                            &requirement.target,
+                            &facts.ports,
+                            args,
+                            input.context,
+                        )
+                    })) {
+            let entries = capture_typed_actuals(input, actuals, &facts.ports, site, true)?;
+            call_results::account_permissions(input, facts, &entries, args, site)?;
+            Some(entries)
+        } else {
+            None
+        };
         if args.iter().any(CallArgumentTransfer::may_write) {
             input.stats.mutable_call_sites += 1;
             input.state.invalidate_detachments();
         }
+        return Ok(entries);
     }
-    Ok(())
+    Ok(None)
+}
+
+fn root_permission_already_checked(
+    target: &PermissionTarget,
+    ports: &[EntryPort],
+    args: &[CallArgumentTransfer],
+    context: &BorrowTransferContext<'_>,
+) -> bool {
+    let parameter = match target {
+        PermissionTarget::Cell(port) => match ports[port.0 as usize] {
+            EntryPort::Terminal(parameter) => parameter,
+            _ => return false,
+        },
+        PermissionTarget::Referent(port) => match &ports[port.0 as usize] {
+            EntryPort::Value { parameter, path } if path.is_empty() => *parameter,
+            _ => return false,
+        },
+        PermissionTarget::Reach(_) => return false,
+    };
+    let arg = &args[parameter];
+    arg.may_write()
+        && matches!(
+            context.expressions.expression(arg.argument).kind,
+            HirExpressionKind::Load(_)
+        )
 }
 
 fn transfer_typed_user_call(
@@ -2073,7 +2347,7 @@ fn transfer_typed_user_call(
             }
         }
     }
-    account_typed_call_arguments(
+    let captured = account_typed_call_arguments(
         input,
         &mut actuals,
         TypedCallArguments {
@@ -2096,7 +2370,10 @@ fn transfer_typed_user_call(
         input.stats.diverges = true;
         return Ok(());
     }
-    let mut entries = capture_typed_actuals(input, &mut actuals, &facts.ports, site)?;
+    let mut entries = match captured {
+        Some(entries) => entries,
+        None => capture_typed_actuals(input, &mut actuals, &facts.ports, site, false)?,
+    };
     input.consume_site(site);
     let parameters: InlineVec<_> = args
         .iter()
@@ -3087,28 +3364,16 @@ fn check_call_permission(
         if value_kind == ValueKind::Place {
             check_cell_permission(check, source)?;
         }
-        if let Some(content) = &source.content {
-            if content.readonly_retained {
-                return Err(read_only_access_error(
-                    check,
-                    actor,
-                    ReadOnlyAccess::RetainedReference,
-                    content.readonly_source,
-                ));
-            }
-            let readonly_origin = content.readonly_source.or_else(|| {
-                check
-                    .state
-                    .first_immutable_alloc_origin(&content.ids, &check.layout.local_mutable)
-            });
-            if content.readonly || readonly_origin.is_some() {
-                return Err(read_only_access_error(
-                    check,
-                    actor,
-                    ReadOnlyAccess::Inherited,
-                    readonly_origin,
-                ));
-            }
+        if let Some(content) = &source.content
+            && let Some(restriction) =
+                layer::referent_restriction(check.state, &check.layout.local_mutable, content)
+        {
+            return Err(read_only_access_error(
+                check,
+                actor,
+                restriction.kind,
+                restriction.source,
+            ));
         }
     }
     Ok(())
@@ -3325,6 +3590,9 @@ fn capture_call_result_address(
         let location = input.location;
         let mut check = call_check_context(input, location, location, Some(actor));
         check_local_update_access(&mut check, &resolved)?;
+    } else if input.permissions.is_some() {
+        let ty = input.context.local_types[&input.view.local_ids[actor]];
+        record_cell_permission(input, &resolved, ty)?;
     }
     Ok(resolved.address)
 }

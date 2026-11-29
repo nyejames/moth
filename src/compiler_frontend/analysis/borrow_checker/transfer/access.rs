@@ -28,6 +28,7 @@ use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId};
+use crate::compiler_frontend::hir::operators::HirBinOp;
 use crate::compiler_frontend::hir::patterns::{HirMatchArm, HirPattern};
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{
@@ -319,6 +320,7 @@ fn transfer_assign_target(
         view: OperationView::from_layout(layout),
         block_id: context.block_id,
         materialise_contents: false,
+        materialise_replacement: false,
     };
     let plan = plan_assignment(&values, context.state, target, value, is_definition, local)?;
     check_assignment(context, target, value, &plan)?;
@@ -540,8 +542,15 @@ fn publish_assignment(
             .expect("projected assignment has an address")
             .address;
         let has_layer = !state.layer_is_empty();
-        let stored = stored_values(values, state, value, has_layer)?;
-        if has_layer || !stored.is_empty() {
+        // Permission replay must observe a definite replacement. An empty
+        // layer would otherwise leave the lazy entry child visible to a later write.
+        let stored = stored_values(
+            values,
+            state,
+            value,
+            has_layer || values.materialise_replacement,
+        )?;
+        if has_layer || values.materialise_replacement || !stored.is_empty() {
             let receipt =
                 state.publish_store(&TypedStore::replace_cells(addresses, stored), order, None);
             observations.publish(receipt);
@@ -932,11 +941,23 @@ enum SharedReadStep {
     Visit {
         expression_id: HirValueId,
         location: Option<SourceSpan>,
+        tag_only: bool,
     },
     Finish {
         expression_id: HirValueId,
         value_span: Option<SourceSpan>,
+        usage: PlaceUse,
     },
+}
+
+impl SharedReadStep {
+    fn visit(expression_id: HirValueId, location: Option<SourceSpan>) -> Self {
+        Self::Visit {
+            expression_id,
+            location,
+            tag_only: false,
+        }
+    }
 }
 
 fn record_shared_reads_in_place_indices(
@@ -951,10 +972,7 @@ fn record_shared_reads_in_place_indices(
         expressions
             .place_index_values(*place)
             .rev()
-            .map(|index| SharedReadStep::Visit {
-                expression_id: index,
-                location,
-            }),
+            .map(|index| SharedReadStep::visit(index, location)),
     );
     run_shared_read_steps(env, &mut steps, roots)
 }
@@ -1001,9 +1019,20 @@ fn record_shared_reads_in_expression(
     location: Option<SourceSpan>,
     roots: &mut RootSet,
 ) -> Result<(), BorrowCheckError> {
+    let mut steps = vec![SharedReadStep::visit(expression_id, location)];
+    run_shared_read_steps(env, &mut steps, roots)
+}
+
+fn record_discriminant_read(
+    env: &mut SharedReadEnv<'_, '_>,
+    scrutinee: HirValueId,
+    location: Option<SourceSpan>,
+    roots: &mut RootSet,
+) -> Result<(), BorrowCheckError> {
     let mut steps = vec![SharedReadStep::Visit {
-        expression_id,
+        expression_id: scrutinee,
         location,
+        tag_only: true,
     }];
     run_shared_read_steps(env, &mut steps, roots)
 }
@@ -1023,6 +1052,7 @@ fn run_shared_read_steps(
             SharedReadStep::Visit {
                 expression_id,
                 location,
+                tag_only,
             } => {
                 let expression = expressions.expression(expression_id);
                 match &expression.kind {
@@ -1040,19 +1070,46 @@ fn run_shared_read_steps(
                             .context
                             .diagnostics
                             .value_error_span(expression_id, expression.span.or(location));
+                        // Only a load can inspect the tag without reading the payload.
+                        let usage =
+                            if tag_only && matches!(expression.kind, HirExpressionKind::Load(_)) {
+                                PlaceUse::ReadDiscriminant
+                            } else {
+                                PlaceUse::Read
+                            };
                         steps.push(SharedReadStep::Finish {
                             expression_id,
                             value_span,
+                            usage,
                         });
                         let first = expressions.push_child_values_in_source_order(
                             expression_id,
                             steps,
-                            |child| SharedReadStep::Visit {
-                                expression_id: child,
-                                location: value_span,
-                            },
+                            |child| SharedReadStep::visit(child, value_span),
                         );
                         steps.extend(first);
+                    }
+
+                    HirExpressionKind::BinOp {
+                        left,
+                        op: HirBinOp::Eq | HirBinOp::Ne,
+                        right,
+                    } if layer::is_option_none(&expressions.expression(*left).kind)
+                        || layer::is_option_none(&expressions.expression(*right).kind) =>
+                    {
+                        // Comparing to `none` can't inspect a payload, whichever side is absent.
+                        steps.push(SharedReadStep::Finish {
+                            expression_id,
+                            value_span: None,
+                            usage: PlaceUse::Read,
+                        });
+                        for &expression_id in [right, left] {
+                            steps.push(SharedReadStep::Visit {
+                                expression_id,
+                                location,
+                                tag_only: true,
+                            });
+                        }
                     }
 
                     // WHY: the store lists the children of every other compound expression in source
@@ -1061,14 +1118,12 @@ fn run_shared_read_steps(
                         steps.push(SharedReadStep::Finish {
                             expression_id,
                             value_span: None,
+                            usage: PlaceUse::Read,
                         });
                         let first = expressions.push_child_values_in_source_order(
                             expression_id,
                             steps,
-                            |child| SharedReadStep::Visit {
-                                expression_id: child,
-                                location,
-                            },
+                            |child| SharedReadStep::visit(child, location),
                         );
                         steps.extend(first);
                     }
@@ -1078,17 +1133,28 @@ fn run_shared_read_steps(
             SharedReadStep::Finish {
                 expression_id,
                 value_span,
+                usage,
             } => match &expressions.expression(expression_id).kind {
                 HirExpressionKind::Load(place) => {
-                    let place_roots =
-                        check_shared_place_read(env, Some(expression_id), place, value_span)?;
+                    let place_roots = check_shared_place_read(
+                        env,
+                        Some(expression_id),
+                        place,
+                        value_span,
+                        usage,
+                    )?;
                     roots.union_with(&place_roots);
                     record_shared_read_classification(env, expression_id, roots);
                 }
 
                 HirExpressionKind::Copy(place) => {
-                    let place_roots =
-                        check_shared_place_read(env, Some(expression_id), place, value_span)?;
+                    let place_roots = check_shared_place_read(
+                        env,
+                        Some(expression_id),
+                        place,
+                        value_span,
+                        usage,
+                    )?;
                     roots.union_with(&place_roots);
                     // WHY: a direct copy records only its own roots and skips classification
                     // from the accumulated roots.
@@ -1114,6 +1180,7 @@ fn check_shared_place_read(
     expression: Option<HirValueId>,
     place: &HirPlace,
     value_span: Option<SourceSpan>,
+    usage: PlaceUse,
 ) -> Result<RootSet, BorrowCheckError> {
     let value_roots = roots_for_place(
         env.layout,
@@ -1145,7 +1212,7 @@ fn check_shared_place_read(
         actor_index_hint,
         current_order: env.current_order,
     };
-    check_shared_place_access(&mut check, place, &mut access_roots, heap)?;
+    check_shared_place_access(&mut check, place, &mut access_roots, heap, usage)?;
     Ok(value_roots)
 }
 

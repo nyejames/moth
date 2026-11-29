@@ -1,0 +1,13 @@
+Box = |items {I32}|
+f |right ~Box|:
+    ~right.items = {5}
+;
+g |b ~Box|:
+    f(~b)
+;
+audit_items = {0}
+audit_box ~= Box(audit_items)
+g(~audit_box)
+old_item = audit_items.get(0) catch then -1
+new_item = audit_box.items.get(0) catch then -1
+~[:[old_item],[new_item]]

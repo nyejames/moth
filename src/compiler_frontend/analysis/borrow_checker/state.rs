@@ -11,6 +11,7 @@ use crate::compiler_frontend::analysis::borrow_checker::types::{
 };
 use crate::compiler_frontend::hir::ids::{BlockId, HirNodeId, LocalId};
 use crate::compiler_frontend::hir::statements::{CallOperandKey, CallOperandSiteId};
+use crate::compiler_frontend::public_call_summary::typed::Role;
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -182,21 +183,61 @@ pub(super) struct AddressSet {
     definite: Option<CellId>,
     all_candidates_known: bool,
     routes: CapturedRoutes,
+    /// Empty for no projection, `UNKNOWN_HOLDER_VIEW` for an untracked projection.
+    holder_views: SmallSet<AllocId>,
 }
 
 impl AddressSet {
+    const UNKNOWN_HOLDER_VIEW: AllocId = AllocId::MAX;
+
     pub(super) fn from_cells(cells: impl IntoIterator<Item = CellId>, coverage: Coverage) -> Self {
+        let cells = SmallSet::from_iter(cells);
+        let untracked_projection = match &cells {
+            SmallSet::Empty | SmallSet::One(CellId::Slot(_)) => false,
+            SmallSet::One(CellId::Projected(..)) => true,
+            SmallSet::Many(cells) => cells
+                .iter()
+                .any(|cell| matches!(cell, CellId::Projected(..))),
+        };
+        let holder_views = if untracked_projection {
+            SmallSet::One(Self::UNKNOWN_HOLDER_VIEW)
+        } else {
+            SmallSet::Empty
+        };
         Self {
-            cells: SmallSet::from_iter(cells),
+            cells,
             coverage,
             definite: None,
             all_candidates_known: coverage == Coverage::Complete,
             routes: Vec::new(),
+            holder_views,
         }
     }
 
     pub(super) fn cells(&self) -> &[CellId] {
         self.cells.as_slice()
+    }
+
+    /// The projected cell's route remains available after loading its payload or pinning it.
+    pub(super) fn holder_views(&self) -> &[AllocId] {
+        if matches!(self.holder_views, SmallSet::One(Self::UNKNOWN_HOLDER_VIEW)) {
+            &[]
+        } else {
+            self.holder_views.as_slice()
+        }
+    }
+
+    fn merge_holder_views(views: &mut SmallSet<AllocId>, incoming: &SmallSet<AllocId>) {
+        if matches!(incoming, SmallSet::Empty) {
+            return;
+        }
+        if matches!(incoming, SmallSet::One(Self::UNKNOWN_HOLDER_VIEW)) {
+            *views = SmallSet::One(Self::UNKNOWN_HOLDER_VIEW);
+        } else if !matches!(views, SmallSet::One(Self::UNKNOWN_HOLDER_VIEW)) {
+            for &view in incoming.as_slice() {
+                views.insert(view);
+            }
+        }
     }
 
     pub(super) fn definite(&self) -> Option<CellId> {
@@ -303,6 +344,7 @@ impl AddressSet {
         for &cell in incoming.cells() {
             self.cells.insert(cell);
         }
+        Self::merge_holder_views(&mut self.holder_views, &incoming.holder_views);
         self.routes.extend_from_slice(&incoming.routes);
         self.routes.sort_unstable();
         self.routes.dedup();
@@ -399,6 +441,7 @@ struct BindingRow {
     /// Slot provenance when the local's may-set cannot describe the owned cell on its own.
     slot_roots: Option<RootSet>,
     routes: CapturedRoutes,
+    holder_views: SmallSet<AllocId>,
 }
 
 impl BindingRow {
@@ -426,6 +469,7 @@ impl BindingRow {
             self.routes.sort_unstable();
             self.routes.dedup();
         }
+        AddressSet::merge_holder_views(&mut self.holder_views, &incoming.holder_views);
         self.union_alts(incoming.alts.as_slice());
     }
 
@@ -1153,6 +1197,7 @@ pub(super) struct FunctionLayout {
     pub local_ids: Vec<LocalId>,
     pub local_index_by_id: FxHashMap<LocalId, usize>,
     pub local_mutable: Vec<bool>,
+    pub has_mutable_formals: bool,
     /// Whether a mutable access to each local's type can change storage through an alias.
     ///
     /// WHY: a definite slot storing a produced value keeps its own binding cell. For value types
@@ -1278,6 +1323,7 @@ impl FunctionLayout {
             local_ids: inputs.local_ids,
             local_index_by_id,
             local_mutable: inputs.local_mutable,
+            has_mutable_formals: false,
             local_has_in_place_mutation_surface: inputs.local_has_in_place_mutation_surface,
             local_first_write_order: inputs.local_first_write_order,
             local_last_use_order: inputs.local_last_use_order,
@@ -1295,6 +1341,44 @@ impl FunctionLayout {
 
     pub(super) fn local_count(&self) -> usize {
         self.local_ids.len()
+    }
+
+    pub(super) fn authored_locals(&self) -> &[LocalId] {
+        &self.local_ids[..self.local_index_by_id.len()]
+    }
+
+    pub(super) fn append_entry_anchors(&mut self, owners: impl IntoIterator<Item = LocalId>) {
+        let authored_count = self.local_count();
+        for owner in owners {
+            let index = self.local_index_by_id[&owner];
+            // Reuse the owner's name only for diagnostic and fact attribution.
+            self.local_ids.push(owner);
+            self.local_mutable.push(self.local_mutable[index]);
+            self.local_has_in_place_mutation_surface
+                .push(self.local_has_in_place_mutation_surface[index]);
+            self.local_first_write_order.push(UNKNOWN_ORDER_KEY);
+            self.local_last_use_order.push(UNKNOWN_ORDER_KEY);
+        }
+        let count = self.local_count();
+        for order in self.block_local_max_use_order.values_mut() {
+            order.resize(count, UNKNOWN_ORDER_KEY);
+        }
+        for mask in self.visible_locals_by_block.values_mut() {
+            mask.grow(count);
+            for anchor in authored_count..count {
+                mask.insert(anchor);
+            }
+        }
+
+        for masks in [
+            &mut self.may_use_from_block,
+            &mut self.must_use_from_block,
+            &mut self.may_assign_from_block,
+        ] {
+            for mask in masks.values_mut() {
+                mask.grow(count);
+            }
+        }
     }
 
     pub(super) fn index_of(&self, local_id: LocalId) -> Option<usize> {
@@ -1551,6 +1635,40 @@ impl BorrowState {
         );
     }
 
+    pub(super) fn initialize_entry_alias(
+        &mut self,
+        local: usize,
+        anchor: usize,
+        role: Role,
+        writable: bool,
+    ) {
+        debug_assert_ne!(local, anchor);
+        self.initialize_entry_binding(anchor, BindingSpec::Slot);
+        let anchor = WrapperId::current(anchor);
+        let binding = match role {
+            Role::WholeAlias => BindingSpec::Link {
+                source: anchor,
+                writable,
+            },
+            Role::ProjectedAlias => {
+                let holder = self.local_alloc_ids(anchor.local).0[0];
+                BindingSpec::Projected {
+                    addresses: AddressSet::from_cells(
+                        [CellId::Projected(holder, FieldKey::Field(0))],
+                        Coverage::Complete,
+                    ),
+                    origin: WrapperId::current(local),
+                    owner: Some(anchor),
+                    writable,
+                    isolated: false,
+                    route_roots: RootSet::empty(self.locals.len()),
+                }
+            }
+            Role::Slot => unreachable!("a slot doesn't need a private entry anchor"),
+        };
+        self.initialize_entry_binding(local, binding);
+    }
+
     pub(super) fn binding(&self, local: usize) -> BindingView<'_> {
         BindingView { state: self, local }
     }
@@ -1752,19 +1870,20 @@ impl BorrowState {
 
     #[cfg(any(test, feature = "show_borrow_checker"))]
     pub(super) fn to_snapshot(&self, local_ids: &[LocalId]) -> BorrowStateSnapshot {
-        let mut locals = Vec::with_capacity(self.locals.len());
+        let mut locals = Vec::with_capacity(local_ids.len());
 
-        for (index, local_state) in self.locals.iter().enumerate() {
+        for (index, local_state) in self.locals.iter().take(local_ids.len()).enumerate() {
+            let published = |root_index| local_ids.get(root_index).copied();
             let alias_roots = local_state
                 .value_roots
                 .iter_ones()
-                .map(|root_index| local_ids[root_index])
+                .filter_map(published)
                 .collect::<Vec<_>>();
             let write_targets = self
                 .binding(index)
                 .route_roots()
                 .iter_ones()
-                .map(|root_index| local_ids[root_index])
+                .filter_map(published)
                 .collect::<Vec<_>>();
 
             locals.push(LocalBorrowSnapshot {
@@ -1871,6 +1990,23 @@ impl RootSet {
             bits: RootBits::Empty,
             bit_len,
         }
+    }
+
+    fn grow(&mut self, bit_len: usize) {
+        debug_assert!(bit_len >= self.bit_len);
+        if let RootBits::Dense(words) = &self.bits
+            && bit_len.div_ceil(64) > words.len()
+        {
+            self.bits = RootBits::Dense(
+                words
+                    .iter()
+                    .copied()
+                    .chain(std::iter::repeat(0))
+                    .take(bit_len.div_ceil(64))
+                    .collect(),
+            );
+        }
+        self.bit_len = bit_len;
     }
 
     pub(super) fn full(bit_len: usize) -> Self {

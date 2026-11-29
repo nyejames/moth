@@ -62,12 +62,7 @@ pub(in super::super) fn transfer_terminator_operation(
         | HirTerminator::Continue { .. } => {}
         HirTerminator::If { condition, .. } => read_statement_operands(input, [*condition])?,
         HirTerminator::Invoke { .. } => transfer_invoke(input, terminator)?,
-        HirTerminator::Match { scrutinee, arms } => {
-            read_statement_operands(input, [*scrutinee])?;
-            for arm in arms {
-                input.read_match_pattern(arm)?;
-            }
-        }
+        HirTerminator::Match { scrutinee, arms } => input.read_match(*scrutinee, arms)?,
         HirTerminator::Return(values) => {
             read_statement_operands(input, context.expressions.values(*values).iter().copied())?;
         }

@@ -153,6 +153,7 @@ pub(super) fn check_shared_place_access(
     place: &HirPlace,
     roots: &mut RootSet,
     heap: bool,
+    usage: PlaceUse,
 ) -> Result<(), BorrowCheckError> {
     let mut resolution = resolve_place(
         OperationView::from_layout(check.layout),
@@ -169,13 +170,8 @@ pub(super) fn check_shared_place_access(
             .load_place_content(resolution, &check.layout.local_mutable, false);
     }
     let access = resolution.as_ref().map_or_else(
-        || {
-            AccessFootprint::cells(
-                AddressSet::from_cells([], Coverage::Partial),
-                PlaceUse::Read,
-            )
-        },
-        |place| footprint(place, PlaceUse::Read),
+        || AccessFootprint::cells(AddressSet::from_cells([], Coverage::Partial), usage),
+        |place| footprint(place, usage),
     );
     check_access(check, roots, access, resolution.as_ref(), BORROW_ACCESS)
 }
@@ -265,7 +261,7 @@ fn is_collection_like(kind: &HirExpressionKind) -> bool {
     )
 }
 
-fn is_option_none(kind: &HirExpressionKind) -> bool {
+pub(super) fn is_option_none(kind: &HirExpressionKind) -> bool {
     matches!(kind, HirExpressionKind::VariantConstruct {
         carrier: HirVariantCarrier::Option, variant_index, ..
     } if *variant_index != OPTION_SOME_VARIANT_INDEX)
@@ -346,6 +342,8 @@ pub(super) struct LayerValueContext<'a, 'module> {
     pub view: OperationView<'a>,
     pub block_id: BlockId,
     pub materialise_contents: bool,
+    /// Permission extraction must materialise definite kills of a lazy entry payload.
+    pub materialise_replacement: bool,
 }
 
 /// Allocations `expression_id` contributes when stored into a holder field.
@@ -773,25 +771,55 @@ fn readonly_cell_origin(resolved: &PlaceResolution) -> Option<usize> {
     })
 }
 
-pub(super) fn check_cell_permission(
-    check: &AccessCheckContext<'_, '_>,
-    resolved: &PlaceResolution,
-) -> Result<(), BorrowCheckError> {
-    if let Some(origin) = readonly_cell_origin(resolved) {
-        let actor = resolved.route.local;
-        let permission = resolved.permission;
-        let restriction = if permission.wrapper_readonly_source.is_none()
-            && permission.holder_readonly_retained
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Restriction {
+    pub(super) kind: ReadOnlyAccess,
+    pub(super) source: Option<usize>,
+}
+
+pub(super) fn cell_restriction(resolved: &PlaceResolution) -> Option<Restriction> {
+    let permission = resolved.permission;
+    Some(Restriction {
+        kind: if permission.wrapper_readonly_source.is_none() && permission.holder_readonly_retained
         {
             ReadOnlyAccess::RetainedReference
         } else {
             ReadOnlyAccess::Inherited
-        };
+        },
+        source: Some(readonly_cell_origin(resolved)?),
+    })
+}
+
+pub(super) fn referent_restriction(
+    state: &BorrowState,
+    mutable: &[bool],
+    graph: &ResolvedPlace,
+) -> Option<Restriction> {
+    if graph.readonly_retained {
+        return Some(Restriction {
+            kind: ReadOnlyAccess::RetainedReference,
+            source: graph.readonly_source,
+        });
+    }
+    let source = graph
+        .readonly_source
+        .or_else(|| state.first_immutable_alloc_origin(&graph.ids, mutable));
+    (graph.readonly || source.is_some()).then_some(Restriction {
+        kind: ReadOnlyAccess::Inherited,
+        source,
+    })
+}
+
+pub(super) fn check_cell_permission(
+    check: &AccessCheckContext<'_, '_>,
+    resolved: &PlaceResolution,
+) -> Result<(), BorrowCheckError> {
+    if let Some(restriction) = cell_restriction(resolved) {
         return Err(read_only_access_error(
             check,
-            actor,
-            restriction,
-            Some(origin),
+            resolved.route.local,
+            restriction.kind,
+            restriction.source,
         ));
     }
     Ok(())

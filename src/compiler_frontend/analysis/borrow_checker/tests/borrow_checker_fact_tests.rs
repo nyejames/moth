@@ -4106,3 +4106,72 @@ probe |slot ~I32, number I32| -> I32:
         }
     }
 }
+
+fn assert_alias_read_conflict(source: &str, operation: &str) {
+    let draft = check_place_access_source(source)
+        .expect_err("an admitted alias entry must reject the later read")
+        .into_draft_or_infrastructure()
+        .expect("typed borrow diagnostic");
+    let bag = compact_bag_for_test(DiagnosticBag::from(draft), None);
+    let diagnostic = bag.first().expect("borrow diagnostic");
+    let view = diagnostic
+        .family_view::<SharedMutableConflictView>()
+        .expect("shared mutable conflict");
+    assert_eq!(
+        view.existing_access,
+        crate::compiler_frontend::compiler_messages::BorrowAccessKind::Mutable
+    );
+    assert_eq!(
+        view.requested_access,
+        crate::compiler_frontend::compiler_messages::BorrowAccessKind::Shared
+    );
+    let start = source.find(operation).expect("authored operation");
+    assert!(
+        matches!(
+            diagnostic.primary_site(),
+            SiteRef::Local(span) if span.local().inline_range()
+                .is_some_and(|range| range.start() as usize == start)
+        ),
+        "expected rejection at {operation}, got {:?}",
+        diagnostic.primary_site()
+    );
+}
+
+#[test]
+fn root_and_projected_alias_entries_reject_the_read_after_retarget() {
+    for source in [
+        include_str!(
+            "../../../../../tests/cases/borrow_root_alias_entry_retarget_rejected/input/@entry.moth"
+        ),
+        include_str!(
+            "../../../../../tests/cases/borrow_projected_alias_entry_retarget_rejected/input/@entry.moth"
+        ),
+    ] {
+        assert_alias_read_conflict(source, "dest.length()");
+    }
+}
+
+#[test]
+fn forwarded_alias_entry_rejects_the_caller_read() {
+    assert_alias_read_conflict(
+        "set |dest ~{I32}, source ~{I32}|:\n    \
+         ~dest = source\n;\n\
+         f |dest ~{I32}|:\n    \
+         root ~= {1}\n    \
+         source ~= root\n    \
+         set(~dest, ~source)\n    \
+         first = dest.length()\n    \
+         second = source.length()\n;\n\
+         f({0})\n",
+        "dest.length()",
+    );
+}
+
+#[test]
+fn field_update_accepts_slot_and_alias_entries() {
+    let source = include_str!(
+        "../../../../../tests/cases/borrow_field_update_alias_entry_accepted/input/@entry.moth"
+    );
+    check_place_access_source(&format!("{source}\nf(Leaf(0))\n"))
+        .expect("a field update does not depend on the outer entry role");
+}

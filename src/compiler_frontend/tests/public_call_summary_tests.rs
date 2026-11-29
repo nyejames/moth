@@ -16,10 +16,10 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 
 use super::super::public_call_summary::typed::{
     BindingPost, CellPort, CellPost, Component, Coverage, Derivation, EntryPort, ExportPort,
-    Footprint, Guard, IdentityKind, Lane, ObjectRef, OutputPort, PathAccess, Permission, PortId,
-    Post, Predicate, Product, ReachBound, ReachKind, ReceiverDependency, RetainedRoute, Role,
-    ScalarSource, ScalarSourceBound, Shape, StorageKind, SupportId, TypedCallAllocationFacts,
-    ValueRef, ValueSource,
+    Footprint, Guard, IdentityKind, Lane, ObjectRef, OutputPort, PathAccess, Permission,
+    PermissionRequirement, PermissionTarget, PortId, Post, Predicate, Product, ReachBound,
+    ReachKind, ReceiverDependency, RetainedRoute, Role, ScalarSource, ScalarSourceBound, Shape,
+    StorageKind, SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
 };
 
 fn scalar(source: ScalarSource) -> ValueRef {
@@ -239,6 +239,119 @@ fn typed_retention_only_widening_notifies_callers_without_a_lane() {
     );
     assert!(validate_typed_allocation_transition(Some(&retaining), Some(&bottom), &shape).is_err());
     assert!(validate_typed_allocation_transition(Some(&bottom), None, &shape).is_err());
+}
+
+#[test]
+fn pending_differs_from_nonreturning_call_with_executed_permission() {
+    let bottom = TypedCallAllocationFacts {
+        ports: vec![EntryPort::Terminal(0)],
+        support_count: 1,
+        ..Default::default()
+    };
+    let known = TypedCallAllocationFacts {
+        permissions: vec![PermissionRequirement {
+            target: PermissionTarget::Cell(PortId(0)),
+            guard: Guard::default(),
+        }],
+        ..bottom.clone()
+    };
+    let shape = known.shape(&[PublicCallParameterAccess::Mutable], None, false);
+    assert!(!known.success.can_return() && !known.error.can_return());
+    assert!(same_typed_allocation_transfer_as(None, Some(&bottom)));
+    assert!(!same_typed_allocation_transfer_as(None, Some(&known)));
+    assert_eq!(
+        validate_typed_allocation_transition(None, Some(&known), &shape).unwrap(),
+        PublicCallSummaryTransition::Widened
+    );
+}
+
+#[test]
+fn executed_permission_only_widening_is_visible_and_guarded() {
+    let slot = Predicate::Role(PortId(0), Role::Slot);
+    let terminal = PermissionTarget::Cell(PortId(1));
+    let guarded = |truth| PermissionRequirement {
+        target: terminal.clone(),
+        guard: Guard::new([(slot, truth)]).unwrap(),
+    };
+    let before = TypedCallAllocationFacts {
+        ports: vec![EntryPort::Wrapper(0), EntryPort::Terminal(0)],
+        support_count: 1,
+        success: Lane::Returning(Product::default()),
+        permissions: vec![guarded(true)],
+        ..Default::default()
+    };
+    let mut after = before.clone();
+    after.permissions.push(guarded(false));
+    after.permissions.sort_unstable();
+    let shape = before.shape(&[PublicCallParameterAccess::Mutable], Some(0), false);
+    assert!(!same_typed_allocation_transfer_as(
+        Some(&before),
+        Some(&after)
+    ));
+    assert_eq!(
+        validate_typed_allocation_transition(Some(&before), Some(&after), &shape).unwrap(),
+        PublicCallSummaryTransition::Widened
+    );
+    assert!(validate_typed_allocation_transition(Some(&after), Some(&before), &shape).is_err());
+    let unguarded = TypedCallAllocationFacts {
+        permissions: vec![PermissionRequirement {
+            target: terminal,
+            guard: Guard::default(),
+        }],
+        ..before.clone()
+    };
+    assert!(after.contains_transfer(&unguarded));
+    assert!(unguarded.contains_transfer(&after));
+}
+
+#[test]
+fn port_growth_remaps_permission_targets_and_guards() {
+    let facts = |ports, wrapper, target| TypedCallAllocationFacts {
+        ports,
+        support_count: 1,
+        permissions: vec![PermissionRequirement {
+            target: PermissionTarget::Cell(PortId(target)),
+            guard: Guard::new([(Predicate::Role(PortId(wrapper), Role::ProjectedAlias), true)])
+                .unwrap(),
+        }],
+        ..Default::default()
+    };
+    let old = facts(vec![EntryPort::Wrapper(0), EntryPort::Terminal(0)], 0, 1);
+    let grown = facts(
+        vec![
+            EntryPort::Immediate(0),
+            EntryPort::Wrapper(0),
+            EntryPort::Terminal(0),
+        ],
+        1,
+        2,
+    );
+    let check_growth = |next: &TypedCallAllocationFacts| {
+        old.validate_port_growth(next, |ports, support_count| {
+            assert_eq!(ports, [PortId(1), PortId(2)]);
+            assert_eq!(support_count, 1);
+            Some(vec![SupportId(0)])
+        })
+        .expect("the new port layout strictly grows")
+    };
+    assert!(check_growth(&grown).is_ok());
+    let wrong_guard = TypedCallAllocationFacts {
+        permissions: vec![PermissionRequirement {
+            target: PermissionTarget::Cell(PortId(2)),
+            guard: Guard::new([(Predicate::Role(PortId(1), Role::WholeAlias), true)]).unwrap(),
+        }],
+        ..grown.clone()
+    };
+    assert!(check_growth(&wrong_guard).is_err());
+    let missing = TypedCallAllocationFacts {
+        permissions: Vec::new(),
+        ..grown
+    };
+    assert!(
+        old.validate_port_growth(&missing, |_, _| None)
+            .unwrap()
+            .is_err()
+    );
 }
 
 #[test]

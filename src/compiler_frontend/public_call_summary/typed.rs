@@ -180,10 +180,30 @@ impl GuardFacts {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Guard(Vec<Literal>);
 
 impl Guard {
+    pub(crate) fn literals(&self) -> &[Literal] {
+        &self.0
+    }
+
+    fn remap(&self, ports: &[PortId]) -> Self {
+        Self::new(self.0.iter().map(|&(mut predicate, truth)| {
+            match &mut predicate {
+                Predicate::Role(port, _) | Predicate::Writable(port) => {
+                    *port = ports[port.0 as usize];
+                }
+                Predicate::Equal(_, left, right) | Predicate::DerivedFrom(left, right) => {
+                    *left = ports[left.0 as usize];
+                    *right = ports[right.0 as usize];
+                }
+            }
+            (predicate, truth)
+        }))
+        .expect("embedded guard is consistent")
+    }
+
     pub(crate) fn implied_by(literals: &[Literal], predicate: Predicate) -> Option<bool> {
         GuardFacts::under(literals).meaning(predicate)
     }
@@ -271,6 +291,81 @@ pub(crate) struct ReachBound {
     pub roots: Vec<PortId>,
     pub region: ReachKind,
     pub types: Vec<CanonicalTypeIdentity>,
+}
+
+/// Authority needed by an executed write, independent of the call's outcomes.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum PermissionTarget {
+    /// The terminal cell or an edge of an allocation, not the old payload.
+    Cell(PortId),
+    /// Mutation of the allocation supplied by an entry value.
+    Referent(PortId),
+    /// A typed frontier for a write whose exact entry location is unresolved.
+    Reach(ReachBound),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct PermissionRequirement {
+    pub target: PermissionTarget,
+    pub guard: Guard,
+}
+
+impl PermissionTarget {
+    pub(crate) fn roots(&self) -> &[PortId] {
+        match self {
+            Self::Cell(port) | Self::Referent(port) => std::slice::from_ref(port),
+            Self::Reach(bound) => &bound.roots,
+        }
+    }
+
+    fn remap(&mut self, ports: &[PortId]) {
+        match self {
+            Self::Cell(port) | Self::Referent(port) => *port = ports[port.0 as usize],
+            Self::Reach(bound) => {
+                for port in &mut bound.roots {
+                    *port = ports[port.0 as usize];
+                }
+                bound.roots.sort_unstable();
+            }
+        }
+    }
+}
+
+fn guards_cover(
+    requirements: &[PermissionRequirement],
+    facts: &GuardFacts,
+    path: &mut Vec<Literal>,
+) -> bool {
+    let mut split = None;
+    for requirement in requirements {
+        let mut unknown = None;
+        let compatible = requirement
+            .guard
+            .literals()
+            .iter()
+            .all(|&(predicate, truth)| {
+                if let Some(known) = facts.meaning(predicate) {
+                    known == truth
+                } else {
+                    unknown = Some(predicate);
+                    true
+                }
+            });
+        if compatible {
+            let Some(predicate) = unknown else {
+                return true;
+            };
+            split = Some(predicate);
+        }
+    }
+    split.is_some_and(|predicate| {
+        [false, true].into_iter().all(|truth| {
+            path.push((predicate, truth));
+            let covers = guards_cover(requirements, &GuardFacts::under(path), path);
+            path.pop();
+            covers
+        })
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -1052,6 +1147,7 @@ pub(crate) struct TypedCallAllocationFacts {
     pub success: Lane,
     pub error: Lane,
     pub may_retain: Vec<usize>,
+    pub permissions: Vec<PermissionRequirement>,
 }
 
 pub(crate) struct Shape<'a> {
@@ -1288,6 +1384,9 @@ impl TypedCallAllocationFacts {
         if !sorted_subset(&previous.may_retain, &self.may_retain) {
             return false;
         }
+        if !self.contains_permissions(previous, embedding.map(|(ports, _)| ports)) {
+            return false;
+        }
         let mut path = Vec::new();
         [
             (&self.success, &previous.success),
@@ -1299,6 +1398,36 @@ impl TypedCallAllocationFacts {
                 lane_contains(upper, &remap_lane(lower, ports, supports), &mut path)
             }
             None => lane_contains(upper, lower, &mut path),
+        })
+    }
+
+    fn contains_permissions(&self, previous: &Self, ports: Option<&[PortId]>) -> bool {
+        previous.permissions.iter().all(|requirement| {
+            let mapped;
+            let requirement = if let Some(ports) = ports {
+                let mut target = requirement.target.clone();
+                target.remap(ports);
+                mapped = PermissionRequirement {
+                    target,
+                    guard: requirement.guard.remap(ports),
+                };
+                &mapped
+            } else {
+                requirement
+            };
+            if self.permissions.binary_search(requirement).is_ok() {
+                return true;
+            }
+            let start = self
+                .permissions
+                .partition_point(|item| item.target < requirement.target);
+            let candidates = &self.permissions[start..];
+            let count = candidates.partition_point(|item| item.target == requirement.target);
+            if count == 0 {
+                return false;
+            }
+            let mut path = requirement.guard.literals().to_vec();
+            guards_cover(&candidates[..count], &GuardFacts::under(&path), &mut path)
         })
     }
 
@@ -1333,6 +1462,9 @@ impl TypedCallAllocationFacts {
         let Some(supports) = embed_supports(&embedding, self.support_count) else {
             // A genuine split or merge has no unique embedding for guarded rows.
             // Retain the schema-independent lower bounds in that case.
+            if !next.contains_permissions(self, Some(&embedding)) {
+                return Some(Err(allocation_error("typed call permissions narrowed")));
+            }
             return Some(self.validate_schema_independent_transition(next));
         };
         debug_assert_eq!(supports.len(), self.support_count);
@@ -1394,7 +1526,10 @@ impl TypedCallAllocationFacts {
     }
 
     pub(crate) fn is_transfer_bottom(&self) -> bool {
-        self.may_retain.is_empty() && !self.success.can_return() && !self.error.can_return()
+        self.may_retain.is_empty()
+            && self.permissions.is_empty()
+            && !self.success.can_return()
+            && !self.error.can_return()
     }
 
     pub(crate) fn executed_may_retain(&self, parameter: usize) -> bool {
@@ -1411,6 +1546,11 @@ impl TypedCallAllocationFacts {
             return Err(allocation_error("invalid executed retention set"));
         }
         shape.validate_ports()?;
+        if !strictly_sorted(&self.permissions)
+            || self.permissions.iter().any(|item| !shape.permission(item))
+        {
+            return Err(allocation_error("invalid executed permission set"));
+        }
         shape.validate_lane(&self.success, shape.success_slots, None, &mut Vec::new())?;
         shape.validate_lane(
             &self.error,
@@ -1454,6 +1594,20 @@ impl TypedCallAllocationFacts {
                     allocation_error("typed entry port has no declaration endpoint")
                 })?,
             );
+        }
+        for requirement in &self.permissions {
+            let valid = match &requirement.target {
+                PermissionTarget::Cell(_) => true,
+                PermissionTarget::Referent(port) => check.entries[port.0 as usize].allocation,
+                PermissionTarget::Reach(bound) => check.bound(bound, |endpoint| {
+                    bound.region != ReachKind::Referent || endpoint.allocation
+                }),
+            };
+            if !valid {
+                return Err(allocation_error(
+                    "incompatible typed call permission layout",
+                ));
+            }
         }
         check.lane(&self.success)?;
         check.error = true;
@@ -1777,6 +1931,53 @@ impl Shape<'_> {
         }
     }
 
+    fn guard_predicate(&self, predicate: Predicate) -> bool {
+        match predicate {
+            Predicate::Role(port, _) => matches!(self.port(port), Some(EntryPort::Wrapper(_))),
+            Predicate::Equal(kind, left, right) => {
+                left < right && self.identity(left, kind) && self.identity(right, kind)
+            }
+            Predicate::Writable(port) => self.port(port).is_some(),
+            Predicate::DerivedFrom(left, right) => {
+                self.port(left).is_some() && self.port(right).is_some()
+            }
+        }
+    }
+
+    fn permission(&self, requirement: &PermissionRequirement) -> bool {
+        let cell = |port| {
+            matches!(
+                self.port(port),
+                Some(EntryPort::Terminal(_) | EntryPort::Edge(..))
+            )
+        };
+        let target = &requirement.target;
+        let valid = match target {
+            PermissionTarget::Cell(port) => cell(*port),
+            PermissionTarget::Referent(port) => self.entry_value(*port),
+            PermissionTarget::Reach(bound) => {
+                !bound.roots.is_empty()
+                    && !bound.types.is_empty()
+                    && strictly_sorted(&bound.roots)
+                    && strictly_sorted(&bound.types)
+                    && bound.roots.iter().all(|&port| match bound.region {
+                        ReachKind::Cell => cell(port),
+                        ReachKind::Referent => self.entry_value(port),
+                        ReachKind::EntryStructure => cell(port) || self.entry_value(port),
+                    })
+            }
+        };
+        valid
+            && target.roots().iter().all(|port| {
+                self.parameters[port.parameter(self.ports)] == PublicCallParameterAccess::Mutable
+            })
+            && requirement
+                .guard
+                .0
+                .iter()
+                .all(|&(predicate, _)| self.guard_predicate(predicate))
+    }
+
     fn validate_lane(
         &self,
         lane: &Lane,
@@ -1805,19 +2006,7 @@ impl Shape<'_> {
             }
             Lane::Decision(test) => {
                 let predicate = test.predicate;
-                let valid = match predicate {
-                    Predicate::Role(port, _) => {
-                        matches!(self.port(port), Some(EntryPort::Wrapper(_)))
-                    }
-                    Predicate::Equal(kind, left, right) => {
-                        left < right && self.identity(left, kind) && self.identity(right, kind)
-                    }
-                    Predicate::Writable(port) => self.port(port).is_some(),
-                    Predicate::DerivedFrom(left, right) => {
-                        self.port(left).is_some() && self.port(right).is_some()
-                    }
-                };
-                if !valid
+                if !self.guard_predicate(predicate)
                     || earlier.is_some_and(|earlier| earlier >= predicate)
                     || test.no == test.yes
                 {
