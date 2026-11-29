@@ -26,7 +26,7 @@ use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::{
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{
     CapturedCallBatch, CapturedDestination, CapturedDetachment, InlineVec, InvokeLane,
-    InvokeLayerOp,
+    InvokeLayerOp, SparseCall,
 };
 use crate::compiler_frontend::builtins::CollectionBuiltinOp;
 use crate::compiler_frontend::external_packages::CallTarget;
@@ -43,6 +43,7 @@ use crate::compiler_frontend::hir::statements::{
 use crate::compiler_frontend::hir::terminators::HirFallibleOperation;
 use crate::compiler_frontend::public_call_summary::typed::{SupportId, TypedCallAllocationFacts};
 use std::borrow::Cow;
+use std::rc::Rc;
 
 #[cfg(test)]
 mod typed_argument_tests {
@@ -497,7 +498,7 @@ use crate::compiler_frontend::public_call_summary::typed::{
 use crate::compiler_frontend::source::SourceSpan;
 use call_results::{
     CallActuals, CallLane, MatchedLane, call_result_ops, capture_graph_values,
-    capture_typed_actuals, match_call_actuals,
+    capture_typed_actuals, match_call_actuals, prepare_sparse_actuals,
 };
 
 pub(crate) fn transfer_statement(
@@ -1185,32 +1186,14 @@ fn transfer_target_call(
     result_transfer: CallResultTransfer,
     site: Option<CallOperandSiteId>,
 ) -> Result<(), BorrowCheckError> {
-    if input.stats.schedule_only {
+    let semantics = resolve_call_semantics(input.context, target, args.len())?;
+    if input.stats.schedule_only && !matches!(semantics.returns(), CallReturns::Summary(_)) {
         input.consume_schedule_only(site)?;
-        match result_transfer {
-            CallResultTransfer::Diverges => input.stats.diverges = true,
-            CallResultTransfer::Edge(_) => {
-                input.stats.invoke.success.unreachable = !super::super::sparse_structural_call(
-                    input.context,
-                    target,
-                    args.len(),
-                    false,
-                )?;
-                input.stats.invoke.error.unreachable =
-                    !super::super::sparse_structural_call(input.context, target, args.len(), true)?;
-            }
-            CallResultTransfer::Immediate | CallResultTransfer::FirstDefinition(_) => {
-                input.stats.diverges = !super::super::sparse_structural_call(
-                    input.context,
-                    target,
-                    args.len(),
-                    false,
-                )?;
-            }
+        if matches!(result_transfer, CallResultTransfer::Diverges) {
+            input.stats.diverges = true;
         }
         return Ok(());
     }
-    let semantics = resolve_call_semantics(input.context, target, args.len())?;
     let arguments: InlineVec<_> = args
         .iter()
         .copied()
@@ -2370,6 +2353,48 @@ fn transfer_typed_user_call(
         input.stats.diverges = true;
         return Ok(());
     }
+    let uniform_reach = if input.stats.schedule_only {
+        facts
+            .success
+            .structural_reach()
+            .zip(error.map_or(Some(false), |_| facts.error.structural_reach()))
+    } else {
+        None
+    };
+    let captured = if captured.is_none()
+        && facts.ports.len() >= 2
+        && uniform_reach.is_some_and(|(success, failure)| success || failure)
+    {
+        Some(capture_typed_actuals(
+            input,
+            &mut actuals,
+            &facts.ports,
+            site,
+            false,
+        )?)
+    } else {
+        captured
+    };
+    if let Some((success, failure)) = uniform_reach
+        && (!success && !failure
+            || facts.ports.len() < 2
+            || captured.as_ref().is_some_and(|entries| {
+                !entries
+                    .iter()
+                    .any(call_results::has_sparse_identity_choices)
+            }))
+    {
+        // Uniform reach may still split a predecessor. Skip matching only if
+        // no returning lane can observe more than one physical presentation.
+        input.consume_site(site);
+        if error.is_some() {
+            input.stats.invoke.success.unreachable = !success;
+            input.stats.invoke.error.unreachable = !failure;
+        } else {
+            input.stats.diverges = !success;
+        }
+        return Ok(());
+    }
     let mut entries = match captured {
         Some(entries) => entries,
         None => capture_typed_actuals(input, &mut actuals, &facts.ports, site, false)?,
@@ -2410,6 +2435,22 @@ fn transfer_typed_user_call(
             capture.roots.clone_from(&roots[parameter]);
         }
     }
+    if input.stats.sparse {
+        let actuals = prepare_sparse_actuals(input, entries, parameters, facts)?;
+        let success = capture_sparse_user_lane(input, Rc::clone(&actuals), facts, results, false)?;
+        if let Some(error) = error {
+            let failure =
+                capture_sparse_user_lane(input, actuals, facts, std::iter::once(error), true)?;
+            input.stats.invoke.success.unreachable = success.is_none();
+            input.stats.invoke.error.unreachable = failure.is_none();
+            input.stats.invoke.success.sparse = success;
+            input.stats.invoke.error.sparse = failure;
+        } else {
+            input.stats.diverges = success.is_none();
+            input.stats.sparse_call = success;
+        }
+        return Ok(());
+    }
     let checkpoints = std::mem::take(&mut input.stats.invoke.success.checkpoints);
     let success = capture_typed_user_lane(
         input,
@@ -2435,10 +2476,6 @@ fn transfer_typed_user_call(
         input.stats.invoke.success.typed = success;
         input.stats.invoke.error.typed = failure;
     } else if let Some(success) = success {
-        if input.stats.sparse {
-            input.stats.sparse_call = Some(success);
-            return Ok(());
-        }
         let observations = apply_captured_call_batch_from(
             super::super::EdgeTransferView {
                 operations: input.view,
@@ -2455,6 +2492,44 @@ fn transfer_typed_user_call(
         input.stats.diverges = true;
     }
     Ok(())
+}
+
+fn capture_sparse_user_lane(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    actuals: Rc<call_results::SparseActuals>,
+    facts: &TypedCallAllocationFacts,
+    destinations: impl Iterator<Item = HirLocalDestination> + Clone,
+    error: bool,
+) -> Result<Option<SparseCall>, BorrowCheckError> {
+    let lane = facts.lane(error);
+    if !lane.can_return() {
+        return Ok(None);
+    }
+    let reach_only = input.stats.schedule_only;
+    let (types, destinations) = if reach_only {
+        (InlineVec::Empty, InlineVec::Empty)
+    } else {
+        (
+            call_destination_types(input, destinations.clone()),
+            capture_call_destinations(input, destinations)?,
+        )
+    };
+    Ok(Some(SparseCall {
+        actuals,
+        lane: lane.clone(),
+        error,
+        result_types: types,
+        destinations,
+    }))
+}
+
+fn call_destination_types(
+    input: &CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    destinations: impl Iterator<Item = HirLocalDestination>,
+) -> InlineVec<crate::compiler_frontend::datatypes::ids::TypeId> {
+    destinations
+        .map(|destination| input.context.local_types[&destination.local()])
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2477,15 +2552,26 @@ fn capture_typed_user_lane(
     else {
         return Ok(None);
     };
-    let types = destinations
-        .clone()
-        .map(|destination| input.context.local_types[&destination.local()])
-        .collect::<InlineVec<_>>();
+    let types = call_destination_types(input, destinations.clone());
     let post = match_call_actuals(input, entries, parameters, &types, lane, error)?;
     if post.is_empty() {
         return Ok(None);
     }
-    let destinations = destinations
+    let destinations = capture_call_destinations(input, destinations)?;
+    Ok(Some(CapturedCallBatch {
+        post,
+        destinations,
+        checkpoints,
+        member_reads: Demand::default(),
+        detachment: None,
+    }))
+}
+
+fn capture_call_destinations(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    destinations: impl Iterator<Item = HirLocalDestination>,
+) -> Result<InlineVec<CapturedDestination>, BorrowCheckError> {
+    destinations
         .map(|dest| {
             let local = call_result_index(input, dest.local())?;
             Ok(match dest {
@@ -2496,14 +2582,7 @@ fn capture_typed_user_lane(
                 },
             })
         })
-        .collect::<Result<_, BorrowCheckError>>()?;
-    Ok(Some(CapturedCallBatch {
-        post,
-        destinations,
-        checkpoints,
-        member_reads: Demand::default(),
-        detachment: None,
-    }))
+        .collect()
 }
 
 struct CallContinuations<'a, Results> {

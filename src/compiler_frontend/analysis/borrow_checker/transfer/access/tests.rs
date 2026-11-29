@@ -24,10 +24,14 @@ use crate::compiler_frontend::tests::type_id_fixture_support::lower_ast;
 
 use crate::compiler_frontend::analysis::borrow_checker::transfer::typed_call::{
     CapturedEdit, CapturedPost, EntryCapture, ExplicitMatchInput, MatchInput, match_typed_lane,
+    visit_sparse_tuples,
 };
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::public_call_summary::{CallField, CallResultPath, typed};
+use crate::compiler_frontend::public_call_summary::{
+    CallField, CallResultPath, PublicCallParameterAccess, typed,
+};
+use std::collections::BTreeMap;
 
 fn typed_test_lane(posts: Vec<typed::Post>) -> typed::Lane {
     typed::Lane::Returning(typed_test_product(posts))
@@ -85,6 +89,504 @@ fn typed_test_post(input: &impl MatchInput, lane: &typed::Lane) -> CapturedPost 
         .alternatives
         .pop()
         .unwrap()
+}
+
+fn typed_test_either_allocation(first: AllocId, second: AllocId) -> EntryCapture {
+    EntryCapture {
+        value: CapturedValue::new(
+            [first, second]
+                .map(|id| StoredValue { id, writable: true })
+                .to_vec(),
+            Vec::new(),
+        ),
+        ..typed_test_allocation(first, Coverage::Complete)
+    }
+}
+
+fn typed_test_field_store(holder: u32, field: u32, source: u32) -> typed::Post {
+    use typed::{CellPort, CellPost, ObjectRef, PortId, ValueSource};
+
+    typed::Post {
+        cells: vec![(
+            CellPort::Edge(ObjectRef::Entry(PortId(holder)), CallField::Field(field)),
+            CellPost::Replace(vec![Some(typed_test_value(ValueSource::Allocation(
+                ObjectRef::Entry(PortId(source)),
+            )))]),
+        )],
+        ..Default::default()
+    }
+}
+
+fn typed_test_captured_store(post: &CapturedPost) -> (&TypedStore, CellId) {
+    let [CapturedEdit::Cell(store)] = post.edits.as_slice() else {
+        panic!("expected one captured cell store, got {post:?}");
+    };
+    let [cell] = store.captured_cells().unwrap() else {
+        panic!("expected one conditioned store destination, got {store:?}");
+    };
+    (store, *cell)
+}
+
+#[test]
+fn sparse_inequality_with_a_missing_terminal_does_not_provide_a_write_target() {
+    use typed::{CellPort, CellPost, Guard, IdentityKind, Lane, PortId, Predicate};
+
+    let (state, _) = parameter_allocations::<2>();
+    let entries = [
+        EntryCapture {
+            address: Some(AddressSet::from_cells(
+                [
+                    CellId::Slot(WrapperId::current(0)),
+                    CellId::Slot(WrapperId::current(1)),
+                ],
+                Coverage::Complete,
+            )),
+            ..Default::default()
+        },
+        EntryCapture {
+            address: Some(AddressSet::from_cells([], Coverage::Complete)),
+            ..Default::default()
+        },
+    ];
+    let equality = Predicate::Equal(IdentityKind::Cell, PortId(0), PortId(1));
+    let lane = Lane::guarded(
+        Guard::new([(equality, false)]).unwrap(),
+        typed_test_product(vec![typed::Post {
+            cells: vec![(
+                CellPort::Terminal(PortId(1)),
+                CellPost::Replace(vec![Some(typed_test_value(typed::ValueSource::Scalar(
+                    typed::ScalarSource::Independent,
+                )))]),
+            )],
+            ..Default::default()
+        }]),
+    );
+    let mut reached = 0;
+    visit_sparse_tuples(
+        &typed_test_input(&state, &entries),
+        &lane,
+        &[equality],
+        None,
+        |_, tuple| {
+            let [CapturedEdit::Cell(store)] = tuple[0].edits.as_slice() else {
+                panic!("expected one recorded formal replacement");
+            };
+            assert!(store.captured_cells().unwrap().is_empty());
+            reached += 1;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(reached, 1);
+}
+
+#[test]
+fn sparse_matcher_prunes_repeated_singleton_actuals_before_enumerating_truths() {
+    use std::cell::Cell;
+    use typed::{IdentityKind, Lane, PortId, Predicate, Product};
+
+    struct Counted<'a> {
+        state: &'a BorrowState,
+        entries: &'a [EntryCapture],
+        work: Cell<usize>,
+    }
+
+    impl MatchInput for Counted<'_> {
+        fn state(&self) -> &BorrowState {
+            self.state
+        }
+        fn entry(&self, port: PortId) -> Option<&EntryCapture> {
+            let work = self.work.get() + 1;
+            assert!(
+                work <= 4096,
+                "two feasible presentations must not enumerate infeasible prefixes"
+            );
+            self.work.set(work);
+            self.entries.get(port.0 as usize)
+        }
+        fn retained(&self, _: &typed::ObjectRef) -> Option<&EntryCapture> {
+            None
+        }
+        fn field(&self, _: TypeId, _: CallField) -> Option<FieldKey> {
+            None
+        }
+        fn entry_count(&self) -> usize {
+            self.entries.len()
+        }
+    }
+
+    let (state, [a, b, c, d]) = parameter_allocations::<4>();
+    let mut entries = vec![typed_test_either_allocation(a, b)];
+    entries.extend(std::iter::repeat_n(
+        typed_test_allocation(a, Coverage::Complete),
+        32,
+    ));
+    let unrelated = PortId(entries.len() as u32);
+    entries.push(typed_test_either_allocation(c, d));
+    let basis: Vec<_> = (0..entries.len() as u32)
+        .flat_map(|left| {
+            ((left + 1)..entries.len() as u32).map(move |right| {
+                Predicate::Equal(IdentityKind::Allocation, PortId(left), PortId(right))
+            })
+        })
+        .collect();
+    let input = Counted {
+        state: &state,
+        entries: &entries,
+        work: Cell::new(0),
+    };
+    let mut values = Vec::new();
+    visit_sparse_tuples(
+        &input,
+        &Lane::Returning(Product::default()),
+        &basis,
+        Some(&[]),
+        |presentation, _| {
+            let [candidate] = presentation
+                .entry(PortId(0))
+                .unwrap()
+                .value
+                .values
+                .as_slice()
+            else {
+                panic!("expected a conditioned actual");
+            };
+            values.push(candidate.id);
+            assert_eq!(
+                presentation.entry(unrelated).unwrap(),
+                &entries[unrelated.0 as usize]
+            );
+            Ok(())
+        },
+    )
+    .unwrap();
+    values.sort_unstable();
+    assert_eq!(values, [a, b]);
+}
+
+#[test]
+fn sparse_matcher_preserves_conditioned_stores_when_widening_exposes_equality() {
+    use typed::{
+        EntryPort, Guard, IdentityKind, Lane, PortId, Predicate, TypedCallAllocationFacts,
+    };
+
+    let (mut state, [a, b, source]) = parameter_allocations::<3>();
+    let address = state.resolve_cells(0);
+    state.publish_store(
+        &TypedStore::replace_cells(
+            address.clone(),
+            CapturedValue::new(
+                [a, b].map(|id| StoredValue { id, writable: true }).into(),
+                Vec::new(),
+            ),
+        ),
+        UNKNOWN_ORDER_KEY,
+        None,
+    );
+    let mut entries = [
+        typed_test_either_allocation(a, b),
+        typed_test_allocation(a, Coverage::Complete),
+        typed_test_allocation(source, Coverage::Complete),
+    ];
+    entries[0].address = Some(address);
+    let input = typed_test_input(&state, &entries);
+    let equality = Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1));
+    let basis = [equality];
+
+    let old_product = typed_test_product(vec![typed_test_field_store(0, 0, 2)]);
+    let arm = |equal| {
+        Lane::guarded(
+            Guard::new([(equality, equal)]).unwrap(),
+            old_product.clone(),
+        )
+    };
+    let compressed = arm(false).union(&arm(true));
+    assert_eq!(compressed, Lane::Returning(old_product));
+    let equal_addition = Lane::guarded(
+        Guard::new([(equality, true)]).unwrap(),
+        typed_test_product(vec![typed_test_field_store(0, 1, 2)]),
+    );
+    let widened = compressed.union(&equal_addition);
+    assert!(matches!(widened, Lane::Decision(_)));
+
+    let previous = TypedCallAllocationFacts {
+        ports: (0..3)
+            .map(|parameter| EntryPort::Value {
+                parameter,
+                path: Box::default(),
+            })
+            .collect(),
+        support_count: 1,
+        success: compressed,
+        ..Default::default()
+    };
+    let next = TypedCallAllocationFacts {
+        success: widened,
+        ..previous.clone()
+    };
+    let shape = previous.shape(&[PublicCallParameterAccess::Mutable; 3], Some(0), false);
+    previous.validate_transition(&next, &shape).unwrap();
+    assert!(!previous.contains_transfer(&next));
+
+    let capture = |lane: &Lane| {
+        let mut rows = BTreeMap::new();
+        visit_sparse_tuples(&input, lane, &basis, None, |_, mut tuple| {
+            assert_eq!(tuple.len(), 1);
+            let post = tuple.pop().unwrap();
+            let (store, cell) = typed_test_captured_store(&post);
+            assert_eq!(
+                store.captured_value().unwrap().values,
+                [StoredValue {
+                    id: source,
+                    writable: true,
+                }]
+            );
+            assert!(rows.insert(cell, post).is_none());
+            Ok(())
+        })
+        .unwrap();
+        rows
+    };
+    let before = capture(&previous.success);
+    assert_eq!(before.len(), 2);
+    for holder in [a, b] {
+        assert!(before.contains_key(&CellId::Projected(holder, FieldKey::Field(0))));
+    }
+    let mut after = capture(&next.success);
+    assert!(
+        after
+            .remove(&CellId::Projected(a, FieldKey::Field(1)))
+            .is_some()
+    );
+    assert_eq!(after, before);
+
+    let mut reaching_holders = Vec::new();
+    visit_sparse_tuples(
+        &input,
+        &equal_addition,
+        &basis,
+        Some(&[]),
+        |presentation, tuple| {
+            assert!(tuple.is_empty());
+            let [holder] = presentation
+                .entry(PortId(0))
+                .unwrap()
+                .value
+                .values
+                .as_slice()
+            else {
+                panic!("reach-only selection must retain the actual refinement");
+            };
+            let mut successor = state.clone();
+            for condition in presentation.exact_conditions().unwrap() {
+                condition.apply(&mut successor);
+            }
+            assert_eq!(successor.local_alloc_ids(0).0, [a]);
+            assert_eq!(state.local_alloc_ids(0).0.len(), 2);
+            reaching_holders.push(holder.id);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(reaching_holders, [a]);
+}
+
+#[test]
+fn sparse_reach_conditions_covered_wrapper_and_terminal_routes() {
+    use typed::{Guard, IdentityKind, Lane, PortId, Predicate, Product};
+
+    let (mut state, _) = parameter_allocations::<4>();
+    let (owner, a, b, disjoint) = (
+        WrapperId::current(0),
+        WrapperId::current(1),
+        WrapperId::current(2),
+        WrapperId::current(3),
+    );
+    let mut other = state.clone();
+    for (branch, source) in [(&mut state, a), (&mut other, b)] {
+        branch.initialize_entry_binding(
+            0,
+            BindingSpec::Link {
+                source,
+                writable: false,
+            },
+        );
+    }
+    state.join_in_place(&other);
+    assert_eq!(
+        state.resolve_cells(0).cells(),
+        [CellId::Slot(a), CellId::Slot(b)]
+    );
+
+    for kind in [IdentityKind::Wrapper, IdentityKind::Cell] {
+        for peer in [a, disjoint] {
+            let entries = [
+                EntryCapture {
+                    route_wrapper: Some(owner),
+                    wrapper_coverage: Some(Coverage::Complete),
+                    wrappers: [a, b].into_iter().collect(),
+                    address: Some(state.resolve_cells(0)),
+                    ..Default::default()
+                },
+                EntryCapture {
+                    wrapper_coverage: Some(Coverage::Complete),
+                    wrappers: SmallSet::One(peer),
+                    address: Some(state.resolve_cells(peer.local)),
+                    ..Default::default()
+                },
+            ];
+            let equality = Predicate::Equal(kind, PortId(0), PortId(1));
+            let lane = Lane::guarded(Guard::new([(equality, true)]).unwrap(), Product::default());
+            let mut reached = 0;
+            visit_sparse_tuples(
+                &typed_test_input(&state, &entries),
+                &lane,
+                &[equality],
+                Some(&[]),
+                |presentation, posts| {
+                    assert!(posts.is_empty());
+                    let mut successor = state.clone();
+                    for condition in presentation.exact_conditions().unwrap() {
+                        condition.apply(&mut successor);
+                    }
+                    assert_eq!(successor.resolve_cells(0).definite(), Some(CellId::Slot(a)));
+                    let [binding] = successor.boundary_binding(owner).alternatives else {
+                        panic!("the guard must retain exactly one existing binding");
+                    };
+                    assert!(!binding.writable);
+                    reached += 1;
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(reached, usize::from(peer == a), "{kind:?}");
+        }
+    }
+}
+
+#[test]
+fn sparse_matcher_uses_one_equality_choice_across_supports() {
+    use typed::{Component, Guard, IdentityKind, Lane, PortId, Predicate, Product, SupportId};
+
+    let (state, [a, b, source]) = parameter_allocations::<3>();
+    let either = typed_test_either_allocation(a, b);
+    let entries = [
+        either.clone(),
+        either,
+        typed_test_allocation(source, Coverage::Complete),
+    ];
+    let equality = Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1));
+    let supports = [SupportId(0), SupportId(1)];
+    let lane = Lane::guarded(
+        Guard::new([(equality, true)]).unwrap(),
+        Product::new(vec![
+            Component {
+                support: supports[0],
+                alternatives: vec![typed_test_field_store(0, 0, 2)],
+            },
+            Component {
+                support: supports[1],
+                alternatives: vec![typed_test_field_store(1, 1, 2)],
+            },
+        ])
+        .unwrap(),
+    );
+
+    let mut pairs = Vec::new();
+    visit_sparse_tuples(
+        &typed_test_input(&state, &entries),
+        &lane,
+        &[equality],
+        Some(&supports),
+        |_, tuple| {
+            assert_eq!(tuple.len(), 2);
+            let pair = [0, 1].map(|index| {
+                let (_, CellId::Projected(holder, field)) =
+                    typed_test_captured_store(&tuple[index])
+                else {
+                    panic!("expected a projected store");
+                };
+                assert_eq!(field, FieldKey::Field(index as u32));
+                holder
+            });
+            pairs.push(pair);
+            Ok(())
+        },
+    )
+    .unwrap();
+    pairs.sort_unstable();
+    let mut expected = [[a, a], [b, b]];
+    expected.sort_unstable();
+    assert_eq!(pairs, expected);
+}
+
+#[test]
+fn sparse_matcher_weakens_only_the_tuple_with_a_physical_collision() {
+    use typed::{Component, Lane, Product, SupportId};
+
+    let (mut state, [a, b, old, new_first, new_second]) = parameter_allocations::<5>();
+    let field = FieldKey::Field(0);
+    for holder in [a, b] {
+        publish_projected_fixture(
+            &mut state,
+            holder,
+            field,
+            &[StoredValue {
+                id: old,
+                writable: true,
+            }],
+        );
+    }
+    // Ports 0 and 1 have separate typed locations but resolve to the same
+    // physical cell. The alternative through port 2 does not alias either.
+    let entries =
+        [a, a, b, new_first, new_second].map(|id| typed_test_allocation(id, Coverage::Complete));
+    let lane = Lane::Returning(
+        Product::new(vec![
+            Component {
+                support: SupportId(0),
+                alternatives: vec![typed_test_field_store(0, 0, 3)],
+            },
+            Component {
+                support: SupportId(1),
+                alternatives: vec![
+                    typed_test_field_store(2, 0, 4),
+                    typed_test_field_store(1, 0, 4),
+                ],
+            },
+        ])
+        .unwrap(),
+    );
+
+    let mut destinations = Vec::new();
+    visit_sparse_tuples(
+        &typed_test_input(&state, &entries),
+        &lane,
+        &[],
+        None,
+        |_, tuple| {
+            assert_eq!(tuple.len(), 2);
+            let (first, first_cell) = typed_test_captured_store(&tuple[0]);
+            let (second, second_cell) = typed_test_captured_store(&tuple[1]);
+            assert_eq!(first_cell, CellId::Projected(a, field));
+            destinations.push(second_cell);
+            let collision = first_cell == second_cell;
+            let mut replay = state.clone();
+            for store in [first, second] {
+                replay.publish_store(store, UNKNOWN_ORDER_KEY, None);
+            }
+            let values = replay.resolve_alloc_path(0, &[true; 5], [field]).ids;
+            assert!(values.contains(&new_first));
+            assert_eq!(values.contains(&new_second), collision);
+            assert_eq!(values.contains(&old), collision);
+            Ok(())
+        },
+    )
+    .unwrap();
+    destinations.sort_unstable();
+    let mut expected = [CellId::Projected(a, field), CellId::Projected(b, field)];
+    expected.sort_unstable();
+    assert_eq!(destinations, expected);
 }
 
 #[test]

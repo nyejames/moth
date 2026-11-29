@@ -827,19 +827,19 @@ impl Lane {
 
     /// A partial actual can admit both arms, but it cannot admit inconsistent
     /// combinations of the same typed observations.
-    pub(crate) fn visit_compatible<E>(
-        &self,
+    pub(crate) fn visit_compatible<'lane, E>(
+        &'lane self,
         mut observe: impl FnMut(Predicate) -> Result<Option<bool>, E>,
-        mut visit: impl FnMut(&[Literal], &Product) -> Result<(), E>,
+        mut visit: impl FnMut(&[Literal], &'lane Product) -> Result<(), E>,
     ) -> Result<(), E> {
         self.visit_arms(&mut Vec::new(), &mut observe, &mut visit)
     }
 
-    fn visit_arms<E>(
-        &self,
+    fn visit_arms<'lane, E>(
+        &'lane self,
         path: &mut Vec<Literal>,
         observe: &mut impl FnMut(Predicate) -> Result<Option<bool>, E>,
-        visit: &mut impl FnMut(&[Literal], &Product) -> Result<(), E>,
+        visit: &mut impl FnMut(&[Literal], &'lane Product) -> Result<(), E>,
     ) -> Result<(), E> {
         match self {
             Self::Bottom => Ok(()),
@@ -920,38 +920,6 @@ impl Lane {
                     no
                 } else {
                     Self::Decision(Arc::new(Decision { predicate, no, yes }))
-                }
-            }
-        }
-    }
-
-    pub(crate) fn project_supports(&self, supports: &[SupportId]) -> Self {
-        match self {
-            Self::Bottom => Self::Bottom,
-            Self::Returning(product) => {
-                let components = product.components();
-                let selected = supports
-                    .iter()
-                    .filter_map(|support| {
-                        let index = components
-                            .binary_search_by_key(support, |component| component.support)
-                            .ok()?;
-                        Some(components[index].clone())
-                    })
-                    .collect();
-                Self::Returning(Product::new(selected).expect("projected supports are distinct"))
-            }
-            Self::Decision(test) => {
-                let no = test.no.project_supports(supports);
-                let yes = test.yes.project_supports(supports);
-                if no == yes {
-                    no
-                } else {
-                    Self::Decision(Arc::new(Decision {
-                        predicate: test.predicate,
-                        no,
-                        yes,
-                    }))
                 }
             }
         }

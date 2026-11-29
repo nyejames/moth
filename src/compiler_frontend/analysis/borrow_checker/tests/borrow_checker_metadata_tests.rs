@@ -17,9 +17,19 @@ use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, LocalId, RegionId}
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::private_failure_lane::install_private_failure_lanes;
 use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
-use crate::compiler_frontend::hir::terminators::{HirAssertionMessageEvaluation, HirTerminator};
+use crate::compiler_frontend::hir::terminators::{
+    HirAssertionMessageEvaluation, HirFallibleOperation, HirTerminator,
+};
 use crate::compiler_frontend::module_compilation::generated::infer_builtin_failure_summaries;
-use crate::compiler_frontend::public_call_summary::FunctionReturnAliasSummary;
+use crate::compiler_frontend::public_call_summary::typed::{
+    CellPort, CellPost, Component, Coverage, EntryPort, Lane, Literal, ObjectRef, PathAccess,
+    PortId, Post, Product, ScalarSource, SupportId, TypedCallAllocationFacts, ValueRef,
+    ValueSource,
+};
+use crate::compiler_frontend::public_call_summary::{
+    CallField, FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallSummaryTransition,
+    validate_public_call_summary_transition,
+};
 use crate::compiler_frontend::semantic_identity::{
     GeneratedDeclarationIdentity, GeneratedFunctionIdentity, ModulePrivateExecutableCategory,
     ModulePrivateExecutableIdentity, ModuleRootRole, StableModuleOriginIdentity,
@@ -729,6 +739,991 @@ fn changing_result_only_supports_reindexes_callers_before_extraction() {
         report.analysis.public_call_summaries,
         cold(&fixture).analysis.public_call_summaries
     );
+}
+
+#[test]
+fn i7_resultless_guarded_gate_weakens_structural_reach() {
+    use crate::compiler_frontend::analysis::borrow_checker::{
+        engine::replay_sparse_call,
+        state::{BindingSpec, BorrowState, CellId, WrapperId},
+        transfer::typed_call::{boundary_child, capture_boundary_value},
+        transfer::{EdgeTransferView, OperationView, SparseBlockView, transfer_sparse_block},
+    };
+    use crate::compiler_frontend::hir::hir_side_table::CallOperandDispatch;
+    use crate::compiler_frontend::public_call_summary::typed::{Guard, IdentityKind, Predicate};
+    use std::rc::Rc;
+
+    for (invoke, dispatch_kind) in [false, true]
+        .into_iter()
+        .flat_map(|invoke| ["omitted", "scheduled", "selected"].map(|dispatch| (invoke, dispatch)))
+    {
+        let scheduled = dispatch_kind != "omitted";
+        let selected_call = dispatch_kind == "selected";
+        let stamp = if scheduled { "marker()" } else { "5" };
+        let gate_result = if invoke { " -> I32!" } else { "" };
+        let gate_body = if invoke {
+            "    if slot is 0:\n        return! slot\n    ;\n"
+        } else {
+            ""
+        };
+        let propagate = if invoke { "!" } else { "" };
+        let probe_error = if invoke { ", I32!" } else { "" };
+        let fixture = PreparedHirFixture::new(&format!(
+            "Holder = |item I32|\n\
+             marker || -> I32:\n    return 5\n;\n\
+             gate |slot ~I32, left Holder, right Holder, stamp I32|{gate_result}:\n{gate_body}    return\n;\n\
+             probe |slot ~I32, left Holder, right Holder, written ~Holder, rhs I32| -> I32{probe_error}:\n\
+                 gate(~slot, left, right, {stamp}){propagate}\n\
+                 ~written.item = rhs\n\
+                 return written.item\n;\n",
+        ));
+        let gate = function(&fixture, "gate");
+        let probe = function(&fixture, "probe");
+        let probe = fixture
+            .hir
+            .functions
+            .iter()
+            .find(|f| f.id == probe)
+            .unwrap();
+        let pending = seed(&fixture).analysis.public_call_summaries[&gate].clone();
+        let mut declarations = cold(&fixture).analysis.public_call_summaries;
+        let guarded = declarations.get_mut(&gate).unwrap();
+        let equality = Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1));
+        guarded.may_fail = invoke;
+        guarded.return_alias =
+            FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+                ports: (1..=2)
+                    .map(|parameter| EntryPort::Value {
+                        parameter,
+                        path: Box::new([]),
+                    })
+                    .collect(),
+                support_count: 1,
+                success: Lane::guarded(Guard::new([(equality, true)]).unwrap(), Product::default()),
+                may_retain: vec![1],
+                ..Default::default()
+            }));
+        validate_public_call_summary_transition(&pending, guarded).unwrap();
+        let mut checker = super::BorrowChecker::new(
+            &fixture.hir,
+            &fixture.hir.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+        )
+        .with_type_projection(&fixture.type_projection());
+        checker.public_call_summaries = declarations;
+        let blocks = checker.collect_reachable_blocks(probe).unwrap();
+        let layout = checker.build_function_layout(probe, &blocks).unwrap();
+        let block = &fixture.hir.blocks[probe.entry.0 as usize];
+        let statement = block.statements.iter().position(|statement| {
+            matches!(&statement.kind, HirStatementKind::Call { target, .. }
+                if *target == CallTarget::Local(gate))
+        });
+        assert_eq!(statement.is_none(), invoke);
+        let schedule = fixture.hir.side_table.call_operands();
+        let dispatch = statement.map_or(CallOperandDispatch::Terminator(block.id), |position| {
+            CallOperandDispatch::Statement(block.statements[position].id)
+        });
+        let stage_positions: Vec<_> = schedule
+            .at_dispatch(dispatch)
+            .into_iter()
+            .flat_map(|id| schedule.site(id).unwrap().stages())
+            .map(|stage| {
+                block
+                    .statements
+                    .iter()
+                    .position(|statement| statement.id == stage.statement)
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(!stage_positions.is_empty(), scheduled);
+
+        let [_, left, right, written, rhs] = probe
+            .params
+            .as_slice()
+            .try_into()
+            .map(|params: &[LocalId; 5]| params.map(|id| layout.index_of(id).unwrap()))
+            .unwrap();
+        let operations = OperationView::from_layout(&layout);
+        let run = |context: &crate::compiler_frontend::analysis::borrow_checker::transfer::BorrowTransferContext<'_>,
+                   block: &crate::compiler_frontend::hir::blocks::HirBlock,
+                   state, selected: &[usize], scheduled: &[usize], selected_terminator,
+                   scheduled_terminator, structural_calls: &[(usize, usize)], structural_terminator,
+                   retained: &mut _| {
+            let orders: Vec<_> = block.statements.iter()
+                .map(|statement| layout.statement_order_or_unknown(statement.id))
+                .collect();
+            transfer_sparse_block(context, SparseBlockView {
+                operations,
+                statement_orders: &orders,
+                statement_positions: selected,
+                scheduled_positions: scheduled,
+                terminator_order: layout.terminator_order_or_unknown(block.id),
+                transfer_terminator: selected_terminator,
+                scheduled_terminator,
+                structural_calls,
+                structural_terminator,
+                call_components: None,
+            }, block, state, retained, None).unwrap()
+        };
+        let context = checker.transfer_context(probe.id);
+        let (field, _) = boundary_child(
+            &context,
+            context.local_types[&probe.params[3]],
+            CallField::Field(0),
+        )
+        .unwrap();
+        for equal in [true, false] {
+            let mut state = BorrowState::new_uninitialized(layout.local_count());
+            for &parameter in &probe.params {
+                state.initialize_parameter(layout.index_of(parameter).unwrap());
+            }
+            let source = 19;
+            state.initialize_entry_scalar(&state.resolve_cells(rhs), source);
+            let holder = state.local_alloc_ids(written).0[0];
+            let cell = CellId::Projected(holder, field);
+            assert!(state.value_cell(cell).is_empty());
+            if equal {
+                state.initialize_entry_binding(
+                    right,
+                    BindingSpec::Link {
+                        source: WrapperId::current(left),
+                        writable: false,
+                    },
+                );
+            }
+            let selected: Vec<_> = block
+                .statements
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| {
+                    !stage_positions.contains(at) && (Some(*at) != statement || selected_call)
+                })
+                .map(|(at, _)| at)
+                .collect();
+            let structural: Vec<_> = statement
+                .map(|position| (position, 4))
+                .into_iter()
+                .collect();
+            let scheduled_statements: Vec<_> = if scheduled {
+                let mut scheduled = stage_positions.clone();
+                scheduled.extend(statement);
+                scheduled.sort_unstable();
+                scheduled
+            } else {
+                Vec::new()
+            };
+            let mut retained = Default::default();
+            let exits = run(
+                &context,
+                block,
+                Rc::new(state),
+                &selected,
+                &scheduled_statements,
+                selected_call || !invoke,
+                scheduled && invoke,
+                &structural,
+                invoke.then_some(4),
+                &mut retained,
+            );
+            assert!(
+                retained.contains(&left),
+                "executed operand retention: {invoke} {dispatch_kind} {equal}"
+            );
+            let (returned, return_block) = if invoke {
+                let [(state, edge)] = &*exits else {
+                    panic!("an invoke must classify both lanes");
+                };
+                assert!(edge.error.unreachable, "error lane is bottom");
+                assert!(
+                    !state.has_held_call_operands(),
+                    "releases the call's staged operands"
+                );
+                let batch = edge.success.sparse.clone().expect("guarded success lane");
+                let mut incoming = Vec::new();
+                replay_sparse_call(
+                    &context,
+                    block.id,
+                    &[],
+                    EdgeTransferView { operations },
+                    batch,
+                    &[],
+                    layout.terminator_order_or_unknown(block.id),
+                    Rc::clone(state),
+                    |branch| incoming.push(branch),
+                    #[cfg(feature = "detailed_timers")]
+                    None,
+                )
+                .unwrap();
+                assert_eq!(!incoming.is_empty(), equal, "{dispatch_kind}");
+                let [incoming] = &incoming[..] else {
+                    assert!(!equal, "an exact matching predecessor produces one replay");
+                    continue;
+                };
+                let HirTerminator::Invoke { success, .. } = block.terminator else {
+                    panic!("expected a call invoke");
+                };
+                let success = &fixture.hir.blocks[success.0 as usize];
+                let statements: Vec<_> = (0..success.statements.len()).collect();
+                (
+                    run(
+                        &context,
+                        success,
+                        Rc::clone(incoming),
+                        &statements,
+                        &[],
+                        true,
+                        false,
+                        &[],
+                        None,
+                        &mut retained,
+                    ),
+                    success,
+                )
+            } else {
+                assert_eq!(!exits.is_empty(), equal, "{dispatch_kind}");
+                if !equal {
+                    continue;
+                }
+                (exits, block)
+            };
+            let [(state, _)] = &*returned else {
+                panic!("only one presentation can reach the downstream result and store");
+            };
+            assert!(
+                !state.has_held_call_operands(),
+                "releases the call's staged operands"
+            );
+            let stored = state.value_cell(cell);
+            assert!(
+                !stored.is_empty(),
+                "downstream store: {invoke} {dispatch_kind}"
+            );
+            assert!(
+                stored
+                    .iter()
+                    .flat_map(|value| &value.deps)
+                    .flat_map(|dep| dep.entries.as_slice())
+                    .any(|&id| state.entry_scalar_source(id) == Some(source))
+            );
+            let HirTerminator::Return(values) = return_block.terminator else {
+                panic!("the equal arm must reach the downstream return");
+            };
+            let &[value] = fixture.hir.expressions.values(values) else {
+                panic!("the downstream return must produce one value");
+            };
+            let output = capture_boundary_value(
+                &context,
+                operations,
+                return_block.id,
+                &mut state.as_ref().clone(),
+                value,
+            )
+            .unwrap();
+            assert!(
+                output
+                    .alternatives
+                    .iter()
+                    .flat_map(|value| &value.deps)
+                    .flat_map(|dep| dep.entries.as_slice())
+                    .any(|&id| state.entry_scalar_source(id) == Some(source)),
+                "the downstream result must read the store: {output:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn i7_rvalue_terminal_does_not_remove_a_returning_presentation() {
+    use crate::compiler_frontend::analysis::borrow_checker::{
+        state::{BindingSpec, BorrowState, WrapperId},
+        transfer::{OperationView, typed_call::capture_boundary_value},
+    };
+    use crate::compiler_frontend::public_call_summary::typed::{Guard, IdentityKind, Predicate};
+    use std::rc::Rc;
+
+    let fixture = PreparedHirFixture::new(
+        "gate |p I32, temporary I32, input I32| -> I32:\n    return input\n;\n\
+         probe |p I32, a I32, b I32, input I32| -> I32:\n    return gate(p, 8, input)\n;\n",
+    );
+    let gate = function(&fixture, "gate");
+    let probe = function(&fixture, "probe");
+    let probe = fixture
+        .hir
+        .functions
+        .iter()
+        .find(|f| f.id == probe)
+        .unwrap();
+    let mut checker = super::BorrowChecker::new(
+        &fixture.hir,
+        &fixture.hir.type_environment,
+        &fixture.packages,
+        &fixture.paths,
+        &fixture.strings,
+    )
+    .with_type_projection(&fixture.type_projection());
+    checker.public_call_summaries = cold(&fixture).analysis.public_call_summaries;
+    let blocks = checker.collect_reachable_blocks(probe).unwrap();
+    let layout = checker.build_function_layout(probe, &blocks).unwrap();
+    let block = &fixture.hir.blocks[probe.entry.0 as usize];
+    let args = block
+        .statements
+        .iter()
+        .find_map(|statement| match &statement.kind {
+            HirStatementKind::Call { target, args, .. } if *target == CallTarget::Local(gate) => {
+                Some(*args)
+            }
+            _ => None,
+        })
+        .expect("probe declares a real call");
+    let temporary = fixture.hir.expressions.values(args)[1];
+    assert!(
+        !matches!(
+            fixture.hir.expressions.expression(temporary).kind,
+            HirExpressionKind::Load(_)
+        ),
+        "the temporary must reach capture as an rvalue"
+    );
+    let [p, a, b, input] = probe
+        .params
+        .as_slice()
+        .try_into()
+        .map(|params: &[LocalId; 4]| params.map(|id| layout.index_of(id).unwrap()))
+        .unwrap();
+    let mut entry = BorrowState::new_uninitialized(layout.local_count());
+    for local in [p, a, b, input] {
+        entry.initialize_parameter(local);
+    }
+    entry.initialize_entry_scalar(&entry.resolve_cells(input), 37);
+    let mut other = entry.clone();
+    for (state, source) in [(&mut entry, a), (&mut other, b)] {
+        state.initialize_entry_binding(
+            p,
+            BindingSpec::Link {
+                source: WrapperId::current(source),
+                writable: false,
+            },
+        );
+    }
+    entry.join_in_place(&other);
+    assert_eq!(entry.resolve_cells(p).cells().len(), 2);
+    assert_eq!(
+        entry.resolve_cells(p).coverage,
+        crate::compiler_frontend::analysis::borrow_checker::state::Coverage::Complete
+    );
+    let entry = Rc::new(entry);
+    let equality = Predicate::Equal(IdentityKind::Cell, PortId(0), PortId(1));
+    let source = ValueRef {
+        source: ValueSource::Scalar(ScalarSource::EntryValue(PortId(2))),
+        access: PathAccess {
+            restriction: None,
+            derived_from: None,
+        },
+        dependencies: Vec::new(),
+    };
+    let product = || {
+        Product::new(vec![Component {
+            support: SupportId(0),
+            alternatives: vec![Post {
+                results: vec![(0, source.clone())],
+                ..Default::default()
+            }],
+        }])
+        .unwrap()
+    };
+    let pending = seed(&fixture).analysis.public_call_summaries[&gate].clone();
+    for (lane, reaches) in [
+        (Lane::Returning(product()), true),
+        (
+            Lane::guarded(Guard::new([(equality, true)]).unwrap(), product()),
+            false,
+        ),
+        (
+            Lane::guarded(Guard::new([(equality, false)]).unwrap(), product()),
+            true,
+        ),
+    ] {
+        let provider = checker.public_call_summaries.get_mut(&gate).unwrap();
+        provider.return_alias =
+            FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+                ports: vec![
+                    EntryPort::Terminal(0),
+                    EntryPort::Terminal(1),
+                    EntryPort::Value {
+                        parameter: 2,
+                        path: Box::new([]),
+                    },
+                ],
+                success: lane,
+                support_count: 1,
+                ..Default::default()
+            }));
+        validate_public_call_summary_transition(&pending, provider).unwrap();
+        let exits = fixed_basis_probe(&checker, &layout, probe.id, block, &entry, None);
+        assert_eq!(exits.len(), usize::from(reaches));
+        let Some(state) = exits.first() else {
+            continue;
+        };
+        for local in [a, b, input] {
+            let cell = entry.resolve_cells(local).definite().unwrap();
+            assert_eq!(
+                state.value_cell(cell),
+                entry.value_cell(cell),
+                "an rvalue has no caller destination"
+            );
+        }
+        let HirTerminator::Return(values) = block.terminator else {
+            panic!("probe must return");
+        };
+        let &[value] = fixture.hir.expressions.values(values) else {
+            panic!("one result");
+        };
+        let result = capture_boundary_value(
+            &checker.transfer_context(probe.id),
+            OperationView::from_layout(&layout),
+            block.id,
+            &mut state.as_ref().clone(),
+            value,
+        )
+        .unwrap();
+        assert!(
+            result
+                .alternatives
+                .iter()
+                .flat_map(|v| &v.deps)
+                .flat_map(|dep| dep.entries.as_slice())
+                .any(|&id| state.entry_scalar_source(id) == Some(37))
+        );
+    }
+}
+
+#[test]
+fn i7_uniform_reach_widening_preserves_exact_downstream_replacements() {
+    use crate::compiler_frontend::analysis::borrow_checker::{
+        state::{BorrowState, CapturedValue, StoredValue, TypedStore},
+        transfer::typed_call::boundary_child,
+    };
+    use crate::compiler_frontend::public_call_summary::typed::{Guard, IdentityKind, Predicate};
+    use std::rc::Rc;
+
+    let fixture = PreparedHirFixture::new(
+        "Holder = |tag I32|\nSlot = |item Holder|\n\
+         gate |p Holder, q Holder|:\n    return\n;\n\
+         probe |p Holder, a Holder, b Holder, out ~Slot| -> Holder:\n\
+             gate(p, a)\n    ~out.item = p\n    return out.item\n;\n",
+    );
+    let gate = function(&fixture, "gate");
+    let probe = function(&fixture, "probe");
+    let probe = fixture
+        .hir
+        .functions
+        .iter()
+        .find(|f| f.id == probe)
+        .unwrap();
+    let declarations = cold(&fixture).analysis.public_call_summaries;
+    let new_checker = || {
+        let mut checker = super::BorrowChecker::new(
+            &fixture.hir,
+            &fixture.hir.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+        )
+        .with_type_projection(&fixture.type_projection());
+        checker.public_call_summaries = declarations.clone();
+        checker
+    };
+    let mut checker = new_checker();
+    let blocks = checker.collect_reachable_blocks(probe).unwrap();
+    let layout = checker.build_function_layout(probe, &blocks).unwrap();
+    let block = &fixture.hir.blocks[probe.entry.0 as usize];
+    let dispatch = block.statements.iter().position(|statement| {
+        matches!(&statement.kind, HirStatementKind::Call { target, .. } if *target == CallTarget::Local(gate))
+    }).unwrap();
+    let [p, a, b, out] = probe
+        .params
+        .as_slice()
+        .try_into()
+        .map(|params: &[LocalId; 4]| params.map(|id| layout.index_of(id).unwrap()))
+        .unwrap();
+    let mut entry = BorrowState::new_uninitialized(layout.local_count());
+    for local in [p, a, b, out] {
+        entry.initialize_parameter(local);
+    }
+    let [a, b] = [a, b].map(|local| entry.local_alloc_ids(local).0[0]);
+    entry.publish_store(
+        &TypedStore::replace_cells(
+            entry.resolve_cells(p),
+            CapturedValue::new(
+                [a, b]
+                    .map(|id| StoredValue {
+                        id,
+                        writable: false,
+                    })
+                    .into(),
+                Vec::new(),
+            ),
+        ),
+        layout.statement_order_or_unknown(block.statements[dispatch].id) - 1,
+        None,
+    );
+    assert_eq!(entry.local_alloc_ids(p).0.len(), 2);
+    let entry = Rc::new(entry);
+    let context = checker.transfer_context(probe.id);
+    let (field, _) = boundary_child(
+        &context,
+        context.local_types[&probe.params[3]],
+        CallField::Field(0),
+    )
+    .unwrap();
+    drop(context);
+    let equality = Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1));
+    let arm = |truth| Lane::guarded(Guard::new([(equality, truth)]).unwrap(), Product::default());
+    let final_lane = arm(true).union(&arm(false));
+    assert_eq!(final_lane.structural_reach(), Some(true));
+    let provider = |lane| {
+        let mut provider = declarations[&gate].clone();
+        provider.return_alias =
+            FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+                ports: (0..2)
+                    .map(|parameter| EntryPort::Value {
+                        parameter,
+                        path: Box::new([]),
+                    })
+                    .collect(),
+                success: lane,
+                ..Default::default()
+            }));
+        provider
+    };
+    let guarded = provider(arm(true));
+    let wide = provider(final_lane);
+    assert_eq!(
+        validate_public_call_summary_transition(&guarded, &wide).unwrap(),
+        PublicCallSummaryTransition::Widened
+    );
+    let rows = |checker: &super::BorrowChecker<'_>| {
+        let mut results: Vec<_> =
+            fixed_basis_probe(checker, &layout, probe.id, block, &entry, Some(dispatch))
+                .iter()
+                .map(|state| {
+                    let stored = state
+                        .resolve_alloc_path(out, &layout.local_mutable, [field])
+                        .ids;
+                    let [value] = stored.as_slice() else {
+                        panic!("expected an exact replacement, got {stored:?}");
+                    };
+                    *value
+                })
+                .collect();
+        results.sort_unstable();
+        results
+    };
+    checker.public_call_summaries.insert(gate, guarded);
+    let old = rows(&checker);
+    assert_eq!(old, [a]);
+    checker.public_call_summaries.insert(gate, wide.clone());
+    let widened = rows(&checker);
+    let mut cold = new_checker();
+    cold.public_call_summaries.insert(gate, wide);
+    assert_eq!(widened, rows(&cold));
+    let mut batched = old;
+    cold.public_call_summaries
+        .insert(gate, provider(arm(false)));
+    batched.extend(rows(&cold));
+    batched.sort_unstable();
+    assert_eq!(widened, batched);
+    assert_eq!(widened, [a, b]);
+}
+
+fn fixed_basis_probe(
+    checker: &super::BorrowChecker<'_>,
+    layout: &super::super::state::FunctionLayout,
+    function: FunctionId,
+    block: &crate::compiler_frontend::hir::blocks::HirBlock,
+    entry: &std::rc::Rc<super::super::state::BorrowState>,
+    omitted_call: Option<usize>,
+) -> Vec<std::rc::Rc<super::super::state::BorrowState>> {
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::{
+        OperationView, SparseBlockView, transfer_sparse_block,
+    };
+    let orders: Vec<_> = block
+        .statements
+        .iter()
+        .map(|s| layout.statement_order_or_unknown(s.id))
+        .collect();
+    let selected: Vec<_> = (0..orders.len())
+        .filter(|i| Some(*i) != omitted_call)
+        .collect();
+    let structural: Vec<_> = omitted_call.map(|i| (i, 2)).into_iter().collect();
+    transfer_sparse_block(
+        &checker.transfer_context(function),
+        SparseBlockView {
+            operations: OperationView::from_layout(layout),
+            statement_orders: &orders,
+            statement_positions: &selected,
+            scheduled_positions: &[],
+            terminator_order: layout.terminator_order_or_unknown(block.id),
+            transfer_terminator: true,
+            scheduled_terminator: false,
+            structural_calls: &structural,
+            structural_terminator: None,
+            call_components: None,
+        },
+        block,
+        std::rc::Rc::clone(entry),
+        &mut Default::default(),
+        None,
+    )
+    .unwrap()
+    .into_iter()
+    .map(|(state, _)| state)
+    .collect()
+}
+
+#[test]
+fn i7_second_varying_store_changes_replay_with_fixed_schema() {
+    assert_store_replay_orders(
+        r#"
+Holder = |item I32|
+provider |left ~Holder, right ~Holder, a I32, b I32|:
+    return
+;
+relay |left ~Holder, right ~Holder, a I32, b I32| -> I32, I32:
+    provider(~left, ~right, a, b)
+    return left.item, right.item
+;
+"#,
+        false,
+    );
+}
+
+#[test]
+fn i7_second_varying_store_changes_replay_with_fixed_schema_on_invoke() {
+    assert_store_replay_orders(
+        r#"
+Holder = |item I32|
+provider |left ~Holder, right ~Holder, a I32, b I32| -> I32!:
+    if a is 0:
+        return! a
+    ;
+    return
+;
+relay |left ~Holder, right ~Holder, a I32, b I32| -> I32, I32, I32!:
+    provider(~left, ~right, a, b) catch:
+        return! a
+    ;
+    return left.item, right.item
+;
+"#,
+        true,
+    );
+}
+
+fn assert_store_replay_orders(source: &str, invoke: bool) {
+    let mut fixture = PreparedHirFixture::new(source);
+    let provider = function(&fixture, "provider");
+    let relay = function(&fixture, "relay");
+    let identity = generated("store_product");
+    let declaration = seed(&fixture)
+        .analysis
+        .public_call_summaries
+        .remove(&provider)
+        .expect("provider declaration");
+    let target = if invoke {
+        fixture
+            .hir
+            .blocks
+            .iter_mut()
+            .find_map(|block| match &mut block.terminator {
+                HirTerminator::Invoke {
+                    operation: HirFallibleOperation::Call { target, .. },
+                    ..
+                } if *target == CallTarget::Local(provider) => Some(target),
+                _ => None,
+            })
+    } else {
+        fixture
+            .hir
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.statements)
+            .find_map(|statement| match &mut statement.kind {
+                HirStatementKind::Call { target, .. } if *target == CallTarget::Local(provider) => {
+                    Some(target)
+                }
+                _ => None,
+            })
+    };
+    *target.expect("the relay calls the provider through the expected HIR operation") =
+        CallTarget::Generated(Box::new(identity.clone()));
+
+    let counts = [[1, 1], [2, 1], [1, 2], [2, 2]];
+    let expected: [&[[usize; 2]]; 4] = [
+        &[[2, 3]],
+        &[[2, 3], [3, 3]],
+        &[[2, 2], [2, 3]],
+        &[[2, 2], [2, 3], [3, 2], [3, 3]],
+    ];
+    let providers = counts.map(|counts| {
+        let mut summary = declaration.clone();
+        summary.parameters[0].mutation = PublicCallMutationEffect::Writes;
+        summary.parameters[1].mutation = PublicCallMutationEffect::Writes;
+        summary.may_fail = invoke;
+        summary.return_alias =
+            FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+                ports: (0..4)
+                    .map(|parameter| EntryPort::Value {
+                        parameter,
+                        path: Box::new([]),
+                    })
+                    .collect(),
+                support_count: 2,
+                success: store_replay_provider_lane(counts, false),
+                error: if invoke {
+                    store_replay_provider_lane(counts, true)
+                } else {
+                    Lane::Bottom
+                },
+                ..Default::default()
+            }));
+        summary
+    });
+
+    validate_public_call_summary_transition(&declaration, &providers[0])
+        .expect("the provider starts with a legal singleton in each factor");
+    fixture
+        .hir
+        .generated_call_summaries
+        .insert(identity.clone(), providers[0].clone());
+    let mut baseline = seed(&fixture);
+    stabilize(&fixture, &mut baseline);
+    let baseline_facts = baseline.analysis.public_call_summaries[&relay]
+        .return_alias
+        .facts()
+        .expect("the relay has a settled baseline");
+    assert!(!baseline_facts.is_transfer_bottom());
+    let baseline_guards = assert_store_replay_rows(baseline_facts, expected[0], invoke);
+
+    // All schedules start from the very same non-bottom relay, including the
+    // batched delivery which skips the two-alternative intermediate solve.
+    let mut finals = Vec::new();
+    for schedule in [&[1, 3][..], &[2, 3], &[3]] {
+        let mut report = baseline.clone();
+        let mut previous = 0;
+        for &next in schedule {
+            assert_eq!(
+                validate_public_call_summary_transition(&providers[previous], &providers[next])
+                    .expect("provider delivery preserves its old transfer"),
+                PublicCallSummaryTransition::Widened,
+            );
+            fixture
+                .hir
+                .generated_call_summaries
+                .insert(identity.clone(), providers[next].clone());
+            let prior = report.analysis.public_call_summaries[&relay].clone();
+            report.metadata.refresh_inputs([relay]);
+            stabilize(&fixture, &mut report);
+            let current = &report.analysis.public_call_summaries[&relay];
+            assert_eq!(
+                validate_public_call_summary_transition(&prior, current)
+                    .expect("replay preserves the previous guarded caller transfer"),
+                PublicCallSummaryTransition::Widened,
+            );
+            let facts = current
+                .return_alias
+                .facts()
+                .expect("the relay remains settled");
+            assert_eq!(facts.ports, baseline_facts.ports);
+            assert_eq!(facts.support_count, baseline_facts.support_count);
+            assert_eq!(
+                assert_store_replay_rows(facts, expected[next], invoke),
+                baseline_guards,
+                "guard paths changed on delivery of {:?}",
+                counts[next]
+            );
+            previous = next;
+        }
+        finals.push(report);
+    }
+
+    let cold = cold(&fixture);
+    for report in &finals {
+        assert_eq!(
+            report.analysis.public_call_summaries,
+            cold.analysis.public_call_summaries,
+        );
+    }
+    for report in finals.into_iter().chain([cold]) {
+        check_borrows(
+            &fixture.hir,
+            &fixture.hir.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+            (
+                report.analysis.public_call_summaries,
+                &fixture.type_projection(),
+            ),
+        )
+        .expect("every replay schedule and the cold solve must be free of borrow diagnostics");
+    }
+}
+
+fn store_replay_provider_lane(counts: [usize; 2], error: bool) -> Lane {
+    let scalar = |port| ValueRef {
+        source: ValueSource::Scalar(ScalarSource::EntryValue(PortId(port))),
+        access: PathAccess {
+            restriction: None,
+            derived_from: None,
+        },
+        dependencies: Vec::new(),
+    };
+    let components = counts
+        .into_iter()
+        .enumerate()
+        .map(|(receiver, count)| Component {
+            support: SupportId(receiver as u32),
+            alternatives: (0..count)
+                .map(|choice| {
+                    // Start the error lane with the opposite sources so a
+                    // success replay on that edge cannot satisfy the oracle.
+                    let source = 2 + (receiver + choice + usize::from(error)) % 2;
+                    Post {
+                        cells: vec![(
+                            CellPort::Edge(
+                                ObjectRef::Entry(PortId(receiver as u32)),
+                                CallField::Field(0),
+                            ),
+                            CellPost::Replace(vec![Some(scalar(source as u32))]),
+                        )],
+                        results: if error && receiver == 0 {
+                            vec![(0, scalar(2))]
+                        } else {
+                            Vec::new()
+                        },
+                        ..Default::default()
+                    }
+                })
+                .collect(),
+        })
+        .collect();
+    Lane::Returning(Product::new(components).expect("two independent provider factors"))
+}
+
+fn assert_store_replay_rows(
+    facts: &TypedCallAllocationFacts,
+    expected: &[[usize; 2]],
+    invoke: bool,
+) -> [Vec<Vec<Literal>>; 2] {
+    let cell = |parameter| {
+        let root = facts
+            .ports
+            .iter()
+            .position(|port| {
+                matches!(port, EntryPort::Value { parameter: index, path }
+                if *index == parameter && path.is_empty())
+            })
+            .expect("observed holder root");
+        CellPort::Edge(ObjectRef::Entry(PortId(root as u32)), CallField::Field(0))
+    };
+    let cells = [cell(0), cell(1)];
+    let scalar_parameter = |value: &ValueRef| {
+        let ValueSource::Scalar(ScalarSource::EntryValue(port)) = value.source else {
+            panic!("expected one concrete entry scalar, got {value:?}");
+        };
+        let EntryPort::Value { parameter, path } = &facts.ports[port.0 as usize] else {
+            panic!("expected an input value port");
+        };
+        assert!(path.is_empty(), "expected an unprojected scalar input");
+        *parameter
+    };
+
+    [(false, &facts.success), (true, &facts.error)].map(|(error, lane)| {
+        let mut guards = Vec::new();
+        let mut expected = expected.to_vec();
+        if error {
+            for pair in &mut expected {
+                *pair = pair.map(|source| 5 - source);
+            }
+            expected.sort_unstable();
+        }
+        lane.visit_compatible(
+            |_| Ok::<_, std::convert::Infallible>(None),
+            |guard, product| {
+                // A presentation that aliases the two destinations cannot
+                // expose two distinct stores. Check every arm that does.
+                let has_both_stores = |post: &Post| {
+                    cells
+                        .iter()
+                        .all(|cell| post.cells.iter().any(|(key, _)| key == cell))
+                };
+                if !product
+                    .components()
+                    .iter()
+                    .any(|component| component.alternatives.iter().any(has_both_stores))
+                {
+                    return Ok(());
+                }
+                let [component] = product.components() else {
+                    panic!("expected one joint caller component under guard {guard:?}");
+                };
+                let mut actual = Vec::new();
+                for post in &component.alternatives {
+                    assert_eq!(post.coverage, Coverage::Complete, "guard {guard:?}");
+                    assert_eq!(post.cells.len(), 2, "guard {guard:?}: {post:?}");
+                    let pair = cells.each_ref().map(|cell| {
+                        let (_, edit) = post
+                            .cells
+                            .iter()
+                            .find(|(key, _)| key == cell)
+                            .expect("every tuple in this arm writes both holders");
+                        let CellPost::Replace(values) = edit else {
+                            panic!("expected an exact store, got {edit:?}");
+                        };
+                        let [Some(value)] = values.as_slice() else {
+                            panic!("expected one stored value, got {values:?}");
+                        };
+                        scalar_parameter(value)
+                    });
+                    let results = &post.results;
+                    if error {
+                        let [(0, left)] = results.as_slice() else {
+                            panic!("expected one concrete error result, got {results:?}");
+                        };
+                        assert!(matches!(
+                            left.source,
+                            ValueSource::Scalar(ScalarSource::Independent)
+                        ));
+                    } else {
+                        let [(0, left), (1, right)] = results.as_slice() else {
+                            panic!("expected both concrete success results, got {results:?}");
+                        };
+                        assert_eq!([scalar_parameter(left), scalar_parameter(right)], pair);
+                    }
+                    actual.push(pair);
+                }
+                actual.sort_unstable();
+                assert_eq!(
+                    actual, expected,
+                    "joint rows under guard {guard:?}, error={error}"
+                );
+                guards.push(guard.to_vec());
+                Ok(())
+            },
+        )
+        .unwrap();
+        if !error || invoke {
+            assert!(
+                !guards.is_empty(),
+                "no distinct-store arm, error={error}: {lane:?}"
+            );
+        } else {
+            assert_eq!(lane, &Lane::Bottom);
+        }
+        guards
+    })
 }
 
 fn roles_of(report: &BorrowCheckReport, id: FunctionId) -> &[usize] {

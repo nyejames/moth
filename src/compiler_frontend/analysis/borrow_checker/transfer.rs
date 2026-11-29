@@ -40,7 +40,6 @@ use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::ops::{Deref, DerefMut};
@@ -385,7 +384,7 @@ pub(super) fn transfer_sparse_block(
     retained: &mut BTreeSet<usize>,
     permissions: PermissionSink<'_>,
 ) -> Result<InlineVec<(Rc<BorrowState>, InvokeTransfer)>, BorrowCheckError> {
-    if view.scheduled_positions.is_empty() {
+    if view.scheduled_positions.is_empty() && view.structural_calls.is_empty() {
         let positions = view
             .statement_positions
             .iter()
@@ -402,14 +401,21 @@ pub(super) fn transfer_sparse_block(
     }
     let mut selected = view.statement_positions.iter().copied().peekable();
     let mut scheduled = view.scheduled_positions.iter().copied().peekable();
+    let mut structural = view
+        .structural_calls
+        .iter()
+        .map(|&(position, _)| position)
+        .peekable();
     let positions = std::iter::from_fn(|| {
         let position = selected
             .peek()
             .into_iter()
             .chain(scheduled.peek())
+            .chain(structural.peek())
             .copied()
             .min()?;
         scheduled.next_if_eq(&position);
+        structural.next_if_eq(&position);
         Some((position, selected.next_if_eq(&position).is_none()))
     });
     transfer_sparse_positions(
@@ -434,24 +440,7 @@ fn transfer_sparse_positions(
 ) -> Result<InlineVec<(Rc<BorrowState>, InvokeTransfer)>, BorrowCheckError> {
     assert_eq!(block.statements.len(), view.statement_orders.len());
     let mut states = InlineVec::One(state);
-    let mut structural = view.structural_calls.iter().peekable();
     for (position, schedule_only) in positions {
-        while let Some(&&(at, argc)) = structural.peek() {
-            if at >= position {
-                if at == position {
-                    structural.next();
-                }
-                break;
-            }
-            structural.next();
-            let target = crate::compiler_frontend::hir::reachability::statement_call_target(
-                &block.statements[at].kind,
-            )
-            .expect("indexed statement call");
-            if !sparse_structural_call(context, target, argc, false)? {
-                return Ok(InlineVec::Empty);
-            }
-        }
         let statement = &block.statements[position];
         let order = view.statement_orders[position];
         let call_components = view
@@ -483,12 +472,14 @@ fn transfer_sparse_positions(
             retained.append(&mut stats.executed_retention);
             if !stats.diverges && !stats.deferred {
                 if let Some(batch) = stats.sparse_call {
-                    super::engine::replay_captured_sparse_support(
+                    super::engine::replay_sparse_call(
+                        context,
+                        block.id,
                         &[],
                         EdgeTransferView {
                             operations: view.operations,
                         },
-                        Cow::Owned(batch),
+                        batch,
                         &[],
                         order,
                         state,
@@ -508,15 +499,6 @@ fn transfer_sparse_positions(
             return Ok(InlineVec::Empty);
         }
     }
-    for &(at, argc) in structural {
-        let target = crate::compiler_frontend::hir::reachability::statement_call_target(
-            &block.statements[at].kind,
-        )
-        .expect("indexed statement call");
-        if !sparse_structural_call(context, target, argc, false)? {
-            return Ok(InlineVec::Empty);
-        }
-    }
     let mut exits = InlineVec::Empty;
     let call_components = view
         .call_components
@@ -525,10 +507,13 @@ fn transfer_sparse_positions(
     for mut state in states {
         let mut stats = BlockTransferStats {
             sparse: true,
-            schedule_only: view.scheduled_terminator && !view.transfer_terminator,
+            schedule_only: !view.transfer_terminator,
             ..Default::default()
         };
-        if view.transfer_terminator || view.scheduled_terminator {
+        if view.transfer_terminator
+            || view.scheduled_terminator
+            || view.structural_terminator.is_some()
+        {
             let mut transfer = CallTransferContext::new(
                 context,
                 view.operations,
@@ -545,17 +530,6 @@ fn transfer_sparse_positions(
                 .map(|(entries, targets)| (*entries, &mut **targets));
             transfer_terminator_operation(&mut transfer, context, &block.terminator)?;
             retained.append(&mut stats.executed_retention);
-        } else if let Some(argc) = view.structural_terminator {
-            let target = crate::compiler_frontend::hir::reachability::terminator_call_target(
-                &block.terminator,
-            )
-            .expect("indexed terminal call");
-            if matches!(block.terminator, HirTerminator::NeverCall { .. }) {
-                continue;
-            }
-            stats.invoke.success.unreachable =
-                !sparse_structural_call(context, target, argc, false)?;
-            stats.invoke.error.unreachable = !sparse_structural_call(context, target, argc, true)?;
         }
         if !stats.diverges && !stats.deferred {
             if let Some(schedule) = context.call_operands {
@@ -571,31 +545,6 @@ fn transfer_sparse_positions(
         }
     }
     Ok(exits)
-}
-
-/// Non-observing supports still inherit the callable's structural control edge.
-pub(super) fn sparse_structural_call(
-    context: &BorrowTransferContext<'_>,
-    target: &crate::compiler_frontend::external_packages::CallTarget,
-    argc: usize,
-    error: bool,
-) -> Result<bool, BorrowCheckError> {
-    use call_semantics::{
-        CallReturns, TypedContinuation, classify_typed_continuation, resolve_call_semantics,
-    };
-    match resolve_call_semantics(context, target, argc)?.returns() {
-        CallReturns::Summary(summary) => Ok(matches!(
-            classify_typed_continuation(
-                summary.facts(),
-                false,
-                error,
-                false,
-                &context.diagnostics,
-            )?,
-            TypedContinuation::Match(_)
-        )),
-        _ => Ok(true),
-    }
 }
 
 /// Only mandatory validation needs a borrow verdict, liveness or value facts.
@@ -658,9 +607,19 @@ pub(super) struct CapturedCallBatch<Post = typed_call::CapturedPost> {
     pub detachment: Option<CapturedDetachment>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SparseCall {
+    pub actuals: Rc<typed_call::SparseActuals>,
+    pub lane: crate::compiler_frontend::public_call_summary::typed::Lane,
+    pub error: bool,
+    pub result_types: InlineVec<TypeId>,
+    pub destinations: InlineVec<CapturedDestination>,
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct InvokeLaneTransfer {
     pub typed: Option<CapturedCallBatch<typed_call::MatchedLane>>,
+    pub sparse: Option<SparseCall>,
     pub results: Vec<(LocalId, LocalState)>,
     pub operations: Vec<InvokeLayerOp>,
     pub member_reads: Demand,
@@ -679,6 +638,7 @@ impl InvokeTransfer {
         [&self.success, &self.error].into_iter().all(|lane| {
             lane.results.is_empty()
                 && lane.typed.is_none()
+                && lane.sparse.is_none()
                 && lane.operations.is_empty()
                 && lane.member_reads.is_empty()
                 && lane.checkpoints.is_empty()
@@ -710,7 +670,7 @@ pub(super) struct BlockTransferStats {
     pub deferred: bool,
     pub sparse: bool,
     pub schedule_only: bool,
-    pub sparse_call: Option<CapturedCallBatch<typed_call::MatchedLane>>,
+    pub sparse_call: Option<SparseCall>,
     pub executed_retention: BTreeSet<usize>,
 }
 

@@ -17,12 +17,12 @@ use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::{
     ValueFactBuffer, ValueObservations,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::typed_call::{
-    CapturedPosts, MatchedComponent, MatchedLane, MatchedStratum,
+    CallMatchSite, CapturedPosts, MatchedLane, SparseTuple, has_effects, visit_sparse_call,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{
     BlockTransferStats, BorrowTransferContext, CapturedCallBatch, CapturedDestination,
     CapturedDetachment, EdgeTransferView, InlineVec, InvokeLayerOp, InvokeTransfer, OperationView,
-    ReplayStates, transfer_block,
+    ReplayStates, SparseCall, transfer_block,
 };
 use crate::compiler_frontend::analysis::borrow_checker::types::{
     BorrowAnalysis, BorrowCheckReport, BorrowCheckStats, BorrowDropSite, BorrowDropSiteKind,
@@ -1269,7 +1269,7 @@ impl<'a> BorrowChecker<'a> {
                     self.transfer_sparse_successors(
                         context,
                         &source,
-                        transfer_terminator.then_some(&invoke),
+                        transfer_terminator.then_some(invoke),
                         state,
                         support,
                         |successor, incoming| {
@@ -1320,24 +1320,24 @@ impl<'a> BorrowChecker<'a> {
         &self,
         context: &BorrowTransferContext<'_>,
         source: &ForwardEdgeSource<'_>,
-        terminator_effects: Option<&InvokeTransfer>,
+        terminator_effects: Option<InvokeTransfer>,
         state: Rc<BorrowState>,
         support: &super::metadata::ProjectedSupport<'_>,
         mut deliver: impl FnMut(BlockId, Rc<BorrowState>),
     ) -> Result<(), BorrowCheckError> {
         let terminator = source.terminator;
-        let mut lanes = terminator_effects
-            .filter(|_| matches!(terminator, HirTerminator::Invoke { .. }))
-            .map(|invoke| [&invoke.success, &invoke.error].into_iter());
         let jump_rebinds = terminator_effects.is_some()
             && matches!(terminator, HirTerminator::Jump { args, .. } if !args.is_empty());
+        let mut lanes = terminator_effects
+            .filter(|_| matches!(terminator, HirTerminator::Invoke { .. }))
+            .map(|invoke| [invoke.success, invoke.error].into_iter());
         let mut feasible = InlineVec::Empty;
         let mut edge_index = 0;
         try_for_each_terminator_target(terminator, |successor| {
             let index = edge_index;
             edge_index += 1;
             let lane = lanes.as_mut().and_then(Iterator::next);
-            if lane.is_some_and(|lane| lane.unreachable) {
+            if lane.as_ref().is_some_and(|lane| lane.unreachable) {
                 return Ok(());
             }
             if !super::transfer::access::option_edge_is_possible(
@@ -1354,7 +1354,7 @@ impl<'a> BorrowChecker<'a> {
         })?;
         let mut remaining = feasible.len();
         let mut state = Some(state);
-        for (index, successor, lane) in feasible {
+        for (index, successor, mut lane) in feasible {
             remaining -= 1;
             let state = if remaining == 0 {
                 state.take().expect("last sparse edge owns its state")
@@ -1384,7 +1384,7 @@ impl<'a> BorrowChecker<'a> {
                 }
                 deliver(target, incoming);
             };
-            if let Some(batch) = lane.and_then(|lane| lane.typed.as_ref())
+            if let Some(batch) = lane.as_mut().and_then(|lane| lane.sparse.take())
                 && let HirTerminator::Invoke {
                     success_results,
                     error_result,
@@ -1396,10 +1396,12 @@ impl<'a> BorrowChecker<'a> {
                     .chain(std::iter::once(error_result))
                     .filter_map(|&local| source.view.operations.index_of(local))
                     .collect();
-                replay_captured_sparse_support(
+                replay_sparse_call(
+                    context,
+                    source.block,
                     exits,
                     source.view,
-                    Cow::Borrowed(batch),
+                    batch,
                     &outcomes,
                     source.order,
                     state,
@@ -1409,9 +1411,10 @@ impl<'a> BorrowChecker<'a> {
                 )?;
             } else {
                 let mut incoming = state;
-                let changes_outcomes = lane.is_some_and(|lane| {
+                let changes_outcomes = lane.as_ref().is_some_and(|lane| {
                     let operations = source.view.operations;
                     !lane.operations.is_empty()
+                    || lane.typed.is_some()
                         || lane.results.iter().any(|(local, _)| operations.index_of(*local).is_some())
                         || matches!(terminator, HirTerminator::Invoke { success_results, error_result, .. }
                             if success_results.iter().chain(std::iter::once(error_result))
@@ -1422,8 +1425,10 @@ impl<'a> BorrowChecker<'a> {
                         source,
                         successor,
                         exits,
-                        lane,
-                        None,
+                        lane.as_ref(),
+                        lane.as_ref()
+                            .and_then(|lane| lane.typed.as_ref())
+                            .map(Cow::Borrowed),
                         Rc::make_mut(&mut incoming),
                     )?;
                 } else if incoming.has_call_operand_exits(exits) {
@@ -1847,119 +1852,76 @@ fn merge_value_facts(
     }
 }
 
-/// Replay a matched outcome onto a support before another operation reads its effects.
-pub(super) fn replay_captured_sparse_support(
+/// Apply each exact caller-observed tuple to the same call predecessor.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn replay_sparse_call(
+    context: &BorrowTransferContext<'_>,
+    block: BlockId,
     exits: &[CallOperandSiteId],
     view: EdgeTransferView<'_>,
-    batch: Cow<'_, CapturedCallBatch<MatchedLane>>,
+    batch: SparseCall,
     outcomes: &[usize],
     order: OrderKey,
-    mut state: Rc<BorrowState>,
+    state: Rc<BorrowState>,
     mut deliver: impl FnMut(Rc<BorrowState>),
     #[cfg(feature = "detailed_timers")] timing: Option<super::transfer::BorrowTiming>,
 ) -> Result<(), BorrowCheckError> {
-    if let [stratum] = batch.post.as_slice()
-        && stratum
-            .components
-            .iter()
-            .all(|component| component.alternatives.len() == 1)
-    {
-        if outcomes.is_empty()
-            && batch.destinations.is_empty()
-            && batch.detachment.is_none()
-            && batch.post.posts().all(|post| {
-                post.bindings.is_empty()
-                    && post.edits.is_empty()
-                    && post.results.is_empty()
-                    && post.uncertainty.is_none()
-                    && post.result_views.is_none()
-            })
-        {
-            if state.has_call_operand_exits(exits) {
-                Rc::make_mut(&mut state).close_call_operand_sites(exits);
+    let apply =
+        |mut branch: Rc<BorrowState>,
+         tuple: SparseTuple,
+         destinations: InlineVec<CapturedDestination>|
+         -> Result<_, crate::compiler_frontend::compiler_errors::InfrastructureFailure> {
+            if !tuple.conditions.is_empty() {
+                let incoming = Rc::make_mut(&mut branch);
+                for condition in tuple.conditions {
+                    condition.apply(incoming);
+                }
             }
-            deliver(state);
-            return Ok(());
-        }
-        let incoming = Rc::make_mut(&mut state);
-        incoming.close_call_operand_sites(exits);
-        apply_captured_call_batch_from(
-            view,
-            batch,
-            outcomes.iter().copied(),
-            order,
-            incoming,
-            #[cfg(feature = "detailed_timers")]
-            timing,
-        )?;
-        deliver(state);
-        return Ok(());
-    }
-    let mut replays = batch
-        .post
-        .iter()
-        .flat_map(|stratum| {
-            let mut varying = stratum
-                .components
-                .iter()
-                .enumerate()
-                .filter(|(_, component)| component.alternatives.len() > 1);
-            let selected = varying.next().filter(|_| varying.next().is_none());
-            // A single varying component retains its joint alternatives. Otherwise
-            // apply the independent product without enumerating combinations.
-            selected
-                .is_none()
-                .then_some((stratum, None))
-                .into_iter()
-                .chain(selected.into_iter().flat_map(move |(index, component)| {
-                    component
-                        .alternatives
-                        .iter()
-                        .map(move |post| (stratum, Some((index, post))))
-                }))
-        })
-        .peekable();
-    let mut base = Some(state);
-    while let Some((stratum, selected)) = replays.next() {
-        let components = stratum
-            .components
-            .iter()
-            .enumerate()
-            .map(|(index, component)| match selected {
-                Some((chosen, post)) if chosen == index => MatchedComponent {
-                    support: component.support,
-                    alternatives: InlineVec::One(post.clone()),
-                },
-                _ => component.clone(),
-            })
-            .collect();
-        let mut branch = if replays.peek().is_none() {
-            base.take().expect("last replay owns its state")
-        } else {
-            Rc::clone(base.as_ref().expect("shared replay input"))
+            if branch.has_call_operand_exits(exits) {
+                Rc::make_mut(&mut branch).close_call_operand_sites(exits);
+            }
+            if !outcomes.is_empty() || !destinations.is_empty() || has_effects(&tuple.posts) {
+                apply_captured_call_batch_from(
+                    view,
+                    Cow::Owned(CapturedCallBatch {
+                        post: tuple.posts,
+                        destinations,
+                        member_reads: Demand::default(),
+                        checkpoints: Vec::new(),
+                        detachment: None,
+                    }),
+                    outcomes.iter().copied(),
+                    order,
+                    Rc::make_mut(&mut branch),
+                    #[cfg(feature = "detailed_timers")]
+                    timing,
+                )?;
+            }
+            Ok(branch)
         };
-        let incoming = Rc::make_mut(&mut branch);
-        incoming.close_call_operand_sites(exits);
-        apply_captured_call_batch_from(
-            view,
-            Cow::Owned(CapturedCallBatch {
-                post: vec![MatchedStratum {
-                    #[cfg(test)]
-                    guard: stratum.guard.clone(),
-                    components,
-                }],
-                destinations: batch.destinations.clone(),
-                member_reads: batch.member_reads.clone(),
-                checkpoints: batch.checkpoints.clone(),
-                detachment: batch.detachment.clone(),
-            }),
-            outcomes.iter().copied(),
+    let mut pending = None;
+    visit_sparse_call(
+        CallMatchSite {
+            context,
+            state: &state,
+            operations: view.operations,
+            block,
             order,
-            incoming,
-            #[cfg(feature = "detailed_timers")]
-            timing,
-        )?;
-        deliver(branch);
+        },
+        &batch,
+        |next| {
+            if let Some(previous) = pending.replace(next) {
+                deliver(apply(
+                    Rc::clone(&state),
+                    previous,
+                    batch.destinations.clone(),
+                )?);
+            }
+            Ok(())
+        },
+    )?;
+    if let Some(last) = pending {
+        deliver(apply(state, last, batch.destinations)?);
     }
     Ok(())
 }
