@@ -12,7 +12,7 @@ use crate::compiler_frontend::analysis::borrow_checker::state::{
     BorrowState, CapturedValue, ValueAlt, ValueKind as PayloadKind,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::InlineVec;
-use crate::compiler_frontend::analysis::borrow_checker::transfer::typed_call::{
+use crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_capture::{
     BoundaryChoice, EntryCapture, boundary_child,
 };
 use crate::compiler_frontend::analysis::borrow_checker::{

@@ -1,0 +1,747 @@
+//! Fixed caller presentations and streamed exact sparse call tuples.
+
+#[cfg(test)]
+mod tests;
+
+use super::super::InlineVec;
+use super::super::call_publication::{
+    CapturedDestination, CapturedPost, weaken_product_collisions,
+};
+use super::CallTransferContext;
+use super::call_capture::{CallMatchSite, CallSite, EntryCapture, with_call_match};
+use super::call_match::{
+    GuardPresentation, MatchInput, capture_joint_post, capture_typed_post, guard_presentation,
+    has_identity_choices, has_sparse_identity_choices, observe_typed_guard, observed_candidates,
+    relevant_caller_groups, required, selected_components,
+};
+use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::bindings::BindingTarget;
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::{
+    AllocId, CellId, WrapperId,
+};
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::places::AddressSet;
+use crate::compiler_frontend::analysis::borrow_checker::state::{
+    BorrowState, Coverage, SmallSet, ValueKind as PayloadKind,
+};
+use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::datatypes::ids::TypeId;
+#[cfg(feature = "benchmark_counters")]
+use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
+use crate::compiler_frontend::public_call_summary::{allocation_error, typed};
+use rustc_hash::FxHashMap;
+use std::rc::Rc;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseCall {
+    pub actuals: Rc<SparseActuals>,
+    pub lane: typed::lane::Lane,
+    pub error: bool,
+    pub result_types: InlineVec<TypeId>,
+    pub destinations: InlineVec<CapturedDestination>,
+}
+
+pub(super) type PresentationSite = (CallSite, InlineVec<typed::SupportId>);
+
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseActuals {
+    entries: InlineVec<EntryCapture>,
+    parameters: InlineVec<TypeId>,
+    basis: Option<Rc<[typed::guard::Predicate]>>,
+    selection: Option<Box<[typed::SupportId]>>,
+}
+
+pub(super) fn prepare_sparse_actuals(
+    input: &CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    entries: InlineVec<EntryCapture>,
+    parameters: InlineVec<TypeId>,
+    facts: &typed::TypedCallAllocationFacts,
+) -> Rc<SparseActuals> {
+    let projection = input.projected_call.zip(input.call_components);
+    let success = projection.map_or(&facts.success, |(projected, _)| &projected.success);
+    let unguarded = |lane: &typed::lane::Lane| {
+        matches!(
+            lane,
+            typed::lane::Lane::Bottom | typed::lane::Lane::Returning(_)
+        )
+    };
+    let basis = (!(unguarded(success) && unguarded(&facts.error))
+        || entries.len() >= 2 && entries.iter().any(has_sparse_identity_choices))
+    .then(|| {
+        // The context borrows one immutable set of installed summaries. Its site
+        // key names a fixed declaration and port table, not a delivered lane.
+        let selected = projection.map_or(InlineVec::Empty, |(_, supports)| {
+            supports.iter().copied().collect()
+        });
+        let site = ((input.block_id, input.current_order), selected);
+        let mut bases = input.context.typed_call_cache.bases.borrow_mut();
+        Rc::clone(bases.entry(site).or_insert_with(|| {
+            presentation_basis(&facts.ports, &entries, |port| {
+                projection.is_none_or(|(projected, supports)| {
+                    projected
+                        .ports
+                        .get(port)
+                        .is_some_and(|owner| supports.contains(owner))
+                })
+            })
+            .into()
+        }))
+    });
+    Rc::new(SparseActuals {
+        entries,
+        parameters,
+        basis,
+        selection: if input.stats.schedule_only {
+            Some(Box::new([]))
+        } else {
+            input.call_components.map(Into::into)
+        },
+    })
+}
+
+pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_sparse_call(
+    site: CallMatchSite<'_, '_>,
+    call: &SparseCall,
+    mut visit: impl FnMut(SparseTuple) -> Result<(), InfrastructureFailure>,
+) -> Result<(), BorrowCheckError> {
+    let actuals = &call.actuals;
+    let selection = actuals.selection.as_deref();
+    with_call_match(
+        site,
+        &actuals.entries,
+        &actuals.parameters,
+        &call.result_types,
+        &call.lane,
+        call.error,
+        selection,
+        true,
+        |matched| {
+            visit_sparse_tuples(
+                matched,
+                &call.lane,
+                actuals.basis.as_deref().unwrap_or_default(),
+                selection,
+                |conditions, posts| visit(SparseTuple { posts, conditions }),
+            )
+        },
+    )
+}
+
+fn presentation_basis(
+    ports: &[typed::EntryPort],
+    entries: &[EntryCapture],
+    present: impl Fn(usize) -> bool,
+) -> Vec<typed::guard::Predicate> {
+    use typed::{
+        EntryPort, PortId,
+        guard::{IdentityKind, Predicate, Role},
+    };
+    let mut basis = Vec::new();
+    let active = (0..ports.len()).filter(|&port| present(port));
+    for left in active.clone() {
+        let port = &ports[left];
+        let first = PortId(left as u32);
+        if let EntryPort::Wrapper(_) = port {
+            basis.extend(
+                [Role::Slot, Role::WholeAlias, Role::ProjectedAlias]
+                    .map(|role| Predicate::Role(first, role)),
+            );
+        }
+        for right in active.clone().skip_while(|&port| port <= left) {
+            let peer = &ports[right];
+            if entries[left].ty != entries[right].ty {
+                continue;
+            }
+            let second = PortId(right as u32);
+            let wrapper =
+                |key: &EntryPort| matches!(key, EntryPort::Wrapper(_) | EntryPort::Immediate(_));
+            let cell = |key: &EntryPort| {
+                matches!(
+                    key,
+                    EntryPort::Immediate(_) | EntryPort::Terminal(_) | EntryPort::Edge(..)
+                )
+            };
+            let value = |key: &EntryPort| matches!(key, EntryPort::Value { .. });
+            if wrapper(port) && wrapper(peer) {
+                basis.push(Predicate::Equal(IdentityKind::Wrapper, first, second));
+            }
+            if cell(port) && cell(peer) {
+                basis.push(Predicate::Equal(IdentityKind::Cell, first, second));
+            }
+            if value(port) && value(peer) {
+                basis.push(Predicate::Equal(IdentityKind::Allocation, first, second));
+            }
+        }
+        basis.extend(
+            active
+                .clone()
+                .map(|right| Predicate::DerivedFrom(first, PortId(right as u32))),
+        );
+        basis.push(Predicate::Writable(first));
+    }
+    basis.sort_unstable();
+    basis
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseTuple {
+    pub posts: InlineVec<CapturedPost>,
+    pub conditions: InlineVec<GuardCondition>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) enum GuardCondition {
+    Allocation(CellId, SmallSet<AllocId>),
+    Scalar(CellId, SmallSet<usize>),
+    Binding(WrapperId, SmallSet<BindingTarget>),
+}
+
+impl GuardCondition {
+    pub(super) fn key(&self) -> (CellId, u8) {
+        match self {
+            Self::Allocation(cell, _) => (*cell, 0),
+            Self::Scalar(cell, _) => (*cell, 1),
+            Self::Binding(wrapper, _) => (CellId::Slot(*wrapper), 2),
+        }
+    }
+
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn apply(
+        &self,
+        state: &mut BorrowState,
+    ) {
+        match self {
+            Self::Allocation(cell, allowed) => {
+                state.condition_exact_allocation(*cell, allowed.as_slice())
+            }
+            Self::Scalar(cell, allowed) => state.condition_exact_scalar(*cell, allowed.as_slice()),
+            Self::Binding(wrapper, allowed) => {
+                state.condition_exact_binding(*wrapper, allowed.as_slice())
+            }
+        }
+    }
+}
+
+/// Visit one simultaneous tuple at a time. Decisions and captures use the
+/// same presentation even when the current lane has compressed its guards.
+pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_sparse_tuples<I: MatchInput>(
+    input: &I,
+    lane: &typed::lane::Lane,
+    basis: &[typed::guard::Predicate],
+    selection: Option<&[typed::SupportId]>,
+    mut visit: impl FnMut(
+        InlineVec<GuardCondition>,
+        InlineVec<CapturedPost>,
+    ) -> Result<(), InfrastructureFailure>,
+) -> Result<(), InfrastructureFailure> {
+    let active: InlineVec<_> = basis
+        .iter()
+        .copied()
+        .filter(|&predicate| {
+            let typed::guard::Predicate::Equal(kind, left, right) = predicate else {
+                return false;
+            };
+            [left, right].into_iter().any(|port| {
+                input
+                    .entry(port)
+                    .is_some_and(|entry| has_identity_choices(entry, kind))
+            })
+        })
+        .collect();
+    let mut emit = |conditions, mut posts: InlineVec<CapturedPost>| {
+        weaken_product_collisions(input.state(), &mut posts);
+        visit(conditions, posts)
+    };
+    if active.is_empty() && lane.factors().len() > 1 {
+        return visit_sparse_groups(input, lane, basis, selection, &mut emit);
+    }
+    visit_sparse_lane(
+        input,
+        lane,
+        basis,
+        &active,
+        selection,
+        &mut |presentation, _, posts| match presentation.exact_conditions() {
+            Some(conditions) => emit(conditions, posts),
+            None => Ok(()),
+        },
+    )
+}
+
+fn visit_sparse_groups<I: MatchInput>(
+    input: &I,
+    lane: &typed::lane::Lane,
+    basis: &[typed::guard::Predicate],
+    selection: Option<&[typed::SupportId]>,
+    visit: &mut impl FnMut(
+        InlineVec<GuardCondition>,
+        InlineVec<CapturedPost>,
+    ) -> Result<(), InfrastructureFailure>,
+) -> Result<(), InfrastructureFailure> {
+    let Some(groups) = relevant_caller_groups(input, lane, selection, Some(basis))? else {
+        return Ok(());
+    };
+    match groups {
+        InlineVec::Empty => visit(InlineVec::Empty, InlineVec::Empty),
+        InlineVec::One(group) => visit_sparse_lane(
+            input,
+            &group,
+            basis,
+            &[],
+            selection,
+            &mut |presentation, _, posts| match presentation.exact_conditions() {
+                Some(conditions) => visit(conditions, posts),
+                None => Ok(()),
+            },
+        ),
+        InlineVec::Many(groups) => {
+            let mut tables = Vec::with_capacity(groups.len());
+            for group in groups {
+                let mut classes: Vec<SparseGroupRow> = Vec::new();
+                visit_sparse_lane(
+                    input,
+                    &group,
+                    basis,
+                    &[],
+                    selection,
+                    &mut |presentation, components, posts| {
+                        let supports = || components.iter().map(|component| component.support);
+                        if let Some(conditions) = presentation.exact_conditions()
+                            && !classes.iter().any(|row| {
+                                row.conditions == conditions
+                                    && row
+                                        .posts
+                                        .iter()
+                                        .map(|(support, post)| (*support, post))
+                                        .eq(supports().zip(posts.iter()))
+                            })
+                        {
+                            classes.push(SparseGroupRow {
+                                conditions,
+                                posts: supports().zip(posts).collect(),
+                            });
+                        }
+                        Ok(())
+                    },
+                )?;
+                if classes.is_empty() {
+                    return Ok(());
+                }
+                tables.push((0, classes));
+            }
+            visit_sparse_group_product(tables, visit)
+        }
+    }
+}
+
+struct SparseGroupRow {
+    conditions: InlineVec<GuardCondition>,
+    posts: Vec<(typed::SupportId, CapturedPost)>,
+}
+
+#[cfg(test)]
+thread_local! {
+    // Coalesced table rows and fully assembled tuples for the current stream.
+    pub(in crate::compiler_frontend::analysis::borrow_checker::transfer::access)
+        static SPARSE_TUPLE_STREAM_COUNTS: std::cell::Cell<(usize, usize)> = const {
+            std::cell::Cell::new((0, 0))
+        };
+}
+
+/// A table owns the coalesced rows for one group and its current index.
+/// Only the selected tuple is assembled, in the original product order.
+fn visit_sparse_group_product(
+    mut tables: Vec<(usize, Vec<SparseGroupRow>)>,
+    visit: &mut impl FnMut(
+        InlineVec<GuardCondition>,
+        InlineVec<CapturedPost>,
+    ) -> Result<(), InfrastructureFailure>,
+) -> Result<(), InfrastructureFailure> {
+    #[cfg(test)]
+    SPARSE_TUPLE_STREAM_COUNTS.with(|counts| {
+        counts.set((tables.iter().map(|(_, rows)| rows.len()).sum(), 0));
+    });
+    let mut conditions = Vec::new();
+    let mut posts = Vec::new();
+    loop {
+        let last = tables.iter().all(|(index, rows)| *index + 1 == rows.len());
+        for (index, rows) in &mut tables {
+            // Substituted route incidence puts every shared condition key in one group.
+            if last {
+                let row = rows.pop().expect("each sparse group has a row");
+                conditions.extend(row.conditions);
+                posts.extend(row.posts);
+            } else {
+                let row = &rows[*index];
+                conditions.extend(row.conditions.iter().cloned());
+                posts.extend(row.posts.iter().cloned());
+            }
+        }
+        // Collision weakening and publication see the same support order
+        // as a joint typed product.
+        posts.sort_unstable_by_key(|&(support, _)| support);
+        conditions.sort_unstable_by_key(GuardCondition::key);
+        debug_assert!(
+            conditions
+                .windows(2)
+                .all(|pair| pair[0].key() != pair[1].key())
+        );
+        #[cfg(test)]
+        SPARSE_TUPLE_STREAM_COUNTS.with(|counts| {
+            let (buffered, assembled) = counts.get();
+            counts.set((buffered, assembled + 1));
+        });
+        visit(
+            conditions.drain(..).collect(),
+            posts.drain(..).map(|(_, post)| post).collect(),
+        )?;
+        if last {
+            return Ok(());
+        }
+        // The final group changes fastest, as in the typed product.
+        for (index, rows) in tables.iter_mut().rev() {
+            *index += 1;
+            if *index < rows.len() {
+                break;
+            }
+            *index = 0;
+        }
+    }
+}
+
+fn visit_sparse_lane<I: MatchInput>(
+    input: &I,
+    lane: &typed::lane::Lane,
+    basis: &[typed::guard::Predicate],
+    active: &[typed::guard::Predicate],
+    selection: Option<&[typed::SupportId]>,
+    visit: &mut impl FnMut(
+        &GuardPresentation<'_, I>,
+        &[&typed::lane::Component],
+        InlineVec<CapturedPost>,
+    ) -> Result<(), InfrastructureFailure>,
+) -> Result<(), InfrastructureFailure> {
+    if active.is_empty()
+        && let typed::lane::Lane::Returning(product) = lane
+    {
+        let presentation = GuardPresentation {
+            input,
+            entries: FxHashMap::default(),
+        };
+        #[cfg(feature = "benchmark_counters")]
+        add_frontend_counter(FrontendCounter::BorrowMatcherProductVisits, 1);
+        let components: InlineVec<_> = selected_components(product, selection).collect();
+        return visit_sparse_product(
+            &presentation,
+            &components,
+            &mut InlineVec::Empty,
+            &mut |presentation, posts| visit(presentation, &components, posts),
+        );
+    }
+    // Only the finite identity domains can change physical capture. Unproved
+    // roles lack a role-tagged route, and unproved permission or derivation
+    // cannot authorise new storage. Keep those predicates symbolic for reach.
+    let empty = GuardPresentation {
+        input,
+        entries: FxHashMap::default(),
+    };
+    visit_sparse_assignments(&empty, active, &mut Vec::new(), &mut |path, marginal| {
+        let mut keys = Vec::new();
+        for &(predicate, _) in path {
+            if let typed::guard::Predicate::Equal(kind, left, right) = predicate {
+                keys.extend([(kind, left), (kind, right)]);
+            }
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        let choices: Vec<_> = keys
+            .into_iter()
+            .filter_map(|key @ (kind, port)| {
+                let (candidates, complete) = observed_candidates(marginal.entry(port)?, kind);
+                (complete && candidates.len() > 1).then_some((key, candidates))
+            })
+            .collect();
+        capture_joint_post(
+            marginal,
+            path,
+            &choices,
+            &mut Vec::new(),
+            true,
+            &mut |presentation| {
+                lane.visit_compatible(
+                    |predicate| {
+                        #[cfg(feature = "benchmark_counters")]
+                        add_frontend_counter(FrontendCounter::BorrowMatcherGuardTests, 1);
+                        if let Some(truth) = typed::guard::Guard::implied_by(path, predicate) {
+                            return Ok(Some(truth));
+                        }
+                        let observed = observe_typed_guard(presentation, predicate)?;
+                        if observed.is_none() && !basis.contains(&predicate) {
+                            return Err(allocation_error(
+                                "typed sparse decision is not in the presentation basis",
+                            ));
+                        }
+                        Ok(observed)
+                    },
+                    |lane_path, product| {
+                        if !lane_path.is_empty() {
+                            let residual: InlineVec<_> = lane_path
+                                .iter()
+                                .copied()
+                                .filter(|&(test, _)| {
+                                    typed::guard::Guard::implied_by(path, test).is_none()
+                                })
+                                .collect();
+                            if !residual.is_empty()
+                                && typed::guard::Guard::new(path.iter().chain(&*residual).copied())
+                                    .is_none()
+                            {
+                                return Ok(());
+                            }
+                            // Symbolic predicates cannot grant an unobserved route or
+                            // authority. Check residual joint feasibility without
+                            // turning those predicates into concrete captures.
+                            let equalities: InlineVec<_> = residual
+                                .iter()
+                                .copied()
+                                .filter(|&(test, _)| {
+                                    matches!(test, typed::guard::Predicate::Equal(..))
+                                })
+                                .collect();
+                            if equalities.len() > 1
+                                && guard_presentation(presentation, &equalities, &[], true)?
+                                    .is_none()
+                            {
+                                return Ok(());
+                            }
+                        }
+                        #[cfg(feature = "benchmark_counters")]
+                        add_frontend_counter(FrontendCounter::BorrowMatcherProductVisits, 1);
+                        let components: InlineVec<_> =
+                            selected_components(product, selection).collect();
+                        visit_sparse_product(
+                            presentation,
+                            &components,
+                            &mut InlineVec::Empty,
+                            &mut |presentation, posts| visit(presentation, &components, posts),
+                        )
+                    },
+                )
+            },
+        )
+    })
+}
+
+fn visit_sparse_assignments<'a, I: MatchInput>(
+    marginal: &GuardPresentation<'a, I>,
+    mut basis: &[typed::guard::Predicate],
+    path: &mut Vec<typed::guard::Literal>,
+    visit: &mut impl FnMut(
+        &[typed::guard::Literal],
+        &GuardPresentation<'a, I>,
+    ) -> Result<(), InfrastructureFailure>,
+) -> Result<(), InfrastructureFailure> {
+    let start = path.len();
+    while let Some((&predicate, rest)) = basis.split_first() {
+        basis = rest;
+        let known = observe_typed_guard(marginal, predicate)?;
+        if let Some(truth) = typed::guard::Guard::implied_by(path, predicate) {
+            if known.is_some_and(|known| known != truth) {
+                path.truncate(start);
+                return Ok(());
+            }
+            continue;
+        }
+        if known.is_some() {
+            continue;
+        }
+        for truth in [false, true] {
+            path.push((predicate, truth));
+            if let Some(refined) = guard_presentation(marginal.input, path, &[], true)? {
+                visit_sparse_assignments(&refined, basis, path, visit)?;
+            }
+            path.pop();
+        }
+        path.truncate(start);
+        return Ok(());
+    }
+    visit(path, marginal)?;
+    path.truncate(start);
+    Ok(())
+}
+
+fn visit_sparse_product<'rows, I: MatchInput>(
+    input: &GuardPresentation<'_, I>,
+    components: &[&'rows typed::lane::Component],
+    rows: &mut InlineVec<&'rows typed::Post>,
+    visit: &mut impl FnMut(
+        &GuardPresentation<'_, I>,
+        InlineVec<CapturedPost>,
+    ) -> Result<(), InfrastructureFailure>,
+) -> Result<(), InfrastructureFailure> {
+    if let Some((component, rest)) = components.split_first() {
+        for post in &component.alternatives {
+            rows.push(post);
+            visit_sparse_product(input, rest, rows, visit)?;
+            rows.pop();
+        }
+        return Ok(());
+    }
+    // A value transported to several outputs is one observation, not a
+    // separate choice at each result, replacement or family edit.
+    let mut ports = InlineVec::Empty;
+    for post in rows.iter() {
+        let values = post
+            .results
+            .iter()
+            .map(|(_, value)| value)
+            .chain(post.cells.iter().flat_map(|(_, edit)| match edit {
+                typed::CellPost::Replace(values) | typed::CellPost::WeakJoin(values) => {
+                    values.iter().flatten()
+                }
+            }))
+            .chain(post.families.iter().flat_map(|(_, edit)| match edit {
+                typed::FamilyPost::Extend(members) | typed::FamilyPost::ReplaceAll(members) => {
+                    members.iter().map(|(value, _)| value)
+                }
+            }));
+        for value in values {
+            use typed::{ObjectRef, ScalarSource, ValueSource};
+            let (port, kind) = match value.source {
+                ValueSource::Allocation(ObjectRef::Entry(port)) => {
+                    (port, TransportKind::Allocation)
+                }
+                ValueSource::Scalar(ScalarSource::EntryValue(port)) => {
+                    (port, TransportKind::Scalar)
+                }
+                _ => continue,
+            };
+            if !ports.contains(&(port, kind))
+                && input.entry(port).is_some_and(|entry| match kind {
+                    TransportKind::Allocation => {
+                        has_identity_choices(entry, typed::guard::IdentityKind::Allocation)
+                            && entry
+                                .value
+                                .alternatives
+                                .iter()
+                                .all(|alt| matches!(alt.kind, PayloadKind::Allocation(_)))
+                    }
+                    TransportKind::Scalar => {
+                        entry.value.alternatives.len() > 1
+                            && entry
+                                .address
+                                .as_ref()
+                                .is_none_or(|address| address.may_coverage() == Coverage::Complete)
+                            && entry.value.alternatives.iter().all(|alt| {
+                                alt.kind == PayloadKind::Scalar
+                                    && alt
+                                        .deps
+                                        .iter()
+                                        .all(|dep| dep.coverage == Coverage::Complete)
+                            })
+                    }
+                })
+            {
+                ports.push((port, kind));
+            }
+        }
+    }
+    if ports.is_empty() {
+        capture_sparse_tuple(input, rows, visit)
+    } else {
+        visit_sparse_values(input, &ports, &mut InlineVec::Empty, &mut |presentation| {
+            capture_sparse_tuple(presentation, rows, visit)
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TransportKind {
+    Allocation,
+    Scalar,
+}
+
+#[derive(Clone, Copy)]
+enum TransportChoice {
+    Allocation(AllocId),
+    Scalar(usize),
+}
+
+fn visit_sparse_values<I: MatchInput>(
+    input: &GuardPresentation<'_, I>,
+    ports: &[(typed::PortId, TransportKind)],
+    chosen: &mut InlineVec<(typed::PortId, TransportChoice)>,
+    visit: &mut impl FnMut(&GuardPresentation<'_, I>) -> Result<(), InfrastructureFailure>,
+) -> Result<(), InfrastructureFailure> {
+    let Some((&(port, kind), rest)) = ports.split_first() else {
+        let mut entries = input.entries.clone();
+        for &(port, choice) in chosen.iter() {
+            let entry = entries
+                .entry(port)
+                .or_insert_with(|| input.entry(port).unwrap().clone());
+            match choice {
+                TransportChoice::Allocation(id) => {
+                    entry.value.values.retain(|value| value.id == id);
+                    entry.value.alternatives.retain(
+                        |alt| matches!(alt.kind, PayloadKind::Allocation(value) if value.id == id),
+                    );
+                    // A view may still stand for multiple pre-choice allocations.
+                    entry.value.views.retain(|&view| view == id);
+                }
+                TransportChoice::Scalar(index) => {
+                    let alternative = entry.value.alternatives.swap_remove(index);
+                    entry.value.alternatives.clear();
+                    entry.value.alternatives.push(alternative);
+                }
+            }
+        }
+        return visit(&GuardPresentation {
+            input: input.input,
+            entries,
+        });
+    };
+    let entry = required(input.entry(port))?;
+    if kind == TransportKind::Scalar {
+        for index in 0..entry.value.alternatives.len() {
+            chosen.push((port, TransportChoice::Scalar(index)));
+            visit_sparse_values(input, rest, chosen, visit)?;
+            chosen.pop();
+        }
+        return Ok(());
+    }
+    let shared = chosen.iter().find_map(|&(prior, choice)| {
+        let TransportChoice::Allocation(id) = choice else { return None };
+        let prior = input.entry(prior)?;
+        let same_cell = entry.address.as_ref().and_then(AddressSet::definite).is_some_and(|cell| {
+            prior.address.as_ref().and_then(AddressSet::definite) == Some(cell)
+        });
+        (same_cell || matches!(entry.value.views.as_slice(), [view] if prior.value.views.as_slice() == [*view]))
+            .then_some(id)
+    });
+    let mut previous = None;
+    for value in &entry.value.values {
+        if previous == Some(value.id) || shared.is_some_and(|id| value.id != id) {
+            continue;
+        }
+        previous = Some(value.id);
+        chosen.push((port, TransportChoice::Allocation(value.id)));
+        visit_sparse_values(input, rest, chosen, visit)?;
+        chosen.pop();
+    }
+    Ok(())
+}
+
+fn capture_sparse_tuple<I: MatchInput>(
+    input: &GuardPresentation<'_, I>,
+    rows: &[&typed::Post],
+    visit: &mut impl FnMut(
+        &GuardPresentation<'_, I>,
+        InlineVec<CapturedPost>,
+    ) -> Result<(), InfrastructureFailure>,
+) -> Result<(), InfrastructureFailure> {
+    let mut tuple = InlineVec::Empty;
+    for &post in rows {
+        #[cfg(feature = "benchmark_counters")]
+        add_frontend_counter(FrontendCounter::BorrowCapturePostVisits, 1);
+        tuple.push(capture_typed_post(input, post)?);
+    }
+    visit(input, tuple)
+}

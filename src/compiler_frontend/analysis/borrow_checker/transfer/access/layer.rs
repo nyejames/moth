@@ -3,29 +3,45 @@
 //! Translates HIR places and values into allocation addresses and captures, then passes
 //! them to the borrow checker's access checks and storage publisher.
 
-use super::conflicts::{check_access, footprint};
-use super::*;
-use crate::compiler_frontend::analysis::borrow_checker::state::CapturedValue;
-use crate::compiler_frontend::analysis::borrow_checker::state::{
-    StoredValue, ValueAlt, ValueKind as PayloadKind,
-    allocation_layer::identity::{AllocId, FieldKey},
-    allocation_layer::places::{PlaceResolution, ResolvedPlace},
-    allocation_layer::publication::StoreReceipt,
+#[cfg(test)]
+mod tests;
+
+use super::conflicts::check_access;
+use super::overlap::{AccessFootprint, PlaceUse, footprint};
+use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::bindings::BindingSpec;
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::{
+    AllocId, CellId, FieldKey, WrapperId,
 };
-use crate::compiler_frontend::analysis::borrow_checker::state::{
-    allocation_layer::{
-        bindings::BindingSpec,
-        identity::{CellId, WrapperId},
-        places::AddressSet,
-        publication::Replacement,
-        retirement::AllocationRetirement,
-    },
-    roots::RootSet,
-    store::TypedStore,
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::places::{
+    AddressSet, PlaceResolution, ResolvedPlace,
 };
-use crate::compiler_frontend::hir::expression_store::HirProjection;
-use crate::compiler_frontend::hir::expressions::{HirVariantCarrier, OPTION_SOME_VARIANT_INDEX};
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::publication::{
+    Replacement, StoreReceipt,
+};
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::retirement::AllocationRetirement;
+use crate::compiler_frontend::analysis::borrow_checker::state::roots::RootSet;
+use crate::compiler_frontend::analysis::borrow_checker::state::store::TypedStore;
+use crate::compiler_frontend::analysis::borrow_checker::state::{
+    BorrowState, CapturedValue, Coverage, StoredValue, ValueAlt, ValueKind as PayloadKind,
+};
+use crate::compiler_frontend::analysis::borrow_checker::transfer::access::{
+    AccessCheckContext, BORROW_ACCESS, STORE_ACCESS, read_only_access_error, report_place_cells,
+};
+use crate::compiler_frontend::analysis::borrow_checker::transfer::{
+    BorrowTransferContext, OperationView,
+};
+use crate::compiler_frontend::analysis::borrow_checker::types::LocalMode;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::ReadOnlyAccess;
+use crate::compiler_frontend::hir::expression_store::{HirExpressionStore, HirProjection};
+use crate::compiler_frontend::hir::expressions::{
+    HirExpressionKind, HirVariantCarrier, OPTION_SOME_VARIANT_INDEX, ValueKind,
+};
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
+use crate::compiler_frontend::hir::ids::{BlockId, HirValueId};
+use crate::compiler_frontend::hir::patterns::HirPattern;
+use crate::compiler_frontend::hir::places::HirPlace;
+use crate::compiler_frontend::hir::terminators::HirTerminator;
 use std::borrow::Cow;
 
 pub(super) fn projection_key(projection: &HirProjection) -> FieldKey {
@@ -884,4 +900,25 @@ pub(super) fn needs_layer_store_capture(
         .iter()
         .any(|holder| state.alloc_group_is_explicit(*holder, key))
         || needs_allocation_facts(context, state, value)?)
+}
+
+pub(in crate::compiler_frontend::analysis::borrow_checker) fn capture_boundary_value(
+    context: &BorrowTransferContext<'_>,
+    view: crate::compiler_frontend::analysis::borrow_checker::transfer::OperationView<'_>,
+    block: crate::compiler_frontend::hir::ids::BlockId,
+    state: &mut BorrowState,
+    value: crate::compiler_frontend::hir::ids::HirValueId,
+) -> Result<CapturedValue, BorrowCheckError> {
+    stored_values(
+        &LayerValueContext {
+            context,
+            view,
+            block_id: block,
+            materialise_contents: true,
+            materialise_replacement: false,
+        },
+        state,
+        value,
+        true,
+    )
 }

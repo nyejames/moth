@@ -320,3 +320,6 @@ impl BorrowState {
         self.layer.is_empty()
     }
 }
+
+#[cfg(test)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) mod transfer_tests;

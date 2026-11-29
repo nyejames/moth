@@ -17,11 +17,11 @@ use crate::compiler_frontend::analysis::borrow_checker::state::layout::{
 use crate::compiler_frontend::analysis::borrow_checker::state::roots::RootSet;
 use crate::compiler_frontend::analysis::borrow_checker::state::store::TypedStore;
 use crate::compiler_frontend::analysis::borrow_checker::state::{BorrowState, CapturedValue};
-use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics::CallReturns;
-use crate::compiler_frontend::analysis::borrow_checker::transfer::typed_call::{
-    BoundaryChoice, EntryCapture, boundary_child, boundary_choice, capture_boundary_value,
-    capture_local_value_port,
+use crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_capture::{
+    BoundaryChoice, EntryCapture, boundary_child, boundary_choice, capture_local_value_port,
 };
+use crate::compiler_frontend::analysis::borrow_checker::transfer::access::layer::capture_boundary_value;
+use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics::CallReturns;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{
     InlineVec, OperationView, SparseBlockView,
 };

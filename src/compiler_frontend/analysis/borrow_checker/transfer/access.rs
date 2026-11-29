@@ -4,27 +4,40 @@
 //! It classifies shared vs mutable access, checks exclusivity constraints,
 //! and emits statement/terminator/value facts.
 
+pub(in crate::compiler_frontend::analysis::borrow_checker) mod call;
+pub(in crate::compiler_frontend::analysis::borrow_checker) mod call_capture;
+pub(in crate::compiler_frontend::analysis::borrow_checker) mod call_match;
+pub(in crate::compiler_frontend::analysis::borrow_checker) mod call_opaque;
+pub(in crate::compiler_frontend::analysis::borrow_checker) mod call_sparse;
+pub(in crate::compiler_frontend::analysis::borrow_checker) mod collection;
+pub(in crate::compiler_frontend::analysis::borrow_checker) mod operand_index;
+pub(in crate::compiler_frontend::analysis::borrow_checker) mod operands;
+pub(in crate::compiler_frontend::analysis::borrow_checker) mod overlap;
+
+use self::conflicts::check_access;
+use self::layer::{
+    CapturedDetachments, LayerValueContext, capture_projected_binding, capture_slot_value,
+    check_cell_permission, check_place_replacement, check_shared_place_access, resolve_place,
+    stored_values,
+};
+use self::move_decision::{MoveDecision, classify_move_decision};
+use self::operand_index::{HeldCallOperand, StatementAccessTracker};
+use self::overlap::{PlaceUse, footprint};
+use super::super::BorrowCheckError;
 use super::super::diagnostics::BorrowDiagnostics;
-use super::call_semantics::{ArgEffect, resolve_call_semantics};
-use super::facts::{
-    AccessFootprint, PlaceUse, StatementAccessTracker, ValueFactBuffer, roots_to_local_ids,
-};
-use super::{BlockTransferStats, BorrowTransferContext, OperationView, ValidationSink};
-use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
-use crate::compiler_frontend::analysis::borrow_checker::state::{
-    BorrowState, Coverage, LocalState,
-    allocation_layer::bindings::BindingSpec,
-    allocation_layer::identity::{CellId, WrapperAge, WrapperId},
-    allocation_layer::places::{AddressSet, PlaceResolution},
-    allocation_layer::publication::Replacement,
-    allocation_layer::retirement::AllocationRetirement,
-    layout::{FunctionLayout, OrderKey},
-    roots::RootSet,
-    store::TypedStore,
-};
-use crate::compiler_frontend::analysis::borrow_checker::types::{
-    AccessKind, LocalMode, OptionalTransferStatus, StatementBorrowFact, TerminatorBorrowFact,
-    ValueAccessClassification,
+use super::super::state::allocation_layer::bindings::BindingSpec;
+use super::super::state::allocation_layer::identity::{CellId, WrapperAge, WrapperId};
+use super::super::state::allocation_layer::places::{AddressSet, PlaceResolution};
+use super::super::state::allocation_layer::publication::Replacement;
+use super::super::state::allocation_layer::retirement::AllocationRetirement;
+use super::super::state::layout::{FunctionLayout, OrderKey};
+use super::super::state::roots::RootSet;
+use super::super::state::store::TypedStore;
+use super::super::state::{BorrowState, Coverage, LocalState};
+use super::super::types::{LocalMode, OptionalTransferStatus, ValueAccessClassification};
+use super::facts::ValueFactBuffer;
+use crate::compiler_frontend::analysis::borrow_checker::transfer::{
+    BlockTransferStats, BorrowTransferContext, OperationView, PermissionSink, ValidationSink,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
     ReadOnlyAccess, read_only_mutable_access,
@@ -33,40 +46,26 @@ use crate::compiler_frontend::compiler_messages::{DiagnosticPlace, InvalidMutabl
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
-use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
+use crate::compiler_frontend::hir::hir_side_table::{CallOperandDispatch, HirLocalOriginKind};
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId};
 use crate::compiler_frontend::hir::operators::HirBinOp;
 use crate::compiler_frontend::hir::patterns::{HirMatchArm, HirPattern};
 use crate::compiler_frontend::hir::places::HirPlace;
-use crate::compiler_frontend::hir::statements::{
-    HirLocalDestination, HirStatement, HirStatementKind,
-};
-use crate::compiler_frontend::hir::terminators::HirTerminator;
+use crate::compiler_frontend::hir::statements::{CallOperandKey, CallOperandSiteId};
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
+use crate::compiler_frontend::public_call_summary::typed::SupportId;
 use crate::compiler_frontend::source::SourceSpan;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
-pub(in super::super) mod conflicts;
-mod layer;
-mod move_decision;
-mod statement;
-pub(in crate::compiler_frontend::analysis::borrow_checker) use statement::call_results as typed_call;
-mod terminator;
-#[cfg(test)]
-mod tests;
 
-use conflicts::{check_access, footprint, probe_mutable_access};
-pub(in super::super) use layer::option_edge_is_possible;
-use layer::{
-    CapturedDetachments, LayerValueContext, capture_projected_binding, capture_slot_value,
-    check_cell_permission, check_place_replacement, check_shared_place_access, resolve_place,
-    stored_values,
-};
-use move_decision::{MoveDecision, classify_move_decision};
-pub(super) use statement::transfer_statement;
-pub(super) use statement::{CallTransferContext, transfer_statement_operation};
-pub(in super::super) use statement::{call_member_result, call_member_writes};
-pub(super) use terminator::transfer_terminator;
-pub(super) use terminator::transfer_terminator_operation;
+pub(in super::super) mod conflicts;
+
+pub(in crate::compiler_frontend::analysis::borrow_checker) mod layer;
+
+mod move_decision;
+
+pub(super) mod statement;
+
+pub(super) mod terminator;
 
 fn require_initialized_update_target(
     layout: &FunctionLayout,
@@ -480,7 +479,7 @@ fn check_assignment(
 fn publish_assignment(
     values: &LayerValueContext<'_, '_>,
     state: &mut BorrowState,
-    observations: &mut super::facts::ValueObservations,
+    observations: &mut crate::compiler_frontend::analysis::borrow_checker::transfer::observations::ValueObservations,
     order: OrderKey,
     value: HirValueId,
     plan: AssignmentPlan,
@@ -1375,4 +1374,164 @@ fn record_aggregate_load_transfer(
     }
 
     Ok(())
+}
+
+pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) struct CallTransferContext<
+    'a,
+    'module,
+    'state,
+    'tracker,
+    'stats,
+    'facts,
+> {
+    context: &'a BorrowTransferContext<'module>,
+    view: OperationView<'a>,
+    state: &'state mut BorrowState,
+    block_id: BlockId,
+    current_order: i32,
+    location: Option<SourceSpan>,
+    pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) call_components:
+        Option<&'a [SupportId]>,
+    pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) projected_call: Option<
+        &'a crate::compiler_frontend::analysis::borrow_checker::transfer::SparseCallProjection,
+    >,
+    pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) permissions:
+        PermissionSink<'stats>,
+    stats: &'stats mut BlockTransferStats,
+    validation: Option<ValidationSink<'a, 'tracker, 'facts>>,
+}
+
+impl<'a, 'module, 'state, 'tracker, 'stats, 'facts>
+    CallTransferContext<'a, 'module, 'state, 'tracker, 'stats, 'facts>
+{
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn new(
+        context: &'a BorrowTransferContext<'module>,
+        view: OperationView<'a>,
+        state: &'state mut BorrowState,
+        block_id: BlockId,
+        current_order: i32,
+        location: Option<SourceSpan>,
+        stats: &'stats mut BlockTransferStats,
+        validation: Option<ValidationSink<'a, 'tracker, 'facts>>,
+    ) -> Self {
+        Self {
+            context,
+            view,
+            state,
+            block_id,
+            current_order,
+            location,
+            call_components: None,
+            projected_call: None,
+            permissions: None,
+            stats,
+            validation,
+        }
+    }
+
+    fn dispatch_site(&self, dispatch: CallOperandDispatch) -> Option<CallOperandSiteId> {
+        self.context.call_operands?.at_dispatch(dispatch)
+    }
+
+    fn consume_site(&mut self, site: Option<CallOperandSiteId>) {
+        if let Some(site) = site {
+            self.state.close_call_operand_site(site);
+        }
+    }
+
+    fn acquired_operand(&self, key: CallOperandKey) -> Result<&HeldCallOperand, BorrowCheckError> {
+        self.state.held_call_operand(key).ok_or_else(|| {
+            self.context
+                .diagnostics
+                .internal_error("Scheduled call reached dispatch without an acquired operand")
+        })
+    }
+
+    fn consume_schedule_only(
+        &mut self,
+        site: Option<CallOperandSiteId>,
+    ) -> Result<(), BorrowCheckError> {
+        // A projected support tracks this dispatch's lifetime, not its callee effects.
+        // Its state need not supply addressable storage for unselected operands.
+        if let Some(site) = site.and_then(|site| self.context.call_operands?.site(site)) {
+            for stage in site.stages() {
+                self.acquired_operand(stage.key)?;
+            }
+        }
+        self.consume_site(site);
+        Ok(())
+    }
+
+    pub(super) fn read_jump_arguments(
+        &mut self,
+        args: &[crate::compiler_frontend::hir::terminators::HirJumpArgument],
+    ) -> Result<(), BorrowCheckError> {
+        // Payload and dependency reads are captured on the edge, but access is checked
+        // before that edge can release an enclosing operand.
+        if args.is_empty()
+            || self.validation.is_none()
+            || self
+                .state
+                .held_call_operands()
+                .all(|operand| operand.access.is_none())
+        {
+            return Ok(());
+        }
+        let location = self.location;
+        let mut env = self.shared_read_env(location);
+        for argument in args {
+            let place = HirPlace::local(argument.source);
+            check_shared_place_read(&mut env, None, &place, location, PlaceUse::Read)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn read_match(
+        &mut self,
+        scrutinee: HirValueId,
+        arms: &[HirMatchArm],
+    ) -> Result<(), BorrowCheckError> {
+        if self.validation.is_none() {
+            return Ok(());
+        }
+        let location = self.location;
+        let mut env = self.shared_read_env(location);
+        let mut roots = RootSet::empty(env.layout.local_count());
+        // `OptionPresent` also lowers a payload capture, even if its arm never uses it.
+        let tag_only = arms
+            .iter()
+            .all(|arm| matches!(arm.pattern, HirPattern::OptionNone | HirPattern::Wildcard))
+            && env
+                .context
+                .type_environment
+                .is_option(env.context.expressions.expression(scrutinee).ty);
+        if tag_only {
+            record_discriminant_read(&mut env, scrutinee, location, &mut roots)?;
+        } else {
+            record_shared_reads_in_expression(&mut env, scrutinee, location, &mut roots)?;
+        }
+        for arm in arms {
+            record_shared_reads_in_pattern(&mut env, arm)?;
+        }
+        Ok(())
+    }
+
+    fn shared_read_env(&mut self, location: Option<SourceSpan>) -> SharedReadEnv<'_, 'module> {
+        let validation = self
+            .validation
+            .as_mut()
+            .expect("shared reads always validate");
+        SharedReadEnv {
+            context: self.context,
+            layout: validation.layout,
+            state: self.state,
+            block_id: self.block_id,
+            tracker: validation.tracker,
+            location,
+            current_order: self.current_order,
+            stats: self.stats,
+            value_fact_buffer: validation.value_facts,
+        }
+    }
 }

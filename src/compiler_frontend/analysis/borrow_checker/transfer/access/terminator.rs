@@ -4,8 +4,11 @@
 //! WHY: terminators join control-flow analysis with expression access checks, so their
 //! transfer entrypoint is kept separate from ordinary statement handling.
 
+use super::super::super::types::TerminatorBorrowFact;
+use super::super::facts::roots_to_local_ids;
 use super::*;
 use crate::compiler_frontend::analysis::borrow_checker::state::layout::FunctionLayout;
+use crate::compiler_frontend::hir::terminators::HirTerminator;
 
 pub(crate) fn transfer_terminator(
     context: &BorrowTransferContext<'_>,
@@ -21,7 +24,7 @@ pub(crate) fn transfer_terminator(
     let location = context.diagnostics.terminator_error_span(block_id);
     let conflicts_before = stats.conflicts_checked;
     let terminator_order = layout.terminator_order_or_unknown(block_id);
-    let mut input = super::statement::CallTransferContext::new(
+    let mut input = crate::compiler_frontend::analysis::borrow_checker::transfer::access::CallTransferContext::new(
         context,
         OperationView::from_layout(layout),
         state,
@@ -50,11 +53,14 @@ pub(crate) fn transfer_terminator(
 }
 
 pub(in super::super) fn transfer_terminator_operation(
-    input: &mut super::statement::CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    input: &mut crate::compiler_frontend::analysis::borrow_checker::transfer::access::CallTransferContext<'_, '_, '_, '_, '_, '_>,
     context: &BorrowTransferContext<'_>,
     terminator: &HirTerminator,
 ) -> Result<(), BorrowCheckError> {
-    use super::statement::{read_statement_operands, transfer_invoke, transfer_never_call};
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::access::call::{
+        transfer_invoke, transfer_never_call,
+    };
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::access::statement::read_statement_operands;
 
     match terminator {
         HirTerminator::Jump { args, .. } => input.read_jump_arguments(args)?,

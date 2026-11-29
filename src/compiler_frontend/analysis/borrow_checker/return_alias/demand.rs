@@ -12,11 +12,12 @@ use super::index::{
     Snapshot, SparseCfg, SparseFunction, SparseTransferIndex,
 };
 use super::is_heap;
+use crate::compiler_frontend::analysis::borrow_checker::transfer::InlineVec;
+use crate::compiler_frontend::analysis::borrow_checker::transfer::access::collection::{
+    call_member_result, call_member_writes,
+};
 use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics::{
     BorrowedCall, CallReturns,
-};
-use crate::compiler_frontend::analysis::borrow_checker::transfer::{
-    InlineVec, call_member_result, call_member_writes,
 };
 use crate::compiler_frontend::analysis::borrow_checker::{BorrowCheckError, BorrowChecker};
 use crate::compiler_frontend::datatypes::ids::TypeId;

@@ -6,23 +6,28 @@
 //! WHY: transfer owns borrow-rule effects and side-table fact emission; it must
 //! not mutate HIR or perform backend ownership lowering.
 
-pub(super) mod access;
-pub(super) mod call_semantics;
-pub(super) mod facts;
+pub(super) mod call_publication;
+pub(super) mod observations;
 
-use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
-use crate::compiler_frontend::analysis::borrow_checker::diagnostics::BorrowDiagnostics;
-use crate::compiler_frontend::analysis::borrow_checker::state::{
-    BorrowState, SmallSet,
-    allocation_layer::identity::{AllocId, CellId, FieldKey},
-    layout::FunctionLayout,
-    roots::RootSet,
+use self::access::call_sparse::SparseCall;
+use self::access::operand_index::StatementAccessTracker;
+use self::access::statement::{transfer_statement, transfer_statement_operation};
+use self::access::terminator::{transfer_terminator, transfer_terminator_operation};
+use self::access::{
+    AggregateTransferContext, CallTransferContext, transfer_aggregate_expression_ownership,
 };
+use self::call_publication::CapturedCallBatch;
+use self::facts::ValueFactBuffer;
+use self::observations::ValueObservations;
+use super::BorrowCheckError;
+use super::diagnostics::BorrowDiagnostics;
+use super::state::allocation_layer::identity::{AllocId, CellId, FieldKey};
+use super::state::layout::FunctionLayout;
+use super::state::roots::RootSet;
+use super::state::{BorrowState, SmallSet};
 #[cfg(any(test, feature = "show_borrow_checker"))]
-use crate::compiler_frontend::analysis::borrow_checker::types::BorrowStateSnapshot;
-use crate::compiler_frontend::analysis::borrow_checker::types::{
-    StatementBorrowFact, TerminatorBorrowFact,
-};
+use super::types::BorrowStateSnapshot;
+use super::types::{StatementBorrowFact, TerminatorBorrowFact};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
@@ -37,30 +42,22 @@ use crate::compiler_frontend::hir::statements::CallOperandSiteId;
 use crate::compiler_frontend::hir::structs::HirStruct;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
-use crate::compiler_frontend::public_call_summary::typed::{
-    PermissionTarget, PortId, SupportId, lane::Lane,
-};
+use crate::compiler_frontend::public_call_summary::typed::lane::Lane;
+use crate::compiler_frontend::public_call_summary::typed::{PermissionTarget, PortId, SupportId};
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
-pub(super) use access::{call_member_result, call_member_writes};
+pub(super) mod access;
 
-pub(super) use access::typed_call;
-use access::{
-    AggregateTransferContext, CallTransferContext, transfer_aggregate_expression_ownership,
-    transfer_statement, transfer_statement_operation, transfer_terminator,
-    transfer_terminator_operation,
-};
-use facts::{
-    Demand, ObservationCheckpoint, StatementAccessTracker, ValueFactBuffer, ValueObservations,
-};
+pub(super) mod call_semantics;
+
+pub(super) mod facts;
 
 #[cfg(test)]
 #[path = "transfer/tests/value_fact_buffer_tests.rs"]
@@ -317,7 +314,7 @@ pub(super) struct BorrowTransferContext<'a> {
     pub type_projection:
         crate::compiler_frontend::canonical_type_identity::CanonicalTypeProjectionContext<'a>,
     pub diagnostics: BorrowDiagnostics<'a>,
-    pub typed_call_cache: typed_call::TypedCallCache,
+    pub typed_call_cache: crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_capture::TypedCallCache,
     #[cfg(feature = "detailed_timers")]
     pub timing: Option<BorrowTiming>,
 }
@@ -570,7 +567,7 @@ fn transfer_sparse_positions(
             }
             if !stats.diverges && !stats.deferred {
                 if let Some(batch) = stats.sparse_call {
-                    super::engine::replay_sparse_call(
+                    crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::replay_sparse_call(
                         context,
                         block.id,
                         &[],
@@ -661,46 +658,9 @@ pub(super) enum InvokeLane {
     Error,
 }
 
-/// Evaluation fixes the address of an update; a definition instead creates
-/// a new slot whose incoming value can still name predecessor storage.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum CapturedDestination {
-    Define(usize),
-    Update {
-        actor: usize,
-        address: super::state::allocation_layer::places::AddressSet,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct CapturedDetachment {
-    pub holders: Vec<AllocId>,
-    pub map: bool,
-    /// The result ordinal, not the actor spelling of the receiving place.
-    pub result: Option<usize>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct CapturedCallBatch<Post = typed_call::CapturedPost> {
-    pub post: Post,
-    pub destinations: InlineVec<CapturedDestination>,
-    pub member_reads: Demand,
-    pub checkpoints: Vec<ObservationCheckpoint>,
-    pub detachment: Option<CapturedDetachment>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct SparseCall {
-    pub actuals: Rc<typed_call::SparseActuals>,
-    pub lane: crate::compiler_frontend::public_call_summary::typed::lane::Lane,
-    pub error: bool,
-    pub result_types: InlineVec<TypeId>,
-    pub destinations: InlineVec<CapturedDestination>,
-}
-
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct InvokeLaneTransfer {
-    pub captured: Option<CapturedCallBatch<typed_call::CapturedLane>>,
+    pub captured: Option<CapturedCallBatch<crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::CapturedLane>>,
     pub sparse: Option<SparseCall>,
     pub unreachable: bool,
 }

@@ -5,7 +5,7 @@ pub(super) mod layout;
 pub(super) mod roots;
 pub(super) mod store;
 
-use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::HeldCallOperand;
+use crate::compiler_frontend::analysis::borrow_checker::transfer::access::operand_index::HeldCallOperand;
 use crate::compiler_frontend::analysis::borrow_checker::types::LocalMode;
 #[cfg(any(test, feature = "show_borrow_checker"))]
 use crate::compiler_frontend::analysis::borrow_checker::types::{

@@ -1,0 +1,2387 @@
+//! Guard presentation, authority matching and mandatory call alternatives.
+
+#[cfg(test)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) mod tests;
+
+use super::super::InlineVec;
+use super::super::call_publication::{
+    BindingEdit, CapturedBinding, CapturedDerivation, CapturedEdit, CapturedPost, CapturedResult,
+    CorrelatedResultViews, union_optional_roots, weaken_product_collisions,
+};
+use super::CallTransferContext;
+use super::call_capture::{
+    CallMatchSite, CallerMatch, EntryCapture, ReachLayout, ReachTypes, allocation_alt,
+    capture_entry_edge, capture_graph_values, reachable_call_types, step_graph, with_call_match,
+};
+#[cfg(test)]
+use super::call_opaque::CapturedUncertainty;
+use super::call_opaque::{
+    capture_uncertainty, captured_scalar, resolve_writable_cell, visit_bound_values,
+    writable_holders,
+};
+use super::call_sparse::GuardCondition;
+use super::layer::{Restriction, referent_restriction};
+use super::operands::CallArgumentTransfer;
+use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
+#[cfg(feature = "detailed_timers")]
+use crate::compiler_frontend::analysis::borrow_checker::BorrowTiming;
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::bindings::{
+    BindingTarget, Origin,
+};
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::{
+    AllocId, CellId, FieldKey, WrapperAge, WrapperId,
+};
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::places::{
+    AddressSet, ResolvedPlace,
+};
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::publication::{
+    FamilyMember, Replacement,
+};
+use crate::compiler_frontend::analysis::borrow_checker::state::store::TypedStore;
+use crate::compiler_frontend::analysis::borrow_checker::state::{
+    BorrowState, CapturedValue, Coverage, DependencySet, ReceiverDependency, SmallSet, StoredValue,
+    ValueAlt, ValueKind as PayloadKind,
+};
+use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::compiler_messages::DiagnosticPlace;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
+    ReadOnlyAccess, read_only_mutable_access,
+};
+use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
+use crate::compiler_frontend::hir::statements::{CallOperandKey, CallOperandSiteId};
+#[cfg(feature = "benchmark_counters")]
+use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
+use crate::compiler_frontend::public_call_summary::{CallField, allocation_error, typed};
+#[cfg(feature = "detailed_timers")]
+use crate::timing::TimingMetric;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) fn match_call_actuals(
+    input: &CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    entries: &[EntryCapture],
+    parameters: &[TypeId],
+    result_types: &[TypeId],
+    lane: &typed::lane::Lane,
+    error: bool,
+) -> Result<MatchedLane, BorrowCheckError> {
+    with_call_match(
+        CallMatchSite {
+            context: input.context,
+            state: input.state,
+            operations: input.view,
+            block: input.block_id,
+            order: input.current_order,
+        },
+        entries,
+        parameters,
+        result_types,
+        lane,
+        error,
+        input.call_components,
+        false,
+        |matched| {
+            match_selected_lane(
+                matched,
+                lane,
+                input.call_components,
+                #[cfg(feature = "detailed_timers")]
+                input.context.timing,
+            )
+        },
+    )
+}
+
+pub(super) fn account_permissions(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    facts: &typed::TypedCallAllocationFacts,
+    entries: &[EntryCapture],
+    args: &[CallArgumentTransfer],
+    site: Option<CallOperandSiteId>,
+) -> Result<(), BorrowCheckError> {
+    use typed::PermissionTarget;
+    let context = input.context;
+    let mutable = input.view.local_mutable;
+    let matched = CallerMatch {
+        state: input.state,
+        context,
+        actuals: entries,
+        retained: BTreeMap::new(),
+        result_types: &[],
+        local_mutable: mutable,
+        reach: None,
+    };
+    let authored = site
+        .and_then(|site| context.call_operands?.site(site))
+        .and_then(|site| site.authored_slots());
+    let mut first_error: Option<(usize, usize, Option<usize>, super::layer::Restriction)> = None;
+    let mut layout = None;
+    let projection = input.projected_call;
+    if let Some(projection) = projection {
+        for condition in &projection.observed {
+            if returns_in_presentation(&matched, &[condition], true, None)? {
+                input.stats.returning_conditions.insert(condition.clone());
+            }
+        }
+    }
+    for (index, requirement) in facts.permissions.iter().enumerate() {
+        let adjusted;
+        let foreign;
+        let requirement = if let Some(projection) = projection {
+            let Some(projected) = projection.permissions.get(&index) else {
+                continue;
+            };
+            adjusted = typed::PermissionRequirement {
+                target: requirement.target.clone(),
+                guard: requirement.guard.clone(),
+                prefix: projected.local.clone(),
+            };
+            foreign = projected.foreign.as_ref();
+            &adjusted
+        } else {
+            foreign = None;
+            requirement
+        };
+        if input.permissions.is_none()
+            && crate::compiler_frontend::analysis::borrow_checker::transfer::access::operands::root_permission_already_checked(
+                &requirement.target,
+                &facts.ports,
+                args,
+                context,
+            )
+        {
+            continue;
+        }
+        let mut conditioned = BTreeSet::new();
+        let mut permissions = input.permissions.as_mut().map(|(entries, targets)| {
+            (
+                *entries,
+                if foreign.is_some() {
+                    &mut conditioned
+                } else {
+                    &mut **targets
+                },
+            )
+        });
+        visit_permission_presentations(&matched, requirement, |presentation| {
+            for &port in requirement.target.roots() {
+                let projected = project_permission_entry(presentation, &facts.ports, port)?;
+                let entry = required(projected.as_ref().or_else(|| presentation.entry(port)))?;
+                let ty = required(entry.ty)?;
+                let parameter = port.parameter(&facts.ports);
+                let restriction = match &requirement.target {
+                    PermissionTarget::Cell(_) => {
+                        let address = required(entry.address.as_ref())?;
+                        crate::compiler_frontend::analysis::borrow_checker::transfer::access::operands::record_cells(
+                            context,
+                            matched.state,
+                            &mut permissions,
+                            address.cells(),
+                            address.holder_views(),
+                            ty,
+                        )?;
+                        entry.authority.cell
+                    }
+                    PermissionTarget::Referent(_) => {
+                        if let Some(address) = &entry.address {
+                            crate::compiler_frontend::analysis::borrow_checker::transfer::access::operands::record_projected_holder(
+                                context,
+                                matched.state,
+                                &mut permissions,
+                                address,
+                                ty,
+                            )?;
+                        }
+                        crate::compiler_frontend::analysis::borrow_checker::transfer::access::operands::record_referents(
+                            context,
+                            matched.state,
+                            &mut permissions,
+                            &entry.value.values,
+                            &entry.value.views,
+                            ty,
+                        )?;
+                        entry.authority.referent
+                    }
+                    PermissionTarget::Reach(bound) => {
+                        if layout.is_none() {
+                            layout = Some(reachable_call_types(context, entries, &[], &[])?);
+                        }
+                        visit_permission_reach(
+                            &matched,
+                            layout.as_deref().unwrap(),
+                            bound,
+                            entry,
+                            &mut permissions,
+                        )?
+                    }
+                };
+                if let Some(restriction) = restriction
+                    && input.validation.is_some()
+                {
+                    let order = authored
+                        .and_then(|slots| slots.iter().position(|&slot| slot as usize == parameter))
+                        .unwrap_or(parameter);
+                    if first_error.is_none_or(|(first, ..)| order < first) {
+                        first_error = Some((order, parameter, entry.authority.actor, restriction));
+                    }
+                }
+            }
+            Ok::<_, BorrowCheckError>(())
+        })?;
+        if let Some(prefix) = foreign.filter(|_| !conditioned.is_empty()) {
+            input
+                .stats
+                .conditioned_permissions
+                .entry(prefix.clone())
+                .or_default()
+                .append(&mut conditioned);
+        }
+    }
+    if let Some((_, parameter, actor, restriction)) = first_error {
+        let issue = site
+            .and_then(|site| {
+                context.call_operands?.stage_for_slot(CallOperandKey {
+                    site,
+                    abi_slot: parameter as u32,
+                })
+            })
+            .and_then(|stage| input.state.held_call_operand(stage.key))
+            .and_then(|held| held.issue)
+            .or_else(|| {
+                context
+                    .diagnostics
+                    .value_error_span(args[parameter].argument, input.location)
+            });
+        let actor = actor.filter(|&actor| {
+            !matches!(
+                context
+                    .diagnostics
+                    .local_origin_kind(input.view.local_ids[actor]),
+                Some(
+                    HirLocalOriginKind::CompilerTemp | HirLocalOriginKind::CompilerFreshMutableArg
+                )
+            )
+        });
+        return Err(if let Some(actor) = actor {
+            let location = input.location;
+            let check = crate::compiler_frontend::analysis::borrow_checker::transfer::access::operands::call_check_context(input, issue, location, Some(actor));
+            super::read_only_access_error(&check, actor, restriction.kind, restriction.source)
+        } else {
+            let source = restriction
+                .source
+                .map(|index| context.diagnostics.local_place(input.view.local_ids[index]));
+            read_only_mutable_access(DiagnosticPlace::Unknown, restriction.kind, source, issue)
+                .into()
+        });
+    }
+    Ok(())
+}
+
+pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_permission_presentations<
+    I: MatchInput,
+    E: From<InfrastructureFailure>,
+>(
+    input: &I,
+    requirement: &typed::PermissionRequirement,
+    mut visit: impl FnMut(&GuardPresentation<'_, I>) -> Result<(), E>,
+) -> Result<(), E> {
+    let guard = requirement.guard.literals();
+    for &(predicate, truth) in guard {
+        if observe_typed_guard(input, predicate)?.is_some_and(|actual| actual != truth) {
+            return Ok(());
+        }
+    }
+    let Some(prefix) = &requirement.prefix else {
+        if let Some(presentation) = guard_presentation(input, guard, &[], false)? {
+            visit(&presentation)?;
+        }
+        return Ok(());
+    };
+
+    let local =
+        typed::lane::Lane::guarded(requirement.guard.clone(), typed::lane::Product::default());
+    let mut factors = vec![&local];
+    prefix.visit_factors(|factor| factors.push(factor));
+    let groups = substituted_guard_groups(input, &factors, requirement.target.roots())?;
+    for group in &groups[1..] {
+        if !returns_in_presentation(input, group, false, None)? {
+            return Ok(());
+        }
+    }
+    // A permission presentation refines the actual's authority. Drop absorbed
+    // tests before visiting it so redundant literals cannot restrict that authority.
+    let subject = joint_guard_group(&groups[0]);
+    typed::lane::Lane::visit_compatible_guards(
+        [subject.as_ref()],
+        |predicate| Ok::<_, E>(observe_typed_guard(input, predicate)?),
+        |path| {
+            if let Some(presentation) = guard_presentation(input, path, &[], false)? {
+                visit(&presentation)?;
+            }
+            Ok(())
+        },
+    )
+}
+
+fn joint_guard_group<'a>(group: &[&'a typed::lane::Lane]) -> Cow<'a, typed::lane::Lane> {
+    match group {
+        [only] => Cow::Borrowed(only),
+        _ => Cow::Owned(typed::lane::Lane::compose_joint(group)),
+    }
+}
+
+fn returns_in_presentation(
+    input: &impl MatchInput,
+    factors: &[&typed::lane::Lane],
+    sparse: bool,
+    basis: Option<&[typed::guard::Predicate]>,
+) -> Result<bool, InfrastructureFailure> {
+    let mut unguarded_reach = true;
+    for factor in factors {
+        match factor.structural_reach() {
+            Some(false) => return Ok(false),
+            Some(true) => {}
+            None => unguarded_reach = false,
+        }
+    }
+    if unguarded_reach {
+        return Ok(true);
+    }
+    match typed::lane::Lane::visit_compatible_guards(
+        factors.iter().copied(),
+        |predicate| {
+            #[cfg(feature = "benchmark_counters")]
+            add_frontend_counter(FrontendCounter::BorrowMatcherGuardTests, 1);
+            let observed = observe_typed_guard(input, predicate).map_err(Some)?;
+            if observed.is_none() && basis.is_some_and(|basis| !basis.contains(&predicate)) {
+                return Err(Some(allocation_error(
+                    "typed sparse decision is not in the presentation basis",
+                )));
+            }
+            Ok(observed)
+        },
+        |path| {
+            if guard_presentation(input, path, &[], sparse)
+                .map_err(Some)?
+                .is_some()
+            {
+                Err(None)
+            } else {
+                Ok(())
+            }
+        },
+    ) {
+        Ok(()) => Ok(false),
+        Err(None) => Ok(true),
+        Err(Some(error)) => Err(error),
+    }
+}
+
+fn identity_group(parents: &mut [usize], mut index: usize) -> usize {
+    while parents[index] != index {
+        parents[index] = parents[parents[index]];
+        index = parents[index];
+    }
+    index
+}
+
+fn couple_identity_groups(parents: &mut [usize], left: usize, right: usize) {
+    let left = identity_group(parents, left);
+    let right = identity_group(parents, right);
+    parents[left.max(right)] = left.min(right);
+}
+
+/// Factor endpoints are callee names until their routes are substituted.
+/// A partial capture cannot prove two same-typed observations disjoint.
+fn substituted_guard_groups<'a>(
+    input: &impl MatchInput,
+    factors: &[&'a typed::lane::Lane],
+    first_roots: &[typed::PortId],
+) -> Result<Vec<Vec<&'a typed::lane::Lane>>, InfrastructureFailure> {
+    let mut parents: Vec<_> = (0..factors.len()).collect();
+    let mut by_type = FxHashMap::<_, Vec<_>>::default();
+    let mut by_port = FxHashMap::default();
+    let mut by_allocation = FxHashMap::default();
+    let mut by_wrapper = FxHashMap::default();
+    let mut ports = Vec::new();
+    let mut unknown = None;
+    for (index, factor) in factors.iter().enumerate() {
+        factor.visit_entry_ports(|port| ports.push(port));
+        if index == 0 {
+            ports.extend_from_slice(first_roots);
+        }
+        ports.sort_unstable();
+        ports.dedup();
+        for port in ports.drain(..) {
+            if let Some(&previous) = by_port.get(&port) {
+                couple_identity_groups(&mut parents, index, previous);
+                continue;
+            }
+            by_port.insert(port, index);
+            let entry = required(input.entry(port))?;
+            if let Some(ty) = entry.ty {
+                let peers = by_type.entry(ty).or_default();
+                for &(other, owner) in peers.iter() {
+                    if identity_group(&mut parents, index) != identity_group(&mut parents, owner)
+                        && guard_observations_may_share(input, port, other)?
+                    {
+                        couple_identity_groups(&mut parents, index, owner);
+                    }
+                }
+                peers.push((port, index));
+            } else {
+                unknown = Some(index);
+            }
+            for id in entry
+                .value
+                .values
+                .iter()
+                .map(|value| value.id)
+                .chain(entry.value.views.iter().copied())
+                .chain(entry.address.iter().flat_map(|address| {
+                    address.cells().iter().filter_map(|cell| match *cell {
+                        CellId::Projected(holder, _) => Some(holder),
+                        CellId::Slot(_) => None,
+                    })
+                }))
+            {
+                if let Some(owner) = by_allocation.insert(id, index) {
+                    couple_identity_groups(&mut parents, index, owner);
+                }
+            }
+            for wrapper in entry
+                .wrappers
+                .as_slice()
+                .iter()
+                .copied()
+                .chain(entry.origin.map(|origin| origin.wrapper))
+                .chain(entry.derivation)
+                .chain(entry.route_wrapper)
+                .chain(entry.address.iter().flat_map(|address| {
+                    address.cells().iter().filter_map(|cell| match *cell {
+                        CellId::Slot(wrapper) => Some(wrapper),
+                        CellId::Projected(..) => None,
+                    })
+                }))
+            {
+                if let Some(owner) = by_wrapper.insert(wrapper, index) {
+                    couple_identity_groups(&mut parents, index, owner);
+                }
+            }
+        }
+    }
+    if let Some(index) = unknown {
+        for other in 0..factors.len() {
+            couple_identity_groups(&mut parents, index, other);
+        }
+    }
+    let mut groups = Vec::<Vec<_>>::new();
+    let mut indices = vec![usize::MAX; factors.len()];
+    for (index, &factor) in factors.iter().enumerate() {
+        let group = &mut indices[identity_group(&mut parents, index)];
+        if *group == usize::MAX {
+            *group = groups.len();
+            groups.push(Vec::new());
+        }
+        groups[*group].push(factor);
+    }
+    Ok(groups)
+}
+
+fn guard_observations_may_share(
+    input: &impl MatchInput,
+    left: typed::PortId,
+    right: typed::PortId,
+) -> Result<bool, InfrastructureFailure> {
+    use typed::guard::IdentityKind;
+    let a = required(input.entry(left))?;
+    let b = required(input.entry(right))?;
+    let domains = [
+        (
+            IdentityKind::Wrapper,
+            a.wrapper_coverage.is_some() || b.wrapper_coverage.is_some(),
+        ),
+        (
+            IdentityKind::Cell,
+            a.address.is_some() || b.address.is_some(),
+        ),
+        (
+            IdentityKind::Allocation,
+            a.allocation_coverage.is_some() || b.allocation_coverage.is_some(),
+        ),
+    ];
+    let mut observed = false;
+    for (kind, present) in domains {
+        if present {
+            observed = true;
+            if observe_typed_guard(input, typed::guard::Predicate::Equal(kind, left, right))?
+                != Some(false)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(!observed)
+}
+
+/// Keep observable rows in separate caller-space groups. A disjoint
+/// reach-only group cannot refine the selected route or its post.
+pub(super) fn relevant_caller_groups<'l>(
+    input: &impl MatchInput,
+    lane: &'l typed::lane::Lane,
+    selection: Option<&[typed::SupportId]>,
+    basis: Option<&[typed::guard::Predicate]>,
+) -> Result<Option<InlineVec<Cow<'l, typed::lane::Lane>>>, InfrastructureFailure> {
+    let factors = lane.factors();
+    if factors.len() < 2 {
+        return Ok(Some(InlineVec::One(Cow::Borrowed(lane))));
+    }
+    let factors: Vec<_> = factors.iter().collect();
+    let mut selected = InlineVec::Empty;
+    for group in substituted_guard_groups(input, &factors, &[])? {
+        let mut observed = false;
+        for factor in &group {
+            factor.visit_products(|_, product| {
+                observed |= selected_components(product, selection).next().is_some();
+                Ok::<_, InfrastructureFailure>(())
+            })?;
+        }
+        if observed {
+            selected.push(joint_guard_group(&group));
+        } else if !returns_in_presentation(input, &group, basis.is_some(), basis)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(selected))
+}
+
+/// Take the product of observable classes, not their feasible guard paths.
+/// The common case is one class per group: move those rows without copying.
+fn join_group_rows<T: Clone>(
+    mut prefixes: Vec<T>,
+    mut rows: Vec<T>,
+    mut join: impl FnMut(T, T) -> T,
+) -> Vec<T> {
+    match rows.pop() {
+        None => Vec::new(),
+        Some(last) if rows.is_empty() && prefixes.len() == 1 => {
+            let prefix = prefixes.pop().unwrap();
+            prefixes.push(join(prefix, last));
+            prefixes
+        }
+        Some(last) => {
+            let mut joined = Vec::with_capacity(prefixes.len() * (rows.len() + 1));
+            let mut prefixes = prefixes.into_iter().peekable();
+            while let Some(prefix) = prefixes.next() {
+                for row in &rows {
+                    joined.push(join(prefix.clone(), row.clone()));
+                }
+                if prefixes.peek().is_none() {
+                    joined.push(join(prefix, last));
+                    break;
+                }
+                joined.push(join(prefix, last.clone()));
+            }
+            joined
+        }
+    }
+}
+
+/// Identity guards narrow the holder before authority is read from its children.
+/// The unguarded capture may include read-only paths that cannot reach this write.
+fn project_permission_entry(
+    presentation: &GuardPresentation<'_, CallerMatch<'_, '_>>,
+    ports: &[typed::EntryPort],
+    port: typed::PortId,
+) -> Result<Option<EntryCapture>, BorrowCheckError> {
+    use typed::EntryPort;
+    if presentation.entries.is_empty() {
+        return Ok(None);
+    }
+    let matched = presentation.input;
+    let project = |entry: &EntryCapture, selector| {
+        capture_entry_edge(
+            matched.context,
+            matched.state,
+            matched.local_mutable,
+            entry,
+            selector,
+        )
+    };
+    match &ports[port.0 as usize] {
+        EntryPort::Edge(holder, selector) => {
+            let projected = project_permission_entry(presentation, ports, *holder)?;
+            projected
+                .as_ref()
+                .or_else(|| presentation.entries.get(holder))
+                .map(|entry| project(entry, *selector))
+                .transpose()
+        }
+        EntryPort::Value { parameter, path } => {
+            let Some((prefix, entry)) = presentation
+                .entries
+                .iter()
+                .filter_map(|(candidate, entry)| {
+                    let EntryPort::Value {
+                        parameter: root,
+                        path: prefix,
+                    } = &ports[candidate.0 as usize]
+                    else {
+                        return None;
+                    };
+                    (parameter == root && prefix.len() < path.len() && path.starts_with(prefix))
+                        .then_some((prefix.len(), entry))
+                })
+                .max_by_key(|(length, _)| *length)
+            else {
+                return Ok(None);
+            };
+            let mut selectors = path[prefix..].iter().copied();
+            let mut projected = project(entry, selectors.next().expect("strict prefix"))?;
+            for selector in selectors {
+                projected = project(&projected, selector)?;
+            }
+            Ok(Some(projected))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Unlike overlap reach, authority reach follows read-only arms. For a cell
+/// write the restriction is on the holder; the cell's old payload is irrelevant.
+fn visit_permission_reach(
+    matched: &CallerMatch<'_, '_>,
+    types: &ReachTypes,
+    bound: &typed::ReachBound,
+    entry: &EntryCapture,
+    permissions: &mut crate::compiler_frontend::analysis::borrow_checker::transfer::PermissionSink<
+        '_,
+    >,
+) -> Result<Option<Restriction>, BorrowCheckError> {
+    use typed::ReachKind;
+    let ty = required(entry.ty)?;
+    let includes = |ty| {
+        types[&ty]
+            .identity
+            .as_ref()
+            .is_some_and(|ty| bound.types.binary_search(ty).is_ok())
+    };
+    let mut restriction = None;
+    if bound.region != ReachKind::Referent
+        && includes(ty)
+        && let Some(address) = &entry.address
+    {
+        crate::compiler_frontend::analysis::borrow_checker::transfer::access::operands::record_cells(
+            matched.context,
+            matched.state,
+            permissions,
+            address.cells(),
+            address.holder_views(),
+            ty,
+        )?;
+        restriction = entry.authority.cell;
+    }
+    if bound.region == ReachKind::Cell || !types[&ty].allocation {
+        return Ok(restriction);
+    }
+    let mut pending = vec![(
+        ty,
+        entry.value.clone(),
+        entry.authority.referent,
+        Vec::new(),
+    )];
+    let mut visited = FxHashSet::default();
+    while let Some((ty, values, readonly, mut ancestry)) = pending.pop() {
+        let recursive = ancestry.contains(&ty);
+        if !recursive {
+            ancestry.push(ty);
+        }
+        let views: SmallSet<_> =
+            permissions
+                .as_ref()
+                .map_or_else(SmallSet::default, |(entries, _)| {
+                    values
+                        .views
+                        .iter()
+                        .copied()
+                        .filter(|view| entries.views.contains_key(view))
+                        .collect()
+                });
+        for value in values.values {
+            if !visited.insert((ty, value.id, value.writable, views.clone())) {
+                continue;
+            }
+            if bound.region == ReachKind::Referent && includes(ty) {
+                crate::compiler_frontend::analysis::borrow_checker::transfer::access::operands::record_referents(
+                    matched.context,
+                    matched.state,
+                    permissions,
+                    std::slice::from_ref(&value),
+                    &values.views,
+                    ty,
+                )?;
+                restriction = restriction.or(readonly);
+            }
+            for &(key, child) in &types[&ty].children {
+                if bound.region == ReachKind::EntryStructure && includes(child) {
+                    crate::compiler_frontend::analysis::borrow_checker::transfer::access::operands::record_cells(
+                        matched.context,
+                        matched.state,
+                        permissions,
+                        &[CellId::Projected(value.id, key)],
+                        &values.views,
+                        child,
+                    )?;
+                    restriction = restriction.or(readonly);
+                }
+                if types[&child].allocation
+                    && (!recursive || matched.state.alloc_group_is_explicit(value.id, key))
+                {
+                    let mut graph = ResolvedPlace::from_values(
+                        std::slice::from_ref(&value),
+                        values.views.clone(),
+                    );
+                    if let Some(readonly) = readonly {
+                        graph.readonly = true;
+                        graph.readonly_retained =
+                            readonly.kind == ReadOnlyAccess::RetainedReference;
+                        graph.readonly_source = readonly.source;
+                    }
+                    step_graph(matched.state, matched.local_mutable, &mut graph, key);
+                    let readonly =
+                        referent_restriction(matched.state, matched.local_mutable, &graph);
+                    pending.push((
+                        child,
+                        capture_graph_values(graph),
+                        readonly,
+                        ancestry.clone(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(restriction)
+}
+
+pub(in crate::compiler_frontend::analysis::borrow_checker) trait MatchInput {
+    fn state(&self) -> &BorrowState;
+    fn entry(&self, port: typed::PortId) -> Option<&EntryCapture>;
+    fn retained(&self, object: &typed::ObjectRef) -> Option<&EntryCapture>;
+    fn field(&self, holder: TypeId, selector: CallField) -> Option<FieldKey>;
+    #[cfg(test)]
+    fn uncertain_effects(&self, _clause: &typed::OpaqueClause) -> Option<&CapturedUncertainty> {
+        None
+    }
+    fn reach_layout(&self) -> Option<&ReachLayout> {
+        None
+    }
+    fn local_mutable(&self) -> &[bool] {
+        &[]
+    }
+
+    fn field_value_type(&self, _holder: TypeId, _selector: CallField) -> Option<TypeId> {
+        None
+    }
+    fn result_type(&self, _slot: usize) -> Option<TypeId> {
+        None
+    }
+}
+
+#[cfg(test)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) struct ExplicitMatchInput<'a> {
+    pub state: &'a BorrowState,
+    pub entries: &'a [EntryCapture],
+    pub retained: &'a [(typed::ObjectRef, EntryCapture)],
+    pub uncertainty: &'a [(typed::OpaqueClause, CapturedUncertainty)],
+}
+
+#[cfg(test)]
+impl MatchInput for ExplicitMatchInput<'_> {
+    fn state(&self) -> &BorrowState {
+        self.state
+    }
+
+    fn entry(&self, port: typed::PortId) -> Option<&EntryCapture> {
+        self.entries.get(port.0 as usize)
+    }
+
+    fn retained(&self, object: &typed::ObjectRef) -> Option<&EntryCapture> {
+        self.retained
+            .iter()
+            .find_map(|(key, value)| (key == object).then_some(value))
+    }
+
+    fn field(&self, _: TypeId, selector: CallField) -> Option<FieldKey> {
+        Some(match selector {
+            CallField::Field(ordinal) => FieldKey::Field(ordinal),
+            CallField::Payload { variant, field } => FieldKey::Payload { variant, field },
+            CallField::Elem => FieldKey::Elem,
+            CallField::MapKey => FieldKey::MapKey,
+        })
+    }
+
+    fn uncertain_effects(&self, clause: &typed::OpaqueClause) -> Option<&CapturedUncertainty> {
+        self.uncertainty
+            .iter()
+            .find_map(|(key, value)| (key == clause).then_some(value))
+    }
+}
+
+/// Keep independent supports separate; callers need not enumerate their product.
+pub(in crate::compiler_frontend::analysis::borrow_checker) type MatchedLane = Vec<MatchedStratum>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) struct MatchedStratum {
+    #[cfg(test)]
+    pub guard: Vec<typed::guard::Literal>,
+    pub components: InlineVec<MatchedComponent>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) struct MatchedComponent {
+    pub support: typed::SupportId,
+    pub alternatives: InlineVec<CapturedPost>,
+}
+
+#[cfg(test)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) fn match_typed_lane(
+    input: &impl MatchInput,
+    lane: &typed::lane::Lane,
+) -> Result<MatchedLane, InfrastructureFailure> {
+    match_selected_lane(
+        input,
+        lane,
+        None,
+        #[cfg(feature = "detailed_timers")]
+        None,
+    )
+}
+
+pub(super) fn selected_components<'a>(
+    product: &'a typed::lane::Product,
+    selection: Option<&'a [typed::SupportId]>,
+) -> impl Iterator<Item = &'a typed::lane::Component> {
+    product.components().iter().filter(move |component| {
+        selection.is_none_or(|supports| supports.contains(&component.support))
+    })
+}
+
+fn capture_row(
+    input: &impl MatchInput,
+    support: typed::SupportId,
+    post: &typed::Post,
+    isolate_results: bool,
+) -> Result<CapturedPost, InfrastructureFailure> {
+    #[cfg(feature = "benchmark_counters")]
+    add_frontend_counter(FrontendCounter::BorrowCapturePostVisits, 1);
+    let mut captured = capture_typed_post(input, post)?;
+    if isolate_results
+        && post.coverage == typed::Coverage::Complete
+        && let Some(layout) = input.reach_layout()
+    {
+        let results: Vec<_> = post
+            .results
+            .iter()
+            .filter_map(|(slot, value)| {
+                if !matches!(
+                    &value.source,
+                    typed::ValueSource::Allocation(typed::ObjectRef::Exact(_))
+                ) {
+                    return None;
+                }
+                input.result_type(*slot).map(|ty| (*slot, ty))
+            })
+            .collect();
+        if !results.is_empty() {
+            captured.result_views = Some(CorrelatedResultViews {
+                results,
+                row: input.state().call_view_row(post),
+                support,
+                layout: layout.clone(),
+            });
+        }
+    }
+    Ok(captured)
+}
+
+fn match_selected_lane(
+    input: &impl MatchInput,
+    lane: &typed::lane::Lane,
+    selection: Option<&[typed::SupportId]>,
+    #[cfg(feature = "detailed_timers")] timing: Option<BorrowTiming>,
+) -> Result<MatchedLane, InfrastructureFailure> {
+    let Some(groups) = relevant_caller_groups(input, lane, selection, None)? else {
+        return Ok(Vec::new());
+    };
+    let capture_group = |group: &typed::lane::Lane, dedup, strata: &mut MatchedLane| {
+        match_guard_group(
+            input,
+            group,
+            selection,
+            dedup,
+            strata,
+            #[cfg(feature = "detailed_timers")]
+            timing,
+        )
+    };
+    match groups {
+        InlineVec::Empty => Ok(vec![MatchedStratum {
+            #[cfg(test)]
+            guard: Vec::new(),
+            components: InlineVec::Empty,
+        }]),
+        InlineVec::One(group) => {
+            let mut strata = Vec::new();
+            capture_group(&group, false, &mut strata)?;
+            Ok(strata)
+        }
+        InlineVec::Many(groups) => {
+            let mut strata = vec![MatchedStratum {
+                #[cfg(test)]
+                guard: Vec::new(),
+                components: InlineVec::Empty,
+            }];
+            let mut result_owners = FxHashMap::default();
+            for group in groups {
+                let mut classes = Vec::new();
+                capture_group(&group, true, &mut classes)?;
+                if classes.is_empty() {
+                    return Ok(Vec::new());
+                }
+                for component in classes.iter().flat_map(|row| row.components.iter()) {
+                    for result in component.alternatives.iter().flat_map(|post| &post.results) {
+                        if result_owners
+                            .insert(result.slot, component.support)
+                            .is_some_and(|owner| owner != component.support)
+                        {
+                            return Err(allocation_error(
+                                "simultaneous typed posts produce the same result",
+                            ));
+                        }
+                    }
+                }
+                strata = join_group_rows(strata, classes, |mut left, right| {
+                    for component in right.components {
+                        left.components.push(component);
+                    }
+                    #[cfg(test)]
+                    left.guard.extend(right.guard);
+                    left
+                });
+            }
+            for row in &mut strata {
+                row.components
+                    .sort_unstable_by_key(|component| component.support);
+                #[cfg(test)]
+                row.guard.sort_unstable();
+                weaken_product_collisions(input.state(), &mut row.components);
+            }
+            Ok(strata)
+        }
+    }
+}
+
+fn match_guard_group(
+    input: &impl MatchInput,
+    lane: &typed::lane::Lane,
+    selection: Option<&[typed::SupportId]>,
+    dedup: bool,
+    strata: &mut MatchedLane,
+    #[cfg(feature = "detailed_timers")] timing: Option<BorrowTiming>,
+) -> Result<(), InfrastructureFailure> {
+    lane.visit_compatible(
+        |predicate| {
+            #[cfg(feature = "benchmark_counters")]
+            add_frontend_counter(FrontendCounter::BorrowMatcherGuardTests, 1);
+            observe_typed_guard(input, predicate)
+        },
+        |path, product| {
+            #[cfg(feature = "benchmark_counters")]
+            add_frontend_counter(FrontendCounter::BorrowMatcherProductVisits, 1);
+            if let Some(presentation) = guard_presentation(input, path, &[], false)? {
+                let mut components = {
+                    #[cfg(feature = "detailed_timers")]
+                    let _capture_timing = timing.map(|timing| {
+                        timing.start(
+                            TimingMetric::FrontendBorrowConvergeCapture,
+                            TimingMetric::FrontendGeneratedBorrowCapture,
+                        )
+                    });
+                    capture_product(
+                        &presentation,
+                        path,
+                        product,
+                        selection,
+                        dedup || !path.is_empty(),
+                    )?
+                };
+                if !dedup {
+                    weaken_product_collisions(input.state(), &mut components);
+                }
+                if !dedup || !strata.iter().any(|row| row.components == components) {
+                    strata.push(MatchedStratum {
+                        #[cfg(test)]
+                        guard: path.to_vec(),
+                        components,
+                    });
+                }
+            }
+            Ok(())
+        },
+    )
+}
+
+fn capture_product(
+    input: &GuardPresentation<'_, impl MatchInput>,
+    guard: &[typed::guard::Literal],
+    product: &typed::lane::Product,
+    selection: Option<&[typed::SupportId]>,
+    isolate_results: bool,
+) -> Result<InlineVec<MatchedComponent>, InfrastructureFailure> {
+    let mut components = InlineVec::Empty;
+    let mut first_result = None;
+    let mut result_owners = FxHashMap::default();
+    for component in selected_components(product, selection) {
+        let mut alternatives = InlineVec::Empty;
+        for (alternative, post) in component.alternatives.iter().enumerate() {
+            // Result ordinals cannot alias through actual substitution. Concrete
+            // storage collisions are checked after capture, where they can weaken.
+            for (slot, _) in &post.results {
+                let owner = (component.support, alternative);
+                let previous = match &mut first_result {
+                    None => {
+                        first_result = Some((*slot, owner));
+                        None
+                    }
+                    Some((first, previous)) if *first == *slot => {
+                        Some(std::mem::replace(previous, owner))
+                    }
+                    _ => result_owners.insert(*slot, owner),
+                };
+                if previous
+                    .is_some_and(|(owner, seen)| owner != component.support || seen == alternative)
+                {
+                    return Err(allocation_error(
+                        "simultaneous typed posts produce the same result",
+                    ));
+                }
+            }
+            let mut capture = |presentation: &GuardPresentation<'_, _>| {
+                let captured = capture_row(
+                    presentation,
+                    component.support,
+                    post,
+                    component.alternatives.len() > 1 || isolate_results,
+                )?;
+                alternatives.push(captured);
+                Ok(())
+            };
+            if guard.is_empty() {
+                capture(input)?;
+                continue;
+            }
+            let mut keys = Vec::new();
+            post.visit_entry_ports(true, &mut |port| {
+                for &(test, _) in guard {
+                    if let typed::guard::Predicate::Equal(kind, left, right) = test
+                        && (left == port || right == port)
+                    {
+                        keys.push((kind, port));
+                    }
+                }
+            });
+            keys.sort_unstable();
+            keys.dedup();
+            if keys.len() < 2 {
+                capture(input)?;
+                continue;
+            }
+            let choices: Vec<_> = keys
+                .into_iter()
+                .filter_map(|key @ (kind, port)| {
+                    let (candidates, complete) = observed_candidates(input.entry(port)?, kind);
+                    (complete && candidates.len() > 1).then_some((key, candidates))
+                })
+                .collect();
+            capture_joint_post(input, guard, &choices, &mut Vec::new(), false, &mut capture)?;
+        }
+        components.push(MatchedComponent {
+            support: component.support,
+            alternatives,
+        });
+    }
+    Ok(components)
+}
+
+pub(super) fn capture_joint_post<I: MatchInput>(
+    marginal: &GuardPresentation<'_, I>,
+    guard: &[typed::guard::Literal],
+    choices: &[(IdentityPort, Vec<Candidate>)],
+    fixed: &mut Vec<(IdentityPort, Candidate)>,
+    sparse: bool,
+    capture: &mut impl FnMut(&GuardPresentation<'_, I>) -> Result<(), InfrastructureFailure>,
+) -> Result<(), InfrastructureFailure> {
+    let Some(((key, candidates), remaining)) = choices.split_first() else {
+        return if fixed.is_empty() {
+            capture(marginal)
+        } else if let Some(joint) = guard_presentation(marginal.input, guard, fixed, sparse)? {
+            capture(&joint)
+        } else {
+            Ok(())
+        };
+    };
+    // Enumerate only identities read by this post, never the choices of an
+    // independent support. The guard still checks the unobserved identities.
+    for &candidate in candidates {
+        fixed.push((*key, candidate));
+        capture_joint_post(marginal, guard, remaining, fixed, sparse, capture)?;
+        fixed.pop();
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Candidate {
+    Wrapper(WrapperId),
+    Cell(CellId),
+    Allocation(AllocId),
+}
+
+pub(in crate::compiler_frontend::analysis::borrow_checker) struct GuardPresentation<'a, I> {
+    pub(super) input: &'a I,
+    pub(super) entries: FxHashMap<typed::PortId, EntryCapture>,
+}
+
+impl<I: MatchInput> GuardPresentation<'_, I> {
+    /// A presentation can restrict existing storage, but cannot invent a
+    /// binding or grant authority from an incomplete or family observation.
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn exact_conditions(
+        &self,
+    ) -> Option<InlineVec<GuardCondition>> {
+        let mut conditions = InlineVec::<GuardCondition>::Empty;
+        for (&port, selected) in &self.entries {
+            let original = self.input.entry(port)?;
+            if let Some(wrapper) = original.route_wrapper {
+                let state = self.input.state();
+                let binding = state.boundary_binding(wrapper);
+                let wrappers = (original.wrapper_coverage == Some(Coverage::Complete)
+                    && selected.wrapper_coverage == Some(Coverage::Complete)
+                    && selected.wrappers.as_slice().len() < original.wrappers.as_slice().len())
+                .then_some(selected.wrappers.as_slice());
+                let cells = original
+                    .address
+                    .as_ref()
+                    .zip(selected.address.as_ref())
+                    .and_then(|(before, after)| {
+                        (before.coverage == Coverage::Complete
+                            && after.coverage == Coverage::Complete
+                            && after.cells().len() < before.cells().len())
+                        .then_some(after.cells())
+                    });
+                if binding.coverage == Coverage::Complete && (wrappers.is_some() || cells.is_some())
+                {
+                    let allows = |target| {
+                        wrappers.is_none_or(|ids| match target {
+                            BindingTarget::OwnSlot => ids.contains(&wrapper),
+                            BindingTarget::Link(link) => ids.contains(&link),
+                            BindingTarget::Projected(..) => true,
+                        }) && cells.is_none_or(|cells| {
+                            state.binding_target_may_reach(wrapper, target, cells)
+                        })
+                    };
+                    let mut targets = binding
+                        .alternatives
+                        .iter()
+                        .filter(|alt| allows(alt.target))
+                        .map(|alt| alt.target)
+                        .peekable();
+                    targets.peek()?;
+                    if let Some(GuardCondition::Binding(_, old)) = conditions.iter_mut().find(|condition|
+                        matches!(condition, GuardCondition::Binding(owner, _) if *owner == wrapper))
+                    {
+                        *old = targets.filter(|id| old.as_slice().contains(id)).collect();
+                        if old.as_slice().is_empty() {
+                            return None;
+                        }
+                    } else if binding.alternatives.iter().any(|alt| !allows(alt.target)) {
+                        conditions.push(GuardCondition::Binding(wrapper, targets.collect()));
+                    }
+                }
+            }
+            if let [observed] = selected.value.alternatives.as_slice()
+                && observed.kind == PayloadKind::Scalar
+                && original.value.alternatives.len() > 1
+                && let Some(address) = &original.address
+                && let Some(cell) = address.definite()
+            {
+                let state = self.input.state();
+                let mut allowed: SmallSet<_> = state
+                    .scalar_cell_preimages(cell, address, observed)
+                    .collect();
+                if !allowed.as_slice().is_empty() {
+                    if let Some(GuardCondition::Scalar(_, old)) = conditions.iter_mut().find(|condition|
+                        matches!(condition, GuardCondition::Scalar(other, _) if *other == cell))
+                    {
+                        allowed = allowed.as_slice().iter().copied().filter(|index| old.as_slice().contains(index)).collect();
+                        if allowed.as_slice().is_empty() {
+                            return None;
+                        }
+                        *old = allowed;
+                    } else if allowed.as_slice().len() < state.value_cell(cell).len() {
+                        conditions.push(GuardCondition::Scalar(cell, allowed));
+                    }
+                }
+            }
+            if original.allocation_coverage != Some(Coverage::Complete)
+                || selected.allocation_coverage != Some(Coverage::Complete)
+                || original.value.values.len() <= selected.value.values.len()
+                || selected.value.values.is_empty()
+            {
+                continue;
+            }
+            let Some(cell) = original.address.as_ref().and_then(AddressSet::definite) else {
+                continue;
+            };
+            let ids = || selected.value.values.iter().map(|value| value.id);
+            if let Some(GuardCondition::Allocation(_, old)) = conditions.iter_mut().find(|condition|
+                matches!(condition, GuardCondition::Allocation(other, _) if *other == cell))
+            {
+                *old = ids().filter(|id| old.as_slice().contains(id)).collect();
+                if old.as_slice().is_empty() {
+                    return None;
+                }
+            } else {
+                conditions.push(GuardCondition::Allocation(cell, ids().collect()));
+            }
+        }
+        conditions.sort_unstable_by_key(GuardCondition::key);
+        Some(conditions)
+    }
+}
+
+impl<I: MatchInput> MatchInput for GuardPresentation<'_, I> {
+    fn state(&self) -> &BorrowState {
+        self.input.state()
+    }
+    fn entry(&self, port: typed::PortId) -> Option<&EntryCapture> {
+        self.entries.get(&port).or_else(|| self.input.entry(port))
+    }
+    fn retained(&self, object: &typed::ObjectRef) -> Option<&EntryCapture> {
+        self.input.retained(object)
+    }
+    fn field(&self, holder: TypeId, selector: CallField) -> Option<FieldKey> {
+        self.input.field(holder, selector)
+    }
+    #[cfg(test)]
+    fn uncertain_effects(&self, clause: &typed::OpaqueClause) -> Option<&CapturedUncertainty> {
+        self.input.uncertain_effects(clause)
+    }
+    fn reach_layout(&self) -> Option<&ReachLayout> {
+        self.input.reach_layout()
+    }
+    fn local_mutable(&self) -> &[bool] {
+        self.input.local_mutable()
+    }
+    fn field_value_type(&self, holder: TypeId, selector: CallField) -> Option<TypeId> {
+        self.input.field_value_type(holder, selector)
+    }
+    fn result_type(&self, slot: usize) -> Option<TypeId> {
+        self.input.result_type(slot)
+    }
+}
+
+pub(super) fn observed_candidates(
+    entry: &EntryCapture,
+    kind: typed::guard::IdentityKind,
+) -> (Vec<Candidate>, bool) {
+    use typed::guard::IdentityKind;
+    match kind {
+        IdentityKind::Wrapper => (
+            entry
+                .wrappers
+                .as_slice()
+                .iter()
+                .copied()
+                .map(Candidate::Wrapper)
+                .collect(),
+            entry.wrapper_coverage == Some(Coverage::Complete),
+        ),
+        IdentityKind::Cell => entry
+            .address
+            .as_ref()
+            .map_or((Vec::new(), false), |address| {
+                (
+                    address
+                        .cells()
+                        .iter()
+                        .copied()
+                        .map(Candidate::Cell)
+                        .collect(),
+                    address.coverage == Coverage::Complete,
+                )
+            }),
+        IdentityKind::Allocation => (
+            entry
+                .value
+                .values
+                .iter()
+                .map(|value| Candidate::Allocation(value.id))
+                .collect(),
+            !entry.value.values.is_empty() && entry.allocation_coverage == Some(Coverage::Complete),
+        ),
+    }
+}
+
+pub(super) fn has_identity_choices(entry: &EntryCapture, kind: typed::guard::IdentityKind) -> bool {
+    match kind {
+        typed::guard::IdentityKind::Wrapper => {
+            entry.wrapper_coverage == Some(Coverage::Complete)
+                && entry.wrappers.as_slice().len() > 1
+        }
+        typed::guard::IdentityKind::Cell => entry.address.as_ref().is_some_and(|address| {
+            address.coverage == Coverage::Complete && address.cells().len() > 1
+        }),
+        typed::guard::IdentityKind::Allocation => {
+            entry.allocation_coverage == Some(Coverage::Complete) && entry.value.values.len() > 1
+        }
+    }
+}
+
+pub(super) fn has_sparse_identity_choices(entry: &EntryCapture) -> bool {
+    has_identity_choices(entry, typed::guard::IdentityKind::Allocation)
+        || has_identity_choices(entry, typed::guard::IdentityKind::Cell)
+        || has_identity_choices(entry, typed::guard::IdentityKind::Wrapper)
+}
+
+fn has_no_caller_cell(entry: &EntryCapture) -> bool {
+    entry
+        .address
+        .as_ref()
+        .is_some_and(|address| address.coverage == Coverage::Complete && address.cells().is_empty())
+}
+
+fn same_candidate(state: &BorrowState, left: Candidate, right: Candidate) -> Option<bool> {
+    match (left, right) {
+        (Candidate::Wrapper(a), Candidate::Wrapper(b))
+        | (Candidate::Cell(CellId::Slot(a)), Candidate::Cell(CellId::Slot(b))) => {
+            if a != b {
+                Some(false)
+            } else {
+                a.is_singleton().then_some(true)
+            }
+        }
+        (Candidate::Cell(CellId::Projected(a, x)), Candidate::Cell(CellId::Projected(b, y))) => {
+            if x != y {
+                Some(false)
+            } else {
+                let identity =
+                    same_candidate(state, Candidate::Allocation(a), Candidate::Allocation(b));
+                if matches!(x, FieldKey::Elem | FieldKey::MapKey) && identity == Some(true) {
+                    None
+                } else {
+                    identity
+                }
+            }
+        }
+        (Candidate::Allocation(a), Candidate::Allocation(b)) => {
+            if a == b && state.alloc_singular(a) {
+                Some(true)
+            } else if !state.alloc_paths_may_share(&[a], &[], &[b], &[]) {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        _ => Some(false),
+    }
+}
+
+type IdentityPort = (typed::guard::IdentityKind, typed::PortId);
+
+pub(super) fn guard_presentation<'a, I: MatchInput>(
+    input: &'a I,
+    path: &[typed::guard::Literal],
+    fixed: &[(IdentityPort, Candidate)],
+    sparse: bool,
+) -> Result<Option<GuardPresentation<'a, I>>, InfrastructureFailure> {
+    if path.is_empty() && fixed.is_empty() {
+        return Ok(Some(GuardPresentation {
+            input,
+            entries: FxHashMap::default(),
+        }));
+    }
+    use typed::guard::Predicate;
+    let mut indices = FxHashMap::default();
+    let mut domains = Vec::new();
+    let mut equalities = Vec::new();
+    let mut unequal = FxHashSet::default();
+    for &(predicate, truth) in path {
+        let Predicate::Equal(kind, left, right) = predicate else {
+            continue;
+        };
+        if kind == typed::guard::IdentityKind::Cell
+            && (has_no_caller_cell(required(input.entry(left))?)
+                || has_no_caller_cell(required(input.entry(right))?))
+        {
+            if truth {
+                return Ok(None);
+            }
+            continue;
+        }
+        let a = (kind, left);
+        let b = (kind, right);
+        for key in [a, b] {
+            if let std::collections::hash_map::Entry::Vacant(index) = indices.entry(key) {
+                let (values, complete) = observed_candidates(required(input.entry(key.1))?, key.0);
+                let mut options: Vec<_> = values.into_iter().map(Some).collect();
+                if !complete {
+                    options.push(None);
+                }
+                index.insert(domains.len());
+                domains.push((key, options));
+            }
+        }
+        if truth {
+            equalities.push((a, b));
+        } else {
+            unequal.insert((a.min(b), a.max(b)));
+        }
+    }
+    fn leader(parent: &mut [usize], mut index: usize) -> usize {
+        while parent[index] != index {
+            parent[index] = parent[parent[index]];
+            index = parent[index];
+        }
+        index
+    }
+    let mut parents: Vec<_> = (0..domains.len()).collect();
+    let mut adjacent = vec![Vec::new(); domains.len()];
+    for (a, b) in equalities {
+        let (a, b) = (indices[&a], indices[&b]);
+        let x = leader(&mut parents, a);
+        let y = leader(&mut parents, b);
+        parents[y] = x;
+        adjacent[a].push(b);
+        adjacent[b].push(a);
+    }
+    // Substitution can name one caller cell through several callee ports.
+    // Even when its payload is only partially covered, two reads of that
+    // singular cell are not independent unknown allocations.
+    let mut observations = FxHashMap::default();
+    for (index, &((kind, port), _)) in domains.iter().enumerate() {
+        if kind != typed::guard::IdentityKind::Allocation {
+            continue;
+        }
+        let capture = required(input.entry(port))?;
+        let Some(cell) = capture.address.as_ref().and_then(AddressSet::definite) else {
+            continue;
+        };
+        let address = Candidate::Cell(cell);
+        if same_candidate(input.state(), address, address) != Some(true) {
+            continue;
+        }
+        if let Some(peer) = observations.insert(cell, index) {
+            let this = leader(&mut parents, index);
+            let other = leader(&mut parents, peer);
+            parents[this] = other;
+            adjacent[index].push(peer);
+            adjacent[peer].push(index);
+        }
+    }
+    for &(a, b) in &unequal {
+        let (a, b) = (indices[&a], indices[&b]);
+        adjacent[a].push(b);
+        adjacent[b].push(a);
+    }
+    let classes: Vec<_> = (0..domains.len())
+        .map(|i| leader(&mut parents, i))
+        .collect();
+    if unequal
+        .iter()
+        .any(|&(a, b)| classes[indices[&a]] == classes[indices[&b]])
+    {
+        return Ok(None);
+    }
+    let mut groups = FxHashMap::<usize, Vec<IdentityPort>>::default();
+    for (at, (key, _)) in domains.iter().enumerate() {
+        groups.entry(classes[at]).or_default().push(*key);
+    }
+    // Ask whether a candidate extends to a feasible presentation, rather than
+    // materialising the product of choices from independent identity classes.
+    for group in groups.values().filter(|group| group.len() > 1) {
+        let witnesses: Vec<_> = group
+            .iter()
+            .flat_map(|key| domains[indices[key]].1.iter().copied().flatten())
+            .collect();
+        for key in group {
+            let values = &mut domains[indices[key]].1;
+            if values.contains(&None) {
+                for &witness in &witnesses {
+                    if !values.contains(&Some(witness)) {
+                        values.push(Some(witness));
+                    }
+                }
+            }
+        }
+    }
+    for &(key, candidate) in fixed {
+        domains[indices[&key]]
+            .1
+            .retain(|value| *value == Some(candidate));
+    }
+    let compatible = |a: IdentityPort, left, b: IdentityPort, right| {
+        let equal = classes[indices[&a]] == classes[indices[&b]];
+        let distinct = unequal.contains(&(a.min(b), a.max(b)));
+        match (left, right) {
+            (Some(left), Some(right)) => {
+                let same = same_candidate(input.state(), left, right);
+                !(equal && same == Some(false) || distinct && same == Some(true))
+            }
+            (Some(candidate), None) | (None, Some(candidate)) => {
+                !equal || same_candidate(input.state(), candidate, candidate) != Some(true)
+            }
+            (None, None) => true,
+        }
+    };
+    fn feasible(
+        domains: &[(IdentityPort, Vec<Option<Candidate>>)],
+        remaining: &[usize],
+        chosen: &mut Vec<(IdentityPort, Option<Candidate>)>,
+        compatible: &impl Fn(IdentityPort, Option<Candidate>, IdentityPort, Option<Candidate>) -> bool,
+    ) -> bool {
+        let Some((&index, rest)) = remaining.split_first() else {
+            return true;
+        };
+        let (port, values) = &domains[index];
+        values.iter().copied().any(|candidate| {
+            if !chosen
+                .iter()
+                .all(|&(peer, value)| compatible(*port, candidate, peer, value))
+            {
+                return false;
+            }
+            chosen.push((*port, candidate));
+            let found = feasible(domains, rest, chosen, compatible);
+            chosen.pop();
+            found
+        })
+    }
+    let mut entries = FxHashMap::default();
+    let mut included = vec![false; domains.len()];
+    let mut chosen = Vec::new();
+    let mut peers = Vec::new();
+    for start in 0..domains.len() {
+        if std::mem::replace(&mut included[start], true) {
+            continue;
+        }
+        let mut component = vec![start];
+        let mut next = 0;
+        while let Some(&index) = component.get(next) {
+            for &peer in &adjacent[index] {
+                if !std::mem::replace(&mut included[peer], true) {
+                    component.push(peer);
+                }
+            }
+            next += 1;
+        }
+        if !feasible(&domains, &component, &mut chosen, &compatible) {
+            return Ok(None);
+        }
+        for &index in &component {
+            let ((kind, port), candidates) = &domains[index];
+            // A covered peer is a feasibility witness, not a proof of the
+            // missing route. Do not mint its storage or permissions.
+            if sparse && candidates.contains(&None) {
+                continue;
+            }
+            peers.clear();
+            peers.extend(component.iter().copied().filter(|&peer| peer != index));
+            let allowed: Vec<_> = candidates
+                .iter()
+                .copied()
+                .filter(|&candidate| {
+                    chosen.push(((*kind, *port), candidate));
+                    let found = feasible(&domains, &peers, &mut chosen, &compatible);
+                    chosen.pop();
+                    found
+                })
+                .collect();
+            let complete = !allowed.contains(&None);
+            let entry = entries
+                .entry(*port)
+                .or_insert_with(|| input.entry(*port).unwrap().clone());
+            match kind {
+                typed::guard::IdentityKind::Wrapper => {
+                    entry.wrappers =
+                        SmallSet::from_iter(allowed.iter().filter_map(|value| match value {
+                            Some(Candidate::Wrapper(wrapper)) => Some(*wrapper),
+                            _ => None,
+                        }));
+                    entry.wrapper_coverage = Some(if complete {
+                        Coverage::Complete
+                    } else {
+                        Coverage::Partial
+                    });
+                }
+                typed::guard::IdentityKind::Cell => {
+                    let address = entry
+                        .address
+                        .get_or_insert_with(|| AddressSet::from_cells([], Coverage::Partial));
+                    address.restrict_cells(
+                        allowed.iter().filter_map(|value| match value {
+                            Some(Candidate::Cell(cell)) => Some(*cell),
+                            _ => None,
+                        }),
+                        complete,
+                        input.state(),
+                    );
+                }
+                typed::guard::IdentityKind::Allocation => {
+                    let ids: FxHashSet<_> = allowed
+                        .iter()
+                        .filter_map(|value| match value {
+                            Some(Candidate::Allocation(id)) => Some(*id),
+                            _ => None,
+                        })
+                        .collect();
+                    let permitted = entry.writable == Some(true);
+                    entry.value.values.retain(|value| ids.contains(&value.id));
+                    entry.value.views.retain(|&view| {
+                        ids.iter().any(|&id| {
+                            input
+                                .state()
+                                .alloc_paths_may_share(&[id], &[], &[view], &[])
+                        })
+                    });
+                    entry
+                        .value
+                        .alternatives
+                        .retain(|alternative| match alternative.kind {
+                            PayloadKind::Allocation(value) => ids.contains(&value.id),
+                            PayloadKind::Unknown => !complete,
+                            _ => false,
+                        });
+                    for id in ids {
+                        if !entry.value.values.iter().any(|value| value.id == id) {
+                            entry.value.values.push(StoredValue {
+                                id,
+                                writable: permitted,
+                            });
+                        }
+                    }
+                    entry.allocation_coverage = Some(if complete {
+                        Coverage::Complete
+                    } else {
+                        Coverage::Partial
+                    });
+                    if !complete
+                        && !entry
+                            .value
+                            .alternatives
+                            .iter()
+                            .any(|alt| alt.kind == PayloadKind::Unknown)
+                    {
+                        entry
+                            .value
+                            .alternatives
+                            .extend(entry.value.values.iter().copied().map(allocation_alt));
+                        entry
+                            .value
+                            .alternatives
+                            .push(ValueAlt::plain(PayloadKind::Unknown));
+                        canonicalise_capture(&mut entry.value);
+                    }
+                }
+            }
+        }
+    }
+    if sparse {
+        return Ok(Some(GuardPresentation { input, entries }));
+    }
+    // Equal case-split operands can have different representatives in the
+    // caller's allocation quotient. Retain both representatives, without
+    // manufacturing a singleton or deriving permission from the other route.
+    for group in groups.values().filter(|group| group.len() > 1) {
+        if group[0].0 != typed::guard::IdentityKind::Allocation {
+            continue;
+        }
+        let ids: FxHashSet<_> = group
+            .iter()
+            .flat_map(|&(_, port)| entries[&port].value.values.iter().map(|value| value.id))
+            .collect();
+        if ids.len() < 2 {
+            continue;
+        }
+        for &(_, port) in group {
+            let entry = entries.get_mut(&port).unwrap();
+            let carried = entry.value.values.len();
+            for &id in &ids {
+                if !entry.value.values.iter().any(|value| value.id == id) {
+                    entry.value.values.push(StoredValue {
+                        id,
+                        writable: entry.writable == Some(true),
+                    });
+                }
+            }
+            if entry.value.values.len() != carried {
+                entry.allocation_coverage = Some(Coverage::Partial);
+                entry
+                    .value
+                    .alternatives
+                    .extend(entry.value.values.iter().copied().map(allocation_alt));
+                canonicalise_capture(&mut entry.value);
+            }
+        }
+    }
+    for &(predicate, truth) in path {
+        let port = match predicate {
+            Predicate::Role(port, _)
+            | Predicate::Writable(port)
+            | Predicate::DerivedFrom(port, _) => port,
+            _ => continue,
+        };
+        let holder = match predicate {
+            Predicate::DerivedFrom(_, holder) => entries
+                .get(&holder)
+                .or_else(|| input.entry(holder))
+                .and_then(|entry| match entry.wrappers.as_slice() {
+                    [wrapper]
+                        if entry.wrapper_coverage == Some(Coverage::Complete)
+                            && wrapper.is_singleton() =>
+                    {
+                        Some(*wrapper)
+                    }
+                    _ => None,
+                }),
+            _ => None,
+        };
+        let entry = entries
+            .entry(port)
+            .or_insert_with(|| input.entry(port).unwrap().clone());
+        match predicate {
+            Predicate::Role(_, role) if truth => entry.role = Some(role),
+            Predicate::Role(..) => {
+                let mut possible = [
+                    typed::guard::Role::Slot,
+                    typed::guard::Role::WholeAlias,
+                    typed::guard::Role::ProjectedAlias,
+                ]
+                .into_iter()
+                .filter(|&role| !path.contains(&(Predicate::Role(port, role), false)));
+                if let Some(role) = possible.next()
+                    && possible.next().is_none()
+                {
+                    entry.role = Some(role);
+                }
+            }
+            Predicate::Writable(_) => {
+                entry.writable = Some(truth);
+                if !truth {
+                    entry.value.restrict_permission(true);
+                } else if entry.value.values.iter().any(|value| value.writable) {
+                    entry.value.values.retain(|value| value.writable);
+                    entry.value.alternatives.retain(|alt| {
+                        !matches!(alt.kind, PayloadKind::Allocation(value) if !value.writable)
+                    });
+                }
+            }
+            Predicate::DerivedFrom(..) => {
+                if let Some(wrapper) = holder {
+                    if truth {
+                        entry.derivation = Some(wrapper);
+                    } else if entry.derivation == Some(wrapper) {
+                        entry.derivation = None;
+                    }
+                    if wrapper.age == WrapperAge::Current
+                        && let Some(roots) = &mut entry.derivation_roots
+                    {
+                        if truth {
+                            roots.insert(wrapper.local);
+                        } else {
+                            roots.remove(wrapper.local);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(Some(GuardPresentation { input, entries }))
+}
+
+pub(super) fn required<T>(capture: Option<T>) -> Result<T, InfrastructureFailure> {
+    capture.ok_or_else(|| allocation_error("typed call capture is missing a required observation"))
+}
+
+pub(in crate::compiler_frontend::analysis::borrow_checker) fn observe_typed_guard(
+    input: &impl MatchInput,
+    predicate: typed::guard::Predicate,
+) -> Result<Option<bool>, InfrastructureFailure> {
+    use typed::guard::{IdentityKind, Predicate};
+    let entry = |port| required(input.entry(port));
+    let meaning = match predicate {
+        Predicate::Role(port, role) => entry(port)?.role.map(|actual| actual == role),
+        Predicate::Writable(port) => entry(port)?.writable,
+        Predicate::DerivedFrom(value, holder) => {
+            let value = entry(value)?;
+            let holder = entry(holder)?;
+            match holder.wrappers.as_slice() {
+                [wrapper]
+                    if holder.wrapper_coverage == Some(Coverage::Complete)
+                        && wrapper.is_singleton() =>
+                {
+                    if wrapper.age == WrapperAge::Current
+                        && value
+                            .derivation_roots
+                            .as_ref()
+                            .is_some_and(|roots| roots.contains(wrapper.local))
+                    {
+                        Some(true)
+                    } else {
+                        value.derivation.map(|source| source == *wrapper)
+                    }
+                }
+                _ => None,
+            }
+        }
+        Predicate::Equal(kind, left, right) => {
+            let (left, right) = (entry(left)?, entry(right)?);
+            if left
+                .ty
+                .zip(right.ty)
+                .is_some_and(|(left, right)| left != right)
+            {
+                return Ok(Some(false));
+            }
+            match kind {
+                IdentityKind::Wrapper => {
+                    if left.wrapper_coverage != Some(Coverage::Complete)
+                        || right.wrapper_coverage != Some(Coverage::Complete)
+                    {
+                        return Ok(None);
+                    }
+                    match (left.wrappers.as_slice(), right.wrappers.as_slice()) {
+                        ([a], [b]) if a.is_singleton() && b.is_singleton() => Some(a == b),
+                        (a, b) if !a.iter().any(|id| b.contains(id)) => Some(false),
+                        _ => None,
+                    }
+                }
+                IdentityKind::Cell if has_no_caller_cell(left) || has_no_caller_cell(right) => {
+                    Some(false)
+                }
+                IdentityKind::Cell => match (
+                    left.address.as_ref().and_then(AddressSet::definite),
+                    right.address.as_ref().and_then(AddressSet::definite),
+                ) {
+                    (Some(a), Some(b)) if a == b => Some(true),
+                    (Some(CellId::Slot(_)), Some(_)) | (Some(_), Some(CellId::Slot(_))) => {
+                        Some(false)
+                    }
+                    (Some(CellId::Projected(a, ka)), Some(CellId::Projected(b, kb))) => (ka != kb
+                        || !input.state().alloc_paths_may_share(&[a], &[], &[b], &[]))
+                    .then_some(false),
+                    _ => None,
+                },
+                IdentityKind::Allocation => {
+                    if left.allocation_coverage != Some(Coverage::Complete)
+                        || right.allocation_coverage != Some(Coverage::Complete)
+                    {
+                        None
+                    } else {
+                        let a: Vec<_> = left.value.values.iter().map(|value| value.id).collect();
+                        let b: Vec<_> = right.value.values.iter().map(|value| value.id).collect();
+                        if matches!((&a[..], &b[..]), ([a], [b]) if a == b && input.state().alloc_singular(*a))
+                        {
+                            Some(true)
+                        } else if !a.is_empty()
+                            && !b.is_empty()
+                            && !input.state().alloc_paths_may_share(
+                                &a,
+                                &left.value.views,
+                                &b,
+                                &right.value.views,
+                            )
+                        {
+                            Some(false)
+                        } else {
+                            None
+                        }
+                    }
+                }
+            }
+        }
+    };
+    Ok(meaning)
+}
+
+pub(super) fn capture_typed_post(
+    input: &impl MatchInput,
+    post: &typed::Post,
+) -> Result<CapturedPost, InfrastructureFailure> {
+    use typed::{BindingPost, CellPost, FamilyPost};
+    let mut capture = CapturedPost::default();
+    for (target, edit) in &post.bindings {
+        let target = resolve_object(input, target)?;
+        let Some((&last, earlier)) = target.wrappers.as_slice().split_last() else {
+            // A direct projection or rvalue has no caller binding to rebind.
+            continue;
+        };
+        let mut roots = None;
+        let update = match edit {
+            BindingPost::OwnSlot => BindingEdit::Slot,
+            BindingPost::Link(source, route) => {
+                let source = resolve_object(input, source)?;
+                roots.clone_from(&source.roots);
+                let dependencies = capture_dependencies(input, &route.dependencies)?;
+                let mut routes = source.address.clone();
+                if let Some(addresses) = &mut routes {
+                    addresses.add_retained_dependencies(&dependencies);
+                } else if !dependencies.is_empty() {
+                    return Err(allocation_error(
+                        "retained link dependency has no captured route",
+                    ));
+                }
+                let origin = capture_origin(input, route.access.derived_from.as_ref())?;
+                let writable = source.writable == Some(true)
+                    && route.access.restriction != Some(typed::Permission::ReadOnly);
+                if source.wrappers.as_slice().is_empty()
+                    && source.role == Some(typed::guard::Role::ProjectedAlias)
+                {
+                    BindingEdit::Projected {
+                        addresses: required(routes)?,
+                        writable,
+                        origin,
+                    }
+                } else {
+                    BindingEdit::Link {
+                        targets: source.wrappers.clone(),
+                        coverage: source.wrapper_coverage.unwrap_or(Coverage::Partial),
+                        origin,
+                        writable,
+                        routes,
+                    }
+                }
+            }
+            BindingPost::Projected(cell, route) => {
+                let (mut addresses, writable) = resolve_cell(input, cell)?;
+                let projected: Vec<_> = addresses
+                    .cells()
+                    .iter()
+                    .copied()
+                    .filter(|cell| matches!(cell, CellId::Projected(..)))
+                    .collect();
+                if projected.len() != addresses.cells().len() {
+                    if projected.is_empty() && addresses.coverage == Coverage::Complete {
+                        return Err(allocation_error("a projected binding has only owned slots"));
+                    }
+                    addresses.restrict_cells(projected, false, input.state());
+                }
+                let dependencies = capture_dependencies(input, &route.dependencies)?;
+                addresses.add_retained_dependencies(&dependencies);
+                BindingEdit::Projected {
+                    addresses,
+                    writable: writable
+                        && route.access.restriction != Some(typed::Permission::ReadOnly),
+                    origin: capture_origin(input, route.access.derived_from.as_ref())?,
+                }
+            }
+        };
+        let unique = target.wrapper_coverage == Some(Coverage::Complete) && earlier.is_empty();
+        let mut capture_binding = |wrapper: WrapperId, update, roots| {
+            let exact = unique && wrapper.is_singleton();
+            capture.bindings.push(CapturedBinding {
+                target: wrapper,
+                update,
+                replace: if exact {
+                    Replacement::Must
+                } else {
+                    Replacement::May
+                },
+                roots,
+            });
+        };
+        for &wrapper in earlier {
+            capture_binding(wrapper, update.clone(), roots.clone());
+        }
+        capture_binding(last, update, roots);
+    }
+    for (cell, edit) in &post.cells {
+        let address = resolve_writable_cell(input, cell)?;
+        let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
+        let mut value = CapturedValue::default();
+        let mut roots = None;
+        for alternative in values {
+            if let Some(alternative) = alternative {
+                let source = capture_typed_value(input, alternative)?;
+                union_optional_roots(&mut roots, source.roots);
+                merge_capture(&mut value, source.value);
+            } else {
+                value
+                    .alternatives
+                    .push(ValueAlt::plain(PayloadKind::Absent));
+            }
+        }
+        let state = input.state();
+        if matches!(cell, typed::CellPort::Terminal(_)) && state.has_dependency_carriers() {
+            // Whole-place scalar writes keep lookup loans; projected writes replace
+            // the old payload. A scalar entry witness is not a caller's lookup loan.
+            for alternative in value
+                .alternatives
+                .iter_mut()
+                .filter(|alternative| alternative.kind == PayloadKind::Scalar)
+            {
+                alternative.deps.extend(
+                    address
+                        .cells()
+                        .iter()
+                        .copied()
+                        .filter(|cell| matches!(cell, CellId::Slot(_)))
+                        .flat_map(|cell| state.value_cell(cell))
+                        .flat_map(|old| &old.deps)
+                        .filter(|dependency| {
+                            dependency
+                                .entries
+                                .as_slice()
+                                .iter()
+                                .any(|&id| state.entry_scalar_source(id).is_none())
+                        })
+                        .cloned(),
+                );
+                alternative.deps.sort_unstable();
+                alternative.deps.dedup();
+            }
+        }
+        canonicalise_capture(&mut value);
+        let store = match edit {
+            CellPost::Replace(_) => TypedStore::replace_cells(address, value),
+            CellPost::WeakJoin(_) => TypedStore::write_cells(address, value),
+        }
+        .with_explicit_slot_payload();
+        let store = if let Some(roots) = roots {
+            store.with_slot_roots(roots)
+        } else {
+            store
+        };
+        let edit = match cell {
+            typed::CellPort::Edge(holder, _) if holder.is_family() => {
+                CapturedEdit::RouteCell(store)
+            }
+            _ => CapturedEdit::Cell(store),
+        };
+        capture.edits.push(edit);
+    }
+    for (family, edit) in &post.families {
+        let holder = resolve_object(input, &family.receiver)?;
+        let key = required(input.field(required(holder.ty)?, family.selector))?;
+        let (receivers, coverage) = writable_holders(input, holder)?;
+        let (FamilyPost::Extend(members) | FamilyPost::ReplaceAll(members)) = edit;
+        let replace = match edit {
+            FamilyPost::Extend(_) => Replacement::May,
+            FamilyPost::ReplaceAll(_) => Replacement::Must,
+        };
+        let mut captured = Vec::with_capacity(members.len());
+        for (member, occurrence) in members {
+            captured.push(FamilyMember {
+                value: capture_typed_value(input, member)?.value,
+                at_most_once: *occurrence == typed::Occurrence::AtMostOnce,
+            });
+        }
+        let edit = if family.receiver.is_family() {
+            CapturedEdit::RouteFamily {
+                receivers,
+                key,
+                members: captured,
+            }
+        } else {
+            CapturedEdit::Family {
+                receivers,
+                coverage,
+                key,
+                replace,
+                members: captured,
+            }
+        };
+        capture.edits.push(edit);
+    }
+    for (slot, descriptor) in &post.results {
+        let mut result = capture_typed_value(input, descriptor)?;
+        result.slot = *slot;
+        capture.results.push(result);
+    }
+    if let typed::Coverage::Unresolved(clauses) = &post.coverage {
+        capture.uncertainty = Some(Box::new(capture_uncertainty(input, clauses)?));
+    }
+    Ok(capture)
+}
+
+pub(super) fn resolve_object<'a>(
+    input: &'a impl MatchInput,
+    object: &typed::ObjectRef,
+) -> Result<&'a EntryCapture, InfrastructureFailure> {
+    required(match object {
+        typed::ObjectRef::Entry(port) => input.entry(*port),
+        _ => input.retained(object),
+    })
+}
+
+pub(super) fn resolve_cell(
+    input: &impl MatchInput,
+    cell: &typed::CellPort,
+) -> Result<(AddressSet, bool), InfrastructureFailure> {
+    use typed::CellPort;
+    match cell {
+        CellPort::Terminal(port) => {
+            let entry = required(input.entry(*port))?;
+            Ok((
+                required(entry.address.as_ref())?.clone(),
+                entry.writable == Some(true),
+            ))
+        }
+        CellPort::Slot(wrapper) => {
+            let entry = resolve_object(input, wrapper)?;
+            Ok((
+                AddressSet::from_cells(
+                    entry.wrappers.as_slice().iter().copied().map(CellId::Slot),
+                    entry.wrapper_coverage.unwrap_or(Coverage::Partial),
+                )
+                .with_singleton_proof(),
+                entry.writable == Some(true),
+            ))
+        }
+        CellPort::Edge(holder, selector) => {
+            let entry = resolve_object(input, holder)?;
+            let field = required(input.field(required(entry.ty)?, *selector))?;
+            let cells = entry
+                .value
+                .values
+                .iter()
+                .map(|value| value.id)
+                .chain(
+                    entry
+                        .value
+                        .views
+                        .iter()
+                        .copied()
+                        .filter(|_| entry.value.values.is_empty()),
+                )
+                .map(|id| CellId::Projected(id, field));
+            let mut addresses = AddressSet::from_cells(
+                cells,
+                entry.allocation_coverage.unwrap_or(Coverage::Partial),
+            );
+            if matches!(addresses.cells(), [CellId::Projected(holder, _)] if input.state().alloc_singular(*holder))
+            {
+                addresses = addresses.with_singleton_proof();
+            }
+            Ok((
+                addresses,
+                entry.writable == Some(true) && !entry.value.readonly(),
+            ))
+        }
+    }
+}
+
+fn capture_derivation(
+    input: &impl MatchInput,
+    derivation: Option<&typed::Derivation>,
+) -> Result<Option<WrapperId>, InfrastructureFailure> {
+    Ok(match derivation {
+        None => None,
+        Some(typed::Derivation::Entry(port)) => required(input.entry(*port))?.derivation,
+        Some(typed::Derivation::Retained(object)) => {
+            let holder = resolve_object(input, object)?;
+            match holder.wrappers.as_slice() {
+                [wrapper]
+                    if holder.wrapper_coverage == Some(Coverage::Complete)
+                        && wrapper.is_singleton() =>
+                {
+                    Some(*wrapper)
+                }
+                _ => None,
+            }
+        }
+    })
+}
+
+fn capture_origin(
+    input: &impl MatchInput,
+    derivation: Option<&typed::Derivation>,
+) -> Result<Option<Origin>, InfrastructureFailure> {
+    Ok(match derivation {
+        None => None,
+        Some(typed::Derivation::Entry(port)) => required(input.entry(*port))?.origin,
+        Some(typed::Derivation::Retained(object)) => {
+            let holder = resolve_object(input, object)?;
+            let wrapper = capture_derivation(input, derivation)?;
+            holder
+                .origin
+                .filter(|origin| Some(origin.wrapper) == wrapper)
+        }
+    })
+}
+
+pub(super) fn capture_dependencies(
+    input: &impl MatchInput,
+    dependencies: &[typed::ReceiverDependency],
+) -> Result<DependencySet, InfrastructureFailure> {
+    let mut lowered = Vec::with_capacity(dependencies.len());
+    for dependency in dependencies {
+        let mut coverage = Coverage::Complete;
+        let mut receivers = Vec::new();
+        match dependency {
+            typed::ReceiverDependency::Known(objects) => {
+                for object in objects {
+                    let entry = resolve_object(input, object)?;
+                    if entry.allocation_coverage != Some(Coverage::Complete) {
+                        coverage = Coverage::Partial;
+                    }
+                    receivers.extend(entry.value.values.iter().map(|value| value.id));
+                }
+            }
+            typed::ReceiverDependency::Unresolved(bound) => {
+                coverage = Coverage::Partial;
+                visit_bound_values(input, bound, |_, capture| {
+                    receivers.extend(capture.values.iter().map(|value| value.id));
+                })?;
+            }
+        }
+        lowered.push(ReceiverDependency {
+            entries: SmallSet::from_iter(receivers),
+            coverage,
+        });
+    }
+    lowered.sort_unstable();
+    lowered.dedup();
+    Ok(lowered)
+}
+
+fn capture_typed_value(
+    input: &impl MatchInput,
+    descriptor: &typed::ValueRef,
+) -> Result<CapturedResult, InfrastructureFailure> {
+    use typed::{ScalarSource, ScalarSourceBound, ValueSource};
+    let mut transported = None;
+    let mut value = match &descriptor.source {
+        ValueSource::Allocation(object) => {
+            let source = resolve_object(input, object)?;
+            transported = Some(source);
+            source.value.clone()
+        }
+        ValueSource::Scalar(ScalarSource::EntryValue(port)) => {
+            let source = required(input.entry(*port))?;
+            transported = Some(source);
+            CapturedValue {
+                alternatives: source.value.alternatives.clone(),
+                ..Default::default()
+            }
+            .into_scalar()
+        }
+        ValueSource::Scalar(ScalarSource::Independent) => captured_scalar(Vec::new()),
+        ValueSource::Scalar(ScalarSource::Unresolved(bound)) => {
+            let mut dependencies = Vec::new();
+            match bound {
+                ScalarSourceBound::Values(ports) => {
+                    for &port in ports {
+                        input.state().extend_possible_dependencies(
+                            &required(input.entry(port))?.value,
+                            &mut dependencies,
+                        );
+                    }
+                }
+                ScalarSourceBound::Reach(bound) => {
+                    visit_bound_values(input, bound, |_, value| {
+                        input
+                            .state()
+                            .extend_possible_dependencies(value, &mut dependencies);
+                    })?;
+                }
+            }
+            dependencies.sort_unstable();
+            dependencies.dedup();
+            captured_scalar(dependencies)
+        }
+    };
+    if matches!(descriptor.source, ValueSource::Scalar(_)) && value.alternatives.is_empty() {
+        value
+            .alternatives
+            .push(ValueAlt::plain(PayloadKind::Scalar));
+    }
+    let dependencies = capture_dependencies(input, &descriptor.dependencies)?;
+    if !dependencies.is_empty() {
+        if value.alternatives.is_empty() {
+            value
+                .alternatives
+                .extend(value.values.iter().copied().map(allocation_alt));
+            if value.alternatives.is_empty() {
+                value
+                    .alternatives
+                    .push(ValueAlt::plain(PayloadKind::Unknown));
+            }
+        }
+        for alternative in &mut value.alternatives {
+            if alternative.kind != PayloadKind::Absent {
+                alternative.deps.extend_from_slice(&dependencies);
+                alternative.deps.sort_unstable();
+                alternative.deps.dedup();
+            }
+        }
+    }
+    value.restrict_permission(descriptor.access.restriction == Some(typed::Permission::ReadOnly));
+    canonicalise_capture(&mut value);
+    let derivation = match descriptor.access.derived_from.as_ref() {
+        Some(derivation) => {
+            capture_derivation(input, Some(derivation))?.map(CapturedDerivation::Wrapper)
+        }
+        None => transported.and_then(|source| {
+            source
+                .derivation_roots
+                .clone()
+                .map(CapturedDerivation::Roots)
+                .or_else(|| source.derivation.map(CapturedDerivation::Wrapper))
+        }),
+    };
+    Ok(CapturedResult {
+        slot: 0,
+        value,
+        roots: transported.and_then(|source| source.roots.clone()),
+        explicit_slot_payload: true,
+        derivation,
+    })
+}
+
+pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn merge_capture(
+    target: &mut CapturedValue,
+    mut source: CapturedValue,
+) {
+    if target.views.is_empty() && !source.views.is_empty() {
+        target
+            .views
+            .extend(target.values.iter().map(|value| value.id));
+    } else if !target.views.is_empty() && source.views.is_empty() {
+        source
+            .views
+            .extend(source.values.iter().map(|value| value.id));
+    }
+    if source.alternatives.is_empty() {
+        target
+            .alternatives
+            .extend(source.values.iter().copied().map(allocation_alt));
+    } else {
+        target.alternatives.extend(source.alternatives);
+    }
+    target.values.extend(source.values);
+    target.views.extend(source.views);
+}
+
+pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn canonicalise_capture(
+    value: &mut CapturedValue,
+) {
+    value.values.sort_unstable();
+    value.values.dedup();
+    value.views.sort_unstable();
+    value.views.dedup();
+    value.alternatives.sort_unstable();
+    value.alternatives.dedup();
+}

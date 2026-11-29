@@ -893,15 +893,16 @@ fn editing_a_body_resets_all_reverse_dependants_before_extraction() {
 
 #[test]
 fn i7_resultless_guarded_gate_weakens_structural_reach() {
-    use crate::compiler_frontend::analysis::borrow_checker::{
-        engine::replay_sparse_call,
-        state::{
-            BorrowState,
-            allocation_layer::bindings::BindingSpec,
-            allocation_layer::identity::{CellId, WrapperId},
-        },
-        transfer::typed_call::{boundary_child, capture_boundary_value},
-        transfer::{OperationView, SparseBlockView, transfer_sparse_block},
+    use crate::compiler_frontend::analysis::borrow_checker::state::BorrowState;
+    use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::bindings::BindingSpec;
+    use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::{
+        CellId, WrapperId,
+    };
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_capture::boundary_child;
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::access::layer::capture_boundary_value;
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::replay_sparse_call;
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::{
+        OperationView, SparseBlockView, transfer_sparse_block,
     };
     use crate::compiler_frontend::hir::hir_side_table::CallOperandDispatch;
     use crate::compiler_frontend::public_call_summary::typed::guard::{
@@ -1189,13 +1190,11 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
 
 #[test]
 fn i7_rvalue_terminal_does_not_remove_a_returning_presentation() {
-    use crate::compiler_frontend::analysis::borrow_checker::{
-        state::{
-            BorrowState, allocation_layer::bindings::BindingSpec,
-            allocation_layer::identity::WrapperId,
-        },
-        transfer::{OperationView, typed_call::capture_boundary_value},
-    };
+    use crate::compiler_frontend::analysis::borrow_checker::state::BorrowState;
+    use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::bindings::BindingSpec;
+    use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::WrapperId;
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::OperationView;
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::access::layer::capture_boundary_value;
     use crate::compiler_frontend::public_call_summary::typed::guard::{
         Guard, IdentityKind, Predicate,
     };
@@ -1358,10 +1357,11 @@ fn i7_rvalue_terminal_does_not_remove_a_returning_presentation() {
 
 #[test]
 fn i7_uniform_reach_widening_preserves_exact_downstream_replacements() {
-    use crate::compiler_frontend::analysis::borrow_checker::{
-        state::{BorrowState, CapturedValue, StoredValue, store::TypedStore},
-        transfer::typed_call::boundary_child,
+    use crate::compiler_frontend::analysis::borrow_checker::state::store::TypedStore;
+    use crate::compiler_frontend::analysis::borrow_checker::state::{
+        BorrowState, CapturedValue, StoredValue,
     };
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_capture::boundary_child;
     use crate::compiler_frontend::public_call_summary::typed::guard::{
         Guard, IdentityKind, Predicate,
     };

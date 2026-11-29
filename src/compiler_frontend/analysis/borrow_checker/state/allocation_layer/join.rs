@@ -14,7 +14,7 @@ use super::graph::Edge;
 use super::identity::{CellId, WrapperAge, is_call_view_base};
 use super::publication::{Observation, normalize_observation};
 use super::sharing::SharingLayer;
-use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::AccessFootprint;
+use crate::compiler_frontend::analysis::borrow_checker::transfer::access::overlap::AccessFootprint;
 use std::collections::BTreeSet;
 
 impl AllocationLayer {

@@ -382,12 +382,13 @@ fn captured_option_payload_and_new_stored_subtree_keep_distinct_store_coordinate
         layout::UNKNOWN_ORDER_KEY,
         store::TypedStore,
     };
-    use crate::compiler_frontend::analysis::borrow_checker::transfer::typed_call::{
-        EntryCapture, ExplicitMatchInput, match_typed_lane,
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::OperationView;
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_capture::EntryCapture;
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_match::{
+        ExplicitMatchInput, match_typed_lane,
     };
-    use crate::compiler_frontend::analysis::borrow_checker::{
-        engine::apply_captured_call_batch,
-        transfer::{CapturedCallBatch, CapturedDestination, OperationView},
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::{
+        CapturedCallBatch, CapturedDestination, apply_captured_call_batch,
     };
     use crate::compiler_frontend::canonical_type_identity::{
         CanonicalBuiltinType, CanonicalTypeIdentity,

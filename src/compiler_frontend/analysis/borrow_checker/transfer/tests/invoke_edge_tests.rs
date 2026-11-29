@@ -16,10 +16,12 @@ use crate::compiler_frontend::hir::ids::{BlockId, HirNodeId, LocalId};
 use crate::compiler_frontend::hir::numeric::LoopStepFailureCause;
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 
-use super::apply_captured_call_batch;
-use crate::compiler_frontend::analysis::borrow_checker::transfer::{
-    CapturedCallBatch, CapturedDestination, CapturedDetachment, OperationView,
-    typed_call::{CapturedEdit, CapturedLane, CapturedPost, CapturedResult, CapturedUncertainty},
+use crate::compiler_frontend::analysis::borrow_checker::transfer::OperationView;
+use crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_opaque::CapturedUncertainty;
+use crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::apply_captured_call_batch;
+use crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::{
+    CapturedCallBatch, CapturedDestination, CapturedDetachment, CapturedEdit, CapturedLane,
+    CapturedPost, CapturedResult,
 };
 
 fn call_batch(post: CapturedPost, destinations: Vec<CapturedDestination>) -> CapturedCallBatch {
@@ -95,9 +97,8 @@ fn invoke_replay_states_keep_arrival_order_and_reject_exact_duplicates() {
 
 #[test]
 fn retirement_skips_carrier_snapshot_only_when_the_carrier_is_unchanged() {
-    use crate::compiler_frontend::analysis::borrow_checker::{
-        state::SmallSet, transfer::facts::ValueObservations,
-    };
+    use crate::compiler_frontend::analysis::borrow_checker::state::SmallSet;
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::observations::ValueObservations;
 
     let mut entry = BorrowState::new_uninitialized(3);
     for index in 0..3 {
@@ -525,8 +526,9 @@ fn mixed_lane_unknown_starts_at_its_own_prefix() {
 #[test]
 fn family_replacement_replays_clear_only_and_refill_in_both_lane_orders() {
     use crate::compiler_frontend::analysis::borrow_checker::state::SmallSet;
-    use crate::compiler_frontend::analysis::borrow_checker::transfer::typed_call::{
-        EntryCapture, ExplicitMatchInput, match_typed_lane,
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_capture::EntryCapture;
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_match::{
+        ExplicitMatchInput, match_typed_lane,
     };
     use crate::compiler_frontend::datatypes::ids::TypeId;
     use crate::compiler_frontend::public_call_summary::{
@@ -785,7 +787,7 @@ fn typed_receive_uses_predecessor_address_and_follows_callee_writes() {
     use crate::compiler_frontend::analysis::borrow_checker::state::{
         allocation_layer::bindings::BindingSpec, allocation_layer::publication::Replacement,
     };
-    use crate::compiler_frontend::analysis::borrow_checker::transfer::typed_call::{
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::{
         BindingEdit, CapturedBinding,
     };
     let (layout, _) = invoke_fixture(5);
@@ -917,9 +919,8 @@ fn native_call_batch(
 }
 #[test]
 fn native_result_publication_preserves_receipts_on_immediate_and_invoke_paths() {
-    use crate::compiler_frontend::analysis::borrow_checker::{
-        state::SmallSet, transfer::facts::ObservationBoundary,
-    };
+    use crate::compiler_frontend::analysis::borrow_checker::state::SmallSet;
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::observations::ObservationBoundary;
     let (layout, _) = invoke_fixture(3);
     let view = OperationView::from_layout(&layout);
     for update in [false, true] {
@@ -1414,8 +1415,9 @@ fn invoke_success_observes_entry_member_and_rebases_lookup_payload() {
 
 #[test]
 fn held_operands_merge_by_outcome_and_survive_retirement() {
-    use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::{
-        AccessFootprint, HeldCallOperand, PlaceUse,
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::access::operand_index::HeldCallOperand;
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::access::overlap::{
+        AccessFootprint, PlaceUse,
     };
     use crate::compiler_frontend::hir::statements::{CallOperandKey, CallOperandSiteId};
     let key = CallOperandKey {

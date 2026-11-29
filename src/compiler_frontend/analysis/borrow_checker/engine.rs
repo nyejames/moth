@@ -4,36 +4,32 @@
 //! WHY: separating the algorithm from the module seam keeps `mod.rs` a structural map and makes
 //!      the engine independently readable.
 
+use super::BorrowCheckError;
+use super::diagnostics::BorrowDiagnostics;
 use super::return_alias::index::SparseFunction;
 use super::return_alias::support::ProjectedSupport;
-use crate::borrow_log;
-use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
-use crate::compiler_frontend::analysis::borrow_checker::diagnostics::BorrowDiagnostics;
-use crate::compiler_frontend::analysis::borrow_checker::state::{
-    BorrowState, LocalState, SmallSet,
-    allocation_layer::identity::{AllocId, CellId, WrapperId},
-    allocation_layer::retirement::AllocationRetirement,
-    layout::{FunctionLayout, OrderKey},
-    roots::RootSet,
-    store::TypedStore,
+use super::state::allocation_layer::identity::{AllocId, CellId};
+use super::state::layout::{FunctionLayout, OrderKey};
+use super::state::store::TypedStore;
+use super::state::{BorrowState, LocalState};
+use super::transfer::access::overlap::{AccessFootprint, PlaceUse};
+use super::transfer::call_publication::{
+    CapturedCallBatch, CapturedLane, apply_captured_call_batch_from, replay_sparse_call,
 };
-use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::{
-    AccessFootprint, Carrier, Demand, ObservationBoundary, ObservationCheckpoint, PlaceUse,
-    ValueFactBuffer, ValueObservations,
+use super::transfer::facts::{Carrier, Demand, ValueFactBuffer};
+use super::transfer::observations::{
+    ObservationBoundary, ObservationCheckpoint, ValueObservations,
 };
-use crate::compiler_frontend::analysis::borrow_checker::transfer::typed_call::{
-    CallMatchSite, CapturedLane, CapturedPosts, SparseTuple, has_effects, visit_sparse_call,
+use super::transfer::{
+    BlockTransferStats, BorrowTransferContext, InlineVec, InvokeTransfer, OperationView,
+    ReplayStates, transfer_block,
 };
-use crate::compiler_frontend::analysis::borrow_checker::transfer::{
-    BlockTransferStats, BorrowTransferContext, CapturedCallBatch, CapturedDestination,
-    CapturedDetachment, InlineVec, InvokeTransfer, OperationView, ReplayStates, SparseCall,
-    transfer_block,
-};
-use crate::compiler_frontend::analysis::borrow_checker::types::{
+use super::types::{
     BorrowAnalysis, BorrowCheckReport, BorrowCheckStats, BorrowDropSite, BorrowDropSiteKind,
     FunctionBorrowSummary, LocalMode, OptionalTransferStatus, StatementBorrowFact,
     TerminatorBorrowFact, ValueBorrowFact,
 };
+use crate::borrow_log;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalTypeIdentity, CanonicalTypeProjectionContext, project_type_id_to_canonical_identity,
 };
@@ -62,7 +58,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 #[cfg(test)]
 use std::cell::RefCell;
-use std::collections::{BTreeSet, BinaryHeap, VecDeque, hash_map::Entry};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, BinaryHeap, VecDeque};
 use std::rc::Rc;
 
 #[cfg(test)]
@@ -772,7 +769,7 @@ impl<'a> BorrowChecker<'a> {
                 let invoke_lane = invoked.then(|| [&invoke.success, &invoke.error][edge_index]);
                 if block_stats.diverges
                     || invoke_lane.is_some_and(|lane| lane.unreachable)
-                    || !super::transfer::access::option_edge_is_possible(
+                    || !crate::compiler_frontend::analysis::borrow_checker::transfer::access::layer::option_edge_is_possible(
                         OperationView::from_layout(layout),
                         &output_state,
                         &self.module.expressions,
@@ -1348,7 +1345,7 @@ impl<'a> BorrowChecker<'a> {
             if lane.as_ref().is_some_and(|lane| lane.unreachable) {
                 return Ok(());
             }
-            if !super::transfer::access::option_edge_is_possible(
+            if !crate::compiler_frontend::analysis::borrow_checker::transfer::access::layer::option_edge_is_possible(
                 source.view,
                 &state,
                 &self.module.expressions,
@@ -1844,340 +1841,6 @@ fn merge_value_facts(
             Entry::Vacant(vacant) => {
                 vacant.insert(fact);
             }
-        }
-    }
-}
-
-/// Apply each exact caller-observed tuple to the same call predecessor.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn replay_sparse_call(
-    context: &BorrowTransferContext<'_>,
-    block: BlockId,
-    exits: &[CallOperandSiteId],
-    view: OperationView<'_>,
-    batch: SparseCall,
-    outcomes: &[usize],
-    order: OrderKey,
-    state: Rc<BorrowState>,
-    mut deliver: impl FnMut(Rc<BorrowState>),
-    #[cfg(feature = "detailed_timers")] timing: Option<super::transfer::BorrowTiming>,
-) -> Result<(), BorrowCheckError> {
-    let apply =
-        |mut branch: Rc<BorrowState>,
-         tuple: SparseTuple,
-         destinations: InlineVec<CapturedDestination>|
-         -> Result<_, crate::compiler_frontend::compiler_errors::InfrastructureFailure> {
-            if !tuple.conditions.is_empty() {
-                let incoming = Rc::make_mut(&mut branch);
-                for condition in tuple.conditions {
-                    condition.apply(incoming);
-                }
-            }
-            if branch.has_call_operand_exits(exits) {
-                Rc::make_mut(&mut branch).close_call_operand_sites(exits);
-            }
-            if !outcomes.is_empty() || !destinations.is_empty() || has_effects(&tuple.posts) {
-                apply_captured_call_batch_from(
-                    view,
-                    Cow::Owned(CapturedCallBatch {
-                        post: tuple.posts,
-                        destinations,
-                        member_reads: Demand::default(),
-                        checkpoints: Vec::new(),
-                        detachment: None,
-                    }),
-                    outcomes.iter().copied(),
-                    order,
-                    Rc::make_mut(&mut branch),
-                    #[cfg(feature = "detailed_timers")]
-                    timing,
-                )?;
-            }
-            Ok(branch)
-        };
-    let mut pending = None;
-    visit_sparse_call(
-        CallMatchSite {
-            context,
-            state: &state,
-            operations: view,
-            block,
-            order,
-        },
-        &batch,
-        |next| {
-            if let Some(previous) = pending.replace(next) {
-                deliver(apply(
-                    Rc::clone(&state),
-                    previous,
-                    batch.destinations.clone(),
-                )?);
-            }
-            Ok(())
-        },
-    )?;
-    if let Some(last) = pending {
-        deliver(apply(state, last, batch.destinations)?);
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-pub(super) fn apply_captured_call_batch(
-    view: OperationView<'_>,
-    batch: CapturedCallBatch<impl CapturedPosts>,
-    outcomes: impl IntoIterator<Item = usize>,
-    order: OrderKey,
-    state: &mut BorrowState,
-) -> Result<ValueObservations, crate::compiler_frontend::compiler_errors::InfrastructureFailure> {
-    apply_captured_call_batch_from(
-        view,
-        Cow::Owned(batch),
-        outcomes,
-        order,
-        state,
-        #[cfg(feature = "detailed_timers")]
-        None,
-    )
-}
-
-/// Apply the captures of one selected outcome and no effects from its sibling.
-/// Reads use entry coordinates; a receiving destination never supplies a
-/// source for another captured operation.
-pub(super) fn apply_captured_call_batch_from<P: CapturedPosts>(
-    view: OperationView<'_>,
-    batch: Cow<'_, CapturedCallBatch<P>>,
-    outcomes: impl IntoIterator<Item = usize>,
-    order: OrderKey,
-    state: &mut BorrowState,
-    #[cfg(feature = "detailed_timers")] timing: Option<super::transfer::BorrowTiming>,
-) -> Result<ValueObservations, crate::compiler_frontend::compiler_errors::InfrastructureFailure> {
-    if batch
-        .post
-        .posts()
-        .flat_map(|post| &post.results)
-        .any(|result| result.slot >= batch.destinations.len())
-    {
-        return Err(
-            crate::compiler_frontend::public_call_summary::allocation_error(
-                "typed call result has no receiving destination",
-            ),
-        );
-    }
-    #[cfg(feature = "detailed_timers")]
-    let _publication_timing = timing.map(|timing| {
-        timing.start(
-            TimingMetric::FrontendBorrowConvergePublication,
-            TimingMetric::FrontendGeneratedBorrowPublication,
-        )
-    });
-    let layout = view;
-    let mut observations = ValueObservations::default();
-    let (mut post, mut destinations, mut detachment) = match batch {
-        Cow::Owned(batch) => {
-            for checkpoint in batch.checkpoints {
-                observations.split(ObservationBoundary::Checkpoint(checkpoint));
-            }
-            observations.tail.read(batch.member_reads);
-            (
-                Cow::Owned(batch.post),
-                Cow::Owned(batch.destinations),
-                batch.detachment.map(Cow::Owned),
-            )
-        }
-        Cow::Borrowed(batch) => {
-            for checkpoint in &batch.checkpoints {
-                observations.split(ObservationBoundary::Checkpoint(checkpoint.clone()));
-            }
-            observations.tail.read(batch.member_reads.clone());
-            (
-                Cow::Borrowed(&batch.post),
-                Cow::Borrowed(&batch.destinations),
-                batch.detachment.as_ref().map(Cow::Borrowed),
-            )
-        }
-    };
-    let mut retired = SmallSet::Empty;
-    // Include immediate definitions as well as the predecessor's invoke outcomes.
-    let slots = 0..destinations.len();
-    let retirement_order = outcomes.into_iter().map(Ok).chain(slots.map(Err));
-    for next in retirement_order {
-        let index = match next {
-            Ok(index) => index,
-            Err(slot) => match destinations[slot] {
-                CapturedDestination::Define(index) => index,
-                CapturedDestination::Update { .. } => continue,
-            },
-        };
-        if retired.as_slice().binary_search(&index).is_ok() {
-            continue;
-        }
-        retired.insert(index);
-        let wrapper = WrapperId::current(index);
-        let retained = post.posts().any(|post| post.names_wrapper(wrapper))
-            || destinations.iter().any(|destination| {
-                matches!(destination, CapturedDestination::Update { address, .. }
-                    if address.cells().contains(&CellId::Slot(wrapper)))
-            });
-        if !retained
-            && layout.local_first_write_order[index] == order
-            && state.can_publish_first_definition(index)
-            && !post.posts().any(|post| post.names_current_allocation(state, index))
-            && !destinations.iter().any(|destination| {
-                matches!(destination, CapturedDestination::Update { address, .. }
-                    if address.captures_current(index, |id| state.is_current_allocation_of(id, index)))
-            })
-        {
-            continue;
-        }
-        let before = observations.before_retirement(state, index, true);
-        if retained {
-            state.retain_captured_wrapper(index);
-        }
-        let retirement = state.retire_binding_allocation(index, order);
-        state.update_local_state(index, LocalState::uninit(layout.local_count()));
-        observations.after_retirement(before, state, retirement);
-        post.to_mut().remap(state, retirement);
-        remap_receivers(&mut destinations, &mut detachment, state, retirement);
-    }
-
-    let (mut results, receipt) = P::apply_capture(post, state, layout.local_mutable, order)?;
-    observations.publish(receipt);
-    // Native definitions can implicitly observe allocations that receiving
-    // updates retire. Install those observers before freezing the old contents.
-    if results.len() > 1 && !results[0].explicit_slot_payload {
-        let is_update = |slot| matches!(destinations[slot], CapturedDestination::Update { .. });
-        if results
-            .windows(2)
-            .any(|pair| is_update(pair[0].slot) && !is_update(pair[1].slot))
-        {
-            results.sort_unstable_by_key(|result| (is_update(result.slot), result.slot));
-        }
-    }
-    let mut receiving = results.into_iter();
-    let mut detached_result = None;
-    while let Some(mut result) = receiving.next() {
-        let replaced_slot = match &destinations[result.slot] {
-            CapturedDestination::Define(_) => None,
-            CapturedDestination::Update { address, .. } => address.definite(),
-        };
-        if let Some(CellId::Slot(wrapper)) = replaced_slot
-            && !wrapper.is_call_owned()
-            && layout.local_has_in_place_mutation_surface[wrapper.local]
-        {
-            // Replacing an owned value retires its allocation, not the slot.
-            let before = observations.before_retirement(state, wrapper.local, false);
-            let retirement = state.retire_slot_value(wrapper.local, order);
-            observations.after_retirement(before, state, retirement);
-            result.remap(state, retirement);
-            for pending in receiving.as_mut_slice() {
-                pending.remap(state, retirement);
-            }
-            remap_receivers(&mut destinations, &mut detachment, state, retirement);
-        }
-        let (actor, address, definition) = match &destinations[result.slot] {
-            CapturedDestination::Define(index) => {
-                let local = if result.explicit_slot_payload {
-                    LocalState::slot(layout.local_count())
-                } else {
-                    LocalState::slot_from_value_roots(
-                        result
-                            .roots
-                            .take()
-                            .unwrap_or_else(|| RootSet::empty(layout.local_count())),
-                    )
-                };
-                state.update_local_state(*index, local);
-                // A native definition without a payload denotes the implicit
-                // slot. An update with that same value still publishes a write.
-                if !result.explicit_slot_payload && result.value.is_empty() {
-                    continue;
-                }
-                (*index, Cow::Owned(state.resolve_cells(*index)), true)
-            }
-            CapturedDestination::Update { actor, address } => {
-                (*actor, Cow::Borrowed(address), false)
-            }
-        };
-        use super::transfer::typed_call::CapturedDerivation;
-        let derivation = match result.derivation {
-            Some(CapturedDerivation::Roots(roots)) => roots,
-            source => {
-                let mut roots = RootSet::empty(layout.local_count());
-                if let Some(CapturedDerivation::Wrapper(wrapper)) = source
-                    && wrapper.local < layout.local_count()
-                    && retired.as_slice().binary_search(&wrapper.local).is_err()
-                {
-                    roots.insert(wrapper.local);
-                }
-                roots
-            }
-        };
-        let slot = match address.definite() {
-            Some(CellId::Slot(wrapper)) if !wrapper.is_call_owned() => wrapper.local,
-            _ => actor,
-        };
-        let readonly = result.value.readonly();
-        if detachment
-            .as_ref()
-            .is_some_and(|removal| removal.result == Some(result.slot))
-        {
-            detached_result = match address.definite() {
-                Some(CellId::Slot(wrapper))
-                    if wrapper.age
-                        == super::state::allocation_layer::identity::WrapperAge::Current =>
-                {
-                    Some(wrapper.local)
-                }
-                _ => None,
-            };
-        }
-        let mut store =
-            TypedStore::receive_result(address.into_owned(), result.value, actor, readonly);
-        if result.explicit_slot_payload {
-            store = store.with_explicit_slot_payload();
-        }
-        if result.explicit_slot_payload || !definition {
-            store = store.with_slot_roots(
-                result
-                    .roots
-                    .unwrap_or_else(|| RootSet::empty(layout.local_count())),
-            );
-        }
-        observations.publish(state.publish_store(&store));
-        state.mark_slot_derivation(slot, derivation);
-    }
-    if let Some(detachment) = detachment {
-        // Removal observes the newly installed receiver before detaching it.
-        observations.publish(state.remove_alloc_element(
-            &detachment.holders,
-            detachment.map,
-            detached_result,
-        ));
-    }
-    observations.prune_retired_wrappers(state);
-    Ok(observations)
-}
-
-fn remap_receivers(
-    destinations: &mut Cow<'_, InlineVec<CapturedDestination>>,
-    detachment: &mut Option<Cow<'_, CapturedDetachment>>,
-    state: &BorrowState,
-    retirement: AllocationRetirement,
-) {
-    if destinations
-        .iter()
-        .any(|destination| matches!(destination, CapturedDestination::Update { .. }))
-    {
-        for destination in destinations.to_mut().iter_mut() {
-            if let CapturedDestination::Update { address, .. } = destination {
-                address.remap_allocations(state, retirement);
-            }
-        }
-    }
-    if let Some(detachment) = detachment {
-        for holder in &mut detachment.to_mut().holders {
-            retirement.remap_id(state, holder);
         }
     }
 }
