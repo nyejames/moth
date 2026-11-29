@@ -1,0 +1,1112 @@
+//! Project and replay predecessor supports, including live call effects.
+
+#[cfg(test)]
+#[path = "tests/support.rs"]
+mod tests;
+
+use super::export::{
+    BoundaryExport, BoundaryResult, boundary_value_alternatives, scalar_boundary_sources,
+    visit_boundary_rows,
+};
+use super::index::{LinearReplay, SparseFunction};
+use super::is_heap;
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::bindings::BindingSpec;
+use crate::compiler_frontend::analysis::borrow_checker::state::layout::{
+    OrderKey, UNKNOWN_ORDER_KEY,
+};
+use crate::compiler_frontend::analysis::borrow_checker::state::roots::RootSet;
+use crate::compiler_frontend::analysis::borrow_checker::state::store::TypedStore;
+use crate::compiler_frontend::analysis::borrow_checker::state::{BorrowState, CapturedValue};
+use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics::CallReturns;
+use crate::compiler_frontend::analysis::borrow_checker::transfer::typed_call::{
+    BoundaryChoice, EntryCapture, boundary_child, boundary_choice, capture_boundary_value,
+    capture_local_value_port,
+};
+use crate::compiler_frontend::analysis::borrow_checker::transfer::{
+    InlineVec, OperationView, SparseBlockView,
+};
+use crate::compiler_frontend::analysis::borrow_checker::{
+    BorrowCheckError, BorrowChecker, state, transfer,
+};
+use crate::compiler_frontend::hir::functions::HirFunction;
+use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
+use crate::compiler_frontend::hir::ids::{BlockId, LocalId};
+use crate::compiler_frontend::hir::terminators::HirTerminator;
+#[cfg(feature = "benchmark_counters")]
+use crate::compiler_frontend::instrumentation::frontend_counters::{
+    FrontendCounter, add_frontend_counter,
+};
+use crate::compiler_frontend::public_call_summary::typed::{
+    EntryPort, PortId, Predicate, Role, SupportId,
+};
+use crate::compiler_frontend::public_call_summary::{CallField, PublicCallParameterAccess, typed};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+#[derive(Default)]
+struct LinearEvents {
+    retained: BTreeSet<usize>,
+    permissions: BTreeSet<typed::PermissionRequirement>,
+    conditioned_permissions: BTreeSet<typed::PermissionRequirement>,
+    returning_conditions: BTreeMap<typed::Lane, typed::Lane>,
+    after_call: Option<typed::Lane>,
+}
+
+#[derive(Default)]
+struct LinearTrace(BTreeMap<(OrderKey, SupportId), LinearEvents>);
+
+impl LinearTrace {
+    fn finish(
+        self,
+        checker: &BorrowChecker<'_>,
+        retained: &mut BTreeSet<usize>,
+        permissions: &mut BTreeSet<typed::PermissionRequirement>,
+    ) -> Result<(), BorrowCheckError> {
+        let mut prefix = typed::Lane::Returning(typed::Product::default());
+        let mut events = self.0.into_iter().peekable();
+        while let Some(&((order, _), _)) = events.peek() {
+            let mut calls = InlineVec::Empty;
+            let mut conditioned = Vec::new();
+            let mut conditions = BTreeMap::new();
+            while let Some(((_, support), effects)) =
+                events.next_if(|((site, _), _)| *site == order)
+            {
+                retained.extend(effects.retained);
+                if !effects.permissions.is_empty() {
+                    let condition =
+                        (!matches!(prefix, typed::Lane::Returning(_))).then(|| prefix.clone());
+                    permissions.extend(effects.permissions.into_iter().map(|mut requirement| {
+                        requirement.prefix.clone_from(&condition);
+                        requirement
+                    }));
+                }
+                if let Some(after) = effects.after_call {
+                    calls.push((support, after));
+                }
+                conditioned.extend(effects.conditioned_permissions);
+                for (source, caller) in effects.returning_conditions {
+                    let current = conditions.entry(source).or_insert(typed::Lane::Bottom);
+                    *current = current.union(&caller);
+                }
+            }
+            for mut requirement in conditioned {
+                let Some(source) = requirement.prefix.take() else {
+                    unreachable!("conditioned permission has a source prefix");
+                };
+                let mut inherited = prefix.clone();
+                let mut missing = false;
+                source.visit_factors(|factor| {
+                    if let Some(caller) = conditions.get(factor) {
+                        inherited = inherited.append_reach(caller.clone());
+                    } else {
+                        missing = true;
+                    }
+                });
+                if missing {
+                    return Err(checker.diagnostics.internal_error(
+                        "Projected call permission did not replay its returning condition",
+                    ));
+                }
+                if inherited.can_return() {
+                    requirement.prefix =
+                        (!matches!(inherited, typed::Lane::Returning(_))).then_some(inherited);
+                    permissions.insert(requirement);
+                }
+            }
+            // All projections of one dispatch execute before any of its
+            // returning conditions gates the following statement.
+            if calls.iter().any(|(_, lane)| !lane.can_return()) {
+                break;
+            }
+            // A component's later returning class already implies its earlier
+            // classes. Keeping the prefix shared also retains every other
+            // returning component without materialising their paths.
+            for (_, after) in calls {
+                prefix = prefix.append_reach(after);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn predicate_port(predicate: Predicate) -> PortId {
+    match predicate {
+        Predicate::Equal(_, port, _)
+        | Predicate::Role(port, _)
+        | Predicate::Writable(port)
+        | Predicate::DerivedFrom(port, _) => port,
+    }
+}
+
+pub(in crate::compiler_frontend::analysis::borrow_checker) struct ProjectedSupport<'a> {
+    function: &'a SparseFunction,
+    pub(super) support: SupportId,
+    barriers: BTreeSet<usize>,
+    visibility: FxHashMap<BlockId, RootSet>,
+    last_use: Vec<usize>,
+    replay_retirements: Vec<usize>,
+    entry_roots: Option<RootSet>,
+    #[cfg(test)]
+    compress: bool,
+    local_ids: Vec<LocalId>,
+    pub(super) local_indices: FxHashMap<LocalId, usize>,
+    pub(super) mutable: Vec<bool>,
+    heap: Vec<bool>,
+    first_write: Vec<i32>,
+}
+
+struct EntryProjection<'a> {
+    layout: ProjectedSupport<'a>,
+    alias_anchors: InlineVec<(usize, usize, Role)>,
+}
+
+fn visit_entry_roles<E>(
+    remaining: &[(PortId, usize)],
+    roles: &mut Vec<(PortId, usize, Role)>,
+    visit: &mut impl FnMut(&[(PortId, usize, Role)]) -> Result<(), E>,
+) -> Result<(), E> {
+    let Some((&(port, parameter), remaining)) = remaining.split_first() else {
+        return visit(roles);
+    };
+    for role in [Role::Slot, Role::WholeAlias, Role::ProjectedAlias] {
+        roles.push((port, parameter, role));
+        visit_entry_roles(remaining, roles, visit)?;
+        roles.pop();
+    }
+    Ok(())
+}
+
+fn visit_entry_identities<E>(
+    remaining: &[Predicate],
+    literals: &mut Vec<typed::Literal>,
+    visit: &mut impl FnMut(typed::Guard) -> Result<(), E>,
+) -> Result<(), E> {
+    let Some((&predicate, remaining)) = remaining.split_first() else {
+        return match typed::Guard::new(literals.iter().copied()) {
+            Some(guard) => {
+                #[cfg(feature = "benchmark_counters")]
+                add_frontend_counter(FrontendCounter::BorrowEntryGuardPresentations, 1);
+                visit(guard)
+            }
+            None => Ok(()),
+        };
+    };
+    if typed::Guard::implied_by(literals, predicate).is_some() {
+        return visit_entry_identities(remaining, literals, visit);
+    }
+    for truth in [false, true] {
+        literals.push((predicate, truth));
+        visit_entry_identities(remaining, literals, visit)?;
+        literals.pop();
+    }
+    Ok(())
+}
+
+impl SparseFunction {
+    pub(in super::super) fn evaluate_canonical(
+        &self,
+        checker: &BorrowChecker<'_>,
+        function: &HirFunction,
+    ) -> Result<typed::TypedCallAllocationFacts, BorrowCheckError> {
+        let mut may_retain = BTreeSet::new();
+        let mut trace = LinearTrace::default();
+        let context = checker.transfer_context(function.id);
+        let has_mutable_formals = checker.public_call_summaries[&function.id]
+            .parameters
+            .iter()
+            .any(|parameter| parameter.access == PublicCallParameterAccess::Mutable);
+        let mut lanes = [Vec::new(), Vec::new()];
+        let mut permissions = BTreeSet::new();
+        let mut roles = Vec::new();
+        for &support in &self.replay_supports {
+            let observations = self.observations.get(&support);
+            let wrappers = observations.map_or(&[][..], |entry| entry.wrappers.as_slice());
+            let mut identities = observations.map_or(&[][..], |entry| entry.identities.as_slice());
+            let prepared = self
+                .linear
+                .as_ref()
+                .map(|plan| {
+                    self.prepare_linear_calls(checker, function, plan, support, &mut identities)
+                })
+                .transpose()?;
+            let exports_entry_edits = self
+                .ports_by_support
+                .get(support.0 as usize)
+                .into_iter()
+                .flatten()
+                .any(|port| {
+                    matches!(
+                        self.ports[port.0 as usize],
+                        EntryPort::Terminal(_) | EntryPort::Wrapper(_) | EntryPort::Edge(..)
+                    )
+                });
+            let mut support_lanes = [typed::Lane::Bottom, typed::Lane::Bottom];
+            visit_entry_roles(wrappers, &mut roles, &mut |roles| {
+                let projection = self.project_entry(checker, function, support, roles)?;
+                let projected = &projection.layout;
+                let mut literals = roles
+                    .iter()
+                    .map(|&(port, _, role)| (Predicate::Role(port, role), true))
+                    .collect();
+                visit_entry_identities(identities, &mut literals, &mut |guard| {
+                    let (entry, entries) =
+                        self.seed_support(checker, function, &projection, &guard)?;
+                    let mut entry_allocations = FxHashMap::default();
+                    for (port, entry) in &entries {
+                        for value in &entry.value.values {
+                            entry_allocations.entry(value.id).or_insert(*port);
+                        }
+                    }
+                    let permission_entries = if has_mutable_formals {
+                        self.permission_entries(&context, function, projected, &entry, &entries)?
+                    } else {
+                        transfer::PermissionEntries::default()
+                    };
+                    let effects = RefCell::new(BTreeMap::new());
+                    let predecessor = exports_entry_edits.then(|| entry.clone());
+                    let evaluated = checker.evaluate_sparse_support(
+                        &context,
+                        function,
+                        entry,
+                        projected,
+                        (!permission_entries.is_empty()).then_some(&permission_entries),
+                        prepared
+                            .as_ref()
+                            .map(|projected_calls| transfer::SparseReplayOverrides {
+                                projected_calls,
+                                statement_effects: &effects,
+                            }),
+                    )?;
+                    if let Some(prepared) = &prepared {
+                        let view = projected.block_view(function.entry);
+                        for &position in view.structural_calls {
+                            trace
+                                .0
+                                .entry((view.statement_orders[position], support))
+                                .or_default()
+                                .after_call
+                                .get_or_insert(typed::Lane::Bottom);
+                        }
+                        for (&position, call) in prepared {
+                            let events = trace
+                                .0
+                                .entry((view.statement_orders[position], support))
+                                .or_default();
+                            for condition in &call.observed {
+                                events
+                                    .returning_conditions
+                                    .entry(condition.clone())
+                                    .or_insert(typed::Lane::Bottom);
+                            }
+                        }
+                        for (order, effects) in effects.into_inner() {
+                            let events = trace.0.entry((order, support)).or_default();
+                            events
+                                .retained
+                                .extend(effects.retained.into_iter().filter_map(|index| {
+                                    self.transfer
+                                        .parameters
+                                        .get(&projected.local_ids[index])
+                                        .copied()
+                                }));
+                            events
+                                .permissions
+                                .extend(effects.permissions.into_iter().map(|target| {
+                                    typed::PermissionRequirement {
+                                        target,
+                                        guard: guard.clone(),
+                                        prefix: None,
+                                    }
+                                }));
+                            for (condition, targets) in effects.conditioned_permissions {
+                                events
+                                    .conditioned_permissions
+                                    .extend(targets.into_iter().map(|target| {
+                                        typed::PermissionRequirement {
+                                            target,
+                                            guard: guard.clone(),
+                                            prefix: Some(condition.clone()),
+                                        }
+                                    }));
+                            }
+                            for condition in effects.returning_conditions {
+                                let returning =
+                                    events.returning_conditions.entry(condition).or_default();
+                                *returning = returning.union(&typed::Lane::guarded(
+                                    guard.clone(),
+                                    typed::Product::default(),
+                                ));
+                            }
+                            if effects.returns
+                                && let Some(after) = &mut events.after_call
+                            {
+                                *after = after.union(&typed::Lane::guarded(
+                                    guard.clone(),
+                                    typed::Product::default(),
+                                ));
+                            }
+                        }
+                    }
+                    may_retain.extend(evaluated.retained.into_iter().filter_map(|index| {
+                        self.transfer
+                            .parameters
+                            .get(&projected.local_ids[index])
+                            .copied()
+                    }));
+                    permissions.extend(evaluated.permissions.into_iter().map(|target| {
+                        typed::PermissionRequirement {
+                            target,
+                            guard: guard.clone(),
+                            prefix: None,
+                        }
+                    }));
+                    let mut alternatives = [Vec::new(), Vec::new()];
+                    for (block, exit) in evaluated.exits.into_iter().flat_map(|(block, states)| {
+                        states.into_iter().map(move |state| (block, state))
+                    }) {
+                        let terminator =
+                            &checker.block_by_id_or_error(block, function.id)?.terminator;
+                        let (error, values) = match terminator {
+                            HirTerminator::Return(values) => {
+                                (false, checker.module.expressions.values(*values))
+                            }
+                            HirTerminator::ReturnError(value) => {
+                                (true, std::slice::from_ref(value))
+                            }
+                            _ => continue,
+                        };
+                        let mut state =
+                            Rc::try_unwrap(exit).unwrap_or_else(|state| state.as_ref().clone());
+                        let view = projected.block_view(block).operations;
+                        let mut result = Vec::new();
+                        for (slot, &value) in values.iter().enumerate() {
+                            if self.result_supports.get(&(error, slot)) == Some(&support) {
+                                let ty = checker.module.expressions.expression(value).ty;
+                                let captured = capture_boundary_value(
+                                    &context, view, block, &mut state, value,
+                                )?;
+                                let scalar = !is_heap(checker, ty)?;
+                                let varying =
+                                    captured.values.len().max(captured.alternatives.len()) > 1;
+                                let needs_choice =
+                                    varying || scalar && !captured.alternatives.is_empty();
+                                let (choice, address) = if needs_choice {
+                                    let (choice, address) =
+                                        boundary_choice(&context, view, &state, value, &captured);
+                                    (Some(choice), address)
+                                } else {
+                                    (None, None)
+                                };
+                                let values = boundary_value_alternatives(captured, scalar);
+                                let scalar_sources = if scalar && let Some(address) = &address {
+                                    scalar_boundary_sources(&state, address, &values)
+                                } else {
+                                    InlineVec::Empty
+                                };
+                                let choice = if scalar && scalar_sources.is_empty() {
+                                    varying.then_some(BoundaryChoice::Expression(value))
+                                } else {
+                                    choice
+                                };
+                                result.push(BoundaryResult {
+                                    slot,
+                                    ty,
+                                    choice,
+                                    values,
+                                    scalar_sources,
+                                });
+                            }
+                        }
+                        let export = BoundaryExport {
+                            checker,
+                            transfer: &context,
+                            state: &state,
+                            acyclic: self.transfer.recurring.is_empty(),
+                            entries: &entries,
+                            entry_ports: &self.ports,
+                            entry_allocations: &entry_allocations,
+                            retained: FxHashMap::default(),
+                            loans: Vec::new(),
+                            uncovered: BTreeMap::new(),
+                            post: typed::Post::default(),
+                        };
+                        let selected = &mut alternatives[usize::from(error)];
+                        visit_boundary_rows(
+                            export,
+                            &result,
+                            &mut InlineVec::Empty,
+                            &mut |mut row, choices| {
+                                if let Some(entry) = &predecessor {
+                                    self.export_entry_cells(
+                                        function, projected, entry, &entries, &mut row, choices,
+                                    )?;
+                                }
+                                selected.push(row.finish());
+                                Ok(())
+                            },
+                        )?;
+                    }
+                    for (lane, alternatives) in support_lanes.iter_mut().zip(alternatives) {
+                        if !alternatives.is_empty() {
+                            let product = typed::Product::new(vec![typed::Component {
+                                support,
+                                alternatives,
+                            }])
+                            .expect("one projected support");
+                            *lane = lane.union(&typed::Lane::guarded(guard.clone(), product));
+                        }
+                    }
+                    Ok::<(), BorrowCheckError>(())
+                })
+            })?;
+            for (lane, projected) in lanes.iter_mut().zip(support_lanes) {
+                lane.push(projected);
+            }
+        }
+        trace.finish(checker, &mut may_retain, &mut permissions)?;
+        let [success, error] = lanes.map(typed::Lane::compose_supports);
+        Ok(typed::TypedCallAllocationFacts {
+            ports: self.ports.clone(),
+            support_count: self.support_count,
+            success,
+            error,
+            may_retain: may_retain.into_iter().collect(),
+            permissions: permissions.into_iter().collect(),
+        })
+    }
+
+    fn prepare_linear_calls(
+        &self,
+        checker: &BorrowChecker<'_>,
+        function: &HirFunction,
+        plan: &LinearReplay,
+        support: SupportId,
+        identities: &mut &[Predicate],
+    ) -> Result<BTreeMap<usize, transfer::SparseCallProjection>, BorrowCheckError> {
+        let block = function.entry;
+        let orders = &self.transfer.blocks[&block].statements;
+        let components = self.call_components.get(&(support, block));
+        let mut projected = BTreeMap::new();
+        let pure = !identities.is_empty() && plan.pure.contains(&support);
+        for &position in plan.calls.get(&support).into_iter().flatten() {
+            let selection = plan
+                .projected_calls
+                .get(&position)
+                .zip(components.and_then(|sites| sites.get(&position)));
+            if !pure && selection.is_none() {
+                continue;
+            }
+            let order = orders[position];
+            let call = &self.call_routes[self
+                .call_routes
+                .binary_search_by_key(&order, |c| c.order)
+                .expect("linear call site has its structural route")];
+            let semantics = checker.call_signatures().resolve(
+                &call.target,
+                call.args.len(),
+                &checker.diagnostics,
+            )?;
+            let CallReturns::Summary(summary) = semantics.returns() else {
+                continue;
+            };
+            let Some(facts) = summary.facts() else {
+                if pure {
+                    *identities = &[];
+                }
+                continue;
+            };
+            let (lane, uniform_prefix) = if let Some((owners, selection)) = selection {
+                let owns = |port: PortId| {
+                    owners
+                        .get(port.0 as usize)
+                        .is_some_and(|owner| selection.binary_search(owner).is_ok())
+                };
+                let lane = facts
+                    .success
+                    .project_components(selection, |predicate| owns(predicate_port(predicate)))
+                    .ok_or_else(|| {
+                        checker.diagnostics.internal_error(
+                            "Dependent call transfer split across structural supports",
+                        )
+                    })?;
+                let mut permissions = BTreeMap::new();
+                let mut observed = BTreeSet::new();
+                for (index, requirement) in facts.permissions.iter().enumerate() {
+                    let authority = requirement.target.roots().iter().copied().all(owns);
+                    let mut local = Vec::new();
+                    let mut foreign = Vec::new();
+                    let mut crossed = false;
+                    if let Some(prefix) = &requirement.prefix {
+                        prefix.visit_factors(|factor| {
+                            let mut selected = false;
+                            let mut omitted = false;
+                            factor.visit_entry_ports(|port| {
+                                selected |= owns(port);
+                                omitted |= !owns(port);
+                            });
+                            crossed |= selected && omitted;
+                            if !omitted {
+                                if authority {
+                                    local.push(factor.clone());
+                                }
+                                if selected {
+                                    observed.insert(factor.clone());
+                                }
+                            } else if authority {
+                                foreign.push(factor.clone());
+                            }
+                        });
+                    }
+                    if crossed {
+                        return Err(checker.diagnostics.internal_error(
+                            "Dependent call permission split across structural supports",
+                        ));
+                    }
+                    if authority {
+                        permissions.insert(
+                            index,
+                            transfer::SparsePermissionProjection {
+                                local: (!local.is_empty())
+                                    .then(|| typed::Lane::compose_supports(local)),
+                                foreign: (!foreign.is_empty())
+                                    .then(|| typed::Lane::compose_supports(foreign)),
+                            },
+                        );
+                    }
+                }
+                let call = projected
+                    .entry(position)
+                    .or_insert(transfer::SparseCallProjection {
+                        success: lane,
+                        ports: Rc::clone(owners),
+                        permissions,
+                        observed,
+                    });
+                let uniform_prefix = !pure
+                    || call
+                        .observed
+                        .iter()
+                        .all(|condition| condition.structural_reach().is_some());
+                (&call.success, uniform_prefix)
+            } else {
+                (&facts.success, facts.permissions.is_empty())
+            };
+            // No other operation in this component observes the allocation
+            // partition. Its only executed prefix loads whole shared
+            // formals, so it neither changes authority nor creates loans or
+            // dependencies, and retention depends only on their slot roots.
+            // A write before a later bottom can still observe this partition
+            // through its permission prefix when the success lane cannot.
+            if pure && uniform_prefix && lane.structural_reach().is_some() {
+                *identities = &[];
+            }
+        }
+        Ok(projected)
+    }
+
+    fn permission_entries(
+        &self,
+        context: &transfer::BorrowTransferContext<'_>,
+        function: &HirFunction,
+        support: &ProjectedSupport<'_>,
+        state: &BorrowState,
+        entries: &[(PortId, EntryCapture)],
+    ) -> Result<transfer::PermissionEntries, BorrowCheckError> {
+        let mut result = transfer::PermissionEntries::default();
+        let Some(ports) = self.ports_by_support.get(support.support.0 as usize) else {
+            return Ok(result);
+        };
+        for &port in ports {
+            let parameter = port.parameter(&self.ports);
+            let index = support.local_indices[&function.params[parameter]];
+            if !support.mutable[index] {
+                continue;
+            }
+            match self.ports[port.0 as usize] {
+                EntryPort::Terminal(_) => {
+                    for &cell in state.resolve_cells(index).cells() {
+                        result.cells.entry(cell).or_default().insert(port);
+                    }
+                }
+                EntryPort::Value { .. } => {
+                    let entry = &entries[entries
+                        .binary_search_by_key(&port, |(id, _)| *id)
+                        .expect("a seeded value has its own capture")]
+                    .1;
+                    for value in &entry.value.values {
+                        result.allocations.entry(value.id).or_default().insert(port);
+                    }
+                    if let [view] = entry.value.views.as_slice()
+                        && *view == state.entry_view_id(port.0)
+                    {
+                        result.views.insert(*view, port);
+                    }
+                }
+                EntryPort::Edge(holder, selector) => {
+                    let Ok(index) = entries.binary_search_by_key(&holder, |(id, _)| *id) else {
+                        continue;
+                    };
+                    let entry = &entries[index].1;
+                    let (field, _) = boundary_child(context, entry.ty.unwrap(), selector)?;
+                    result.edges.insert((holder, field), port);
+                    for value in &entry.value.values {
+                        result
+                            .cells
+                            .entry(state::allocation_layer::identity::CellId::Projected(
+                                value.id, field,
+                            ))
+                            .or_default()
+                            .insert(port);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(result)
+    }
+
+    fn project_entry(
+        &self,
+        checker: &BorrowChecker<'_>,
+        function: &HirFunction,
+        support: SupportId,
+        roles: &[(PortId, usize, Role)],
+    ) -> Result<EntryProjection<'_>, BorrowCheckError> {
+        let ports = self
+            .ports_by_support
+            .get(support.0 as usize)
+            .map_or(&[][..], Vec::as_slice);
+        let anchors = ports
+            .iter()
+            .map(|&port| function.params[port.parameter(&self.ports)]);
+        let mut projected = self.project_support(support, anchors, []);
+        let mut alias_anchors = InlineVec::Empty;
+        for &(_, parameter, role) in roles {
+            if role == Role::Slot {
+                continue;
+            }
+            let local = function.params[parameter];
+            let index = projected.local_indices[&local];
+            let anchor = projected.local_ids.len();
+            projected.local_ids.push(local);
+            projected.mutable.push(projected.mutable[index]);
+            projected.heap.push(projected.heap[index]);
+            projected.first_write.push(UNKNOWN_ORDER_KEY);
+            alias_anchors.push((index, anchor, role));
+        }
+        let mut entry_roots = RootSet::empty(projected.local_ids.len());
+        for (index, local) in projected.local_ids.iter().enumerate() {
+            if self.transfer.parameters.contains_key(local) {
+                entry_roots.insert(index);
+            }
+        }
+        projected.entry_roots = Some(entry_roots);
+        projected.add_lexical_visibility(checker)?;
+        projected.add_replay_lifetimes();
+        Ok(EntryProjection {
+            layout: projected,
+            alias_anchors,
+        })
+    }
+
+    fn seed_support(
+        &self,
+        checker: &BorrowChecker<'_>,
+        function: &HirFunction,
+        projection: &EntryProjection<'_>,
+        guard: &typed::Guard,
+    ) -> Result<(BorrowState, Vec<(PortId, EntryCapture)>), BorrowCheckError> {
+        let projected = &projection.layout;
+        let ports = self
+            .ports_by_support
+            .get(projected.support.0 as usize)
+            .map_or(&[][..], Vec::as_slice);
+        let mut state = projected.seed_entry(function.params.iter().copied().filter_map(|local| {
+            projected
+                .local_indices
+                .contains_key(&local)
+                .then_some((local, BindingSpec::Slot))
+        }));
+        for &(index, anchor, role) in &*projection.alias_anchors {
+            state.initialize_entry_alias(index, anchor, role, projected.mutable[index]);
+        }
+        state.track_family_resets();
+        let context = checker.transfer_context(function.id);
+        let capture = |state: &BorrowState, parameter: usize, path: &[CallField]| {
+            let local = function.params[parameter];
+            capture_local_value_port(
+                state,
+                &projected.mutable,
+                (projected.local_indices[&local], checker.local_types[&local]),
+                path,
+                |ty, selector| boundary_child(&context, ty, selector).ok(),
+                |ty| {
+                    classify_hir_type(ty, checker.type_environment)
+                        .is_ok_and(|shape| shape.has_in_place_mutation_surface())
+                },
+            )
+        };
+        let mut equal_values = guard
+            .allocation_members()
+            .map(|(port, leader)| {
+                let EntryPort::Value { parameter, path } = &self.ports[port.0 as usize] else {
+                    unreachable!("allocation identity requires entry values");
+                };
+                (path.as_ref(), *parameter, leader, port)
+            })
+            .collect::<Vec<_>>();
+        // Retain the port order before sorting the predecessor writes top-down.
+        equal_values.sort_unstable_by_key(|&(_, _, _, port)| port);
+        equal_values
+            .sort_unstable_by_key(|(path, parameter, leader, _)| (path.len(), *parameter, *leader));
+        for (path, parameter, leader, port) in equal_values {
+            let entry = capture(&state, parameter, path)?;
+            let address = entry
+                .address
+                .expect("an entry value has its predecessor storage");
+            let allocation = state.entry_allocation_id(leader.0);
+            let view = state.entry_view_id(port.0);
+            state.add_view_member(view, allocation);
+            let mut value = CapturedValue::fresh(allocation);
+            value.views.push(view);
+            state.publish_store(
+                &TypedStore::replace_cells(address, value).with_explicit_slot_payload(),
+            );
+        }
+        for &port in ports {
+            let EntryPort::Value { parameter, path } = &self.ports[port.0 as usize] else {
+                continue;
+            };
+            let entry = capture(&state, *parameter, path)?;
+            if entry.allocation_coverage.is_some() {
+                continue;
+            }
+            let address = entry
+                .address
+                .expect("local path resolves storage before its value");
+            state.initialize_entry_scalar(&address, port.0);
+        }
+        let mut entries = Vec::with_capacity(ports.len());
+        for &port in ports {
+            if let EntryPort::Value { parameter, path } = &self.ports[port.0 as usize] {
+                entries.push((port, capture(&state, *parameter, path)?));
+            }
+        }
+        Ok((state, entries))
+    }
+
+    fn project_support(
+        &self,
+        support: SupportId,
+        anchors: impl IntoIterator<Item = LocalId>,
+        visibility: impl IntoIterator<Item = (BlockId, RootSet)>,
+    ) -> ProjectedSupport<'_> {
+        let coordinates = &self.transfer;
+        let mut barriers = coordinates.structural_barriers.clone();
+        let mut locals: BTreeMap<_, _> = anchors
+            .into_iter()
+            .map(|local| (coordinates.local_indices[&local], 0))
+            .collect();
+        for (&(_, block), positions) in self
+            .operations_by_support
+            .range((support, BlockId(u32::MIN))..=(support, BlockId(u32::MAX)))
+        {
+            let rank = coordinates.ranks[&block];
+            barriers.insert(rank);
+            for &position in positions.iter() {
+                for &local in &coordinates.blocks[&block].operands[position].slots {
+                    let last = locals.entry(local).or_insert(rank);
+                    *last = (*last).min(rank);
+                }
+            }
+        }
+        if let Some(plan) = &self.linear {
+            if let Some(calls) = plan.calls.get(&support) {
+                let block = coordinates
+                    .acyclic_entry
+                    .expect("linear replay has an entry");
+                let rank = coordinates.ranks[&block];
+                for &position in calls {
+                    for &local in &coordinates.blocks[&block].operands[position].slots {
+                        let last = locals.entry(local).or_insert(rank);
+                        *last = (*last).min(rank);
+                    }
+                }
+            }
+        } else {
+            for (&block, positions) in &coordinates.scheduled_positions {
+                let rank = coordinates.ranks[&block];
+                for &position in positions {
+                    for &local in &coordinates.blocks[&block].operands[position].slots {
+                        let last = locals.entry(local).or_insert(rank);
+                        *last = (*last).min(rank);
+                    }
+                }
+            }
+        }
+        let mut projected = ProjectedSupport {
+            function: self,
+            support,
+            barriers,
+            visibility: FxHashMap::default(),
+            last_use: Vec::with_capacity(locals.len()),
+            replay_retirements: Vec::new(),
+            entry_roots: None,
+            #[cfg(test)]
+            compress: true,
+            local_ids: Vec::with_capacity(locals.len()),
+            local_indices: FxHashMap::default(),
+            mutable: Vec::with_capacity(locals.len()),
+            heap: Vec::with_capacity(locals.len()),
+            first_write: Vec::with_capacity(locals.len()),
+        };
+        projected.local_indices.reserve(locals.len());
+        for (i, last) in locals {
+            let local = coordinates.local_ids[i];
+            projected
+                .local_indices
+                .insert(local, projected.local_ids.len());
+            projected.local_ids.push(local);
+            projected.mutable.push(coordinates.mutable[i]);
+            projected.heap.push(coordinates.heap[i]);
+            projected.first_write.push(coordinates.first_write[i]);
+            // Edge feasibility may inspect an already tracked scrutinee even
+            // when this support does not transfer the match itself.
+            projected
+                .last_use
+                .push(last.min(coordinates.last_match_read[i]));
+        }
+        for (target, mask) in visibility {
+            assert_eq!(mask.bit_len(), coordinates.local_ids.len());
+            let mut visible = RootSet::empty(projected.local_ids.len());
+            for (index, local) in projected.local_ids.iter().enumerate() {
+                if mask.contains(coordinates.local_indices[local]) {
+                    visible.insert(index);
+                }
+            }
+            if visible.covers_all(projected.local_ids.len()) {
+                continue;
+            }
+            projected.visibility.insert(target, visible);
+            projected.barriers.insert(coordinates.ranks[&target]);
+            // Narrowing does not distribute over a join. Keep the authored edge
+            // source so all its incoming facts are joined before the mask applies.
+            if let Some(predecessors) = coordinates.predecessors.get(&target) {
+                projected
+                    .barriers
+                    .extend(predecessors.iter().map(|block| coordinates.ranks[block]));
+            }
+        }
+        projected
+    }
+}
+
+impl ProjectedSupport<'_> {
+    fn add_lexical_visibility(
+        &mut self,
+        checker: &BorrowChecker<'_>,
+    ) -> Result<(), BorrowCheckError> {
+        let coordinates = &self.function.transfer;
+        if coordinates.exits_by_region.is_empty() {
+            return Ok(());
+        }
+        let exits: FxHashSet<_> = self
+            .local_ids
+            .iter()
+            .flat_map(|local| {
+                coordinates
+                    .exits_by_region
+                    .get(&coordinates.local_regions[coordinates.local_indices[local]])
+                    .into_iter()
+                    .flatten()
+                    .copied()
+            })
+            .collect();
+        for target in exits {
+            let target_region = checker.module.blocks[checker.block_index_by_id[&target]].region;
+            let mut visible = RootSet::empty(self.local_ids.len());
+            for (index, local) in self.local_ids.iter().enumerate() {
+                let region = coordinates.local_regions[coordinates.local_indices[local]];
+                if checker.is_region_ancestor_of(region, target_region, target)? {
+                    visible.insert(index);
+                }
+            }
+            // Compression must not skip a scope exit and revive an old local
+            // when a later edge enters the region again.
+            self.visibility.insert(target, visible);
+            self.barriers.insert(coordinates.ranks[&target]);
+            if let Some(predecessors) = coordinates.predecessors.get(&target) {
+                self.barriers
+                    .extend(predecessors.iter().map(|block| coordinates.ranks[block]));
+            }
+        }
+        Ok(())
+    }
+    fn add_replay_lifetimes(&mut self) {
+        // Acyclic RPO ranks decrease on every traversed edge. After the last
+        // selected operation using a local, its storage can remain reachable
+        // through other live names but its spelling cannot be observed again.
+        if !self.function.transfer.recurring.is_empty() {
+            return;
+        }
+        self.last_use.resize(self.local_ids.len(), 0);
+        for local in self
+            .entry_roots
+            .as_ref()
+            .expect("entry projection")
+            .iter_ones()
+        {
+            self.last_use[local] = 0;
+        }
+        self.replay_retirements
+            .extend(self.last_use.iter().copied().filter(|&rank| rank > 0));
+        self.replay_retirements.sort_unstable();
+        self.replay_retirements.dedup();
+    }
+
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn replay_visibility(
+        &self,
+        source: BlockId,
+        target: BlockId,
+    ) -> Option<RootSet> {
+        let ranks = &self.function.transfer.ranks;
+        let rank = ranks[&target];
+        let index = self
+            .replay_retirements
+            .partition_point(|&last| last <= rank);
+        let last = *self.replay_retirements.get(index)?;
+        if last > ranks[&source] {
+            return None;
+        }
+        let mut visible = RootSet::empty(self.local_ids.len());
+        for (local, &last) in self.last_use.iter().enumerate() {
+            if last <= rank {
+                visible.insert(local);
+            }
+        }
+        Some(visible)
+    }
+
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn continuation(
+        &self,
+        mut block: BlockId,
+    ) -> BlockId {
+        #[cfg(test)]
+        if !self.compress {
+            return block;
+        }
+        let transfer = &self.function.transfer;
+        let rank = transfer.ranks[&block];
+        let barrier = self
+            .barriers
+            .range(..=rank)
+            .next_back()
+            .copied()
+            .unwrap_or(0);
+        // In a DAG an interior block lies strictly between an origin and its
+        // postdominator in RPO. Jump only when that whole interval is identity.
+        for jumps in transfer.postdom_jumps.iter().rev() {
+            if let Some(&next) = jumps.get(&block)
+                && transfer.ranks[&next] >= barrier
+            {
+                block = next;
+            }
+        }
+        block
+    }
+
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn ranks(
+        &self,
+    ) -> Rc<FxHashMap<BlockId, usize>> {
+        Rc::clone(&self.function.transfer.ranks)
+    }
+
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn recurring_blocks(
+        &self,
+    ) -> Rc<FxHashSet<BlockId>> {
+        Rc::clone(&self.function.transfer.recurring)
+    }
+
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn visibility(
+        &self,
+        block: BlockId,
+    ) -> Option<&RootSet> {
+        self.visibility.get(&block)
+    }
+
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn block_view(
+        &self,
+        block: BlockId,
+    ) -> SparseBlockView<'_> {
+        let coordinates = &self.function.transfer;
+        let orders = &coordinates.blocks[&block];
+        let positions = self
+            .function
+            .operations_by_support
+            .get(&(self.support, block))
+            .map(Box::as_ref)
+            .unwrap_or_default();
+        let count = orders.statements.len();
+        let selected_terminator = positions.last() == Some(&count);
+        let scheduled =
+            if self.function.linear.is_some() || coordinates.scheduled_positions.is_empty() {
+                &[][..]
+            } else {
+                coordinates
+                    .scheduled_positions
+                    .get(&block)
+                    .map(Box::as_ref)
+                    .unwrap_or_default()
+            };
+        let scheduled_terminator = scheduled.last() == Some(&count);
+        SparseBlockView {
+            operations: OperationView {
+                local_ids: &self.local_ids,
+                local_indices: &self.local_indices,
+                local_mutable: &self.mutable,
+                local_has_in_place_mutation_surface: &self.heap,
+                block_successors: &coordinates.successors,
+                local_first_write_order: &self.first_write,
+                acyclic_entry_block: coordinates.acyclic_entry,
+                entry_roots: self.entry_roots.as_ref(),
+            },
+            statement_orders: &orders.statements,
+            statement_positions: if selected_terminator {
+                &positions[..positions.len() - 1]
+            } else {
+                positions
+            },
+            scheduled_positions: if scheduled_terminator {
+                &scheduled[..scheduled.len() - 1]
+            } else {
+                scheduled
+            },
+            terminator_order: orders.terminator,
+            transfer_terminator: selected_terminator,
+            scheduled_terminator,
+            structural_calls: self
+                .function
+                .linear
+                .as_ref()
+                .map_or(orders.structural_calls.as_ref(), |linear| {
+                    linear.calls.get(&self.support).map_or(&[][..], Box::as_ref)
+                }),
+            structural_terminator: orders.structural_terminator,
+            call_components: self.function.call_components.get(&(self.support, block)),
+            replay: None,
+        }
+    }
+
+    fn seed_entry(
+        &self,
+        bindings: impl IntoIterator<Item = (LocalId, BindingSpec)>,
+    ) -> BorrowState {
+        let mut entry = BorrowState::new_uninitialized(self.local_ids.len());
+        for (local, binding) in bindings {
+            entry.initialize_entry_binding(self.local_indices[&local], binding);
+        }
+        entry
+    }
+}

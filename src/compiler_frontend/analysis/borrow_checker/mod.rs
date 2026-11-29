@@ -23,6 +23,7 @@ mod last_use;
 mod metadata;
 #[cfg(any(feature = "boracle", test))]
 mod problem;
+mod return_alias;
 mod state;
 mod transfer;
 mod types;

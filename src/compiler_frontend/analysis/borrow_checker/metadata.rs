@@ -7,6 +7,7 @@
 
 use super::diagnostics::BorrowDiagnostics;
 use super::engine::BorrowChecker;
+use super::return_alias::index::SparseFunction;
 use super::state::{
     layout::{FunctionLayout, FunctionLayoutInputs},
     roots::RootSet,
@@ -25,7 +26,7 @@ use crate::compiler_frontend::hir::module::{BlockIdRemap, HirModule};
 use crate::compiler_frontend::hir::numeric::HirNumericOperands;
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{
-    HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
+    HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget, for_each_statement_result,
 };
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 use crate::compiler_frontend::hir::utils::{for_each_terminator_target, terminator_targets};
@@ -41,10 +42,6 @@ use crate::compiler_frontend::public_call_summary::{
 use crate::timing::TimingMetric;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeSet, VecDeque};
-
-#[path = "return_alias.rs"]
-mod return_alias;
-pub(super) use return_alias::{ProjectedSupport, SparseFunction};
 
 type ReturnAliasIndices = FxHashMap<FunctionId, SparseFunction>;
 
@@ -332,7 +329,7 @@ impl BorrowMetadataCache {
                 remapped.insert(id, index);
             }
         }
-        let result = return_alias::SparseFunction::build_sparse_for(
+        let result = SparseFunction::build_sparse_for(
             checker,
             rebuilding.iter().copied(),
             &mut self.indices,
@@ -579,7 +576,7 @@ impl<'a> BorrowChecker<'a> {
         self.public_call_summaries =
             Self::seed_public_call_summaries(self.module, &self.diagnostics)?;
 
-        let indices = return_alias::SparseFunction::build_sparse(self)?;
+        let indices = SparseFunction::build_sparse(self)?;
         let mut callers = ReturnAliasCallers::default();
         for (position, function) in self.module.functions.iter().enumerate() {
             for &callee in indices[&function.id].callees() {
@@ -1534,7 +1531,10 @@ fn combine_successor_facts(
     }
 }
 
-fn collect_statement_writes(statement: &HirStatementKind, mut visit: impl FnMut(HirWriteTarget)) {
+pub(super) fn collect_statement_writes(
+    statement: &HirStatementKind,
+    mut visit: impl FnMut(HirWriteTarget),
+) {
     if let HirStatementKind::Write { target, .. } = *statement {
         visit(target);
     } else {
@@ -1549,43 +1549,7 @@ fn collect_statement_writes(statement: &HirStatementKind, mut visit: impl FnMut(
     }
 }
 
-/// Enumerate local results in their authored slot order; place writes are separate.
-fn for_each_statement_result(
-    statement: &HirStatementKind,
-    mut visit: impl FnMut(usize, HirLocalDestination),
-) {
-    match *statement {
-        HirStatementKind::Call { ref results, .. } => {
-            for (slot, &result) in results.iter().enumerate() {
-                visit(slot, result);
-            }
-        }
-        HirStatementKind::MapOp {
-            result: Some(result),
-            ..
-        }
-        | HirStatementKind::NumericOp { result, .. }
-        | HirStatementKind::FastStoreConversion { result, .. }
-        | HirStatementKind::LoopStepFailure { result, .. }
-        | HirStatementKind::FormatFloat { result, .. }
-        | HirStatementKind::ValidateFloat { result, .. } => visit(0, result),
-        HirStatementKind::RangeCandidate {
-            candidate_result,
-            in_range_result,
-            ..
-        } => {
-            visit(0, candidate_result);
-            visit(1, in_range_result);
-        }
-        HirStatementKind::MapOp { result: None, .. }
-        | HirStatementKind::Write { .. }
-        | HirStatementKind::ReserveCallOperand { .. }
-        | HirStatementKind::Expr(_)
-        | HirStatementKind::PushRuntimeFragment { .. } => {}
-    }
-}
-
-fn collect_statement_loaded_locals(
+pub(super) fn collect_statement_loaded_locals(
     expressions: &HirExpressionStore,
     statement: &HirStatement,
     visitor: &mut impl FnMut(LocalId),
@@ -1647,7 +1611,7 @@ fn collect_statement_loaded_locals(
     }
 }
 
-fn collect_terminator_loaded_locals(
+pub(super) fn collect_terminator_loaded_locals(
     expressions: &HirExpressionStore,
     terminator: &HirTerminator,
     visitor: &mut impl FnMut(LocalId),

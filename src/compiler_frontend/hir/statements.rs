@@ -306,3 +306,39 @@ impl HirStatementKind {
         }
     }
 }
+
+/// Enumerate local results in their authored slot order; place writes are separate.
+pub(in crate::compiler_frontend) fn for_each_statement_result(
+    statement: &HirStatementKind,
+    mut visit: impl FnMut(usize, HirLocalDestination),
+) {
+    match *statement {
+        HirStatementKind::Call { ref results, .. } => {
+            for (slot, &result) in results.iter().enumerate() {
+                visit(slot, result);
+            }
+        }
+        HirStatementKind::MapOp {
+            result: Some(result),
+            ..
+        }
+        | HirStatementKind::NumericOp { result, .. }
+        | HirStatementKind::FastStoreConversion { result, .. }
+        | HirStatementKind::LoopStepFailure { result, .. }
+        | HirStatementKind::FormatFloat { result, .. }
+        | HirStatementKind::ValidateFloat { result, .. } => visit(0, result),
+        HirStatementKind::RangeCandidate {
+            candidate_result,
+            in_range_result,
+            ..
+        } => {
+            visit(0, candidate_result);
+            visit(1, in_range_result);
+        }
+        HirStatementKind::MapOp { result: None, .. }
+        | HirStatementKind::Write { .. }
+        | HirStatementKind::ReserveCallOperand { .. }
+        | HirStatementKind::Expr(_)
+        | HirStatementKind::PushRuntimeFragment { .. } => {}
+    }
+}

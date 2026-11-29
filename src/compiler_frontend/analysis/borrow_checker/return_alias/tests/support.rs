@@ -1,0 +1,1575 @@
+use super::super::index::SparseFunction;
+use super::super::test_support::{
+    ResultFixture, entry, entry_value_port, facts, for_each_post, has_entry_cell_write,
+    has_fresh_result, has_result_entry, named_function, use_generated_call, with_results,
+};
+use crate::compiler_frontend::analysis::borrow_checker::{BorrowChecker, OptionalTransferStatus};
+use crate::compiler_frontend::external_packages::CallTarget;
+use crate::compiler_frontend::hir::functions::HirFunction;
+use crate::compiler_frontend::hir::ids::{BlockId, FunctionId};
+use crate::compiler_frontend::hir::statements::HirStatementKind;
+use crate::compiler_frontend::hir::terminators::HirTerminator;
+use crate::compiler_frontend::public_call_summary::typed::{
+    CellPort, CellPost, EntryPort, ExportPort, Lane, ObjectRef, PermissionTarget, PortId, Product,
+    TypedCallAllocationFacts, ValueSource,
+};
+use crate::compiler_frontend::public_call_summary::{CallField, FunctionReturnAliasSummary};
+use rustc_hash::FxHashMap;
+use std::convert::Infallible;
+use std::ops::RangeInclusive;
+
+fn guarded_generated_gate(
+    fixture: &mut ResultFixture,
+    name: &str,
+    paths: &[CallField],
+    guard: bool,
+) {
+    use crate::compiler_frontend::public_call_summary::typed::{
+        Guard, IdentityKind, Predicate, Product,
+    };
+    let (id, mut input) = {
+        let (checker, _) = fixture.indexed();
+        let id = named_function(&checker, name).id;
+        (id, checker.public_call_summaries[&id].clone())
+    };
+    let identity = use_generated_call(fixture, id);
+    let target = CallTarget::Generated(Box::new(identity.clone()));
+    for block in &mut fixture.0.hir.blocks {
+        for statement in &mut block.statements {
+            if let HirStatementKind::Call { target: old, .. } = &mut statement.kind
+                && *old == CallTarget::Local(id)
+            {
+                *old = target.clone();
+            }
+        }
+    }
+    let ports = (0..input.parameters.len())
+        .map(|parameter| EntryPort::Value {
+            parameter,
+            path: paths.into(),
+        })
+        .collect();
+    let success = if guard {
+        Lane::guarded(
+            Guard::new([(
+                Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1)),
+                true,
+            )])
+            .unwrap(),
+            Product::default(),
+        )
+    } else {
+        Lane::Returning(Product::default())
+    };
+    input.return_alias = FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+        ports,
+        success,
+        may_retain: vec![0],
+        ..Default::default()
+    }));
+    fixture
+        .0
+        .hir
+        .generated_call_summaries
+        .insert(identity, input);
+}
+
+fn evaluate_guard_witness(
+    checker: &BorrowChecker<'_>,
+    function: &HirFunction,
+    index: &SparseFunction,
+    presentations: RangeInclusive<usize>,
+    matcher_work: Option<usize>,
+) -> TypedCallAllocationFacts {
+    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+    use crate::compiler_frontend::instrumentation::{
+        FrontendCounter, capture_counters_for_test, frontend_counter_test_values,
+        lock_counter_test, reset_frontend_counters,
+    };
+
+    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+    let (_lock, _capture) = (lock_counter_test(), capture_counters_for_test());
+    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+    reset_frontend_counters();
+    let facts = index.evaluate_canonical(checker, function).unwrap();
+    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+    {
+        let counts = frontend_counter_test_values(&[
+            FrontendCounter::BorrowEntryGuardPresentations,
+            FrontendCounter::BorrowMatcherGuardTests,
+            FrontendCounter::BorrowMatcherProductVisits,
+        ]);
+        assert!(
+            presentations.contains(&counts[0]),
+            "{:?}: {} entry presentations, expected {presentations:?}",
+            function.id,
+            counts[0],
+        );
+        if let Some(bound) = matcher_work {
+            assert!(
+                counts[1] + counts[2] <= bound,
+                "{:?}: {} guard tests and {} product visits, work bound {bound}",
+                function.id,
+                counts[1],
+                counts[2],
+            );
+        }
+    }
+    #[cfg(not(all(feature = "benchmark_counters", feature = "timers")))]
+    let _ = (presentations, matcher_work);
+    facts
+}
+
+fn publish_facts(
+    checker: &mut BorrowChecker<'_>,
+    function: FunctionId,
+    facts: TypedCallAllocationFacts,
+) {
+    checker
+        .public_call_summaries
+        .get_mut(&function)
+        .unwrap()
+        .return_alias = FunctionReturnAliasSummary::Known(Box::new(facts));
+}
+
+fn root_port(ports: &[EntryPort], parameter: usize) -> PortId {
+    entry_value_port(ports, parameter, &[])
+        .unwrap_or_else(|| panic!("missing root value port for parameter {parameter}"))
+}
+
+fn field_port(ports: &[EntryPort], holder: PortId, field: CallField) -> PortId {
+    PortId(
+        ports
+            .iter()
+            .position(|port| *port == EntryPort::Edge(holder, field))
+            .unwrap_or_else(|| panic!("missing {field:?} entry edge of {holder:?}")) as u32,
+    )
+}
+
+fn assert_replacement_and_result(
+    product: &Product,
+    destination: &CellPort,
+    stored: &ValueSource,
+    returned: &ValueSource,
+) {
+    let posts = product
+        .components()
+        .iter()
+        .flat_map(|component| &component.alternatives);
+    let mut cells = posts.clone().flat_map(|post| &post.cells);
+    let Some((target, CellPost::Replace(values))) = cells.next() else {
+        panic!("expected an exact replacement of {destination:?}: {product:?}");
+    };
+    assert_eq!(target, destination);
+    assert!(
+        cells.next().is_none(),
+        "expected only one cell edit: {product:?}"
+    );
+    let [Some(value)] = values.as_slice() else {
+        panic!("expected one stored value, got {values:?}");
+    };
+    assert_eq!(&value.source, stored);
+
+    let mut results = posts.flat_map(|post| &post.results);
+    let Some((0, value)) = results.next() else {
+        panic!("expected a value in result slot 0: {product:?}");
+    };
+    assert_eq!(&value.source, returned);
+    assert!(
+        results.next().is_none(),
+        "expected only one result: {product:?}"
+    );
+}
+
+const PENDING_ALIAS_STASH: &str = r#"
+stash |flag Bool, delay Bool, target ~Holder, child {I32}| -> Holder?:
+    writer ~= {0}
+    if flag:
+        missing ~= pick()?
+        ~writer = missing.items
+    else
+        if delay:
+            ~writer = {1}
+        else
+            ~writer = {2}
+        ;
+    ;
+    ~writer = target.items
+    ~writer = child
+    return target
+;
+"#;
+
+#[test]
+fn entry_identity_presentations_respect_transitive_equality() {
+    use super::visit_entry_identities;
+    use crate::compiler_frontend::public_call_summary::typed::{IdentityKind, Predicate};
+
+    let [a, b, c] = [PortId(0), PortId(1), PortId(2)];
+    let equal = |left, right| Predicate::Equal(IdentityKind::Allocation, left, right);
+    let mut presentations = Vec::new();
+    visit_entry_identities(
+        &[equal(a, b), equal(a, c), equal(b, c)],
+        &mut Vec::new(),
+        &mut |guard| {
+            let classes: std::collections::BTreeMap<_, _> = guard.allocation_members().collect();
+            assert!(
+                classes
+                    .values()
+                    .all(|leader| classes.get(leader) == Some(leader))
+            );
+            let root = |port| classes.get(&port).copied().unwrap_or(port);
+            presentations.push([root(a), root(b), root(c)]);
+            Ok::<_, Infallible>(())
+        },
+    )
+    .unwrap();
+    presentations.sort_unstable();
+    assert_eq!(
+        presentations,
+        [[a, a, a], [a, a, c], [a, b, a], [a, b, b], [a, b, c]],
+    );
+}
+
+#[test]
+fn independent_reach_gates_do_not_multiply_entry_presentations() {
+    use crate::compiler_frontend::public_call_summary::typed::{
+        IdentityKind, Predicate, ScalarSource,
+    };
+
+    let port = |index: &SparseFunction, parameter| root_port(&index.ports, parameter);
+    let support = |index: &SparseFunction, id: PortId| index.port_supports[id.0 as usize];
+    let guard_basis = |index: &SparseFunction, pairs: &[(usize, usize)]| {
+        let mut expected: Vec<_> = pairs
+            .iter()
+            .map(|&(left, right)| {
+                let (left, right) = (port(index, left), port(index, right));
+                assert_eq!(support(index, left), support(index, right));
+                Predicate::Equal(IdentityKind::Allocation, left.min(right), left.max(right))
+            })
+            .collect();
+        expected.sort_unstable();
+        let mut guards: Vec<_> = index
+            .observations
+            .values()
+            .flat_map(|entry| entry.identities.iter().copied())
+            .collect();
+        guards.sort_unstable();
+        assert_eq!(guards, expected);
+        guards
+    };
+    let parameters = |width| {
+        (0..width)
+            .map(|i| format!("p{i} Holder"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    for (width, guarded) in [(2, true), (6, true), (12, true), (12, false)] {
+        let arity = if guarded { 2 * width } else { width };
+        let formals = parameters(arity);
+        let actuals = (0..arity)
+            .map(|i| format!("p{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let (provider, calls, pairs, visits, extra) = if guarded {
+            (
+                "left Holder, right Holder".to_owned(),
+                (0..width)
+                    .map(|i| format!("    gate(p{}, p{})\n", 2 * i, 2 * i + 1))
+                    .collect::<String>(),
+                (0..width).map(|i| (2 * i, 2 * i + 1)).collect::<Vec<_>>(),
+                2 * width,
+                r#"
+interacting |p Holder, q Holder, r Holder|:
+    gate(p, q)
+    gate(p, r)
+    return
+;
+"#
+                .to_owned(),
+            )
+        } else {
+            (
+                formals.clone(),
+                format!("    gate({actuals})\n"),
+                (0..width)
+                    .flat_map(|left| (left + 1..width).map(move |right| (left, right)))
+                    .collect(),
+                1,
+                format!(
+                    r#"
+pair_gate |left Holder, right Holder|:
+    return
+;
+interacting |{formals}, extra Holder|:
+    gate({actuals})
+    pair_gate(p0, extra)
+    return
+;
+"#
+                ),
+            )
+        };
+        let mut fixture = ResultFixture::new(&format!(
+            r#"Holder = |tag I32|
+Saved = |tag I32|
+gate |{provider}|:
+    return
+;
+scalar_identity |value I32| -> I32:
+    return value
+;
+set_scalar |slot ~I32, source I32|:
+    ~slot = source
+    return
+;
+bare |{formals}|:
+{calls}    return
+;
+literal |{formals}| -> I32:
+{calls}    return 0
+;
+forward |{formals}| -> I32:
+    return literal({actuals})
+;
+scalar |{formals}, marker I32| -> I32:
+    unrelated = marker
+{calls}    return unrelated
+;
+scalar_call |{formals}, marker I32| -> I32:
+{calls}    unrelated = scalar_identity(marker)
+    return unrelated
+;
+stored |{formals}, dst ~Saved| -> I32:
+{calls}    ~dst.tag = 17
+    return 0
+;
+stored_before |{formals}, dst ~Saved| -> I32:
+    ~dst.tag = 17
+{calls}    return 0
+;
+stored_staged |{formals}, dst ~Saved| -> I32:
+{calls}    set_scalar(~dst.tag, scalar_identity(17))
+    return 0
+;
+fresh |{formals}| -> Holder:
+{calls}    return Holder(0)
+;
+dependent |{formals}| -> Holder:
+{calls}    return p0
+;
+{extra}
+"#
+        ));
+        guarded_generated_gate(&mut fixture, "gate", &[], guarded);
+        if !guarded {
+            guarded_generated_gate(&mut fixture, "pair_gate", &[], true);
+        }
+        let (mut checker, indices) = fixture.indexed();
+        for callee in ["scalar_identity", "set_scalar"] {
+            let callee = named_function(&checker, callee);
+            let facts = indices[&callee.id]
+                .evaluate_canonical(&checker, callee)
+                .unwrap();
+            publish_facts(&mut checker, callee.id, facts);
+        }
+        for name in [
+            "bare",
+            "literal",
+            "scalar",
+            "scalar_call",
+            "stored",
+            "stored_before",
+            "stored_staged",
+            "fresh",
+        ] {
+            let caller = named_function(&checker, name);
+            let index = &indices[&caller.id];
+            if name == "stored_staged" {
+                let schedule = checker.module.side_table.call_operands();
+                assert!(
+                    checker.module.blocks[checker.block_index_by_id[&caller.entry]]
+                        .statements
+                        .iter()
+                        .any(|statement| schedule.at_stage(statement.id).is_some())
+                );
+                assert!(index.linear.is_some());
+            }
+            let guards = guard_basis(index, &pairs);
+            let reach: std::collections::BTreeSet<_> = pairs
+                .iter()
+                .map(|&(parameter, _)| support(index, port(index, parameter)))
+                .collect();
+            assert_eq!(reach.len(), if guarded { width } else { 1 });
+            assert!(
+                reach
+                    .iter()
+                    .all(|id| index.reach_supports.values().any(|route| route == id))
+            );
+            if name != "bare" {
+                assert!(
+                    !reach.contains(&index.result_supports[&(false, 0)]),
+                    "{name}, width {width}, guarded {guarded}: result joined the gate",
+                );
+            }
+            let destination = if matches!(name, "stored" | "stored_before" | "stored_staged") {
+                let holder = port(index, arity);
+                let field = CallField::Field(0);
+                let edge = field_port(&index.ports, holder, field);
+                assert!(
+                    !reach.contains(&support(index, edge)),
+                    "different-nominal store joined the gate, width {width}, guarded {guarded}",
+                );
+                Some(CellPort::Edge(ObjectRef::Entry(holder), field))
+            } else {
+                None
+            };
+            let expected = visits + usize::from(name != "bare");
+            let bound = if matches!(
+                name,
+                "stored" | "stored_before" | "stored_staged" | "scalar_call"
+            ) {
+                // The independent continuation may have another support, but
+                // must not pay again for the gate's equality presentations.
+                1..=expected + 2
+            } else {
+                expected..=expected
+            };
+            let facts = evaluate_guard_witness(&checker, caller, index, bound, None);
+            assert_eq!(
+                facts.may_retain,
+                if guarded {
+                    (0..width).map(|i| 2 * i).collect::<Vec<_>>()
+                } else {
+                    vec![0]
+                }
+            );
+            let success = facts.success.for_presentation(|_| true).unwrap();
+            if guarded {
+                for &false_guard in &guards {
+                    assert!(
+                        facts
+                            .success
+                            .for_presentation(|guard| guard != false_guard)
+                            .is_none()
+                    );
+                }
+            } else {
+                assert_eq!(facts.success.structural_reach(), Some(true));
+            }
+            if name == "fresh" {
+                assert!(has_fresh_result(&facts, 0, &[]));
+            } else if matches!(name, "scalar" | "scalar_call") {
+                let Some(ObjectRef::Entry(marker)) = entry(&facts, arity, &[]) else {
+                    panic!("missing independent scalar input: {facts:?}");
+                };
+                for_each_post(&facts.success, |post| {
+                    assert!(post.results.iter().any(|(slot, value)| {
+                        *slot == 0
+                            && value.source == ValueSource::Scalar(ScalarSource::EntryValue(marker))
+                    }));
+                });
+            }
+            if let Some(destination) = destination {
+                assert!(
+                    success
+                        .components()
+                        .iter()
+                        .flat_map(|component| &component.alternatives)
+                        .any(|post| post.cells.iter().any(|(cell, edit)| {
+                            *cell == destination && matches!(edit, CellPost::Replace(_))
+                        })),
+                    "the later store must survive on the returning lane",
+                );
+                assert!(!facts.permissions.is_empty());
+                for requirement in &facts.permissions {
+                    let observe = |predicate| {
+                        requirement
+                            .guard
+                            .literals()
+                            .iter()
+                            .find(|&&(test, _)| test == predicate)
+                            .is_none_or(|&(_, holds)| holds)
+                    };
+                    assert!(requirement.for_presentation(observe));
+                    for &absent in &guards {
+                        assert_eq!(
+                            requirement.for_presentation(
+                                |predicate| predicate != absent && observe(predicate)
+                            ),
+                            !guarded || name == "stored_before",
+                            "permission must follow execution order: {name}: {requirement:?}"
+                        );
+                    }
+                }
+            }
+            if name == "literal" {
+                publish_facts(&mut checker, caller.id, facts);
+            }
+        }
+        let forward = named_function(&checker, "forward");
+        let index = &indices[&forward.id];
+        let guards = guard_basis(index, &pairs);
+        assert_ne!(
+            index.result_supports[&(false, 0)],
+            support(index, port(index, 0)),
+            "the equality basis must not be replayed to return the forwarded scalar",
+        );
+        let facts = evaluate_guard_witness(&checker, forward, index, visits + 1..=visits + 1, None);
+        assert_eq!(facts.success.result_extent(), 1);
+        assert!(facts.success.for_presentation(|_| true).is_some());
+        if guarded {
+            assert!(guards.iter().all(|&false_guard| {
+                facts
+                    .success
+                    .for_presentation(|test| test != false_guard)
+                    .is_none()
+            }));
+        } else {
+            assert_eq!(facts.may_retain, [0]);
+            assert_eq!(facts.success.structural_reach(), Some(true));
+        }
+        let dependent = &indices[&named_function(&checker, "dependent").id];
+        assert_eq!(
+            dependent.result_supports[&(false, 0)],
+            support(dependent, port(dependent, 0)),
+            "the result observes a gate operand",
+        );
+        let interacting = named_function(&checker, "interacting");
+        let index = &indices[&interacting.id];
+        let joint = support(index, port(index, 0));
+        assert_eq!(
+            index.reach_supports.values().copied().collect::<Vec<_>>(),
+            [joint, joint],
+        );
+        if guarded {
+            let guards = guard_basis(index, &[(0, 1), (0, 2)]);
+            let facts = evaluate_guard_witness(&checker, interacting, index, 4..=4, None);
+            assert!(facts.success.for_presentation(|_| true).is_some());
+            for false_guard in guards {
+                assert!(
+                    facts
+                        .success
+                        .for_presentation(|guard| guard != false_guard)
+                        .is_none()
+                );
+            }
+        } else {
+            // Index only: replaying this joint basis would enumerate over
+            // four million partitions even before adding the sibling's bit.
+            let mut shared_pairs = pairs.clone();
+            shared_pairs.push((0, width));
+            guard_basis(index, &shared_pairs);
+        }
+    }
+}
+
+#[test]
+fn forward_of_wide_uniform_gate_keeps_the_relay_store_independent() {
+    use crate::compiler_frontend::public_call_summary::typed::{IdentityKind, Predicate, Role};
+
+    const WIDTH: usize = 12;
+    let formals = (0..WIDTH)
+        .map(|i| format!("p{i} Holder"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let actuals = (0..WIDTH)
+        .map(|i| format!("p{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let tail = formals.split_once(", ").unwrap().1;
+    let tail_actuals = actuals.split_once(", ").unwrap().1;
+    let mut fixture = ResultFixture::new(&format!(
+        r#"Holder = |tag I32|
+Item = |tag I32|
+Saved = |item Item|
+gate |{formals}|:
+    return
+;
+relay |{formals}, dst ~Saved, source Item| -> Item:
+    gate({actuals})
+    ~dst.item = source
+    return source
+;
+forward |{formals}, dst ~Saved, source Item| -> Item:
+    return relay({actuals}, ~dst, source)
+;
+relay_shared |p0 ~Holder, {tail}|:
+    gate({actuals})
+    ~p0.tag = 17
+    return
+;
+forward_shared |p0 ~Holder, {tail}|:
+    relay_shared(~p0, {tail_actuals})
+    return
+;
+"#
+    ));
+    guarded_generated_gate(&mut fixture, "gate", &[], false);
+    let (mut checker, indices) = fixture.indexed();
+    let field = CallField::Field(0);
+    for (name, shared) in [
+        ("relay_shared", true),
+        ("forward_shared", true),
+        ("relay", false),
+        ("forward", false),
+    ] {
+        let function = named_function(&checker, name);
+        let index = &indices[&function.id];
+        let support = |port: PortId| index.port_supports[port.0 as usize];
+        let gate = support(root_port(&index.ports, 1));
+        let gate_equalities = index
+            .observations
+            .values()
+            .flat_map(|entry| &entry.identities)
+            .filter(|&&predicate| {
+                matches!(predicate, Predicate::Equal(IdentityKind::Allocation, left, right)
+                if support(left) == gate && support(right) == gate)
+            });
+        assert_eq!(gate_equalities.count(), WIDTH * (WIDTH - 1) / 2, "{name}");
+        let holder = root_port(&index.ports, if shared { 0 } else { WIDTH });
+        let edge = field_port(&index.ports, holder, field);
+        assert_eq!(support(edge) == gate, shared, "{name}: store support");
+        if shared {
+            // The shared store must stay joint. Index it without replaying
+            // the millions of consistent entry partitions.
+            continue;
+        }
+
+        let facts = evaluate_guard_witness(&checker, function, index, 1..=12, Some(32));
+        assert_eq!(facts.success.structural_reach(), Some(true), "{name}");
+        assert_eq!(facts.error, Lane::Bottom, "{name}");
+        assert_eq!(facts.may_retain, [0, WIDTH + 1], "{name}");
+        let holds =
+            |predicate| !matches!(predicate, Predicate::Role(_, role) if role != Role::Slot);
+        let product = facts.success.for_presentation(holds).unwrap();
+        let source = ValueSource::Allocation(entry(&facts, WIDTH + 1, &[]).unwrap());
+        let destination = CellPort::Edge(ObjectRef::Entry(holder), field);
+        assert_replacement_and_result(&product, &destination, &source, &source);
+        assert!(
+            facts.permissions.iter().any(|requirement| {
+                requirement.target == PermissionTarget::Cell(edge)
+                    && requirement.for_presentation(holds)
+            }),
+            "{name}: the forwarded store must require authority for dst.item"
+        );
+        if name == "relay" {
+            publish_facts(&mut checker, function.id, facts);
+        }
+    }
+}
+
+#[test]
+fn interleaved_two_arm_gates_bound_lane_and_permission_work() {
+    use crate::compiler_frontend::public_call_summary::typed::{
+        Guard, IdentityKind, Predicate, Role, ScalarSource,
+    };
+
+    let equal = |left: PortId, right: PortId| {
+        Predicate::Equal(IdentityKind::Allocation, left.min(right), left.max(right))
+    };
+    for width in [2, 8] {
+        // All first arms sort before all second arms in entry-port order.
+        // Flattening the independent ORs into that order grows exponentially.
+        let names: Vec<_> = ["b", "c", "a"]
+            .into_iter()
+            .flat_map(|name| (0..width).map(move |i| format!("{name}{i}")))
+            .collect();
+        let formals = names
+            .iter()
+            .map(|name| format!("{name} Holder"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let actuals = names.join(", ");
+        let calls = (0..width)
+            .map(|i| format!("    gate(a{i}, b{i}, c{i})\n"))
+            .collect::<String>();
+        let mut fixture = ResultFixture::new(&format!(
+            r#"Holder = |tag I32|
+Saved = |tag I32|
+gate |a Holder, b Holder, c Holder|:
+    return
+;
+gates |{formals}|:
+{calls}    return
+;
+relay |{formals}, dst ~Saved, marker I32| -> I32:
+    gates({actuals})
+    ~dst.tag = 17
+    return marker
+;
+"#
+        ));
+        guarded_generated_gate(&mut fixture, "gate", &[], false);
+        let summary = fixture
+            .0
+            .hir
+            .generated_call_summaries
+            .values_mut()
+            .next()
+            .unwrap();
+        let FunctionReturnAliasSummary::Known(gate) = &mut summary.return_alias else {
+            panic!("generated gate must have typed facts");
+        };
+        let arm = |other| {
+            Lane::guarded(
+                Guard::new([(equal(PortId(0), other), true)]).unwrap(),
+                Product::default(),
+            )
+        };
+        gate.success = arm(PortId(1)).union(&arm(PortId(2)));
+
+        // Each triple has at most three tests, hence at most seven local
+        // decision nodes even if the full truth table is retained.
+        let gate_nodes = width..=7 * width;
+        let retained: Vec<_> = (2 * width..3 * width).collect();
+        let assert_reach_size = |stage, lane: &Lane, bound: RangeInclusive<usize>| {
+            let nodes = lane.decision_count();
+            assert!(
+                bound.contains(&nodes),
+                "width {width}, {stage}: {nodes} unique decision nodes, expected {bound:?}",
+            );
+        };
+        let (mut checker, indices) = fixture.indexed();
+        let gates = named_function(&checker, "gates");
+        let facts = evaluate_guard_witness(
+            &checker,
+            gates,
+            &indices[&gates.id],
+            1..=5 * width,
+            Some(24 * width),
+        );
+        assert_reach_size("nested gates", &facts.success, gate_nodes.clone());
+        assert_eq!(facts.may_retain, retained);
+        assert!(facts.permissions.is_empty());
+        publish_facts(&mut checker, gates.id, facts);
+
+        let relay = named_function(&checker, "relay");
+        let facts = evaluate_guard_witness(
+            &checker,
+            relay,
+            &indices[&relay.id],
+            1..=5 * width + 6,
+            Some(32 * width),
+        );
+        assert_reach_size("relay", &facts.success, width..=7 * width + 4);
+        assert_eq!(facts.error, Lane::Bottom);
+        assert_eq!(facts.may_retain, retained);
+        let [permission] = facts.permissions.as_slice() else {
+            panic!(
+                "width {width}: expected one store permission, got {}",
+                facts.permissions.len()
+            );
+        };
+        let prefix = permission
+            .prefix
+            .as_ref()
+            .expect("the store follows the gates");
+        assert_reach_size("permission prefix", prefix, gate_nodes);
+        let destination = root_port(&facts.ports, 3 * width);
+        let field = CallField::Field(0);
+        assert_eq!(
+            permission.target,
+            PermissionTarget::Cell(field_port(&facts.ports, destination, field)),
+        );
+        let cell = CellPort::Edge(ObjectRef::Entry(destination), field);
+        let stored = ValueSource::Scalar(ScalarSource::Independent);
+        let returned = ValueSource::Scalar(ScalarSource::EntryValue(root_port(
+            &facts.ports,
+            3 * width + 1,
+        )));
+        let tests: FxHashMap<_, _> = (0..width)
+            .flat_map(|i| {
+                let b = root_port(&facts.ports, i);
+                let c = root_port(&facts.ports, width + i);
+                let a = root_port(&facts.ports, 2 * width + i);
+                [
+                    (equal(a, b), (i, 0)),
+                    (equal(a, c), (i, 1)),
+                    (equal(b, c), (i, 2)),
+                ]
+            })
+            .collect();
+        let check = |arms: &[[bool; 3]], returns| {
+            let holds = |test| match test {
+                Predicate::Role(_, role) => role == Role::Slot,
+                _ => {
+                    let (gate, arm) = tests[&test];
+                    arms[gate][arm]
+                }
+            };
+            let product = facts.success.for_presentation(holds);
+            assert_eq!(product.is_some(), returns, "width {width}, arms {arms:?}");
+            let mut observations = 0;
+            let required = permission.for_presentation(|predicate| {
+                observations += 1;
+                holds(predicate)
+            });
+            assert_eq!(required, returns, "width {width}, permission on {arms:?}");
+            assert!(
+                observations <= 3 * width + 4,
+                "width {width}: {observations} permission observations for {arms:?}",
+            );
+            if let Some(product) = product {
+                assert!(
+                    observations >= width,
+                    "permission must depend on every gate"
+                );
+                assert_replacement_and_result(&product, &cell, &stored, &returned);
+            }
+        };
+        let mut arms: Vec<_> = (0..width)
+            .map(|i| [i % 2 == 0, i % 2 == 1, false])
+            .collect();
+        for i in 0..width {
+            let original = arms[i];
+            for (selection, returns) in [
+                ([false, false, false], false),
+                ([false, false, true], false),
+                ([true, false, false], true),
+                ([false, true, false], true),
+                ([true, true, true], true),
+            ] {
+                arms[i] = selection;
+                check(&arms, returns);
+            }
+            arms[i] = original;
+        }
+    }
+}
+
+#[test]
+fn independent_call_components_stop_executed_effects_at_bottom() {
+    let mut fixture = ResultFixture::new(
+        r#"Holder = |tag I32|
+Saved = |tag I32|
+stop |left Holder, right Holder|:
+    return
+;
+later |left Holder, right Holder|:
+    return
+;
+relay |a Holder, b Holder, c Holder, d Holder, dst ~Saved|:
+    stop(a, b)
+    ~dst.tag = 17
+    later(c, d)
+    return
+;
+"#,
+    );
+    guarded_generated_gate(&mut fixture, "stop", &[], false);
+    guarded_generated_gate(&mut fixture, "later", &[], true);
+    let stopping = fixture
+        .0
+        .hir
+        .generated_call_summaries
+        .values_mut()
+        .find_map(|summary| match &mut summary.return_alias {
+            FunctionReturnAliasSummary::Known(facts)
+                if facts.success.structural_reach() == Some(true) =>
+            {
+                Some(facts)
+            }
+            _ => None,
+        })
+        .expect("only the first gate was unguarded");
+    stopping.success = Lane::Bottom;
+    let (checker, indices) = fixture.indexed();
+    let caller = named_function(&checker, "relay");
+    let facts = indices[&caller.id]
+        .evaluate_canonical(&checker, caller)
+        .unwrap();
+    assert_eq!(facts.success, Lane::Bottom);
+    assert_eq!(facts.may_retain, [0]);
+    assert!(facts.permissions.is_empty());
+}
+
+#[test]
+fn forward_preserves_equality_guard_for_store_before_bottom() {
+    use crate::compiler_frontend::public_call_summary::typed::{IdentityKind, Predicate, Role};
+
+    let mut fixture = ResultFixture::new(
+        r#"Holder = |tag I32|
+Saved = |tag I32|
+Other = |tag I32|
+gate |left Holder, right Holder|:
+    return
+;
+stop |left Other, right Other|:
+    return
+;
+relay |a Holder, b Holder, dst ~Saved, c Other, d Other|:
+    gate(a, b)
+    ~dst.tag = 17
+    stop(c, d)
+    return
+;
+forward |a Holder, b Holder, dst ~Saved, c Other, d Other|:
+    relay(a, b, ~dst, c, d)
+    return
+;
+"#,
+    );
+    guarded_generated_gate(&mut fixture, "gate", &[], true);
+    guarded_generated_gate(&mut fixture, "stop", &[], false);
+    let stopping = fixture
+        .0
+        .hir
+        .generated_call_summaries
+        .values_mut()
+        .find_map(|summary| match &mut summary.return_alias {
+            FunctionReturnAliasSummary::Known(facts)
+                if facts.success.structural_reach() == Some(true) =>
+            {
+                Some(facts)
+            }
+            _ => None,
+        })
+        .expect("only stop was unguarded");
+    stopping.success = Lane::Bottom;
+
+    let (mut checker, indices) = fixture.indexed();
+    for name in ["relay", "forward"] {
+        let function = named_function(&checker, name);
+        let facts = indices[&function.id]
+            .evaluate_canonical(&checker, function)
+            .unwrap();
+        assert_eq!(facts.success, Lane::Bottom, "{name}");
+        assert_eq!(facts.error, Lane::Bottom, "{name}");
+
+        let [left, right] = [root_port(&facts.ports, 0), root_port(&facts.ports, 1)];
+        let equal = Predicate::Equal(IdentityKind::Allocation, left.min(right), left.max(right));
+        let destination = root_port(&facts.ports, 2);
+        let target =
+            PermissionTarget::Cell(field_port(&facts.ports, destination, CallField::Field(0)));
+        for same_allocation in [true, false] {
+            let holds = |predicate| match predicate {
+                Predicate::Role(_, role) => role == Role::Slot,
+                _ => predicate == equal && same_allocation,
+            };
+            assert_eq!(
+                facts.permissions.iter().any(|requirement| {
+                    requirement.target == target && requirement.for_presentation(holds)
+                }),
+                same_allocation,
+                "{name}: dst.tag permission with same_allocation={same_allocation}"
+            );
+        }
+        if name == "relay" {
+            publish_facts(&mut checker, function.id, facts);
+        }
+    }
+}
+
+#[test]
+fn nonlocal_gate_preserves_a_named_child_guard_below_collection_members() {
+    use crate::compiler_frontend::public_call_summary::typed::{IdentityKind, Predicate};
+    let mut fixture = ResultFixture::new(
+        r#"Leaf = |tag I32|
+Holder = |child Leaf|
+Saved = |value I32|
+gate |a {Holder}, b {Holder}|:
+    return
+;
+relay |a {Holder}, b {Holder}, out ~Saved| -> I32:
+    gate(a, b)
+    ~out.value = 17
+    return out.value
+;
+same |x Leaf| -> I32:
+    left = {Holder(x)}
+    right = {Holder(x)}
+    out ~= Saved(0)
+    return relay(left, right, ~out)
+;
+disjoint || -> I32:
+    left = {Holder(Leaf(1))}
+    right = {Holder(Leaf(2))}
+    out ~= Saved(0)
+    return relay(left, right, ~out)
+;
+incomplete |x Leaf| -> I32:
+    left {Holder} = {}
+    right = {Holder(x)}
+    out ~= Saved(0)
+    return relay(left, right, ~out)
+;
+"#,
+    );
+    let path = [CallField::Elem, CallField::Field(0)];
+    guarded_generated_gate(&mut fixture, "gate", &path, true);
+    fixture.with_results(|function, checker| {
+        let relay = facts(checker, function("relay"));
+        let ObjectRef::Entry(left) = entry(relay, 0, &path).unwrap() else {
+            unreachable!()
+        };
+        let ObjectRef::Entry(right) = entry(relay, 1, &path).unwrap() else {
+            unreachable!()
+        };
+        let predicate = Predicate::Equal(IdentityKind::Allocation, left, right);
+        let product = relay
+            .success
+            .for_presentation(|test| test == predicate)
+            .unwrap_or_else(|| panic!("equal named children must return: {relay:?}"));
+        let destination = CellPort::Edge(entry(relay, 2, &[]).unwrap(), CallField::Field(0));
+        assert!(
+            product
+                .components()
+                .iter()
+                .flat_map(|component| &component.alternatives)
+                .any(|post| post.cells.iter().any(|(cell, edit)| {
+                    *cell == destination && matches!(edit, CellPost::Replace(_))
+                }))
+        );
+        assert!(
+            relay.success.for_presentation(|_| false).is_none(),
+            "{relay:?}"
+        );
+        assert!(facts(checker, function("same")).success.can_return());
+        assert!(!facts(checker, function("disjoint")).success.can_return());
+        assert!(facts(checker, function("incomplete")).success.can_return());
+    });
+}
+
+#[test]
+fn sparse_forward_transfer_executes_admitted_entry_roles_without_validation() {
+    use crate::compiler_frontend::analysis::borrow_checker::state::{
+        Coverage,
+        allocation_layer::bindings::{BindingSpec, BindingTarget},
+        allocation_layer::identity::{CellId, FieldKey, WrapperId},
+        allocation_layer::places::AddressSet,
+        roots::RootSet,
+    };
+    use crate::compiler_frontend::public_call_summary::typed::Role;
+
+    let fixture = ResultFixture::new(
+        r#"
+probe |dest ~I32, source I32, unrelated I32|:
+    ~dest = source
+    ignored = unrelated
+;
+"#,
+    );
+    let (checker, indexes) = fixture.indexed();
+    let function = named_function(&checker, "probe");
+    let index = &indexes[&function.id];
+    let support = index.operations[&(function.entry.0, 0)][0];
+    let projected_support = index.project_support(support, [], []);
+    let block_view = projected_support.block_view(function.entry);
+    assert_eq!(block_view.statement_positions, [0]);
+    let view = block_view.operations;
+    assert!(view.index_of(function.params[2]).is_none());
+    let dest = view
+        .index_of(function.params[0])
+        .expect("destination index");
+    let source = view.index_of(function.params[1]).expect("source index");
+    let source_wrapper = WrapperId::current(source);
+    for role in [Role::Slot, Role::WholeAlias, Role::ProjectedAlias] {
+        let mut entry = projected_support.seed_entry([(function.params[1], BindingSpec::Slot)]);
+        let projected = entry.local_alloc_ids(source).0[0];
+        let key = FieldKey::Field(0);
+        let binding = match role {
+            Role::Slot => BindingSpec::Slot,
+            Role::WholeAlias => BindingSpec::Link {
+                source: source_wrapper,
+                writable: true,
+            },
+            Role::ProjectedAlias => BindingSpec::Projected {
+                addresses: AddressSet::from_cells(
+                    [CellId::Projected(projected, key)],
+                    Coverage::Complete,
+                )
+                .with_singleton_proof(),
+                origin: source_wrapper,
+                owner: None,
+                writable: true,
+                isolated: true,
+                route_roots: RootSet::empty(view.local_count()),
+            },
+        };
+        entry.initialize_entry_binding(dest, binding);
+        let exits = checker
+            .drive_sparse_support(function, entry, &projected_support)
+            .expect("the transfer must not use the borrow verdict");
+        let after = exits[&function.entry].boundary_binding(WrapperId::current(dest));
+        let expected = match role {
+            Role::Slot | Role::WholeAlias => BindingTarget::Link(source_wrapper),
+            Role::ProjectedAlias => BindingTarget::Projected(projected, key),
+        };
+        assert_eq!(
+            after
+                .alternatives
+                .iter()
+                .map(|alt| alt.target)
+                .collect::<Vec<_>>(),
+            [expected]
+        );
+    }
+}
+
+#[test]
+fn sparse_forward_skips_unrelated_diamonds() {
+    use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::bindings::BindingSpec;
+    use std::collections::BTreeSet;
+
+    const DIAMONDS: usize = 16;
+    let mut source = String::new();
+    for i in 0..DIAMONDS {
+        source.push_str(&format!("Holder{i} = |items {{I32}}|\n"));
+    }
+    let params = (0..DIAMONDS)
+        .flat_map(|i| [format!("target_{i} ~Holder{i}"), format!("take_{i} Bool")])
+        .collect::<Vec<_>>()
+        .join(", ");
+    source.push_str(&format!("\nchoose |{params}|:\n"));
+    for i in 0..DIAMONDS {
+        source.push_str(&format!(
+            "    if take_{i}:\n        ~target_{i}.items = {{2, 3}}\n    ;\n"
+        ));
+    }
+    source.push_str(";\n");
+    let fixture = ResultFixture::new(&source);
+    let (checker, indexes) = fixture.indexed();
+    let function = named_function(&checker, "choose");
+    let index = &indexes[&function.id];
+    let supports: BTreeSet<_> = index.operations.values().flatten().copied().collect();
+    assert_eq!(supports.len(), DIAMONDS);
+    for support in supports {
+        let projected = index.project_support(support, [], []);
+        let entry = projected.seed_entry(function.params.iter().copied().filter_map(|param| {
+            projected
+                .local_indices
+                .contains_key(&param)
+                .then_some((param, BindingSpec::Slot))
+        }));
+        let exits = checker
+            .drive_sparse_support(function, entry, &projected)
+            .expect("transfer of one independent support");
+        assert!(
+            exits
+                .values()
+                .all(|state| state.shares_test_recurring_index(&index.transfer.recurring))
+        );
+        assert!(
+            exits.len() <= 4,
+            "visited {} blocks for one diamond",
+            exits.len()
+        );
+    }
+}
+
+#[test]
+fn sparse_compaction_preserves_the_join_before_visibility_narrowing() {
+    use crate::compiler_frontend::analysis::borrow_checker::state::{
+        ValueKind, allocation_layer::bindings::BindingSpec, roots::RootSet,
+    };
+
+    let fixture = ResultFixture::new(
+        r#"
+Holder = |items {I32}|
+choose |target ~Holder, take Bool, step Bool, hidden I32, entry_only I32, incoming {I32}|:
+    if take:
+        ~target.items = incoming
+    ;
+    if step:
+        ignored = 0
+    ;
+;
+"#,
+    );
+    let (checker, indexes) = fixture.indexed();
+    let function = named_function(&checker, "choose");
+    let index = &indexes[&function.id];
+    let coordinates = &index.transfer;
+    let (&(write_block, write_position), supports) = index.operations.iter()
+        .find(|&(&(block, statement), supports)| {
+            !supports.is_empty() && checker.module.blocks[checker.block_index_by_id[&BlockId(block)]]
+                .statements.get(statement).is_some_and(|statement| matches!(
+                    &statement.kind,
+                    HirStatementKind::Write {
+                        target: crate::compiler_frontend::hir::statements::HirWriteTarget::AssignPlace(place), ..
+                    } if !place.projections.is_empty()
+                ))
+        }).expect("selected inner-arm write");
+    let write_block = BlockId(write_block);
+    let support = supports[0];
+    let (&merge, _) = coordinates
+        .predecessors
+        .iter()
+        .filter(|&(block, predecessors)| {
+            predecessors.len() > 1 && !coordinates.successors[block].is_empty()
+        })
+        .max_by_key(|&(block, _)| coordinates.ranks[block])
+        .expect("merge before a continuation");
+    let target = coordinates.successors[&merge][0];
+    let without = |local| {
+        let mut roots = RootSet::full(coordinates.local_ids.len());
+        roots.remove(coordinates.local_indices[&local]);
+        roots
+    };
+    let mut projected = index.project_support(
+        support,
+        function.params.iter().copied(),
+        [
+            (function.entry, without(function.params[4])),
+            (target, without(function.params[3])),
+        ],
+    );
+    assert!(
+        projected
+            .block_view(write_block)
+            .statement_positions
+            .contains(&write_position),
+        "the support must execute the projected write"
+    );
+    assert_eq!(
+        projected.continuation(merge),
+        merge,
+        "the merge must precede narrowing"
+    );
+    let entry = projected.seed_entry(
+        function
+            .params
+            .iter()
+            .copied()
+            .map(|local| (local, BindingSpec::Slot)),
+    );
+    let holder = entry
+        .local_alloc_ids(projected.local_indices[&function.params[0]])
+        .0[0];
+    // Loading an existing collection records an edge even when the layer starts empty.
+    let incoming = entry
+        .local_alloc_ids(projected.local_indices[&function.params[5]])
+        .0[0];
+    let compressed = checker
+        .drive_sparse_support(function, entry.clone(), &projected)
+        .expect("compressed transfer");
+    projected.compress = false;
+    let authored = checker
+        .drive_sparse_support(function, entry, &projected)
+        .expect("authored transfer");
+    for (&block, state) in &compressed {
+        assert_eq!(state, &authored[&block], "different facts at {block:?}");
+    }
+    let hidden = projected.local_indices[&function.params[3]];
+    let entry_only = projected.local_indices[&function.params[4]];
+    assert!(
+        compressed[&function.entry]
+            .binding_mode(entry_only)
+            .is_definitely_uninit()
+    );
+    assert!(
+        compressed[&target]
+            .binding_mode(hidden)
+            .is_definitely_uninit()
+    );
+    // `Holder` has one field, so any retained edge from the holder is `items`. Field keys are
+    // interned field identities, not positions.
+    let holds_incoming = |block| {
+        compressed[&block]
+            .retained_edge_groups(holder)
+            .flatten()
+            .any(|edge| {
+                matches!(edge.value_alternative().kind,
+                    ValueKind::Allocation(value) if value.id == incoming)
+            })
+    };
+    assert!(holds_incoming(write_block));
+    assert!(holds_incoming(target));
+}
+
+#[test]
+fn a_definite_mutation_through_an_absent_receiver_does_not_publish_later_stores() {
+    // `pick` never yields a value, so everything after `?` is impossible. A push is a weak
+    // element update and a clear an erase, but both still need their receiver: skipping either
+    // would publish the `rows` store from a path that cannot run.
+    for (holder, mutation) in [
+        ("{{I32}}", "~holder.push(child)"),
+        ("{String = {I32}}", "~holder.clear()"),
+    ] {
+        with_results(
+            &format!(
+                r#"
+pick |flag Bool| -> {holder}?:
+    return none
+;
+
+stash |rows ~{{{{I32}}}}, child {{I32}}, flag Bool| -> {holder}?:
+    holder ~= pick(flag)?
+    {mutation}
+    ~rows.push(child)
+    return none
+;
+"#
+            ),
+            |function, checker| {
+                let lane = &facts(checker, function("stash")).success;
+                assert!(
+                    lane.can_return(),
+                    "{mutation}: the propagated `none` exit still succeeds"
+                );
+                for_each_post(lane, |post| {
+                    let caller_owned = |object: &ObjectRef| {
+                        matches!(
+                            object,
+                            ObjectRef::Entry(_)
+                                | ObjectRef::Exact(ExportPort::Binding(_) | ExportPort::Cell(_))
+                        )
+                    };
+                    let caller_cell = |cell: &CellPort| match cell {
+                        CellPort::Terminal(_) => true,
+                        CellPort::Slot(object) | CellPort::Edge(object, _) => caller_owned(object),
+                    };
+                    assert!(
+                        !post.bindings.iter().any(|(object, _)| caller_owned(object))
+                            && !post.cells.iter().any(|(cell, _)| caller_cell(cell))
+                            && !post
+                                .families
+                                .iter()
+                                .any(|(port, _)| caller_owned(&port.receiver)),
+                        "{mutation}: the propagated exit must not change caller storage: {post:?}"
+                    );
+                    assert!(post.results.iter().any(|(slot, value)| {
+                        *slot == 0 && post.cells.iter().any(|(cell, edit)| {
+                            matches!((&value.source, cell),
+                                (ValueSource::Allocation(result),
+                                 CellPort::Edge(holder, CallField::Payload { variant: 1, field: 0 }))
+                                    if result == holder)
+                                && matches!(edit, CellPost::Replace(values) if matches!(values.as_slice(), [None]))
+                        })
+                    }), "{mutation}: the propagated result must be known absent: {post:?}");
+                });
+            },
+        );
+    }
+}
+
+#[test]
+fn a_bottom_alias_alternative_does_not_discard_the_slot_alternative() {
+    // `found` never exists, so `writer`'s alias alternative is impossible. The slot alternative
+    // still aliases `box.items` and stores `incoming` there.
+    with_results(
+        r#"
+Box = |items {I32}|
+
+nothing || -> Box?:
+    return none
+;
+
+stash |flag Bool, box ~Box, incoming {I32}| -> {I32}:
+    writer ~= {0}
+    if flag:
+        maybe = nothing()
+        if maybe is |found|:
+            ~writer = found.items
+        ;
+    ;
+    ~writer = box.items
+    ~writer = incoming
+    size = writer.length()
+    return box.items
+;
+"#,
+        |function, checker| {
+            assert!(has_result_entry(
+                facts(checker, function("stash")),
+                0,
+                &[],
+                2,
+                &[]
+            ));
+        },
+    );
+}
+
+#[test]
+fn a_resolved_bottom_alias_alternative_keeps_the_published_slot_store() {
+    // While `pick` is pending, only the slot arm reaches the join and publishes the store. When
+    // `pick` resolves to `none`, the bottom alias arm reaches it too and must not retract it.
+    let pick = "pick || -> Holder?:\n    return none\n;\n";
+    for order in [[pick, PENDING_ALIAS_STASH], [PENDING_ALIAS_STASH, pick]] {
+        let source = format!("Holder = |items {{I32}}|\n\n{}", order.join("\n"));
+        with_results(&source, |function, checker| {
+            let facts = facts(checker, function("stash"));
+            assert!(has_entry_cell_write(
+                facts,
+                (2, &[CallField::Field(0)]),
+                Some((3, &[]))
+            ));
+        });
+    }
+}
+
+#[test]
+fn pending_call_emits_no_continuation_until_contract_arrives() {
+    let fixture = ResultFixture::new(
+        r#"
+immediate_forward |value I32| -> I32:
+    seen = immediate(value)
+    return seen
+;
+
+invoke_forward |ok Bool, value I32| -> I32, Error!:
+    return fallible(ok, value)!
+;
+
+never_forward |dest ~I32, value ~I32| -> !:
+    stop(~dest, ~value)
+;
+
+immediate |value I32| -> I32:
+    return value
+;
+
+fallible |ok Bool, value I32| -> I32, Error!:
+    if ok:
+        return value
+    ;
+    return! Error("failure")
+;
+
+stop |dest ~I32, value ~I32| -> !:
+    ~dest = value
+    loop true:
+        io.line([:[dest]])
+    ;
+;
+"#,
+    );
+    let mut checker = fixture.checker();
+    checker.public_call_summaries =
+        BorrowChecker::seed_public_call_summaries(checker.module, &checker.diagnostics).unwrap();
+    for (forward, leaf, returns, fails, retained_value) in [
+        ("immediate_forward", "immediate", true, false, 0),
+        ("invoke_forward", "fallible", true, true, 1),
+        ("never_forward", "stop", false, false, 1),
+    ] {
+        let forward = named_function(&checker, forward);
+        let leaf = named_function(&checker, leaf);
+        let indices = SparseFunction::build_sparse(&checker).unwrap();
+        let classify = |checker: &BorrowChecker<'_>, function: &HirFunction| {
+            Box::new(
+                indices[&function.id]
+                    .evaluate_canonical(checker, function)
+                    .unwrap(),
+            )
+        };
+        let before = classify(&checker, forward);
+        assert_eq!(before.success, Lane::Bottom);
+        assert_eq!(before.error, Lane::Bottom);
+        assert!(before.may_retain.is_empty());
+        let leaf_id = leaf.id;
+        let leaf = classify(&checker, leaf);
+        checker
+            .public_call_summaries
+            .get_mut(&leaf_id)
+            .unwrap()
+            .return_alias = FunctionReturnAliasSummary::Known(leaf);
+        let after = classify(&checker, forward);
+        assert_eq!(after.success.can_return(), returns);
+        assert_eq!(after.error.can_return(), fails);
+        assert_eq!(after.success.result_extent(), usize::from(returns));
+        assert_eq!(after.error.result_extent(), usize::from(fails));
+        if returns {
+            use crate::compiler_frontend::public_call_summary::typed::ScalarSource;
+            // Returning a scalar retains its source on the selected lane, not on execution.
+            assert!(after.may_retain.is_empty());
+            let mut retained = false;
+            for_each_post(&after.success, |post| {
+                retained |= post.results.iter().any(|(slot, value)| {
+                    let ValueSource::Scalar(ScalarSource::EntryValue(port)) = value.source else {
+                        return false;
+                    };
+                    *slot == 0 && matches!(&after.ports[port.0 as usize],
+                        EntryPort::Value { parameter, path } if *parameter == retained_value && path.is_empty())
+                });
+            });
+            assert!(retained);
+        } else {
+            assert_eq!(after.may_retain, [retained_value]);
+        }
+    }
+}
+
+#[test]
+fn terminating_call_uses_executed_retention_without_a_lane() {
+    let leaf = r#"
+link_forever |dest ~I32, value ~I32| -> !:
+    ~dest = value
+    loop true:
+        io.line([:[dest]])
+    ;
+;
+"#;
+    let forward = r#"
+forward_forever |dest ~I32, value ~I32| -> !:
+    link_forever(~dest, ~value)
+;
+"#;
+    let outer = r#"
+outer || -> !:
+    dest ~= 1
+    value ~= 2
+    forward_forever(~dest, ~value)
+;
+"#;
+    for (order, source) in [
+        [outer, forward, leaf].concat(),
+        [leaf, forward, outer].concat(),
+        [outer, forward, &leaf.replace("~dest = value", "~dest = 0")].concat(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let retaining = order < 2;
+        let fixture = ResultFixture::new(&source);
+        fixture.with_results(|function, checker| {
+            for callee in ["link_forever", "forward_forever", "outer"] {
+                let facts = facts(checker, function(callee));
+                assert_eq!(facts.success, Lane::Bottom);
+                assert_eq!(facts.error, Lane::Bottom);
+                if callee != "outer" {
+                    assert_eq!(
+                        facts.may_retain,
+                        if retaining { &[1][..] } else { &[][..] },
+                        "{callee}"
+                    );
+                }
+            }
+            let outer = named_function(checker, "outer");
+            let blocks = checker.collect_reachable_blocks(outer).unwrap();
+            let args = blocks
+                .iter()
+                .find_map(|&id| {
+                    let block = checker.block_by_id_or_error(id, outer.id).unwrap();
+                    match &block.terminator {
+                        HirTerminator::NeverCall {
+                            target: CallTarget::Local(target),
+                            args,
+                            ..
+                        } if *target == function("forward_forever") => Some(*args),
+                        _ => None,
+                    }
+                })
+                .expect("the outer call is terminal, with no receiving locals");
+            let report = fixture
+                .checker()
+                .run_cold()
+                .expect("independent arguments are legal on a terminating call");
+            let value = checker.module.expressions.values(args)[1];
+            assert_eq!(
+                report.analysis.value_fact(value).unwrap().optional_transfer,
+                if retaining {
+                    OptionalTransferStatus::Borrow
+                } else {
+                    OptionalTransferStatus::Transfer
+                },
+            );
+            assert_eq!(
+                report.analysis.public_call_summaries[&function("forward_forever")].parameters[0]
+                    .mutation,
+                crate::compiler_frontend::public_call_summary::PublicCallMutationEffect::Writes,
+            );
+        });
+    }
+}

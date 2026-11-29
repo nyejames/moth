@@ -1,9 +1,10 @@
-//! Builds one canonical allocation summary from a function's reachable HIR.
+//! Sparse allocation summary extraction and HIR declaration validation.
 
 use super::{BorrowCheckError, BorrowChecker};
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::hir::functions::HirFunction;
+use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
 use crate::compiler_frontend::public_call_summary::typed::{Layout, TypedCallAllocationFacts};
 use crate::compiler_frontend::public_call_summary::{
     CallEndpoint, CallField, PublicCallParameterSummary,
@@ -11,11 +12,12 @@ use crate::compiler_frontend::public_call_summary::{
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
 
-#[path = "return_alias/result_paths.rs"]
-mod result_paths;
-pub(in crate::compiler_frontend::analysis::borrow_checker) use result_paths::{
-    ProjectedSupport, SparseFunction,
-};
+mod demand;
+mod export;
+pub(super) mod index;
+pub(super) mod support;
+#[cfg(test)]
+mod test_support;
 
 struct LocalCallLayout<'a, 'hir> {
     checker: &'a BorrowChecker<'hir>,
@@ -125,4 +127,8 @@ impl BorrowChecker<'_> {
         )?;
         Ok(())
     }
+}
+
+fn is_heap(checker: &BorrowChecker<'_>, ty: TypeId) -> Result<bool, BorrowCheckError> {
+    Ok(classify_hir_type(ty, checker.type_environment)?.has_in_place_mutation_surface())
 }

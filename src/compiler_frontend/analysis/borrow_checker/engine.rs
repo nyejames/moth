@@ -4,10 +4,11 @@
 //! WHY: separating the algorithm from the module seam keeps `mod.rs` a structural map and makes
 //!      the engine independently readable.
 
+use super::return_alias::index::SparseFunction;
+use super::return_alias::support::ProjectedSupport;
 use crate::borrow_log;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::analysis::borrow_checker::diagnostics::BorrowDiagnostics;
-use crate::compiler_frontend::analysis::borrow_checker::metadata::SparseFunction;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
     BorrowState, LocalState, SmallSet,
     allocation_layer::identity::{AllocId, CellId, WrapperId},
@@ -1191,7 +1192,7 @@ impl<'a> BorrowChecker<'a> {
         context: &BorrowTransferContext<'_>,
         function: &HirFunction,
         mut entry: BorrowState,
-        support: &super::metadata::ProjectedSupport<'_>,
+        support: &ProjectedSupport<'_>,
         permission_entries: Option<&super::transfer::PermissionEntries>,
         replay: Option<super::transfer::SparseReplayOverrides<'_>>,
     ) -> Result<SparseEvaluation, BorrowCheckError> {
@@ -1299,7 +1300,7 @@ impl<'a> BorrowChecker<'a> {
         &self,
         function: &HirFunction,
         entry: BorrowState,
-        support: &super::metadata::ProjectedSupport<'_>,
+        support: &ProjectedSupport<'_>,
     ) -> Result<FxHashMap<BlockId, Rc<BorrowState>>, BorrowCheckError> {
         Ok(self
             .evaluate_sparse_support(
@@ -1329,7 +1330,7 @@ impl<'a> BorrowChecker<'a> {
         source: &ForwardEdgeSource<'_>,
         terminator_effects: Option<InvokeTransfer>,
         state: Rc<BorrowState>,
-        support: &super::metadata::ProjectedSupport<'_>,
+        support: &ProjectedSupport<'_>,
         mut deliver: impl FnMut(BlockId, Rc<BorrowState>),
     ) -> Result<(), BorrowCheckError> {
         let terminator = source.terminator;
