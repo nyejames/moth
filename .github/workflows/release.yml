@@ -22,6 +22,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          # Release progression is checked against the complete tag inventory.
+          fetch-depth: 0
 
       # rust-toolchain.toml owns the exact Rust release; installing the active toolchain consumes
       # that pin without advancing it.
@@ -56,6 +59,10 @@ jobs:
         uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
         with:
           just-version: '1.56.0'
+
+      - name: Validate pinned release identity
+        shell: bash
+        run: cargo run --quiet --locked -p xtask -- release-check --tag "$GITHUB_REF_NAME"
 
       - name: Run validation
         timeout-minutes: 30
@@ -203,7 +210,7 @@ jobs:
             chmod +x "package/${ARCHIVE_NAME}/${BIN_NAME}"
           fi
 
-          cp README.md "package/${ARCHIVE_NAME}/"
+          cp README.md VERSION "package/${ARCHIVE_NAME}/"
           cp LICENSE "package/${ARCHIVE_NAME}/" 2>/dev/null || true
           # Compiler-shipped package files (@core/html, @core/css, @builder/web/site and @builder/web/* assets) live beside the binary.
           cp -R packages "package/${ARCHIVE_NAME}/packages"
@@ -224,7 +231,12 @@ jobs:
           fi
 
           MOTH="$PWD/package/${ARCHIVE_NAME}/${{ matrix.binary }}"
-          "$MOTH" --version
+          actual_version="$("$MOTH" --version)"
+          expected_version="moth ${GITHUB_REF_NAME#v}"
+          if [[ "${actual_version%$'\r'}" != "$expected_version" ]]; then
+            echo "Expected '$expected_version', got '$actual_version'" >&2
+            exit 1
+          fi
 
           mv packages "$RUNNER_TEMP/checkout-packages"
           SITE="$RUNNER_TEMP/smoke-site"

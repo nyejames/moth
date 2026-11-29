@@ -806,6 +806,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "obver_parser"
+version = "0.1.0"
+source = "git+https://github.com/nyejames/obver_parser?rev=8a7a575df153e5b3253175f69a5e5cdf6960ed07#8a7a575df153e5b3253175f69a5e5cdf6960ed07"
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1508,6 +1513,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "moth",
+ "obver_parser",
  "serde",
  "serde_json",
  "tempfile",

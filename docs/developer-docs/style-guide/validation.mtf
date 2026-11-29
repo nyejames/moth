@@ -243,9 +243,13 @@ repository run. Report the selected commands and what they covered. A targeted
 or routine pass does not claim that unrun families passed.
 
 The `justfile` owns command contents. `ship`, `release` and release CI use
-`validate-full`. The tagged-release workflow separately executes the feature
-matrix before building or publishing packages. This policy changes when to
-run those commands, not their failure contracts.
+`validate-full`. The release command checks the pinned ObVer version and tag
+history through xtask before full validation, then rechecks the clean revision
+and release identity before tagging. Tagged-release CI checks the tag against
+`VERSION` and the tag history even when the tag was pushed directly. Packaged
+binary smoke tests verify the reported version against the tag on runnable
+targets. The tagged-release workflow separately executes the feature matrix
+before building or publishing packages.
 
 ### Code-bearing final gate
 
