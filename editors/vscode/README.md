@@ -8,13 +8,16 @@ Migrated from [moth-vscode-highlighting](https://github.com/nyejames/moth-vscode
 
 Reuse the existing nested body, Markdown, dependency and listing rules. Update new brace/arm and square bracket syntax presentation, remove obsolete keyword/raw-string roles, retain `$fresh`, add `$supplied`, documentation Markdown presentation, trait scopes, additional literal guest listing routes and an initial MON fallback. The original bundled icons, old VSIX builds and retired fixtures are not imported. The old test harness informs the focused tests here.
 
+From a clean checkout, run these commands in `editors/vscode` with Node.js v24.21.0 LTS, npm 11.19.0 and network access:
+
 ```sh
 npm ci
-npm run test:static
 npm test
 ```
 
-The real tokenizer and editor integration are not verified in this environment. This is a candidate, not complete syntax coverage. The guest registry must supply matching external grammars. Generic and explicit plain text currently share the simple fallback. Full nesting across guest strings, comments, Moth-specific Markdown and CSS inline declarations remain host prototype work. Review the port against the final syntax before replacing the old extension.
+`npm ci` installs the locked test dependencies, not the extension in VS Code. `npm test` passes four inventory checks and six tests with the real TextMate/Oniguruma tokenizer. To run only the inventory checks, use `npm run test:static` instead of `npm test`.
+
+The tokenizer registry loads only the local Moth, MTF and MON grammars. An embedded scope shows that the candidate selects a guest route, not that the guest grammar loads or highlights the right ranges. These tests do not run VS Code or verify rendering. Generic and explicit plain text currently share the same fallback. Full nesting across guest strings and comments, Moth Markdown and CSS inline declarations remain prototype work. Reproducible local extension packaging and host tests belong to [Phase 7](../pre-activation-plan.md#phase-7---vs-code-development-extension-and-textmate-decision).
 
 ## Planned integration
 

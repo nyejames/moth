@@ -6,25 +6,25 @@ Read [design.md](design.md) first. Its accepted goals and ownership constrain ev
 
 ## M0 - Record the design and prepare the branch
 
-The [pre-activation implementation plan](pre-activation-plan.md) owns the remaining editor-only implementation, including independently verifiable work brought forward from M1-M4 and M6. Complete its stable phases and review gates before activation. The reported green baseline is recorded in the tracked parser sources and tests, but repeat it before further implementation. M1 remains the integrated syntax reconciliation and host qualification gate, not a prohibition on proving those editor capabilities earlier.
+The [pre-activation implementation plan](pre-activation-plan.md) owns the remaining editor-only implementation, including independently verifiable work brought forward from M1-M4 and M6. Complete its stable phases and review gates before activation. M1 remains the integrated syntax reconciliation and host qualification gate, not a prohibition on proving those editor capabilities earlier.
 
 - [x] Define the shared syntax and editor integration direction.
 - [x] Establish the editor directory boundaries and document intended ownership.
 - [x] Review this design with the project lead.
 - [x] Inventory the existing VS Code extension: `nyejames/moth-vscode-highlighting`, publisher `Nye`, extension name `moth-highligher` (retain the existing spelling for upgrade continuity).
 - [x] Record the required highlighting vocabulary, ObVer policy and approved multi-root grammar organisation.
-- [x] Add the initial settled grammar subset, corpus and injection experiments in `tree-sitter-moth/`. This is candidate source until the generator and corpus pass.
-- [x] Run parser generation and tests on the pinned toolchain. Commit reproducibly generated files only after verification.
+- [x] Add the initial grammar subset, corpus and injection experiments in `tree-sitter-moth/`.
+- [x] Reproduce the native baseline on macOS arm64 with Tree-sitter CLI 0.25.10. The three lexical tests, twelve corpus cases (7 Moth, 2 MTF and 3 MON) and query compilation passed. Two regenerations matched the tracked files.
 - [x] Import and update the existing TextMate fallback candidate and add focused tokenizer tests.
-- [x] Validate the initial ported TextMate candidate with the real tokenizer (project lead reported 10/10 passing). Full guest grammar loading, host rendering and the long-term role decision remain in the pre-activation plan.
+- [x] Run the VS Code candidate's ten local tests: four inventory checks and six real TextMate/Oniguruma tokenizer tests. They do not load guest grammars or exercise the VS Code host. Guest token ranges, host rendering and the fallback's long-term role remain in the pre-activation plan.
 - [ ] Expand the settled subset only when its tests run. Preserve the remaining syntax and host-specific work for M1/M2.
 - [ ] Verify that every preparation commit changes only `editors/`. Keep root manifests, docs, roadmap, CI and compiler code unchanged.
 
-Exit: approved design, ready-to-use local foundation and a narrowly scoped PR. No claim of highlighting support.
+Exit: approved design, a reproducible local test baseline and a narrowly scoped PR. No claim of host highlighting or compiler compatibility.
 
 ## M1 - Activate and de-risk the architecture
 
-Prerequisite: completed syntax migration with settled canonical language documentation and executable source/codec fixtures. Rebase onto the resulting main, check current branch scope and record the actual baseline. Add root roadmap/index integration only when explicitly authorised at activation. Decide how to track subsequently delivered closure/channel grammar without delaying syntax support for implemented features.
+Prerequisite: completed syntax migration with settled canonical language documentation and executable source/codec fixtures. Rebase onto the resulting main, check current branch scope and record the actual baseline. Add root roadmap/index integration only when explicitly authorised at activation. Track closures after the syntax cutover and channels as a separate delivery. Do not wait for either to qualify support for the syntax the compiler already implements.
 
 Read the final source authorities, progress matrix, lexical inventory and relevant compiler ownership. Use the repository style, testing and validation routes. Reconcile draft decisions with the delivered grammar before freezing node names or fixtures.
 
@@ -39,7 +39,7 @@ Exit: demonstrated architecture in every required editor, with a documented choi
 Reconcile the syntax-only implementation from preparation with the delivered canonical syntax. Implement remaining rules and re-run compiler/codec parity cases. Use test-first vertical slices and keep the cheapest correct rule.
 
 - Establish common lexical rules, exact words and identifier/number conformance, strings and mode-specific trivia.
-- Add Moth type syntax, declarations, expressions, blocks, arms, dependency clauses, annotations, template head/body forms, slots and control flow. Include the post-migration closure and channel forms according to the activation inventory.
+- Add Moth type syntax, declarations, expressions, blocks, arms, dependency clauses, annotations, template head/body forms, slots and control flow. Reconcile closure and channel forms against their own deliveries before claiming compiler compatibility for them.
 - Complete Moth template file root mode, Moth Markdown, formatter selection and nested boundaries.
 - Complete MON's explicit/implicit record roots, literal values, record/map entry spacing, collections, nominal/choice forms and data-only rejection boundaries.
 - Add highlighting, injection, folding and structural navigation queries. Make editor-specific variants only where the host's API or capture vocabulary requires it.

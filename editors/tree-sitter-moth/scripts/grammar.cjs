@@ -1,5 +1,6 @@
 // Run Tree-sitter from each grammar root so generated sources and corpus stay local.
 const { spawnSync } = require("node:child_process");
+const { existsSync } = require("node:fs");
 const path = require("node:path");
 
 const action = process.argv[2];
@@ -19,7 +20,11 @@ for (const language of ["moth", "mtf", "mon"]) {
         stdio: "inherit",
     });
     if (result.error) {
-        console.error(result.error.message);
+        if (result.error.code === "ENOENT" && !existsSync(cli)) {
+            console.error("Tree-sitter CLI executable is missing. Run npm ci in editors/tree-sitter-moth with the approved tree-sitter-cli install script enabled.");
+        } else {
+            console.error(result.error.message);
+        }
         process.exit(1);
     }
     if (result.status !== 0) {
