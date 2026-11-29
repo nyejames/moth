@@ -43,4 +43,4 @@ function lexicalRules(mon = false) {
     };
 }
 
-module.exports = { codeExternals, codeExtras, lexicalRules };
+module.exports = { codeExternals, codeExtras, identifier, lexicalRules };

@@ -68,3 +68,33 @@ test("recovery does not highlight an unquoted escape as string syntax", (t) => {
     assert.deepEqual(captures.filter(([role]) => role === "string.escape"), []);
     assert.ok(captures.some(([role, start, end]) => role === "property" && start === 26 && end === 30));
 });
+
+test("MON field labels, qualifiers and variants have separate syntax roles", (t) => {
+    const text = "μέγεθος = Size(width = 1280), previous = Window::Opened, state = ::Ready, widget = Widget::Progress\u00a0(value = 0.4)";
+    const source = Buffer.from(text);
+    const roles = new Set(["property", "type", "constructor", "constant.enum", "variable", "function.call"]);
+    const expected = [
+        ["property", "μέγεθος"],
+        ["constructor", "Size"],
+        ["property", "width"],
+        ["property", "previous"],
+        ["type", "Window"],
+        ["constant.enum", "Opened"],
+        ["property", "state"],
+        ["constant.enum", "Ready"],
+        ["property", "widget"],
+        ["type", "Widget"],
+        ["constructor", "Progress"],
+        ["property", "value"],
+    ];
+    const captures = captureRanges(t, "mon", text);
+    assert.deepEqual(captures.filter(([role]) => roles.has(role)), expected.map(([role, spelling]) => {
+        const start = source.indexOf(spelling);
+        return [role, start, start + Buffer.byteLength(spelling)];
+    }));
+    const delimiters = captures.filter(([role]) => role.startsWith("punctuation."));
+    assert.deepEqual(delimiters, Array.from(text.matchAll(/::|[,()]/g), ({ 0: spelling, index }) => {
+        const start = Buffer.byteLength(text.slice(0, index));
+        return [spelling === "(" || spelling === ")" ? "punctuation.bracket" : "punctuation.delimiter", start, start + spelling.length];
+    }));
+});

@@ -8,8 +8,12 @@
 (boolean) @boolean
 (none) @constant.builtin
 (record_field name: (identifier) @property)
+(nominal_record type: (identifier) @constructor)
+(choice_literal type: (identifier) @type)
+(choice_literal variant: (identifier) @constructor arguments: (arguments))
+(choice_literal variant: (identifier) @constant.enum !arguments)
 (field_separator) @operator
 (map_separator) @operator
 ["(" ")" "[" "]"] @punctuation.bracket
-"," @punctuation.delimiter
+["," "::"] @punctuation.delimiter
 "=" @operator

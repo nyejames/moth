@@ -1,5 +1,64 @@
 [
   {
+    "type": "arguments",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "boolean",
+          "named": true
+        },
+        {
+          "type": "character",
+          "named": true
+        },
+        {
+          "type": "choice_literal",
+          "named": true
+        },
+        {
+          "type": "float",
+          "named": true
+        },
+        {
+          "type": "map",
+          "named": true
+        },
+        {
+          "type": "nominal_record",
+          "named": true
+        },
+        {
+          "type": "none",
+          "named": true
+        },
+        {
+          "type": "number",
+          "named": true
+        },
+        {
+          "type": "record",
+          "named": true
+        },
+        {
+          "type": "record_field",
+          "named": true
+        },
+        {
+          "type": "sequence",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "boolean",
     "named": true,
     "fields": {}
@@ -21,6 +80,42 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "choice_literal",
+    "named": true,
+    "fields": {
+      "arguments": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "arguments",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "variant": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -90,11 +185,19 @@
             "named": true
           },
           {
+            "type": "choice_literal",
+            "named": true
+          },
+          {
             "type": "float",
             "named": true
           },
           {
             "type": "map",
+            "named": true
+          },
+          {
+            "type": "nominal_record",
             "named": true
           },
           {
@@ -142,11 +245,19 @@
             "named": true
           },
           {
+            "type": "choice_literal",
+            "named": true
+          },
+          {
             "type": "float",
             "named": true
           },
           {
             "type": "map",
+            "named": true
+          },
+          {
+            "type": "nominal_record",
             "named": true
           },
           {
@@ -167,6 +278,32 @@
           },
           {
             "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "nominal_record",
+    "named": true,
+    "fields": {
+      "arguments": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "arguments",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
@@ -225,11 +362,19 @@
             "named": true
           },
           {
+            "type": "choice_literal",
+            "named": true
+          },
+          {
             "type": "float",
             "named": true
           },
           {
             "type": "map",
+            "named": true
+          },
+          {
+            "type": "nominal_record",
             "named": true
           },
           {
@@ -288,11 +433,19 @@
           "named": true
         },
         {
+          "type": "choice_literal",
+          "named": true
+        },
+        {
           "type": "float",
           "named": true
         },
         {
           "type": "map",
+          "named": true
+        },
+        {
+          "type": "nominal_record",
           "named": true
         },
         {
@@ -355,6 +508,10 @@
   },
   {
     "type": ",",
+    "named": false
+  },
+  {
+    "type": "::",
     "named": false
   },
   {

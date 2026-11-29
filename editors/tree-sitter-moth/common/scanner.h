@@ -4,8 +4,8 @@
 #define JOIN(a, b) JOIN_(a, b)
 #define SCANNER(suffix) JOIN(SCANNER_PREFIX, _external_scanner_##suffix)
 
-// Keep the order in sync with codeExternals in lexical.js.
-enum { FIELD_SEPARATOR, MAP_SEPARATOR, CHAR_ESCAPE_QUOTE };
+// Keep the order in sync with codeExternals in lexical.js and MON's extra slot.
+enum { FIELD_SEPARATOR, MAP_SEPARATOR, CHAR_ESCAPE_QUOTE, PAYLOAD_OPEN };
 
 // Unicode White_Space is also Rust char::is_whitespace; it excludes U+FEFF.
 static bool is_whitespace(int32_t ch) {
@@ -33,7 +33,14 @@ bool SCANNER(scan)(void *payload, TSLexer *lexer, const bool *valid_symbols) {
     const bool field = valid_symbols[FIELD_SEPARATOR];
     const bool map = valid_symbols[MAP_SEPARATOR];
     const bool quote = valid_symbols[CHAR_ESCAPE_QUOTE];
-    if (!field && !map && !quote) return false;
+#ifdef SCAN_PAYLOAD_OPEN
+    // Only error recovery enables all externals together. Let the ordinary
+    // lexer recognize an anonymous record opener there.
+    const bool payload_open = valid_symbols[PAYLOAD_OPEN] && !(field && map && quote);
+#else
+    const bool payload_open = false;
+#endif
+    if (!field && !map && !quote && !payload_open) return false;
 
     // Comments are ordinary extras. After a comment the scanner sees its line
     // ending, which can start a map separator's gap but not a field's gap.
@@ -56,6 +63,15 @@ bool SCANNER(scan)(void *payload, TSLexer *lexer, const bool *valid_symbols) {
         if (lexer->lookahead != '\\') return false;
         lexer->advance(lexer, false);
         lexer->result_symbol = CHAR_ESCAPE_QUOTE;
+        return true;
+    }
+
+    // Only commit horizontal trivia when a payload actually follows. Skipped
+    // trivia is not part of the opener's range; line endings block this token.
+    if (payload_open && horizontal && lexer->lookahead == '(') {
+        lexer->advance(lexer, false);
+        lexer->mark_end(lexer);
+        lexer->result_symbol = PAYLOAD_OPEN;
         return true;
     }
     if (!gap || (!map && !(field && horizontal)) || lexer->lookahead != '=') return false;
