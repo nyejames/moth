@@ -18,7 +18,7 @@ This directory owns the official editor integrations for Moth, Moth template fil
 
 ## Branch boundary
 
-Preparation on this branch changes only `editors/`. The branch targets main independently of the syntax migration. Read the new syntax authorities on the migration branch while preparing, then rebase onto the delivered syntax and read the canonical references again before activating syntax-specific implementation.
+Preparation on this branch changes only `editors/`. The branch targets main independently of the syntax migration. Read the new syntax authorities on the migration branch while preparing, then rebase onto the delivered syntax and read the canonical references again before integrated compiler parity work. Implement settled syntax during preparation under the pre-activation plan.
 
 The compiler, root manifests, CI, index and project roadmap remain untouched during preparation. No compiler command or release capability is implied by these documents. After activation, coordinate any compiler-side work separately and add the normal roadmap and index entries at the appropriate checkpoint.
 
