@@ -5,12 +5,8 @@ use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
-use crate::compiler_frontend::public_call_summary::typed::{
-    TypedCallAllocationFacts, validation::Layout,
-};
-use crate::compiler_frontend::public_call_summary::{
-    CallEndpoint, CallField, PublicCallParameterSummary,
-};
+use crate::compiler_frontend::public_call_summary::typed::validation::Layout;
+use crate::compiler_frontend::public_call_summary::{CallEndpoint, CallField};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
 
@@ -106,28 +102,15 @@ impl Layout for LocalCallLayout<'_, '_> {
 }
 
 impl BorrowChecker<'_> {
-    pub(super) fn validate_local_allocation_summary(
-        &self,
-        function: &HirFunction,
-        parameters: &[PublicCallParameterSummary],
-        facts: &TypedCallAllocationFacts,
-    ) -> Result<(), BorrowCheckError> {
-        let parameters: Vec<_> = parameters.iter().map(|arg| arg.access).collect();
-        let returns = function.return_contract.ordinary();
-        let shape = facts.shape(
-            &parameters,
-            returns.map(|returns| returns.success().len()),
-            returns.and_then(|returns| returns.error()).is_some(),
-        );
-        facts.validate_layout(
-            &shape,
-            &LocalCallLayout {
-                checker: self,
-                function,
-                signature_types: OnceCell::new(),
-            },
-        )?;
-        Ok(())
+    pub(super) fn local_allocation_layout<'a>(
+        &'a self,
+        function: &'a HirFunction,
+    ) -> impl Layout + 'a {
+        LocalCallLayout {
+            checker: self,
+            function,
+            signature_types: OnceCell::new(),
+        }
     }
 }
 

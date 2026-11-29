@@ -130,6 +130,7 @@ pub(crate) fn generated_identity(name: &str) -> GeneratedFunctionIdentity {
 pub(crate) fn summary() -> PublicCallSummary {
     PublicCallSummary {
         parameters: Vec::new(),
+        allocation_declaration: None,
         return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
             success: Lane::Returning(Product::default()),
             ..Default::default()

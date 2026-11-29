@@ -4,7 +4,7 @@ use super::super::{
     CallEndpoint, CallField, PublicCallParameterAccess, allocation_error, strictly_sorted,
 };
 use super::guard::{GuardFacts, IdentityKind, Literal, Predicate, ProjectionCongruence, Role};
-use super::lane::{Component, DecisionCursor, Lane, Product, align_factors};
+use super::lane::{Component, DecisionCursor, Lane, Product, align_factors, align_sealed_factors};
 use super::{
     BindingPost, CellPort, CellPost, Coverage, Derivation, EntryPort, ExportPort, FamilyPort,
     FamilyPost, ObjectRef, OpaqueClause, OpaqueDestination, OpaqueSource, OpaqueSources,
@@ -38,6 +38,10 @@ pub(crate) trait Layout {
         self.stable(identity)
             .is_some_and(|known| &known.ty == endpoint)
     }
+    fn terminal_type_matches(&self, parameter: usize, ty: &CanonicalTypeIdentity) -> bool {
+        self.parameter(parameter)
+            .is_some_and(|endpoint| self.matches_identity(&endpoint.ty, ty))
+    }
     fn children(&self, ty: &Self::Type, visit: &mut dyn FnMut(CallEndpoint<Self::Type>));
 }
 
@@ -50,6 +54,14 @@ struct LayoutCheck<'a, L: Layout> {
 
 impl TypedCallAllocationFacts {
     pub(crate) fn validate(&self, shape: &Shape<'_>) -> Result<(), InfrastructureFailure> {
+        self.validate_shape(shape, false)
+    }
+
+    pub(super) fn validate_sealed(&self, shape: &Shape<'_>) -> Result<(), InfrastructureFailure> {
+        self.validate_shape(shape, true)
+    }
+
+    fn validate_shape(&self, shape: &Shape<'_>, sealed: bool) -> Result<(), InfrastructureFailure> {
         if !strictly_sorted(&self.may_retain)
             || self
                 .may_retain
@@ -59,6 +71,15 @@ impl TypedCallAllocationFacts {
             return Err(allocation_error("invalid executed retention set"));
         }
         shape.validate_ports()?;
+        if sealed {
+            for prefix in self
+                .permissions
+                .iter()
+                .filter_map(|item| item.prefix.as_ref())
+            {
+                prefix.check_explicit_proof()?;
+            }
+        }
         if !strictly_sorted(&self.permissions)
             || self.permissions.iter().any(|item| !shape.permission(item))
         {
@@ -80,40 +101,47 @@ impl TypedCallAllocationFacts {
                 },
             )
         })?;
-        shape.validate_lane(&self.success, shape.success_slots, &congruence)?;
-        shape.validate_lane(&self.error, shape.error_slot.then_some(1), &congruence)
-    }
-
-    pub(crate) fn validate_transition(
-        &self,
-        next: &Self,
-        shape: &Shape<'_>,
-    ) -> Result<(), InfrastructureFailure> {
-        self.validate(&self.shape(shape.parameters, shape.success_slots, shape.error_slot))?;
-        next.validate(&next.shape(shape.parameters, shape.success_slots, shape.error_slot))?;
-        if next.contains_transfer(self) {
-            Ok(())
-        } else {
-            Err(allocation_error("typed call postconditions narrowed"))
-        }
+        shape.validate_lane(&self.success, shape.success_slots, &congruence, sealed)?;
+        shape.validate_lane(
+            &self.error,
+            shape.error_slot.then_some(1),
+            &congruence,
+            sealed,
+        )
     }
 }
 
 impl TypedCallAllocationFacts {
+    #[cfg(test)]
     pub(crate) fn validate_layout(
         &self,
         shape: &Shape<'_>,
         layout: &impl Layout,
     ) -> Result<(), InfrastructureFailure> {
         self.validate(shape)?;
+        self.validate_layout_in_ports(shape.ports, layout)
+    }
+
+    pub(crate) fn validate_layout_after_shape(
+        &self,
+        layout: &impl Layout,
+    ) -> Result<(), InfrastructureFailure> {
+        self.validate_layout_in_ports(&self.ports, layout)
+    }
+
+    fn validate_layout_in_ports(
+        &self,
+        ports: &[EntryPort],
+        layout: &impl Layout,
+    ) -> Result<(), InfrastructureFailure> {
         let mut check = LayoutCheck {
             layout,
-            entries: vec![None; shape.ports.len()],
-            ports: shape.ports,
+            entries: vec![None; ports.len()],
+            ports,
             error: false,
         };
         // Keep declaration failure order: an unavailable provider path can defer validation.
-        for index in 0..shape.ports.len() {
+        for index in 0..ports.len() {
             check
                 .resolve_entry(index)
                 .ok_or_else(|| allocation_error("typed entry port has no declaration endpoint"))?;
@@ -555,7 +583,7 @@ impl Shape<'_> {
         self.ports.get(id.0 as usize)
     }
 
-    fn validate_ports(&self) -> Result<(), InfrastructureFailure> {
+    pub(super) fn validate_ports(&self) -> Result<(), InfrastructureFailure> {
         let mut seen = BTreeSet::new();
         for port in self.ports {
             let valid = match port {
@@ -576,21 +604,21 @@ impl Shape<'_> {
         Ok(())
     }
 
-    fn identity(&self, port: PortId, kind: IdentityKind) -> bool {
-        match kind {
-            IdentityKind::Wrapper => matches!(
-                self.port(port),
-                Some(EntryPort::Wrapper(_) | EntryPort::Immediate(_))
-            ),
-            IdentityKind::Cell => matches!(
-                self.port(port),
-                Some(EntryPort::Immediate(_) | EntryPort::Terminal(_) | EntryPort::Edge(..))
-            ),
-            IdentityKind::Allocation => self.entry_value(port),
-        }
+    pub(super) fn primary_identity(&self, port: PortId) -> Option<IdentityKind> {
+        Some(match self.port(port)? {
+            EntryPort::Wrapper(_) | EntryPort::Immediate(_) => IdentityKind::Wrapper,
+            EntryPort::Terminal(_) | EntryPort::Edge(..) => IdentityKind::Cell,
+            EntryPort::Value { .. } => IdentityKind::Allocation,
+        })
     }
 
-    fn guard_predicate(&self, predicate: Predicate) -> bool {
+    fn identity(&self, port: PortId, kind: IdentityKind) -> bool {
+        self.primary_identity(port) == Some(kind)
+            || kind == IdentityKind::Cell
+                && matches!(self.port(port), Some(EntryPort::Immediate(_)))
+    }
+
+    pub(super) fn guard_predicate(&self, predicate: Predicate) -> bool {
         match predicate {
             Predicate::Role(port, _) => matches!(self.port(port), Some(EntryPort::Wrapper(_))),
             Predicate::Equal(kind, left, right) => {
@@ -603,7 +631,7 @@ impl Shape<'_> {
         }
     }
 
-    fn permission(&self, requirement: &PermissionRequirement) -> bool {
+    pub(super) fn permission(&self, requirement: &PermissionRequirement) -> bool {
         let cell = |port| {
             matches!(
                 self.port(port),
@@ -642,9 +670,13 @@ impl Shape<'_> {
         lane: &Lane,
         slots: Option<usize>,
         congruence: &ProjectionCongruence,
+        sealed: bool,
     ) -> Result<(), InfrastructureFailure> {
         if matches!(lane, Lane::Bottom) {
             return Ok(());
+        }
+        if sealed {
+            lane.check_explicit_proof()?;
         }
         let undeclared = || allocation_error("undeclared typed call outcome can return");
         let missing = || allocation_error("typed outcome is missing result descriptors");
@@ -685,14 +717,31 @@ impl Shape<'_> {
                 Ok(())
             })?;
         }
-        let groups = align_factors(&factors, Some((self.ports, congruence)));
+        let schema = (self.ports, congruence);
+        let groups = if sealed {
+            align_sealed_factors(&factors, schema)
+        } else {
+            align_factors(&factors, Some(schema))
+        };
         let cursor =
             |group: &[usize]| DecisionCursor::new(group.iter().map(|&index| factors[index]));
-        if groups.iter().any(|group| match group.as_slice() {
-            [index] => !factors[*index].can_return(),
-            _ => !cursor(group).can_return(congruence),
-        }) {
-            return Ok(());
+        for group in &groups {
+            let returns = if sealed {
+                let mut returns = false;
+                cursor(group).walk_sealed(congruence, group.len(), &mut |_, _, _| {
+                    returns = true;
+                    Ok(())
+                })?;
+                returns
+            } else {
+                match group.as_slice() {
+                    [index] => factors[*index].can_return(),
+                    _ => cursor(group).can_return(congruence),
+                }
+            };
+            if !returns {
+                return Ok(());
+            }
         }
         let slots = slots.ok_or_else(undeclared)?;
         let mut total = 0;
@@ -702,24 +751,29 @@ impl Shape<'_> {
             // Result slots are incidence keys and thus belong to at most one
             // group. Independent paths cross-combine, so each group must
             // contribute a constant number of distinct in-range slots.
+            let mut visit = |_: &[Literal], leaves: &[&Lane], facts: &GuardFacts| {
+                let components = leaves
+                    .iter()
+                    .filter_map(|lane| lane.product())
+                    .flat_map(Product::components);
+                let count = self.validate_product(components, slots, facts, check_supports)?;
+                if expected.replace(count).is_some_and(|prior| prior != count) {
+                    return Err(missing());
+                }
+                Ok(())
+            };
             let mut cursor = cursor(&group);
-            cursor.walk(
-                congruence,
-                cursor.lanes.len(),
-                &mut path,
-                &mut |_| Ok(None),
-                &mut |_, leaves, facts| {
-                    let components = leaves
-                        .iter()
-                        .filter_map(|lane| lane.product())
-                        .flat_map(Product::components);
-                    let count = self.validate_product(components, slots, facts, check_supports)?;
-                    if expected.replace(count).is_some_and(|prior| prior != count) {
-                        return Err(missing());
-                    }
-                    Ok(())
-                },
-            )?;
+            if sealed {
+                cursor.walk_sealed(congruence, group.len(), &mut visit)?;
+            } else {
+                cursor.walk(
+                    congruence,
+                    group.len(),
+                    &mut path,
+                    &mut |_| Ok(None),
+                    &mut visit,
+                )?;
+            }
             total += expected.unwrap_or(0);
         }
         if total == slots {
@@ -729,7 +783,7 @@ impl Shape<'_> {
         }
     }
 
-    fn validate_flat_lane(
+    pub(super) fn validate_flat_lane(
         &self,
         lane: &Lane,
         congruence: &ProjectionCongruence,
@@ -766,6 +820,40 @@ impl Shape<'_> {
         }
     }
 
+    pub(super) fn validate_witness(
+        &self,
+        post: &Post,
+        slots: usize,
+        facts: &GuardFacts,
+    ) -> Result<(), InfrastructureFailure> {
+        self.validate_post(post, slots, facts)?;
+        let equivalents = self.cell_equivalences(facts);
+        let mut locations = BTreeSet::new();
+        self.visit_locations(post, facts, &equivalents, |location| {
+            locations.insert(location)
+        })
+    }
+
+    fn visit_locations(
+        &self,
+        post: &Post,
+        facts: &GuardFacts,
+        equivalents: &BTreeMap<CellPort, CellPort>,
+        mut visit: impl FnMut(OutputPort) -> bool,
+    ) -> Result<(), InfrastructureFailure> {
+        if post
+            .locations()
+            .map(|location| Self::canonical_location(location, facts, equivalents))
+            .all(&mut visit)
+        {
+            Ok(())
+        } else {
+            Err(allocation_error(
+                "simultaneous typed posts update the same location",
+            ))
+        }
+    }
+
     fn validate_product<'a>(
         &self,
         components: impl Iterator<Item = &'a Component>,
@@ -790,18 +878,12 @@ impl Shape<'_> {
             for post in &component.alternatives {
                 self.validate_post(post, slots, facts)?;
                 let mut locations = BTreeSet::new();
-                for location in post.locations() {
-                    let location = Self::canonical_location(location, facts, &equivalents);
-                    if !locations.insert(location.clone())
-                        || owners
+                self.visit_locations(post, facts, &equivalents, |location| {
+                    locations.insert(location.clone())
+                        && owners
                             .insert(location, component.support)
-                            .is_some_and(|owner| owner != component.support)
-                    {
-                        return Err(allocation_error(
-                            "simultaneous typed posts update the same location",
-                        ));
-                    }
-                }
+                            .is_none_or(|owner| owner == component.support)
+                })?;
                 for clause in post.coverage.clauses() {
                     let bound = match &clause.destination {
                         OpaqueDestination::Location(location) => {
@@ -1043,7 +1125,7 @@ impl Shape<'_> {
         }
     }
 
-    fn cell_equivalences(&self, facts: &GuardFacts) -> BTreeMap<CellPort, CellPort> {
+    pub(super) fn cell_equivalences(&self, facts: &GuardFacts) -> BTreeMap<CellPort, CellPort> {
         let mut equivalents = BTreeMap::new();
         let at_entry = |id| {
             let cell = match self.port(id)? {
@@ -1089,6 +1171,14 @@ impl Shape<'_> {
         equivalents
     }
 
+    pub(super) fn canonical_cell_location(
+        cell: CellPort,
+        facts: &GuardFacts,
+        equivalents: &BTreeMap<CellPort, CellPort>,
+    ) -> CellPort {
+        cell_representative(equivalents, Self::canonical_cell(cell, facts))
+    }
+
     fn canonical_location(
         location: OutputPort,
         facts: &GuardFacts,
@@ -1105,10 +1195,9 @@ impl Shape<'_> {
                     Self::canonical_object(family.receiver, IdentityKind::Allocation, facts);
                 OutputPort::Family(family)
             }
-            OutputPort::Cell(cell) => OutputPort::Cell(cell_representative(
-                equivalents,
-                Self::canonical_cell(cell, facts),
-            )),
+            OutputPort::Cell(cell) => {
+                OutputPort::Cell(Self::canonical_cell_location(cell, facts, equivalents))
+            }
             result => result,
         }
     }

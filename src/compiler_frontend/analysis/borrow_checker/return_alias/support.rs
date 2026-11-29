@@ -5,8 +5,8 @@
 mod tests;
 
 use super::export::{
-    BoundaryExport, BoundaryResult, boundary_value_alternatives, scalar_boundary_sources,
-    visit_boundary_rows,
+    BoundaryExport, BoundaryResult, EntryValueViews, boundary_value_alternatives,
+    scalar_boundary_sources, visit_boundary_rows,
 };
 use super::index::{LinearReplay, SparseFunction};
 use super::is_heap;
@@ -326,6 +326,11 @@ impl SparseFunction {
                                 entry_allocations.entry(value.id).or_insert(*port);
                             }
                         }
+                        let entry_views = if facts.allocation_members().next().is_some() {
+                            EntryValueViews::new(&entry, &entries)
+                        } else {
+                            EntryValueViews::default()
+                        };
                         let permission_entries = if has_mutable_formals {
                             self.permission_entries(
                                 &context, function, projected, &entry, &entries,
@@ -471,7 +476,8 @@ impl SparseFunction {
                                     } else {
                                         (None, None)
                                     };
-                                    let values = boundary_value_alternatives(captured, scalar);
+                                    let (values, views) =
+                                        boundary_value_alternatives(captured, scalar);
                                     let scalar_sources = if scalar && let Some(address) = &address {
                                         scalar_boundary_sources(&state, address, &values)
                                     } else {
@@ -487,6 +493,7 @@ impl SparseFunction {
                                         ty,
                                         choice,
                                         values,
+                                        views,
                                         scalar_sources,
                                     });
                                 }
@@ -499,6 +506,7 @@ impl SparseFunction {
                                 entries: &entries,
                                 entry_ports: &self.ports,
                                 entry_allocations: &entry_allocations,
+                                entry_views: &entry_views,
                                 retained: FxHashMap::default(),
                                 loans: Vec::new(),
                                 uncovered: BTreeMap::new(),

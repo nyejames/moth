@@ -1,8 +1,9 @@
 use super::super::public_call_summary::{
-    CallEndpoint, CallField, CallFieldHir, CallParameterPath, FunctionReturnAliasSummary,
-    PublicCallMutationEffect, PublicCallParameterAccess, PublicCallParameterSummary,
-    PublicCallSummary, PublicCallSummaryTransition, same_typed_allocation_transfer_as,
-    validate_public_call_summary_transition, validate_typed_allocation_transition,
+    CallAllocationAdmission, CallEndpoint, CallField, CallFieldHir, CallParameterPath,
+    CallResultPath, FunctionReturnAliasSummary, PublicCallMutationEffect,
+    PublicCallParameterAccess, PublicCallParameterSummary, PublicCallSummary,
+    PublicCallSummaryTransition, same_typed_allocation_transfer_as,
+    validate_call_allocation_transition, validate_public_call_summary_transition,
 };
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
@@ -25,13 +26,15 @@ use crate::compiler_frontend::semantic_identity::{
     StableModuleOriginIdentity, StablePackageIdentity,
 };
 use crate::compiler_frontend::symbols::path_interner::PathId;
+use std::sync::Arc;
 
 use super::super::public_call_summary::typed::{
-    BindingPost, CellPort, CellPost, Coverage, Derivation, EntryPort, ExportPort, ObjectRef,
-    OpaqueClause, OpaqueDestination, OpaqueSource, OpaqueSources, OutputPort, PathAccess,
-    Permission, PermissionRequirement, PermissionTarget, PortId, Post, ReachBound, ReachKind,
-    ReceiverDependency, RetainedRoute, ScalarSource, ScalarSourceBound, SupportId,
-    TypedCallAllocationFacts, ValueRef, ValueSource,
+    BindingPost, CellPort, CellPost, Coverage, Derivation, EntryPort, ExportPort, FamilyPort,
+    FamilyPost, ObjectRef, Occurrence, OpaqueClause, OpaqueDestination, OpaqueSource,
+    OpaqueSources, OutputPort, PathAccess, Permission, PermissionRequirement, PermissionTarget,
+    PortId, Post, ReachBound, ReachKind, ReceiverDependency, RetainedRoute, ScalarSource,
+    ScalarSourceBound, SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
+    declaration::{AllocationDeclaration, BoundaryComponent, BoundaryWitness, EntryObservations},
     guard::{Guard, IdentityKind, Predicate, ProjectionCongruence, Role},
     lane::{Component, Lane, Product},
     validation::Shape,
@@ -189,8 +192,10 @@ fn typed_shape_requires_explicit_scalar_results_and_monotone_executed_facts() {
         may_retain: vec![0],
         ..input.clone()
     };
-    assert!(input.validate_transition(&both, &shape).is_ok());
-    assert!(both.validate_transition(&input, &shape).is_err());
+    assert!(input.validate(&shape).is_ok());
+    assert!(both.validate(&shape).is_ok());
+    assert!(both.contains_transfer(&input));
+    assert!(!input.contains_transfer(&both));
     assert!(
         returning(ScalarSource::EntryValue(PortId(1)))
             .validate(&shape)
@@ -220,13 +225,8 @@ fn typed_shape_requires_explicit_scalar_results_and_monotone_executed_facts() {
 
 #[test]
 fn typed_retention_only_widening_notifies_callers_without_a_lane() {
-    let shape = Shape {
-        parameters: &[PublicCallParameterAccess::Mutable],
-        ports: &[],
-        support_count: 0,
-        success_slots: None,
-        error_slot: false,
-    };
+    let parameters = &[PublicCallParameterAccess::Mutable];
+    let outcomes = Some((None, false));
     let bottom = TypedCallAllocationFacts::default();
     let retaining = TypedCallAllocationFacts {
         may_retain: vec![0],
@@ -245,12 +245,15 @@ fn typed_retention_only_widening_notifies_callers_without_a_lane() {
     assert!(retaining.executed_may_retain(0));
     assert!(!retaining.lane(false).can_return());
     assert!(!retaining.lane(true).can_return());
+    let pending = allocation_row(parameters, None);
+    let bottom = allocation_row(parameters, Some(bottom));
+    let retaining = allocation_row(parameters, Some(retaining));
     assert_eq!(
-        validate_typed_allocation_transition(Some(&bottom), Some(&retaining), &shape).unwrap(),
+        validate_call_allocation_transition(Some(&bottom), &retaining, outcomes).unwrap(),
         PublicCallSummaryTransition::Widened
     );
-    assert!(validate_typed_allocation_transition(Some(&retaining), Some(&bottom), &shape).is_err());
-    assert!(validate_typed_allocation_transition(Some(&bottom), None, &shape).is_err());
+    assert!(validate_call_allocation_transition(Some(&retaining), &bottom, outcomes).is_err());
+    assert!(validate_call_allocation_transition(Some(&bottom), &pending, outcomes).is_err());
 }
 
 #[test]
@@ -268,12 +271,12 @@ fn pending_differs_from_nonreturning_call_with_executed_permission() {
         }],
         ..bottom.clone()
     };
-    let shape = known.shape(&[PublicCallParameterAccess::Mutable], None, false);
     assert!(!known.success.can_return() && !known.error.can_return());
     assert!(same_typed_allocation_transfer_as(None, Some(&bottom)));
     assert!(!same_typed_allocation_transfer_as(None, Some(&known)));
+    let known = allocation_row(&[PublicCallParameterAccess::Mutable], Some(known));
     assert_eq!(
-        validate_typed_allocation_transition(None, Some(&known), &shape).unwrap(),
+        validate_call_allocation_transition(None, &known, Some((None, false))).unwrap(),
         PublicCallSummaryTransition::Widened
     );
 }
@@ -297,16 +300,10 @@ fn executed_permission_only_widening_is_visible_and_guarded() {
     let mut after = before.clone();
     after.permissions.push(guarded(false));
     after.permissions.sort_unstable();
-    let shape = before.shape(&[PublicCallParameterAccess::Mutable], Some(0), false);
     assert!(!same_typed_allocation_transfer_as(
         Some(&before),
         Some(&after)
     ));
-    assert_eq!(
-        validate_typed_allocation_transition(Some(&before), Some(&after), &shape).unwrap(),
-        PublicCallSummaryTransition::Widened
-    );
-    assert!(validate_typed_allocation_transition(Some(&after), Some(&before), &shape).is_err());
     let unguarded = TypedCallAllocationFacts {
         permissions: vec![PermissionRequirement {
             target: terminal,
@@ -317,6 +314,15 @@ fn executed_permission_only_widening_is_visible_and_guarded() {
     };
     assert!(after.contains_transfer(&unguarded));
     assert!(unguarded.contains_transfer(&after));
+    let parameters = &[PublicCallParameterAccess::Mutable];
+    let outcomes = Some((Some(0), false));
+    let before = allocation_row(parameters, Some(before));
+    let after = allocation_row(parameters, Some(after));
+    assert_eq!(
+        validate_call_allocation_transition(Some(&before), &after, outcomes).unwrap(),
+        PublicCallSummaryTransition::Widened
+    );
+    assert!(validate_call_allocation_transition(Some(&after), &before, outcomes).is_err());
 }
 
 #[test]
@@ -342,14 +348,19 @@ fn typed_transition_rejects_renumbered_permission_coordinates() {
         1,
         2,
     );
-    let shape = old.shape(&[PublicCallParameterAccess::Mutable], Some(0), false);
+    let access = &[PublicCallParameterAccess::Mutable];
+    let shape = old.shape(access, Some(0), false);
     assert!(old.validate(&shape).is_ok());
     assert!(
         grown
             .validate(&grown.shape(shape.parameters, Some(0), false))
             .is_ok()
     );
-    assert!(validate_typed_allocation_transition(Some(&old), Some(&grown), &shape).is_err());
+    let old = allocation_row(access, Some(old));
+    let grown = allocation_row(access, Some(grown));
+    assert!(
+        validate_call_allocation_transition(Some(&old), &grown, Some((Some(0), false))).is_err()
+    );
 }
 
 #[test]
@@ -448,13 +459,17 @@ fn formerly_coupled_stores_keep_each_guarded_row_on_one_schema() {
     for candidate in [&old, &dropped_store, &changed_route, &widened] {
         candidate.validate_layout(&shape, &SplitLayout).unwrap();
     }
+    let outcomes = Some((shape.success_slots, shape.error_slot));
+    let old = allocation_row(shape.parameters, Some(old));
+    let widened = allocation_row(shape.parameters, Some(widened));
     assert_eq!(
-        validate_typed_allocation_transition(Some(&old), Some(&widened), &shape).unwrap(),
+        validate_call_allocation_transition(Some(&old), &widened, outcomes).unwrap(),
         PublicCallSummaryTransition::Widened,
     );
-    for candidate in [&dropped_store, &changed_route] {
+    for candidate in [dropped_store, changed_route] {
         assert!(candidate.success.can_return());
-        assert!(validate_typed_allocation_transition(Some(&old), Some(candidate), &shape).is_err());
+        let candidate = allocation_row(shape.parameters, Some(candidate));
+        assert!(validate_call_allocation_transition(Some(&old), &candidate, outcomes).is_err());
     }
 }
 
@@ -497,11 +512,15 @@ fn formerly_independent_stores_keep_all_four_joint_rows() {
     for candidate in [&old, &diagonal, &widened] {
         candidate.validate(&shape).unwrap();
     }
+    let outcomes = Some((shape.success_slots, shape.error_slot));
+    let old = allocation_row(shape.parameters, Some(old));
+    let widened = allocation_row(shape.parameters, Some(widened));
+    let diagonal = allocation_row(shape.parameters, Some(diagonal));
     assert_eq!(
-        validate_typed_allocation_transition(Some(&old), Some(&widened), &shape).unwrap(),
+        validate_call_allocation_transition(Some(&old), &widened, outcomes).unwrap(),
         PublicCallSummaryTransition::Widened,
     );
-    assert!(validate_typed_allocation_transition(Some(&old), Some(&diagonal), &shape).is_err());
+    assert!(validate_call_allocation_transition(Some(&old), &diagonal, outcomes).is_err());
 }
 
 #[test]
@@ -1021,9 +1040,13 @@ fn typed_exact_transition_preserves_each_opaque_source_certificate() {
     for candidate in [&before, &missing, &widened] {
         assert!(candidate.validate(&shape).is_ok());
     }
-    assert!(validate_typed_allocation_transition(Some(&before), Some(&missing), &shape).is_err());
+    let outcomes = Some((shape.success_slots, shape.error_slot));
+    let before = allocation_row(shape.parameters, Some(before));
+    let missing = allocation_row(shape.parameters, Some(missing));
+    let widened = allocation_row(shape.parameters, Some(widened));
+    assert!(validate_call_allocation_transition(Some(&before), &missing, outcomes).is_err());
     assert_eq!(
-        validate_typed_allocation_transition(Some(&before), Some(&widened), &shape).unwrap(),
+        validate_call_allocation_transition(Some(&before), &widened, outcomes).unwrap(),
         PublicCallSummaryTransition::Widened,
     );
     for clauses in [vec![second, first.clone()], vec![first.clone(), first]] {
@@ -1052,7 +1075,8 @@ fn typed_exact_transition_preserves_each_opaque_source_certificate() {
             .validate(&grown.shape(shape.parameters, shape.success_slots, shape.error_slot))
             .is_ok()
     );
-    assert!(validate_typed_allocation_transition(Some(&before), Some(&grown), &shape).is_err());
+    let grown = allocation_row(shape.parameters, Some(grown));
+    assert!(validate_call_allocation_transition(Some(&before), &grown, outcomes).is_err());
 }
 
 #[test]
@@ -1081,11 +1105,11 @@ fn typed_guard_role_partitions_have_the_same_normal_form() {
         ports: shape.ports.to_vec(),
         ..TypedCallAllocationFacts::default()
     };
-    assert!(
-        facts(not_slot)
-            .validate_transition(&facts(whole.union(&projected)), &shape)
-            .is_ok()
-    );
+    let broad = facts(not_slot);
+    let partitioned = facts(whole.union(&projected));
+    assert!(broad.validate(&shape).is_ok());
+    assert!(partitioned.validate(&shape).is_ok());
+    assert!(partitioned.contains_transfer(&broad));
 }
 
 #[test]
@@ -1334,6 +1358,117 @@ fn typed_factored_containment_aligns_flat_and_merged_guards_without_losing_posts
     assert!(!narrow.contains_transfer(&flat));
     assert!(!changed.contains_transfer(&flat));
     assert!(!flat.contains_transfer(&changed));
+
+    let effects = Post {
+        bindings: vec![(ObjectRef::Entry(PortId(0)), BindingPost::OwnSlot)],
+        cells: binary_effect(1).cells,
+        families: vec![(
+            FamilyPort {
+                receiver: ObjectRef::Entry(PortId(2)),
+                selector: CallField::Elem,
+            },
+            FamilyPost::Extend(vec![(
+                scalar(ScalarSource::Independent),
+                Occurrence::AtMostOnce,
+            )]),
+        )],
+        ..Default::default()
+    };
+    let as_lane = |alternatives| {
+        Lane::Returning(
+            Product::new(vec![Component {
+                support: SupportId(0),
+                alternatives,
+            }])
+            .unwrap(),
+        )
+    };
+    let whole = TypedCallAllocationFacts {
+        ports: vec![
+            EntryPort::Wrapper(0),
+            EntryPort::Terminal(1),
+            value_ports(3)[2].clone(),
+        ],
+        support_count: 1,
+        success: as_lane(vec![Post::default(), effects.clone()]),
+        error: as_lane(vec![Post {
+            results: vec![(0, scalar(ScalarSource::Independent))],
+            ..Default::default()
+        }]),
+        permissions: vec![PermissionRequirement {
+            target: PermissionTarget::Cell(PortId(1)),
+            guard: Guard::default(),
+            prefix: None,
+        }],
+        may_retain: vec![2],
+    };
+    let as_row = |facts| {
+        summary(
+            vec![
+                parameter(
+                    PublicCallParameterAccess::Mutable,
+                    PublicCallMutationEffect::NoWrite
+                );
+                3
+            ],
+            FunctionReturnAliasSummary::Known(Box::new(facts)),
+        )
+    };
+    let full = as_row(whole.clone());
+    let transition = |before: &PublicCallSummary, after: &PublicCallSummary| {
+        validate_call_allocation_transition(Some(before), after, Some((Some(0), true)))
+    };
+    let mut edited = whole.clone();
+    edited.success = as_lane(vec![effects.clone()]);
+    assert_eq!(
+        transition(&as_row(edited), &full).unwrap(),
+        PublicCallSummaryTransition::Widened
+    );
+    for post in [
+        Post {
+            bindings: vec![],
+            ..effects.clone()
+        },
+        Post {
+            cells: vec![],
+            ..effects.clone()
+        },
+        Post {
+            families: vec![],
+            ..effects
+        },
+        Post::default(),
+    ] {
+        let mut narrowed = whole.clone();
+        narrowed.success = as_lane(vec![Post::default(), post]);
+        let error = transition(&full, &as_row(narrowed)).unwrap_err();
+        assert!(
+            error.message.contains("postconditions narrowed"),
+            "{}",
+            error.message
+        );
+    }
+    for narrowed in [
+        TypedCallAllocationFacts {
+            permissions: vec![],
+            ..whole.clone()
+        },
+        TypedCallAllocationFacts {
+            may_retain: vec![],
+            ..whole.clone()
+        },
+        TypedCallAllocationFacts {
+            error: Lane::Bottom,
+            ..whole
+        },
+    ] {
+        let error = transition(&full, &as_row(narrowed)).unwrap_err();
+        assert!(
+            error.message.contains("postconditions narrowed"),
+            "{}",
+            error.message
+        );
+    }
 }
 
 #[test]
@@ -1631,9 +1766,12 @@ fn typed_permission_prefix_is_covered_by_the_union_of_upper_clauses() {
     let narrowed = facts(vec![upper[0].clone()]);
     let covered = facts(upper);
     let shape = before.shape(&[PublicCallParameterAccess::Mutable; 4], None, false);
-    assert!(before.validate_transition(&covered, &shape).is_ok());
-    assert!(covered.validate_transition(&before, &shape).is_ok());
-    assert!(before.validate_transition(&narrowed, &shape).is_err());
+    for candidate in [&before, &covered, &narrowed] {
+        assert!(candidate.validate(&shape).is_ok());
+    }
+    assert!(covered.contains_transfer(&before));
+    assert!(before.contains_transfer(&covered));
+    assert!(!narrowed.contains_transfer(&before));
     let impossible = facts(vec![requirement(
         Guard::new([(ready, false)]).unwrap(),
         prefix,
@@ -1978,12 +2116,28 @@ fn summary(
 ) -> PublicCallSummary {
     PublicCallSummary {
         parameters,
+        allocation_declaration: None,
         return_alias,
         escapes_builtin_failure: false,
         uses_fast_semantics: false,
         may_trap: false,
         may_fail: false,
     }
+}
+
+fn allocation_row(
+    parameters: &[PublicCallParameterAccess],
+    facts: Option<TypedCallAllocationFacts>,
+) -> PublicCallSummary {
+    summary(
+        parameters
+            .iter()
+            .map(|&access| parameter(access, PublicCallMutationEffect::NoWrite))
+            .collect(),
+        facts.map_or(FunctionReturnAliasSummary::Pending, |facts| {
+            FunctionReturnAliasSummary::Known(Box::new(facts))
+        }),
+    )
 }
 
 #[test]
@@ -2134,6 +2288,39 @@ fn result_slots_and_reachable_lanes_follow_the_callable_contract() {
 }
 
 #[test]
+fn inferred_success_arity_can_grow_from_typed_bottom() {
+    let access = [PublicCallParameterAccess::Mutable; 2];
+    let parents = Predicate::Equal(IdentityKind::Allocation, PortId(4), PortId(5));
+    let children = Predicate::Equal(IdentityKind::Allocation, PortId(2), PortId(3));
+    let old = TypedCallAllocationFacts {
+        ports: named_projection_ports(CallField::Field(0)),
+        support_count: 1,
+        success: Lane::compose_supports(vec![reach_arm(children, false), reach_arm(parents, true)]),
+        ..Default::default()
+    };
+    let new = TypedCallAllocationFacts {
+        success: Lane::Returning(
+            Product::new(vec![Component {
+                support: SupportId(0),
+                alternatives: vec![Post {
+                    results: vec![(0, scalar(ScalarSource::Independent))],
+                    ..Default::default()
+                }],
+            }])
+            .unwrap(),
+        ),
+        ..old.clone()
+    };
+    let previous = allocation_row(&access, Some(old));
+    let next = allocation_row(&access, Some(new));
+
+    assert_eq!(
+        validate_public_call_summary_transition(&previous, &next).unwrap(),
+        PublicCallSummaryTransition::Widened
+    );
+}
+
+#[test]
 fn invariant_parameter_access_cannot_change() {
     let mutable = summary(
         vec![parameter(
@@ -2242,4 +2429,1121 @@ fn field_ordinals_resolve_to_the_consumer_local_hir_ids() {
             .unwrap()
             .allocation
     );
+}
+
+fn sealed_row(
+    seal: &Arc<AllocationDeclaration>,
+    parameter_count: usize,
+    facts: Option<TypedCallAllocationFacts>,
+) -> PublicCallSummary {
+    let mut row = summary(
+        vec![
+            parameter(
+                PublicCallParameterAccess::Mutable,
+                PublicCallMutationEffect::NoWrite
+            );
+            parameter_count
+        ],
+        facts.map_or(FunctionReturnAliasSummary::Pending, |facts| {
+            FunctionReturnAliasSummary::Known(Box::new(facts))
+        }),
+    );
+    row.allocation_declaration = Some(Arc::clone(seal));
+    row
+}
+
+fn sealed_facts(seal: &AllocationDeclaration, success: Lane) -> TypedCallAllocationFacts {
+    TypedCallAllocationFacts {
+        ports: seal.ports.to_vec(),
+        support_count: seal.support_count,
+        success,
+        ..TypedCallAllocationFacts::default()
+    }
+}
+
+fn require_sealed_receipts(
+    row: &PublicCallSummary,
+    slots: Option<usize>,
+    error_slot: bool,
+    rejection: Option<&str>,
+) {
+    for previous in [None, Some(row)] {
+        let result = validate_call_allocation_transition(previous, row, Some((slots, error_slot)));
+        if let Some(message) = rejection {
+            let error = result.unwrap_err();
+            assert!(error.message.contains(message), "{}", error.message);
+        } else {
+            result.unwrap();
+        }
+    }
+}
+
+fn sealed_product(posts: impl IntoIterator<Item = (u32, Post)>) -> Product {
+    Product::new(
+        posts
+            .into_iter()
+            .map(|(support, post)| Component {
+                support: SupportId(support),
+                alternatives: vec![post],
+            })
+            .collect(),
+    )
+    .unwrap()
+}
+
+fn sealed_component(
+    supports: &[u32],
+    alternatives: impl IntoIterator<Item = (Lane, Post)>,
+) -> BoundaryComponent {
+    BoundaryComponent {
+        supports: supports.iter().copied().map(SupportId).collect(),
+        alternatives: alternatives
+            .into_iter()
+            .map(|(condition, post)| BoundaryWitness { condition, post })
+            .collect(),
+    }
+}
+
+fn returning_reach() -> Lane {
+    Lane::Returning(Product::default())
+}
+
+fn value_ports(count: usize) -> Box<[EntryPort]> {
+    (0..count)
+        .map(|parameter| EntryPort::Value {
+            parameter,
+            path: Box::new([]),
+        })
+        .collect()
+}
+
+#[test]
+fn semantic_delivery_rejects_malformed_pending_and_seal_changes() {
+    let seal = Arc::new(AllocationDeclaration {
+        outcome_reach: [returning_reach(), Lane::Bottom],
+        ..AllocationDeclaration::default()
+    });
+    let malformed = Arc::new(AllocationDeclaration {
+        ports: Box::new([EntryPort::Terminal(1)]),
+        ..AllocationDeclaration::default()
+    });
+    require_sealed_receipts(
+        &sealed_row(&malformed, 0, None),
+        Some(0),
+        false,
+        Some("invalid or duplicate typed entry port"),
+    );
+    let malformed_witness = Arc::new(AllocationDeclaration {
+        support_count: 1,
+        boundary: [
+            vec![sealed_component(
+                &[0],
+                [(returning_reach(), binary_effect(0))],
+            )],
+            vec![],
+        ],
+        ..(*seal).clone()
+    });
+    require_sealed_receipts(
+        &sealed_row(&malformed_witness, 0, None),
+        Some(0),
+        false,
+        Some("invalid typed postcondition shape"),
+    );
+    let overlapping = Arc::new(AllocationDeclaration {
+        support_count: 1,
+        boundary: [
+            vec![
+                sealed_component(&[0], [(returning_reach(), Post::default())]),
+                sealed_component(&[0], [(returning_reach(), Post::default())]),
+            ],
+            vec![],
+        ],
+        ..(*seal).clone()
+    });
+    require_sealed_receipts(
+        &sealed_row(&overlapping, 0, None),
+        Some(0),
+        false,
+        Some("overlapping declared boundary support"),
+    );
+
+    let post_as_reach = Arc::new(AllocationDeclaration {
+        ports: Box::new([EntryPort::Terminal(0)]),
+        port_supports: [SupportId(0)].into(),
+        support_count: 1,
+        outcome_reach: [
+            Lane::Returning(sealed_product([(0, binary_effect(0))])),
+            Lane::Bottom,
+        ],
+        ..AllocationDeclaration::default()
+    });
+    require_sealed_receipts(
+        &sealed_row(&post_as_reach, 1, None),
+        Some(0),
+        false,
+        Some("declared reach condition contains posts"),
+    );
+
+    let replacement = Arc::new(AllocationDeclaration {
+        executed_retention: [(0, returning_reach())].into(),
+        ..(*seal).clone()
+    });
+    for facts in [None, Some(sealed_facts(&seal, returning_reach()))] {
+        let sealed = sealed_row(&seal, 1, facts);
+        require_sealed_receipts(&sealed, Some(0), false, None);
+        let mut unsealed = sealed.clone();
+        unsealed.allocation_declaration = None;
+        let mut replaced = sealed.clone();
+        replaced.allocation_declaration = Some(Arc::clone(&replacement));
+        require_sealed_receipts(&replaced, Some(0), false, None);
+        for (before, after) in [
+            (&unsealed, &sealed),
+            (&sealed, &unsealed),
+            (&sealed, &replaced),
+        ] {
+            let error =
+                validate_call_allocation_transition(Some(before), after, Some((Some(0), false)))
+                    .unwrap_err();
+            assert!(
+                error
+                    .message
+                    .contains("changed within its structural epoch"),
+                "{}",
+                error.message
+            );
+        }
+    }
+}
+
+#[test]
+fn sealed_admission_checks_whole_choices_before_equality() {
+    let equal = |a, b| Predicate::Equal(IdentityKind::Allocation, PortId(a), PortId(b));
+    let (ab, bc, ac) = (equal(0, 1), equal(1, 2), equal(0, 2));
+    let returned = |port| Post {
+        results: vec![(0, scalar(ScalarSource::EntryValue(PortId(port))))],
+        ..Post::default()
+    };
+    let fresh = ObjectRef::Exact(ExportPort::Result(CallResultPath {
+        slot: 0,
+        path: vec![],
+    }));
+    let fresh_result = Post {
+        results: vec![(
+            0,
+            ValueRef {
+                source: ValueSource::Allocation(fresh.clone()),
+                ..scalar(ScalarSource::Independent)
+            },
+        )],
+        retained: vec![(
+            fresh,
+            Some(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)),
+        )],
+        ..Post::default()
+    };
+    let yes = reach_arm(ab, true).append_reach(reach_arm(bc, true));
+    let no = reach_arm(ab, false);
+    let success_reach = yes.clone().union(&no);
+    let seal = Arc::new(AllocationDeclaration {
+        ports: value_ports(4),
+        port_supports: [SupportId(0); 4].into(),
+        support_count: 2,
+        observations: [(
+            SupportId(0),
+            EntryObservations {
+                identities: vec![ab, bc],
+                ..EntryObservations::default()
+            },
+        )]
+        .into(),
+        result_supports: [((false, 0), SupportId(0)), ((true, 0), SupportId(1))].into(),
+        outcome_reach: [success_reach.clone(), returning_reach()],
+        boundary: [
+            vec![
+                sealed_component(&[0], [(yes, returned(3)), (no, fresh_result.clone())]),
+                sealed_component(&[1], [(success_reach, Post::default())]),
+            ],
+            vec![sealed_component(
+                &[1],
+                [(
+                    returning_reach(),
+                    Post {
+                        results: vec![(0, scalar(ScalarSource::Independent))],
+                        ..Default::default()
+                    },
+                )],
+            )],
+        ],
+        ..AllocationDeclaration::default()
+    });
+    let arm = |literals, support, post| {
+        Lane::guarded(
+            Guard::new(literals).unwrap(),
+            sealed_product([(support, post)]),
+        )
+    };
+    let canonical = [(ab, true), (ac, true)];
+    let first = arm(canonical, 0, returned(3));
+    let fresh_arm = |post| {
+        Lane::guarded(
+            Guard::new([(ab, false)]).unwrap(),
+            sealed_product([(0, post)]),
+        )
+    };
+    let cases = [
+        (first.union(&fresh_arm(fresh_result.clone())), None),
+        (
+            arm([(ac, true), (bc, false)], 0, returned(3)),
+            Some("undeclared typed guard comparison"),
+        ),
+        (
+            arm([(ab, true), (bc, false)], 0, returned(3)),
+            Some("exceeds declared reach"),
+        ),
+        (
+            arm(canonical, 1, returned(3)),
+            Some("crosses declared support or outcome"),
+        ),
+        (
+            arm(canonical, 0, returned(1)),
+            Some("lacks a compatible declared boundary witness"),
+        ),
+        (
+            arm(canonical, 0, fresh_result),
+            Some("lacks a compatible declared boundary witness"),
+        ),
+    ];
+    for (success, rejection) in cases {
+        require_sealed_receipts(
+            &sealed_row(&seal, 4, Some(sealed_facts(&seal, success))),
+            Some(1),
+            true,
+            rejection,
+        );
+    }
+    let mut valid_error = sealed_facts(&seal, Lane::Bottom);
+    valid_error.error = Lane::Returning(sealed_product([(
+        1,
+        Post {
+            results: vec![(0, scalar(ScalarSource::Independent))],
+            ..Default::default()
+        },
+    )]));
+    require_sealed_receipts(
+        &sealed_row(&seal, 4, Some(valid_error)),
+        Some(1),
+        true,
+        None,
+    );
+    let mut wrong_outcome = sealed_facts(&seal, Lane::Bottom);
+    wrong_outcome.error = first;
+    require_sealed_receipts(
+        &sealed_row(&seal, 4, Some(wrong_outcome)),
+        Some(1),
+        true,
+        Some("undeclared typed boundary support"),
+    );
+}
+
+#[test]
+fn sealed_admission_keeps_exact_anchor_uses_joint_across_factors() {
+    let result_at = |slot, naming_slot| {
+        let anchor = ObjectRef::Exact(ExportPort::Result(CallResultPath {
+            slot: naming_slot,
+            path: vec![],
+        }));
+        let value = ValueRef {
+            source: ValueSource::Allocation(anchor.clone()),
+            ..scalar(ScalarSource::Independent)
+        };
+        (
+            (slot, value),
+            (
+                anchor,
+                Some(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)),
+            ),
+        )
+    };
+    let post = |slots: &[usize], anchors: &[usize]| {
+        let (results, mut retained): (Vec<_>, Vec<_>) = slots
+            .iter()
+            .zip(anchors)
+            .map(|(&slot, &anchor)| result_at(slot, anchor))
+            .unzip();
+        retained.sort_unstable();
+        retained.dedup();
+        Post {
+            results,
+            retained,
+            ..Post::default()
+        }
+    };
+    let ab = Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1));
+    let bc = Predicate::Equal(IdentityKind::Allocation, PortId(1), PortId(2));
+    let reach = Lane::guarded(
+        Guard::new([(ab, true), (bc, true)]).unwrap(),
+        Product::default(),
+    );
+    let seal = Arc::new(AllocationDeclaration {
+        ports: value_ports(3),
+        port_supports: [SupportId(0); 3].into(),
+        observations: [(
+            SupportId(0),
+            EntryObservations {
+                identities: vec![ab, bc],
+                ..EntryObservations::default()
+            },
+        )]
+        .into(),
+        support_count: 3,
+        result_supports: (0..3)
+            .map(|slot| ((false, slot), SupportId(slot as u32)))
+            .collect(),
+        outcome_reach: [reach.clone(), Lane::Bottom],
+        boundary: [
+            vec![sealed_component(
+                &[0, 1, 2],
+                [
+                    (reach.clone(), post(&[0, 1, 2], &[0, 0, 2])),
+                    (reach, post(&[0, 1, 2], &[0, 1, 0])),
+                ],
+            )],
+            vec![],
+        ],
+        ..AllocationDeclaration::default()
+    });
+    let factor = |slot, anchor, test| {
+        Lane::guarded(
+            Guard::new([(test, true)]).unwrap(),
+            sealed_product([(slot as u32, post(&[slot], &[anchor]))]),
+        )
+    };
+    for (anchors, rejection) in [
+        ([0, 0, 2], None),
+        ([0, 1, 0], None),
+        (
+            [0, 0, 0],
+            Some("lacks a compatible declared boundary witness"),
+        ),
+    ] {
+        // Each differing result can select a witness on its own, but the two must agree.
+        let lane = Lane::compose_supports(vec![
+            Lane::Returning(sealed_product([(0, post(&[0], &[anchors[0]]))])),
+            factor(1, anchors[1], ab),
+            factor(2, anchors[2], bc),
+        ]);
+        assert!(lane.factors().len() > 1);
+        require_sealed_receipts(
+            &sealed_row(&seal, 3, Some(sealed_facts(&seal, lane))),
+            Some(3),
+            false,
+            rejection,
+        );
+    }
+}
+
+#[test]
+fn sealed_admission_distinguishes_projected_destination_and_source_owners() {
+    let field = CallField::Field(0);
+    let edge = CellPort::Edge(ObjectRef::Entry(PortId(1)), field);
+    let value = Some(scalar(ScalarSource::Independent));
+    let weak = Post {
+        cells: vec![(edge.clone(), CellPost::WeakJoin(vec![value.clone()]))],
+        ..Post::default()
+    };
+    let compatible = Post {
+        bindings: vec![(
+            ObjectRef::Entry(PortId(0)),
+            BindingPost::Projected(
+                edge.clone(),
+                RetainedRoute {
+                    access: PathAccess {
+                        restriction: Some(Permission::ReadOnly),
+                        derived_from: None,
+                    },
+                    dependencies: vec![],
+                },
+            ),
+        )],
+        ..Post::default()
+    };
+    let mut kept_route = compatible.clone();
+    kept_route.cells.clone_from(&weak.cells);
+    let seal = Arc::new(AllocationDeclaration {
+        ports: Box::new([
+            EntryPort::Wrapper(0),
+            value_ports(2)[1].clone(),
+            EntryPort::Edge(PortId(1), field),
+        ]),
+        port_supports: [SupportId(0), SupportId(0), SupportId(1)].into(),
+        support_count: 2,
+        outcome_reach: [returning_reach(), Lane::Bottom],
+        boundary: [
+            vec![sealed_component(&[0, 1], [(returning_reach(), kept_route)])],
+            vec![],
+        ],
+        ..AllocationDeclaration::default()
+    });
+    let strong = Post {
+        cells: vec![(edge, CellPost::Replace(vec![value]))],
+        ..Post::default()
+    };
+    let mut changed_access = compatible.clone();
+    if let BindingPost::Projected(_, route) = &mut changed_access.bindings[0].1 {
+        route.access.restriction = Some(Permission::Writable);
+    }
+    for (lane, rejection) in [
+        (
+            Lane::Returning(sealed_product([(0, compatible.clone()), (1, weak.clone())])),
+            None,
+        ),
+        (
+            Lane::Returning(sealed_product([(0, weak)])),
+            Some("crosses declared support or outcome"),
+        ),
+        (
+            Lane::Returning(sealed_product([(1, compatible)])),
+            Some("crosses declared support or outcome"),
+        ),
+        (
+            Lane::Returning(sealed_product([(1, strong)])),
+            Some("lacks a compatible declared boundary witness"),
+        ),
+        (
+            Lane::Returning(sealed_product([(0, changed_access)])),
+            Some("lacks a compatible declared boundary witness"),
+        ),
+    ] {
+        require_sealed_receipts(
+            &sealed_row(&seal, 2, Some(sealed_facts(&seal, lane))),
+            Some(0),
+            false,
+            rejection,
+        );
+    }
+}
+
+#[test]
+fn sealed_admission_checks_opaque_tags_and_root_type_pairs() {
+    let bool_type = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool);
+    let string_type = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String);
+    let bound = |roots, mut types: Vec<_>| {
+        types.sort_unstable();
+        OpaqueSource::Reach(ReachBound {
+            roots,
+            types,
+            region: ReachKind::EntryStructure,
+        })
+    };
+    let first = bound(vec![PortId(1)], vec![bool_type.clone()]);
+    let second = bound(vec![PortId(2)], vec![string_type.clone()]);
+    let terminal = OpaqueDestination::Location(OutputPort::Cell(CellPort::Terminal(PortId(0))));
+    let unresolved = |destination, values, dependencies| Post {
+        coverage: Coverage::Unresolved(vec![OpaqueClause {
+            destination,
+            sources: OpaqueSources {
+                values,
+                dependencies,
+                ..OpaqueSources::default()
+            },
+        }]),
+        ..Post::default()
+    };
+    let seal = Arc::new(AllocationDeclaration {
+        ports: Box::new([
+            EntryPort::Terminal(0),
+            value_ports(3)[1].clone(),
+            value_ports(3)[2].clone(),
+        ]),
+        port_supports: [SupportId(0); 3].into(),
+        support_count: 1,
+        outcome_reach: [returning_reach(), Lane::Bottom],
+        boundary: [
+            vec![sealed_component(
+                &[0],
+                [(
+                    returning_reach(),
+                    unresolved(
+                        terminal.clone(),
+                        vec![first.clone(), second.clone()],
+                        vec![],
+                    ),
+                )],
+            )],
+            vec![],
+        ],
+        ..AllocationDeclaration::default()
+    });
+    let crossed = bound(vec![PortId(1), PortId(2)], vec![bool_type, string_type]);
+    let missing = Some("lacks a compatible declared boundary witness");
+    for (post, rejection) in [
+        (unresolved(terminal.clone(), vec![second], vec![]), None),
+        (
+            unresolved(terminal.clone(), vec![first.clone()], vec![]),
+            None,
+        ),
+        (unresolved(terminal.clone(), vec![crossed], vec![]), missing),
+        (unresolved(terminal, vec![], vec![first]), missing),
+    ] {
+        let facts = sealed_facts(&seal, Lane::Returning(sealed_product([(0, post)])));
+        require_sealed_receipts(
+            &sealed_row(&seal, 3, Some(facts)),
+            Some(0),
+            false,
+            rejection,
+        );
+    }
+}
+
+#[test]
+fn sealed_permission_prefixes_and_retention_admit_before_bottom() {
+    let role = Predicate::Role(PortId(0), Role::Slot);
+    let observed_read = Predicate::Writable(PortId(2));
+    let requirement = |prefix| PermissionRequirement {
+        target: PermissionTarget::Cell(PortId(1)),
+        guard: Guard::default(),
+        prefix,
+    };
+    let seal = Arc::new(AllocationDeclaration {
+        ports: Box::new([
+            EntryPort::Wrapper(0),
+            EntryPort::Terminal(0),
+            value_ports(2)[1].clone(),
+            EntryPort::Wrapper(1),
+        ]),
+        port_supports: [SupportId(0); 4].into(),
+        support_count: 1,
+        observations: [(
+            SupportId(0),
+            EntryObservations {
+                wrappers: vec![(PortId(0), 0)],
+                identities: vec![observed_read],
+            },
+        )]
+        .into(),
+        permissions: vec![requirement(Some(reach_arm(role, true)))],
+        executed_retention: [(0, Lane::Bottom), (1, reach_arm(role, true))].into(),
+        ..AllocationDeclaration::default()
+    });
+    let bottom = sealed_facts(&seal, Lane::Bottom);
+    let initial = sealed_row(&seal, 2, Some(bottom.clone()));
+    require_sealed_receipts(&initial, None, false, None);
+    let has_transfer = |row: &PublicCallSummary| {
+        CallAllocationAdmission::new(
+            &row.parameters,
+            row.allocation_declaration.as_ref(),
+            row.return_alias.facts(),
+            Some((None, false)),
+            None,
+        )
+        .unwrap()
+        .has_transfer()
+    };
+    assert!(!has_transfer(&initial));
+    let positive = requirement(Some(reach_arm(role, true)));
+    let equivalent = PermissionRequirement {
+        guard: Guard::new([(role, true)]).unwrap(),
+        ..requirement(None)
+    };
+    let observed_without_permission = PermissionRequirement {
+        target: PermissionTarget::Referent(PortId(2)),
+        guard: Guard::new([(observed_read, true)]).unwrap(),
+        prefix: None,
+    };
+    let unseen_role = Predicate::Role(PortId(3), Role::Slot);
+    let role_narrowing = requirement(Some(
+        reach_arm(role, true).append_reach(reach_arm(unseen_role, true)),
+    ));
+    let uncovered = Some("undeclared executed permission or prefix");
+    for (permissions, may_retain, rejection) in [
+        (vec![positive.clone()], vec![], None),
+        (vec![], vec![1], None),
+        (vec![positive.clone()], vec![1], None),
+        (vec![equivalent], vec![1], None),
+        (vec![requirement(None)], vec![1], uncovered),
+        (
+            vec![requirement(Some(reach_arm(role, false)))],
+            vec![1],
+            uncovered,
+        ),
+        (
+            vec![role_narrowing],
+            vec![1],
+            Some("undeclared typed guard comparison"),
+        ),
+        (vec![observed_without_permission], vec![1], uncovered),
+        (
+            vec![positive],
+            vec![0, 1],
+            Some("undeclared executed retention"),
+        ),
+    ] {
+        let row = sealed_row(
+            &seal,
+            2,
+            Some(TypedCallAllocationFacts {
+                permissions,
+                may_retain,
+                ..bottom.clone()
+            }),
+        );
+        require_sealed_receipts(&row, None, false, rejection);
+        if rejection.is_none() {
+            assert!(has_transfer(&row));
+            assert_eq!(
+                validate_call_allocation_transition(Some(&initial), &row, Some((None, false)))
+                    .unwrap(),
+                PublicCallSummaryTransition::Widened
+            );
+        }
+    }
+}
+
+#[test]
+fn sealed_boundary_requires_one_witness_across_independent_post_groups() {
+    let test = |slot| Predicate::Writable(PortId(slot as u32));
+    let value = |slot, transported| {
+        scalar(if transported {
+            ScalarSource::EntryValue(PortId(slot as u32))
+        } else {
+            ScalarSource::Independent
+        })
+    };
+    let condition = reach_arm(test(0), false).append_reach(reach_arm(test(1), false));
+    let authored = |transported| Post {
+        results: (0..2)
+            .map(|slot| (slot, value(slot, slot == transported)))
+            .collect(),
+        ..Default::default()
+    };
+    let seal = Arc::new(AllocationDeclaration {
+        ports: value_ports(2),
+        port_supports: [SupportId(0), SupportId(1)].into(),
+        observations: (0..2)
+            .map(|slot| {
+                (
+                    SupportId(slot as u32),
+                    EntryObservations {
+                        identities: vec![test(slot)],
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect(),
+        support_count: 2,
+        result_supports: [((false, 0), SupportId(0)), ((false, 1), SupportId(1))].into(),
+        outcome_reach: [condition.clone(), Lane::Bottom],
+        boundary: [
+            vec![sealed_component(
+                &[0, 1],
+                [(condition.clone(), authored(0)), (condition, authored(1))],
+            )],
+            vec![],
+        ],
+        ..Default::default()
+    });
+    for (transport, rejection) in [
+        ([true, false], None),
+        ([false, true], None),
+        (
+            [true, true],
+            Some("lacks a compatible declared boundary witness"),
+        ),
+    ] {
+        let factors = transport
+            .into_iter()
+            .enumerate()
+            .map(|(slot, transported)| {
+                let post = Post {
+                    results: vec![(slot, value(slot, transported))],
+                    ..Default::default()
+                };
+                Lane::guarded(
+                    Guard::new([(test(slot), false)]).unwrap(),
+                    sealed_product([(slot as u32, post)]),
+                )
+            });
+        let success = Lane::compose_supports(factors.collect());
+        assert_eq!(success.factors().len(), 2);
+        require_sealed_receipts(
+            &sealed_row(&seal, 2, Some(sealed_facts(&seal, success))),
+            Some(2),
+            false,
+            rejection,
+        );
+    }
+}
+
+#[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+#[test]
+fn sealed_boundary_admission_keeps_independent_conditions_linear() {
+    use crate::compiler_frontend::instrumentation::{
+        FrontendCounter, capture_counters_for_test, frontend_counter_test_values,
+        lock_counter_test, reset_frontend_counters,
+    };
+    let _lock = lock_counter_test();
+    let _capture = capture_counters_for_test();
+    let measured = [
+        FrontendCounter::BorrowAllocationAdmissions,
+        FrontendCounter::BorrowAllocationSeals,
+        FrontendCounter::BorrowAllocationPreflights,
+        FrontendCounter::BorrowAllocationWitnessAttempts,
+        FrontendCounter::BorrowAllocationJointBranches,
+        FrontendCounter::BorrowAllocationFactorVisits,
+    ];
+    let result = Post {
+        results: vec![(0, scalar(ScalarSource::Independent))],
+        ..Default::default()
+    };
+    let offered = sealed_product([(0, result.clone())]);
+    let condition = |port| Predicate::Writable(PortId(port));
+    let guard = Guard::new([(condition(0), false)]).unwrap();
+    let prerequisite = reach_arm(condition(0), false);
+    for width in [4, 8, 16, 32] {
+        let mut ports = value_ports(width).into_vec();
+        ports.push(EntryPort::Terminal(width));
+        let seal = AllocationDeclaration {
+            ports: ports.into_boxed_slice(),
+            port_supports: vec![SupportId(0); width + 1].into(),
+            support_count: 1,
+            observations: [(
+                SupportId(0),
+                EntryObservations {
+                    identities: (0..width as u32).map(condition).collect(),
+                    ..Default::default()
+                },
+            )]
+            .into(),
+            result_supports: [((false, 0), SupportId(0))].into(),
+            outcome_reach: [returning_reach(), Lane::Bottom],
+            boundary: [
+                vec![sealed_component(
+                    &[0],
+                    (0..width as u32)
+                        .map(|port| (reach_arm(condition(port), false), result.clone())),
+                )],
+                vec![],
+            ],
+            permissions: vec![PermissionRequirement {
+                target: PermissionTarget::Cell(PortId(width as u32)),
+                guard: Guard::default(),
+                prefix: Some(prerequisite.clone()),
+            }],
+            executed_retention: [(0, prerequisite.clone())].into(),
+            ..Default::default()
+        };
+        let mut guarded_pending = seal.clone();
+        guarded_pending.outcome_reach[0] = prerequisite.clone();
+        guarded_pending.boundary[0][0].alternatives.truncate(1);
+        let guarded_pending = Arc::new(guarded_pending);
+        let pending = sealed_row(&guarded_pending, width + 1, None);
+        reset_frontend_counters();
+        validate_call_allocation_transition(None, &pending, Some((Some(1), false))).unwrap();
+        assert_eq!(frontend_counter_test_values(&measured), [0, 1, 1, 0, 1, 26]);
+
+        let seal = Arc::new(seal);
+        let pending = sealed_row(&seal, width + 1, None);
+        for (lane, rejection, expected) in [
+            (None, false, [0, 1, 1, 0, 0, 4 * width + 18]),
+            (
+                Some(Lane::guarded(guard.clone(), offered.clone())),
+                false,
+                [1, 1, 1, width, 2 * width + 1, 7 * width + 23],
+            ),
+            (
+                Some(Lane::Returning(offered.clone())),
+                true,
+                [1, 1, 1, width, 5 * width + 2, 7 * width + 24],
+            ),
+        ] {
+            let row = sealed_row(&seal, width + 1, lane.map(|lane| sealed_facts(&seal, lane)));
+            reset_frontend_counters();
+            let validation =
+                validate_call_allocation_transition(Some(&pending), &row, Some((Some(1), false)));
+            if rejection {
+                let error = validation.expect_err("the all-writable presentation has no witness");
+                assert!(
+                    error
+                        .message
+                        .contains("lacks a compatible declared boundary witness"),
+                    "{error:?}"
+                );
+            } else {
+                validation.unwrap();
+            }
+            assert_eq!(
+                frontend_counter_test_values(&measured),
+                expected,
+                "width {width}, rejection {rejection}"
+            );
+        }
+    }
+}
+
+fn independent_scalar_result() -> Post {
+    Post {
+        results: vec![(0, scalar(ScalarSource::Independent))],
+        ..Default::default()
+    }
+}
+
+fn scalar_result_witness_seal(
+    parameter_count: usize,
+    conditions: impl IntoIterator<Item = Lane>,
+) -> Arc<AllocationDeclaration> {
+    let result = independent_scalar_result();
+    Arc::new(AllocationDeclaration {
+        ports: value_ports(parameter_count),
+        port_supports: vec![SupportId(0); parameter_count].into(),
+        support_count: 1,
+        observations: [(
+            SupportId(0),
+            EntryObservations {
+                identities: (0..parameter_count as u32)
+                    .map(|port| Predicate::Writable(PortId(port)))
+                    .collect(),
+                ..Default::default()
+            },
+        )]
+        .into(),
+        result_supports: [((false, 0), SupportId(0))].into(),
+        outcome_reach: [returning_reach(), Lane::Bottom],
+        boundary: [
+            vec![sealed_component(
+                &[0],
+                conditions
+                    .into_iter()
+                    .map(|condition| (condition, result.clone())),
+            )],
+            vec![],
+        ],
+        ..Default::default()
+    })
+}
+
+#[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+#[test]
+fn sealed_boundary_admission_keeps_complementary_witness_pairs_linear() {
+    use crate::compiler_frontend::instrumentation::{
+        FrontendCounter, capture_counters_for_test, frontend_counter_test_values,
+        lock_counter_test, reset_frontend_counters,
+    };
+    let _lock = lock_counter_test();
+    let _capture = capture_counters_for_test();
+    let measured = [
+        FrontendCounter::BorrowAllocationFactorVisits,
+        FrontendCounter::BorrowAllocationWitnessAttempts,
+        FrontendCounter::BorrowAllocationJointBranches,
+    ];
+    for width in [4, 8, 16, 32] {
+        // Each independent predicate supplies a complete proof by itself.
+        let conditions = (0..width as u32).flat_map(|port| {
+            [false, true].map(|truth| reach_arm(Predicate::Writable(PortId(port)), truth))
+        });
+        let seal = scalar_result_witness_seal(width, conditions);
+        let [component] = seal.boundary[0].as_slice() else {
+            panic!("expected a single boundary component");
+        };
+        assert_eq!(component.alternatives.len(), 2 * width);
+        assert!(component.alternatives.iter().all(|witness| {
+            witness.condition.factors().len() == 1 && witness.condition.decision_count() == 1
+        }));
+        let success = Lane::Returning(sealed_product([(0, independent_scalar_result())]));
+        let row = sealed_row(&seal, width, Some(sealed_facts(&seal, success)));
+
+        reset_frontend_counters();
+        validate_call_allocation_transition(None, &row, Some((Some(1), false))).unwrap();
+
+        let limits = [24 * width + 16, 4 * width, 8 * width + 8];
+        for (index, (work, limit)) in frontend_counter_test_values(&measured)
+            .into_iter()
+            .zip(limits)
+            .enumerate()
+        {
+            assert!(
+                (1..=limit).contains(&work),
+                "counter {index}: width {width}, observed {work}, limit {limit}"
+            );
+        }
+    }
+}
+
+#[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+#[test]
+fn pending_seal_keeps_disjunctive_witness_shape_validation_factored() {
+    use crate::compiler_frontend::instrumentation::{
+        FrontendCounter, capture_counters_for_test, frontend_counter_test_values,
+        lock_counter_test, reset_frontend_counters,
+    };
+    let _lock = lock_counter_test();
+    let _capture = capture_counters_for_test();
+    for width in [4, 8, 16, 32] {
+        let condition = Lane::compose_supports(
+            (0..width as u32)
+                .map(|pair| {
+                    reach_arm(Predicate::Writable(PortId(2 * pair)), true)
+                        .union(&reach_arm(Predicate::Writable(PortId(2 * pair + 1)), true))
+                })
+                .collect(),
+        );
+        assert_eq!(condition.factors().len(), width);
+        assert!(
+            condition
+                .factors()
+                .iter()
+                .all(|factor| factor.decision_count() == 2)
+        );
+        let seal = scalar_result_witness_seal(2 * width, [condition]);
+        let pending = sealed_row(&seal, 2 * width, None);
+
+        reset_frontend_counters();
+        validate_call_allocation_transition(None, &pending, Some((Some(1), false))).unwrap();
+
+        let counts = frontend_counter_test_values(&[
+            FrontendCounter::BorrowAllocationFactorVisits,
+            FrontendCounter::BorrowAllocationWitnessAttempts,
+        ]);
+        let limit = 16 * width + 16;
+        assert!(
+            (1..=limit).contains(&counts[0]),
+            "width {width}, observed {} factor visits, limit {limit}",
+            counts[0]
+        );
+        assert_eq!(counts[1], 0, "pending has no candidate posts to match");
+    }
+}
+
+#[test]
+fn sealed_boundary_admission_rejects_a_certificate_requiring_multiple_groups() {
+    let a = Predicate::Writable(PortId(0));
+    let b = Predicate::Writable(PortId(1));
+    // These conditions cover every presentation together, but neither group
+    // can prove coverage without the other group's guard.
+    let neither = Lane::compose_supports(vec![reach_arm(a, false), reach_arm(b, false)]);
+    assert_eq!(neither.factors().len(), 2);
+    let seal = scalar_result_witness_seal(2, [reach_arm(a, true), reach_arm(b, true), neither]);
+    let success = Lane::Returning(sealed_product([(0, independent_scalar_result())]));
+    require_sealed_receipts(
+        &sealed_row(&seal, 2, Some(sealed_facts(&seal, success))),
+        Some(1),
+        false,
+        Some("lacks a compatible declared boundary witness"),
+    );
+}
+
+#[test]
+fn sealed_gateway_rejects_duplicate_terminal_replacements_as_shape() {
+    let replacement = binary_effect(0);
+    let seal = Arc::new(AllocationDeclaration {
+        ports: Box::new([EntryPort::Terminal(0)]),
+        port_supports: [SupportId(0)].into(),
+        support_count: 1,
+        outcome_reach: [returning_reach(), Lane::Bottom],
+        boundary: [
+            vec![sealed_component(
+                &[0],
+                [(returning_reach(), replacement.clone())],
+            )],
+            vec![],
+        ],
+        ..AllocationDeclaration::default()
+    });
+    // The same witness covers each edit in isolation, but the candidate can
+    // only replace a terminal once in a single post.
+    let mut duplicate = replacement.clone();
+    duplicate.cells.extend_from_slice(&replacement.cells);
+    for (post, rejection) in [
+        (replacement, None),
+        (
+            duplicate,
+            Some("invalid typed postcondition shape or reference"),
+        ),
+    ] {
+        let success = Lane::Returning(sealed_product([(0, post)]));
+        require_sealed_receipts(
+            &sealed_row(&seal, 1, Some(sealed_facts(&seal, success))),
+            Some(0),
+            false,
+            rejection,
+        );
+    }
+}
+
+#[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+#[test]
+fn pending_seal_checks_guarded_terminal_edit_with_disjoint_factors() {
+    use crate::compiler_frontend::instrumentation::{
+        FrontendCounter, capture_counters_for_test, frontend_counter_test_values,
+        lock_counter_test, reset_frontend_counters,
+    };
+    let _lock = lock_counter_test();
+    let _capture = capture_counters_for_test();
+    for width in [4, 8, 16, 32] {
+        let locals = 2 * (width - 1);
+        let mut ports = value_ports(locals).into_vec();
+        ports.push(EntryPort::Terminal(locals));
+        let parameter_count = ports.len();
+        let terminal = locals as u32;
+        let writable = |port| Predicate::Writable(PortId(port));
+        let local_factors = (0..terminal).step_by(2).map(|port| {
+            reach_arm(writable(port), true).union(&reach_arm(writable(port + 1), true))
+        });
+        let seal = AllocationDeclaration {
+            ports: ports.into_boxed_slice(),
+            port_supports: vec![SupportId(0); parameter_count].into(),
+            support_count: 1,
+            observations: [(
+                SupportId(0),
+                EntryObservations {
+                    identities: (0..=terminal).map(writable).collect(),
+                    ..Default::default()
+                },
+            )]
+            .into(),
+            outcome_reach: [returning_reach(), Lane::Bottom],
+            ..Default::default()
+        };
+        for terminal_writable in [true, false] {
+            let condition = Lane::compose_supports(
+                std::iter::once(reach_arm(writable(terminal), terminal_writable))
+                    .chain(local_factors.clone())
+                    .collect(),
+            );
+            assert_eq!(condition.factors().len(), width);
+            let mut seal = seal.clone();
+            seal.boundary[0] = vec![sealed_component(
+                &[0],
+                [(condition, binary_effect(terminal))],
+            )];
+            let pending = sealed_row(&Arc::new(seal), parameter_count, None);
+
+            reset_frontend_counters();
+            let result =
+                validate_call_allocation_transition(None, &pending, Some((Some(0), false)));
+            if terminal_writable {
+                result.unwrap();
+            } else {
+                let error = result.expect_err("the witness replaces a read-only terminal");
+                assert!(
+                    error
+                        .message
+                        .contains("invalid typed postcondition shape or reference"),
+                    "{error:?}"
+                );
+            }
+            let counts = frontend_counter_test_values(&[
+                FrontendCounter::BorrowAllocationFactorVisits,
+                FrontendCounter::BorrowAllocationWitnessAttempts,
+            ]);
+            let factor_visits = counts[0];
+            // Each local factor is visited in three incidence passes and at
+            // all three cursor leaves. Only the terminal needs a shape walk.
+            assert!(
+                (6 * (width - 1) + 8..=16 * width + 16).contains(&factor_visits),
+                "width {width}, writable {terminal_writable}: {factor_visits} factor visits"
+            );
+            assert_eq!(counts[1], 0, "pending has no candidate posts to match");
+        }
+    }
 }

@@ -1,12 +1,13 @@
 //! Portable call-boundary vocabulary and typed allocation-summary composition.
 
+pub(crate) mod declaration;
 pub(crate) mod guard;
 pub(crate) mod lane;
 pub(crate) mod validation;
 
-use self::guard::Guard;
 #[cfg(test)]
 use self::guard::Predicate;
+use self::guard::{Guard, ProjectionCongruence};
 use self::lane::Lane;
 use self::validation::Shape;
 use super::{CallField, CallParameterPath, CallResultPath, PublicCallParameterAccess};
@@ -127,6 +128,25 @@ pub(crate) struct ReachBound {
     pub roots: Vec<PortId>,
     pub region: ReachKind,
     pub types: Vec<CanonicalTypeIdentity>,
+}
+
+impl ReachBound {
+    fn covers_exact_routes(&self, lower: &Self) -> bool {
+        self.region == lower.region
+            && super::sorted_subset(&lower.types, &self.types)
+            && super::sorted_subset(&lower.roots, &self.roots)
+    }
+
+    fn terminal_cell(&self) -> Option<(PortId, &CanonicalTypeIdentity)> {
+        match (&self.roots[..], &self.types[..], self.region) {
+            ([port], [ty], ReachKind::Cell) => Some((*port, ty)),
+            _ => None,
+        }
+    }
+
+    fn includes_pair(&self, root: PortId, ty: &CanonicalTypeIdentity) -> bool {
+        self.types.binary_search(ty).is_ok() && self.roots.binary_search(&root).is_ok()
+    }
 }
 
 /// Authority needed by an executed write, independent of the call's outcomes.
@@ -350,36 +370,59 @@ impl Post {
         include_destinations: bool,
         visit: &mut impl FnMut(PortId),
     ) {
+        self.visit_entry_uses(include_destinations, |port, _| visit(port));
+    }
+
+    /// A projected write is owned by its edge coordinate, while a projected
+    /// link reads the source holder and retains that holder's provenance.
+    pub(crate) fn visit_entry_uses(
+        &self,
+        include_destinations: bool,
+        visit: impl FnMut(PortId, Option<CallField>),
+    ) {
         struct Visitor<'a, F>(&'a mut F);
 
-        impl<F: FnMut(PortId)> Visitor<'_, F> {
-            fn object(&mut self, object: &ObjectRef) {
+        impl<F: FnMut(PortId, Option<CallField>)> Visitor<'_, F> {
+            fn port(&mut self, port: PortId) {
+                (self.0)(port, None);
+            }
+
+            fn projected(&mut self, object: &ObjectRef, field: CallField) {
                 if let ObjectRef::Entry(port) = object {
-                    (self.0)(*port);
+                    (self.0)(*port, Some(field));
                 }
             }
 
-            fn cell(&mut self, cell: &CellPort) {
+            fn object(&mut self, object: &ObjectRef) {
+                if let ObjectRef::Entry(port) = object {
+                    self.port(*port);
+                }
+            }
+
+            fn cell(&mut self, cell: &CellPort, destination: bool) {
                 match cell {
-                    CellPort::Terminal(port) => (self.0)(*port),
+                    CellPort::Terminal(port) => self.port(*port),
+                    CellPort::Edge(object, field) if destination => self.projected(object, *field),
                     CellPort::Slot(object) | CellPort::Edge(object, _) => self.object(object),
                 }
             }
 
             fn ports(&mut self, ports: &[PortId]) {
-                ports.iter().copied().for_each(&mut *self.0);
+                for &port in ports {
+                    self.port(port);
+                }
             }
 
             fn opaque_source(&mut self, source: &OpaqueSource) {
                 match source {
-                    OpaqueSource::Value(port) => (self.0)(*port),
+                    OpaqueSource::Value(port) => self.port(*port),
                     OpaqueSource::Reach(bound) => self.ports(&bound.roots),
                 }
             }
 
             fn route(&mut self, access: &PathAccess, dependencies: &[ReceiverDependency]) {
                 match &access.derived_from {
-                    Some(Derivation::Entry(port)) => (self.0)(*port),
+                    Some(Derivation::Entry(port)) => self.port(*port),
                     Some(Derivation::Retained(object)) => self.object(object),
                     None => {}
                 }
@@ -402,7 +445,7 @@ impl Post {
             fn value(&mut self, value: &ValueRef) {
                 match &value.source {
                     ValueSource::Allocation(object) => self.object(object),
-                    ValueSource::Scalar(ScalarSource::EntryValue(port)) => (self.0)(*port),
+                    ValueSource::Scalar(ScalarSource::EntryValue(port)) => self.port(*port),
                     ValueSource::Scalar(ScalarSource::Unresolved(bound)) => match bound {
                         ScalarSourceBound::Values(ports) => self.ports(ports),
                         ScalarSourceBound::Reach(bound) => self.ports(&bound.roots),
@@ -413,7 +456,8 @@ impl Post {
             }
         }
 
-        let mut walk = Visitor(visit);
+        let mut visit = visit;
+        let mut walk = Visitor(&mut visit);
         for (object, edit) in &self.bindings {
             if include_destinations {
                 walk.object(object);
@@ -425,14 +469,14 @@ impl Post {
                     walk.route(&route.access, &route.dependencies);
                 }
                 BindingPost::Projected(source, route) => {
-                    walk.cell(source);
+                    walk.cell(source, false);
                     walk.route(&route.access, &route.dependencies);
                 }
             }
         }
         for (cell, edit) in &self.cells {
             if include_destinations {
-                walk.cell(cell);
+                walk.cell(cell, true);
             }
             let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
             for value in values.iter().flatten() {
@@ -441,7 +485,7 @@ impl Post {
         }
         for (family, edit) in &self.families {
             if include_destinations {
-                walk.object(&family.receiver);
+                walk.projected(&family.receiver, family.selector);
             }
             let (FamilyPost::Extend(members) | FamilyPost::ReplaceAll(members)) = edit;
             for (member, _) in members {
@@ -468,8 +512,10 @@ impl Post {
                     OpaqueDestination::Location(output) => match output {
                         OutputPort::Result(_) => {}
                         OutputPort::Binding(object) => walk.object(object),
-                        OutputPort::Cell(cell) => walk.cell(cell),
-                        OutputPort::Family(family) => walk.object(&family.receiver),
+                        OutputPort::Cell(cell) => walk.cell(cell, true),
+                        OutputPort::Family(family) => {
+                            walk.projected(&family.receiver, family.selector)
+                        }
                     },
                 }
             }
@@ -510,6 +556,17 @@ impl TypedCallAllocationFacts {
 
     pub(crate) fn lane(&self, error: bool) -> &Lane {
         if error { &self.error } else { &self.success }
+    }
+
+    pub(super) fn success_can_return(&self) -> bool {
+        match &self.success {
+            Lane::Bottom => false,
+            Lane::Returning(_) => true,
+            lane => {
+                let congruence = ProjectionCongruence::new(&self.ports);
+                lane.can_return_in(Some((&self.ports, &congruence)))
+            }
+        }
     }
 
     pub(crate) fn executed_may_retain(&self, parameter: usize) -> bool {

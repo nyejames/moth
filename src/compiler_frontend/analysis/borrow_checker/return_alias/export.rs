@@ -7,7 +7,9 @@ mod tests;
 use super::index::SparseFunction;
 use super::is_heap;
 use super::support::ProjectedSupport;
-use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::AllocId;
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::{
+    AllocId, CellId,
+};
 use crate::compiler_frontend::analysis::borrow_checker::state::{
     BorrowState, CapturedValue, ValueAlt, ValueKind as PayloadKind,
 };
@@ -40,6 +42,61 @@ pub(super) enum LoanValue {
     Family(usize, usize),
 }
 
+/// Entry occurrences that identify one formal-relative source, not just a referent.
+#[derive(Default)]
+pub(super) struct EntryValueViews(FxHashMap<AllocId, Option<PortId>>);
+
+impl EntryValueViews {
+    pub(super) fn new(state: &BorrowState, entries: &[(PortId, EntryCapture)]) -> Self {
+        let mut sources = FxHashMap::default();
+        for (port, entry) in entries {
+            let value = &entry.value;
+            let single = value.values.len() == 1 && value.views.len() == 1;
+            for &view in &value.views {
+                let Some(authored) = state.entry_view_source(view) else {
+                    continue;
+                };
+                sources
+                    .entry(view)
+                    .and_modify(|source| *source = None)
+                    .or_insert((single && authored == port.0).then_some(*port));
+            }
+        }
+        Self(sources)
+    }
+
+    fn route(
+        &self,
+        state: &BorrowState,
+        value: &ValueAlt,
+        views: impl IntoIterator<Item = AllocId>,
+    ) -> Option<PortId> {
+        let PayloadKind::Allocation(value) = value.kind else {
+            return None;
+        };
+        if self.0.is_empty() {
+            return None;
+        }
+        let mut source = None;
+        for view in views {
+            if state.view_contains_allocation(view, value.id) {
+                let port = self.0.get(&view).copied().flatten()?;
+                // A join can retain several views of one allocation without
+                // pairing them with payload permissions or receiver loans.
+                if source.is_some_and(|prior| prior != port) {
+                    return None;
+                }
+                source = Some(port);
+            }
+        }
+        source
+    }
+
+    fn cell_route(&self, state: &BorrowState, cell: CellId, value: &ValueAlt) -> Option<PortId> {
+        self.route(state, value, state.boundary_cell_value_views(cell))
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct BoundaryExport<'a, 'hir> {
     pub(super) uncovered: BTreeMap<typed::OutputPort, OpaqueExport>,
@@ -50,6 +107,7 @@ pub(super) struct BoundaryExport<'a, 'hir> {
     pub(super) entries: &'a [(PortId, EntryCapture)],
     pub(super) entry_ports: &'a [EntryPort],
     pub(super) entry_allocations: &'a FxHashMap<AllocId, PortId>,
+    pub(super) entry_views: &'a EntryValueViews,
     pub(super) retained: FxHashMap<AllocId, typed::ObjectRef>,
     pub(super) loans: Vec<(LoanValue, state::DependencySet)>,
     pub(super) post: typed::Post,
@@ -63,12 +121,15 @@ pub(super) struct OpaqueExport {
 }
 
 impl BoundaryExport<'_, '_> {
-    fn result(&mut self, slot: usize, ty: TypeId, value: &ValueAlt) {
+    fn result(&mut self, slot: usize, ty: TypeId, value: &ValueAlt, views: &[AllocId]) {
         let location = typed::ExportPort::Result(CallResultPath {
             slot,
             path: Vec::new(),
         });
-        if let Some(descriptor) = self.value(value, ty, Some(location)) {
+        let source = self
+            .entry_views
+            .route(self.state, value, views.iter().copied());
+        if let Some(descriptor) = self.value(value, ty, Some(location), source) {
             if !value.deps.is_empty() {
                 self.loans.push((
                     LoanValue::Result(self.post.results.len()),
@@ -281,6 +342,7 @@ impl BoundaryExport<'_, '_> {
         value: &ValueAlt,
         ty: TypeId,
         exact: Option<typed::ExportPort>,
+        entry_route: Option<PortId>,
     ) -> Option<typed::ValueRef> {
         use typed::{
             ObjectRef, PathAccess, Permission, ScalarSource, ScalarSourceBound, ValueSource,
@@ -325,7 +387,10 @@ impl BoundaryExport<'_, '_> {
             PayloadKind::Allocation(value) => {
                 let raw_result =
                     matches!(&exact, Some(typed::ExportPort::Result(path)) if path.path.is_empty());
-                let object = if let Some(&entry) = self.entry_allocations.get(&value.id) {
+                // Unpaired views still use the legacy physical spelling.
+                let object = if let Some(entry) =
+                    entry_route.or_else(|| self.entry_allocations.get(&value.id).copied())
+                {
                     ObjectRef::Entry(entry)
                 } else {
                     self.allocation(value.id, ty, exact)?
@@ -449,7 +514,11 @@ impl BoundaryExport<'_, '_> {
                     self.encode_family_member(
                         location,
                         projected.clone(),
-                        (&value, once),
+                        (
+                            &value,
+                            once,
+                            self.entry_views.cell_route(state, cell, &value),
+                        ),
                         &mut encoded,
                     );
                 }
@@ -489,8 +558,15 @@ impl BoundaryExport<'_, '_> {
                 };
                 if !write_values.is_empty() {
                     let projected = extend_export(&object, selector);
-                    let captured =
-                        self.encode_cell_alternatives(child, &target, projected, write_values);
+                    let entry_views = self.entry_views;
+                    let captured = self.encode_cell_alternatives(
+                        child,
+                        &target,
+                        projected,
+                        write_values
+                            .iter()
+                            .map(|value| (value, entry_views.cell_route(state, cell, value))),
+                    );
                     if !captured.is_empty() {
                         let post = if object.is_family() {
                             typed::CellPost::WeakJoin(captured)
@@ -523,6 +599,7 @@ impl BoundaryExport<'_, '_> {
         let mut encoded = EncodedFamily::default();
         let mut replace = entry.value.values.len() == 1;
         for value in &entry.value.values {
+            let cell = CellId::Projected(value.id, field);
             if !value.writable {
                 replace = false;
                 continue;
@@ -551,7 +628,13 @@ impl BoundaryExport<'_, '_> {
                     _ => None,
                 };
                 let (value, once) = member;
-                self.encode_family_member((ty, &target), projected, (&value, once), &mut encoded);
+                let route = self.entry_views.cell_route(state, cell, &value);
+                self.encode_family_member(
+                    (ty, &target),
+                    projected,
+                    (&value, once, route),
+                    &mut encoded,
+                );
             }
         }
         let EncodedFamily { members, loans } = encoded;
@@ -567,17 +650,17 @@ impl BoundaryExport<'_, '_> {
         }
     }
 
-    fn encode_cell_alternatives(
+    fn encode_cell_alternatives<'value>(
         &mut self,
         ty: TypeId,
         target: &typed::CellPort,
         path: Option<typed::ExportPort>,
-        values: &[ValueAlt],
+        values: impl Iterator<Item = (&'value ValueAlt, Option<PortId>)>,
     ) -> Vec<Option<typed::ValueRef>> {
-        let mut encoded = Vec::with_capacity(values.len());
+        let mut encoded = Vec::with_capacity(values.size_hint().0);
         let mut loans = Vec::new();
-        for value in values {
-            let descriptor = self.value(value, ty, path.clone());
+        for (value, route) in values {
+            let descriptor = self.value(value, ty, path.clone(), route);
             if descriptor.is_none() && value.kind != PayloadKind::Absent {
                 self.uncovered_value(typed::OutputPort::Cell(target.clone()), ty, Some(value));
             } else {
@@ -595,10 +678,10 @@ impl BoundaryExport<'_, '_> {
         &mut self,
         (ty, target): (TypeId, &typed::FamilyPort),
         path: Option<typed::ExportPort>,
-        (value, once): (&ValueAlt, bool),
+        (value, once, route): (&ValueAlt, bool, Option<PortId>),
         encoded: &mut EncodedFamily,
     ) {
-        if let Some(descriptor) = self.value(value, ty, path) {
+        if let Some(descriptor) = self.value(value, ty, path, route) {
             if !value.deps.is_empty() {
                 encoded
                     .loans
@@ -708,14 +791,13 @@ impl BoundaryExport<'_, '_> {
             let lone_location = self.uncovered.len() == 1;
             let mut clauses = Vec::with_capacity(self.uncovered.len());
             for (location, mut export) in std::mem::take(&mut self.uncovered) {
-                let destination = if lone_location
-                    && let typed::OutputPort::Cell(typed::CellPort::Terminal(port)) = location
-                    && let Some(bound) = self.bound(ReachKind::Cell, [(port, export.ty)], export.ty)
-                {
-                    typed::OpaqueDestination::WritableReach(bound)
-                } else {
-                    typed::OpaqueDestination::Location(location)
+                let bound = match &location {
+                    typed::OutputPort::Cell(typed::CellPort::Terminal(port)) if lone_location => {
+                        self.bound(ReachKind::Cell, [(*port, export.ty)], export.ty)
+                    }
+                    _ => None,
                 };
+                let destination = typed::declaration::opaque_destination(location, bound);
                 export.sources.values.sort_unstable();
                 export.sources.values.dedup();
                 export.sources.links.sort_unstable();
@@ -770,18 +852,26 @@ fn extend_export_port(mut export: typed::ExportPort, selector: CallField) -> typ
     export
 }
 
-pub(super) fn boundary_value_alternatives(captured: CapturedValue, scalar: bool) -> Vec<ValueAlt> {
-    if !captured.alternatives.is_empty() {
-        captured.alternatives
+pub(super) fn boundary_value_alternatives(
+    captured: CapturedValue,
+    scalar: bool,
+) -> (Vec<ValueAlt>, Vec<AllocId>) {
+    let CapturedValue {
+        values,
+        views,
+        alternatives,
+    } = captured;
+    let values = if !alternatives.is_empty() {
+        alternatives
     } else if scalar {
         vec![ValueAlt::plain(PayloadKind::Scalar)]
     } else {
-        captured
-            .values
+        values
             .into_iter()
             .map(|value| ValueAlt::plain(PayloadKind::Allocation(value)))
             .collect()
-    }
+    };
+    (values, views)
 }
 
 pub(super) struct BoundaryResult {
@@ -789,6 +879,7 @@ pub(super) struct BoundaryResult {
     pub(super) ty: TypeId,
     pub(super) choice: Option<BoundaryChoice>,
     pub(super) values: Vec<ValueAlt>,
+    pub(super) views: Vec<AllocId>,
     pub(super) scalar_sources: InlineVec<(usize, usize)>,
 }
 
@@ -856,7 +947,7 @@ pub(super) fn visit_boundary_rows<'a, 'hir, 'results>(
                 [] => {
                     export.uncovered_value(typed::OutputPort::Result(result.slot), result.ty, None)
                 }
-                [value] => export.result(result.slot, result.ty, value),
+                [value] => export.result(result.slot, result.ty, value, &result.views),
                 _ => {}
             }
             if result.values.len() < 2 {
@@ -883,7 +974,7 @@ pub(super) fn visit_boundary_rows<'a, 'hir, 'results>(
                 continue;
             }
             let mut row = export.clone();
-            row.result(result.slot, result.ty, value);
+            row.result(result.slot, result.ty, value, &result.views);
             chosen.push((choice, witness));
             visit_boundary_rows(row, rest, chosen, visit)?;
             chosen.pop();
@@ -1113,7 +1204,14 @@ impl SparseFunction {
                         let mut contents = Vec::new();
                         let mut loans = Vec::new();
                         for value in &values {
-                            if let Some(descriptor) = export.value(value, ty, Some(slot.clone())) {
+                            let route = export.entry_views.cell_route(
+                                export.state,
+                                CellId::Slot(source),
+                                value,
+                            );
+                            if let Some(descriptor) =
+                                export.value(value, ty, Some(slot.clone()), route)
+                            {
                                 if !value.deps.is_empty() {
                                     loans.push((contents.len(), value.deps.clone()));
                                 }
@@ -1330,9 +1428,12 @@ impl SparseFunction {
             let scalar = !is_heap(export.checker, ty)?;
             let mut changed = false;
             let mut output = Vec::new();
+            let entry_views = export.entry_views;
+            let entry_allocations = export.entry_allocations;
+            let state = export.state;
             for &cell in &cells {
                 let previous = boundary_cell_alternatives(entry_state, cell, scalar);
-                let mut next = boundary_cell_alternatives(export.state, cell, scalar);
+                let mut next = boundary_cell_alternatives(state, cell, scalar);
                 changed |= next != previous;
                 if let Some((_, selected)) = choices
                     .iter()
@@ -1349,7 +1450,21 @@ impl SparseFunction {
                         }
                     }
                 }
-                output.extend(next);
+                output.extend(next.into_iter().map(|value| {
+                    let route = entry_views.cell_route(state, cell, &value);
+                    // An entry occurrence can change even when the allocation
+                    // and its loans are unchanged. Require proof of the new route.
+                    if !changed
+                        && let Some(route) = route
+                        && let PayloadKind::Allocation(allocation) = value.kind
+                    {
+                        let previous = entry_views
+                            .cell_route(entry_state, cell, &value)
+                            .or_else(|| entry_allocations.get(&allocation.id).copied());
+                        changed = previous != Some(route);
+                    }
+                    (value, route)
+                }));
             }
             if !changed {
                 continue;
@@ -1359,7 +1474,12 @@ impl SparseFunction {
             {
                 continue;
             }
-            let values = export.encode_cell_alternatives(ty, &target, path, &output);
+            let values = export.encode_cell_alternatives(
+                ty,
+                &target,
+                path,
+                output.iter().map(|(value, route)| (value, *route)),
+            );
             if !values.is_empty() {
                 let edit = if cells.len() == 1 {
                     typed::CellPost::Replace(values)

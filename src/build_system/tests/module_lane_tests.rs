@@ -2004,6 +2004,7 @@ fn generated_test_identity(name: &str) -> GeneratedFunctionIdentity {
 fn generated_test_summary() -> PublicCallSummary {
     PublicCallSummary {
         parameters: Vec::new(),
+        allocation_declaration: None,
         return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
             success: Lane::Returning(Product::default()),
             ..Default::default()

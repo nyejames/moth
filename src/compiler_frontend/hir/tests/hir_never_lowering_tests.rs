@@ -630,6 +630,7 @@ fn private_failure_lane_installation_leaves_a_never_contract_unchanged() {
         FunctionId(0),
         PublicCallSummary {
             parameters: vec![],
+            allocation_declaration: None,
             return_alias: FunctionReturnAliasSummary::Known(Box::default()),
             escapes_builtin_failure: true,
             uses_fast_semantics: false,
@@ -1011,6 +1012,7 @@ fn never_call_records_the_never_contract_for_an_imported_target() {
             },
             summary: PublicCallSummary {
                 parameters: vec![],
+                allocation_declaration: None,
                 return_alias: FunctionReturnAliasSummary::Known(Box::default()),
                 escapes_builtin_failure: false,
                 uses_fast_semantics: false,
@@ -1096,6 +1098,7 @@ fn never_call_records_the_never_contract_for_a_generated_target() {
             },
             summary: PublicCallSummary {
                 parameters: vec![],
+                allocation_declaration: None,
                 return_alias: FunctionReturnAliasSummary::Known(Box::default()),
                 escapes_builtin_failure: false,
                 uses_fast_semantics: false,
@@ -1299,6 +1302,7 @@ fn lane_split_moves_an_authored_terminator_location_to_the_success_block() {
         FunctionId(2),
         PublicCallSummary {
             parameters: vec![],
+            allocation_declaration: None,
             return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
                 success: Lane::Returning(Product::default()),
                 ..Default::default()

@@ -34,9 +34,11 @@ use crate::compiler_frontend::hir::utils::{for_each_terminator_target, terminato
 use crate::compiler_frontend::instrumentation::{
     FrontendCounter, add_frontend_counter, frontend_counters_active,
 };
+use crate::compiler_frontend::public_call_summary::typed::validation::Layout;
 use crate::compiler_frontend::public_call_summary::{
-    FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
-    PublicCallParameterSummary, PublicCallSummary, allocation_error,
+    CallAllocationAdmission, FunctionReturnAliasSummary, PublicCallMutationEffect,
+    PublicCallParameterAccess, PublicCallParameterSummary, PublicCallSummary,
+    PublicCallSummaryTransition,
 };
 #[cfg(feature = "detailed_timers")]
 use crate::timing::TimingMetric;
@@ -558,6 +560,7 @@ impl<'a> BorrowChecker<'a> {
                 PublicCallSummary {
                     parameters,
                     return_alias: FunctionReturnAliasSummary::Pending,
+                    allocation_declaration: None,
                     escapes_builtin_failure: false,
                     uses_fast_semantics: false,
                     may_trap: false,
@@ -673,21 +676,29 @@ impl<'a> BorrowChecker<'a> {
                 index.evaluate_canonical(self, function)?
             };
             let prior = previous.return_alias.facts();
-            if prior == Some(&facts) {
+            let returns = function.return_contract.ordinary();
+            let layout = self.local_allocation_layout(function);
+            let terminal = |parameter, ty: &_| layout.terminal_type_matches(parameter, ty);
+            #[cfg(feature = "benchmark_counters")]
+            add_frontend_counter(FrontendCounter::BorrowAllocationPreflights, 1);
+            let admission = CallAllocationAdmission::new(
+                &previous.parameters,
+                previous.allocation_declaration.as_ref(),
+                Some(&facts),
+                Some((
+                    returns.map(|returns| returns.success().len()),
+                    returns.and_then(|returns| returns.error()).is_some(),
+                )),
+                Some(&terminal),
+            )?;
+            if admission.transition(Some(previous))? == PublicCallSummaryTransition::Unchanged {
                 continue;
             }
-            self.validate_local_allocation_summary(function, &previous.parameters, &facts)?;
-            if let Some(prior) = prior
-                && !facts.contains_transfer(prior)
-            {
-                return Err(allocation_error("typed call postconditions narrowed").into());
-            }
-            let return_alias = FunctionReturnAliasSummary::Known(Box::new(facts));
+            facts.validate_layout_after_shape(&layout)?;
+            drop(layout);
             // Settling a bottom row records admission but does not change callers' transfer.
-            let notify = prior.is_some()
-                || !previous
-                    .return_alias
-                    .same_allocation_transfer_as(&return_alias);
+            let notify = prior.is_some() || admission.has_transfer();
+            let return_alias = FunctionReturnAliasSummary::Known(Box::new(facts));
             self.public_call_summaries
                 .get_mut(&function.id)
                 .expect("prior summary")

@@ -935,3 +935,37 @@ lookup || -> I32, Error!:
         }
     });
 }
+
+#[test]
+fn resultless_replacement_publishes_the_authored_cell_write() {
+    with_results(
+        r#"
+Holder = |items {I32}|
+replace |holder ~Holder, source {I32}|:
+    ~holder.items = source
+;
+"#,
+        |function, checker| {
+            let facts = facts(checker, function("replace"));
+            let holder = entry(facts, 0, &[]).expect("holder coordinate");
+            let source = entry(facts, 1, &[]).expect("source coordinate");
+            let field = CellPort::Edge(holder, CallField::Field(0));
+            assert_eq!(facts.may_retain, [1]);
+            assert!(!facts.permissions.is_empty());
+            let mut visited = false;
+            for_each_post(&facts.success, |post| {
+                visited = true;
+                assert!(post.cells.iter().any(|(target, edit)| {
+                    target == &field && matches!(
+                        edit,
+                        CellPost::Replace(values) if matches!(
+                            values.as_slice(),
+                            [Some(value)] if value.source == ValueSource::Allocation(source.clone())
+                        )
+                    )
+                }));
+            });
+            assert!(visited, "a returning replacement has a cell post");
+        },
+    );
+}

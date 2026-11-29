@@ -21,11 +21,12 @@ use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::private_failure_lane::PrivateFailureLaneReceipt;
 use crate::compiler_frontend::hir::reachability::HirModuleLinkFacts;
+use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::module_compilation::generated::transaction::GeneratedFunctionTransaction;
 use crate::compiler_frontend::module_compilation::stages::stabilize_call_metadata;
 use crate::compiler_frontend::public_call_summary::{
-    PublicCallSummary, PublicCallSummaryTransition, allocation_error,
-    validate_call_allocation_transition, validate_public_call_summary_transition,
+    CallAllocationAdmission, PublicCallSummary, PublicCallSummaryTransition,
+    validate_call_allocation_transition, validate_call_effect_transition,
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
@@ -330,31 +331,23 @@ pub(super) fn preflight_allocation_input<'a>(
     next: &PublicCallSummary,
     contract: impl FnOnce() -> Option<&'a HirFunctionReturnContract>,
 ) -> Result<bool, InfrastructureFailure> {
-    if let Some(previous) = previous
-        && (previous.parameters.len() != next.parameters.len()
-            || previous
-                .parameters
-                .iter()
-                .zip(&next.parameters)
-                .any(|(before, after)| before.access != after.access))
-    {
-        return Err(allocation_error(
-            "typed call input changed its parameter declaration",
-        ));
-    }
-    if previous.and_then(|summary| summary.return_alias.facts()) == next.return_alias.facts() {
-        return Ok(false);
-    }
+    let outcomes = if next.return_alias.facts().is_some() || next.allocation_declaration.is_some() {
+        contract().map(allocation_outcomes)
+    } else {
+        None
+    };
+    Ok(
+        validate_call_allocation_transition(previous, next, outcomes)?
+            == PublicCallSummaryTransition::Widened,
+    )
+}
 
-    let outcomes = contract().map(|contract| {
-        let ordinary = contract.ordinary();
-        (
-            ordinary.map(|shape| shape.success().len()),
-            ordinary.is_some_and(|shape| shape.is_fallible()),
-        )
-    });
-    validate_call_allocation_transition(previous, next, outcomes)?;
-    Ok(true)
+fn allocation_outcomes(contract: &HirFunctionReturnContract) -> (Option<usize>, bool) {
+    let ordinary = contract.ordinary();
+    (
+        ordinary.map(|shape| shape.success().len()),
+        ordinary.is_some_and(|shape| shape.is_fallible()),
+    )
 }
 
 fn publish_allocation_row(
@@ -381,13 +374,67 @@ fn publish_allocation_row(
             )
         }
     };
+    let mut provider_outcomes = None;
+    let mut provider_outcomes = || {
+        *provider_outcomes.get_or_insert_with(|| {
+            allocation_outcomes(
+                &provider_hir
+                    .functions
+                    .iter()
+                    .find(|function| function.id == id)
+                    .expect("allocated provider declaration")
+                    .return_contract,
+            )
+        })
+    };
+    // A batch checks candidate shape/authority once per ABI view, but always
+    // compares every retained row before changing the root or a mirror.
+    let mut admitted = Vec::new();
+    let mut first_admitted = None;
+    // Transfer presence is independent of the destination's ABI view. Compute
+    // it at most once for all pending mirrors and carry the decision to commit.
+    let mut first_transfer = None;
+    let mut preflight = |previous: &PublicCallSummary, outcomes, is_mirror| {
+        increment_frontend_counter(FrontendCounter::BorrowAllocationPreflights);
+        let admit = || {
+            CallAllocationAdmission::new(
+                &summary.parameters,
+                summary.allocation_declaration.as_ref(),
+                summary.return_alias.facts(),
+                Some(outcomes),
+                None,
+            )
+        };
+        let (first_outcomes, first) = match &first_admitted {
+            Some(first) => first,
+            None => first_admitted.insert((outcomes, admit()?)),
+        };
+        let candidate = if *first_outcomes == outcomes {
+            first
+        } else {
+            let index =
+                if let Some(index) = admitted.iter().position(|(shape, _)| *shape == outcomes) {
+                    index
+                } else {
+                    let index = admitted.len();
+                    admitted.push((outcomes, admit()?));
+                    index
+                };
+            &admitted[index].1
+        };
+        let changed = candidate.transition(Some(previous))? == PublicCallSummaryTransition::Widened;
+        let notify = changed
+            && is_mirror
+            && (previous.return_alias.facts().is_some()
+                || *first_transfer.get_or_insert_with(|| candidate.has_transfer()));
+        Ok::<_, InfrastructureFailure>((changed, notify))
+    };
     let root_change = if let Some(identity) = root {
         let previous = transaction
             .summary(identity)
             .expect("completed allocation root");
-        previous != summary
-            && validate_public_call_summary_transition(previous, summary)?
-                == PublicCallSummaryTransition::Widened
+        let (allocation_changed, _) = preflight(previous, provider_outcomes(), false)?;
+        validate_call_effect_transition(previous, summary)? || allocation_changed
     } else {
         false
     };
@@ -400,7 +447,6 @@ fn publish_allocation_row(
         .map_or(&[][..], Vec::as_slice);
     let mut last_replacement = None;
     let mut earlier_replacements = Vec::new();
-    let mut provider_contract = None;
     for (index, input) in inputs.iter().enumerate() {
         let caller_hir = match model.node(input.owner).expect("allocation input owner") {
             ConvergenceNode::BaseModule => &*hir,
@@ -410,22 +456,12 @@ fn publish_allocation_row(
         };
         let previous = installed_allocation_input(caller_hir, &input.target)
             .expect("stable allocation input is installed");
-        if preflight_allocation_input(Some(previous), summary, || {
-            caller_hir
-                .call_result_contracts
-                .get(&input.target)
-                .or_else(|| {
-                    Some(*provider_contract.get_or_insert_with(|| {
-                        &provider_hir
-                            .functions
-                            .iter()
-                            .find(|function| function.id == id)
-                            .expect("allocated provider declaration")
-                            .return_contract
-                    }))
-                })
-        })? && let Some(earlier) = last_replacement.replace(index)
-        {
+        let outcomes = caller_hir
+            .call_result_contracts
+            .get(&input.target)
+            .map_or_else(&mut provider_outcomes, allocation_outcomes);
+        let (changed, notify) = preflight(previous, outcomes, true)?;
+        if changed && let Some(earlier) = last_replacement.replace((index, notify)) {
             earlier_replacements.push(earlier);
         }
     }
@@ -435,19 +471,14 @@ fn publish_allocation_row(
     if let Some(summary) = next_root {
         *transaction.summary_mut(root.expect("changed transaction root")) = summary;
     }
-    for index in earlier_replacements.into_iter().chain(last_replacement) {
+    for (index, notify) in earlier_replacements.into_iter().chain(last_replacement) {
         let input = &inputs[index];
         let (caller_hir, caller_report) =
             allocation_owner_mut(hir, report, transaction, model, input.owner);
         let installed = installed_allocation_input_mut(caller_hir, &input.target)
             .expect("preflighted allocation input");
         let next = next_alias.as_ref().expect("replacement allocation row");
-        let notify = match (installed.return_alias.facts(), next.facts()) {
-            (Some(_), Some(_)) => true,
-            (None, Some(facts)) => !facts.is_transfer_bottom(),
-            (_, None) => unreachable!("preflight rejected a known input becoming pending"),
-        };
-        if Some(index) == last_replacement {
+        if last_replacement.is_some_and(|(last, _)| index == last) {
             installed.return_alias = next_alias.take().expect("last replacement allocation row");
         } else {
             installed.return_alias.clone_from(next);

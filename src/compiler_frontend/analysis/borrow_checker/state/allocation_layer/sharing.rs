@@ -8,7 +8,7 @@ use super::super::BorrowState;
 use super::super::StoredValue;
 use super::AllocationLayer;
 use super::graph::holder_group_range;
-use super::identity::{AllocBase, AllocId, AllocTable, FieldKey, WrapperId};
+use super::identity::{AllocBase, AllocId, AllocTable, CellId, FieldKey, WrapperId};
 use crate::compiler_frontend::instrumentation::{
     FrontendCounter, add_frontend_counter, increment_frontend_counter,
 };
@@ -560,6 +560,46 @@ impl AllocationLayer {
 }
 
 impl BorrowState {
+    /// Enumerate the stored occurrences, independently of the cell's physical payload.
+    pub(in super::super::super) fn boundary_cell_value_views(
+        &self,
+        cell: CellId,
+    ) -> impl Iterator<Item = AllocId> + '_ {
+        let (slot, projected) = match cell {
+            CellId::Slot(slot) => (Some(slot), None),
+            CellId::Projected(holder, key) => (None, Some((holder, key))),
+        };
+        slot.into_iter()
+            .flat_map(move |slot| self.layer.sharing.bindings(slot))
+            .chain(
+                projected
+                    .into_iter()
+                    .flat_map(move |(holder, key)| self.layer.sharing.projections(holder, key)),
+            )
+    }
+
+    /// Source spelling needs membership, not possible sharing or a common backing.
+    pub(in super::super::super) fn view_contains_allocation(
+        &self,
+        view: AllocId,
+        allocation: AllocId,
+    ) -> bool {
+        let sharing = &self.layer.sharing;
+        sharing.members.contains(&(view, allocation))
+            || view == allocation && sharing.members(view).next().is_none()
+    }
+
+    pub(in super::super::super) fn entry_view_source(&self, view: AllocId) -> Option<u32> {
+        if view == AllocId::EMPTY {
+            return None;
+        }
+        let table = self.layer.table.borrow();
+        match table.base(view) {
+            AllocBase::EntryView(source) if table.parent(view).is_none() => Some(source),
+            _ => None,
+        }
+    }
+
     pub(in super::super::super) fn add_view_member(&mut self, view: AllocId, id: AllocId) {
         self.layer.sharing.edit_row(
             &self.layer.table.borrow(),

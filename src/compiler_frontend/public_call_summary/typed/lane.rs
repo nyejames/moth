@@ -4,7 +4,7 @@
 //! supports. Independent local decisions compose by conjunction, not by
 //! widening their posts or by enumerating the product of their guard paths.
 
-use super::super::{sorted_subset, strictly_sorted};
+use super::super::{allocation_error, sorted_subset, strictly_sorted};
 use super::guard::{
     Guard, GuardFacts, IdentityKind, Literal, Predicate, ProjectionCongruence, Role,
 };
@@ -14,6 +14,9 @@ use super::{
     PermissionRequirement, PortId, Post, ReachKind, SupportId, TypedCallAllocationFacts,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::instrumentation::{
+    FrontendCounter, add_frontend_counter, increment_frontend_counter,
+};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -255,7 +258,10 @@ impl Lane {
         self.can_return_in(None)
     }
 
-    fn can_return_in(&self, schema: Option<(&[EntryPort], &ProjectionCongruence)>) -> bool {
+    pub(super) fn can_return_in(
+        &self,
+        schema: Option<(&[EntryPort], &ProjectionCongruence)>,
+    ) -> bool {
         let schema_free = ProjectionCongruence::default();
         let congruence = schema.map_or(&schema_free, |(_, congruence)| congruence);
         if !self.is_conjunction() {
@@ -661,6 +667,43 @@ impl Lane {
         factors
     }
 
+    /// A seal supplies explicit proof paths, not a circuit whose expansion
+    /// can be exponential. Sharing between separate factors is harmless.
+    pub(super) fn check_explicit_proof(&self) -> Result<(), InfrastructureFailure> {
+        fn factor(lane: &Lane, seen: &mut BTreeSet<*const Decision>) -> bool {
+            match lane {
+                Lane::Bottom | Lane::Returning(_) => true,
+                Lane::Decision(test) => {
+                    seen.insert(Arc::as_ptr(test))
+                        && factor(&test.no, seen)
+                        && factor(&test.yes, seen)
+                }
+                Lane::Conjunction(_) | Lane::ReachPrefix(_) => false,
+            }
+        }
+        fn walk(lane: &Lane, prefixes: &mut BTreeSet<*const ReachPrefix>) -> bool {
+            match lane {
+                Lane::Conjunction(factors) => factors
+                    .0
+                    .iter()
+                    .all(|arm| factor(arm, &mut BTreeSet::new())),
+                Lane::ReachPrefix(prefix) => {
+                    prefixes.insert(Arc::as_ptr(prefix))
+                        && walk(&prefix.earlier, prefixes)
+                        && walk(&prefix.next, prefixes)
+                }
+                lane => factor(lane, &mut BTreeSet::new()),
+            }
+        }
+        if walk(self, &mut BTreeSet::new()) {
+            Ok(())
+        } else {
+            Err(allocation_error(
+                "sealed proof requires explicit local guard paths",
+            ))
+        }
+    }
+
     pub(super) fn product(&self) -> Option<&Product> {
         match self {
             Self::Returning(product) => Some(product),
@@ -1025,6 +1068,99 @@ impl<'lane> DecisionCursor<'lane> {
         Ok(())
     }
 
+    /// Required cubes are premises; at most one explicitly authored factor
+    /// supplies the remaining paths. A free test in a required factor makes
+    /// the certificate incomplete. Optional conditions can only lose
+    /// authority at such a test. Never expand the product of factor paths.
+    pub(super) fn walk_sealed(
+        &self,
+        congruence: &ProjectionCongruence,
+        required: usize,
+        visit: &mut impl FnMut(
+            &[Literal],
+            &[&'lane Lane],
+            &GuardFacts,
+        ) -> Result<(), InfrastructureFailure>,
+    ) -> Result<(), InfrastructureFailure> {
+        fn cube(mut lane: &Lane, path: &mut Vec<Literal>) -> bool {
+            let start = path.len();
+            while let Lane::Decision(test) = lane {
+                let (truth, next) = match (&test.no, &test.yes) {
+                    (Lane::Bottom, yes) => (true, yes),
+                    (no, Lane::Bottom) => (false, no),
+                    _ => {
+                        path.truncate(start);
+                        return false;
+                    }
+                };
+                path.push((test.predicate, truth));
+                lane = next;
+            }
+            true
+        }
+
+        fn project<'lane>(mut lane: &'lane Lane, facts: &GuardFacts) -> Option<&'lane Lane> {
+            while let Lane::Decision(test) = lane {
+                let truth = facts.meaning(test.predicate)?;
+                lane = if truth { &test.yes } else { &test.no };
+            }
+            Some(lane)
+        }
+
+        if self.bottom(required) {
+            return Ok(());
+        }
+        let mut path = Vec::new();
+        let mut pivot = None;
+        for (index, &lane) in self.lanes.iter().enumerate() {
+            if index < required && cube(lane, &mut path) {
+                continue;
+            }
+            if lane.head().is_none() {
+                continue;
+            }
+            let mut nodes = 0;
+            let _: Result<(), std::convert::Infallible> = lane.visit_nodes(
+                &mut nodes,
+                |nodes, _| {
+                    *nodes += 1;
+                    Ok(())
+                },
+                |_, _, _| Ok(()),
+            );
+            let rank = (index < required, nodes);
+            if pivot.is_none_or(|(best, _)| rank > best) {
+                pivot = Some((rank, lane));
+            }
+        }
+        let mut leaves = Vec::with_capacity(self.lanes.len());
+        let mut at_leaf = |path: &[Literal], _: &[&Lane], facts: &GuardFacts| {
+            leaves.clear();
+            let mut incomplete = false;
+            for (index, &lane) in self.lanes.iter().enumerate() {
+                increment_frontend_counter(FrontendCounter::BorrowAllocationFactorVisits);
+                let leaf = project(lane, facts);
+                if index < required {
+                    if matches!(leaf, Some(Lane::Bottom)) {
+                        return Ok(());
+                    }
+                    incomplete |= leaf.is_none();
+                }
+                leaves.push(leaf.unwrap_or(&Lane::Bottom));
+            }
+            if incomplete {
+                return Err(allocation_error("sealed proof needs a joint guard factor"));
+            }
+            visit(path, &leaves, facts)
+        };
+        DecisionCursor::new(pivot.into_iter().map(|(_, lane)| lane)).walk(
+            congruence,
+            0,
+            &mut path,
+            &mut |_| Ok(None),
+            &mut at_leaf,
+        )
+    }
     pub(super) fn can_return(&mut self, congruence: &ProjectionCongruence) -> bool {
         self.walk(
             congruence,
@@ -1085,6 +1221,35 @@ pub(super) fn align_factors(
     factors: &[&Lane],
     schema: Option<(&[EntryPort], &ProjectionCongruence)>,
 ) -> Vec<Vec<usize>> {
+    align_observations(factors, schema, None, false)
+}
+
+pub(super) fn align_sealed_factors(
+    factors: &[&Lane],
+    schema: (&[EntryPort], &ProjectionCongruence),
+) -> Vec<Vec<usize>> {
+    align_observations(factors, Some(schema), None, true)
+}
+
+/// The trailing group member is a borrowed post observation, not a factor
+/// that must be combined with the guard groups during shape validation.
+pub(super) fn post_incidence(
+    factors: &[&Lane],
+    schema: (&[EntryPort], &ProjectionCongruence),
+    post: &Post,
+) -> Vec<usize> {
+    align_observations(factors, Some(schema), Some(post), true)
+        .into_iter()
+        .find(|group| group.last() == Some(&factors.len()))
+        .expect("the post has an incidence group")
+}
+
+fn align_observations(
+    factors: &[&Lane],
+    schema: Option<(&[EntryPort], &ProjectionCongruence)>,
+    observed_post: Option<&Post>,
+    sealed: bool,
+) -> Vec<Vec<usize>> {
     let ports = schema.map(|(ports, _)| ports);
     fn root(parents: &mut [usize], mut index: usize) -> usize {
         while parents[index] != index {
@@ -1100,11 +1265,15 @@ pub(super) fn align_factors(
         parents[a.max(b)] = a.min(b);
     }
 
-    let mut parents: Vec<_> = (0..factors.len()).collect();
+    let count = factors.len() + usize::from(observed_post.is_some());
+    if sealed {
+        add_frontend_counter(FrontendCounter::BorrowAllocationFactorVisits, count);
+    }
+    let mut parents: Vec<_> = (0..count).collect();
     let mut owners = BTreeMap::new();
     let mut equality_owners = BTreeMap::new();
     let mut routes = Vec::new();
-    for (index, lane) in factors.iter().enumerate() {
+    for index in 0..count {
         let own = |key| {
             if let Some(other) = owners.insert(key, index) {
                 connect(&mut parents, index, other);
@@ -1128,77 +1297,83 @@ pub(super) fn align_factors(
                 _ => {}
             }
         };
-        let mut state = (own, FactorRoutes::default());
-        let _: Result<(), std::convert::Infallible> = lane.visit_nodes(
-            &mut state,
-            |(own, routes), test| {
-                test.visit_ports(&mut |port| visit_port(port, own));
-                if ports.is_some()
-                    && let Predicate::Equal(
-                        kind @ (IdentityKind::Allocation | IdentityKind::Cell),
-                        a,
-                        b,
-                    ) = test
+        let visit_post = |own: &mut dyn FnMut(FactorKey),
+                          routes: &mut FactorRoutes,
+                          post: &Post| {
+            let Some(ports) = ports else { return };
+            post.visit_entry_ports(true, &mut |port| visit_port(port, own));
+            let mut own_location = |location, routes: &mut FactorRoutes| {
+                if let OutputPort::Cell(CellPort::Edge(ObjectRef::Entry(holder), _))
+                | OutputPort::Family(FamilyPort {
+                    receiver: ObjectRef::Entry(holder),
+                    ..
+                }) = &location
                 {
-                    for port in [a, b] {
-                        // Endpoint ownership already connects any other tests
-                        // of this endpoint, so one owner represents them all.
-                        equality_owners.insert((kind, port), index);
-                    }
-                    if kind == IdentityKind::Allocation {
-                        routes.equalities.extend([a, b]);
-                    }
+                    routes.holders.insert(*holder);
                 }
-                Ok(())
-            },
-            |(own, routes), _, product| {
-                let Some(ports) = ports else {
-                    return Ok(());
-                };
-                for component in product.components() {
-                    own(FactorKey::Support(component.support));
-                    for post in &component.alternatives {
-                        post.visit_entry_ports(true, &mut |port| visit_port(port, own));
-                        let mut own_location = |location, routes: &mut FactorRoutes| {
-                            if let OutputPort::Cell(CellPort::Edge(ObjectRef::Entry(holder), _))
-                            | OutputPort::Family(FamilyPort {
-                                receiver: ObjectRef::Entry(holder),
-                                ..
-                            }) = &location
-                            {
-                                routes.holders.insert(*holder);
-                            }
-                            own(FactorKey::Location(location));
-                        };
-                        for location in post.locations() {
-                            own_location(location, routes);
+                own(FactorKey::Location(location));
+            };
+            for location in post.locations() {
+                own_location(location, routes);
+            }
+            for clause in post.coverage.clauses() {
+                match &clause.destination {
+                    OpaqueDestination::Location(location) => own_location(location.clone(), routes),
+                    OpaqueDestination::WritableReach(bound) => {
+                        if bound.region != ReachKind::Cell {
+                            routes.reaches.extend(&bound.roots);
                         }
-                        for clause in post.coverage.clauses() {
-                            match &clause.destination {
-                                OpaqueDestination::Location(location) => {
-                                    own_location(location.clone(), routes);
-                                }
-                                OpaqueDestination::WritableReach(bound) => {
-                                    if bound.region != ReachKind::Cell {
-                                        routes.reaches.extend(&bound.roots);
-                                    }
-                                    if bound.region != ReachKind::Referent {
-                                        for root in &bound.roots {
-                                            if let Some(EntryPort::Edge(holder, _)) =
-                                                ports.get(root.0 as usize)
-                                            {
-                                                routes.holders.insert(*holder);
-                                            }
-                                        }
-                                    }
+                        if bound.region != ReachKind::Referent {
+                            for root in &bound.roots {
+                                if let Some(EntryPort::Edge(holder, _)) = ports.get(root.0 as usize)
+                                {
+                                    routes.holders.insert(*holder);
                                 }
                             }
                         }
                     }
                 }
-                Ok(())
-            },
-        );
+            }
+        };
+        let mut state = (own, FactorRoutes::default());
+        if let Some(lane) = factors.get(index) {
+            let _: Result<(), std::convert::Infallible> = lane.visit_nodes(
+                &mut state,
+                |(own, routes), test| {
+                    test.visit_ports(&mut |port| visit_port(port, own));
+                    if ports.is_some()
+                        && let Predicate::Equal(
+                            kind @ (IdentityKind::Allocation | IdentityKind::Cell),
+                            a,
+                            b,
+                        ) = test
+                    {
+                        for port in [a, b] {
+                            // Endpoint ownership already connects all tests
+                            // of this endpoint; one owner represents them all.
+                            equality_owners.insert((kind, port), index);
+                        }
+                        if kind == IdentityKind::Allocation {
+                            routes.equalities.extend([a, b]);
+                        }
+                    }
+                    Ok(())
+                },
+                |(own, routes), _, product| {
+                    if ports.is_some() {
+                        for component in product.components() {
+                            own(FactorKey::Support(component.support));
+                            for post in &component.alternatives {
+                                visit_post(own, routes, post);
+                            }
+                        }
+                    }
+                    Ok(())
+                },
+            );
+        } else if let Some(post) = observed_post {
+            visit_post(&mut state.0, &mut state.1, post);
+        }
         if ports.is_some() {
             routes.push(state.1);
         }
@@ -1250,7 +1425,7 @@ pub(super) fn align_factors(
     }
 
     let mut groups = BTreeMap::<_, Vec<usize>>::new();
-    for index in 0..factors.len() {
+    for index in 0..count {
         groups
             .entry(root(&mut parents, index))
             .or_default()
@@ -1298,22 +1473,23 @@ fn contains_factored(
     })
 }
 
-fn permission_covers(
-    lower: &PermissionRequirement,
-    upper: &[PermissionRequirement],
+pub(super) fn permission_covers<'a>(
+    lower: &'a PermissionRequirement,
+    upper: impl Iterator<Item = &'a PermissionRequirement> + Clone,
     ports: &[EntryPort],
     congruence: &ProjectionCongruence,
+    sealed: bool,
 ) -> bool {
-    if upper.is_empty() && lower.prefix.is_none() {
+    if upper.clone().next().is_none() && lower.prefix.is_none() {
         return congruence.close(lower.guard.literals()).is_none();
     }
     if upper
-        .iter()
+        .clone()
         .any(|item| item.prefix.is_none() && item.guard.0.is_empty())
     {
         return true;
     }
-    let requirements = || std::iter::once(lower).chain(upper);
+    let requirements = || std::iter::once(lower).chain(upper.clone());
     let guards: Vec<_> = requirements()
         .map(|requirement| Lane::guarded(requirement.guard.clone(), Product::default()))
         .collect();
@@ -1332,56 +1508,219 @@ fn permission_covers(
         }
     }
 
-    // An upper clause survives a group iff all of its local factors return.
-    // A counterexample intersects the survivor sets from feasible lower
-    // presentations in separate groups and leaves no upper clause.
-    let mut survivors = vec![(1..=upper.len()).collect::<Vec<_>>()];
-    for group in align_factors(&factors, Some((ports, congruence))) {
+    condition_clauses_cover(
+        &factors,
+        &clauses,
+        guards.len() - 1,
+        ports,
+        congruence,
+        sealed,
+    )
+}
+
+pub(super) fn reach_covers(
+    upper: &Lane,
+    lower: &Lane,
+    ports: &[EntryPort],
+    congruence: &ProjectionCongruence,
+) -> bool {
+    if upper.structural_reach() == Some(true) || matches!(lower, Lane::Bottom) {
+        return true;
+    }
+    let mut factors = lower.flat_factors();
+    let lower_count = factors.len();
+    upper.visit_factors(|factor| factors.push(factor));
+    let mut clauses = vec![0; factors.len()];
+    clauses[lower_count..].fill(1);
+    condition_clauses_cover(&factors, &clauses, 1, ports, congruence, true)
+}
+
+fn condition_clauses_cover(
+    factors: &[&Lane],
+    clauses: &[usize],
+    upper_count: usize,
+    ports: &[EntryPort],
+    congruence: &ProjectionCongruence,
+    sealed: bool,
+) -> bool {
+    let mut coverage = ClauseCoverage::new(upper_count);
+    for group in align_observations(factors, Some((ports, congruence)), None, sealed) {
         let lower_count = group.partition_point(|&index| clauses[index] == 0);
         let mut cursor = DecisionCursor::new(group.iter().map(|&index| factors[index]));
         let mut masks: Vec<Vec<usize>> = Vec::new();
-        let _: Result<(), std::convert::Infallible> = cursor.walk(
-            congruence,
-            lower_count,
-            &mut Vec::new(),
-            &mut |_| Ok(None),
-            &mut |_, leaves, _| {
-                let mut failed: Vec<_> = group
-                    .iter()
-                    .zip(leaves)
-                    .filter_map(|(&index, leaf)| {
-                        matches!(leaf, Lane::Bottom).then_some(clauses[index])
-                    })
-                    .collect();
-                failed.dedup(); // The factors of each clause are contiguous.
-                // More failed candidates are always a stronger counterexample.
-                if !masks.iter().any(|mask| sorted_subset(&failed, mask)) {
-                    masks.retain(|mask| !sorted_subset(mask, &failed));
-                    masks.push(failed);
-                }
-                Ok(())
-            },
-        );
+        let mut visit = |_: &[Literal], leaves: &[&Lane], _: &GuardFacts| {
+            let mut failed: Vec<_> = group[lower_count..]
+                .iter()
+                .zip(&leaves[lower_count..])
+                .filter(|(_, leaf)| matches!(leaf, Lane::Bottom))
+                .map(|(&index, _)| clauses[index] - 1)
+                .collect();
+            failed.dedup(); // The factors of each clause are contiguous.
+            record_failure(&mut masks, failed, sealed);
+            Ok(())
+        };
+        let walked = if sealed {
+            cursor.walk_sealed(congruence, lower_count, &mut visit)
+        } else {
+            cursor.walk(
+                congruence,
+                lower_count,
+                &mut Vec::new(),
+                &mut |_| Ok(None),
+                &mut visit,
+            )
+        };
+        if walked.is_err() {
+            return false;
+        }
         if masks.is_empty() {
             return true; // This group makes the lower permission unreachable.
         }
-        let mut next: Vec<Vec<usize>> = Vec::new();
-        for live in &survivors {
-            for failed in &masks {
-                let left: Vec<_> = live
-                    .iter()
-                    .copied()
-                    .filter(|clause| failed.binary_search(clause).is_err())
-                    .collect();
-                if !next.iter().any(|other| sorted_subset(other, &left)) {
-                    next.retain(|other| !sorted_subset(&left, other));
-                    next.push(left);
+        coverage.add_group(masks);
+    }
+    if sealed {
+        coverage.covers_certificate()
+    } else {
+        coverage.covers_exact_transfer()
+    }
+}
+
+/// In exact coverage a larger failure set subsumes a smaller one. The sealed
+/// certificate needs no pairwise mask search; its worst case is a linear scan.
+fn record_failure(masks: &mut Vec<Vec<usize>>, failed: Vec<usize>, sealed: bool) {
+    if sealed {
+        masks.push(failed);
+    } else if !masks.iter().any(|mask| sorted_subset(&failed, mask)) {
+        masks.retain(|mask| !sorted_subset(mask, &failed));
+        masks.push(failed);
+    }
+}
+
+/// Every feasible presentation must leave at least one common clause.
+/// Independent groups with just one maximal failure set only mark the clauses
+/// they can disprove, without copying the entire survivor set for each group.
+pub(super) struct ClauseCoverage {
+    failed: Vec<bool>,
+    choices: Vec<Vec<Vec<usize>>>,
+}
+
+impl ClauseCoverage {
+    pub(super) fn new(clauses: usize) -> Self {
+        Self {
+            failed: vec![false; clauses],
+            choices: Vec::new(),
+        }
+    }
+
+    pub(super) fn add_group(&mut self, mut masks: Vec<Vec<usize>>) {
+        debug_assert!(!masks.is_empty());
+        if masks.len() == 1 {
+            for clause in masks.pop().expect("one maximal failure mask") {
+                self.failed[clause] = true;
+            }
+        } else {
+            self.choices.push(masks);
+        }
+    }
+
+    /// Coverage by an arbitrary union of conjunctive witnesses is DNF
+    /// tautology. A seal instead proves coverage in one obligation group:
+    /// each of its cases keeps a *complete* witness that every other group
+    /// always keeps. A universally surviving witness also suffices. This
+    /// scans each represented failed-ID entry at most twice, never forming
+    /// a new survivor state for a combination of cases.
+    pub(super) fn covers_certificate(self) -> bool {
+        const EXCLUDED: usize = usize::MAX;
+        if self.choices.is_empty() {
+            let survivor = self.failed.iter().position(|&failed| !failed);
+            add_frontend_counter(
+                FrontendCounter::BorrowAllocationJointBranches,
+                survivor.map_or(self.failed.len(), |index| index + 1),
+            );
+            return survivor.is_some();
+        }
+        let mut threat: Vec<_> = self
+            .failed
+            .into_iter()
+            .map(|failed| failed.then_some(EXCLUDED))
+            .collect();
+        add_frontend_counter(FrontendCounter::BorrowAllocationJointBranches, threat.len());
+        for (group, masks) in self.choices.iter().enumerate() {
+            for mask in masks {
+                add_frontend_counter(FrontendCounter::BorrowAllocationJointBranches, mask.len());
+                for &clause in mask {
+                    let owner = &mut threat[clause];
+                    *owner = Some(if owner.is_none_or(|earlier| earlier == group) {
+                        group
+                    } else {
+                        EXCLUDED
+                    });
                 }
             }
         }
-        survivors = next;
+        let mut exclusive = vec![0; self.choices.len()];
+        for group in threat.iter() {
+            let Some(group) = *group else { return true };
+            if group != EXCLUDED {
+                exclusive[group] += 1;
+            }
+        }
+        self.choices
+            .into_iter()
+            .zip(exclusive)
+            .enumerate()
+            .any(|(group, (masks, count))| {
+                count != 0
+                    && masks.iter().all(|mask| {
+                        add_frontend_counter(
+                            FrontendCounter::BorrowAllocationJointBranches,
+                            mask.len() + 1,
+                        );
+                        mask.iter()
+                            .filter(|&&clause| threat[clause] == Some(group))
+                            .count()
+                            < count
+                    })
+            })
     }
-    !survivors.iter().any(Vec::is_empty)
+
+    // Retained transfer containment is still exact and is not seal admission.
+    fn covers_exact_transfer(self) -> bool {
+        if self.choices.is_empty() {
+            return self.failed.iter().any(|&failed| !failed);
+        }
+        let remaining: Vec<_> = self
+            .failed
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, failed)| (!failed).then_some(index))
+            .collect();
+        if remaining.is_empty() {
+            return false;
+        }
+        let mut survivors = vec![remaining];
+        for masks in self.choices {
+            let mut next: Vec<Vec<usize>> = Vec::new();
+            for live in &survivors {
+                for failed in &masks {
+                    let left: Vec<_> = live
+                        .iter()
+                        .copied()
+                        .filter(|clause| failed.binary_search(clause).is_err())
+                        .collect();
+                    if left.is_empty() {
+                        return false;
+                    }
+                    if !next.iter().any(|other| sorted_subset(other, &left)) {
+                        next.retain(|other| !sorted_subset(&left, other));
+                        next.push(left);
+                    }
+                }
+            }
+            survivors = next;
+        }
+        true
+    }
 }
 
 impl TypedCallAllocationFacts {
@@ -1421,20 +1760,33 @@ impl TypedCallAllocationFacts {
                 .partition_point(|item| item.target < requirement.target);
             let candidates = &self.permissions[start..];
             let count = candidates.partition_point(|item| item.target == requirement.target);
-            permission_covers(requirement, &candidates[..count], &self.ports, congruence)
+            permission_covers(
+                requirement,
+                candidates[..count].iter(),
+                &self.ports,
+                congruence,
+                false,
+            )
         })
     }
 
     pub(crate) fn is_transfer_bottom(&self) -> bool {
+        #[cfg(feature = "benchmark_counters")]
+        increment_frontend_counter(FrontendCounter::BorrowAllocationExactBottomChecks);
         if !self.may_retain.is_empty() {
             return false;
         }
         let congruence = ProjectionCongruence::new(&self.ports);
         let schema = Some((&self.ports[..], &congruence));
-        self.permissions
-            .iter()
-            .all(|requirement| permission_covers(requirement, &[], &self.ports, &congruence))
-            && !self.success.can_return_in(schema)
+        self.permissions.iter().all(|requirement| {
+            permission_covers(
+                requirement,
+                std::iter::empty(),
+                &self.ports,
+                &congruence,
+                false,
+            )
+        }) && !self.success.can_return_in(schema)
             && !self.error.can_return_in(schema)
     }
 

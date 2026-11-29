@@ -29,7 +29,8 @@ use crate::compiler_frontend::public_call_summary::typed::{
     lane::{Component, Lane, Product},
 };
 use crate::compiler_frontend::public_call_summary::{
-    CallField, FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallSummaryTransition,
+    CallField, FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallSummary,
+    PublicCallSummaryTransition, validate_call_allocation_transition,
     validate_public_call_summary_transition,
 };
 use crate::compiler_frontend::semantic_identity::{
@@ -813,11 +814,36 @@ fn fixed_schema_preserves_unresolved_coverage_as_a_whole_row() {
         success: returning(vec![unresolved, concrete]),
         ..unknown.clone()
     };
-    let shape = unknown.shape(&[], Some(1), false);
-    assert!(unknown.validate_transition(&precise, &shape).is_err());
-    assert!(precise.validate_transition(&unknown, &shape).is_err());
-    unknown.validate_transition(&widened, &shape).unwrap();
-    precise.validate_transition(&widened, &shape).unwrap();
+    let declaration = PublicCallSummary {
+        parameters: vec![],
+        return_alias: FunctionReturnAliasSummary::Pending,
+        allocation_declaration: None,
+        escapes_builtin_failure: false,
+        uses_fast_semantics: false,
+        may_trap: false,
+        may_fail: false,
+    };
+    let unknown = PublicCallSummary {
+        return_alias: FunctionReturnAliasSummary::Known(Box::new(unknown)),
+        ..declaration.clone()
+    };
+    let precise = PublicCallSummary {
+        return_alias: FunctionReturnAliasSummary::Known(Box::new(precise)),
+        ..declaration.clone()
+    };
+    let widened = PublicCallSummary {
+        return_alias: FunctionReturnAliasSummary::Known(Box::new(widened)),
+        ..declaration
+    };
+    let outcomes = Some((Some(1), false));
+    assert!(validate_call_allocation_transition(Some(&unknown), &precise, outcomes).is_err());
+    assert!(validate_call_allocation_transition(Some(&precise), &unknown, outcomes).is_err());
+    for before in [&unknown, &precise] {
+        assert_eq!(
+            validate_call_allocation_transition(Some(before), &widened, outcomes).unwrap(),
+            PublicCallSummaryTransition::Widened
+        );
+    }
 }
 
 fn assert_typed_transition_rejected(fixture: &PreparedHirFixture, report: &mut BorrowCheckReport) {
@@ -2025,7 +2051,11 @@ forwarded |{parameters}| -> String, String:
                     );
                     if let ValueSource::Allocation(ObjectRef::Entry(source)) = value.source {
                         let expected = boundary_value_port(facts, *slot, &[]).unwrap();
-                        assert_eq!(source, allocation_representative(facts, guard, expected), "{pack} leaked a sibling or reserved value");
+                        assert_eq!(
+                            allocation_representative(facts, guard, source),
+                            allocation_representative(facts, guard, expected),
+                            "{pack} leaked a sibling or reserved value",
+                        );
                         assert!(value.dependencies.iter().any(|dependency| matches!(
                             dependency,
                             ReceiverDependency::Known(receivers)
@@ -2312,13 +2342,19 @@ fn assert_store_replay_orders(source: &str, invoke: bool) {
             .iter()
             .find(|f| f.id == provider)
             .unwrap();
+        let returns = provider_body.return_contract.ordinary().unwrap();
         for summary in [&loaned, &split_prior] {
-            checker
-                .validate_local_allocation_summary(
-                    provider_body,
-                    &summary.parameters,
-                    summary.return_alias.facts().unwrap(),
-                )
+            validate_call_allocation_transition(
+                None,
+                summary,
+                Some((Some(returns.success().len()), returns.is_fallible())),
+            )
+            .unwrap();
+            summary
+                .return_alias
+                .facts()
+                .unwrap()
+                .validate_layout_after_shape(&checker.local_allocation_layout(provider_body))
                 .unwrap();
         }
         assert!(validate_public_call_summary_transition(&loaned, &split_prior).is_err());
@@ -3110,10 +3146,12 @@ local_write |src Source, initial {item}| -> Saved:
                     boundary_value_port(facts, 0, &[]).expect("canonical destination root"),
                 )
             };
-            // When old dst.item and src.inner.item are the same allocation,
-            // either name may represent it. Check the disjoint presentation.
-            let distinct = if allocation && !local {
+            let equal = if allocation && !local {
                 boundary_value_port(facts, 0, &[field]).map(|previous| {
+                    assert!(
+                        previous < nested,
+                        "fixture requires a different physical representative",
+                    );
                     Predicate::Equal(
                         IdentityKind::Allocation,
                         previous.min(nested),
@@ -3136,15 +3174,154 @@ local_write |src Source, initial {item}| -> Saved:
                 "top" => Some(source),
                 _ => Some(ValueSource::Allocation(destination.clone())),
             };
-            assert_boundary_store(
-                facts,
-                CellPort::Edge(destination, field),
-                &stored,
-                result,
-                distinct.map(|predicate| (predicate, false)),
-            );
+            let cell = CellPort::Edge(destination, field);
+            for holds in [false, true] {
+                if holds && equal.is_none() {
+                    break;
+                }
+                assert_boundary_store(
+                    facts,
+                    cell.clone(),
+                    &stored,
+                    result.clone(),
+                    equal.map(|predicate| (predicate, holds)),
+                );
+            }
+            if allocation && name == "relay" {
+                assert_equal_store_authority(
+                    &report.analysis.public_call_summaries[&function(&fixture, name)],
+                    equal.expect("generated dispatch compares the old and authored routes"),
+                    cell,
+                    stored,
+                    result.expect("the relay also returns its holder"),
+                );
+            }
         }
     }
+}
+
+fn assert_equal_store_authority(
+    summary: &PublicCallSummary,
+    equal: Predicate,
+    cell: CellPort,
+    authored: ValueRef,
+    returned: ValueSource,
+) {
+    use crate::compiler_frontend::public_call_summary::CallAllocationAdmission;
+    use crate::compiler_frontend::public_call_summary::typed::{
+        declaration::{
+            AllocationDeclaration, BoundaryComponent, BoundaryWitness, EntryObservations,
+        },
+        guard::ProjectionCongruence,
+    };
+    use std::sync::Arc;
+
+    let facts = summary.return_alias.facts().unwrap();
+    let guard = Guard::new([(equal, true)]).unwrap();
+    let reach = Lane::guarded(guard.clone(), Product::default());
+    // Borrow the fixture's coordinates, not the extracted descriptors.
+    // The only permitted row stores the authored RHS and returns the holder.
+    let store_support = facts
+        .success
+        .factors()
+        .iter()
+        .find_map(|factor| {
+            let mut support = None;
+            let _: Result<(), std::convert::Infallible> = factor.visit_products(|_, product| {
+                for component in product.components() {
+                    if component
+                        .alternatives
+                        .iter()
+                        .any(|post| post.cells.iter().any(|(target, _)| target == &cell))
+                    {
+                        support = Some(component.support);
+                    }
+                }
+                Ok(())
+            });
+            support
+        })
+        .expect("the relay must export the store before admission");
+    let seal = Arc::new(AllocationDeclaration {
+        ports: facts.ports.clone().into_boxed_slice(),
+        port_supports: vec![store_support; facts.ports.len()].into(),
+        support_count: facts.support_count,
+        observations: [(
+            store_support,
+            EntryObservations {
+                identities: vec![equal],
+                ..Default::default()
+            },
+        )]
+        .into(),
+        result_supports: [((false, 0), store_support)].into(),
+        outcome_reach: [reach.clone(), Lane::Bottom],
+        boundary: [
+            vec![BoundaryComponent {
+                supports: (0..facts.support_count as u32).map(SupportId).collect(),
+                alternatives: vec![BoundaryWitness {
+                    condition: reach,
+                    post: Post {
+                        cells: vec![(cell, CellPost::Replace(vec![Some(authored)]))],
+                        results: vec![(
+                            0,
+                            ValueRef {
+                                source: returned,
+                                access: PathAccess {
+                                    restriction: None,
+                                    derived_from: None,
+                                },
+                                dependencies: Vec::new(),
+                            },
+                        )],
+                        ..Default::default()
+                    },
+                }],
+            }],
+            vec![],
+        ],
+        ..Default::default()
+    });
+    let congruence = ProjectionCongruence::new(&facts.ports);
+    let mut admitted = 0;
+    facts
+        .success
+        .visit_compatible(
+            &congruence,
+            |test| Ok::<_, std::convert::Infallible>((test == equal).then_some(true)),
+            |path, product| {
+                if congruence
+                    .close(
+                        &path
+                            .iter()
+                            .copied()
+                            .chain([(equal, true)])
+                            .collect::<Vec<_>>(),
+                    )
+                    .is_none()
+                {
+                    return Ok(());
+                }
+                let candidate = TypedCallAllocationFacts {
+                    ports: facts.ports.clone(),
+                    support_count: facts.support_count,
+                    success: Lane::guarded(guard.clone(), product.clone()),
+                    ..Default::default()
+                };
+                CallAllocationAdmission::new(
+                    &summary.parameters,
+                    Some(&seal),
+                    Some(&candidate),
+                    Some((Some(1), false)),
+                    None,
+                )
+                .expect("the extracted equal-arm store should match the authored source");
+                admitted += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_ne!(admitted, 0);
 }
 
 fn retarget_generated_calls(
@@ -3497,10 +3674,9 @@ relay |root ~Root, replacement Leaf, value Loan, receiver {{Bool}}| -> View:
                     },
                     |guard, product| {
                         let stored_at = allocation_representative(facts, guard, left);
-                        let stored = allocation_representative(facts, guard, replacement);
                         let store_cell = CellPort::Edge(ObjectRef::Entry(stored_at), first);
                         let expected_store = CellPost::Replace(vec![Some(ValueRef {
-                            source: ValueSource::Allocation(ObjectRef::Entry(stored)),
+                            source: ValueSource::Allocation(ObjectRef::Entry(replacement)),
                             access: read_only(None),
                             dependencies: Vec::new(),
                         })]);
@@ -3563,8 +3739,8 @@ fn boundary_value_port(
         .map(|index| PortId(index as u32))
 }
 
-// A fixed presentation may prove two predecessor names denote one allocation.
-// Export uses the least port for that allocation, never a merely compatible one.
+// Loan receivers and edited locations still name physical identity.
+// A fixed presentation can identify them by the least equal entry port.
 fn allocation_representative(
     facts: &TypedCallAllocationFacts,
     guard: &[Literal],
@@ -3602,12 +3778,14 @@ fn assert_boundary_store(
     });
     let expected = CellPost::Replace(vec![Some(stored.clone())]);
     let mut arms = 0;
+    let congruence =
+        crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::new(
+            &facts.ports,
+        );
     facts
         .success
         .visit_compatible(
-            &crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::new(
-                &facts.ports,
-            ),
+            &congruence,
             |predicate| {
                 Ok::<_, std::convert::Infallible>(
                     assume
@@ -3616,6 +3794,13 @@ fn assert_boundary_store(
                 )
             },
             |guard, product| {
+                if let Some(assume) = assume
+                    && congruence
+                        .close(&guard.iter().copied().chain([assume]).collect::<Vec<_>>())
+                        .is_none()
+                {
+                    return Ok(());
+                }
                 let mut found = false;
                 for component in product.components() {
                     let stores = component

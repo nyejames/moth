@@ -27,10 +27,11 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::hir::expressions::OPTION_SOME_VARIANT_INDEX;
+use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::public_call_summary::typed::validation::Layout;
 use crate::compiler_frontend::public_call_summary::{
-    CallEndpoint, CallField, CallPathType, PublicCallParameterAccess, PublicCallSummary,
-    allocation_error, validate_public_call_parameter_contract,
+    CallAllocationAdmission, CallEndpoint, CallField, CallPathType, PublicCallParameterAccess,
+    PublicCallSummary, allocation_error, validate_public_call_parameter_contract,
 };
 use crate::compiler_frontend::semantic_identity::{
     FunctionOriginKind, OriginDeclarationId, OriginFunctionId, OriginTypeCategory, OriginTypeId,
@@ -1084,10 +1085,6 @@ impl CallSignature<'_> {
             self.parameters.iter().map(|parameter| parameter.access),
             summary,
         )?;
-        let facts = summary
-            .return_alias
-            .facts()
-            .ok_or_else(|| allocation_error("completed callable still has pending facts"))?;
         let (success, error) = match self.returns {
             PublicCallableReturnContract::Never => (None, false),
             PublicCallableReturnContract::Returns { success, error } => (
@@ -1095,19 +1092,30 @@ impl CallSignature<'_> {
                 error.is_some() || summary.escapes_builtin_failure,
             ),
         };
-        let access: Vec<_> = self.parameters.iter().map(|slot| slot.access).collect();
-        let shape = facts.shape(&access, success, error);
+
         let unavailable = std::cell::Cell::new(false);
-        let result = facts.validate_layout(
-            &shape,
-            &TypedSignatureLayout {
-                signature: self,
-                layouts,
-                builtin_error: summary.escapes_builtin_failure,
-                private_layout: |_: &CanonicalTypeIdentity| None,
-                unavailable: &unavailable,
-            },
-        );
+        let layout = TypedSignatureLayout {
+            signature: self,
+            layouts,
+            builtin_error: summary.escapes_builtin_failure,
+            private_layout: |_: &CanonicalTypeIdentity| None,
+            unavailable: &unavailable,
+        };
+        increment_frontend_counter(FrontendCounter::BorrowAllocationPreflights);
+        let terminal = |parameter, ty: &_| layout.terminal_type_matches(parameter, ty);
+        CallAllocationAdmission::new(
+            &summary.parameters,
+            summary.allocation_declaration.as_ref(),
+            summary.return_alias.facts(),
+            Some((success, error)),
+            Some(&terminal),
+        )?
+        .transition(None)?;
+        let facts = summary
+            .return_alias
+            .facts()
+            .ok_or_else(|| allocation_error("completed callable still has pending facts"))?;
+        let result = facts.validate_layout_after_shape(&layout);
         if allow_unavailable_layouts && unavailable.get() {
             Ok(())
         } else {

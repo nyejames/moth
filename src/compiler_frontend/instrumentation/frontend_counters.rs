@@ -156,6 +156,19 @@ pub(crate) enum FrontendCounter {
     BorrowDirtyReextractions,
     #[cfg(feature = "benchmark_counters")]
     BorrowDependencyRevisits,
+    BorrowAllocationAdmissions,
+    BorrowAllocationSeals,
+    /// Receiver preflights attempted, including candidate admission failures.
+    BorrowAllocationPreflights,
+    /// Candidate posts compared against a live boundary witness.
+    BorrowAllocationWitnessAttempts,
+    /// Candidate alternatives and complete-witness certificate entries inspected.
+    BorrowAllocationJointBranches,
+    /// Factors inspected while building incidence, scoping rows or walking sealed proofs.
+    BorrowAllocationFactorVisits,
+    /// Exact transfer-bottom evaluations, never used for a sealed notification.
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAllocationExactBottomChecks,
     #[cfg(feature = "benchmark_counters")]
     BorrowIndexRebuildFunctions,
     #[cfg(feature = "benchmark_counters")]
@@ -487,6 +500,13 @@ mod detailed {
     static BORROW_FIRST_EXTRACTIONS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_DIRTY_REEXTRACTIONS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_DEPENDENCY_REVISITS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ALLOCATION_ADMISSIONS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ALLOCATION_SEALS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ALLOCATION_PREFLIGHTS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ALLOCATION_WITNESS_ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ALLOCATION_JOINT_BRANCHES: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ALLOCATION_FACTOR_VISITS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ALLOCATION_EXACT_BOTTOM_CHECKS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_INDEX_REBUILD_FUNCTIONS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_MATCHER_GUARD_TESTS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_MATCHER_PRODUCT_VISITS: AtomicUsize = AtomicUsize::new(0);
@@ -801,6 +821,13 @@ mod detailed {
             FrontendCounter::BorrowFirstExtractions,
             FrontendCounter::BorrowDirtyReextractions,
             FrontendCounter::BorrowDependencyRevisits,
+            FrontendCounter::BorrowAllocationAdmissions,
+            FrontendCounter::BorrowAllocationSeals,
+            FrontendCounter::BorrowAllocationPreflights,
+            FrontendCounter::BorrowAllocationWitnessAttempts,
+            FrontendCounter::BorrowAllocationJointBranches,
+            FrontendCounter::BorrowAllocationFactorVisits,
+            FrontendCounter::BorrowAllocationExactBottomChecks,
             FrontendCounter::BorrowIndexRebuildFunctions,
             FrontendCounter::BorrowMatcherGuardTests,
             FrontendCounter::BorrowMatcherProductVisits,
@@ -1131,6 +1158,15 @@ mod detailed {
             FrontendCounter::BorrowFirstExtractions => &BORROW_FIRST_EXTRACTIONS,
             FrontendCounter::BorrowDirtyReextractions => &BORROW_DIRTY_REEXTRACTIONS,
             FrontendCounter::BorrowDependencyRevisits => &BORROW_DEPENDENCY_REVISITS,
+            FrontendCounter::BorrowAllocationAdmissions => &BORROW_ALLOCATION_ADMISSIONS,
+            FrontendCounter::BorrowAllocationSeals => &BORROW_ALLOCATION_SEALS,
+            FrontendCounter::BorrowAllocationPreflights => &BORROW_ALLOCATION_PREFLIGHTS,
+            FrontendCounter::BorrowAllocationWitnessAttempts => &BORROW_ALLOCATION_WITNESS_ATTEMPTS,
+            FrontendCounter::BorrowAllocationJointBranches => &BORROW_ALLOCATION_JOINT_BRANCHES,
+            FrontendCounter::BorrowAllocationFactorVisits => &BORROW_ALLOCATION_FACTOR_VISITS,
+            FrontendCounter::BorrowAllocationExactBottomChecks => {
+                &BORROW_ALLOCATION_EXACT_BOTTOM_CHECKS
+            }
             FrontendCounter::BorrowIndexRebuildFunctions => &BORROW_INDEX_REBUILD_FUNCTIONS,
             FrontendCounter::BorrowMatcherGuardTests => &BORROW_MATCHER_GUARD_TESTS,
             FrontendCounter::BorrowMatcherProductVisits => &BORROW_MATCHER_PRODUCT_VISITS,
@@ -1603,6 +1639,17 @@ mod detailed {
             FrontendCounter::BorrowFirstExtractions => "borrow_first_extractions",
             FrontendCounter::BorrowDirtyReextractions => "borrow_dirty_reextractions",
             FrontendCounter::BorrowDependencyRevisits => "borrow_dependency_revisits",
+            FrontendCounter::BorrowAllocationAdmissions => "borrow_allocation_admissions",
+            FrontendCounter::BorrowAllocationSeals => "borrow_allocation_seals",
+            FrontendCounter::BorrowAllocationPreflights => "borrow_allocation_preflights",
+            FrontendCounter::BorrowAllocationWitnessAttempts => {
+                "borrow_allocation_witness_attempts"
+            }
+            FrontendCounter::BorrowAllocationJointBranches => "borrow_allocation_joint_branches",
+            FrontendCounter::BorrowAllocationFactorVisits => "borrow_allocation_factor_visits",
+            FrontendCounter::BorrowAllocationExactBottomChecks => {
+                "borrow_allocation_exact_bottom_checks"
+            }
             FrontendCounter::BorrowIndexRebuildFunctions => "borrow_index_rebuild_functions",
             FrontendCounter::BorrowMatcherGuardTests => "borrow_matcher_guard_tests",
             FrontendCounter::BorrowMatcherProductVisits => "borrow_matcher_product_visits",

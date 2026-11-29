@@ -22,7 +22,11 @@ use crate::compiler_frontend::analysis::borrow_checker::transfer::call_publicati
     CapturedEdit, CapturedPost,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::public_call_summary::{CallField, PublicCallParameterAccess, typed};
+use crate::compiler_frontend::public_call_summary::{
+    CallField, FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
+    PublicCallParameterSummary, PublicCallSummary, PublicCallSummaryTransition, typed,
+    validate_call_allocation_transition,
+};
 use std::collections::BTreeMap;
 
 fn typed_test_either_allocation(first: AllocId, second: AllocId) -> EntryCapture {
@@ -237,9 +241,37 @@ fn sparse_matcher_preserves_conditioned_stores_when_widening_exposes_equality() 
         success: widened,
         ..previous.clone()
     };
-    let shape = previous.shape(&[PublicCallParameterAccess::Mutable; 3], Some(0), false);
-    previous.validate_transition(&next, &shape).unwrap();
-    assert!(!previous.contains_transfer(&next));
+    let declaration = PublicCallSummary {
+        parameters: vec![
+            PublicCallParameterSummary {
+                access: PublicCallParameterAccess::Mutable,
+                mutation: PublicCallMutationEffect::NoWrite,
+            };
+            3
+        ],
+        return_alias: FunctionReturnAliasSummary::Pending,
+        allocation_declaration: None,
+        escapes_builtin_failure: false,
+        uses_fast_semantics: false,
+        may_trap: false,
+        may_fail: false,
+    };
+    let previous_row = PublicCallSummary {
+        return_alias: FunctionReturnAliasSummary::Known(Box::new(previous)),
+        ..declaration.clone()
+    };
+    let next_row = PublicCallSummary {
+        return_alias: FunctionReturnAliasSummary::Known(Box::new(next)),
+        ..declaration
+    };
+    assert_eq!(
+        validate_call_allocation_transition(Some(&previous_row), &next_row, Some((Some(0), false)))
+            .unwrap(),
+        PublicCallSummaryTransition::Widened
+    );
+    let previous = previous_row.return_alias.facts().unwrap();
+    let next = next_row.return_alias.facts().unwrap();
+    assert!(!previous.contains_transfer(next));
 
     let capture = |lane: &Lane| {
         let mut rows = BTreeMap::new();

@@ -1553,6 +1553,7 @@ fn borrow_problem_hir_extractor_imports_call_access_and_result_alias_facts() {
                 access: PublicCallParameterAccess::Mutable,
                 mutation: PublicCallMutationEffect::Writes,
             }],
+            allocation_declaration: None,
             return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
                 ports: vec![EntryPort::Value {
                     parameter: 0,
@@ -2129,6 +2130,7 @@ fn boracle_refuses_family_only_store_on_selected_outcome() {
                     access: PublicCallParameterAccess::Mutable,
                     mutation: PublicCallMutationEffect::Writes,
                 }],
+                allocation_declaration: None,
                 return_alias: FunctionReturnAliasSummary::Known(Box::new(
                     TypedCallAllocationFacts {
                         ports: vec![EntryPort::Value {
@@ -2328,6 +2330,7 @@ fn borrow_problem_hir_extractor_preserves_invoke_edge_definitions_and_return_cha
         FunctionId(9),
         PublicCallSummary {
             parameters: Vec::new(),
+            allocation_declaration: None,
             return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
                 support_count: 1,
                 success: Lane::Returning(Product::default()),
@@ -3194,6 +3197,7 @@ fn borrow_problem_never_call_ends_argument_liveness_at_the_terminator() {
                 access: PublicCallParameterAccess::Shared,
                 mutation: PublicCallMutationEffect::NoWrite,
             }],
+            allocation_declaration: None,
             return_alias: FunctionReturnAliasSummary::Known(Box::default()),
             escapes_builtin_failure: false,
             uses_fast_semantics: false,
@@ -3648,6 +3652,7 @@ fn no_store_call_summary(
                 mutation: PublicCallMutationEffect::NoWrite,
             })
             .collect(),
+        allocation_declaration: None,
         return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
             support_count: 1,
             success: returning_post(post),
