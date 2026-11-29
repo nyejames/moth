@@ -71,25 +71,30 @@ fn boundary_keeps_implicit_and_explicit_slot_alternatives_distinct() {
     assert_eq!(state.boundary_binding(slot).coverage, Coverage::Partial);
     state.rebind_local(0, LocalState::slot(2), 0);
     assert_eq!(state.boundary_binding(slot).coverage, Coverage::Complete);
-    assert!(state.retained_slot_payload(slot).is_none());
+    assert!(state.retained_slot_payload(slot, false).is_none());
+    assert!(state.layer.table.borrow().infos.is_empty());
+    let allocation = state.layer.table.borrow_mut().root(0);
+    assert_eq!(
+        state.retained_slot_payload(slot, true).unwrap().next(),
+        Some(ValueKind::Allocation(StoredValue::new(allocation, true))),
+    );
 
     state
         .layer
         .set_bound(slot, vec![StoredValue::new(AllocId::EMPTY, true)]);
     assert_eq!(
         state
-            .retained_slot_payload(slot)
+            .retained_slot_payload(slot, true)
             .unwrap()
             .collect::<Vec<_>>(),
         [ValueKind::Absent],
     );
-    let allocation = state.layer.table.borrow_mut().root(0);
     state
         .layer
         .extend_bound(slot, [StoredValue::new(allocation, false)]);
     assert_eq!(
         state
-            .retained_slot_payload(slot)
+            .retained_slot_payload(slot, true)
             .unwrap()
             .collect::<Vec<_>>(),
         [

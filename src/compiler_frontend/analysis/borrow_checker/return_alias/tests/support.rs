@@ -205,16 +205,19 @@ stash |flag Bool, delay Bool, target ~Holder, child {I32}| -> Holder?:
 #[test]
 fn entry_identity_presentations_respect_transitive_equality() {
     use super::visit_entry_identities;
-    use crate::compiler_frontend::public_call_summary::typed::guard::{IdentityKind, Predicate};
+    use crate::compiler_frontend::public_call_summary::typed::guard::{
+        IdentityKind, Predicate, ProjectionCongruence,
+    };
 
     let [a, b, c] = [PortId(0), PortId(1), PortId(2)];
     let equal = |left, right| Predicate::Equal(IdentityKind::Allocation, left, right);
     let mut presentations = Vec::new();
     visit_entry_identities(
+        &ProjectionCongruence::default(),
         &[equal(a, b), equal(a, c), equal(b, c)],
         &mut Vec::new(),
-        &mut |guard| {
-            let classes: std::collections::BTreeMap<_, _> = guard.allocation_members().collect();
+        &mut |_, facts| {
+            let classes: std::collections::BTreeMap<_, _> = facts.allocation_members().collect();
             assert!(
                 classes
                     .values()
@@ -231,6 +234,66 @@ fn entry_identity_presentations_respect_transitive_equality() {
         presentations,
         [[a, a, a], [a, a, c], [a, b, a], [a, b, b], [a, b, c]],
     );
+}
+
+#[test]
+fn the_physical_entry_seed_uses_closed_named_cell_identity() {
+    use super::capture_entry_value;
+    use crate::compiler_frontend::analysis::borrow_checker::{
+        state::BorrowState, transfer::OperationView,
+    };
+    use crate::compiler_frontend::public_call_summary::typed::guard::{IdentityKind, Predicate};
+
+    let fixture = ResultFixture::new(include_str!(
+        "../../../../../../tests/cases/borrow_entry_sibling_deep_holder_loan_rejected/input/@entry.moth"
+    ));
+    let (checker, indices) = fixture.indexed();
+    let function = named_function(&checker, "extract");
+    let index = &indices[&function.id];
+    let reachable = checker.collect_reachable_blocks(function).unwrap();
+    let layout = checker.build_function_layout(function, &reachable).unwrap();
+    let view = OperationView::from_layout(&layout);
+    let port = |path: &[CallField]| {
+        PortId(index.ports.iter().position(|entry| matches!(entry,
+        EntryPort::Value { parameter: 0, path: observed } if path == observed.as_ref()
+    )).expect("the seed has the named coordinate") as u32)
+    };
+    let left = [CallField::Field(0), CallField::Field(0)];
+    let right = [CallField::Field(1), CallField::Field(0)];
+    let parent = Predicate::Equal(
+        IdentityKind::Allocation,
+        port(&left[..1]),
+        port(&right[..1]),
+    );
+    let child = Predicate::Equal(IdentityKind::Allocation, port(&left), port(&right));
+    let seed = |predicates: &[_]| {
+        let facts = index.congruence.close(predicates).expect("feasible entry");
+        let mut state = BorrowState::new_uninitialized(layout.local_count());
+        state.initialize_parameter(layout.index_of(function.params[0]).unwrap());
+        index
+            .seed_entry_allocations(&checker, function, view, &mut state, &facts)
+            .unwrap();
+        [left, right].map(|path| {
+            let capture = capture_entry_value(&checker, function, view, &state, 0, &path).unwrap();
+            (
+                capture.address.unwrap().definite().unwrap(),
+                capture.value.values,
+            )
+        })
+    };
+    let same_cell = seed(&[(child, true), (parent, true)]);
+    assert_eq!(same_cell, seed(&[(parent, true), (child, true)]));
+    assert_eq!(same_cell[0], same_cell[1]);
+    assert!(
+        index
+            .congruence
+            .close(&[(child, false), (parent, true)])
+            .is_none()
+    );
+
+    let equal_children = seed(&[(parent, false), (child, true)]);
+    assert_ne!(equal_children[0].0, equal_children[1].0);
+    assert_eq!(equal_children[0].1, equal_children[1].1);
 }
 
 #[test]
@@ -665,6 +728,71 @@ forward_shared |p0 ~Holder, {tail}|:
 }
 
 #[test]
+fn validation_visits_the_joint_role_and_sibling_identity_product() {
+    use crate::compiler_frontend::public_call_summary::typed::guard::{
+        IdentityKind, Predicate, Role,
+    };
+
+    let fixture = ResultFixture::new(
+        r#"Cell = |n I32|
+Pair = |left Cell, right Cell|
+target |a ~Cell, b ~Cell, p ~Pair| -> I32:
+    ~a = p.left
+    ~b = a
+    ~p.left.n = 7
+    return p.right.n
+;
+"#,
+    );
+    let (checker, indices) = fixture.indexed();
+    let target = named_function(&checker, "target");
+    let index = &indices[&target.id];
+    assert_eq!(index.validation_parameters(), [0, 1]);
+
+    let [left, right]: [PortId; 2] = [0, 1].map(|selector| {
+        let position = index
+            .ports
+            .iter()
+            .position(|port| {
+                matches!(port,
+                    EntryPort::Value { parameter: 2, path }
+                        if path.as_ref() == [CallField::Field(selector)]
+                )
+            })
+            .expect("observed sibling allocation");
+        PortId(position as u32)
+    });
+    let mut visited = std::collections::BTreeSet::new();
+    index
+        .visit_validation_entries(target, |entry| {
+            let mut roles = [Role::Slot; 2];
+            for &(_, parameter, role) in entry.aliases {
+                roles[parameter] = role;
+            }
+            let equal = entry
+                .identity
+                .meaning(Predicate::Equal(IdentityKind::Allocation, left, right))
+                .unwrap_or(false);
+            visited.insert((roles, equal));
+            Ok(())
+        })
+        .unwrap();
+
+    let roles = [Role::Slot, Role::WholeAlias, Role::ProjectedAlias];
+    let mut expected = std::collections::BTreeSet::new();
+    for left in roles {
+        for right in roles {
+            for equal in [false, true] {
+                if left != Role::Slot || right != Role::Slot || equal {
+                    expected.insert(([left, right], equal));
+                }
+            }
+        }
+    }
+    assert_eq!(visited, expected);
+}
+
+#[test]
 fn staged_collection_relay_entry_work() {
     #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
     use crate::compiler_frontend::instrumentation::{
@@ -673,26 +801,30 @@ fn staged_collection_relay_entry_work() {
     };
     use std::fmt::Write as _;
 
-    for (width, retarget) in [(4, false), (6, false), (8, false), (1, true)] {
+    // Replay small holder cliques, but check only the role index and mandatory
+    // validation at width eight: its allocation partitions are a separate cost.
+    for (width, retarget, expected_presentations, expected_alternatives) in [
+        (4, false, Some(17), 0),
+        (6, false, Some(205), 0),
+        (8, false, None, 0),
+        (1, true, Some(5), 10),
+    ] {
         let label = if retarget { "retarget" } else { "push" };
-        let mut source = String::from(
-            "Holder = |tag I32|\ngate |left Holder, right Holder|:\n    return\n;\n",
-        );
+        let mut source =
+            String::from("Holder = |tag I32|\ngate |left Holder, right Holder|:\n    return\n;\n");
         if retarget {
-            source.push_str(
-                "next_set || -> {I32}:\n    return {7}\n;\n\
-                 put |dest ~{I32}, value ~{I32}|:\n    ~dest = value\n;\n",
-            );
-        } else {
-            source.push_str("next || -> I32:\n    return 7\n;\n");
+            source.push_str("put |dest ~{I32}, tag I32, value ~{I32}|:\n    ~dest = value\n;\n");
         }
+        source.push_str("next || -> I32:\n    return 7\n;\n");
         source.push_str("relay |left Holder, right Holder");
         for i in 0..width {
             write!(source, ", items_{i} ~{{I32}}").unwrap();
         }
         source.push_str("|:\n    gate(left, right)\n");
         if retarget {
-            source.push_str("    put(~items_0, next_set())\n");
+            // Stage the destination across evaluation of the middle operand.
+            // An authored, distinct mutable slot supplies the retarget source.
+            source.push_str("    kept ~= {7}\n    put(~items_0, next(), ~kept)\n");
         } else {
             for i in 0..width {
                 writeln!(source, "    ~items_{i}.push(next())").unwrap();
@@ -705,12 +837,17 @@ fn staged_collection_relay_entry_work() {
         let (mut checker, indices) = fixture.indexed();
         let relay = named_function(&checker, "relay");
         let index = &indices[&relay.id];
-        assert!(index.linear.is_some(), "{label} width {width}: linear replay");
+        assert!(
+            index.linear.is_some(),
+            "{label} width {width}: linear replay"
+        );
         let block = &checker.module.blocks[checker.block_index_by_id[&relay.entry]];
         let reservations = block
             .statements
             .iter()
-            .filter(|statement| matches!(statement.kind, HirStatementKind::ReserveCallOperand { .. }))
+            .filter(|statement| {
+                matches!(statement.kind, HirStatementKind::ReserveCallOperand { .. })
+            })
             .count();
         assert_eq!(reservations, width, "{label}: whole reservations");
 
@@ -722,43 +859,69 @@ fn staged_collection_relay_entry_work() {
                 _ => None,
             })
             .collect();
+        let expected_roles: &[usize] = if retarget { &[2] } else { &[] };
+        assert_eq!(wrappers, expected_roles, "{label}: staged wrapper demand");
+        assert_eq!(
+            index.validation_parameters(),
+            expected_roles,
+            "{label}: validation roles"
+        );
         if retarget {
-            assert_eq!(wrappers, [2], "the staged forwarded write needs the destination wrapper");
-            assert_eq!(index.validation_parameters(), [2]);
+            let put = named_function(&checker, "put");
+            for (function, expected) in [(relay, 2), (put, 8)] {
+                let mut roles = 0;
+                indices[&function.id]
+                    .visit_validation_entries(function, |entry| {
+                        roles += usize::from(!entry.aliases.is_empty());
+                        Ok(())
+                    })
+                    .unwrap();
+                assert_eq!(roles, expected, "{label}: {:?}", function.id);
+            }
         }
-        eprintln!("staged {label} width {width}: wrapper_ports={}", wrappers.len());
 
         // The relay is the only caller. Settle its leaf contracts without counting their replay.
         let module = checker.module;
         for leaf in module.functions.iter().filter(|leaf| leaf.id != relay.id) {
-            let leaf_facts = indices[&leaf.id].evaluate_canonical(&checker, leaf).unwrap();
+            let leaf_facts = indices[&leaf.id]
+                .evaluate_canonical(&checker, leaf)
+                .unwrap();
             publish_facts(&mut checker, leaf.id, leaf_facts);
         }
         #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
         let (_lock, _capture) = (lock_counter_test(), capture_counters_for_test());
-        #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-        reset_frontend_counters();
-        let relay_facts = index.evaluate_canonical(&checker, relay).unwrap();
-        #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-        let presentations =
-            frontend_counter_test_values(&[FrontendCounter::BorrowEntryGuardPresentations])[0];
-        assert!(relay_facts.success.can_return(), "{label} width {width}: relay returns");
-        publish_facts(&mut checker, relay.id, relay_facts);
+        if let Some(_expected) = expected_presentations {
+            #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+            reset_frontend_counters();
+            let relay_facts = index.evaluate_canonical(&checker, relay).unwrap();
+            #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+            assert_eq!(
+                frontend_counter_test_values(&[FrontendCounter::BorrowEntryGuardPresentations])[0],
+                _expected,
+                "{label} width {width}"
+            );
+            assert!(
+                relay_facts.success.can_return(),
+                "{label} width {width}: relay returns"
+            );
+            publish_facts(&mut checker, relay.id, relay_facts);
+        }
 
         #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
         reset_frontend_counters();
-        checker.run_validation(|id| indices.get(&id)).unwrap();
+        checker
+            .run_validation(|id| indices.get(&id))
+            .unwrap_or_else(|error| panic!("{label} width {width}: {error:?}"));
         #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
         {
-            let alternatives = frontend_counter_test_values(&[
-                FrontendCounter::BorrowEntryRoleAlternativeRuns,
-            ])[0];
-            // Only the retarget fixture has another mutable function (`put`).
-            eprintln!(
-                "staged {label} width {width}: sparse_presentations={presentations}, \
-                 mandatory_alternative_runs={alternatives}"
-            );
+            let alternatives =
+                frontend_counter_test_values(&[FrontendCounter::BorrowEntryRoleAlternativeRuns])[0];
+            // The relay has one tested wrapper. `put` observes both roles in
+            // the same retarget, so all eight non-baseline pairs are visited.
+            assert_eq!(alternatives, expected_alternatives, "{label} width {width}");
         }
+        #[cfg(not(all(feature = "benchmark_counters", feature = "timers")))]
+        let _ = expected_alternatives;
     }
 }
 

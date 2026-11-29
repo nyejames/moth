@@ -33,7 +33,8 @@ use crate::compiler_frontend::instrumentation::frontend_counters::{
 };
 use crate::compiler_frontend::public_call_summary::CallField;
 use crate::compiler_frontend::public_call_summary::typed::{
-    EntryPort, PortId, SupportId, guard::Predicate,
+    EntryPort, PortId, SupportId,
+    guard::{Predicate, ProjectionCongruence},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;
@@ -51,6 +52,8 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseFunction
     pub(super) ports_by_support: Vec<Vec<PortId>>,
     pub(super) replay_supports: Box<[SupportId]>,
     pub(super) observations: BTreeMap<SupportId, EntryObservations>,
+    pub(super) congruence: ProjectionCongruence,
+    pub(super) validation: Box<[EntryObservations]>,
     pub(super) validation_parameters: Box<[usize]>,
     #[cfg(test)]
     pub(super) operations: BTreeMap<IndexedSite, Box<[SupportId]>>,
@@ -435,6 +438,12 @@ impl SparseFunction {
         &self,
     ) -> &[usize] {
         &self.validation_parameters
+    }
+
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn has_validation_entries(
+        &self,
+    ) -> bool {
+        !self.validation.is_empty()
     }
 }
 
@@ -1046,6 +1055,7 @@ impl SparseFunction {
             && self.replay_supports == other.replay_supports
             && self.observations == other.observations
             && self.validation_parameters == other.validation_parameters
+            && self.validation == other.validation
             && self.result_supports == other.result_supports
             && self.boundary_sources == other.boundary_sources
             && self.envelope == other.envelope

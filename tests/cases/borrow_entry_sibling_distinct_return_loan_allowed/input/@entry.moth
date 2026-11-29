@@ -1,0 +1,16 @@
+Leaf = |items {I32}|
+Pair = |left Leaf, right Leaf|
+g |p ~Pair, v {I32}| -> {I32}:
+    ~p.left.items = v
+    return p.right.items
+;
+probe || -> I32:
+    x ~= Leaf({1})
+    y ~= Leaf({2})
+    pr ~= Pair(x, y)
+    vv ~= {5}
+    r = g(~pr, vv)
+    ~vv.push(1)
+    return r.length()
+;
+io.line([: [probe()]])

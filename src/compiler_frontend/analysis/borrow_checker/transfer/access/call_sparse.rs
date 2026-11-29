@@ -50,6 +50,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseActuals 
     entries: InlineVec<EntryCapture>,
     parameters: InlineVec<TypeId>,
     basis: Option<Rc<[typed::guard::Predicate]>>,
+    congruence: typed::guard::ProjectionCongruence,
     selection: Option<Box<[typed::SupportId]>>,
 }
 
@@ -93,6 +94,7 @@ pub(super) fn prepare_sparse_actuals(
         entries,
         parameters,
         basis,
+        congruence: typed::guard::ProjectionCongruence::new(&facts.ports),
         selection: if input.stats.schedule_only {
             Some(Box::new([]))
         } else {
@@ -197,6 +199,7 @@ fn visit_sparse_call(
     with_call_match(
         site,
         &actuals.entries,
+        &actuals.congruence,
         &actuals.parameters,
         &call.result_types,
         &call.lane,
@@ -523,11 +526,15 @@ fn visit_sparse_lane<I: MatchInput>(
             &mut Vec::new(),
             true,
             &mut |presentation| {
+                let Some(facts) = input.congruence().close(path) else {
+                    return Ok(());
+                };
                 lane.visit_compatible(
+                    input.congruence(),
                     |predicate| {
                         #[cfg(feature = "benchmark_counters")]
                         add_frontend_counter(FrontendCounter::BorrowMatcherGuardTests, 1);
-                        if let Some(truth) = typed::guard::Guard::implied_by(path, predicate) {
+                        if let Some(truth) = facts.meaning(predicate) {
                             return Ok(Some(truth));
                         }
                         let observed = observe_typed_guard(presentation, predicate)?;
@@ -543,12 +550,18 @@ fn visit_sparse_lane<I: MatchInput>(
                             let residual: InlineVec<_> = lane_path
                                 .iter()
                                 .copied()
-                                .filter(|&(test, _)| {
-                                    typed::guard::Guard::implied_by(path, test).is_none()
-                                })
+                                .filter(|&(test, _)| facts.meaning(test).is_none())
                                 .collect();
                             if !residual.is_empty()
-                                && typed::guard::Guard::new(path.iter().chain(&*residual).copied())
+                                && input
+                                    .congruence()
+                                    .close(
+                                        &path
+                                            .iter()
+                                            .chain(&*residual)
+                                            .copied()
+                                            .collect::<InlineVec<_>>(),
+                                    )
                                     .is_none()
                             {
                                 return Ok(());
@@ -600,7 +613,11 @@ fn visit_sparse_assignments<'a, I: MatchInput>(
     while let Some((&predicate, rest)) = basis.split_first() {
         basis = rest;
         let known = observe_typed_guard(marginal, predicate)?;
-        if let Some(truth) = typed::guard::Guard::implied_by(path, predicate) {
+        if let Some(truth) = marginal
+            .congruence()
+            .close(path)
+            .and_then(|facts| facts.meaning(predicate))
+        {
             if known.is_some_and(|known| known != truth) {
                 path.truncate(start);
                 return Ok(());

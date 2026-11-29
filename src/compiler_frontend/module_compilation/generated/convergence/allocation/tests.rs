@@ -427,6 +427,7 @@ enum WriterDelivery {
 fn without_family_stores(lane: &Lane) -> Lane {
     let mut retained = Lane::Bottom;
     lane.visit_compatible(
+        crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::empty(),
         |_| Ok::<_, std::convert::Infallible>(None),
         |guard, product| {
             let mut components = product.components().to_vec();

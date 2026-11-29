@@ -791,7 +791,11 @@ fn capture_typed_user_lane(
         return Ok(None);
     }
     let types = call_destination_types(input, destinations.clone());
-    let post = match_call_actuals(input, entries, parameters, &types, lane, error)?;
+    let congruence =
+        crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::new(
+            &facts.ports,
+        );
+    let post = match_call_actuals(input, entries, &congruence, parameters, &types, lane, error)?;
     if post.is_empty() {
         return Ok(None);
     }

@@ -27,7 +27,7 @@ use crate::compiler_frontend::public_call_summary::CallField;
 use crate::compiler_frontend::public_call_summary::typed::{
     CellPort, Coverage, EntryPort, ExportPort, ObjectRef, OpaqueDestination, OutputPort, PortId,
     ScalarSource, TypedCallAllocationFacts, ValueSource,
-    guard::{IdentityKind, Predicate},
+    guard::{IdentityKind, Predicate, ProjectionCongruence},
     lane::Lane,
 };
 use crate::compiler_frontend::public_call_summary::{
@@ -36,6 +36,7 @@ use crate::compiler_frontend::public_call_summary::{
 
 pub(super) fn typed_lane_has_opaque_stores(
     lane: &Lane,
+    congruence: &ProjectionCongruence,
     observe: impl FnMut(Predicate) -> Result<Option<bool>, InfrastructureFailure>,
     mut represents_cell: impl FnMut(&CellPort) -> bool,
 ) -> Result<bool, InfrastructureFailure> {
@@ -46,7 +47,7 @@ pub(super) fn typed_lane_has_opaque_stores(
         }
     };
     let mut refused = false;
-    lane.visit_compatible(observe, |_, product| {
+    lane.visit_compatible(congruence, observe, |_, product| {
         refused |= product
             .components()
             .iter()
@@ -157,8 +158,13 @@ fn typed_store_refusal_is_limited_to_selected_guard_and_outcome() {
             (true, Some(true), false),
         ] {
             assert_eq!(
-                typed_lane_has_opaque_stores(facts.lane(error), |_| Ok(writable), |_| true)
-                    .unwrap(),
+                typed_lane_has_opaque_stores(
+                    facts.lane(error),
+                    ProjectionCongruence::empty(),
+                    |_| Ok(writable),
+                    |_| true
+                )
+                .unwrap(),
                 expected
             );
         }
@@ -303,27 +309,30 @@ impl<'a> FunctionProblemBuilder<'a> {
                         _ => None,
                     })
                 };
+                let congruence = ProjectionCongruence::new(&facts.ports);
                 let provenance = if results.len() == 1 {
-                    lane_root_provenance(facts, lane, observe)?
+                    lane_root_provenance(facts, lane, &congruence, observe)?
                 } else {
                     CallResultProvenance::Unknown(CallResultUnknownReason::SummaryUnknown)
                 };
-                let opaque_stores = typed_lane_has_opaque_stores(lane, observe, |cell| {
-                    let (CellPort::Terminal(port) | CellPort::Slot(ObjectRef::Entry(port))) = cell
-                    else {
-                        return false;
-                    };
-                    self.type_environment.is_some_and(|types| {
-                        classify_hir_type(
-                            self.module
-                                .expressions
-                                .expression(args[parameter(*port)])
-                                .ty,
-                            types,
-                        )
-                        .is_ok_and(|shape| !shape.has_in_place_mutation_surface())
-                    })
-                })?;
+                let opaque_stores =
+                    typed_lane_has_opaque_stores(lane, &congruence, observe, |cell| {
+                        let (CellPort::Terminal(port) | CellPort::Slot(ObjectRef::Entry(port))) =
+                            cell
+                        else {
+                            return false;
+                        };
+                        self.type_environment.is_some_and(|types| {
+                            classify_hir_type(
+                                self.module
+                                    .expressions
+                                    .expression(args[parameter(*port)])
+                                    .ty,
+                                types,
+                            )
+                            .is_ok_and(|shape| !shape.has_in_place_mutation_surface())
+                        })
+                    })?;
                 (provenance, opaque_stores)
             }
             FunctionReturnAliasSummary::Pending => (
@@ -391,12 +400,13 @@ impl<'a> FunctionProblemBuilder<'a> {
 fn lane_root_provenance(
     facts: &TypedCallAllocationFacts,
     lane: &Lane,
+    congruence: &ProjectionCongruence,
     observe: impl FnMut(Predicate) -> Result<Option<bool>, InfrastructureFailure>,
 ) -> Result<CallResultProvenance, InfrastructureFailure> {
     let mut fresh = false;
     let mut unknown = false;
     let mut indices = Vec::new();
-    lane.visit_compatible(observe, |_, product| {
+    lane.visit_compatible(congruence, observe, |_, product| {
         for post in product
             .components()
             .iter()

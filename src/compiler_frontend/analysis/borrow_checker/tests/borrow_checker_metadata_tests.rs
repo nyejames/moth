@@ -1621,6 +1621,9 @@ relay |dst ~Bool, a Bool, b Bool, left_loan {Bool}, right_loan {Bool}| -> Bool, 
     facts
         .success
         .visit_compatible(
+            &crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::new(
+                &facts.ports,
+            ),
             |predicate| {
                 Ok::<_, ()>(match predicate {
                     Predicate::Role(_, role) => Some(role == Role::Slot),
@@ -1805,6 +1808,7 @@ relay |dest ~Bool, low Bool, high Bool, low_loan {Bool}, high_loan {Bool}, extra
         facts
             .success
             .visit_compatible(
+                &crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::new(&facts.ports),
                 |_| Ok::<_, ()>(None),
                 |guard, product| {
                     for post in product
@@ -1974,6 +1978,7 @@ forwarded |{parameters}| -> String, String:
         facts
             .success
             .visit_compatible(
+                &crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::new(&facts.ports),
                 |_| Ok::<_, ()>(None),
                 |_, product| {
                     for (slot, value) in product
@@ -2010,7 +2015,8 @@ forwarded |{parameters}| -> String, String:
             assert_eq!(summary, &cold.analysis.public_call_summaries[&function]);
             let facts = summary.return_alias.facts().unwrap();
             let mut matched = [false; 2];
-            facts.success.visit_compatible(|_| Ok::<_, ()>(None), |guard, product| {
+            let congruence = crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::new(&facts.ports);
+            facts.success.visit_compatible(&congruence, |_| Ok::<_, ()>(None), |guard, product| {
                 for (slot, value) in product.components().iter().flat_map(|component| &component.alternatives)
                     .flat_map(|post| &post.results)
                 {
@@ -2332,6 +2338,7 @@ fn assert_store_replay_orders(source: &str, invoke: bool) {
         facts
             .success
             .visit_compatible(
+                &crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::new(&facts.ports),
                 |_| Ok::<_, std::convert::Infallible>(None),
                 |guard, product| {
                     let mut components = product.components().to_vec();
@@ -2589,6 +2596,9 @@ fn assert_store_replay_rows(
             expected.sort_unstable();
         }
         lane.visit_compatible(
+            &crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::new(
+                &facts.ports,
+            ),
             |_| Ok::<_, std::convert::Infallible>(None),
             |guard, product| {
                 // A presentation that aliases the two destinations cannot
@@ -2826,7 +2836,7 @@ fn validation_rejects_missing_or_stale_role_index() {
         assert_infrastructure_error_contains(
             &error,
             InfrastructureFailureKind::Internal,
-            &["no fresh entry-role index"],
+            &["no fresh entry plan"],
         );
     };
     assert_rejected(validate(&report));
@@ -2949,6 +2959,9 @@ relay |dest ~I32, origin ~I32, spare ~I32, value_only I32|:
     facts
         .success
         .visit_compatible(
+            &crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::new(
+                &facts.ports,
+            ),
             |predicate| {
                 Ok::<_, ()>(match predicate {
                     Predicate::Role(port, role) if port == destination => Some(role == Role::Slot),
@@ -3302,6 +3315,7 @@ symbolic |left Holder, right Holder, dst ~Saved, rhs I32| -> I32{caller_error}:
                 facts
                     .success
                     .visit_compatible(
+                        &crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::new(&facts.ports),
                         |_| Ok::<_, std::convert::Infallible>(None),
                         |guard, _| {
                             assert!(guard.contains(&(equal(left, right), true)), "{guard:?}");
@@ -3469,10 +3483,18 @@ relay |root ~Root, replacement Leaf, value Loan, receiver {{Bool}}| -> View:
                 (equal(old_right, replacement), old_matches),
             ];
             let mut returned = false;
+            let congruence = crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::new(&facts.ports);
             facts
                 .success
                 .visit_compatible(
-                    |predicate| Ok::<_, ()>(Guard::implied_by(&presentation, predicate)),
+                    &congruence,
+                    |predicate| {
+                        Ok::<_, ()>(
+                            congruence
+                                .close(&presentation)
+                                .and_then(|facts| facts.meaning(predicate)),
+                        )
+                    },
                     |guard, product| {
                         let stored_at = allocation_representative(facts, guard, left);
                         let stored = allocation_representative(facts, guard, replacement);
@@ -3549,18 +3571,12 @@ fn allocation_representative(
     port: PortId,
 ) -> PortId {
     use crate::compiler_frontend::public_call_summary::typed::guard::{
-        Guard, IdentityKind, Predicate,
+        IdentityKind, ProjectionCongruence,
     };
-    (0..port.0)
-        .map(PortId)
-        .find(|&candidate| {
-            matches!(facts.ports[candidate.0 as usize], EntryPort::Value { .. })
-                && Guard::implied_by(
-                    guard,
-                    Predicate::Equal(IdentityKind::Allocation, candidate, port),
-                ) == Some(true)
-        })
-        .unwrap_or(port)
+    ProjectionCongruence::new(&facts.ports)
+        .close(guard)
+        .expect("reachable guard")
+        .representative(IdentityKind::Allocation, port)
 }
 
 fn assert_boundary_store(
@@ -3589,6 +3605,9 @@ fn assert_boundary_store(
     facts
         .success
         .visit_compatible(
+            &crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::new(
+                &facts.ports,
+            ),
             |predicate| {
                 Ok::<_, std::convert::Infallible>(
                     assume

@@ -53,7 +53,7 @@ pub(super) fn map_call_arguments(
 
 /// How a call moves values between its arguments' allocations.
 #[derive(Clone, Copy)]
-pub(super) enum CallStorage {
+pub(in crate::compiler_frontend::analysis::borrow_checker) enum CallStorage {
     /// A user function may write through any field a mutable argument reaches.
     User,
     Plain,
@@ -92,7 +92,9 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn call_member_writes
 }
 
 impl CallStorage {
-    pub(super) fn for_target(target: &CallTarget) -> Self {
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn for_target(
+        target: &CallTarget,
+    ) -> Self {
         let CallTarget::External(id) = target else {
             return Self::User;
         };
@@ -108,7 +110,7 @@ impl CallStorage {
         }
     }
 
-    pub(super) fn for_map_op(op: HirMapOp) -> Self {
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn for_map_op(op: HirMapOp) -> Self {
         match op {
             // Arguments follow the receiver: a key, then a value.
             HirMapOp::Set => Self::Store(&[(1, FieldKey::MapKey), (2, FieldKey::Elem)]),
@@ -123,9 +125,13 @@ impl CallStorage {
         matches!(self, Self::User)
     }
 
-    pub(super) fn argument_usage(self, slot: usize, effect: ArgEffect) -> PlaceUse {
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn argument_usage(
+        self,
+        slot: usize,
+        writes: bool,
+    ) -> PlaceUse {
         let receiver = slot == 0 && !matches!(self, Self::User | Self::Native | Self::Plain);
-        match (effect.may_write(), receiver) {
+        match (writes, receiver) {
             (false, false) => PlaceUse::Read,
             (false, true) => PlaceUse::ReadEntries,
             (true, true) => PlaceUse::WriteEntries,

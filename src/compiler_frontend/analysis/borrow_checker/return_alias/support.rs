@@ -10,16 +10,23 @@ use super::export::{
 };
 use super::index::{LinearReplay, SparseFunction};
 use super::is_heap;
-use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::bindings::BindingSpec;
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::bindings::{
+    BindingSpec, BindingTarget,
+};
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::WrapperId;
 use crate::compiler_frontend::analysis::borrow_checker::state::layout::{
     OrderKey, UNKNOWN_ORDER_KEY,
 };
 use crate::compiler_frontend::analysis::borrow_checker::state::roots::RootSet;
 use crate::compiler_frontend::analysis::borrow_checker::state::store::TypedStore;
-use crate::compiler_frontend::analysis::borrow_checker::state::{BorrowState, CapturedValue};
-use crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_capture::{
-    BoundaryChoice, EntryCapture, boundary_child, boundary_choice, capture_local_value_port,
+use crate::compiler_frontend::analysis::borrow_checker::state::{
+    BorrowState, CapturedValue, Coverage,
 };
+use crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_capture::{
+    BoundaryChoice, EntryCapture, boundary_child, boundary_choice, capture_entry_edge,
+    capture_local_value_port,
+};
+use crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_match::entry_contract_admits;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::access::layer::capture_boundary_value;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics::CallReturns;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{
@@ -38,7 +45,7 @@ use crate::compiler_frontend::instrumentation::frontend_counters::{
 };
 use crate::compiler_frontend::public_call_summary::typed::{
     EntryPort, PortId, SupportId,
-    guard::{Predicate, Role},
+    guard::{Guard, GuardFacts, Predicate, ProjectionCongruence, Role},
 };
 use crate::compiler_frontend::public_call_summary::{CallField, PublicCallParameterAccess, typed};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -182,32 +189,82 @@ fn visit_entry_roles<E>(
 }
 
 fn visit_entry_identities<E>(
+    congruence: &ProjectionCongruence,
     remaining: &[Predicate],
     literals: &mut Vec<typed::guard::Literal>,
-    visit: &mut impl FnMut(typed::guard::Guard) -> Result<(), E>,
+    visit: &mut impl FnMut(&[typed::guard::Literal], &GuardFacts) -> Result<(), E>,
 ) -> Result<(), E> {
-    let Some((&predicate, remaining)) = remaining.split_first() else {
-        return match typed::guard::Guard::new(literals.iter().copied()) {
-            Some(guard) => {
-                #[cfg(feature = "benchmark_counters")]
-                add_frontend_counter(FrontendCounter::BorrowEntryGuardPresentations, 1);
-                visit(guard)
-            }
-            None => Ok(()),
-        };
+    let Some(facts) = congruence.close(literals) else {
+        return Ok(());
     };
-    if typed::guard::Guard::implied_by(literals, predicate).is_some() {
-        return visit_entry_identities(remaining, literals, visit);
+    let Some((&predicate, remaining)) = remaining.split_first() else {
+        return visit(literals, &facts);
+    };
+    if facts.meaning(predicate).is_some() {
+        return visit_entry_identities(congruence, remaining, literals, visit);
     }
     for truth in [false, true] {
         literals.push((predicate, truth));
-        visit_entry_identities(remaining, literals, visit)?;
+        visit_entry_identities(congruence, remaining, literals, visit)?;
         literals.pop();
     }
     Ok(())
 }
 
+/// A mandatory alternative changes only one independently observed component.
+/// The baseline already checks all components in their canonical presentation.
+pub(in crate::compiler_frontend::analysis::borrow_checker) struct ValidationEntry<'a> {
+    pub aliases: &'a [(usize, usize, Role)],
+    pub identity: &'a GuardFacts,
+    pub equal_alternative: bool,
+}
+
 impl SparseFunction {
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_validation_entries(
+        &self,
+        function: &HirFunction,
+        mut visit: impl FnMut(ValidationEntry<'_>) -> Result<(), BorrowCheckError>,
+    ) -> Result<(), BorrowCheckError> {
+        let mut roles = Vec::new();
+        let mut aliases = Vec::new();
+        for observation in &*self.validation {
+            visit_entry_roles(&observation.wrappers, &mut roles, &mut |roles| {
+                aliases.clear();
+                let mut literals = Vec::with_capacity(roles.len());
+                for &(port, parameter, role) in roles {
+                    literals.push((Predicate::Role(port, role), true));
+                    if role != Role::Slot {
+                        let anchor = self
+                            .validation_parameters
+                            .binary_search(&parameter)
+                            .expect("observed mutable formal has a validation anchor");
+                        aliases.push((anchor, parameter, role));
+                    }
+                }
+                visit_entry_identities(
+                    &self.congruence,
+                    &observation.identities,
+                    &mut literals,
+                    &mut |_, facts| {
+                        let equal_alternative = facts.allocation_members().next().is_some();
+                        if equal_alternative && self.entry_sharing(function, facts).is_none() {
+                            return Ok(());
+                        }
+                        if aliases.is_empty() && !equal_alternative {
+                            return Ok(());
+                        }
+                        visit(ValidationEntry {
+                            aliases: &aliases,
+                            identity: facts,
+                            equal_alternative,
+                        })
+                    },
+                )
+            })?;
+        }
+        Ok(())
+    }
+
     pub(in super::super) fn evaluate_canonical(
         &self,
         checker: &BorrowChecker<'_>,
@@ -253,216 +310,231 @@ impl SparseFunction {
                     .iter()
                     .map(|&(port, _, role)| (Predicate::Role(port, role), true))
                     .collect();
-                visit_entry_identities(identities, &mut literals, &mut |guard| {
-                    let (entry, entries) =
-                        self.seed_support(checker, function, &projection, &guard)?;
-                    let mut entry_allocations = FxHashMap::default();
-                    for (port, entry) in &entries {
-                        for value in &entry.value.values {
-                            entry_allocations.entry(value.id).or_insert(*port);
-                        }
-                    }
-                    let permission_entries = if has_mutable_formals {
-                        self.permission_entries(&context, function, projected, &entry, &entries)?
-                    } else {
-                        transfer::PermissionEntries::default()
-                    };
-                    let effects = RefCell::new(BTreeMap::new());
-                    let predecessor = exports_entry_edits.then(|| entry.clone());
-                    let evaluated = checker.evaluate_sparse_support(
-                        &context,
-                        function,
-                        entry,
-                        projected,
-                        (!permission_entries.is_empty()).then_some(&permission_entries),
-                        prepared
-                            .as_ref()
-                            .map(|projected_calls| transfer::SparseReplayOverrides {
-                                projected_calls,
-                                statement_effects: &effects,
-                            }),
-                    )?;
-                    if let Some(prepared) = &prepared {
-                        let view = projected.block_view(function.entry);
-                        for &position in view.structural_calls {
-                            trace
-                                .0
-                                .entry((view.statement_orders[position], support))
-                                .or_default()
-                                .after_call
-                                .get_or_insert(typed::lane::Lane::Bottom);
-                        }
-                        for (&position, call) in prepared {
-                            let events = trace
-                                .0
-                                .entry((view.statement_orders[position], support))
-                                .or_default();
-                            for condition in &call.observed {
-                                events
-                                    .returning_conditions
-                                    .entry(condition.clone())
-                                    .or_insert(typed::lane::Lane::Bottom);
+                visit_entry_identities(
+                    &self.congruence,
+                    identities,
+                    &mut literals,
+                    &mut |literals, facts| {
+                        #[cfg(feature = "benchmark_counters")]
+                        add_frontend_counter(FrontendCounter::BorrowEntryGuardPresentations, 1);
+                        let guard = Guard::new(literals.iter().copied()).expect("feasible guard");
+                        let (entry, entries) =
+                            self.seed_support(checker, function, &projection, facts)?;
+                        let mut entry_allocations = FxHashMap::default();
+                        for (port, entry) in &entries {
+                            for value in &entry.value.values {
+                                entry_allocations.entry(value.id).or_insert(*port);
                             }
                         }
-                        for (order, effects) in effects.into_inner() {
-                            let events = trace.0.entry((order, support)).or_default();
-                            events
-                                .retained
-                                .extend(effects.retained.into_iter().filter_map(|index| {
-                                    self.transfer
-                                        .parameters
-                                        .get(&projected.local_ids[index])
-                                        .copied()
-                                }));
-                            events
-                                .permissions
-                                .extend(effects.permissions.into_iter().map(|target| {
-                                    typed::PermissionRequirement {
-                                        target,
-                                        guard: guard.clone(),
-                                        prefix: None,
-                                    }
-                                }));
-                            for (condition, targets) in effects.conditioned_permissions {
+                        let permission_entries = if has_mutable_formals {
+                            self.permission_entries(
+                                &context, function, projected, &entry, &entries,
+                            )?
+                        } else {
+                            transfer::PermissionEntries::default()
+                        };
+                        let effects = RefCell::new(BTreeMap::new());
+                        let predecessor = exports_entry_edits.then(|| entry.clone());
+                        let evaluated = checker.evaluate_sparse_support(
+                            &context,
+                            function,
+                            entry,
+                            projected,
+                            (!permission_entries.is_empty()).then_some(&permission_entries),
+                            prepared.as_ref().map(|projected_calls| {
+                                transfer::SparseReplayOverrides {
+                                    projected_calls,
+                                    statement_effects: &effects,
+                                }
+                            }),
+                        )?;
+                        if let Some(prepared) = &prepared {
+                            let view = projected.block_view(function.entry);
+                            for &position in view.structural_calls {
+                                trace
+                                    .0
+                                    .entry((view.statement_orders[position], support))
+                                    .or_default()
+                                    .after_call
+                                    .get_or_insert(typed::lane::Lane::Bottom);
+                            }
+                            for (&position, call) in prepared {
+                                let events = trace
+                                    .0
+                                    .entry((view.statement_orders[position], support))
+                                    .or_default();
+                                for condition in &call.observed {
+                                    events
+                                        .returning_conditions
+                                        .entry(condition.clone())
+                                        .or_insert(typed::lane::Lane::Bottom);
+                                }
+                            }
+                            for (order, effects) in effects.into_inner() {
+                                let events = trace.0.entry((order, support)).or_default();
                                 events
-                                    .conditioned_permissions
-                                    .extend(targets.into_iter().map(|target| {
+                                    .retained
+                                    .extend(effects.retained.into_iter().filter_map(|index| {
+                                        self.transfer
+                                            .parameters
+                                            .get(&projected.local_ids[index])
+                                            .copied()
+                                    }));
+                                events
+                                    .permissions
+                                    .extend(effects.permissions.into_iter().map(|target| {
                                         typed::PermissionRequirement {
                                             target,
                                             guard: guard.clone(),
-                                            prefix: Some(condition.clone()),
+                                            prefix: None,
                                         }
                                     }));
-                            }
-                            for condition in effects.returning_conditions {
-                                let returning =
-                                    events.returning_conditions.entry(condition).or_default();
-                                *returning = returning.union(&typed::lane::Lane::guarded(
-                                    guard.clone(),
-                                    typed::lane::Product::default(),
-                                ));
-                            }
-                            if effects.returns
-                                && let Some(after) = &mut events.after_call
-                            {
-                                *after = after.union(&typed::lane::Lane::guarded(
-                                    guard.clone(),
-                                    typed::lane::Product::default(),
-                                ));
-                            }
-                        }
-                    }
-                    may_retain.extend(evaluated.retained.into_iter().filter_map(|index| {
-                        self.transfer
-                            .parameters
-                            .get(&projected.local_ids[index])
-                            .copied()
-                    }));
-                    permissions.extend(evaluated.permissions.into_iter().map(|target| {
-                        typed::PermissionRequirement {
-                            target,
-                            guard: guard.clone(),
-                            prefix: None,
-                        }
-                    }));
-                    let mut alternatives = [Vec::new(), Vec::new()];
-                    for (block, exit) in evaluated.exits.into_iter().flat_map(|(block, states)| {
-                        states.into_iter().map(move |state| (block, state))
-                    }) {
-                        let terminator =
-                            &checker.block_by_id_or_error(block, function.id)?.terminator;
-                        let (error, values) = match terminator {
-                            HirTerminator::Return(values) => {
-                                (false, checker.module.expressions.values(*values))
-                            }
-                            HirTerminator::ReturnError(value) => {
-                                (true, std::slice::from_ref(value))
-                            }
-                            _ => continue,
-                        };
-                        let mut state =
-                            Rc::try_unwrap(exit).unwrap_or_else(|state| state.as_ref().clone());
-                        let view = projected.block_view(block).operations;
-                        let mut result = Vec::new();
-                        for (slot, &value) in values.iter().enumerate() {
-                            if self.result_supports.get(&(error, slot)) == Some(&support) {
-                                let ty = checker.module.expressions.expression(value).ty;
-                                let captured = capture_boundary_value(
-                                    &context, view, block, &mut state, value,
-                                )?;
-                                let scalar = !is_heap(checker, ty)?;
-                                let varying =
-                                    captured.values.len().max(captured.alternatives.len()) > 1;
-                                let needs_choice =
-                                    varying || scalar && !captured.alternatives.is_empty();
-                                let (choice, address) = if needs_choice {
-                                    let (choice, address) =
-                                        boundary_choice(&context, view, &state, value, &captured);
-                                    (Some(choice), address)
-                                } else {
-                                    (None, None)
-                                };
-                                let values = boundary_value_alternatives(captured, scalar);
-                                let scalar_sources = if scalar && let Some(address) = &address {
-                                    scalar_boundary_sources(&state, address, &values)
-                                } else {
-                                    InlineVec::Empty
-                                };
-                                let choice = if scalar && scalar_sources.is_empty() {
-                                    varying.then_some(BoundaryChoice::Expression(value))
-                                } else {
-                                    choice
-                                };
-                                result.push(BoundaryResult {
-                                    slot,
-                                    ty,
-                                    choice,
-                                    values,
-                                    scalar_sources,
-                                });
-                            }
-                        }
-                        let export = BoundaryExport {
-                            checker,
-                            transfer: &context,
-                            state: &state,
-                            acyclic: self.transfer.recurring.is_empty(),
-                            entries: &entries,
-                            entry_ports: &self.ports,
-                            entry_allocations: &entry_allocations,
-                            retained: FxHashMap::default(),
-                            loans: Vec::new(),
-                            uncovered: BTreeMap::new(),
-                            post: typed::Post::default(),
-                        };
-                        let selected = &mut alternatives[usize::from(error)];
-                        visit_boundary_rows(
-                            export,
-                            &result,
-                            &mut InlineVec::Empty,
-                            &mut |mut row, choices| {
-                                if let Some(entry) = &predecessor {
-                                    self.export_entry_cells(
-                                        function, projected, entry, &entries, &mut row, choices,
-                                    )?;
+                                for (condition, targets) in effects.conditioned_permissions {
+                                    events
+                                        .conditioned_permissions
+                                        .extend(targets.into_iter().map(|target| {
+                                            typed::PermissionRequirement {
+                                                target,
+                                                guard: guard.clone(),
+                                                prefix: Some(condition.clone()),
+                                            }
+                                        }));
                                 }
-                                selected.push(row.finish());
-                                Ok(())
-                            },
-                        )?;
-                    }
-                    for (lane, alternatives) in support_lanes.iter_mut().zip(alternatives) {
-                        if !alternatives.is_empty() {
-                            let product = typed::lane::Product::new(vec![typed::lane::Component {
-                                support,
-                                alternatives,
-                            }])
-                            .expect("one projected support");
-                            *lane = lane.union(&typed::lane::Lane::guarded(guard.clone(), product));
+                                for condition in effects.returning_conditions {
+                                    let returning =
+                                        events.returning_conditions.entry(condition).or_default();
+                                    *returning = returning.union(&typed::lane::Lane::guarded(
+                                        guard.clone(),
+                                        typed::lane::Product::default(),
+                                    ));
+                                }
+                                if effects.returns
+                                    && let Some(after) = &mut events.after_call
+                                {
+                                    *after = after.union(&typed::lane::Lane::guarded(
+                                        guard.clone(),
+                                        typed::lane::Product::default(),
+                                    ));
+                                }
+                            }
                         }
-                    }
-                    Ok::<(), BorrowCheckError>(())
-                })
+                        may_retain.extend(evaluated.retained.into_iter().filter_map(|index| {
+                            self.transfer
+                                .parameters
+                                .get(&projected.local_ids[index])
+                                .copied()
+                        }));
+                        permissions.extend(evaluated.permissions.into_iter().map(|target| {
+                            typed::PermissionRequirement {
+                                target,
+                                guard: guard.clone(),
+                                prefix: None,
+                            }
+                        }));
+                        let mut alternatives = [Vec::new(), Vec::new()];
+                        for (block, exit) in
+                            evaluated.exits.into_iter().flat_map(|(block, states)| {
+                                states.into_iter().map(move |state| (block, state))
+                            })
+                        {
+                            let terminator =
+                                &checker.block_by_id_or_error(block, function.id)?.terminator;
+                            let (error, values) = match terminator {
+                                HirTerminator::Return(values) => {
+                                    (false, checker.module.expressions.values(*values))
+                                }
+                                HirTerminator::ReturnError(value) => {
+                                    (true, std::slice::from_ref(value))
+                                }
+                                _ => continue,
+                            };
+                            let mut state =
+                                Rc::try_unwrap(exit).unwrap_or_else(|state| state.as_ref().clone());
+                            let view = projected.block_view(block).operations;
+                            let mut result = Vec::new();
+                            for (slot, &value) in values.iter().enumerate() {
+                                if self.result_supports.get(&(error, slot)) == Some(&support) {
+                                    let ty = checker.module.expressions.expression(value).ty;
+                                    let captured = capture_boundary_value(
+                                        &context, view, block, &mut state, value,
+                                    )?;
+                                    let scalar = !is_heap(checker, ty)?;
+                                    let varying =
+                                        captured.values.len().max(captured.alternatives.len()) > 1;
+                                    let needs_choice =
+                                        varying || scalar && !captured.alternatives.is_empty();
+                                    let (choice, address) = if needs_choice {
+                                        let (choice, address) = boundary_choice(
+                                            &context, view, &state, value, &captured,
+                                        );
+                                        (Some(choice), address)
+                                    } else {
+                                        (None, None)
+                                    };
+                                    let values = boundary_value_alternatives(captured, scalar);
+                                    let scalar_sources = if scalar && let Some(address) = &address {
+                                        scalar_boundary_sources(&state, address, &values)
+                                    } else {
+                                        InlineVec::Empty
+                                    };
+                                    let choice = if scalar && scalar_sources.is_empty() {
+                                        varying.then_some(BoundaryChoice::Expression(value))
+                                    } else {
+                                        choice
+                                    };
+                                    result.push(BoundaryResult {
+                                        slot,
+                                        ty,
+                                        choice,
+                                        values,
+                                        scalar_sources,
+                                    });
+                                }
+                            }
+                            let export = BoundaryExport {
+                                checker,
+                                transfer: &context,
+                                state: &state,
+                                acyclic: self.transfer.recurring.is_empty(),
+                                entries: &entries,
+                                entry_ports: &self.ports,
+                                entry_allocations: &entry_allocations,
+                                retained: FxHashMap::default(),
+                                loans: Vec::new(),
+                                uncovered: BTreeMap::new(),
+                                post: typed::Post::default(),
+                            };
+                            let selected = &mut alternatives[usize::from(error)];
+                            visit_boundary_rows(
+                                export,
+                                &result,
+                                &mut InlineVec::Empty,
+                                &mut |mut row, choices| {
+                                    if let Some(entry) = &predecessor {
+                                        self.export_entry_cells(
+                                            function, projected, entry, &entries, &mut row, choices,
+                                        )?;
+                                    }
+                                    selected.push(row.finish());
+                                    Ok(())
+                                },
+                            )?;
+                        }
+                        for (lane, alternatives) in support_lanes.iter_mut().zip(alternatives) {
+                            if !alternatives.is_empty() {
+                                let product =
+                                    typed::lane::Product::new(vec![typed::lane::Component {
+                                        support,
+                                        alternatives,
+                                    }])
+                                    .expect("one projected support");
+                                *lane =
+                                    lane.union(&typed::lane::Lane::guarded(guard.clone(), product));
+                            }
+                        }
+                        Ok::<(), BorrowCheckError>(())
+                    },
+                )
             })?;
             for (lane, projected) in lanes.iter_mut().zip(support_lanes) {
                 lane.push(projected);
@@ -719,7 +791,7 @@ impl SparseFunction {
         checker: &BorrowChecker<'_>,
         function: &HirFunction,
         projection: &EntryProjection<'_>,
-        guard: &typed::guard::Guard,
+        facts: &GuardFacts,
     ) -> Result<(BorrowState, Vec<(PortId, EntryCapture)>), BorrowCheckError> {
         let projected = &projection.layout;
         let ports = self
@@ -736,48 +808,11 @@ impl SparseFunction {
             state.initialize_entry_alias(index, anchor, role, projected.mutable[index]);
         }
         state.track_family_resets();
-        let context = checker.transfer_context(function.id);
-        let capture = |state: &BorrowState, parameter: usize, path: &[CallField]| {
-            let local = function.params[parameter];
-            capture_local_value_port(
-                state,
-                &projected.mutable,
-                (projected.local_indices[&local], checker.local_types[&local]),
-                path,
-                |ty, selector| boundary_child(&context, ty, selector).ok(),
-                |ty| {
-                    classify_hir_type(ty, checker.type_environment)
-                        .is_ok_and(|shape| shape.has_in_place_mutation_surface())
-                },
-            )
+        let view = projected.block_view(function.entry).operations;
+        self.seed_entry_allocations(checker, function, view, &mut state, facts)?;
+        let capture = |state: &BorrowState, parameter, path: &[CallField]| {
+            capture_entry_value(checker, function, view, state, parameter, path)
         };
-        let mut equal_values = guard
-            .allocation_members()
-            .map(|(port, leader)| {
-                let EntryPort::Value { parameter, path } = &self.ports[port.0 as usize] else {
-                    unreachable!("allocation identity requires entry values");
-                };
-                (path.as_ref(), *parameter, leader, port)
-            })
-            .collect::<Vec<_>>();
-        // Retain the port order before sorting the predecessor writes top-down.
-        equal_values.sort_unstable_by_key(|&(_, _, _, port)| port);
-        equal_values
-            .sort_unstable_by_key(|(path, parameter, leader, _)| (path.len(), *parameter, *leader));
-        for (path, parameter, leader, port) in equal_values {
-            let entry = capture(&state, parameter, path)?;
-            let address = entry
-                .address
-                .expect("an entry value has its predecessor storage");
-            let allocation = state.entry_allocation_id(leader.0);
-            let view = state.entry_view_id(port.0);
-            state.add_view_member(view, allocation);
-            let mut value = CapturedValue::fresh(allocation);
-            value.views.push(view);
-            state.publish_store(
-                &TypedStore::replace_cells(address, value).with_explicit_slot_payload(),
-            );
-        }
         for &port in ports {
             let EntryPort::Value { parameter, path } = &self.ports[port.0 as usize] else {
                 continue;
@@ -798,6 +833,168 @@ impl SparseFunction {
             }
         }
         Ok((state, entries))
+    }
+
+    /// If another operand also reads an allocation, no mutable formal may
+    /// reach it with write authority. In particular it cannot be the
+    /// referent of another mutable root. Check the closed class, not only
+    /// the authored pairs: projection or a third port can induce equality.
+    fn entry_sharing(
+        &self,
+        function: &HirFunction,
+        facts: &GuardFacts,
+    ) -> Option<InlineVec<PortId>> {
+        let mut owners = InlineVec::<(PortId, usize, bool)>::Empty;
+        let mut shared = InlineVec::Empty;
+        for (port, leader) in facts.allocation_members() {
+            let EntryPort::Value { parameter, path } = &self.ports[port.0 as usize] else {
+                unreachable!("allocation identity requires an entry value");
+            };
+            let exclusive = path.is_empty()
+                && self.transfer.mutable[self.transfer.local_indices[&function.params[*parameter]]];
+            if let Some((_, first, first_exclusive)) =
+                owners.iter_mut().find(|entry| entry.0 == leader)
+            {
+                if *first != *parameter {
+                    if *first_exclusive || exclusive {
+                        return None;
+                    }
+                    if !shared.contains(&leader) {
+                        shared.push(leader);
+                    }
+                } else if exclusive {
+                    if shared.contains(&leader) {
+                        return None;
+                    }
+                    *first_exclusive = true;
+                }
+            } else {
+                owners.push((leader, *parameter, exclusive));
+            }
+        }
+        Some(shared)
+    }
+
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn seed_entry_allocations(
+        &self,
+        checker: &BorrowChecker<'_>,
+        function: &HirFunction,
+        view: OperationView<'_>,
+        state: &mut BorrowState,
+        facts: &GuardFacts,
+    ) -> Result<bool, BorrowCheckError> {
+        // Algebraic sparse rows may describe a class that cannot be acquired
+        // by a caller. They never grant authority to an admitted shared class.
+        let shared = self.entry_sharing(function, facts).unwrap_or_default();
+        let mut equal_values = InlineVec::Empty;
+        for (port, leader) in facts.allocation_members() {
+            let EntryPort::Value { parameter, path } = &self.ports[port.0 as usize] else {
+                unreachable!("allocation identity requires an entry value");
+            };
+            if view.index_of(function.params[*parameter]).is_some() {
+                equal_values.push((path.as_ref(), *parameter, leader, port));
+            }
+        }
+        // Seed the holder before resolving a projection on that holder. Several
+        // paths can then name the same singular cell; install its one payload.
+        equal_values.sort_unstable_by_key(|&(path, _, _, port)| (path.len(), port));
+        let mut seeded = InlineVec::Empty;
+        for (path, parameter, leader, port) in equal_values {
+            let entry = capture_entry_value(checker, function, view, state, parameter, path)?;
+            if entry.allocation_coverage.is_none() {
+                continue;
+            }
+            let address = entry
+                .address
+                .expect("an entry value has its predecessor storage");
+            if let Some(cell) = address.definite() {
+                if seeded.contains(&cell) {
+                    continue;
+                }
+                seeded.push(cell);
+            }
+            let allocation = state.entry_allocation_id(leader.0);
+            let view = state.entry_view_id(port.0);
+            state.add_view_member(view, allocation);
+            let mut value = CapturedValue::fresh(allocation);
+            value.views.push(view);
+            value.restrict_permission(!path.is_empty() && shared.contains(&leader));
+            state.publish_store(
+                &TypedStore::replace_cells(address, value).with_explicit_slot_payload(),
+            );
+        }
+        Ok(!shared.is_empty())
+    }
+
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn entry_permissions_admit(
+        &self,
+        checker: &BorrowChecker<'_>,
+        function: &HirFunction,
+        view: OperationView<'_>,
+        state: &BorrowState,
+    ) -> Result<bool, BorrowCheckError> {
+        let Some(facts) = checker.public_call_summaries[&function.id]
+            .return_alias
+            .facts()
+        else {
+            return Ok(true);
+        };
+        if facts.permissions.is_empty() {
+            return Ok(true);
+        }
+        debug_assert_eq!(facts.ports, self.ports);
+        let context = checker.transfer_context(function.id);
+        let mut entries: Vec<EntryCapture> = Vec::with_capacity(facts.ports.len());
+        for port in &facts.ports {
+            let entry = match port {
+                EntryPort::Value { parameter, path } => {
+                    capture_entry_value(checker, function, view, state, *parameter, path)?
+                }
+                EntryPort::Edge(holder, selector) => capture_entry_edge(
+                    &context,
+                    state,
+                    view.local_mutable,
+                    &entries[holder.0 as usize],
+                    *selector,
+                )?,
+                EntryPort::Wrapper(parameter)
+                | EntryPort::Immediate(parameter)
+                | EntryPort::Terminal(parameter) => {
+                    let mut entry =
+                        capture_entry_value(checker, function, view, state, *parameter, &[])?;
+                    let wrapper =
+                        WrapperId::current(view.local_indices[&function.params[*parameter]]);
+                    let binding = state.boundary_binding(wrapper);
+                    let [binding] = binding.alternatives else {
+                        unreachable!("each concrete entry wrapper is installed exactly once");
+                    };
+                    let (role, immediate) = match binding.target {
+                        BindingTarget::OwnSlot => (Role::Slot, Some(wrapper)),
+                        BindingTarget::Link(link) => (Role::WholeAlias, Some(link)),
+                        BindingTarget::Projected(..) => (Role::ProjectedAlias, None),
+                    };
+                    entry.role = Some(role);
+                    entry.wrapper_coverage = Some(Coverage::Complete);
+                    if let Some(wrapper) = if matches!(port, EntryPort::Immediate(_)) {
+                        immediate
+                    } else {
+                        Some(wrapper)
+                    } {
+                        entry.wrappers.insert(wrapper);
+                    }
+                    entry
+                }
+            };
+            entries.push(entry);
+        }
+        entry_contract_admits(
+            &context,
+            state,
+            view.local_mutable,
+            facts,
+            &entries,
+            &self.congruence,
+        )
     }
 
     fn project_support(
@@ -904,6 +1101,29 @@ impl SparseFunction {
         }
         projected
     }
+}
+
+fn capture_entry_value(
+    checker: &BorrowChecker<'_>,
+    function: &HirFunction,
+    view: OperationView<'_>,
+    state: &BorrowState,
+    parameter: usize,
+    path: &[CallField],
+) -> Result<EntryCapture, BorrowCheckError> {
+    let local = function.params[parameter];
+    let context = checker.transfer_context(function.id);
+    Ok(capture_local_value_port(
+        state,
+        view.local_mutable,
+        (view.local_indices[&local], checker.local_types[&local]),
+        path,
+        |ty, selector| boundary_child(&context, ty, selector).ok(),
+        |ty| {
+            classify_hir_type(ty, checker.type_environment)
+                .is_ok_and(|shape| shape.has_in_place_mutation_surface())
+        },
+    )?)
 }
 
 impl ProjectedSupport<'_> {

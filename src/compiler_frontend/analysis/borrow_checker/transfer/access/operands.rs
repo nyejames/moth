@@ -78,7 +78,7 @@ fn stage_operand_usage(
         ),
         CallOperandCallee::Map(op) => (CallStorage::for_map_op(*op), map_slot_effect(*op, slot)),
     };
-    Ok(storage.argument_usage(slot, effect))
+    Ok(storage.argument_usage(slot, effect.may_write()))
 }
 
 pub(super) fn acquire_whole_call_operand(
@@ -1021,7 +1021,7 @@ fn evaluate_call_operand(
     let expressions = input.context.expressions;
     let expression = expressions.expression(arg.argument);
     let mut roots = RootSet::empty(input.view.local_count());
-    let usage = storage.argument_usage(index, arg.effect);
+    let usage = storage.argument_usage(index, arg.effect.may_write());
     let (place, copy) = match &expression.kind {
         HirExpressionKind::Load(place) => (place, false),
         HirExpressionKind::Copy(place) => (place, true),

@@ -822,6 +822,9 @@ Derive a fixed identity vocabulary for each HIR snapshot, before iteration:
   a caller wrapper port. There can be at most one such terminal per caller
   wrapper after stable internal links contract. The count of exact fresh
   components depends on these ports, not callee summary size.
+  Use a separate allocation port for the payload of that private slot.
+  Neither the wrapper's port nor the caller's entry terminal names it.
+  Export the payload even when the slot stores only an implicit heap root.
 - Below a collapsed selector, unnamed exported fresh objects use
   nonsingleton invocation-owned families keyed by storage kind and type.
   If the same exact component is also reachable under a collapsed selector,
@@ -832,8 +835,10 @@ Derive a fixed identity vocabulary for each HIR snapshot, before iteration:
 - Import exact components as recent instances indexed by the current
   operation site and canonical output port. Import fresh families under that
   operation site and their fixed kind/type key, without promotion to recent.
-  Export by applying the same port and family quotient to the reachable graph.
-  Inside a function use fixed definition and operation sites, both recency
+  Named output routes keep their own edits and share that backing family.
+  Stop extending the route at the first collapsed selector. Export applies
+  the same port and family quotient to the reachable graph.
+- Inside a function use fixed definition and operation sites, both recency
   classes and known layout selectors. Recurrence of a wrapper link to an old
   class forms an edge, not a path segment.
 

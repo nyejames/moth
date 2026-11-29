@@ -63,6 +63,8 @@ pub(crate) enum ExportPort {
     Binding(usize),
     PrivateTerminal(usize),
     Cell(CallParameterPath),
+    /// Payload of a retained wrapper's private slot, not the entry terminal.
+    RetainedSlot(CallParameterPath),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -90,9 +92,10 @@ impl ObjectRef {
             Self::Exact(ExportPort::Binding(_) | ExportPort::PrivateTerminal(_)) => {
                 Some(StorageKind::Wrapper)
             }
-            Self::Exact(ExportPort::Result(_) | ExportPort::Cell(_)) | Self::RoutedFamily(..) => {
-                Some(StorageKind::Allocation)
-            }
+            Self::Exact(
+                ExportPort::Result(_) | ExportPort::Cell(_) | ExportPort::RetainedSlot(_),
+            )
+            | Self::RoutedFamily(..) => Some(StorageKind::Allocation),
             Self::Family(kind, _) => Some(*kind),
         }
     }

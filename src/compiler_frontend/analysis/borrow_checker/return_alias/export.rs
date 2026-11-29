@@ -407,15 +407,17 @@ impl BoundaryExport<'_, '_> {
         }
         let identity = self.checker.project_type(ty)?;
         let (object, witness) = match exact {
-            Some(anchor) if self.state.is_routed_call_family(id) => {
+            Some(anchor)
+                if self.state.is_routed_call_family(id)
+                    || export_selectors(&anchor)
+                        .iter()
+                        .any(|selector| selector.is_collapsed()) =>
+            {
+                // Keep edits below distinct output routes separate even when
+                // their allocations share a nonsingleton type-family backing.
                 (ObjectRef::RoutedFamily(anchor, identity), None)
             }
-            Some(anchor)
-                if self.state.alloc_exact_at_boundary(id, self.acyclic)
-                    && export_selectors(&anchor)
-                        .iter()
-                        .all(|selector| !selector.is_collapsed()) =>
-            {
+            Some(anchor) if self.state.alloc_exact_at_boundary(id, self.acyclic) => {
                 (ObjectRef::Exact(anchor), Some(identity))
             }
             _ => (ObjectRef::Family(StorageKind::Allocation, identity), None),
@@ -745,7 +747,7 @@ fn extend_export(object: &typed::ObjectRef, selector: CallField) -> Option<typed
 fn export_selectors(export: &typed::ExportPort) -> &[CallField] {
     match export {
         typed::ExportPort::Result(path) => &path.path,
-        typed::ExportPort::Cell(path) => &path.path,
+        typed::ExportPort::Cell(path) | typed::ExportPort::RetainedSlot(path) => &path.path,
         typed::ExportPort::Binding(_) | typed::ExportPort::PrivateTerminal(_) => &[],
     }
 }
@@ -758,7 +760,9 @@ fn extend_export_port(mut export: typed::ExportPort, selector: CallField) -> typ
         .any(|selector| selector.is_collapsed())
     {
         match &mut export {
-            typed::ExportPort::Cell(path) => path.path.push(selector),
+            typed::ExportPort::Cell(path) | typed::ExportPort::RetainedSlot(path) => {
+                path.path.push(selector);
+            }
             typed::ExportPort::Result(path) => path.path.push(selector),
             typed::ExportPort::Binding(_) | typed::ExportPort::PrivateTerminal(_) => {}
         }
@@ -901,7 +905,7 @@ fn boundary_cell_alternatives(
     }
     match cell {
         CellId::Slot(wrapper) => {
-            if let Some(values) = state.retained_slot_payload(wrapper) {
+            if let Some(values) = state.retained_slot_payload(wrapper, !scalar) {
                 return values.map(ValueAlt::plain).collect();
             }
         }
@@ -1093,23 +1097,30 @@ impl SparseFunction {
                         } else {
                             typed::ExportPort::PrivateTerminal(parameter)
                         };
-                        let source_ref = ObjectRef::Exact(export_port.clone());
+                        let source_ref = ObjectRef::Exact(export_port);
+                        let slot = typed::ExportPort::RetainedSlot(CallParameterPath {
+                            index: parameter,
+                            path: Vec::new(),
+                        });
                         let values = boundary_cell_alternatives(
                             export.state,
                             CellId::Slot(source),
                             !is_heap(export.checker, ty).ok()?,
                         );
+                        if values.is_empty() {
+                            return None;
+                        }
                         let mut contents = Vec::new();
                         let mut loans = Vec::new();
                         for value in &values {
-                            if let Some(descriptor) =
-                                export.value(value, ty, Some(export_port.clone()))
-                            {
+                            if let Some(descriptor) = export.value(value, ty, Some(slot.clone())) {
                                 if !value.deps.is_empty() {
                                     loans.push((contents.len(), value.deps.clone()));
                                 }
                                 contents.push(Some(descriptor));
-                            } else if value.kind != PayloadKind::Absent {
+                            } else if value.kind == PayloadKind::Absent {
+                                contents.push(None);
+                            } else {
                                 return None;
                             }
                         }
@@ -1121,13 +1132,11 @@ impl SparseFunction {
                             .post
                             .bindings
                             .push((source_ref.clone(), BindingPost::OwnSlot));
-                        if !contents.is_empty() {
-                            export.record_cell_loans(loans);
-                            export.post.cells.push((
-                                CellPort::Slot(source_ref.clone()),
-                                typed::CellPost::Replace(contents),
-                            ));
-                        }
+                        export.record_cell_loans(loans);
+                        export.post.cells.push((
+                            CellPort::Slot(source_ref.clone()),
+                            typed::CellPost::Replace(contents),
+                        ));
                         route.access.derived_from = Some(Derivation::Retained(source_ref.clone()));
                         source_ref
                     };

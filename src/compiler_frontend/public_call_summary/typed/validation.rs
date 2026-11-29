@@ -3,7 +3,7 @@
 use super::super::{
     CallEndpoint, CallField, PublicCallParameterAccess, allocation_error, strictly_sorted,
 };
-use super::guard::{GuardFacts, IdentityKind, Literal, Predicate, Role};
+use super::guard::{GuardFacts, IdentityKind, Literal, Predicate, ProjectionCongruence, Role};
 use super::lane::{Component, DecisionCursor, Lane, Product, align_factors};
 use super::{
     BindingPost, CellPort, CellPost, Coverage, Derivation, EntryPort, ExportPort, FamilyPort,
@@ -64,17 +64,24 @@ impl TypedCallAllocationFacts {
         {
             return Err(allocation_error("invalid executed permission set"));
         }
+        let congruence = ProjectionCongruence::new(shape.ports);
         self.visit_permission_prefixes(|factor| {
-            shape.validate_flat_lane(factor, None, &mut Vec::new(), &mut |product, _| {
-                if product.components().is_empty() {
-                    Ok(())
-                } else {
-                    Err(allocation_error("typed permission prefix contains posts"))
-                }
-            })
+            shape.validate_flat_lane(
+                factor,
+                &congruence,
+                None,
+                &mut Vec::new(),
+                &mut |product, _| {
+                    if product.components().is_empty() {
+                        Ok(())
+                    } else {
+                        Err(allocation_error("typed permission prefix contains posts"))
+                    }
+                },
+            )
         })?;
-        shape.validate_lane(&self.success, shape.success_slots)?;
-        shape.validate_lane(&self.error, shape.error_slot.then_some(1))
+        shape.validate_lane(&self.success, shape.success_slots, &congruence)?;
+        shape.validate_lane(&self.error, shape.error_slot.then_some(1), &congruence)
     }
 
     pub(crate) fn validate_transition(
@@ -182,7 +189,9 @@ impl<L: Layout> LayoutCheck<'_, L> {
             ExportPort::Binding(parameter) | ExportPort::PrivateTerminal(parameter) => {
                 (self.layout.parameter(*parameter), &[][..])
             }
-            ExportPort::Cell(path) => (self.layout.parameter(path.index), path.path.as_slice()),
+            ExportPort::Cell(path) | ExportPort::RetainedSlot(path) => {
+                (self.layout.parameter(path.index), path.path.as_slice())
+            }
         };
         self.path(root?, path)
     }
@@ -414,10 +423,10 @@ impl<L: Layout> LayoutCheck<'_, L> {
                             ExportPort::Result(path) => {
                                 path.path.last().is_some_and(|key| key.is_collapsed())
                             }
-                            ExportPort::Cell(path) => {
+                            ExportPort::Cell(path) | ExportPort::RetainedSlot(path) => {
                                 path.path.last().is_some_and(|key| key.is_collapsed())
                             }
-                            ExportPort::Binding(_) | ExportPort::PrivateTerminal(_) => true,
+                            ExportPort::Binding(_) | ExportPort::PrivateTerminal(_) => false,
                         };
                         endpoint.allocation
                             && (endpoint.ty == family.ty
@@ -632,6 +641,7 @@ impl Shape<'_> {
         &self,
         lane: &Lane,
         slots: Option<usize>,
+        congruence: &ProjectionCongruence,
     ) -> Result<(), InfrastructureFailure> {
         if matches!(lane, Lane::Bottom) {
             return Ok(());
@@ -640,15 +650,21 @@ impl Shape<'_> {
         let missing = || allocation_error("typed outcome is missing result descriptors");
         if !lane.is_conjunction() {
             let slots = slots.ok_or_else(undeclared)?;
-            return self.validate_flat_lane(lane, None, &mut Vec::new(), &mut |product, facts| {
-                let count =
-                    self.validate_product(product.components().iter(), slots, facts, false)?;
-                if count == slots {
-                    Ok(())
-                } else {
-                    Err(missing())
-                }
-            });
+            return self.validate_flat_lane(
+                lane,
+                congruence,
+                None,
+                &mut Vec::new(),
+                &mut |product, facts| {
+                    let count =
+                        self.validate_product(product.components().iter(), slots, facts, false)?;
+                    if count == slots {
+                        Ok(())
+                    } else {
+                        Err(missing())
+                    }
+                },
+            );
         }
 
         let factors = lane.flat_factors();
@@ -657,7 +673,7 @@ impl Shape<'_> {
         for factor in &factors {
             // Local syntax and references stay valid even if another factor
             // makes their simultaneous row unreachable.
-            self.validate_flat_lane(factor, None, &mut path, &mut |product, _| {
+            self.validate_flat_lane(factor, congruence, None, &mut path, &mut |product, _| {
                 for component in product.components() {
                     if component.support.0 as usize >= self.support_count {
                         return Err(allocation_error("invalid typed support component"));
@@ -669,12 +685,12 @@ impl Shape<'_> {
                 Ok(())
             })?;
         }
-        let groups = align_factors(&factors, Some(self.ports));
+        let groups = align_factors(&factors, Some((self.ports, congruence)));
         let cursor =
             |group: &[usize]| DecisionCursor::new(group.iter().map(|&index| factors[index]));
         if groups.iter().any(|group| match group.as_slice() {
             [index] => !factors[*index].can_return(),
-            _ => !cursor(group).can_return(),
+            _ => !cursor(group).can_return(congruence),
         }) {
             return Ok(());
         }
@@ -688,20 +704,16 @@ impl Shape<'_> {
             // contribute a constant number of distinct in-range slots.
             let mut cursor = cursor(&group);
             cursor.walk(
+                congruence,
                 cursor.lanes.len(),
                 &mut path,
                 &mut |_| Ok(None),
-                &mut |path, leaves| {
+                &mut |_, leaves, facts| {
                     let components = leaves
                         .iter()
                         .filter_map(|lane| lane.product())
                         .flat_map(Product::components);
-                    let count = self.validate_product(
-                        components,
-                        slots,
-                        &GuardFacts::under(path),
-                        check_supports,
-                    )?;
+                    let count = self.validate_product(components, slots, facts, check_supports)?;
                     if expected.replace(count).is_some_and(|prior| prior != count) {
                         return Err(missing());
                     }
@@ -720,6 +732,7 @@ impl Shape<'_> {
     fn validate_flat_lane(
         &self,
         lane: &Lane,
+        congruence: &ProjectionCongruence,
         earlier: Option<Predicate>,
         path: &mut Vec<Literal>,
         check: &mut impl FnMut(&Product, &GuardFacts) -> Result<(), InfrastructureFailure>,
@@ -727,14 +740,9 @@ impl Shape<'_> {
         match lane {
             Lane::Bottom => Ok(()),
             Lane::Returning(product) => {
-                let mut facts = GuardFacts::default();
-                for &literal in path.iter() {
-                    if !facts.assume(literal) {
-                        return Err(allocation_error(
-                            "returning typed product under a contradictory guard",
-                        ));
-                    }
-                }
+                let facts = congruence.close(path).ok_or_else(|| {
+                    allocation_error("returning typed product under a contradictory guard")
+                })?;
                 check(product, &facts)
             }
             Lane::Decision(test) => {
@@ -747,7 +755,7 @@ impl Shape<'_> {
                 }
                 for (arm, yes) in [(&test.no, false), (&test.yes, true)] {
                     path.push((predicate, yes));
-                    self.validate_flat_lane(arm, Some(predicate), path, check)?;
+                    self.validate_flat_lane(arm, congruence, Some(predicate), path, check)?;
                     path.pop();
                 }
                 Ok(())
@@ -939,7 +947,7 @@ impl Shape<'_> {
         let mut visited = BTreeSet::new();
         let mut pending = Vec::new();
         let mut follow_equal_ancestors = |value, pending: &mut Vec<_>| {
-            for (&(kind, child), &parent) in &facts.parents {
+            for (kind, child, parent) in facts.links() {
                 if kind != IdentityKind::Allocation {
                     continue;
                 }
@@ -1061,7 +1069,7 @@ impl Shape<'_> {
             }
         }
         let mut classes = BTreeMap::new();
-        for &(kind, port) in facts.parents.keys() {
+        for (kind, port, _) in facts.links() {
             if kind != IdentityKind::Cell {
                 continue;
             }
@@ -1136,7 +1144,7 @@ impl Shape<'_> {
                 ObjectRef::Exact(
                     ExportPort::Binding(param) | ExportPort::PrivateTerminal(param),
                 ) => *param < self.parameters.len(),
-                ObjectRef::Exact(ExportPort::Cell(path)) => {
+                ObjectRef::Exact(ExportPort::Cell(path) | ExportPort::RetainedSlot(path)) => {
                     path.index < self.parameters.len()
                         && path.path.iter().all(|selector| !selector.is_collapsed())
                 }
@@ -1149,10 +1157,8 @@ impl Shape<'_> {
                     };
                     match anchor {
                         ExportPort::Result(path) => path.slot < slots && finite(&path.path),
-                        ExportPort::Binding(param) | ExportPort::PrivateTerminal(param) => {
-                            *param < self.parameters.len()
-                        }
-                        ExportPort::Cell(path) => {
+                        ExportPort::Binding(_) | ExportPort::PrivateTerminal(_) => false,
+                        ExportPort::Cell(path) | ExportPort::RetainedSlot(path) => {
                             path.index < self.parameters.len() && finite(&path.path)
                         }
                     }

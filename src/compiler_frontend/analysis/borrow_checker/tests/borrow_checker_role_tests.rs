@@ -1,6 +1,6 @@
 //! Regression tests for mandatory entry-role validation and publication of accepted facts.
 
-use super::{BindingTarget, BorrowCheckReport, BorrowChecker, Role};
+use super::{BindingTarget, BorrowCheckReport, BorrowChecker, EntrySeed, Role};
 use crate::build_system::create_project_modules::compile_project_frontend;
 use crate::builder_surface::BuilderSurface;
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::FieldKey;
@@ -56,7 +56,10 @@ fn both_alias_presentations_reject_a_read_that_the_slot_accepts() {
             function,
             &reachable,
             &layout,
-            seeds,
+            EntrySeed {
+                aliases: seeds,
+                ..EntrySeed::BASELINE
+            },
             &mut BorrowCheckReport::default(),
         )
     };
@@ -111,7 +114,10 @@ pick |holder ~Link| -> Link?:
                         function,
                         &reachable,
                         &layout,
-                        entry.as_slice(),
+                        EntrySeed {
+                            aliases: entry.as_slice(),
+                            ..EntrySeed::BASELINE
+                        },
                         &mut BorrowCheckReport::default(),
                     )
                     .unwrap_or_else(|error| {
@@ -159,7 +165,10 @@ fn only_option_matches_reading_the_payload_conflict_with_an_alias_entry() {
                 function,
                 &reachable,
                 &layout,
-                entry,
+                EntrySeed {
+                    aliases: entry,
+                    ..EntrySeed::BASELINE
+                },
                 &mut BorrowCheckReport::default(),
             )
         };
@@ -302,7 +311,12 @@ io.line([:[result.length()]])
         &paths,
         owner.string_table(),
     );
-    assert_factored_roles_match_oracle(checker, function, true, "generated forwarded disjoint writes");
+    assert_factored_roles_match_oracle(
+        checker,
+        function,
+        true,
+        "generated forwarded disjoint writes",
+    );
 }
 
 fn assert_factored_roles_match_oracle(
@@ -324,17 +338,25 @@ fn assert_factored_roles_match_oracle(
     if let Some(routes) = checker.entry_alias_routes.take() {
         // Inspect the binding actually installed by production, not the role it requested.
         let routes = routes.into_inner();
-        assert_eq!(routes.len(), 4, "{name}: {routes:?}");
-        for (&parameter, pair) in function.params.iter().zip(routes.chunks_exact(2)) {
-            assert!(
-                matches!(
-                    pair,
-                    [
-                        (root, BindingTarget::Link(_)),
-                        (field, BindingTarget::Projected(_, FieldKey::Field(0))),
-                    ] if *root == parameter && *field == parameter
-                ),
-                "{name}: expected a root link and a projected cell for {parameter:?}, got {pair:?}"
+        // The chain observes the result of one retarget through the other
+        // formal, so its two ABI choices are joint. Disjoint writes stay additive.
+        let joint = matches!(name, "entry retarget chain" | "forwarded chain");
+        let presentations = if joint { 3 } else { 1 };
+        assert_eq!(routes.len(), 4 * presentations, "{name}: {routes:?}");
+        for &parameter in &function.params {
+            let mut whole = 0;
+            let mut projected = 0;
+            for &(_, target) in routes.iter().filter(|&&(local, _)| local == parameter) {
+                match target {
+                    BindingTarget::Link(_) => whole += 1,
+                    BindingTarget::Projected(_, FieldKey::Field(0)) => projected += 1,
+                    _ => panic!("{name}: unexpected entry binding for {parameter:?}: {target:?}"),
+                }
+            }
+            assert_eq!(
+                (whole, projected),
+                (presentations, presentations),
+                "{name}: physical entry bindings for {parameter:?}"
             );
         }
     }
@@ -356,7 +378,10 @@ fn assert_factored_roles_match_oracle(
                 function,
                 &reachable,
                 &layout,
-                &seeds,
+                EntrySeed {
+                    aliases: &seeds,
+                    ..EntrySeed::BASELINE
+                },
                 &mut BorrowCheckReport::default(),
             );
             if left == Role::Slot && right == Role::Slot {
@@ -412,10 +437,11 @@ fn two_disjoint_retargets_use_four_extra_runs_without_publishing_anchors() {
             function,
             &reachable,
             &layout,
-            &[],
+            EntrySeed::BASELINE,
             &mut BorrowCheckReport::default(),
         )
-        .unwrap();
+        .unwrap()
+        .expect("canonical entry");
     let mut report = BorrowCheckReport::default();
     let checked = checker
         .validate_function(function, || Some(index), &mut report)
@@ -478,7 +504,7 @@ fn alternative_without_transfer_proof_declines_transfer() {
                 },
             );
         }
-        BorrowChecker::merge_role_facts(&mut base, alt);
+        BorrowChecker::merge_entry_facts(&mut base, alt);
         assert_eq!(base.value_facts[&value].optional_transfer, expected);
     }
 }
@@ -508,7 +534,7 @@ fn alternatives_union_fact_keys_and_written_roots() {
         .insert(extra, StatementBorrowFact::default());
     alt.terminator_facts
         .insert(block, TerminatorBorrowFact::default());
-    BorrowChecker::merge_role_facts(&mut base, alt);
+    BorrowChecker::merge_entry_facts(&mut base, alt);
     assert_eq!(
         base.statement_facts[&common].written_roots,
         [LocalId(1), LocalId(2)]
@@ -549,7 +575,7 @@ fn only_presentations_executing_the_terminator_vote_on_advisory_drops() {
             .terminator_facts
             .insert(block, TerminatorBorrowFact::default());
     }
-    BorrowChecker::merge_role_facts(&mut base, first);
+    BorrowChecker::merge_entry_facts(&mut base, first);
     assert_eq!(base.advisory_drop_sites[&shared][0].locals, [LocalId(1)]);
     assert_eq!(
         base.advisory_drop_sites[&baseline_only][0].locals,
@@ -563,6 +589,6 @@ fn only_presentations_executing_the_terminator_vote_on_advisory_drops() {
     without_candidate
         .terminator_facts
         .insert(alternative_only, TerminatorBorrowFact::default());
-    BorrowChecker::merge_role_facts(&mut base, without_candidate);
+    BorrowChecker::merge_entry_facts(&mut base, without_candidate);
     assert!(!base.advisory_drop_sites.contains_key(&alternative_only));
 }

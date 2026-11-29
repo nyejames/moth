@@ -766,6 +766,7 @@ probe || -> String:\n\
             facts
                 .success
                 .visit_compatible(
+                    &typed::guard::ProjectionCongruence::new(&facts.ports),
                     |_| Ok::<_, std::convert::Infallible>(None),
                     |_, product| {
                         for post in product
@@ -995,7 +996,7 @@ probe |item ~Pair|:
         }
         let before = input.state.clone();
         let mut matched =
-                crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_match::match_call_actuals(&input, &entries, &[ty], &[], &lane, false)
+                crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_match::match_call_actuals(&input, &entries, typed::guard::ProjectionCongruence::empty(), &[ty], &[], &lane, false)
                     .unwrap();
         assert_eq!(matched.len(), 1);
         let mut components = matched.pop().unwrap().components;

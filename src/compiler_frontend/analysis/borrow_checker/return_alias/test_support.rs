@@ -133,6 +133,7 @@ pub(super) fn facts<'a>(
 
 pub(super) fn for_each_post(lane: &Lane, mut visit: impl FnMut(&Post)) {
     lane.visit_compatible(
+        crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::empty(),
         |_| Ok::<_, Infallible>(None),
         |_, product| {
             for post in product

@@ -386,6 +386,60 @@ fn substituted_guard_factors_share_partial_actuals_for_reach_and_permissions() {
 }
 
 #[test]
+fn one_named_cell_has_one_partial_payload_in_every_call_lane() {
+    use typed::{
+        PortId,
+        guard::{Guard, IdentityKind, Predicate},
+    };
+
+    let (state, [holder, other, known, unresolved]) = parameter_allocations::<4>();
+    let partial = |holder| EntryCapture {
+        address: Some(
+            AddressSet::from_cells(
+                [CellId::Projected(holder, FieldKey::Field(0))],
+                Coverage::Complete,
+            )
+            .with_singleton_proof(),
+        ),
+        ..typed_test_allocation(known, Coverage::Partial)
+    };
+    let equal = |port| Predicate::Equal(IdentityKind::Allocation, PortId(port), PortId(2));
+    // Canonicalising an all-equal guard can name the two partial ports directly.
+    let basis = [
+        Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1)),
+        equal(0),
+        equal(1),
+    ];
+    for (second_holder, truth, expected) in [
+        (holder, true, true),
+        (holder, false, false),
+        (other, false, true),
+    ] {
+        let entries = [
+            partial(holder),
+            partial(second_holder),
+            typed_test_allocation(unresolved, Coverage::Complete),
+        ];
+        let input = typed_test_input(&state, &entries);
+        let lane = Lane::guarded(
+            Guard::new([(equal(0), true), (equal(1), truth)]).unwrap(),
+            Product::default(),
+        );
+        assert_eq!(
+            !match_typed_lane(&input, &lane).unwrap().is_empty(),
+            expected
+        );
+        let mut returned = false;
+        visit_sparse_tuples(&input, &lane, &basis, None, |_, _| {
+            returned = true;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(returned, expected);
+    }
+}
+
+#[test]
 fn collapsed_elements_do_not_prove_a_guarded_cell_equality() {
     use typed::{
         PortId, ScalarSource, ValueSource,

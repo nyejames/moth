@@ -204,6 +204,8 @@ pub(crate) enum FrontendCounter {
     BorrowOptionalTransferOverlapCalls,
     BorrowEntryRoleAlternativeRuns,
     BorrowEntryRoleAlternativeBlockVisits,
+    BorrowEntryIdentityAlternativeRuns,
+    BorrowEntryIdentityAlternativeBlockVisits,
     ConvergenceInitialBaseBorrowPasses,
     ConvergenceBaseBorrowPasses,
     ConvergenceGeneratedSidecarBorrowPasses,
@@ -517,6 +519,8 @@ mod detailed {
     static BORROW_OPTIONAL_TRANSFER_OVERLAP_CALLS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ENTRY_ROLE_ALTERNATIVE_RUNS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ENTRY_ROLE_ALTERNATIVE_BLOCK_VISITS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ENTRY_IDENTITY_ALTERNATIVE_RUNS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ENTRY_IDENTITY_ALTERNATIVE_BLOCK_VISITS: AtomicUsize = AtomicUsize::new(0);
     static CONVERGENCE_INITIAL_BASE_BORROW_PASSES: AtomicUsize = AtomicUsize::new(0);
     static CONVERGENCE_BASE_BORROW_PASSES: AtomicUsize = AtomicUsize::new(0);
     static CONVERGENCE_GENERATED_SIDECAR_BORROW_PASSES: AtomicUsize = AtomicUsize::new(0);
@@ -827,6 +831,8 @@ mod detailed {
             FrontendCounter::BorrowOptionalTransferOverlapCalls,
             FrontendCounter::BorrowEntryRoleAlternativeRuns,
             FrontendCounter::BorrowEntryRoleAlternativeBlockVisits,
+            FrontendCounter::BorrowEntryIdentityAlternativeRuns,
+            FrontendCounter::BorrowEntryIdentityAlternativeBlockVisits,
             FrontendCounter::ConvergenceInitialBaseBorrowPasses,
             FrontendCounter::ConvergenceBaseBorrowPasses,
             FrontendCounter::ConvergenceGeneratedSidecarBorrowPasses,
@@ -1170,6 +1176,12 @@ mod detailed {
             FrontendCounter::BorrowEntryRoleAlternativeRuns => &BORROW_ENTRY_ROLE_ALTERNATIVE_RUNS,
             FrontendCounter::BorrowEntryRoleAlternativeBlockVisits => {
                 &BORROW_ENTRY_ROLE_ALTERNATIVE_BLOCK_VISITS
+            }
+            FrontendCounter::BorrowEntryIdentityAlternativeRuns => {
+                &BORROW_ENTRY_IDENTITY_ALTERNATIVE_RUNS
+            }
+            FrontendCounter::BorrowEntryIdentityAlternativeBlockVisits => {
+                &BORROW_ENTRY_IDENTITY_ALTERNATIVE_BLOCK_VISITS
             }
 
             FrontendCounter::ConvergenceInitialBaseBorrowPasses => {
@@ -1634,6 +1646,12 @@ mod detailed {
             FrontendCounter::BorrowEntryRoleAlternativeRuns => "borrow_entry_role_alternative_runs",
             FrontendCounter::BorrowEntryRoleAlternativeBlockVisits => {
                 "borrow_entry_role_alternative_block_visits"
+            }
+            FrontendCounter::BorrowEntryIdentityAlternativeRuns => {
+                "borrow_entry_identity_alternative_runs"
+            }
+            FrontendCounter::BorrowEntryIdentityAlternativeBlockVisits => {
+                "borrow_entry_identity_alternative_block_visits"
             }
 
             FrontendCounter::ConvergenceInitialBaseBorrowPasses => {

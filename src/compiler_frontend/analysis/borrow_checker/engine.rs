@@ -10,9 +10,9 @@ use super::return_alias::index::SparseFunction;
 use super::return_alias::support::ProjectedSupport;
 #[cfg(test)]
 use super::state::allocation_layer::bindings::BindingTarget;
-use super::state::allocation_layer::identity::{AllocId, CellId};
 #[cfg(test)]
 use super::state::allocation_layer::identity::WrapperId;
+use super::state::allocation_layer::identity::{AllocId, CellId};
 use super::state::layout::{FunctionLayout, OrderKey};
 use super::state::store::TypedStore;
 use super::state::{BorrowState, LocalState};
@@ -54,7 +54,7 @@ use crate::compiler_frontend::hir::utils::try_for_each_terminator_target;
 use crate::compiler_frontend::instrumentation::add_frontend_counter_lazy;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
-use crate::compiler_frontend::public_call_summary::typed::guard::Role;
+use crate::compiler_frontend::public_call_summary::typed::guard::{GuardFacts, Role};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 #[cfg(feature = "detailed_timers")]
@@ -84,6 +84,21 @@ pub(super) struct SparseEvaluation {
     pub retained: BTreeSet<usize>,
     pub permissions:
         BTreeSet<crate::compiler_frontend::public_call_summary::typed::PermissionTarget>,
+}
+
+#[derive(Default)]
+struct EntrySeed<'a> {
+    aliases: &'a [(usize, usize, Role)],
+    identity: Option<(&'a SparseFunction, &'a GuardFacts)>,
+    publish_snapshots: bool,
+}
+
+impl EntrySeed<'_> {
+    const BASELINE: Self = Self {
+        aliases: &[],
+        identity: None,
+        publish_snapshots: true,
+    };
 }
 
 #[derive(Default)]
@@ -444,58 +459,71 @@ impl<'a> BorrowChecker<'a> {
     ) -> Result<FunctionBorrowSummary, BorrowCheckError> {
         let reachable_blocks = self.collect_reachable_blocks(function)?;
         let index = index();
+        if index.is_none() && !function.params.is_empty() {
+            return Err(self.diagnostics.internal_error(format!(
+                "borrow validation has no fresh entry plan for '{}'",
+                self.diagnostics.function_name(function.id)
+            )));
+        }
         let mut layout =
             self.build_function_layout_with_index(function, &reachable_blocks, index)?;
-        let role_parameters = if layout.has_mutable_formals {
-            index
-                .ok_or_else(|| {
-                    self.diagnostics.internal_error(format!(
-                        "borrow validation has no fresh entry-role index for '{}'",
-                        self.diagnostics.function_name(function.id)
-                    ))
-                })?
-                .validation_parameters()
-        } else {
-            &[]
-        };
+        let alternatives = index.filter(|index| index.has_validation_entries());
 
         // Stage facts only when separate presentations need to be merged.
-        let mut staged = (!role_parameters.is_empty()).then(|| {
+        let mut staged = alternatives.map(|index| {
             layout.append_entry_anchors(
-                role_parameters
+                index
+                    .validation_parameters()
                     .iter()
                     .map(|&parameter| function.params[parameter]),
             );
             BorrowCheckReport::default()
         });
-        let mut summary = self.analyze_presentation(
-            function,
-            &reachable_blocks,
-            &layout,
-            &[],
-            staged.as_mut().unwrap_or(&mut *report),
-        )?;
-        if let Some(mut base) = staged {
-            for (anchor, &parameter) in role_parameters.iter().enumerate() {
-                for role in [Role::WholeAlias, Role::ProjectedAlias] {
-                    let mut alternative = BorrowCheckReport::default();
-                    let work = self.analyze_presentation(
-                        function,
-                        &reachable_blocks,
-                        &layout,
-                        &[(anchor, parameter, role)],
-                        &mut alternative,
-                    )?;
+        let mut summary = self
+            .analyze_presentation(
+                function,
+                &reachable_blocks,
+                &layout,
+                EntrySeed::BASELINE,
+                staged.as_mut().unwrap_or(&mut *report),
+            )?
+            .expect("the canonical entry has no cross-formal authority restriction");
+        if let Some((index, mut base)) = alternatives.zip(staged) {
+            index.visit_validation_entries(function, |entry| {
+                let mut alternative = BorrowCheckReport::default();
+                let Some(work) = self.analyze_presentation(
+                    function,
+                    &reachable_blocks,
+                    &layout,
+                    EntrySeed {
+                        aliases: entry.aliases,
+                        identity: Some((index, entry.identity)),
+                        publish_snapshots: false,
+                    },
+                    &mut alternative,
+                )?
+                else {
+                    return Ok(());
+                };
+                if !entry.aliases.is_empty() {
                     add_frontend_counter(FrontendCounter::BorrowEntryRoleAlternativeRuns, 1);
                     add_frontend_counter(
                         FrontendCounter::BorrowEntryRoleAlternativeBlockVisits,
                         work.worklist_iterations,
                     );
-                    summary.worklist_iterations += work.worklist_iterations;
-                    Self::merge_presentation_stats(&mut base.stats, &alternative.stats);
-                    Self::merge_role_facts(&mut base.analysis, alternative.analysis);
                 }
-            }
+                if entry.equal_alternative {
+                    add_frontend_counter(FrontendCounter::BorrowEntryIdentityAlternativeRuns, 1);
+                    add_frontend_counter(
+                        FrontendCounter::BorrowEntryIdentityAlternativeBlockVisits,
+                        work.worklist_iterations,
+                    );
+                }
+                summary.worklist_iterations += work.worklist_iterations;
+                Self::merge_presentation_stats(&mut base.stats, &alternative.stats);
+                Self::merge_entry_facts(&mut base.analysis, alternative.analysis);
+                Ok(())
+            })?;
 
             // Only accepted facts leave the staged report; its snapshots are baseline-only.
             Self::merge_presentation_stats(&mut report.stats, &base.stats);
@@ -554,7 +582,15 @@ impl<'a> BorrowChecker<'a> {
         let function = &self.module.functions[function_index];
         let reachable_blocks = self.collect_reachable_blocks(function)?;
         let layout = self.build_function_layout(function, &reachable_blocks)?;
-        self.analyze_presentation(function, &reachable_blocks, &layout, &[], report)
+        Ok(self
+            .analyze_presentation(
+                function,
+                &reachable_blocks,
+                &layout,
+                EntrySeed::BASELINE,
+                report,
+            )?
+            .expect("the canonical entry has no cross-formal authority restriction"))
     }
 
     fn analyze_presentation(
@@ -562,9 +598,9 @@ impl<'a> BorrowChecker<'a> {
         function: &HirFunction,
         reachable_blocks: &[BlockId],
         layout: &FunctionLayout,
-        entry_roles: &[(usize, usize, Role)],
+        seed: EntrySeed<'_>,
         report: &mut BorrowCheckReport,
-    ) -> Result<FunctionBorrowSummary, BorrowCheckError> {
+    ) -> Result<Option<FunctionBorrowSummary>, BorrowCheckError> {
         let visible_locals_by_block = &layout.visible_locals_by_block;
         let transfer_context = self.transfer_context(function.id);
 
@@ -604,7 +640,7 @@ impl<'a> BorrowChecker<'a> {
         if let Some(mask) = visible_locals_by_block.get(&function.entry) {
             initial_state.kill_invisible(mask);
         }
-        for &(anchor, parameter, role) in entry_roles {
+        for &(anchor, parameter, role) in seed.aliases {
             let local = layout
                 .index_of(function.params[parameter])
                 .expect("validated parameter");
@@ -625,6 +661,18 @@ impl<'a> BorrowChecker<'a> {
                 );
             }
         }
+        if let Some((index, facts)) = seed.identity {
+            let view = OperationView::from_layout(layout);
+            if index.seed_entry_allocations(self, function, view, &mut initial_state, facts)?
+                && !index.entry_permissions_admit(self, function, view, &initial_state)?
+            {
+                // A verified guarded boundary obligation rules out this
+                // synthetic entry before the actual caller enters the body.
+                return Ok(None);
+            }
+        }
+        #[cfg(not(any(test, feature = "show_borrow_checker")))]
+        let _ = seed.publish_snapshots;
         in_states.insert(function.entry, initial_state);
 
         let mut worklist = ForwardWorklist::new(function.entry, &layout.block_successors);
@@ -671,7 +719,7 @@ impl<'a> BorrowChecker<'a> {
                     continue;
                 };
                 #[cfg(any(test, feature = "show_borrow_checker"))]
-                if entry_roles.is_empty() {
+                if seed.publish_snapshots {
                     report
                         .analysis
                         .block_entry_states
@@ -695,7 +743,7 @@ impl<'a> BorrowChecker<'a> {
                 &mut output_state,
                 &mut value_fact_buffer,
                 #[cfg(any(test, feature = "show_borrow_checker"))]
-                entry_roles.is_empty(),
+                seed.publish_snapshots,
             )?;
             self.merge_block_stats(&mut report.stats, &block_stats);
             summary.mutable_call_sites += block_stats.mutable_call_sites;
@@ -727,7 +775,7 @@ impl<'a> BorrowChecker<'a> {
                 final_value_facts_by_block.insert(block_id, value_facts.collect());
             }
             #[cfg(any(test, feature = "show_borrow_checker"))]
-            if consume_states && entry_roles.is_empty() {
+            if consume_states && seed.publish_snapshots {
                 report
                     .analysis
                     .block_exit_states
@@ -955,7 +1003,7 @@ impl<'a> BorrowChecker<'a> {
         // Borrow-state snapshots support developer presentation only; downstream analyses use
         // the immutable semantic facts and fixed-point states above.
         #[cfg(any(test, feature = "show_borrow_checker"))]
-        if entry_roles.is_empty() {
+        if seed.publish_snapshots {
             for block_id in reachable_blocks {
                 if let Some(state) = in_states.get(block_id) {
                     report
@@ -972,10 +1020,10 @@ impl<'a> BorrowChecker<'a> {
             }
         }
 
-        Ok(summary)
+        Ok(Some(summary))
     }
 
-    fn merge_role_facts(base: &mut BorrowAnalysis, alt: BorrowAnalysis) {
+    fn merge_entry_facts(base: &mut BorrowAnalysis, alt: BorrowAnalysis) {
         for (id, fact) in alt.statement_facts {
             match base.statement_facts.entry(id) {
                 Entry::Occupied(mut entry) => union_statement_fact(entry.get_mut(), &fact),

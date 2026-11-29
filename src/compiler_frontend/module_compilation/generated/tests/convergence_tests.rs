@@ -195,6 +195,7 @@ fn lane_has_post_for(
     mut predicate: impl FnMut(&Post) -> bool,
 ) -> bool {
     lane.visit_compatible(
+        crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::empty(),
         |test| Ok(observe(test)),
         |_, product| {
             if product

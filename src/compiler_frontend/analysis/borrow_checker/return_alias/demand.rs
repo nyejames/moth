@@ -4,7 +4,9 @@
 #[path = "tests/demand.rs"]
 mod tests;
 
-use super::super::metadata::collect_terminator_loaded_locals;
+use super::super::metadata::{
+    collect_terminator_loaded_locals, for_each_statement_read, for_each_terminator_read,
+};
 #[cfg(any(test, feature = "benchmark_counters"))]
 use super::index::IndexCounts;
 use super::index::{
@@ -14,8 +16,9 @@ use super::index::{
 use super::is_heap;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::InlineVec;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::access::collection::{
-    call_member_result, call_member_writes,
+    CallStorage, call_member_result, call_member_writes,
 };
+use crate::compiler_frontend::analysis::borrow_checker::transfer::access::overlap::PlaceUse;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics::{
     BorrowedCall, CallReturns,
 };
@@ -30,11 +33,11 @@ use crate::compiler_frontend::hir::hir_side_table::{
 };
 use crate::compiler_frontend::hir::ids::{BlockId, FieldId, FunctionId, HirValueId, LocalId};
 use crate::compiler_frontend::hir::places::HirPlace;
-use crate::compiler_frontend::hir::statements::HirWriteTarget;
-use crate::compiler_frontend::hir::terminators::HirTerminator;
+use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
+use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 use crate::compiler_frontend::public_call_summary::typed::{
     EntryPort, PortId, ReachKind, SupportId,
-    guard::{IdentityKind, Predicate},
+    guard::{IdentityKind, Predicate, ProjectionCongruence},
 };
 use crate::compiler_frontend::public_call_summary::{CallField, PublicCallParameterAccess};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -121,6 +124,43 @@ macro_rules! count_index_work {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum ValidationAccess {
+    Read,
+    ReadGraph,
+    Replace,
+    Mutate,
+    MutateGraph,
+}
+
+impl ValidationAccess {
+    fn writes(self) -> bool {
+        matches!(self, Self::Replace | Self::Mutate | Self::MutateGraph)
+    }
+}
+
+impl From<PlaceUse> for ValidationAccess {
+    fn from(usage: PlaceUse) -> Self {
+        match usage {
+            PlaceUse::Read => Self::ReadGraph,
+            PlaceUse::ReadDiscriminant | PlaceUse::ReadEntries => Self::Read,
+            PlaceUse::Mutate { deep: true } => Self::MutateGraph,
+            PlaceUse::Mutate { deep: false } | PlaceUse::WriteEntries | PlaceUse::Acquire => {
+                Self::Mutate
+            }
+            PlaceUse::Replace => Self::Replace,
+        }
+    }
+}
+
+#[derive(Default)]
+struct AccessSites {
+    readers: InlineVec<usize>,
+    writers: InlineVec<usize>,
+}
+
+type ValidationAccesses = BTreeMap<(TypeId, Option<CallField>), BTreeMap<EntryPort, AccessSites>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum DemandKind {
     Value,
     Route,
@@ -128,6 +168,7 @@ pub(super) enum DemandKind {
     Cell,
     Retarget,
     Reach(ReachKind),
+    Validation(ValidationAccess),
 }
 
 impl DemandKind {
@@ -202,7 +243,7 @@ pub(super) fn whole_write_can_retarget(
         }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Supports(Vec<usize>);
 
 impl Supports {
@@ -273,6 +314,7 @@ pub(super) struct DemandBuilder<'a, 'module> {
     ports: Vec<EntryPort>,
     port_index: FxHashMap<EntryPort, PortId>,
     port_nodes: Vec<usize>,
+    validation_accesses: ValidationAccesses,
     // Match locations by the containing allocation's type and the selector,
     // not by the type of what was previously stored there.
     selector_index: BTreeMap<(TypeId, CallField), BTreeMap<PortId, Vec<usize>>>,
@@ -303,6 +345,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             checker,
             callees,
             call_contracts: Vec::with_capacity(snapshot.calls.len()),
+            validation_accesses: BTreeMap::new(),
             declaration_routes,
             call_sources: FxHashMap::default(),
             call_inputs: FxHashMap::default(),
@@ -401,11 +444,19 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             // A recursive layout tail is a typed reach family, not a
             // new coordinate each time this path crosses a call or loop.
             place.path = place.path[..prefix].into();
-            kind = DemandKind::Reach(if kind.writes() {
-                ReachKind::EntryStructure
+            kind = if let DemandKind::Validation(access) = kind {
+                DemandKind::Validation(if access.writes() {
+                    ValidationAccess::MutateGraph
+                } else {
+                    ValidationAccess::ReadGraph
+                })
             } else {
-                ReachKind::Referent
-            });
+                DemandKind::Reach(if kind.writes() {
+                    ReachKind::EntryStructure
+                } else {
+                    ReachKind::Referent
+                })
+            };
         }
         match self.local_nodes.entry((place, kind)) {
             Entry::Occupied(entry) => {
@@ -450,6 +501,10 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
     }
 
     fn entry(&mut self, param: usize, place: &IndexedPlace, kind: DemandKind, node: usize) {
+        if let DemandKind::Validation(access) = kind {
+            self.record_validation_access(param, place, access, node);
+            return;
+        }
         let path = place.path.as_ref();
         let mut ty = self.checker.local_types[&place.local];
         let access =
@@ -582,13 +637,88 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
     }
 
+    fn record_validation_access(
+        &mut self,
+        parameter: usize,
+        place: &IndexedPlace,
+        access: ValidationAccess,
+        node: usize,
+    ) {
+        let mut ty = self.checker.local_types[&place.local];
+        let record = |this: &mut Self, ty, path: &[CallField], field, writes| {
+            let location = EntryPort::Value {
+                parameter,
+                path: path.into(),
+            };
+            let sites = this
+                .validation_accesses
+                .entry((ty, field))
+                .or_default()
+                .entry(location)
+                .or_default();
+            if writes {
+                sites.writers.push(node);
+            } else {
+                sites.readers.push(node);
+            }
+        };
+        for (depth, &field) in place.path.iter().enumerate() {
+            let path = &place.path[..depth];
+            if field.is_collapsed() {
+                // A collapsed path observes its family holder, not the
+                // equality of any two arbitrary member occurrences.
+                record(self, ty, path, None, access.writes());
+                return;
+            }
+            let changes_cell = access == ValidationAccess::Replace && depth + 1 == place.path.len();
+            record(self, ty, path, Some(field), changes_cell);
+            if changes_cell {
+                // A live read of the aggregate also observes its changed field.
+                record(self, ty, path, None, true);
+                return;
+            }
+            ty = field
+                .type_child(ty, self.checker.type_environment)
+                .expect("validated access path");
+        }
+        if access != ValidationAccess::Replace
+            && classify_hir_type(ty, self.checker.type_environment)
+                .is_ok_and(|shape| shape.has_in_place_mutation_surface())
+        {
+            record(self, ty, &place.path, None, access.writes());
+        }
+        if matches!(
+            access,
+            ValidationAccess::ReadGraph | ValidationAccess::MutateGraph
+        ) {
+            // A live aggregate operand observes its readable graph. A user
+            // call through a mutable operand can touch its writable graph.
+            // Named descendants are coordinates; collapsed members are not.
+            for (child, paths) in self.typed_routes(ty).iter() {
+                if !classify_hir_type(*child, self.checker.type_environment)
+                    .is_ok_and(|shape| shape.has_in_place_mutation_surface())
+                {
+                    continue;
+                }
+                for path in paths {
+                    if !path.is_empty() && !path.iter().any(|field| field.is_collapsed()) {
+                        let path = join_selectors(&place.path, path);
+                        record(self, *child, &path, None, access.writes());
+                    }
+                }
+            }
+        }
+    }
+
     fn visit_place(&mut self, place: IndexedPlace, kind: DemandKind, node: usize) {
         if let Some(&param) = self.parameter_indices.get(&place.local) {
             self.entry(param, &place, kind, node);
         }
         self.demand_stored_sources(&place, kind, node);
         let definitions = self.snapshot.definitions.get(&place.local);
-        if let Some(definitions) = definitions {
+        if !matches!(kind, DemandKind::Validation(_))
+            && let Some(definitions) = definitions
+        {
             for &(site, _) in definitions {
                 count_index_work!(self.counts.reverse_visits += 1);
                 self.sites.entry(site).or_default().push(node);
@@ -618,12 +748,11 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 if let Some(predecessor) = source.predecessor(&place.path) {
                     self.demand_predecessor(predecessor, kind, node);
                     if let Input::Member(receiver) = source {
-                        self.demand_value(
-                            receiver,
-                            &[],
-                            DemandKind::Reach(ReachKind::Referent),
-                            node,
-                        );
+                        let referent = match kind {
+                            DemandKind::Validation(_) => kind,
+                            _ => DemandKind::Reach(ReachKind::Referent),
+                        };
+                        self.demand_value(receiver, &[], referent, node);
                     }
                 } else if let Input::CallResult(call, slot) = source {
                     self.demand_call_result(call, slot, &place, kind, node);
@@ -737,6 +866,14 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
     }
 
+    fn connect_validation_site(&mut self, node: usize, site: IndexedSite) {
+        if let Some(nodes) = self.sites.get(&site) {
+            for &effect in nodes {
+                self.supports.couple(node, effect);
+            }
+        }
+    }
+
     fn demand_call_result(
         &mut self,
         call_index: usize,
@@ -747,6 +884,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
     ) {
         let call = &self.snapshot.calls[call_index];
         let projected = self.projected_local_call(call_index);
+        let validation = matches!(kind, DemandKind::Validation(_));
         if let Some(&reach) = self.reach_sites.get(&call.site) {
             self.couple(node, reach);
         }
@@ -757,7 +895,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                         self.supports.couple(node, other);
                     }
                 }
-                self.call_components.push((call.site, selected, node));
+                if !validation {
+                    self.call_components.push((call.site, selected, node));
+                }
             }
         } else {
             if let Some(effects) = self.sites.get(&call.site) {
@@ -766,7 +906,8 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     self.supports.couple(node, effect);
                 }
             }
-            if let CallTarget::Local(target) = call.target
+            if !validation
+                && let CallTarget::Local(target) = call.target
                 && let Some(&callee_support) = self
                     .callees
                     .get(target)
@@ -806,7 +947,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 if matches!(call.target, CallTarget::Local(_)) {
                     if projected.is_none() && reach != ReachKind::Cell {
                         for &actual in call.args {
-                            self.demand_value(actual, &[], DemandKind::Reach(reach), node);
+                            let demand = if validation {
+                                kind
+                            } else {
+                                DemandKind::Reach(reach)
+                            };
+                            self.demand_value(actual, &[], demand, node);
                         }
                     }
                 } else {
@@ -842,7 +988,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         reach: ReachKind,
         node: usize,
     ) {
-        self.demand_value(actual, &[], DemandKind::Reach(reach), node);
+        let root = if matches!(kind, DemandKind::Validation(_)) {
+            kind
+        } else {
+            DemandKind::Reach(reach)
+        };
+        self.demand_value(actual, &[], root, node);
         // An opaque whole-argument alias provides no construction route.
         // Its selectors can only be refined when the result has the same type.
         if !result.path.is_empty()
@@ -862,7 +1013,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
     ) {
         let path = join_selectors(&[CallField::Elem], tail);
         self.demand_value_path(receiver, path, kind, node);
-        self.demand_value(receiver, &[], DemandKind::Reach(ReachKind::Referent), node);
+        let holder = if matches!(kind, DemandKind::Validation(_)) {
+            kind
+        } else {
+            DemandKind::Reach(ReachKind::Referent)
+        };
+        self.demand_value(receiver, &[], holder, node);
     }
 
     fn constructed_field(&mut self, value: HirValueId, selector: CallField) -> Option<HirValueId> {
@@ -895,7 +1051,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             ValuePredecessor::Load(place) => self.demand_place(place, kind, node),
             ValuePredecessor::Copy(place) => {
                 let source = self.place_path(place, tail);
-                self.demand_place(source, DemandKind::Value, node);
+                let kind = if matches!(kind, DemandKind::Validation(_)) {
+                    kind
+                } else {
+                    DemandKind::Value
+                };
+                self.demand_place(source, kind, node);
             }
             ValuePredecessor::Selected(value, path) => {
                 self.demand_value_path(value, path, kind, node);
@@ -918,10 +1079,26 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     return;
                 }
                 for child in expressions.child_values(value) {
-                    self.demand_value(child, &[], DemandKind::Value, node);
+                    let kind = if matches!(kind, DemandKind::Validation(_)) {
+                        kind
+                    } else {
+                        DemandKind::Value
+                    };
+                    self.demand_value(child, &[], kind, node);
                 }
             }
-            ValuePredecessor::None => {}
+            ValuePredecessor::None => {
+                if let DemandKind::Validation(_) = kind {
+                    for child in expressions.child_values(value) {
+                        self.demand_value(
+                            child,
+                            &[],
+                            DemandKind::Validation(ValidationAccess::ReadGraph),
+                            node,
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -1069,6 +1246,142 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 self.result_nodes.insert((error, slot), node);
             }
             self.observe(Observation::Value(value), node);
+        }
+    }
+
+    fn collect_validation_roots(&mut self, transfer: &SparseTransferIndex) {
+        if self.snapshot.function.params.is_empty() {
+            return;
+        }
+        let expressions = &self.checker.module.expressions;
+        let mutable_alias = |local, value| {
+            transfer.mutable[transfer.local_indices[&local]]
+                && expressions.expression(value).value_kind == ValueKind::Place
+        };
+        let may_mutate = !self.snapshot.writes.is_empty()
+            || self
+                .snapshot
+                .maps
+                .iter()
+                .any(|&(_, op, _, _)| op.requires_mutable_receiver())
+            || self
+                .snapshot
+                .calls
+                .iter()
+                .zip(&self.call_contracts)
+                .any(|(call, contract)| {
+                    (0..call.args.len()).any(|index| contract.is_mutable(index))
+                })
+            || self.snapshot.definitions.iter().any(|(&local, sources)| {
+                sources.iter().any(|&(_, input)| match input {
+                    Input::Value(value) => mutable_alias(local, value),
+                    _ => false,
+                })
+            });
+        if !may_mutate {
+            return;
+        }
+
+        let read = DemandKind::Validation(ValidationAccess::ReadGraph);
+        let mutate = DemandKind::Validation(ValidationAccess::Mutate);
+        for &(site, place, _) in &self.snapshot.writes {
+            let node = self.supports.insert();
+            self.connect_validation_site(node, site);
+            self.demand_place(
+                self.place_path(place, &[]),
+                DemandKind::Validation(ValidationAccess::Replace),
+                node,
+            );
+        }
+        for (position, call) in self.snapshot.calls.iter().enumerate() {
+            let node = self.supports.insert();
+            let storage = CallStorage::for_target(call.target);
+            for (parameter, &arg) in call.args.iter().enumerate() {
+                let usage = storage.argument_usage(
+                    parameter,
+                    self.call_contracts[position].is_mutable(parameter),
+                );
+                let kind = DemandKind::Validation(usage.into());
+                self.demand_value(arg, &[], kind, node);
+            }
+            if let CallTarget::Local(target) = call.target
+                && let Some(callee) = self.callees.get(target)
+            {
+                // A local call's authored writes can change a sibling route
+                // that this body observes, even when it returns no value.
+                for ((parameter, path, kind), &support) in &callee.envelope {
+                    let access = match kind {
+                        DemandKind::Cell | DemandKind::Retarget => {
+                            DemandKind::Validation(ValidationAccess::Replace)
+                        }
+                        DemandKind::Reach(ReachKind::EntryStructure) => mutate,
+                        _ => continue,
+                    };
+                    let observer = self.supports.insert();
+                    for &(site, owner, other) in &self.call_components {
+                        if site == call.site && support == owner {
+                            self.supports.couple(observer, other);
+                        }
+                    }
+                    self.demand_value(call.args[*parameter], path, access, observer);
+                }
+            }
+        }
+        for &(_, op, receiver, args) in &self.snapshot.maps {
+            let node = self.supports.insert();
+            let usage =
+                CallStorage::for_map_op(op).argument_usage(0, op.requires_mutable_receiver());
+            self.demand_value(receiver, &[], DemandKind::Validation(usage.into()), node);
+            for &arg in args {
+                self.demand_value(arg, &[], read, node);
+            }
+        }
+        for block in &self.snapshot.blocks {
+            let block = &self.checker.module.blocks[self.checker.block_index_by_id[block]];
+            for statement in &block.statements {
+                match statement.kind {
+                    HirStatementKind::Write {
+                        target: HirWriteTarget::DefineLocal(local),
+                        value,
+                    } if mutable_alias(local, value) => {
+                        let node = self.supports.insert();
+                        self.demand_value(value, &[], mutate, node);
+                    }
+                    HirStatementKind::ReserveCallOperand { operand, .. } => {
+                        // The operand itself is indexed with its dispatch
+                        // access mode; this is not a second shared read.
+                        if let HirExpressionKind::Load(place) | HirExpressionKind::Copy(place) =
+                            expressions.expression(operand).kind
+                        {
+                            let mut indexes = expressions.place_index_values(place).peekable();
+                            if indexes.peek().is_some() {
+                                let node = self.supports.insert();
+                                for index in indexes {
+                                    self.demand_value(index, &[], read, node);
+                                }
+                            }
+                        }
+                    }
+                    HirStatementKind::Call { .. } | HirStatementKind::MapOp { .. } => {}
+                    _ => for_each_statement_read(expressions, statement, |value| {
+                        let node = self.supports.insert();
+                        self.demand_value(value, &[], read, node);
+                    }),
+                }
+            }
+            if !matches!(
+                block.terminator,
+                HirTerminator::Invoke {
+                    operation: HirFallibleOperation::Call { .. }
+                        | HirFallibleOperation::MapOp { .. },
+                    ..
+                } | HirTerminator::NeverCall { .. }
+            ) {
+                for_each_terminator_read(expressions, &block.terminator, |value| {
+                    let node = self.supports.insert();
+                    self.demand_value(value, &[], read, node);
+                });
+            }
         }
     }
 
@@ -1304,7 +1617,11 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             return;
         }
         self.visit_stored_sources(place, |builder, site, input, _| {
-            builder.sites.entry(site).or_default().push(node);
+            if matches!(kind, DemandKind::Validation(_)) {
+                builder.connect_validation_site(node, site);
+            } else {
+                builder.sites.entry(site).or_default().push(node);
+            }
             builder.demand_predecessor(input, kind, node);
         });
     }
@@ -1478,7 +1795,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
 
     // These incidences conservatively couple supports. Admitting a resolved
     // presentation uses the transfer's typed footprint overlap, not these buckets.
-    fn connect_compatibility(&mut self) -> Vec<Predicate> {
+    fn connect_compatibility(&mut self) -> (Vec<Predicate>, Vec<Predicate>) {
         let mut guards = BTreeSet::new();
         let mut reach_holders = BTreeMap::<usize, BTreeSet<(TypeId, PortId)>>::new();
         for (group, ty, port) in std::mem::take(&mut self.guard_candidates) {
@@ -1511,6 +1828,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 }
             }
         }
+        let call_guards = guards.iter().copied().collect();
         for (ty, mut terminals) in std::mem::take(&mut self.terminals_by_type) {
             if let Some(edges) = self.edges_by_value_type.get(&ty) {
                 for (&edge, incidences) in edges {
@@ -1621,6 +1939,80 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                         self.port_nodes[first.0 as usize],
                         self.port_nodes[port.0 as usize],
                     );
+                }
+            }
+        }
+        (guards.into_iter().collect(), call_guards)
+    }
+
+    // A mutable entry root needs exclusive access to its referent. Another
+    // operand cannot read that allocation even through a projected edge.
+    fn abi_excludes_equal_entries(&self, left: &EntryPort, right: &EntryPort) -> bool {
+        let EntryPort::Value {
+            parameter: left,
+            path: left_path,
+        } = left
+        else {
+            unreachable!("allocation identity uses entry value coordinates");
+        };
+        let EntryPort::Value {
+            parameter: right,
+            path: right_path,
+        } = right
+        else {
+            unreachable!("allocation identity uses entry value coordinates");
+        };
+        let parameters = &self.checker.public_call_summaries[&self.snapshot.function.id].parameters;
+        left != right
+            && [(left, left_path), (right, right_path)]
+                .into_iter()
+                .any(|(&parameter, path)| {
+                    path.is_empty()
+                        && parameters[parameter].access == PublicCallParameterAccess::Mutable
+                })
+    }
+
+    fn validation_value_port(&mut self, entry: &EntryPort) -> PortId {
+        let EntryPort::Value { parameter, path } = entry else {
+            unreachable!("identity endpoints are value ports");
+        };
+        // The projection's named prefixes define its congruence even when
+        // only the endpoint is observed by sparse publication.
+        for depth in 0..path.len() {
+            self.port(
+                EntryPort::Value {
+                    parameter: *parameter,
+                    path: path[..depth].into(),
+                },
+                None,
+            );
+        }
+        self.port(entry.clone(), None)
+    }
+
+    fn validation_access_guards(&mut self) -> Vec<Predicate> {
+        let mut guards = BTreeSet::new();
+        for sites in std::mem::take(&mut self.validation_accesses).into_values() {
+            let mut endpoints = InlineVec::Empty;
+            for (writer, writes) in sites.iter().filter(|(_, sites)| !sites.writers.is_empty()) {
+                for (reader, reads) in sites.iter().filter(|(_, sites)| !sites.readers.is_empty()) {
+                    if writer == reader || self.abi_excludes_equal_entries(writer, reader) {
+                        continue;
+                    }
+                    let left = self.validation_value_port(writer);
+                    let right = self.validation_value_port(reader);
+                    guards.insert(Predicate::Equal(
+                        IdentityKind::Allocation,
+                        left.min(right),
+                        left.max(right),
+                    ));
+                    endpoints.push((left, &writes.writers));
+                    endpoints.push((right, &reads.readers));
+                }
+            }
+            for (port, nodes) in endpoints {
+                for &node in nodes.iter() {
+                    self.couple(self.port_nodes[port.0 as usize], node);
                 }
             }
         }
@@ -1825,7 +2217,11 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         path.len()
     }
 
-    fn canonicalize_ports(&mut self, guards: &mut [Predicate]) {
+    fn canonicalize_ports(
+        &mut self,
+        guards: &mut [Predicate],
+        validation_guards: &mut [Predicate],
+    ) {
         if self.ports.windows(2).all(|ports| ports[0] < ports[1]) {
             return;
         }
@@ -1853,7 +2249,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         self.port_nodes = indexed.iter().map(|(old, _)| old_nodes[*old]).collect();
         self.ports = indexed.into_iter().map(|(_, port)| port).collect();
         let map = |port: PortId| ids[port.0 as usize];
-        for guard in guards.iter_mut() {
+        for guard in guards.iter_mut().chain(validation_guards.iter_mut()) {
             let Predicate::Equal(kind, left, right) = *guard else {
                 unreachable!("structural guards observe allocation equality");
             };
@@ -1861,6 +2257,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             *guard = Predicate::Equal(kind, left.min(right), left.max(right));
         }
         guards.sort_unstable();
+        validation_guards.sort_unstable();
     }
 
     pub(super) fn seal(
@@ -1882,8 +2279,39 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
         self.drain_demands();
         self.connect_local_accesses();
-        let mut guards = self.connect_compatibility();
-        self.canonicalize_ports(&mut guards);
+        // Validation inherits the operational edges, but not compatibility
+        // edges used solely to represent simultaneous storage snapshots.
+        let sparse_nodes = self.supports.0.len();
+        let mut validation_supports =
+            (!self.snapshot.function.params.is_empty()).then(|| self.supports.clone());
+        let (mut guards, call_guards) = self.connect_compatibility();
+        let mut validation_guards = Vec::new();
+        if let Some(validation_supports) = &mut validation_supports {
+            std::mem::swap(validation_supports, &mut self.supports);
+            self.collect_validation_roots(&transfer);
+            self.drain_demands();
+            validation_guards = self.validation_access_guards();
+            std::mem::swap(validation_supports, &mut self.supports);
+            // The shared port table also names validation-only coordinates,
+            // but those coordinates cannot select a sparse operation.
+            let end = self
+                .port_nodes
+                .iter()
+                .max()
+                .map_or(sparse_nodes, |node| node + 1);
+            self.supports.0.extend(sparse_nodes..end);
+            validation_guards.extend(call_guards.into_iter().filter(|predicate| {
+                let Predicate::Equal(_, left, right) = *predicate else {
+                    unreachable!()
+                };
+                !self.abi_excludes_equal_entries(
+                    &self.ports[left.0 as usize],
+                    &self.ports[right.0 as usize],
+                )
+            }));
+        }
+        self.canonicalize_ports(&mut guards, &mut validation_guards);
+        validation_guards.dedup();
         let linear_contracts = self.linear.then(|| {
             let parameters = &self.checker.public_call_summaries[&self.snapshot.function.id].parameters;
             let expressions = &self.checker.module.expressions;
@@ -1937,6 +2365,57 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 );
             }
         }
+        let congruence = ProjectionCongruence::new(&self.ports);
+        let mut validation = BTreeMap::<_, EntryObservations>::new();
+        if let Some(validation_supports) = &mut validation_supports {
+            let node = |port: PortId| self.port_nodes[port.0 as usize];
+            let observed: FxHashSet<_> = validation_guards
+                .iter()
+                .flat_map(|predicate| {
+                    let Predicate::Equal(_, left, right) = *predicate else {
+                        unreachable!()
+                    };
+                    [left, right]
+                })
+                .collect();
+            for &predicate in &validation_guards {
+                let Predicate::Equal(_, left, right) = predicate else {
+                    unreachable!()
+                };
+                validation_supports.couple(node(left), node(right));
+                for port in [left, right] {
+                    congruence.visit_ancestry(port, |kind, ancestor| {
+                        if kind == IdentityKind::Allocation && observed.contains(&ancestor) {
+                            validation_supports.couple(node(port), node(ancestor));
+                        }
+                    });
+                }
+            }
+            for &(port, parameter) in &tested_wrappers {
+                if validation_parameters.binary_search(&parameter).is_ok() {
+                    validation
+                        .entry(validation_supports.root(node(port)))
+                        .or_default()
+                        .wrappers
+                        .push((port, parameter));
+                }
+            }
+            for predicate in validation_guards {
+                let Predicate::Equal(_, left, _) = predicate else {
+                    unreachable!()
+                };
+                validation
+                    .entry(validation_supports.root(node(left)))
+                    .or_default()
+                    .identities
+                    .push(predicate);
+            }
+        }
+        let mut validation: Vec<_> = validation.into_values().collect();
+        validation.sort_unstable_by(|left, right| {
+            (left.wrappers.as_slice(), left.identities.as_slice())
+                .cmp(&(right.wrappers.as_slice(), right.identities.as_slice()))
+        });
         let mut support_indices = BTreeMap::new();
         let mut support_of = |node| {
             let root = self.supports.root(node);
@@ -2085,8 +2564,10 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         });
         let support_count = support_indices.len();
         let mut ports_by_support = vec![Vec::new(); support_count];
-        for (port, &support) in port_supports.iter().enumerate() {
-            ports_by_support[support.0 as usize].push(PortId(port as u32));
+        for (port, (&support, &node)) in port_supports.iter().zip(&self.port_nodes).enumerate() {
+            if node < sparse_nodes {
+                ports_by_support[support.0 as usize].push(PortId(port as u32));
+            }
         }
         // An observed edge needs its holder in the predecessor even when two
         // independent supports only share a read of that holder.
@@ -2188,6 +2669,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         #[cfg(feature = "benchmark_counters")]
         self.counts.record(self.ports.len());
         SparseFunction {
+            congruence,
             ports: self.ports,
             port_supports,
             support_count,
@@ -2195,6 +2677,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             ports_by_support,
             replay_supports: replay_supports.into_boxed_slice(),
             observations,
+            validation: validation.into_boxed_slice(),
             validation_parameters: validation_parameters.into_boxed_slice(),
             #[cfg(test)]
             operations,
@@ -2347,7 +2830,10 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
         roots.push(node);
         let demand = match stage.kind {
-            CallOperandStageKind::Whole => DemandKind::Retarget,
+            // A whole reservation neither writes nor retargets its wrapper.
+            // Its presentation is the ABI actual: the caller already connects
+            // that route, and collect_call_roots demands any dispatch write.
+            CallOperandStageKind::Whole => return,
             CallOperandStageKind::ProjectedPin => DemandKind::Cell,
             _ => DemandKind::Value,
         };

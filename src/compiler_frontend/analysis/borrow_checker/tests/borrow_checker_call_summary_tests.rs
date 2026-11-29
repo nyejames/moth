@@ -413,6 +413,7 @@ fn allocation_facts(summary: &FunctionReturnAliasSummary) -> &TypedCallAllocatio
 pub(super) fn result_sources(lane: &Lane, slot: usize) -> Vec<ValueSource> {
     let mut sources = Vec::new();
     lane.visit_compatible(
+        crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::empty(),
         |_| Ok::<_, std::convert::Infallible>(None),
         |_, product| {
             sources.extend(
@@ -4824,6 +4825,7 @@ saved = pack(score, 3)
             facts
                 .success
                 .visit_compatible(
+                    &crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::new(&facts.ports),
                     |_| Ok::<_, std::convert::Infallible>(None),
                     |_, product| {
                         use crate::compiler_frontend::public_call_summary::typed::{

@@ -1017,7 +1017,7 @@ fn native_mixed_results_freeze_implicit_definition_before_receiving_update() {
     assert_ne!(retired, initial);
     assert_eq!(
         state
-            .retained_slot_payload(WrapperId::current(1))
+            .retained_slot_payload(WrapperId::current(1), true)
             .unwrap()
             .collect::<Vec<_>>(),
         [ValueKind::Allocation(StoredValue {

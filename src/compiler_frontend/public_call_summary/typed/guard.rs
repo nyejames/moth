@@ -1,6 +1,7 @@
 //! Symbolic entry guards: role, permission and identity implications.
 
-use super::PortId;
+use super::super::CallField;
+use super::{EntryPort, PortId};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -46,11 +47,211 @@ impl Predicate {
 
 pub(crate) type Literal = (Predicate, bool);
 
-/// Equality is closed separately for each kind of object. A different parameter
-/// spelling is never, on its own, a disequality.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProjectionCongruence {
+    projections: BTreeMap<(PortId, CallField), Projection>,
+    origins: BTreeMap<PortId, (PortId, Option<PortId>)>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Projection {
+    cell: Option<PortId>,
+    incoming: Option<PortId>,
+}
+
 #[derive(Default)]
-pub(super) struct GuardFacts {
-    pub(super) parents: BTreeMap<(IdentityKind, PortId), PortId>,
+struct ProjectionWork {
+    holders: BTreeMap<PortId, BTreeMap<CallField, Projection>>,
+    incoming: BTreeMap<PortId, PortId>,
+    pending: Vec<(IdentityKind, PortId, PortId)>,
+}
+
+impl ProjectionWork {
+    fn bind_cell(&mut self, cell: PortId, incoming: PortId) {
+        let first = *self.incoming.entry(cell).or_insert(incoming);
+        if first != incoming {
+            self.pending
+                .push((IdentityKind::Allocation, first, incoming));
+        }
+    }
+
+    fn add_route(
+        &mut self,
+        holder: PortId,
+        field: CallField,
+        route: Projection,
+        facts: &GuardFacts,
+    ) {
+        let existing = self
+            .holders
+            .entry(holder)
+            .or_default()
+            .entry(field)
+            .or_default();
+        if let Some(cell) = route.cell {
+            let first = *existing.cell.get_or_insert(cell);
+            if first != cell {
+                self.pending.push((IdentityKind::Cell, first, cell));
+            }
+        }
+        if let Some(incoming) = route.incoming {
+            let first = *existing.incoming.get_or_insert(incoming);
+            if first != incoming {
+                self.pending
+                    .push((IdentityKind::Allocation, first, incoming));
+            }
+        }
+        // A holder group can acquire its cell and incoming value through
+        // separate declared routes.
+        if let (Some(cell), Some(incoming)) = (existing.cell, existing.incoming) {
+            self.bind_cell(facts.representative(IdentityKind::Cell, cell), incoming);
+        }
+    }
+}
+
+impl ProjectionCongruence {
+    pub(crate) fn empty() -> &'static Self {
+        static EMPTY: ProjectionCongruence = ProjectionCongruence {
+            projections: BTreeMap::new(),
+            origins: BTreeMap::new(),
+        };
+        &EMPTY
+    }
+
+    pub(crate) fn new(ports: &[EntryPort]) -> Self {
+        if !ports.iter().any(|port| match port {
+            EntryPort::Value { path, .. } => !path.is_empty(),
+            EntryPort::Edge(_, field) => !field.is_collapsed(),
+            _ => false,
+        }) {
+            return Self::default();
+        }
+        let named = |path: &[CallField]| !path.iter().any(|field| field.is_collapsed());
+        let mut relations = Self::default();
+        let mut values = BTreeMap::new();
+        for (index, port) in ports.iter().enumerate() {
+            match port {
+                EntryPort::Value { parameter, path } if named(path) => {
+                    values.insert((*parameter, &path[..]), PortId(index as u32));
+                }
+                EntryPort::Edge(holder, field) if !field.is_collapsed() => {
+                    if matches!(ports.get(holder.0 as usize),
+                        Some(EntryPort::Value { path, .. }) if named(path))
+                    {
+                        relations
+                            .projections
+                            .entry((*holder, *field))
+                            .or_default()
+                            .cell = Some(PortId(index as u32));
+                    }
+                }
+                _ => {}
+            }
+        }
+        for ((parameter, path), incoming) in &values {
+            if let Some((&field, prefix)) = path.split_last()
+                && let Some(&holder) = values.get(&(*parameter, prefix))
+            {
+                relations
+                    .projections
+                    .entry((holder, field))
+                    .or_default()
+                    .incoming = Some(*incoming);
+            }
+        }
+        for (&(holder, _), projection) in &relations.projections {
+            if let Some(cell) = projection.cell {
+                relations.origins.insert(cell, (holder, Some(cell)));
+            }
+            if let Some(incoming) = projection.incoming {
+                relations
+                    .origins
+                    .insert(incoming, (holder, projection.cell));
+            }
+        }
+        relations
+    }
+
+    pub(crate) fn value_projections(
+        &self,
+    ) -> impl Iterator<Item = (PortId, CallField, PortId)> + '_ {
+        self.projections
+            .iter()
+            .filter_map(|(&(holder, field), route)| {
+                route.incoming.map(|value| (holder, field, value))
+            })
+    }
+
+    pub(crate) fn visit_ancestry(
+        &self,
+        mut port: PortId,
+        mut visit: impl FnMut(IdentityKind, PortId),
+    ) {
+        while let Some(&(holder, cell)) = self.origins.get(&port) {
+            if let Some(cell) = cell {
+                visit(IdentityKind::Cell, cell);
+            }
+            visit(IdentityKind::Allocation, holder);
+            port = holder;
+        }
+    }
+
+    pub(crate) fn close(&self, path: &[Literal]) -> Option<GuardFacts> {
+        let mut facts = GuardFacts::from_literals(path.iter().copied())?;
+        if self.projections.len() < 2
+            || !facts
+                .parents
+                .keys()
+                .any(|(kind, _)| *kind != IdentityKind::Wrapper)
+        {
+            return Some(facts);
+        }
+
+        let mut work = ProjectionWork::default();
+        for (&(holder, field), &route) in &self.projections {
+            work.add_route(
+                facts.representative(IdentityKind::Allocation, holder),
+                field,
+                route,
+                &facts,
+            );
+        }
+        while let Some((kind, left, right)) = work.pending.pop() {
+            let Some((leader, absorbed)) = facts.merge(kind, left, right) else {
+                continue;
+            };
+            // Only the absorbed class's projection bucket changes key.
+            match kind {
+                IdentityKind::Allocation => {
+                    if let Some(routes) = work.holders.remove(&absorbed) {
+                        for (field, route) in routes {
+                            work.add_route(leader, field, route, &facts);
+                        }
+                    }
+                }
+                IdentityKind::Cell => {
+                    if let Some(incoming) = work.incoming.remove(&absorbed) {
+                        work.bind_cell(leader, incoming);
+                    }
+                }
+                IdentityKind::Wrapper => unreachable!("wrappers do not project a named field"),
+            }
+        }
+        facts
+            .unequal
+            .iter()
+            .all(|&(kind, left, right)| {
+                facts.representative(kind, left) != facts.representative(kind, right)
+            })
+            .then_some(facts)
+    }
+}
+
+/// Equality stays separated by object kind. A different parameter spelling
+/// is never, on its own, a disequality.
+#[derive(Default)]
+pub(crate) struct GuardFacts {
+    parents: BTreeMap<(IdentityKind, PortId), PortId>,
     unequal: Vec<(IdentityKind, PortId, PortId)>,
     pub(super) roles: BTreeMap<PortId, u8>,
     pub(super) access: BTreeMap<Predicate, bool>,
@@ -58,25 +259,69 @@ pub(super) struct GuardFacts {
 
 impl GuardFacts {
     pub(super) fn under(path: &[Literal]) -> Self {
-        let mut facts = Self::default();
-        for &literal in path {
-            facts.assume(literal);
-        }
-        facts
+        Self::from_literals(path.iter().copied()).expect("feasible schema-free guard path")
     }
 
-    pub(super) fn representative(&self, kind: IdentityKind, mut port: PortId) -> PortId {
+    fn from_literals(literals: impl IntoIterator<Item = Literal>) -> Option<Self> {
+        let mut facts = Self::default();
+        for literal in literals {
+            if !facts.assume(literal) {
+                return None;
+            }
+        }
+        Some(facts)
+    }
+
+    pub(crate) fn representative(&self, kind: IdentityKind, mut port: PortId) -> PortId {
         while let Some(&parent) = self.parents.get(&(kind, port)) {
+            if parent == port {
+                break;
+            }
             port = parent;
         }
         port
+    }
+
+    pub(crate) fn links(&self) -> impl Iterator<Item = (IdentityKind, PortId, PortId)> + '_ {
+        self.parents.iter().filter_map(|(&(kind, child), &parent)| {
+            (child != parent).then_some((kind, child, parent))
+        })
+    }
+
+    /// `(member, leader)` for every member of each non-singleton allocation class.
+    pub(crate) fn allocation_members(&self) -> impl Iterator<Item = (PortId, PortId)> + '_ {
+        self.parents
+            .range((IdentityKind::Allocation, PortId(0))..)
+            .map(|(&(_, member), _)| {
+                (
+                    member,
+                    self.representative(IdentityKind::Allocation, member),
+                )
+            })
+    }
+
+    fn merge(
+        &mut self,
+        kind: IdentityKind,
+        left: PortId,
+        right: PortId,
+    ) -> Option<(PortId, PortId)> {
+        let left = self.representative(kind, left);
+        let right = self.representative(kind, right);
+        if left == right {
+            return None;
+        }
+        let (leader, absorbed) = (left.min(right), left.max(right));
+        self.parents.entry((kind, leader)).or_insert(leader);
+        self.parents.insert((kind, absorbed), leader);
+        Some((leader, absorbed))
     }
 
     fn role_bit(role: Role) -> u8 {
         1 << role as u8
     }
 
-    pub(super) fn meaning(&self, predicate: Predicate) -> Option<bool> {
+    pub(crate) fn meaning(&self, predicate: Predicate) -> Option<bool> {
         match predicate {
             Predicate::Equal(kind, left, right) => {
                 let left = self.representative(kind, left);
@@ -109,16 +354,13 @@ impl GuardFacts {
         }
     }
 
-    pub(super) fn assume(&mut self, (predicate, holds): Literal) -> bool {
+    fn assume(&mut self, (predicate, holds): Literal) -> bool {
         if let Some(known) = self.meaning(predicate) {
             return known == holds;
         }
         match predicate {
             Predicate::Equal(kind, left, right) if holds => {
-                let left = self.representative(kind, left);
-                let right = self.representative(kind, right);
-                self.parents
-                    .insert((kind, left.max(right)), left.min(right));
+                let _ = self.merge(kind, left, right);
             }
             Predicate::Equal(kind, left, right) => self.unequal.push((kind, left, right)),
             Predicate::Role(port, role) => {
@@ -142,36 +384,10 @@ impl Guard {
         &self.0
     }
 
-    /// GuardFacts emits each positive equality in leader/member form. Include
-    /// the leader as a member of its own class for predecessor seeding.
-    pub(crate) fn allocation_members(&self) -> impl Iterator<Item = (PortId, PortId)> + '_ {
-        let mut previous_leader = None;
-        self.0
-            .iter()
-            .filter_map(move |&(test, holds)| match test {
-                Predicate::Equal(IdentityKind::Allocation, leader, member) if holds => {
-                    let first = previous_leader.replace(leader) != Some(leader);
-                    Some([first.then_some((leader, leader)), Some((member, leader))])
-                }
-                _ => None,
-            })
-            .flatten()
-            .flatten()
-    }
-
-    pub(crate) fn implied_by(literals: &[Literal], predicate: Predicate) -> Option<bool> {
-        GuardFacts::under(literals).meaning(predicate)
-    }
-
     pub(crate) fn new(literals: impl IntoIterator<Item = Literal>) -> Option<Self> {
-        let mut facts = GuardFacts::default();
-        for (test, holds) in literals {
-            if !facts.assume((test.canonical(), holds)) {
-                return None;
-            }
-        }
+        let facts = GuardFacts::from_literals(literals)?;
         let mut normalised = Vec::new();
-        for &(kind, port) in facts.parents.keys() {
+        for (kind, port, _) in facts.links() {
             normalised.push((
                 Predicate::Equal(kind, facts.representative(kind, port), port),
                 true,

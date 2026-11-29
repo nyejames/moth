@@ -23730,6 +23730,13 @@ contract = "language.functions.call_mutable_projections_keep_authored_places"
 role = "boundary"
 
 [[case]]
+id = "runtime_call_generated_gate_staged_members"
+path = "runtime_call_generated_gate_staged_members"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.call_mutable_projections_keep_authored_places"
+role = "boundary"
+
+[[case]]
 id = "runtime_call_mutable_capture_shared_sibling_rejected"
 path = "runtime_call_mutable_capture_shared_sibling_rejected"
 tags = ["integration", "functions", "borrows", "diagnostics"]
@@ -24749,4 +24756,270 @@ id = "borrow_call_wrapped_readonly_payload_replacement_accepted"
 path = "borrow_call_wrapped_readonly_payload_replacement_accepted"
 tags = ["integration", "language", "borrows", "js-backend"]
 contract = "language.borrows.call_can_replace_the_cell_holding_a_read_only_child"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_copy_local_link"
+path = "borrow_typed_boundary_copy_local_link"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_preserves_a_retained_local_slot_and_its_payload"
+role = "primary"
+
+[[case]]
+id = "borrow_typed_boundary_swap_mutable_temporary"
+path = "borrow_typed_boundary_swap_mutable_temporary"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_preserves_a_retained_local_slot_and_its_payload"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_copy_other_formal_link"
+path = "borrow_typed_boundary_copy_other_formal_link"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_preserves_a_retained_local_slot_and_its_payload"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_copy_own_formal_link"
+path = "borrow_typed_boundary_copy_own_formal_link"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_preserves_a_retained_local_slot_and_its_payload"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_copy_struct_link"
+path = "borrow_typed_boundary_copy_struct_link"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_preserves_a_retained_local_slot_and_its_payload"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_copy_generic_link"
+path = "borrow_typed_boundary_copy_generic_link"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_preserves_a_retained_local_slot_and_its_payload"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_link_read_only_payload_rejected"
+path = "borrow_typed_boundary_link_read_only_payload_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_preserves_a_retained_local_slot_and_its_payload"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_link_read_only_copy_rejected"
+path = "borrow_typed_boundary_link_read_only_copy_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_preserves_a_retained_local_slot_and_its_payload"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_two_nested_list_results"
+path = "borrow_typed_boundary_two_nested_list_results"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_keeps_nested_collection_results_in_separate_routes"
+role = "primary"
+
+[[case]]
+id = "borrow_typed_boundary_two_nested_map_results"
+path = "borrow_typed_boundary_two_nested_map_results"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_keeps_nested_collection_results_in_separate_routes"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_two_box_list_results"
+path = "borrow_typed_boundary_two_box_list_results"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_keeps_nested_collection_results_in_separate_routes"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_two_fresh_box_list_results"
+path = "borrow_typed_boundary_two_fresh_box_list_results"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_keeps_nested_collection_results_in_separate_routes"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_two_generated_box_list_results"
+path = "borrow_typed_boundary_two_generated_box_list_results"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_keeps_nested_collection_results_in_separate_routes"
+role = "boundary"
+
+[[case]]
+id = "borrow_typed_boundary_two_generated_box_list_results_rejected"
+path = "borrow_typed_boundary_two_generated_box_list_results_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_keeps_nested_collection_results_in_separate_routes"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_readonly_collection_rejected"
+path = "borrow_entry_sibling_readonly_collection_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_readonly_scalar_rejected"
+path = "borrow_entry_sibling_readonly_scalar_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_rejects_replacement_through_nested_read_only_holder"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_scalar_write_rejected"
+path = "borrow_entry_sibling_scalar_write_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.exclusive_aliases_conflict_on_same_scalar_field"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_collection_push_rejected"
+path = "borrow_entry_sibling_collection_push_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.shared_heap_children_conflict_on_mutation"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_map_remove_rejected"
+path = "borrow_entry_sibling_map_remove_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "hashmaps", "js-backend"]
+contract = "language.maps.remove_blocks_live_lookup_on_success"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_shared_formal_copy_rejected"
+path = "borrow_entry_sibling_shared_formal_copy_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.memory.copy_preserves_internal_sharing"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_return_loan_rejected"
+path = "borrow_entry_sibling_return_loan_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "js-backend"]
+contract = "language.memory.stored_field_preserves_overlapping_allocation"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_generated_readonly_rejected"
+path = "borrow_entry_sibling_generated_readonly_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "generics", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_forwarded_readonly_rejected"
+path = "borrow_entry_sibling_forwarded_readonly_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_generated_return_loan_rejected"
+path = "borrow_entry_sibling_generated_return_loan_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "generics", "js-backend"]
+contract = "language.memory.stored_field_preserves_overlapping_allocation"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_imported_return_loan_rejected"
+path = "borrow_entry_sibling_imported_return_loan_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "dependencies", "js-backend"]
+contract = "language.memory.stored_field_preserves_overlapping_allocation"
+role = "boundary"
+
+[[case]]
+id = "borrow_local_sibling_readonly_collection_rejected"
+path = "borrow_local_sibling_readonly_collection_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.bindings.mutable_update_alias_immutable_referent_rejected"
+role = "boundary"
+
+[[case]]
+id = "borrow_local_sibling_copy_rejected"
+path = "borrow_local_sibling_copy_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.memory.copy_preserves_internal_sharing"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_distinct_return_loan_allowed"
+path = "borrow_entry_sibling_distinct_return_loan_allowed"
+tags = ["integration", "language", "borrows", "runtime", "functions", "js-backend"]
+contract = "language.memory.stored_field_preserves_overlapping_allocation"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_fresh_child_push_allowed"
+path = "borrow_entry_sibling_fresh_child_push_allowed"
+tags = ["integration", "language", "borrows", "runtime", "js-backend"]
+contract = "language.borrows.disjoint_heap_children_allow_sibling_mutation"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_readonly_shared_relay_allowed"
+path = "borrow_entry_readonly_shared_relay_allowed"
+tags = ["integration", "language", "borrows", "runtime", "functions", "generics", "js-backend"]
+contract = "language.borrows.mutable_operands_can_retain_read_only_shared_contents"
+role = "primary"
+
+[[case]]
+id = "borrow_entry_readonly_shared_holders_allowed"
+path = "borrow_entry_readonly_shared_holders_allowed"
+tags = ["integration", "language", "borrows", "runtime", "functions", "generics", "js-backend"]
+contract = "language.borrows.mutable_operands_can_retain_read_only_shared_contents"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_projected_write_requirement_distinct_allowed"
+path = "borrow_entry_projected_write_requirement_distinct_allowed"
+tags = ["integration", "language", "borrows", "runtime", "functions", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_sibling_deep_holder_loan_rejected"
+path = "borrow_entry_sibling_deep_holder_loan_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "js-backend"]
+contract = "language.borrows.shared_heap_children_conflict_on_mutation"
+role = "boundary"
+
+[[case]]
+id = "borrow_entry_projected_write_requirement_shared_rejected"
+path = "borrow_entry_projected_write_requirement_shared_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "functions", "js-backend"]
+contract = "language.borrows.call_rejects_mutation_of_retained_read_only_referent"
+role = "boundary"
+
+[[case]]
+id = "borrow_retained_implicit_slot_shared_holder_rejected"
+path = "borrow_retained_implicit_slot_shared_holder_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_preserves_sharing_with_a_retained_implicit_slot"
+role = "primary"
+
+[[case]]
+id = "borrow_retained_implicit_slot_shared_holder_reverse_rejected"
+path = "borrow_retained_implicit_slot_shared_holder_reverse_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_preserves_sharing_with_a_retained_implicit_slot"
+role = "boundary"
+
+[[case]]
+id = "borrow_retained_implicit_slot_shared_struct_rejected"
+path = "borrow_retained_implicit_slot_shared_struct_rejected"
+tags = ["integration", "language", "borrows", "diagnostics", "js-backend"]
+contract = "language.borrows.call_preserves_sharing_with_a_retained_implicit_slot"
+role = "boundary"
+
+[[case]]
+id = "borrow_retained_implicit_slot_copied_holder_allowed"
+path = "borrow_retained_implicit_slot_copied_holder_allowed"
+tags = ["integration", "language", "borrows", "js-backend"]
+contract = "language.borrows.call_preserves_sharing_with_a_retained_implicit_slot"
 role = "boundary"

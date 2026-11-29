@@ -1,0 +1,13 @@
+Leaf = |items {I32}|
+Pair = |left Leaf, right Leaf|
+
+probe |pr ~Pair| -> String:
+    ~pr.left = Leaf({2})
+    r = pr.right.items
+    ~pr.left.items.push(7)
+    return [:[r.length()],[pr.left.items.length()]]
+;
+
+x ~= Leaf({1})
+pr ~= Pair(x, x)
+io.line([:[probe(~pr)]])

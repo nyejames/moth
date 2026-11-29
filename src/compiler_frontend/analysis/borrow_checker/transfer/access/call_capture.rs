@@ -193,11 +193,17 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn capture_local_valu
     let mut place = state.resolve_place_path(local, mutable, selectors);
     let heap = allocation(ty);
     state.load_place_content(&mut place, mutable, !heap);
-    let writable = cell_restriction(&place).is_none();
+    let cell = cell_restriction(&place);
     let origin = place.captured_origin();
+    let derivation = origin
+        .map(|origin| origin.wrapper)
+        .or_else(|| place.projection_owner());
     let content = required(place.content)?;
     let coverage = content.holder_coverage();
-    let value = if heap {
+    let referent = heap
+        .then(|| referent_restriction(state, mutable, &content))
+        .flatten();
+    let mut value = if heap {
         capture_graph_values(content)
     } else {
         CapturedValue {
@@ -205,6 +211,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn capture_local_valu
             ..Default::default()
         }
     };
+    value.restrict_permission(referent.is_some());
     Ok(EntryCapture {
         ty: Some(ty),
         address: Some(place.address),
@@ -212,7 +219,13 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn capture_local_valu
         allocation_coverage: heap.then_some(coverage),
         origin,
         derivation_roots: Some(state.derived_roots_from_source(local)),
-        writable: Some(writable),
+        derivation,
+        writable: Some(cell.is_none()),
+        authority: CapturedAuthority {
+            actor: Some(local),
+            cell,
+            referent,
+        },
         ..Default::default()
     })
 }
@@ -422,7 +435,7 @@ pub(super) fn capture_typed_actuals(
     Ok(captured)
 }
 
-pub(super) fn capture_entry_edge(
+pub(in crate::compiler_frontend::analysis::borrow_checker) fn capture_entry_edge(
     context: &BorrowTransferContext<'_>,
     state: &BorrowState,
     mutable: &[bool],
@@ -526,6 +539,7 @@ pub(super) struct CallerMatch<'a, 'hir> {
     pub(super) actuals: &'a [EntryCapture],
     pub(super) retained: BTreeMap<&'a typed::ObjectRef, EntryCapture>,
     pub(super) result_types: &'a [TypeId],
+    pub(super) congruence: &'a typed::guard::ProjectionCongruence,
     pub(super) local_mutable: &'a [bool],
     pub(super) reach: Option<ReachLayout>,
 }
@@ -537,6 +551,10 @@ impl MatchInput for CallerMatch<'_, '_> {
 
     fn entry(&self, port: typed::PortId) -> Option<&EntryCapture> {
         self.actuals.get(port.0 as usize)
+    }
+
+    fn congruence(&self) -> &typed::guard::ProjectionCongruence {
+        self.congruence
     }
 
     fn retained(&self, object: &typed::ObjectRef) -> Option<&EntryCapture> {
@@ -606,6 +624,7 @@ fn post_needs_reach_layout(post: &typed::Post) -> bool {
 pub(super) fn with_call_match<R>(
     site: CallMatchSite<'_, '_>,
     entries: &[EntryCapture],
+    congruence: &typed::guard::ProjectionCongruence,
     parameters: &[TypeId],
     result_types: &[TypeId],
     lane: &typed::lane::Lane,
@@ -738,6 +757,7 @@ pub(super) fn with_call_match<R>(
         result_types,
         local_mutable: operations.local_mutable,
         reach,
+        congruence,
     })
     .map_err(Into::into)
 }
@@ -806,7 +826,7 @@ fn retained_type(
             .get(path.slot)
             .copied()
             .map(|root| (root, path.path.as_slice())),
-        ObjectRef::Exact(ExportPort::Cell(path)) => parameters
+        ObjectRef::Exact(ExportPort::Cell(path) | ExportPort::RetainedSlot(path)) => parameters
             .get(path.index)
             .copied()
             .map(|root| (root, path.path.as_slice())),

@@ -1,0 +1,13 @@
+Leaf = |items {I32}|
+Pair = |left Leaf, right Leaf|
+extract |p ~Pair| -> Leaf:
+    r = p.right
+    ~p.left.items.push(7)
+    return r
+;
+x ~= {1}
+y ~= Leaf(x)
+z ~= Leaf(x)
+p ~= Pair(y,z)
+r = extract(~p)
+io.line([:[r.items.length()]])

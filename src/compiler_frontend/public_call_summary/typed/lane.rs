@@ -5,7 +5,9 @@
 //! widening their posts or by enumerating the product of their guard paths.
 
 use super::super::{sorted_subset, strictly_sorted};
-use super::guard::{Guard, GuardFacts, IdentityKind, Literal, Predicate, Role};
+use super::guard::{
+    Guard, GuardFacts, IdentityKind, Literal, Predicate, ProjectionCongruence, Role,
+};
 use super::validation::entry_reaches_value;
 use super::{
     CellPort, EntryPort, FamilyPort, ObjectRef, OpaqueDestination, OutputPort,
@@ -222,6 +224,7 @@ impl Lane {
         if self.is_conjunction() {
             let mut product = None;
             let result: Result<(), std::convert::Infallible> = self.visit_compatible(
+                &ProjectionCongruence::default(),
                 |test| Ok(Some(matches(test))),
                 |_, row| {
                     product = Some(row.clone());
@@ -249,15 +252,31 @@ impl Lane {
     }
 
     pub(crate) fn can_return(&self) -> bool {
+        self.can_return_in(None)
+    }
+
+    fn can_return_in(&self, schema: Option<(&[EntryPort], &ProjectionCongruence)>) -> bool {
+        let schema_free = ProjectionCongruence::default();
+        let congruence = schema.map_or(&schema_free, |(_, congruence)| congruence);
         if !self.is_conjunction() {
+            if schema.is_some() && self.head().is_some() {
+                return Self::visit_compatible_guards(
+                    congruence,
+                    [self],
+                    |_| Ok(None),
+                    |_| Err(()),
+                )
+                .is_err();
+            }
             return !matches!(self, Self::Bottom);
         }
         let factors = self.flat_factors();
-        align_factors(&factors, None).into_iter().all(|group| {
+        align_factors(&factors, schema).into_iter().all(|group| {
             if let [index] = group.as_slice() {
-                return factors[*index].can_return();
+                return factors[*index].can_return_in(schema);
             }
             Self::visit_compatible_guards(
+                congruence,
                 group.into_iter().map(|index| factors[index]),
                 |_| Ok(None),
                 |_| Err(()),
@@ -302,10 +321,11 @@ impl Lane {
                 let mut reachable = false;
                 let mut cursor = DecisionCursor::new(group.into_iter().map(|index| factors[index]));
                 let _: Result<(), std::convert::Infallible> = cursor.walk(
+                    &ProjectionCongruence::default(),
                     cursor.lanes.len(),
                     &mut Vec::new(),
                     &mut |_| Ok(None),
-                    &mut |_, leaves| {
+                    &mut |_, leaves, _| {
                         reachable = true;
                         for leaf in leaves {
                             extent = extent.max(leaf.result_extent());
@@ -338,10 +358,11 @@ impl Lane {
     /// combinations of the same typed observations.
     pub(crate) fn visit_compatible<E>(
         &self,
+        congruence: &ProjectionCongruence,
         observe: impl FnMut(Predicate) -> Result<Option<bool>, E>,
         mut visit: impl FnMut(&[Literal], &Product) -> Result<(), E>,
     ) -> Result<(), E> {
-        Self::visit_compatible_leaves([self], observe, |path, leaves| {
+        Self::visit_compatible_leaves(congruence, [self], observe, |path, leaves| {
             if let [Self::Returning(product)] = leaves {
                 return visit(path, product);
             }
@@ -353,14 +374,16 @@ impl Lane {
 
     /// Visit the feasible returning paths of borrowed factors without joining their posts.
     pub(crate) fn visit_compatible_guards<'lane, E>(
+        congruence: &ProjectionCongruence,
         factors: impl IntoIterator<Item = &'lane Self>,
         observe: impl FnMut(Predicate) -> Result<Option<bool>, E>,
         mut visit: impl FnMut(&[Literal]) -> Result<(), E>,
     ) -> Result<(), E> {
-        Self::visit_compatible_leaves(factors, observe, |path, _| visit(path))
+        Self::visit_compatible_leaves(congruence, factors, observe, |path, _| visit(path))
     }
 
     fn visit_compatible_leaves<'lane, E>(
+        congruence: &ProjectionCongruence,
         factors: impl IntoIterator<Item = &'lane Self>,
         mut observe: impl FnMut(Predicate) -> Result<Option<bool>, E>,
         mut visit: impl FnMut(&[Literal], &[&'lane Self]) -> Result<(), E>,
@@ -370,7 +393,7 @@ impl Lane {
         let mut borrowed = Vec::new();
         if let Some(first) = factors.next() {
             if factors.peek().is_none() && !first.is_conjunction() {
-                return first.visit_arms(&mut path, &mut observe, &mut visit);
+                return first.visit_arms(congruence, &mut path, &mut observe, &mut visit);
             }
             first.visit_factors(|factor| borrowed.push(factor));
             for lane in factors {
@@ -378,21 +401,34 @@ impl Lane {
             }
         }
         let mut cursor = DecisionCursor::new(borrowed);
-        cursor.walk(cursor.lanes.len(), &mut path, &mut observe, &mut visit)
+        cursor.walk(
+            congruence,
+            cursor.lanes.len(),
+            &mut path,
+            &mut observe,
+            &mut |path, leaves, _| visit(path, leaves),
+        )
     }
 
     fn visit_arms<'lane, E>(
         &'lane self,
+        congruence: &ProjectionCongruence,
         path: &mut Vec<Literal>,
         observe: &mut impl FnMut(Predicate) -> Result<Option<bool>, E>,
         visit: &mut impl FnMut(&[Literal], &[&'lane Self]) -> Result<(), E>,
     ) -> Result<(), E> {
+        if matches!(self, Self::Bottom) {
+            return Ok(());
+        }
+        let Some(facts) = congruence.close(path) else {
+            return Ok(());
+        };
         match self {
             Self::Bottom => Ok(()),
             Self::Returning(_) => visit(path, &[self]),
             Self::Decision(test) => {
                 let observation = observe(test.predicate)?;
-                let implied = GuardFacts::under(path).meaning(test.predicate);
+                let implied = facts.meaning(test.predicate);
                 for (truth, arm) in [(false, &test.no), (true, &test.yes)] {
                     if observation.is_some_and(|holds| holds != truth)
                         || implied.is_some_and(|holds| holds != truth)
@@ -401,8 +437,9 @@ impl Lane {
                         continue;
                     }
                     path.push((test.predicate, truth));
-                    arm.visit_arms(path, observe, visit)?;
+                    let result = arm.visit_arms(congruence, path, observe, visit);
                     path.pop();
+                    result?;
                 }
                 Ok(())
             }
@@ -835,9 +872,11 @@ fn join_lanes(
         // A branch can use different names for the same equality under the
         // parent equation. Drop the split if either arm extends to both
         // feasible contexts, rather than comparing the children structurally.
+        let congruence = ProjectionCongruence::default();
         let mut agrees = |truth| {
             path.push((predicate, truth));
-            let equivalent = lane_contains(&no, &yes, path) && lane_contains(&yes, &no, path);
+            let equivalent = lane_contains(&no, &yes, &congruence, path)
+                && lane_contains(&yes, &no, &congruence, path);
             path.pop();
             equivalent
         };
@@ -871,21 +910,29 @@ fn intern_decision(
     Lane::Decision(node)
 }
 
-fn lane_contains(upper: &Lane, lower: &Lane, path: &mut Vec<Literal>) -> bool {
+fn lane_contains(
+    upper: &Lane,
+    lower: &Lane,
+    congruence: &ProjectionCongruence,
+    path: &mut Vec<Literal>,
+) -> bool {
     if matches!(lower, Lane::Bottom) || upper == lower {
         return true;
     }
+    let Some(facts) = congruence.close(path) else {
+        return true;
+    };
     let Some(predicate) = upper.head().into_iter().chain(lower.head()).min() else {
         return match (upper, lower) {
             (Lane::Returning(upper), Lane::Returning(lower)) => upper.contains(lower),
             _ => false,
         };
     };
-    let facts = GuardFacts::under(path);
     if let Some(yes) = facts.meaning(predicate) {
         return lane_contains(
             upper.branch(predicate, yes),
             lower.branch(predicate, yes),
+            congruence,
             path,
         );
     }
@@ -894,6 +941,7 @@ fn lane_contains(upper: &Lane, lower: &Lane, path: &mut Vec<Literal>) -> bool {
         let contains = lane_contains(
             upper.branch(predicate, yes),
             lower.branch(predicate, yes),
+            congruence,
             path,
         );
         path.pop();
@@ -944,19 +992,23 @@ impl<'lane> DecisionCursor<'lane> {
 
     pub(super) fn walk<E>(
         &mut self,
+        congruence: &ProjectionCongruence,
         required: usize,
         path: &mut Vec<Literal>,
         observe: &mut impl FnMut(Predicate) -> Result<Option<bool>, E>,
-        visit: &mut impl FnMut(&[Literal], &[&'lane Lane]) -> Result<(), E>,
+        visit: &mut impl FnMut(&[Literal], &[&'lane Lane], &GuardFacts) -> Result<(), E>,
     ) -> Result<(), E> {
         if self.bottom(required) {
             return Ok(());
         }
+        let Some(facts) = congruence.close(path) else {
+            return Ok(());
+        };
         let Some(test) = self.head() else {
-            return visit(path, &self.lanes);
+            return visit(path, &self.lanes, &facts);
         };
         let observation = observe(test)?;
-        let implied = GuardFacts::under(path).meaning(test);
+        let implied = facts.meaning(test);
         for yes in [false, true] {
             if observation.is_some_and(|holds| holds != yes)
                 || implied.is_some_and(|holds| holds != yes)
@@ -964,19 +1016,22 @@ impl<'lane> DecisionCursor<'lane> {
                 continue;
             }
             path.push((test, yes));
-            let result = self.in_arm(test, yes, |arm| arm.walk(required, path, observe, visit));
+            let result = self.in_arm(test, yes, |arm| {
+                arm.walk(congruence, required, path, observe, visit)
+            });
             path.pop();
             result?;
         }
         Ok(())
     }
 
-    pub(super) fn can_return(&mut self) -> bool {
+    pub(super) fn can_return(&mut self, congruence: &ProjectionCongruence) -> bool {
         self.walk(
+            congruence,
             self.lanes.len(),
             &mut Vec::new(),
             &mut |_| Ok(None),
-            &mut |_, _| Err(()),
+            &mut |_, _, _| Err(()),
         )
         .is_err()
     }
@@ -1026,7 +1081,11 @@ struct FactorRoutes {
 /// No typed theory shares an endpoint across groups, and no post or implicit
 /// route observation shares an owner. Within a group use the same guard theory
 /// and whole-row comparator as for a flat lane.
-pub(super) fn align_factors(factors: &[&Lane], ports: Option<&[EntryPort]>) -> Vec<Vec<usize>> {
+pub(super) fn align_factors(
+    factors: &[&Lane],
+    schema: Option<(&[EntryPort], &ProjectionCongruence)>,
+) -> Vec<Vec<usize>> {
+    let ports = schema.map(|(ports, _)| ports);
     fn root(parents: &mut [usize], mut index: usize) -> usize {
         while parents[index] != index {
             parents[index] = parents[parents[index]];
@@ -1043,6 +1102,7 @@ pub(super) fn align_factors(factors: &[&Lane], ports: Option<&[EntryPort]>) -> V
 
     let mut parents: Vec<_> = (0..factors.len()).collect();
     let mut owners = BTreeMap::new();
+    let mut equality_owners = BTreeMap::new();
     let mut routes = Vec::new();
     for (index, lane) in factors.iter().enumerate() {
         let own = |key| {
@@ -1074,9 +1134,20 @@ pub(super) fn align_factors(factors: &[&Lane], ports: Option<&[EntryPort]>) -> V
             |(own, routes), test| {
                 test.visit_ports(&mut |port| visit_port(port, own));
                 if ports.is_some()
-                    && let Predicate::Equal(IdentityKind::Allocation, a, b) = test
+                    && let Predicate::Equal(
+                        kind @ (IdentityKind::Allocation | IdentityKind::Cell),
+                        a,
+                        b,
+                    ) = test
                 {
-                    routes.equalities.extend([a, b]);
+                    for port in [a, b] {
+                        // Endpoint ownership already connects any other tests
+                        // of this endpoint, so one owner represents them all.
+                        equality_owners.insert((kind, port), index);
+                    }
+                    if kind == IdentityKind::Allocation {
+                        routes.equalities.extend([a, b]);
+                    }
                 }
                 Ok(())
             },
@@ -1133,6 +1204,22 @@ pub(super) fn align_factors(factors: &[&Lane], ports: Option<&[EntryPort]>) -> V
         }
     }
 
+    // Connect equality tests to downstream observations, not siblings to
+    // each other merely because they have a common ancestor.
+    if let Some((_, congruence)) = schema
+        && !equality_owners.is_empty()
+    {
+        for (key, &owner) in &owners {
+            if let FactorKey::Port(port) = *key {
+                congruence.visit_ancestry(port, |kind, ancestor| {
+                    if let Some(&other) = equality_owners.get(&(kind, ancestor)) {
+                        connect(&mut parents, owner, other);
+                    }
+                });
+            }
+        }
+    }
+
     // Bounded reach observes descendant routes, including when the guard
     // that identifies a holder ancestor is in another factor.
     if let Some(ports) = ports
@@ -1172,14 +1259,19 @@ pub(super) fn align_factors(factors: &[&Lane], ports: Option<&[EntryPort]>) -> V
     groups.into_values().collect()
 }
 
-fn contains_factored(upper: &Lane, lower: &Lane, ports: &[EntryPort]) -> bool {
+fn contains_factored(
+    upper: &Lane,
+    lower: &Lane,
+    ports: &[EntryPort],
+    congruence: &ProjectionCongruence,
+) -> bool {
     if upper == lower || matches!(lower, Lane::Bottom) {
         return true;
     }
     let mut factors = lower.flat_factors();
     let lower_count = factors.len();
     upper.visit_factors(|factor| factors.push(factor));
-    let groups = align_factors(&factors, Some(ports));
+    let groups = align_factors(&factors, Some((ports, congruence)));
     let sides = |group: &[usize]| group.partition_point(|&index| index < lower_count);
     let members =
         |indices: &[usize]| DecisionCursor::new(indices.iter().map(|&index| factors[index]));
@@ -1188,8 +1280,8 @@ fn contains_factored(upper: &Lane, lower: &Lane, ports: &[EntryPort]) -> bool {
     // bottom lower group makes all the other lower posts unreachable.
     if groups.iter().any(|group| match &group[..sides(group)] {
         [] => false,
-        [index] => !factors[*index].can_return(),
-        indices => !members(indices).can_return(),
+        [index] => !factors[*index].can_return_in(Some((ports, congruence))),
+        indices => !members(indices).can_return(congruence),
     }) {
         return true;
     }
@@ -1202,13 +1294,18 @@ fn contains_factored(upper: &Lane, lower: &Lane, ports: &[EntryPort]) -> bool {
         let (lower, upper) = group.split_at(sides(group));
         compose(upper)
             .zip(compose(lower))
-            .is_some_and(|(upper, lower)| lane_contains(&upper, &lower, &mut path))
+            .is_some_and(|(upper, lower)| lane_contains(&upper, &lower, congruence, &mut path))
     })
 }
 
-fn permission_covers(lower: &PermissionRequirement, upper: &[PermissionRequirement]) -> bool {
+fn permission_covers(
+    lower: &PermissionRequirement,
+    upper: &[PermissionRequirement],
+    ports: &[EntryPort],
+    congruence: &ProjectionCongruence,
+) -> bool {
     if upper.is_empty() && lower.prefix.is_none() {
-        return false;
+        return congruence.close(lower.guard.literals()).is_none();
     }
     if upper
         .iter()
@@ -1239,15 +1336,16 @@ fn permission_covers(lower: &PermissionRequirement, upper: &[PermissionRequireme
     // A counterexample intersects the survivor sets from feasible lower
     // presentations in separate groups and leaves no upper clause.
     let mut survivors = vec![(1..=upper.len()).collect::<Vec<_>>()];
-    for group in align_factors(&factors, None) {
+    for group in align_factors(&factors, Some((ports, congruence))) {
         let lower_count = group.partition_point(|&index| clauses[index] == 0);
         let mut cursor = DecisionCursor::new(group.iter().map(|&index| factors[index]));
         let mut masks: Vec<Vec<usize>> = Vec::new();
         let _: Result<(), std::convert::Infallible> = cursor.walk(
+            congruence,
             lower_count,
             &mut Vec::new(),
             &mut |_| Ok(None),
-            &mut |_, leaves| {
+            &mut |_, leaves, _| {
                 let mut failed: Vec<_> = group
                     .iter()
                     .zip(leaves)
@@ -1294,7 +1392,8 @@ impl TypedCallAllocationFacts {
         if !sorted_subset(&previous.may_retain, &self.may_retain) {
             return false;
         }
-        if !self.contains_permissions(previous) {
+        let congruence = ProjectionCongruence::new(&self.ports);
+        if !self.contains_permissions(previous, &congruence) {
             return false;
         }
         let mut path = Vec::new();
@@ -1305,14 +1404,14 @@ impl TypedCallAllocationFacts {
         .into_iter()
         .all(|(upper, lower)| {
             if upper.is_conjunction() || lower.is_conjunction() {
-                contains_factored(upper, lower, &self.ports)
+                contains_factored(upper, lower, &self.ports, &congruence)
             } else {
-                lane_contains(upper, lower, &mut path)
+                lane_contains(upper, lower, &congruence, &mut path)
             }
         })
     }
 
-    fn contains_permissions(&self, previous: &Self) -> bool {
+    fn contains_permissions(&self, previous: &Self, congruence: &ProjectionCongruence) -> bool {
         previous.permissions.iter().all(|requirement| {
             if self.permissions.binary_search(requirement).is_ok() {
                 return true;
@@ -1322,18 +1421,21 @@ impl TypedCallAllocationFacts {
                 .partition_point(|item| item.target < requirement.target);
             let candidates = &self.permissions[start..];
             let count = candidates.partition_point(|item| item.target == requirement.target);
-            permission_covers(requirement, &candidates[..count])
+            permission_covers(requirement, &candidates[..count], &self.ports, congruence)
         })
     }
 
     pub(crate) fn is_transfer_bottom(&self) -> bool {
-        self.may_retain.is_empty()
-            && self
-                .permissions
-                .iter()
-                .all(|requirement| permission_covers(requirement, &[]))
-            && !self.success.can_return()
-            && !self.error.can_return()
+        if !self.may_retain.is_empty() {
+            return false;
+        }
+        let congruence = ProjectionCongruence::new(&self.ports);
+        let schema = Some((&self.ports[..], &congruence));
+        self.permissions
+            .iter()
+            .all(|requirement| permission_covers(requirement, &[], &self.ports, &congruence))
+            && !self.success.can_return_in(schema)
+            && !self.error.can_return_in(schema)
     }
 
     pub(super) fn visit_permission_prefixes(

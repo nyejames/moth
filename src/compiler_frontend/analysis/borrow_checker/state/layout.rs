@@ -17,7 +17,6 @@ pub(in super::super) struct FunctionLayout {
     pub local_ids: Vec<LocalId>,
     pub local_index_by_id: FxHashMap<LocalId, usize>,
     pub local_mutable: Vec<bool>,
-    pub has_mutable_formals: bool,
     /// Whether a mutable access to each local's type can change storage through an alias.
     ///
     /// WHY: a definite slot storing a produced value keeps its own binding cell. For value types
@@ -145,7 +144,6 @@ impl FunctionLayout {
             local_ids: inputs.local_ids,
             local_index_by_id: inputs.local_index_by_id,
             local_mutable: inputs.local_mutable,
-            has_mutable_formals: false,
             local_has_in_place_mutation_surface: inputs.local_has_in_place_mutation_surface,
             local_first_write_order: inputs.local_first_write_order,
             local_last_use_order: inputs.local_last_use_order,

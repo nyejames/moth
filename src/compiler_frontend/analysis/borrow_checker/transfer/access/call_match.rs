@@ -8,6 +8,7 @@ use super::super::call_publication::{
     BindingEdit, CapturedBinding, CapturedDerivation, CapturedEdit, CapturedPost, CapturedResult,
     CorrelatedResultViews, union_optional_roots, weaken_product_collisions,
 };
+use super::super::{BorrowTransferContext, PermissionSink};
 use super::CallTransferContext;
 use super::call_capture::{
     CallMatchSite, CallerMatch, EntryCapture, ReachLayout, ReachTypes, allocation_alt,
@@ -51,6 +52,7 @@ use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
 use crate::compiler_frontend::hir::statements::{CallOperandKey, CallOperandSiteId};
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
+use crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence;
 use crate::compiler_frontend::public_call_summary::{CallField, allocation_error, typed};
 #[cfg(feature = "detailed_timers")]
 use crate::timing::TimingMetric;
@@ -61,6 +63,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) fn match_call_actuals(
     input: &CallTransferContext<'_, '_, '_, '_, '_, '_>,
     entries: &[EntryCapture],
+    congruence: &ProjectionCongruence,
     parameters: &[TypeId],
     result_types: &[TypeId],
     lane: &typed::lane::Lane,
@@ -75,6 +78,7 @@ pub(super) fn match_call_actuals(
             order: input.current_order,
         },
         entries,
+        congruence,
         parameters,
         result_types,
         lane,
@@ -100,9 +104,9 @@ pub(super) fn account_permissions(
     args: &[CallArgumentTransfer],
     site: Option<CallOperandSiteId>,
 ) -> Result<(), BorrowCheckError> {
-    use typed::PermissionTarget;
     let context = input.context;
     let mutable = input.view.local_mutable;
+    let congruence = ProjectionCongruence::new(&facts.ports);
     let matched = CallerMatch {
         state: input.state,
         context,
@@ -111,6 +115,7 @@ pub(super) fn account_permissions(
         result_types: &[],
         local_mutable: mutable,
         reach: None,
+        congruence: &congruence,
     };
     let authored = site
         .and_then(|site| context.call_operands?.site(site))
@@ -164,71 +169,24 @@ pub(super) fn account_permissions(
                 },
             )
         });
-        visit_permission_presentations(&matched, requirement, |presentation| {
-            for &port in requirement.target.roots() {
-                let projected = project_permission_entry(presentation, &facts.ports, port)?;
-                let entry = required(projected.as_ref().or_else(|| presentation.entry(port)))?;
-                let ty = required(entry.ty)?;
-                let parameter = port.parameter(&facts.ports);
-                let restriction = match &requirement.target {
-                    PermissionTarget::Cell(_) => {
-                        let address = required(entry.address.as_ref())?;
-                        crate::compiler_frontend::analysis::borrow_checker::transfer::access::operands::record_cells(
-                            context,
-                            matched.state,
-                            &mut permissions,
-                            address.cells(),
-                            address.holder_views(),
-                            ty,
-                        )?;
-                        entry.authority.cell
-                    }
-                    PermissionTarget::Referent(_) => {
-                        if let Some(address) = &entry.address {
-                            crate::compiler_frontend::analysis::borrow_checker::transfer::access::operands::record_projected_holder(
-                                context,
-                                matched.state,
-                                &mut permissions,
-                                address,
-                                ty,
-                            )?;
-                        }
-                        crate::compiler_frontend::analysis::borrow_checker::transfer::access::operands::record_referents(
-                            context,
-                            matched.state,
-                            &mut permissions,
-                            &entry.value.values,
-                            &entry.value.views,
-                            ty,
-                        )?;
-                        entry.authority.referent
-                    }
-                    PermissionTarget::Reach(bound) => {
-                        if layout.is_none() {
-                            layout = Some(reachable_call_types(context, entries, &[], &[])?);
-                        }
-                        visit_permission_reach(
-                            &matched,
-                            layout.as_deref().unwrap(),
-                            bound,
-                            entry,
-                            &mut permissions,
-                        )?
-                    }
-                };
-                if let Some(restriction) = restriction
-                    && input.validation.is_some()
-                {
+        visit_permission_restrictions(
+            &matched,
+            &facts.ports,
+            requirement,
+            &mut layout,
+            &mut permissions,
+            |port, actor, restriction| {
+                if input.validation.is_some() {
+                    let parameter = port.parameter(&facts.ports);
                     let order = authored
                         .and_then(|slots| slots.iter().position(|&slot| slot as usize == parameter))
                         .unwrap_or(parameter);
                     if first_error.is_none_or(|(first, ..)| order < first) {
-                        first_error = Some((order, parameter, entry.authority.actor, restriction));
+                        first_error = Some((order, parameter, actor, restriction));
                     }
                 }
-            }
-            Ok::<_, BorrowCheckError>(())
-        })?;
+            },
+        )?;
         if let Some(prefix) = foreign.filter(|_| !conditioned.is_empty()) {
             input
                 .stats
@@ -278,6 +236,119 @@ pub(super) fn account_permissions(
     Ok(())
 }
 
+/// Admission of a physically seeded entry uses the same guarded write
+/// obligations that the caller would enforce. It does not infer requirements
+/// from a failure in the mandatory body walk.
+pub(in crate::compiler_frontend::analysis::borrow_checker) fn entry_contract_admits(
+    context: &BorrowTransferContext<'_>,
+    state: &BorrowState,
+    local_mutable: &[bool],
+    facts: &typed::TypedCallAllocationFacts,
+    entries: &[EntryCapture],
+    congruence: &ProjectionCongruence,
+) -> Result<bool, BorrowCheckError> {
+    let matched = CallerMatch {
+        state,
+        context,
+        actuals: entries,
+        retained: BTreeMap::new(),
+        result_types: &[],
+        local_mutable,
+        reach: None,
+        congruence,
+    };
+    let mut layout = None;
+    for requirement in &facts.permissions {
+        let mut restricted = false;
+        visit_permission_restrictions(
+            &matched,
+            &facts.ports,
+            requirement,
+            &mut layout,
+            &mut None,
+            |_, _, _| restricted = true,
+        )?;
+        if restricted {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn visit_permission_restrictions(
+    matched: &CallerMatch<'_, '_>,
+    ports: &[typed::EntryPort],
+    requirement: &typed::PermissionRequirement,
+    layout: &mut Option<std::rc::Rc<ReachTypes>>,
+    permissions: &mut PermissionSink<'_>,
+    mut restricted: impl FnMut(typed::PortId, Option<usize>, Restriction),
+) -> Result<(), BorrowCheckError> {
+    use super::operands::{record_cells, record_projected_holder, record_referents};
+    use typed::PermissionTarget;
+    visit_permission_presentations(matched, requirement, |presentation| {
+        for &port in requirement.target.roots() {
+            let projected = project_permission_entry(presentation, ports, port)?;
+            let entry = required(projected.as_ref().or_else(|| presentation.entry(port)))?;
+            let ty = required(entry.ty)?;
+            let restriction = match &requirement.target {
+                PermissionTarget::Cell(_) => {
+                    let address = required(entry.address.as_ref())?;
+                    record_cells(
+                        matched.context,
+                        matched.state,
+                        permissions,
+                        address.cells(),
+                        address.holder_views(),
+                        ty,
+                    )?;
+                    entry.authority.cell
+                }
+                PermissionTarget::Referent(_) => {
+                    if let Some(address) = &entry.address {
+                        record_projected_holder(
+                            matched.context,
+                            matched.state,
+                            permissions,
+                            address,
+                            ty,
+                        )?;
+                    }
+                    record_referents(
+                        matched.context,
+                        matched.state,
+                        permissions,
+                        &entry.value.values,
+                        &entry.value.views,
+                        ty,
+                    )?;
+                    entry.authority.referent
+                }
+                PermissionTarget::Reach(bound) => {
+                    if layout.is_none() {
+                        *layout = Some(reachable_call_types(
+                            matched.context,
+                            matched.actuals,
+                            &[],
+                            &[],
+                        )?);
+                    }
+                    visit_permission_reach(
+                        matched,
+                        layout.as_deref().unwrap(),
+                        bound,
+                        entry,
+                        permissions,
+                    )?
+                }
+            };
+            if let Some(restriction) = restriction {
+                restricted(port, entry.authority.actor, restriction);
+            }
+        }
+        Ok(())
+    })
+}
+
 fn visit_permission_presentations<I: MatchInput, E: From<InfrastructureFailure>>(
     input: &I,
     requirement: &typed::PermissionRequirement,
@@ -310,6 +381,7 @@ fn visit_permission_presentations<I: MatchInput, E: From<InfrastructureFailure>>
     // tests before visiting it so redundant literals cannot restrict that authority.
     let subject = joint_guard_group(&groups[0]);
     typed::lane::Lane::visit_compatible_guards(
+        input.congruence(),
         [subject.as_ref()],
         |predicate| Ok::<_, E>(observe_typed_guard(input, predicate)?),
         |path| {
@@ -346,6 +418,7 @@ fn returns_in_presentation(
         return Ok(true);
     }
     match typed::lane::Lane::visit_compatible_guards(
+        input.congruence(),
         factors.iter().copied(),
         |predicate| {
             #[cfg(feature = "benchmark_counters")]
@@ -407,6 +480,12 @@ fn substituted_guard_groups<'a>(
         factor.visit_entry_ports(|port| ports.push(port));
         if index == 0 {
             ports.extend_from_slice(first_roots);
+        }
+        let count = ports.len();
+        for index in 0..count {
+            input
+                .congruence()
+                .visit_ancestry(ports[index], |_, parent| ports.push(parent));
         }
         ports.sort_unstable();
         ports.dedup();
@@ -764,6 +843,9 @@ fn visit_permission_reach(
 pub(in crate::compiler_frontend::analysis::borrow_checker) trait MatchInput {
     fn state(&self) -> &BorrowState;
     fn entry(&self, port: typed::PortId) -> Option<&EntryCapture>;
+    fn congruence(&self) -> &ProjectionCongruence {
+        ProjectionCongruence::empty()
+    }
     fn retained(&self, object: &typed::ObjectRef) -> Option<&EntryCapture>;
     fn field(&self, holder: TypeId, selector: CallField) -> Option<FieldKey>;
     #[cfg(test)]
@@ -988,6 +1070,7 @@ fn match_guard_group(
     #[cfg(feature = "detailed_timers")] timing: Option<BorrowTiming>,
 ) -> Result<(), InfrastructureFailure> {
     lane.visit_compatible(
+        input.congruence(),
         |predicate| {
             #[cfg(feature = "benchmark_counters")]
             add_frontend_counter(FrontendCounter::BorrowMatcherGuardTests, 1);
@@ -1291,6 +1374,9 @@ impl<I: MatchInput> MatchInput for GuardPresentation<'_, I> {
     fn entry(&self, port: typed::PortId) -> Option<&EntryCapture> {
         self.entries.get(&port).or_else(|| self.input.entry(port))
     }
+    fn congruence(&self) -> &ProjectionCongruence {
+        self.input.congruence()
+    }
     fn retained(&self, object: &typed::ObjectRef) -> Option<&EntryCapture> {
         self.input.retained(object)
     }
@@ -1435,12 +1521,29 @@ pub(super) fn guard_presentation<'a, I: MatchInput>(
             entries: FxHashMap::default(),
         }));
     }
-    use typed::guard::Predicate;
+    use typed::guard::{IdentityKind, Predicate};
+    let Some(facts) = input.congruence().close(path) else {
+        return Ok(None);
+    };
+    // Projected equality constrains the caller's captured child, not just the
+    // spelling of the callee guard. No candidate is derived for an unobserved
+    // capture or for a non-allocation payload.
+    let derived = facts.links().filter_map(|(kind, left, right)| {
+        let compatible = |port| {
+            input.entry(port).is_some_and(|entry| match kind {
+                IdentityKind::Allocation => entry.allocation_coverage.is_some(),
+                IdentityKind::Cell => entry.address.is_some(),
+                IdentityKind::Wrapper => false,
+            })
+        };
+        (compatible(left) && compatible(right))
+            .then_some((Predicate::Equal(kind, left, right), true))
+    });
     let mut indices = FxHashMap::default();
     let mut domains = Vec::new();
     let mut equalities = Vec::new();
     let mut unequal = FxHashSet::default();
-    for &(predicate, truth) in path {
+    for (predicate, truth) in path.iter().copied().chain(derived) {
         let Predicate::Equal(kind, left, right) = predicate else {
             continue;
         };
@@ -1554,7 +1657,72 @@ pub(super) fn guard_presentation<'a, I: MatchInput>(
             .1
             .retain(|value| *value == Some(candidate));
     }
+    // A coherent selection of a named parent also selects the possible
+    // payloads of that field. Only constrain domains already being observed.
+    let mut projections = FxHashMap::default();
+    for (parent, selector, child) in input.congruence().value_projections() {
+        let parent = (IdentityKind::Allocation, parent);
+        let child = (IdentityKind::Allocation, child);
+        let (Some(&parent_index), Some(&child_index)) = (indices.get(&parent), indices.get(&child))
+        else {
+            continue;
+        };
+        let entry = required(input.entry(parent.1))?;
+        let Some(field) = entry.ty.and_then(|ty| input.field(ty, selector)) else {
+            continue;
+        };
+        let mut by_parent = FxHashMap::default();
+        for candidate in domains[parent_index].1.iter().flatten() {
+            let Candidate::Allocation(id) = *candidate else {
+                unreachable!()
+            };
+            let views = entry
+                .value
+                .views
+                .iter()
+                .copied()
+                .filter(|&view| {
+                    input
+                        .state()
+                        .alloc_paths_may_share(&[id], &[], &[view], &[])
+                })
+                .collect();
+            let mut graph =
+                ResolvedPlace::from_values(&[StoredValue { id, writable: true }], views);
+            step_graph(input.state(), input.local_mutable(), &mut graph, field);
+            if graph.holder_coverage() == Coverage::Complete {
+                by_parent.insert(id, graph.ids);
+            }
+        }
+        if !by_parent.is_empty() {
+            projections.insert((parent, child), by_parent);
+            adjacent[parent_index].push(child_index);
+            adjacent[child_index].push(parent_index);
+        }
+    }
+    let projection_allows = |parent, candidate, child, payload| {
+        let (Some(Candidate::Allocation(candidate)), Some(Candidate::Allocation(payload))) =
+            (candidate, payload)
+        else {
+            return true;
+        };
+        projections
+            .get(&(parent, child))
+            .and_then(|rows| rows.get(&candidate))
+            .is_none_or(|values| {
+                values.iter().any(|&value| {
+                    same_candidate(
+                        input.state(),
+                        Candidate::Allocation(value),
+                        Candidate::Allocation(payload),
+                    ) != Some(false)
+                })
+            })
+    };
     let compatible = |a: IdentityPort, left, b: IdentityPort, right| {
+        if !projection_allows(a, left, b, right) || !projection_allows(b, right, a, left) {
+            return false;
+        }
         let equal = classes[indices[&a]] == classes[indices[&b]];
         let distinct = unequal.contains(&(a.min(b), a.max(b)));
         match (left, right) {

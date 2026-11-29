@@ -32,7 +32,7 @@ use super::super::public_call_summary::typed::{
     Permission, PermissionRequirement, PermissionTarget, PortId, Post, ReachBound, ReachKind,
     ReceiverDependency, RetainedRoute, ScalarSource, ScalarSourceBound, SupportId,
     TypedCallAllocationFacts, ValueRef, ValueSource,
-    guard::{Guard, IdentityKind, Predicate, Role},
+    guard::{Guard, IdentityKind, Predicate, ProjectionCongruence, Role},
     lane::{Component, Lane, Product},
     validation::Shape,
 };
@@ -1127,9 +1127,10 @@ fn typed_guard_only_walk_matches_product_paths_without_joining_factors() {
     let left = factor(a, 0);
     let right = factor(b, 1);
     let prefix = left.append_reach(right.clone());
+    let congruence = ProjectionCongruence::default();
     let observe = |test| Ok::<_, &str>((test == b).then_some(true));
     let mut paths = Vec::new();
-    Lane::visit_compatible_guards([&left, &right], observe, |path| {
+    Lane::visit_compatible_guards(&congruence, [&left, &right], observe, |path| {
         paths.push(path.to_vec());
         Ok(())
     })
@@ -1137,14 +1138,14 @@ fn typed_guard_only_walk_matches_product_paths_without_joining_factors() {
     assert_eq!(paths, [vec![(a, true), (b, true)]]);
 
     for (lane, expected) in [(&left, 1), (&prefix, 2)] {
-        lane.visit_compatible(observe, |path, product| {
+        lane.visit_compatible(&congruence, observe, |path, product| {
             assert_eq!(path, &paths[0][..expected]);
             assert_eq!(product.components().len(), expected);
             Ok(())
         })
         .unwrap();
         assert_eq!(
-            Lane::visit_compatible_guards([lane], observe, |path| {
+            Lane::visit_compatible_guards(&congruence, [lane], observe, |path| {
                 assert_eq!(path, &paths[0][..expected]);
                 Err("early stop")
             }),
@@ -1152,7 +1153,12 @@ fn typed_guard_only_walk_matches_product_paths_without_joining_factors() {
         );
     }
     assert_eq!(
-        Lane::visit_compatible_guards([&prefix], |_| Err("cannot observe"), |_| Ok(())),
+        Lane::visit_compatible_guards(
+            &congruence,
+            [&prefix],
+            |_| Err("cannot observe"),
+            |_| Ok(())
+        ),
         Err("cannot observe"),
     );
     let mut ports = Vec::new();
@@ -1341,8 +1347,13 @@ fn typed_factored_equality_conflicts_are_jointly_bottom() {
     assert!(!incompatible.can_return());
     let factors: Vec<_> = incompatible.factors().iter().collect();
     assert_eq!(Lane::compose_joint(&factors), Lane::Bottom);
-    Lane::visit_compatible_guards(factors, |_| Ok::<_, &str>(None), |_| Err("impossible arm"))
-        .unwrap();
+    Lane::visit_compatible_guards(
+        &ProjectionCongruence::default(),
+        factors,
+        |_| Ok::<_, &str>(None),
+        |_| Err("impossible arm"),
+    )
+    .unwrap();
     let summary = TypedCallAllocationFacts {
         ports: (0..3)
             .map(|parameter| EntryPort::Value {
@@ -1365,6 +1376,225 @@ fn typed_factored_equality_conflicts_are_jointly_bottom() {
         ..summary
     };
     assert!(!bottom.contains_transfer(&empty_return));
+}
+
+fn named_projection_ports(first: CallField) -> Vec<EntryPort> {
+    let last = CallField::Field(1);
+    let value = |parameter, path: &[CallField]| EntryPort::Value {
+        parameter,
+        path: path.into(),
+    };
+    // Children precede their parents in decision order.
+    vec![
+        value(0, &[first, last]),
+        value(1, &[first, last]),
+        value(0, &[first]),
+        value(1, &[first]),
+        value(0, &[]),
+        value(1, &[]),
+        EntryPort::Edge(PortId(4), first),
+        EntryPort::Edge(PortId(5), first),
+        EntryPort::Edge(PortId(2), last),
+        EntryPort::Edge(PortId(3), last),
+    ]
+}
+
+#[test]
+fn typed_projection_closure_is_order_independent_and_one_way() {
+    let equal = |kind, a, b| Predicate::Equal(kind, PortId(a), PortId(b));
+    let allocation = |a, b| equal(IdentityKind::Allocation, a, b);
+    let root = allocation(4, 5);
+    let child = allocation(2, 3);
+    let grandchild = allocation(0, 1);
+    let cell = equal(IdentityKind::Cell, 6, 7);
+    let grandcell = equal(IdentityKind::Cell, 8, 9);
+    let congruence = ProjectionCongruence::new(&named_projection_ports(CallField::Field(0)));
+    for path in [[(root, true), (child, true)], [(child, true), (root, true)]] {
+        let facts = congruence.close(&path).unwrap();
+        for test in [root, child, grandchild, cell, grandcell] {
+            assert_eq!(facts.meaning(test), Some(true));
+        }
+        assert_eq!(
+            facts.allocation_members().collect::<Vec<_>>(),
+            [
+                (PortId(0), PortId(0)),
+                (PortId(1), PortId(0)),
+                (PortId(2), PortId(2)),
+                (PortId(3), PortId(2)),
+                (PortId(4), PortId(4)),
+                (PortId(5), PortId(4)),
+            ],
+        );
+    }
+    for test in [child, grandchild, cell, grandcell] {
+        assert!(congruence.close(&[(test, false), (root, true)]).is_none());
+        assert!(congruence.close(&[(root, true), (test, false)]).is_none());
+    }
+    for (test, expected_cell) in [(child, None), (cell, Some(true))] {
+        let facts = congruence.close(&[(root, false), (test, true)]).unwrap();
+        assert_eq!(facts.meaning(root), Some(false));
+        assert_eq!(facts.meaning(child), Some(true));
+        assert_eq!(facts.meaning(grandchild), Some(true));
+        assert_eq!(facts.meaning(grandcell), Some(true));
+        assert_eq!(facts.meaning(cell), expected_cell);
+    }
+    let guard = Guard::new([(root, true)]).unwrap();
+    assert_eq!(guard.literals(), &[(root, true)]);
+    assert_eq!(
+        congruence
+            .close(guard.literals())
+            .unwrap()
+            .meaning(grandchild),
+        Some(true),
+    );
+}
+
+#[test]
+fn typed_projection_closure_only_joins_available_coordinates() {
+    let field = CallField::Field(0);
+    let value = |parameter, path: &[CallField]| EntryPort::Value {
+        parameter,
+        path: path.into(),
+    };
+    let congruence = ProjectionCongruence::new(&[
+        value(0, &[]),
+        value(1, &[]),
+        value(1, &[field]),
+        value(2, &[]),
+        value(2, &[field]),
+        EntryPort::Edge(PortId(0), field),
+        EntryPort::Edge(PortId(3), field),
+    ]);
+    let holders = Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1));
+    let cells = Predicate::Equal(IdentityKind::Cell, PortId(5), PortId(6));
+    let values = Predicate::Equal(IdentityKind::Allocation, PortId(2), PortId(4));
+    let facts = congruence.close(&[(cells, true)]).unwrap();
+    assert_eq!(facts.meaning(values), None);
+    let facts = congruence.close(&[(cells, true), (holders, true)]).unwrap();
+    assert_eq!(facts.meaning(values), Some(true));
+}
+
+#[test]
+fn typed_projection_closure_does_not_cross_collapsed_ancestors() {
+    for selector in [CallField::Elem, CallField::MapKey] {
+        let congruence = ProjectionCongruence::new(&named_projection_ports(selector));
+        let root = Predicate::Equal(IdentityKind::Allocation, PortId(4), PortId(5));
+        let family = Predicate::Equal(IdentityKind::Allocation, PortId(2), PortId(3));
+        let named_below_family = Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1));
+        let cell_below_family = Predicate::Equal(IdentityKind::Cell, PortId(8), PortId(9));
+        let facts = congruence.close(&[(root, true)]).unwrap();
+        assert_eq!(facts.meaning(family), None);
+        let facts = congruence.close(&[(family, true)]).unwrap();
+        assert_eq!(facts.meaning(named_below_family), None);
+        assert_eq!(facts.meaning(cell_below_family), None);
+        let facts = congruence.close(&[(cell_below_family, true)]).unwrap();
+        assert_eq!(facts.meaning(named_below_family), None);
+    }
+}
+
+#[test]
+fn typed_projection_paths_agree_for_containment_permissions_and_observations() {
+    let ports = named_projection_ports(CallField::Field(0));
+    let congruence = ProjectionCongruence::new(&ports);
+    let root = Predicate::Equal(IdentityKind::Allocation, PortId(4), PortId(5));
+    let grandchild = Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1));
+    let parent = reach_arm(root, true);
+    parent
+        .visit_compatible(
+            &congruence,
+            |_| Ok::<_, &str>(None),
+            |path, _| {
+                assert_eq!(path, &[(root, true)]);
+                Ok(())
+            },
+        )
+        .unwrap();
+    let split = Lane::compose_supports(vec![reach_arm(grandchild, false), parent.clone()]);
+    let flat = Lane::compose_joint(&[&split]);
+    for lane in [&split, &flat] {
+        lane.visit_compatible(
+            &congruence,
+            |_| Ok::<_, &str>(None),
+            |_, _| Err("unreachable projected path"),
+        )
+        .unwrap();
+    }
+    let facts = |success| TypedCallAllocationFacts {
+        ports: ports.clone(),
+        success,
+        ..TypedCallAllocationFacts::default()
+    };
+    let compatible = facts(Lane::compose_supports(vec![
+        reach_arm(grandchild, true),
+        parent.clone(),
+    ]));
+    let parents = facts(parent.clone());
+    assert!(parents.contains_transfer(&compatible));
+    assert!(compatible.contains_transfer(&parents));
+    let bottom = facts(Lane::Bottom);
+    let split = facts(split);
+    let flat = facts(flat);
+    for dead in [&split, &flat] {
+        assert!(dead.is_transfer_bottom());
+        assert!(bottom.contains_transfer(dead));
+        assert!(parents.contains_transfer(dead));
+        assert!(!dead.contains_transfer(&parents));
+    }
+    let shape = split.shape(&[PublicCallParameterAccess::Mutable; 2], Some(0), false);
+    assert!(split.validate(&shape).is_ok());
+    assert!(flat.validate(&shape).is_err());
+
+    let permission = |guard, prefix| TypedCallAllocationFacts {
+        permissions: vec![PermissionRequirement {
+            target: PermissionTarget::Referent(PortId(0)),
+            guard: Guard::new(guard).unwrap(),
+            prefix,
+        }],
+        ..bottom.clone()
+    };
+    let requiring_parent = permission([(root, true)], None);
+    let requiring_child = permission([(grandchild, true)], None);
+    let unreachable = permission([(grandchild, false)], Some(parent));
+    assert!(requiring_child.contains_transfer(&requiring_parent));
+    assert!(!requiring_parent.contains_transfer(&requiring_child));
+    assert!(bottom.contains_transfer(&unreachable));
+    assert!(unreachable.is_transfer_bottom());
+}
+
+#[test]
+fn typed_projection_shape_detects_duplicate_locations_under_implied_equality() {
+    let ports = named_projection_ports(CallField::Field(0));
+    let root = Predicate::Equal(IdentityKind::Allocation, PortId(4), PortId(5));
+    let component = |port| {
+        let mut post = binary_effect(0);
+        post.cells[0].0 = CellPort::Edge(ObjectRef::Entry(PortId(port)), CallField::Field(2));
+        Component {
+            support: SupportId(port),
+            alternatives: vec![post],
+        }
+    };
+    for (same_parent, valid) in [(true, false), (false, true)] {
+        let guard = Guard::new([(root, same_parent)]).unwrap();
+        let flat = Lane::guarded(
+            guard.clone(),
+            Product::new(vec![component(0), component(1)]).unwrap(),
+        );
+        let split = Lane::compose_supports(vec![
+            Lane::guarded(guard, Product::default()),
+            Lane::Returning(Product::new(vec![component(0)]).unwrap()),
+            Lane::Returning(Product::new(vec![component(1)]).unwrap()),
+        ]);
+        for success in [flat, split] {
+            let facts = TypedCallAllocationFacts {
+                ports: ports.clone(),
+                support_count: 2,
+                success,
+                ..TypedCallAllocationFacts::default()
+            };
+            let shape = facts.shape(&[PublicCallParameterAccess::Mutable; 2], Some(0), false);
+            assert_eq!(facts.validate(&shape).is_ok(), valid);
+        }
+    }
 }
 
 #[test]

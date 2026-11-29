@@ -985,17 +985,25 @@ impl BorrowState {
         })
     }
 
-    /// Preserve explicit absence even when the same slot may hold an allocation,
-    /// without resolving an implicit root in the interner.
+    /// Read compact slot contents, including the lazy roots of an owned heap slot.
+    /// Keep explicit absence rather than substituting the implicit root for it.
     pub(in super::super::super) fn retained_slot_payload(
         &self,
         slot: WrapperId,
+        heap: bool,
     ) -> Option<impl Iterator<Item = ValueKind> + '_> {
         let payload = self.layer.bound_of(slot);
-        (!payload.is_empty()).then(|| {
+        let implicit = (heap && payload.is_empty() && self.owns_slot(slot)).then_some(slot);
+        (!payload.is_empty() || implicit.is_some()).then(|| {
             payload
                 .iter()
                 .map(|value| stored_value_kind(value.id, value.writable))
+                .chain(
+                    implicit
+                        .into_iter()
+                        .flat_map(|slot| self.slot_values(slot))
+                        .map(ValueKind::Allocation),
+                )
         })
     }
 

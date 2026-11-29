@@ -962,18 +962,6 @@ impl<'a> BorrowChecker<'a> {
             }
         }
 
-        let mut has_mutable_formals = false;
-        for param in &function.params {
-            let Some(info) = local_info_by_id.get(param) else {
-                return Err(self.diagnostics.internal_error(format!(
-                    "Function '{}' parameter '{}' is missing from reachable local layout",
-                    self.diagnostics.function_name(function.id),
-                    self.diagnostics.local_name(*param)
-                )));
-            };
-            has_mutable_formals |= info.mutable;
-        }
-
         let mut local_ids = local_info_by_id.keys().copied().collect::<Vec<_>>();
         local_ids.sort_by_key(|local_id| local_id.0);
 
@@ -1231,7 +1219,6 @@ impl<'a> BorrowChecker<'a> {
             must_use_from_block,
             may_assign_from_block,
         });
-        layout.has_mutable_formals = has_mutable_formals;
         layout.acyclic_entry_block = (!entry_has_predecessor).then_some(function.entry);
         Ok(layout)
     }
@@ -1556,8 +1543,19 @@ pub(super) fn collect_statement_loaded_locals(
     statement: &HirStatement,
     visitor: &mut impl FnMut(LocalId),
 ) {
-    let mut reads = |value| collect_expression_loaded_locals(expressions, value, visitor);
+    if let HirStatementKind::PushRuntimeFragment { vec_local, .. } = statement.kind {
+        visitor(vec_local);
+    }
+    for_each_statement_read(expressions, statement, |value| {
+        collect_expression_loaded_locals(expressions, value, visitor);
+    });
+}
 
+pub(super) fn for_each_statement_read(
+    expressions: &HirExpressionStore,
+    statement: &HirStatement,
+    mut reads: impl FnMut(HirValueId),
+) {
     match &statement.kind {
         HirStatementKind::Write { target, value } => {
             if let HirWriteTarget::AssignPlace(place) = target {
@@ -1567,9 +1565,7 @@ pub(super) fn collect_statement_loaded_locals(
             }
             reads(*value);
         }
-        HirStatementKind::ReserveCallOperand { operand, .. } => {
-            collect_expression_loaded_locals(expressions, *operand, visitor);
-        }
+        HirStatementKind::ReserveCallOperand { operand, .. } => reads(*operand),
         HirStatementKind::Call { args, .. } => {
             for arg in expressions.values(*args) {
                 reads(*arg);
@@ -1606,10 +1602,7 @@ pub(super) fn collect_statement_loaded_locals(
             reads(*expression);
         }
         HirStatementKind::LoopStepFailure { .. } => {}
-        HirStatementKind::PushRuntimeFragment { vec_local, value } => {
-            visitor(*vec_local);
-            collect_expression_loaded_locals(expressions, *value, visitor);
-        }
+        HirStatementKind::PushRuntimeFragment { value, .. } => reads(*value),
     }
 }
 
@@ -1618,44 +1611,48 @@ pub(super) fn collect_terminator_loaded_locals(
     terminator: &HirTerminator,
     visitor: &mut impl FnMut(LocalId),
 ) {
+    for_each_terminator_read(expressions, terminator, |value| {
+        collect_expression_loaded_locals(expressions, value, visitor);
+    });
+}
+
+pub(super) fn for_each_terminator_read(
+    expressions: &HirExpressionStore,
+    terminator: &HirTerminator,
+    mut reads: impl FnMut(HirValueId),
+) {
     match terminator {
         // Jump argument passing is CFG plumbing, not a semantic value use.
         HirTerminator::Jump { .. } => {}
-        HirTerminator::If { condition, .. } => {
-            collect_expression_loaded_locals(expressions, *condition, visitor);
-        }
+        HirTerminator::If { condition, .. } => reads(*condition),
         HirTerminator::Invoke { operation, .. } => {
             for value in operation.operands(expressions) {
-                collect_expression_loaded_locals(expressions, value, visitor);
+                reads(value);
             }
         }
         HirTerminator::Match { scrutinee, arms } => {
-            collect_expression_loaded_locals(expressions, *scrutinee, visitor);
+            reads(*scrutinee);
             for arm in arms {
                 if let Some(value) = arm.pattern.value() {
-                    collect_expression_loaded_locals(expressions, value, visitor);
+                    reads(value);
                 }
                 if let Some(guard) = arm.guard {
-                    collect_expression_loaded_locals(expressions, guard, visitor);
+                    reads(guard);
                 }
             }
         }
         HirTerminator::Return(values) => {
             for value in expressions.values(*values) {
-                collect_expression_loaded_locals(expressions, *value, visitor);
+                reads(*value);
             }
         }
-        HirTerminator::ReturnError(value) => {
-            collect_expression_loaded_locals(expressions, *value, visitor);
-        }
+        HirTerminator::ReturnError(value) => reads(*value),
         HirTerminator::NeverCall { args, .. } => {
             for value in expressions.values(*args) {
-                collect_expression_loaded_locals(expressions, *value, visitor);
+                reads(*value);
             }
         }
-        HirTerminator::AssertFailure { message, .. } => {
-            collect_expression_loaded_locals(expressions, *message, visitor);
-        }
+        HirTerminator::AssertFailure { message, .. } => reads(*message),
 
         HirTerminator::RuntimeFailure { .. } => {
             // Runtime-failure messages are backend-facing text, not HIR expressions.
