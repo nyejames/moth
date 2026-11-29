@@ -32,7 +32,8 @@ use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::HirWriteTarget;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::public_call_summary::typed::{
-    EntryPort, IdentityKind, PortId, Predicate, ReachKind, SupportId,
+    EntryPort, PortId, ReachKind, SupportId,
+    guard::{IdentityKind, Predicate},
 };
 use crate::compiler_frontend::public_call_summary::{CallField, PublicCallParameterAccess};
 use rustc_hash::{FxHashMap, FxHashSet};

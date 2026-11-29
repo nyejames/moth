@@ -10,7 +10,9 @@ use crate::compiler_frontend::module_compilation::generated::test_fixtures::{
     PublishedBoundary, assert_compiler_bug, facts, generated_identity, summary, test_sidecar,
 };
 use crate::compiler_frontend::public_call_summary::typed::{
-    EntryPort, Guard, Lane, PortId, Predicate, Product, TypedCallAllocationFacts,
+    EntryPort, PortId, TypedCallAllocationFacts,
+    guard::{Guard, Predicate},
+    lane::{Lane, Product},
 };
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,

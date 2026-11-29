@@ -53,7 +53,7 @@ use crate::compiler_frontend::hir::utils::try_for_each_terminator_target;
 use crate::compiler_frontend::instrumentation::add_frontend_counter_lazy;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
-use crate::compiler_frontend::public_call_summary::typed::Role;
+use crate::compiler_frontend::public_call_summary::typed::guard::Role;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 #[cfg(feature = "detailed_timers")]

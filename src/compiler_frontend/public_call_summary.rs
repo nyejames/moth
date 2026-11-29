@@ -73,7 +73,7 @@ pub(crate) fn same_typed_allocation_transfer_as(
 pub(crate) fn validate_typed_allocation_transition(
     previous: Option<&typed::TypedCallAllocationFacts>,
     next: Option<&typed::TypedCallAllocationFacts>,
-    shape: &typed::Shape<'_>,
+    shape: &typed::validation::Shape<'_>,
 ) -> Result<PublicCallSummaryTransition, InfrastructureFailure> {
     match (previous, next) {
         (Some(previous), Some(next)) => previous.validate_transition(next, shape)?,

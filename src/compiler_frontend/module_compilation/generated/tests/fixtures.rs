@@ -25,7 +25,8 @@ use crate::compiler_frontend::module_compilation::generated::known::KnownGenerat
 use crate::compiler_frontend::module_compilation::generated::transaction::GeneratedRequestFacts;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::public_call_summary::typed::{
-    Lane, Product, TypedCallAllocationFacts,
+    TypedCallAllocationFacts,
+    lane::{Lane, Product},
 };
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallSummary,

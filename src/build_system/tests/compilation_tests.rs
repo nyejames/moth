@@ -62,7 +62,8 @@ use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, StableResourceOriginId,
 };
 use crate::compiler_frontend::public_call_summary::typed::{
-    Lane, Product, TypedCallAllocationFacts,
+    TypedCallAllocationFacts,
+    lane::{Lane, Product},
 };
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallSummary,

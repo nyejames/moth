@@ -33,9 +33,10 @@ use crate::compiler_frontend::external_packages::{
     ExternalSymbolCategory, ExternalSymbolPath, ExternalTypeDef, ExternalTypeId,
 };
 use crate::compiler_frontend::public_call_summary::typed::{
-    CellPort, CellPost, Component, Coverage, EntryPort, ExportPort, Lane, ObjectRef, OpaqueClause,
-    OpaqueDestination, OpaqueSources, OutputPort, PathAccess, PortId, Post, Product, ScalarSource,
+    CellPort, CellPost, Coverage, EntryPort, ExportPort, ObjectRef, OpaqueClause,
+    OpaqueDestination, OpaqueSources, OutputPort, PathAccess, PortId, Post, ScalarSource,
     SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
+    lane::{Component, Lane, Product},
 };
 use crate::compiler_frontend::public_call_summary::{
     CallField, CallResultPath, FunctionReturnAliasSummary, PublicCallMutationEffect,

@@ -25,8 +25,10 @@ use crate::compiler_frontend::hir::utils::collect_structural_blocks;
 #[cfg(test)]
 use crate::compiler_frontend::public_call_summary::CallField;
 use crate::compiler_frontend::public_call_summary::typed::{
-    CellPort, Coverage, EntryPort, ExportPort, IdentityKind, Lane, ObjectRef, OpaqueDestination,
-    OutputPort, PortId, Predicate, ScalarSource, TypedCallAllocationFacts, ValueSource,
+    CellPort, Coverage, EntryPort, ExportPort, ObjectRef, OpaqueDestination, OutputPort, PortId,
+    ScalarSource, TypedCallAllocationFacts, ValueSource,
+    guard::{IdentityKind, Predicate},
+    lane::Lane,
 };
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallParameterAccess,
@@ -91,8 +93,10 @@ fn typed_store_refusal_is_limited_to_selected_guard_and_outcome() {
         CanonicalBuiltinType, CanonicalTypeIdentity,
     };
     use crate::compiler_frontend::public_call_summary::typed::{
-        Component, FamilyPort, FamilyPost, Guard, OpaqueClause, OpaqueSources, PortId, Post,
-        Product, ReachBound, ReachKind, SupportId, TypedCallAllocationFacts,
+        FamilyPort, FamilyPost, OpaqueClause, OpaqueSources, PortId, Post, ReachBound, ReachKind,
+        SupportId, TypedCallAllocationFacts,
+        guard::Guard,
+        lane::{Component, Product},
     };
     let receiver = PortId(0);
     let writable = Predicate::Writable(receiver);

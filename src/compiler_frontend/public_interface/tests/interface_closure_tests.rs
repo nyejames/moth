@@ -29,7 +29,8 @@ use crate::compiler_frontend::folded_value::{
     FoldedAllocationDefinition, PublicFoldedField, PublicFoldedValue,
 };
 use crate::compiler_frontend::public_call_summary::typed::{
-    Lane, Product, TypedCallAllocationFacts,
+    TypedCallAllocationFacts,
+    lane::{Lane, Product},
 };
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallSummary,

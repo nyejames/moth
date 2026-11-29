@@ -33,7 +33,7 @@ use crate::compiler_frontend::instrumentation::frontend_counters::{
 };
 use crate::compiler_frontend::public_call_summary::CallField;
 use crate::compiler_frontend::public_call_summary::typed::{
-    EntryPort, PortId, Predicate, SupportId,
+    EntryPort, PortId, SupportId, guard::Predicate,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;

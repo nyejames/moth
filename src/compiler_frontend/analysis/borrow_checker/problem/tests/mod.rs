@@ -40,8 +40,9 @@ use crate::compiler_frontend::hir::terminators::{
     HirFallibleOperation, HirJumpArgument, HirTerminator, RuntimeFailureKind,
 };
 use crate::compiler_frontend::public_call_summary::typed::{
-    Component, EntryPort, ExportPort, Lane, ObjectRef, PathAccess, PortId, Post, Product,
-    SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
+    EntryPort, ExportPort, ObjectRef, PathAccess, PortId, Post, SupportId,
+    TypedCallAllocationFacts, ValueRef, ValueSource,
+    lane::{Component, Lane, Product},
 };
 use crate::compiler_frontend::public_call_summary::{
     CallResultPath, FunctionReturnAliasSummary, PublicCallMutationEffect,

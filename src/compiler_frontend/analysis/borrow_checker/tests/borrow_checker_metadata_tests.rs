@@ -23,9 +23,10 @@ use crate::compiler_frontend::hir::terminators::{
 };
 use crate::compiler_frontend::module_compilation::generated::infer_builtin_failure_summaries;
 use crate::compiler_frontend::public_call_summary::typed::{
-    CellPort, CellPost, Component, Coverage, EntryPort, Guard, Lane, Literal, ObjectRef,
-    PathAccess, PortId, Post, Predicate, Product, ReceiverDependency, ScalarSource, SupportId,
-    TypedCallAllocationFacts, ValueRef, ValueSource,
+    CellPort, CellPost, Coverage, EntryPort, ObjectRef, PathAccess, PortId, Post,
+    ReceiverDependency, ScalarSource, SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
+    guard::{Guard, Literal, Predicate},
+    lane::{Component, Lane, Product},
 };
 use crate::compiler_frontend::public_call_summary::{
     CallField, FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallSummaryTransition,
@@ -218,7 +219,7 @@ fn exact_metadata_rebuilds_after_real_remap_and_call_edit() {
 
 #[test]
 fn i7_partial_block_remap_preserves_relay_schema_with_indexed_recursive_helper() {
-    use crate::compiler_frontend::public_call_summary::typed::IdentityKind;
+    use crate::compiler_frontend::public_call_summary::typed::guard::IdentityKind;
 
     let mut fixture = PreparedHirFixture::new(
         r#"Holder = |tag I32|
@@ -764,8 +765,9 @@ fn a_fixed_support_must_contain_every_old_result_alternative() {
 #[test]
 fn fixed_schema_preserves_unresolved_coverage_as_a_whole_row() {
     use crate::compiler_frontend::public_call_summary::typed::{
-        Component, Coverage, Lane, OpaqueClause, OpaqueDestination, OutputPort, PathAccess, Post,
-        Product, ScalarSource, SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
+        Coverage, OpaqueClause, OpaqueDestination, OutputPort, PathAccess, Post, ScalarSource,
+        SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
+        lane::{Component, Lane, Product},
     };
 
     let returning = |alternatives| {
@@ -902,7 +904,9 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
         transfer::{OperationView, SparseBlockView, transfer_sparse_block},
     };
     use crate::compiler_frontend::hir::hir_side_table::CallOperandDispatch;
-    use crate::compiler_frontend::public_call_summary::typed::{Guard, IdentityKind, Predicate};
+    use crate::compiler_frontend::public_call_summary::typed::guard::{
+        Guard, IdentityKind, Predicate,
+    };
     use std::rc::Rc;
 
     for (invoke, dispatch_kind) in [false, true]
@@ -1192,7 +1196,9 @@ fn i7_rvalue_terminal_does_not_remove_a_returning_presentation() {
         },
         transfer::{OperationView, typed_call::capture_boundary_value},
     };
-    use crate::compiler_frontend::public_call_summary::typed::{Guard, IdentityKind, Predicate};
+    use crate::compiler_frontend::public_call_summary::typed::guard::{
+        Guard, IdentityKind, Predicate,
+    };
     use std::rc::Rc;
 
     let fixture = PreparedHirFixture::new(
@@ -1356,7 +1362,9 @@ fn i7_uniform_reach_widening_preserves_exact_downstream_replacements() {
         state::{BorrowState, CapturedValue, StoredValue, store::TypedStore},
         transfer::typed_call::boundary_child,
     };
-    use crate::compiler_frontend::public_call_summary::typed::{Guard, IdentityKind, Predicate};
+    use crate::compiler_frontend::public_call_summary::typed::guard::{
+        Guard, IdentityKind, Predicate,
+    };
     use std::rc::Rc;
 
     let fixture = PreparedHirFixture::new(
@@ -1533,7 +1541,8 @@ fn fixed_basis_probe(
 #[test]
 fn i7_scalar_result_pair_and_terminal_keep_one_provenance() {
     use crate::compiler_frontend::public_call_summary::typed::{
-        Predicate, ReceiverDependency, Role,
+        ReceiverDependency,
+        guard::{Predicate, Role},
     };
     let mut fixture = PreparedHirFixture::new(
         r#"provider |dst ~Bool, a Bool, b Bool, left_loan {Bool}, right_loan {Bool}|:
@@ -2833,7 +2842,8 @@ fn validation_rejects_missing_or_stale_role_index() {
 fn i7_partial_binding_relay_bounds_unenumerated_link_targets() {
     use crate::compiler_frontend::public_call_summary::typed::{
         BindingPost, OpaqueClause, OpaqueDestination, OpaqueSources, OutputPort, Permission,
-        Predicate, RetainedRoute, Role,
+        RetainedRoute,
+        guard::{Predicate, Role},
     };
 
     let mut fixture = PreparedHirFixture::new(
@@ -2998,7 +3008,8 @@ relay |dest ~I32, origin ~I32, spare ~I32, value_only I32|:
 fn i7_nested_resultless_store_routes_survive_a_relay_and_caller() {
     use crate::compiler_frontend::public_call_summary::CallResultPath;
     use crate::compiler_frontend::public_call_summary::typed::{
-        ExportPort, IdentityKind, Permission, Predicate,
+        ExportPort, Permission,
+        guard::{IdentityKind, Predicate},
     };
 
     // Exercise the same generated-instance boundary for scalar and heap values.
@@ -3159,7 +3170,9 @@ fn retarget_generated_calls(
 
 #[test]
 fn i7_indexed_guard_only_call_gates_the_downstream_store_and_result() {
-    use crate::compiler_frontend::public_call_summary::typed::{Guard, IdentityKind, Predicate};
+    use crate::compiler_frontend::public_call_summary::typed::guard::{
+        Guard, IdentityKind, Predicate,
+    };
 
     for (invoke, scheduled) in [(false, false), (false, true), (true, true)] {
         let stamp = if scheduled { "marker()" } else { "5" };
@@ -3305,7 +3318,7 @@ symbolic |left Holder, right Holder, dst ~Saved, rhs I32| -> I32{caller_error}:
 fn i7_projected_guard_reads_the_preceding_write_through_an_aliased_holder() {
     use crate::compiler_frontend::public_call_summary::CallResultPath;
     use crate::compiler_frontend::public_call_summary::typed::{
-        ExportPort, IdentityKind, Permission,
+        ExportPort, Permission, guard::IdentityKind,
     };
 
     let equal = |left: PortId, right: PortId| {
@@ -3535,7 +3548,9 @@ fn allocation_representative(
     guard: &[Literal],
     port: PortId,
 ) -> PortId {
-    use crate::compiler_frontend::public_call_summary::typed::{Guard, IdentityKind, Predicate};
+    use crate::compiler_frontend::public_call_summary::typed::guard::{
+        Guard, IdentityKind, Predicate,
+    };
     (0..port.0)
         .map(PortId)
         .find(|&candidate| {

@@ -14,7 +14,7 @@ use crate::compiler_frontend::analysis::borrow_checker::types::{
 #[cfg(any(test, feature = "show_borrow_checker"))]
 use crate::compiler_frontend::hir::ids::LocalId;
 use crate::compiler_frontend::hir::statements::{CallOperandKey, CallOperandSiteId};
-use crate::compiler_frontend::public_call_summary::typed::Role;
+use crate::compiler_frontend::public_call_summary::typed::guard::Role;
 use allocation_layer::AllocationLayer;
 use allocation_layer::bindings::BindingSpec;
 use allocation_layer::identity::{AllocId, CellId, FieldKey, WrapperId};

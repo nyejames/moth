@@ -80,7 +80,7 @@ use crate::compiler_frontend::value_mode::ValueMode;
 use std::sync::Arc;
 
 use crate::compiler_frontend::public_call_summary::typed::{
-    EntryPort, Lane, ObjectRef, ScalarSource, TypedCallAllocationFacts, ValueSource,
+    EntryPort, ObjectRef, ScalarSource, TypedCallAllocationFacts, ValueSource, lane::Lane,
 };
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
@@ -2260,8 +2260,8 @@ fn removal_from_proven_empty_families_keeps_only_the_error_lane() {
         CanonicalBuiltinType, CanonicalTypeIdentity,
     };
     use crate::compiler_frontend::public_call_summary::typed::{
-        Component, Coverage, OpaqueClause, OpaqueDestination, PortId, Post, Product, ReachBound,
-        ReachKind, SupportId,
+        Coverage, OpaqueClause, OpaqueDestination, PortId, Post, ReachBound, ReachKind, SupportId,
+        lane::{Component, Product},
     };
 
     for (name, setup, remove, can_succeed) in [

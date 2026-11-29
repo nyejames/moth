@@ -6,8 +6,8 @@ use crate::compiler_frontend::analysis::borrow_checker::{BorrowChecker, Optional
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::statements::HirStatementKind;
 use crate::compiler_frontend::public_call_summary::typed::{
-    CellPort, CellPost, EntryPort, FamilyPort, FamilyPost, Lane, ObjectRef, PortId,
-    TypedCallAllocationFacts, ValueSource,
+    CellPort, CellPost, EntryPort, FamilyPort, FamilyPost, ObjectRef, PortId,
+    TypedCallAllocationFacts, ValueSource, lane::Lane,
 };
 use crate::compiler_frontend::public_call_summary::{CallField, FunctionReturnAliasSummary, typed};
 
@@ -39,7 +39,7 @@ fn result_without_registered_nominal_identity_keeps_its_opaque_footprint() {
         .return_alias
         .facts()
         .unwrap();
-    let typed::Lane::Returning(product) = &facts.success else {
+    let typed::lane::Lane::Returning(product) = &facts.success else {
         panic!(
             "the unresolved result must not erase its continuation: {:?}",
             facts.success
@@ -395,8 +395,9 @@ fn captured_option_payload_and_new_stored_subtree_keep_distinct_store_coordinate
     use crate::compiler_frontend::datatypes::ids::TypeId;
     use crate::compiler_frontend::public_call_summary::CallResultPath;
     use crate::compiler_frontend::public_call_summary::typed::{
-        CellPort, CellPost, Component, ExportPort, Lane, ObjectRef, PathAccess, PortId, Post,
-        Product, SupportId, ValueRef, ValueSource,
+        CellPort, CellPost, ExportPort, ObjectRef, PathAccess, PortId, Post, SupportId, ValueRef,
+        ValueSource,
+        lane::{Component, Lane, Product},
     };
 
     let mut state = BorrowState::new_uninitialized(6);

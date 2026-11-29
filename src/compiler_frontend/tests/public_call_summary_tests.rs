@@ -27,12 +27,14 @@ use crate::compiler_frontend::semantic_identity::{
 use crate::compiler_frontend::symbols::path_interner::PathId;
 
 use super::super::public_call_summary::typed::{
-    BindingPost, CellPort, CellPost, Component, Coverage, Derivation, EntryPort, ExportPort, Guard,
-    IdentityKind, Lane, ObjectRef, OpaqueClause, OpaqueDestination, OpaqueSource, OpaqueSources,
-    OutputPort, PathAccess, Permission, PermissionRequirement, PermissionTarget, PortId, Post,
-    Predicate, Product, ReachBound, ReachKind, ReceiverDependency, RetainedRoute, Role,
-    ScalarSource, ScalarSourceBound, Shape, SupportId, TypedCallAllocationFacts, ValueRef,
-    ValueSource,
+    BindingPost, CellPort, CellPost, Coverage, Derivation, EntryPort, ExportPort, ObjectRef,
+    OpaqueClause, OpaqueDestination, OpaqueSource, OpaqueSources, OutputPort, PathAccess,
+    Permission, PermissionRequirement, PermissionTarget, PortId, Post, ReachBound, ReachKind,
+    ReceiverDependency, RetainedRoute, ScalarSource, ScalarSourceBound, SupportId,
+    TypedCallAllocationFacts, ValueRef, ValueSource,
+    guard::{Guard, IdentityKind, Predicate, Role},
+    lane::{Component, Lane, Product},
+    validation::Shape,
 };
 
 fn scalar(source: ScalarSource) -> ValueRef {
@@ -352,7 +354,7 @@ fn typed_transition_rejects_renumbered_permission_coordinates() {
 
 #[test]
 fn formerly_coupled_stores_keep_each_guarded_row_on_one_schema() {
-    use super::super::public_call_summary::typed::Layout;
+    use super::super::public_call_summary::typed::validation::Layout;
 
     struct SplitLayout;
     impl Layout for SplitLayout {
@@ -593,7 +595,9 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
         CanonicalBuiltinType as Builtin, CanonicalTypeIdentity as Type,
     };
     use super::super::public_call_summary::CallEndpoint;
-    use super::super::public_call_summary::typed::{FamilyPort, FamilyPost, Layout, Occurrence};
+    use super::super::public_call_summary::typed::{
+        FamilyPort, FamilyPost, Occurrence, validation::Layout,
+    };
     let boolean = || Type::Builtin(Builtin::Bool);
     let string = || Type::Builtin(Builtin::String);
     struct FixtureLayout(Type, std::cell::Cell<usize>);
@@ -1160,7 +1164,7 @@ fn typed_guard_only_walk_matches_product_paths_without_joining_factors() {
 #[test]
 fn typed_factored_supports_keep_interleaved_two_arm_gates_compact() {
     const WIDTH: usize = 12;
-    use super::super::public_call_summary::typed::Layout;
+    use super::super::public_call_summary::typed::validation::Layout;
 
     struct GateLayout;
 

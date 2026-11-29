@@ -57,7 +57,7 @@ top |dst ~Target, src Source| -> I32:
 
 #[test]
 fn routing_only_holder_does_not_erase_exact_written_selector_guard() {
-    use crate::compiler_frontend::public_call_summary::typed::{IdentityKind, Predicate};
+    use crate::compiler_frontend::public_call_summary::typed::guard::{IdentityKind, Predicate};
 
     let mut fixture = ResultFixture::new(
         r#"

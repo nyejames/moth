@@ -10,8 +10,9 @@ use crate::compiler_frontend::hir::ids::{BlockId, FunctionId};
 use crate::compiler_frontend::hir::statements::HirStatementKind;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::public_call_summary::typed::{
-    CellPort, CellPost, EntryPort, ExportPort, Lane, ObjectRef, PermissionTarget, PortId, Product,
+    CellPort, CellPost, EntryPort, ExportPort, ObjectRef, PermissionTarget, PortId,
     TypedCallAllocationFacts, ValueSource,
+    lane::{Lane, Product},
 };
 use crate::compiler_frontend::public_call_summary::{CallField, FunctionReturnAliasSummary};
 use rustc_hash::FxHashMap;
@@ -25,7 +26,8 @@ fn guarded_generated_gate(
     guard: bool,
 ) {
     use crate::compiler_frontend::public_call_summary::typed::{
-        Guard, IdentityKind, Predicate, Product,
+        guard::{Guard, IdentityKind, Predicate},
+        lane::Product,
     };
     let (id, mut input) = {
         let (checker, _) = fixture.indexed();
@@ -203,7 +205,7 @@ stash |flag Bool, delay Bool, target ~Holder, child {I32}| -> Holder?:
 #[test]
 fn entry_identity_presentations_respect_transitive_equality() {
     use super::visit_entry_identities;
-    use crate::compiler_frontend::public_call_summary::typed::{IdentityKind, Predicate};
+    use crate::compiler_frontend::public_call_summary::typed::guard::{IdentityKind, Predicate};
 
     let [a, b, c] = [PortId(0), PortId(1), PortId(2)];
     let equal = |left, right| Predicate::Equal(IdentityKind::Allocation, left, right);
@@ -234,7 +236,8 @@ fn entry_identity_presentations_respect_transitive_equality() {
 #[test]
 fn independent_reach_gates_do_not_multiply_entry_presentations() {
     use crate::compiler_frontend::public_call_summary::typed::{
-        IdentityKind, Predicate, ScalarSource,
+        ScalarSource,
+        guard::{IdentityKind, Predicate},
     };
 
     let port = |index: &SparseFunction, parameter| root_port(&index.ports, parameter);
@@ -566,7 +569,9 @@ dependent |{formals}| -> Holder:
 
 #[test]
 fn forward_of_wide_uniform_gate_keeps_the_relay_store_independent() {
-    use crate::compiler_frontend::public_call_summary::typed::{IdentityKind, Predicate, Role};
+    use crate::compiler_frontend::public_call_summary::typed::guard::{
+        IdentityKind, Predicate, Role,
+    };
 
     const WIDTH: usize = 12;
     let formals = (0..WIDTH)
@@ -662,7 +667,8 @@ forward_shared |p0 ~Holder, {tail}|:
 #[test]
 fn interleaved_two_arm_gates_bound_lane_and_permission_work() {
     use crate::compiler_frontend::public_call_summary::typed::{
-        Guard, IdentityKind, Predicate, Role, ScalarSource,
+        ScalarSource,
+        guard::{Guard, IdentityKind, Predicate, Role},
     };
 
     let equal = |left: PortId, right: PortId| {
@@ -886,7 +892,9 @@ relay |a Holder, b Holder, c Holder, d Holder, dst ~Saved|:
 
 #[test]
 fn forward_preserves_equality_guard_for_store_before_bottom() {
-    use crate::compiler_frontend::public_call_summary::typed::{IdentityKind, Predicate, Role};
+    use crate::compiler_frontend::public_call_summary::typed::guard::{
+        IdentityKind, Predicate, Role,
+    };
 
     let mut fixture = ResultFixture::new(
         r#"Holder = |tag I32|
@@ -963,7 +971,7 @@ forward |a Holder, b Holder, dst ~Saved, c Other, d Other|:
 
 #[test]
 fn nonlocal_gate_preserves_a_named_child_guard_below_collection_members() {
-    use crate::compiler_frontend::public_call_summary::typed::{IdentityKind, Predicate};
+    use crate::compiler_frontend::public_call_summary::typed::guard::{IdentityKind, Predicate};
     let mut fixture = ResultFixture::new(
         r#"Leaf = |tag I32|
 Holder = |child Leaf|
@@ -1040,7 +1048,7 @@ fn sparse_forward_transfer_executes_admitted_entry_roles_without_validation() {
         allocation_layer::places::AddressSet,
         roots::RootSet,
     };
-    use crate::compiler_frontend::public_call_summary::typed::Role;
+    use crate::compiler_frontend::public_call_summary::typed::guard::Role;
 
     let fixture = ResultFixture::new(
         r#"

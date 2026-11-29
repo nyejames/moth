@@ -532,8 +532,9 @@ fn family_replacement_replays_clear_only_and_refill_in_both_lane_orders() {
     use crate::compiler_frontend::public_call_summary::{
         CallField,
         typed::{
-            Component, FamilyPort, FamilyPost, Lane, ObjectRef, Occurrence, PathAccess, PortId,
-            Post, Product, ScalarSource, SupportId, ValueRef, ValueSource,
+            FamilyPort, FamilyPost, ObjectRef, Occurrence, PathAccess, PortId, Post, ScalarSource,
+            SupportId, ValueRef, ValueSource,
+            lane::{Component, Lane, Product},
         },
     };
 

@@ -27,7 +27,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::hir::expressions::OPTION_SOME_VARIANT_INDEX;
-use crate::compiler_frontend::public_call_summary::typed::Layout;
+use crate::compiler_frontend::public_call_summary::typed::validation::Layout;
 use crate::compiler_frontend::public_call_summary::{
     CallEndpoint, CallField, CallPathType, PublicCallParameterAccess, PublicCallSummary,
     allocation_error, validate_public_call_parameter_contract,

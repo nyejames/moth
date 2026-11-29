@@ -1,0 +1,1445 @@
+//! Typed call shape, symbolic ownership and declaration-layout validation.
+
+use super::super::{
+    CallEndpoint, CallField, PublicCallParameterAccess, allocation_error, strictly_sorted,
+};
+use super::guard::{GuardFacts, IdentityKind, Literal, Predicate, Role};
+use super::lane::{Component, DecisionCursor, Lane, Product, align_factors};
+use super::{
+    BindingPost, CellPort, CellPost, Coverage, Derivation, EntryPort, ExportPort, FamilyPort,
+    FamilyPost, ObjectRef, OpaqueClause, OpaqueDestination, OpaqueSource, OpaqueSources,
+    OutputPort, PathAccess, PermissionRequirement, PermissionTarget, PortId, Post, ReachBound,
+    ReachKind, ReceiverDependency, RetainedRoute, ScalarSource, ScalarSourceBound, StorageKind,
+    SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
+};
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
+use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) struct Shape<'a> {
+    pub parameters: &'a [PublicCallParameterAccess],
+    pub ports: &'a [EntryPort],
+    pub support_count: usize,
+    pub success_slots: Option<usize>,
+    pub error_slot: bool,
+}
+
+/// Layout lookup stays with the signature owner. In particular a private
+/// nominal's stable identity is not a substitute for its declaration layout.
+pub(crate) trait Layout {
+    type Type: Ord + Clone;
+
+    fn parameter(&self, index: usize) -> Option<CallEndpoint<Self::Type>>;
+    fn result(&self, error: bool, slot: usize) -> Option<CallEndpoint<Self::Type>>;
+    fn child(&self, ty: &Self::Type, selector: CallField) -> Option<CallEndpoint<Self::Type>>;
+    fn stable(&self, ty: &CanonicalTypeIdentity) -> Option<CallEndpoint<Self::Type>>;
+    fn matches_identity(&self, endpoint: &Self::Type, identity: &CanonicalTypeIdentity) -> bool {
+        self.stable(identity)
+            .is_some_and(|known| &known.ty == endpoint)
+    }
+    fn children(&self, ty: &Self::Type, visit: &mut dyn FnMut(CallEndpoint<Self::Type>));
+}
+
+struct LayoutCheck<'a, L: Layout> {
+    layout: &'a L,
+    entries: Vec<Option<CallEndpoint<L::Type>>>,
+    ports: &'a [EntryPort],
+    error: bool,
+}
+
+impl TypedCallAllocationFacts {
+    pub(crate) fn validate(&self, shape: &Shape<'_>) -> Result<(), InfrastructureFailure> {
+        if !strictly_sorted(&self.may_retain)
+            || self
+                .may_retain
+                .iter()
+                .any(|&param| param >= shape.parameters.len())
+        {
+            return Err(allocation_error("invalid executed retention set"));
+        }
+        shape.validate_ports()?;
+        if !strictly_sorted(&self.permissions)
+            || self.permissions.iter().any(|item| !shape.permission(item))
+        {
+            return Err(allocation_error("invalid executed permission set"));
+        }
+        self.visit_permission_prefixes(|factor| {
+            shape.validate_flat_lane(factor, None, &mut Vec::new(), &mut |product, _| {
+                if product.components().is_empty() {
+                    Ok(())
+                } else {
+                    Err(allocation_error("typed permission prefix contains posts"))
+                }
+            })
+        })?;
+        shape.validate_lane(&self.success, shape.success_slots)?;
+        shape.validate_lane(&self.error, shape.error_slot.then_some(1))
+    }
+
+    pub(crate) fn validate_transition(
+        &self,
+        next: &Self,
+        shape: &Shape<'_>,
+    ) -> Result<(), InfrastructureFailure> {
+        self.validate(&self.shape(shape.parameters, shape.success_slots, shape.error_slot))?;
+        next.validate(&next.shape(shape.parameters, shape.success_slots, shape.error_slot))?;
+        if next.contains_transfer(self) {
+            Ok(())
+        } else {
+            Err(allocation_error("typed call postconditions narrowed"))
+        }
+    }
+}
+
+impl TypedCallAllocationFacts {
+    pub(crate) fn validate_layout(
+        &self,
+        shape: &Shape<'_>,
+        layout: &impl Layout,
+    ) -> Result<(), InfrastructureFailure> {
+        self.validate(shape)?;
+        let mut check = LayoutCheck {
+            layout,
+            entries: vec![None; shape.ports.len()],
+            ports: shape.ports,
+            error: false,
+        };
+        // Keep declaration failure order: an unavailable provider path can defer validation.
+        for index in 0..shape.ports.len() {
+            check
+                .resolve_entry(index)
+                .ok_or_else(|| allocation_error("typed entry port has no declaration endpoint"))?;
+        }
+        for requirement in &self.permissions {
+            let valid = match &requirement.target {
+                PermissionTarget::Cell(_) => true,
+                PermissionTarget::Referent(port) => check.entry(*port).allocation,
+                PermissionTarget::Reach(bound) => check.bound(bound, |endpoint| {
+                    bound.region != ReachKind::Referent || endpoint.allocation
+                }),
+            };
+            if !valid {
+                return Err(allocation_error(
+                    "incompatible typed call permission layout",
+                ));
+            }
+        }
+        self.visit_permission_prefixes(|factor| check.lane(factor))?;
+        check.lane(&self.success)?;
+        check.error = true;
+        check.lane(&self.error)
+    }
+}
+
+impl<L: Layout> LayoutCheck<'_, L> {
+    fn path(
+        &self,
+        mut endpoint: CallEndpoint<L::Type>,
+        path: &[CallField],
+    ) -> Option<CallEndpoint<L::Type>> {
+        for &selector in path {
+            endpoint = self.layout.child(&endpoint.ty, selector)?;
+        }
+        Some(endpoint)
+    }
+
+    fn resolve_entry(&mut self, index: usize) -> Option<&CallEndpoint<L::Type>> {
+        if self.entries[index].is_none() {
+            let layout = self.layout;
+            let endpoint = match self.ports[index] {
+                EntryPort::Wrapper(parameter)
+                | EntryPort::Immediate(parameter)
+                | EntryPort::Terminal(parameter) => layout.parameter(parameter)?,
+                EntryPort::Value {
+                    parameter,
+                    ref path,
+                } => self.path(layout.parameter(parameter)?, path)?,
+                EntryPort::Edge(holder, selector) => {
+                    // The shape check requires a Value holder, which may follow this edge.
+                    let root = self.resolve_entry(holder.0 as usize)?;
+                    root.allocation.then_some(())?;
+                    layout.child(&root.ty, selector)?
+                }
+            };
+            self.entries[index] = Some(endpoint);
+        }
+        self.entries[index].as_ref()
+    }
+
+    fn entry(&self, port: PortId) -> &CallEndpoint<L::Type> {
+        self.entries[port.0 as usize]
+            .as_ref()
+            .expect("resolved entry endpoint")
+    }
+
+    fn export_endpoint(&self, export: &ExportPort) -> Option<CallEndpoint<L::Type>> {
+        let (root, path) = match export {
+            ExportPort::Result(path) => (
+                self.layout.result(self.error, path.slot),
+                path.path.as_slice(),
+            ),
+            ExportPort::Binding(parameter) | ExportPort::PrivateTerminal(parameter) => {
+                (self.layout.parameter(*parameter), &[][..])
+            }
+            ExportPort::Cell(path) => (self.layout.parameter(path.index), path.path.as_slice()),
+        };
+        self.path(root?, path)
+    }
+
+    fn object(&self, object: &ObjectRef, post: &Post) -> Option<Cow<'_, CallEndpoint<L::Type>>> {
+        match object {
+            ObjectRef::Entry(port) => Some(Cow::Borrowed(self.entry(*port))),
+            ObjectRef::Exact(export) => self.export_endpoint(export).map(Cow::Owned),
+            ObjectRef::Family(_, identity) | ObjectRef::RoutedFamily(_, identity) => {
+                post.retained
+                    .binary_search_by(|(key, _)| key.cmp(object))
+                    .ok()?;
+                self.layout.stable(identity).map(Cow::Owned)
+            }
+        }
+    }
+
+    fn cell(&self, cell: &CellPort, post: &Post) -> Option<Cow<'_, CallEndpoint<L::Type>>> {
+        match cell {
+            CellPort::Slot(wrapper) => self.object(wrapper, post),
+            CellPort::Terminal(port) => Some(Cow::Borrowed(self.entry(*port))),
+            CellPort::Edge(holder, selector) => self.field(holder, *selector, post).map(Cow::Owned),
+        }
+    }
+
+    fn field(
+        &self,
+        holder: &ObjectRef,
+        selector: CallField,
+        post: &Post,
+    ) -> Option<CallEndpoint<L::Type>> {
+        let holder = self.object(holder, post)?;
+        holder.allocation.then_some(())?;
+        self.layout.child(&holder.ty, selector)
+    }
+
+    fn bound(
+        &self,
+        bound: &ReachBound,
+        mut endpoint: impl FnMut(&CallEndpoint<L::Type>) -> bool,
+    ) -> bool {
+        let mut remaining = BTreeSet::new();
+        for ty in &bound.types {
+            let Some(resolved) = self.layout.stable(ty).filter(&mut endpoint) else {
+                return false;
+            };
+            remaining.insert(resolved.ty);
+        }
+        let pending = bound
+            .roots
+            .iter()
+            .filter_map(|port| {
+                let root = self.entry(*port);
+                (bound.region != ReachKind::Referent || root.allocation).then(|| root.ty.clone())
+            })
+            .collect();
+        self.reaches_types(pending, remaining, bound.region != ReachKind::Cell)
+    }
+
+    fn reaches_types(
+        &self,
+        mut pending: Vec<L::Type>,
+        mut remaining: BTreeSet<L::Type>,
+        descend: bool,
+    ) -> bool {
+        let mut visited = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            remaining.remove(&ty);
+            if remaining.is_empty() {
+                return true;
+            }
+            if descend && visited.insert(ty.clone()) {
+                self.layout
+                    .children(&ty, &mut |child| pending.push(child.ty));
+            }
+        }
+        false
+    }
+
+    fn opaque_bound(
+        &self,
+        bound: &ReachBound,
+        endpoint: impl FnMut(&CallEndpoint<L::Type>) -> bool,
+    ) -> bool {
+        (bound.region != ReachKind::Referent
+            || bound.roots.iter().all(|port| self.entry(*port).allocation))
+            && self.bound(bound, endpoint)
+    }
+
+    fn opaque_values(&self, sources: &[OpaqueSource], target: &CallEndpoint<L::Type>) -> bool {
+        let mut reachable = None;
+        let mut relevant = |source: &CallEndpoint<L::Type>| {
+            source.ty == target.ty
+                || reachable
+                    .get_or_insert_with(|| {
+                        let mut visited = BTreeSet::new();
+                        let mut pending = Vec::new();
+                        self.layout
+                            .children(&target.ty, &mut |child| pending.push(child.ty));
+                        while let Some(ty) = pending.pop() {
+                            if !visited.contains(&ty) {
+                                self.layout
+                                    .children(&ty, &mut |child| pending.push(child.ty));
+                                visited.insert(ty);
+                            }
+                        }
+                        visited
+                    })
+                    .contains(&source.ty)
+        };
+        sources.iter().all(|source| match source {
+            OpaqueSource::Value(port) => relevant(self.entry(*port)),
+            OpaqueSource::Reach(bound) => self.opaque_bound(bound, &mut relevant),
+        })
+    }
+
+    fn opaque_clause(&self, clause: &OpaqueClause, post: &Post) -> bool {
+        let sources = &clause.sources;
+        if !self.dependencies(&sources.loans, post)
+            || !sources.dependencies.iter().all(|source| match source {
+                OpaqueSource::Value(_) => true,
+                OpaqueSource::Reach(bound) => self.opaque_bound(bound, |_| true),
+            })
+        {
+            return false;
+        }
+        match &clause.destination {
+            OpaqueDestination::Location(location) => {
+                let target = match location {
+                    OutputPort::Binding(wrapper) => self.object(wrapper, post),
+                    OutputPort::Cell(cell) => self.cell(cell, post),
+                    OutputPort::Family(family) => self
+                        .field(&family.receiver, family.selector, post)
+                        .map(Cow::Owned),
+                    OutputPort::Result(slot) => {
+                        self.layout.result(self.error, *slot).map(Cow::Owned)
+                    }
+                };
+                target.is_some_and(|target| {
+                    (sources.links.is_empty()
+                        || matches!(location, OutputPort::Binding(_))
+                            && sources
+                                .links
+                                .iter()
+                                .all(|port| self.entry(*port).ty == target.ty))
+                        && self.opaque_values(&sources.values, &target)
+                })
+            }
+            OpaqueDestination::WritableReach(bound) => {
+                self.opaque_bound(bound, |target| self.opaque_values(&sources.values, target))
+                    && sources
+                        .links
+                        .iter()
+                        .all(|source| self.opaque_reach_can_link(bound, &self.entry(*source).ty))
+            }
+        }
+    }
+
+    fn opaque_reach_can_link(&self, bound: &ReachBound, ty: &L::Type) -> bool {
+        bound.region == ReachKind::EntryStructure
+            && bound
+                .types
+                .iter()
+                .any(|identity| self.layout.matches_identity(ty, identity))
+            && bound.roots.iter().any(|root| {
+                let binding = match &self.ports[root.0 as usize] {
+                    EntryPort::Wrapper(_) | EntryPort::Immediate(_) => true,
+                    EntryPort::Value { path, .. } => path.is_empty(),
+                    EntryPort::Terminal(_) | EntryPort::Edge(..) => false,
+                };
+                binding && &self.entry(*root).ty == ty
+            })
+    }
+
+    fn dependencies(&self, dependencies: &[ReceiverDependency], post: &Post) -> bool {
+        dependencies.iter().all(|dependency| match dependency {
+            ReceiverDependency::Known(receivers) => receivers.iter().all(|receiver| {
+                self.object(receiver, post)
+                    .is_some_and(|endpoint| endpoint.allocation)
+            }),
+            ReceiverDependency::Unresolved(bound) => self.bound(bound, |ty| ty.allocation),
+        })
+    }
+
+    fn value(&self, value: &ValueRef, target: &CallEndpoint<L::Type>, post: &Post) -> bool {
+        let source = match &value.source {
+            ValueSource::Allocation(reference) => {
+                target.allocation
+                    && self
+                        .object(reference, post)
+                        .is_some_and(|source| source.ty == target.ty)
+            }
+            ValueSource::Scalar(source) => {
+                !target.allocation
+                    && match source {
+                        ScalarSource::Independent => true,
+                        ScalarSource::EntryValue(port) => self.entry(*port).ty == target.ty,
+                        ScalarSource::Unresolved(ScalarSourceBound::Values(ports)) => {
+                            ports.iter().all(|port| self.entry(*port).ty == target.ty)
+                        }
+                        ScalarSource::Unresolved(ScalarSourceBound::Reach(bound)) => {
+                            self.bound(bound, |source| source.ty == target.ty)
+                        }
+                    }
+            }
+        };
+        source && self.dependencies(&value.dependencies, post)
+    }
+
+    fn validate_retained(&self, post: &Post) -> Result<(), InfrastructureFailure> {
+        for (object, witness) in &post.retained {
+            let valid = match object {
+                ObjectRef::Exact(export) => self.export_endpoint(export).is_some_and(|endpoint| {
+                    (object.retained_kind() == Some(StorageKind::Wrapper) || endpoint.allocation)
+                        && witness.as_ref().is_some_and(|stable| {
+                            self.layout.matches_identity(&endpoint.ty, stable)
+                        })
+                }),
+                ObjectRef::Family(kind, identity) => self
+                    .layout
+                    .stable(identity)
+                    .is_some_and(|endpoint| *kind == StorageKind::Wrapper || endpoint.allocation),
+                ObjectRef::RoutedFamily(anchor, identity) => {
+                    let endpoint = self.export_endpoint(anchor);
+                    let family = self.layout.stable(identity).filter(|ty| ty.allocation);
+                    endpoint.zip(family).is_some_and(|(endpoint, family)| {
+                        // Only an elided suffix can change the type below the anchor.
+                        let descend = match anchor {
+                            ExportPort::Result(path) => {
+                                path.path.last().is_some_and(|key| key.is_collapsed())
+                            }
+                            ExportPort::Cell(path) => {
+                                path.path.last().is_some_and(|key| key.is_collapsed())
+                            }
+                            ExportPort::Binding(_) | ExportPort::PrivateTerminal(_) => true,
+                        };
+                        endpoint.allocation
+                            && (endpoint.ty == family.ty
+                                || descend
+                                    && self.reaches_types(
+                                        vec![endpoint.ty],
+                                        BTreeSet::from([family.ty]),
+                                        true,
+                                    ))
+                    })
+                }
+                ObjectRef::Entry(_) => false,
+            };
+            if !valid {
+                let stable = match object {
+                    ObjectRef::Family(_, stable) | ObjectRef::RoutedFamily(_, stable) => stable,
+                    _ => witness.as_ref().expect("validated retained type witness"),
+                };
+                let lane = if self.error { "error" } else { "success" };
+                return Err(allocation_error(format!(
+                    "incompatible typed call layout: retained {object:?} as {stable:?} in {lane} lane"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn post(&self, post: &Post) -> Result<(), InfrastructureFailure> {
+        let require = |condition, category| {
+            if condition {
+                Ok(())
+            } else {
+                let lane = if self.error { "error" } else { "success" };
+                Err(allocation_error(format!(
+                    "incompatible typed call layout: {category} in {lane} lane"
+                )))
+            }
+        };
+        self.validate_retained(post)?;
+        require(
+            post.bindings.iter().all(|(wrapper, edit)| {
+                let Some(target) = self.object(wrapper, post) else {
+                    return false;
+                };
+                let (source, route) = match edit {
+                    BindingPost::OwnSlot => return true,
+                    BindingPost::Link(wrapper, route) => (self.object(wrapper, post), route),
+                    BindingPost::Projected(cell, route) => (self.cell(cell, post), route),
+                };
+                source.is_some_and(|source| source.ty == target.ty)
+                    && self.dependencies(&route.dependencies, post)
+            }),
+            "binding",
+        )?;
+        for (target, edit) in &post.cells {
+            let lane = if self.error { "error" } else { "success" };
+            let endpoint = self.cell(target, post).ok_or_else(|| {
+                allocation_error(format!(
+                    "incompatible typed call layout: cell {target:?} in {lane} lane"
+                ))
+            })?;
+            let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
+            for value in values.iter().flatten() {
+                if !self.value(value, &endpoint, post) {
+                    return Err(allocation_error(format!(
+                        "incompatible typed call layout: cell {target:?} has payload {value:?} in {lane} lane"
+                    )));
+                }
+            }
+        }
+        require(
+            post.families.iter().all(|(family, edit)| {
+                self.field(&family.receiver, family.selector, post)
+                    .is_some_and(|target| {
+                        let (FamilyPost::Extend(members) | FamilyPost::ReplaceAll(members)) = edit;
+                        members
+                            .iter()
+                            .all(|(member, _)| self.value(member, &target, post))
+                    })
+            }),
+            "family member",
+        )?;
+        require(
+            post.results.iter().all(|(slot, value)| {
+                self.layout
+                    .result(self.error, *slot)
+                    .is_some_and(|target| self.value(value, &target, post))
+            }),
+            "result payload",
+        )?;
+        require(
+            post.coverage
+                .clauses()
+                .iter()
+                .all(|clause| self.opaque_clause(clause, post)),
+            "opaque destination or source certificate",
+        )
+    }
+
+    fn lane(&self, lane: &Lane) -> Result<(), InfrastructureFailure> {
+        lane.visit_nodes(
+            &mut (),
+            |_, predicate| {
+                if let Predicate::Equal(kind, left, right) = predicate {
+                    let left = self.entry(left);
+                    let right = self.entry(right);
+                    if left.ty != right.ty || kind == IdentityKind::Allocation && !left.allocation {
+                        return Err(allocation_error("incompatible endpoints in typed guard"));
+                    }
+                }
+                Ok(())
+            },
+            |_, _, product| {
+                product
+                    .components()
+                    .iter()
+                    .flat_map(|component| &component.alternatives)
+                    .try_for_each(|post| self.post(post))
+            },
+        )
+    }
+}
+
+impl Shape<'_> {
+    fn port(&self, id: PortId) -> Option<&EntryPort> {
+        self.ports.get(id.0 as usize)
+    }
+
+    fn validate_ports(&self) -> Result<(), InfrastructureFailure> {
+        let mut seen = BTreeSet::new();
+        for port in self.ports {
+            let valid = match port {
+                EntryPort::Wrapper(param)
+                | EntryPort::Immediate(param)
+                | EntryPort::Terminal(param)
+                | EntryPort::Value {
+                    parameter: param, ..
+                } => *param < self.parameters.len(),
+                EntryPort::Edge(holder, _) => {
+                    matches!(self.port(*holder), Some(EntryPort::Value { .. }))
+                }
+            };
+            if !valid || !seen.insert(port) {
+                return Err(allocation_error("invalid or duplicate typed entry port"));
+            }
+        }
+        Ok(())
+    }
+
+    fn identity(&self, port: PortId, kind: IdentityKind) -> bool {
+        match kind {
+            IdentityKind::Wrapper => matches!(
+                self.port(port),
+                Some(EntryPort::Wrapper(_) | EntryPort::Immediate(_))
+            ),
+            IdentityKind::Cell => matches!(
+                self.port(port),
+                Some(EntryPort::Immediate(_) | EntryPort::Terminal(_) | EntryPort::Edge(..))
+            ),
+            IdentityKind::Allocation => self.entry_value(port),
+        }
+    }
+
+    fn guard_predicate(&self, predicate: Predicate) -> bool {
+        match predicate {
+            Predicate::Role(port, _) => matches!(self.port(port), Some(EntryPort::Wrapper(_))),
+            Predicate::Equal(kind, left, right) => {
+                left < right && self.identity(left, kind) && self.identity(right, kind)
+            }
+            Predicate::Writable(port) => self.port(port).is_some(),
+            Predicate::DerivedFrom(left, right) => {
+                self.port(left).is_some() && self.port(right).is_some()
+            }
+        }
+    }
+
+    fn permission(&self, requirement: &PermissionRequirement) -> bool {
+        let cell = |port| {
+            matches!(
+                self.port(port),
+                Some(EntryPort::Terminal(_) | EntryPort::Edge(..))
+            )
+        };
+        let target = &requirement.target;
+        let valid = match target {
+            PermissionTarget::Cell(port) => cell(*port),
+            PermissionTarget::Referent(port) => self.entry_value(*port),
+            PermissionTarget::Reach(bound) => {
+                !bound.roots.is_empty()
+                    && !bound.types.is_empty()
+                    && strictly_sorted(&bound.roots)
+                    && strictly_sorted(&bound.types)
+                    && bound.roots.iter().all(|&port| match bound.region {
+                        ReachKind::Cell => cell(port),
+                        ReachKind::Referent => self.entry_value(port),
+                        ReachKind::EntryStructure => cell(port) || self.entry_value(port),
+                    })
+            }
+        };
+        valid
+            && target.roots().iter().all(|port| {
+                self.parameters[port.parameter(self.ports)] == PublicCallParameterAccess::Mutable
+            })
+            && requirement
+                .guard
+                .0
+                .iter()
+                .all(|&(predicate, _)| self.guard_predicate(predicate))
+    }
+
+    fn validate_lane(
+        &self,
+        lane: &Lane,
+        slots: Option<usize>,
+    ) -> Result<(), InfrastructureFailure> {
+        if matches!(lane, Lane::Bottom) {
+            return Ok(());
+        }
+        let undeclared = || allocation_error("undeclared typed call outcome can return");
+        let missing = || allocation_error("typed outcome is missing result descriptors");
+        if !lane.is_conjunction() {
+            let slots = slots.ok_or_else(undeclared)?;
+            return self.validate_flat_lane(lane, None, &mut Vec::new(), &mut |product, facts| {
+                let count =
+                    self.validate_product(product.components().iter(), slots, facts, false)?;
+                if count == slots {
+                    Ok(())
+                } else {
+                    Err(missing())
+                }
+            });
+        }
+
+        let factors = lane.flat_factors();
+        let mut path = Vec::new();
+        let unguarded = GuardFacts::default();
+        for factor in &factors {
+            // Local syntax and references stay valid even if another factor
+            // makes their simultaneous row unreachable.
+            self.validate_flat_lane(factor, None, &mut path, &mut |product, _| {
+                for component in product.components() {
+                    if component.support.0 as usize >= self.support_count {
+                        return Err(allocation_error("invalid typed support component"));
+                    }
+                    for post in &component.alternatives {
+                        self.validate_post(post, slots.unwrap_or(0), &unguarded)?;
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        let groups = align_factors(&factors, Some(self.ports));
+        let cursor =
+            |group: &[usize]| DecisionCursor::new(group.iter().map(|&index| factors[index]));
+        if groups.iter().any(|group| match group.as_slice() {
+            [index] => !factors[*index].can_return(),
+            _ => !cursor(group).can_return(),
+        }) {
+            return Ok(());
+        }
+        let slots = slots.ok_or_else(undeclared)?;
+        let mut total = 0;
+        for group in groups {
+            let mut expected = None;
+            let check_supports = group.len() > 1;
+            // Result slots are incidence keys and thus belong to at most one
+            // group. Independent paths cross-combine, so each group must
+            // contribute a constant number of distinct in-range slots.
+            let mut cursor = cursor(&group);
+            cursor.walk(
+                cursor.lanes.len(),
+                &mut path,
+                &mut |_| Ok(None),
+                &mut |path, leaves| {
+                    let components = leaves
+                        .iter()
+                        .filter_map(|lane| lane.product())
+                        .flat_map(Product::components);
+                    let count = self.validate_product(
+                        components,
+                        slots,
+                        &GuardFacts::under(path),
+                        check_supports,
+                    )?;
+                    if expected.replace(count).is_some_and(|prior| prior != count) {
+                        return Err(missing());
+                    }
+                    Ok(())
+                },
+            )?;
+            total += expected.unwrap_or(0);
+        }
+        if total == slots {
+            Ok(())
+        } else {
+            Err(missing())
+        }
+    }
+
+    fn validate_flat_lane(
+        &self,
+        lane: &Lane,
+        earlier: Option<Predicate>,
+        path: &mut Vec<Literal>,
+        check: &mut impl FnMut(&Product, &GuardFacts) -> Result<(), InfrastructureFailure>,
+    ) -> Result<(), InfrastructureFailure> {
+        match lane {
+            Lane::Bottom => Ok(()),
+            Lane::Returning(product) => {
+                let mut facts = GuardFacts::default();
+                for &literal in path.iter() {
+                    if !facts.assume(literal) {
+                        return Err(allocation_error(
+                            "returning typed product under a contradictory guard",
+                        ));
+                    }
+                }
+                check(product, &facts)
+            }
+            Lane::Decision(test) => {
+                let predicate = test.predicate;
+                if !self.guard_predicate(predicate)
+                    || earlier.is_some_and(|earlier| earlier >= predicate)
+                    || test.no == test.yes
+                {
+                    return Err(allocation_error("invalid typed guard decision"));
+                }
+                for (arm, yes) in [(&test.no, false), (&test.yes, true)] {
+                    path.push((predicate, yes));
+                    self.validate_flat_lane(arm, Some(predicate), path, check)?;
+                    path.pop();
+                }
+                Ok(())
+            }
+            Lane::Conjunction(_) | Lane::ReachPrefix(_) => {
+                unreachable!("validate_flat_lane only visits local factors")
+            }
+        }
+    }
+
+    fn validate_product<'a>(
+        &self,
+        components: impl Iterator<Item = &'a Component>,
+        slots: usize,
+        facts: &GuardFacts,
+        check_supports: bool,
+    ) -> Result<usize, InfrastructureFailure> {
+        let mut results = BTreeSet::new();
+        let mut supports = BTreeSet::new();
+        let mut owners = BTreeMap::new();
+        let equivalents = self.cell_equivalences(facts);
+        let mut reaches: Vec<(SupportId, &ReachBound)> = Vec::new();
+        for component in components {
+            if component.support.0 as usize >= self.support_count
+                || check_supports && !supports.insert(component.support)
+                || component.alternatives.is_empty()
+                || !strictly_sorted(&component.alternatives)
+            {
+                return Err(allocation_error("invalid typed support component"));
+            }
+            let result_slots: BTreeSet<_> = component.alternatives[0].result_slots().collect();
+            for post in &component.alternatives {
+                self.validate_post(post, slots, facts)?;
+                let mut locations = BTreeSet::new();
+                for location in post.locations() {
+                    let location = Self::canonical_location(location, facts, &equivalents);
+                    if !locations.insert(location.clone())
+                        || owners
+                            .insert(location, component.support)
+                            .is_some_and(|owner| owner != component.support)
+                    {
+                        return Err(allocation_error(
+                            "simultaneous typed posts update the same location",
+                        ));
+                    }
+                }
+                for clause in post.coverage.clauses() {
+                    let bound = match &clause.destination {
+                        OpaqueDestination::Location(location) => {
+                            let location =
+                                Self::canonical_location(location.clone(), facts, &equivalents);
+                            if owners
+                                .insert(location, component.support)
+                                .is_some_and(|owner| owner != component.support)
+                            {
+                                return Err(allocation_error(
+                                    "typed uncertainty crosses support ownership",
+                                ));
+                            }
+                            continue;
+                        }
+                        OpaqueDestination::WritableReach(bound) => bound,
+                    };
+                    for &root in &bound.roots {
+                        if let Some(location) =
+                            self.reach_root_location(root, bound.region, facts, &equivalents)
+                            && owners
+                                .insert(location, component.support)
+                                .is_some_and(|owner| owner != component.support)
+                        {
+                            return Err(allocation_error("typed reach crosses support ownership"));
+                        }
+                    }
+                    if reaches.iter().any(|&(support, earlier)| {
+                        support != component.support
+                            && earlier
+                                .types
+                                .iter()
+                                .any(|ty| bound.types.binary_search(ty).is_ok())
+                            && earlier.roots.iter().any(|&left| {
+                                bound.roots.iter().any(|&right| {
+                                    self.reach_roots_overlap(
+                                        left,
+                                        earlier.region,
+                                        right,
+                                        bound.region,
+                                        facts,
+                                        &equivalents,
+                                    )
+                                })
+                            })
+                    }) {
+                        return Err(allocation_error("typed reaches cross support ownership"));
+                    }
+                    reaches.push((component.support, bound));
+                }
+                if post.result_slots().collect::<BTreeSet<_>>() != result_slots {
+                    return Err(allocation_error(
+                        "typed component alternatives disagree on result slots",
+                    ));
+                }
+            }
+            for slot in result_slots {
+                if !results.insert(slot) {
+                    return Err(allocation_error(
+                        "typed result appears in more than one component",
+                    ));
+                }
+            }
+        }
+        for (support, reach) in reaches {
+            if owners.iter().any(|(location, &owner)| {
+                owner != support
+                    && reach.roots.iter().any(|&root| {
+                        self.reach_covers_location(root, reach.region, location, facts)
+                    })
+            }) {
+                return Err(allocation_error("typed reach crosses support ownership"));
+            }
+        }
+        Ok(results.len())
+    }
+
+    fn reach_root_location(
+        &self,
+        root: PortId,
+        region: ReachKind,
+        facts: &GuardFacts,
+        equivalents: &BTreeMap<CellPort, CellPort>,
+    ) -> Option<OutputPort> {
+        let location = match (region, self.port(root)?) {
+            (ReachKind::Cell | ReachKind::EntryStructure, EntryPort::Terminal(_)) => {
+                OutputPort::Cell(CellPort::Terminal(root))
+            }
+            (ReachKind::Cell | ReachKind::EntryStructure, EntryPort::Edge(holder, selector)) => {
+                let receiver = ObjectRef::Entry(*holder);
+                if selector.is_collapsed() {
+                    OutputPort::Family(FamilyPort {
+                        receiver,
+                        selector: *selector,
+                    })
+                } else {
+                    OutputPort::Cell(CellPort::Edge(receiver, *selector))
+                }
+            }
+            (ReachKind::EntryStructure, EntryPort::Wrapper(_) | EntryPort::Immediate(_)) => {
+                OutputPort::Binding(ObjectRef::Entry(root))
+            }
+            (ReachKind::Cell, EntryPort::Wrapper(_) | EntryPort::Immediate(_)) => {
+                OutputPort::Cell(CellPort::Slot(self.own_slot(root, facts)?))
+            }
+            _ => return None,
+        };
+        Some(Self::canonical_location(location, facts, equivalents))
+    }
+
+    fn reach_covers_location(
+        &self,
+        root: PortId,
+        region: ReachKind,
+        location: &OutputPort,
+        facts: &GuardFacts,
+    ) -> bool {
+        if region == ReachKind::Cell {
+            return false; // The exact root location is already in the owner map.
+        }
+        let holder = match location {
+            OutputPort::Cell(CellPort::Edge(ObjectRef::Entry(holder), _))
+            | OutputPort::Family(FamilyPort {
+                receiver: ObjectRef::Entry(holder),
+                ..
+            }) => *holder,
+            _ => return false,
+        };
+        self.reaches_value(root, holder, facts)
+    }
+
+    fn reaches_value(&self, root: PortId, value: PortId, facts: &GuardFacts) -> bool {
+        let directly_reaches = |value| entry_reaches_value(self.ports, root, value);
+        if directly_reaches(value) {
+            return true;
+        }
+        let is_below = |ancestor, descendant| {
+            matches!(self.port(ancestor), Some(EntryPort::Value { .. }))
+                && entry_reaches_value(self.ports, ancestor, descendant)
+        };
+        // Walk backwards from the accessed holder. Equality of any ancestor
+        // makes all descendants behind its selectors reachable from either name.
+        let mut visited = BTreeSet::new();
+        let mut pending = Vec::new();
+        let mut follow_equal_ancestors = |value, pending: &mut Vec<_>| {
+            for (&(kind, child), &parent) in &facts.parents {
+                if kind != IdentityKind::Allocation {
+                    continue;
+                }
+                if is_below(child, value) && visited.insert(parent) {
+                    pending.push(parent);
+                }
+                if is_below(parent, value) && visited.insert(child) {
+                    pending.push(child);
+                }
+            }
+        };
+        follow_equal_ancestors(value, &mut pending);
+        while let Some(value) = pending.pop() {
+            if directly_reaches(value) {
+                return true;
+            }
+            follow_equal_ancestors(value, &mut pending);
+        }
+        false
+    }
+
+    fn reach_roots_overlap(
+        &self,
+        left: PortId,
+        left_region: ReachKind,
+        right: PortId,
+        right_region: ReachKind,
+        facts: &GuardFacts,
+        equivalents: &BTreeMap<CellPort, CellPort>,
+    ) -> bool {
+        let left_location = self.reach_root_location(left, left_region, facts, equivalents);
+        let right_location = self.reach_root_location(right, right_region, facts, equivalents);
+        if left_location.is_some() && left_location == right_location
+            || left_location.as_ref().is_some_and(|location| {
+                self.reach_covers_location(right, right_region, location, facts)
+            })
+            || right_location.as_ref().is_some_and(|location| {
+                self.reach_covers_location(left, left_region, location, facts)
+            })
+        {
+            return true;
+        }
+        match (self.port(left), self.port(right)) {
+            (Some(EntryPort::Value { .. }), Some(EntryPort::Value { .. })) => {
+                left_region != ReachKind::Cell
+                    && right_region != ReachKind::Cell
+                    && (self.reaches_value(left, right, facts)
+                        || self.reaches_value(right, left, facts))
+            }
+            _ => left == right && left_region == right_region,
+        }
+    }
+
+    fn own_slot(&self, port: PortId, facts: &GuardFacts) -> Option<ObjectRef> {
+        let wrapper = match self.port(port)? {
+            EntryPort::Wrapper(_) => port,
+            EntryPort::Immediate(parameter) | EntryPort::Terminal(parameter) => {
+                let wrapper = self
+                    .ports
+                    .iter()
+                    .position(|port| port == &EntryPort::Wrapper(*parameter))?;
+                PortId(wrapper as u32)
+            }
+            _ => return None,
+        };
+        (facts.meaning(Predicate::Role(wrapper, Role::Slot)) == Some(true))
+            .then_some(ObjectRef::Entry(wrapper))
+    }
+
+    fn entry_value(&self, port: PortId) -> bool {
+        matches!(self.port(port), Some(EntryPort::Value { .. }))
+    }
+
+    fn canonical_object(reference: ObjectRef, kind: IdentityKind, facts: &GuardFacts) -> ObjectRef {
+        match reference {
+            ObjectRef::Entry(port) => ObjectRef::Entry(facts.representative(kind, port)),
+            retained => retained,
+        }
+    }
+
+    fn canonical_cell(cell: CellPort, facts: &GuardFacts) -> CellPort {
+        match cell {
+            CellPort::Slot(wrapper) => CellPort::Slot(Self::canonical_object(
+                wrapper,
+                IdentityKind::Wrapper,
+                facts,
+            )),
+            CellPort::Edge(holder, field) => CellPort::Edge(
+                Self::canonical_object(holder, IdentityKind::Allocation, facts),
+                field,
+            ),
+            terminal => terminal,
+        }
+    }
+
+    fn cell_equivalences(&self, facts: &GuardFacts) -> BTreeMap<CellPort, CellPort> {
+        let mut equivalents = BTreeMap::new();
+        let at_entry = |id| {
+            let cell = match self.port(id)? {
+                EntryPort::Terminal(_) => self
+                    .own_slot(id, facts)
+                    .map_or(CellPort::Terminal(id), CellPort::Slot),
+                EntryPort::Edge(holder, selector) if !selector.is_collapsed() => {
+                    CellPort::Edge(ObjectRef::Entry(*holder), *selector)
+                }
+                EntryPort::Immediate(_) => CellPort::Slot(self.own_slot(id, facts)?),
+                _ => return None,
+            };
+            Some(Self::canonical_cell(cell, facts))
+        };
+        if !facts.roles.is_empty() {
+            for (index, port) in self.ports.iter().enumerate() {
+                if matches!(port, EntryPort::Terminal(_)) {
+                    let id = PortId(index as u32);
+                    if let Some(slot @ CellPort::Slot(_)) = at_entry(id) {
+                        equivalents.insert(CellPort::Terminal(id), slot);
+                    }
+                }
+            }
+        }
+        let mut classes = BTreeMap::new();
+        for &(kind, port) in facts.parents.keys() {
+            if kind != IdentityKind::Cell {
+                continue;
+            }
+            let Some(cell) = at_entry(port) else { continue };
+            let class = facts.representative(kind, port);
+            let first = classes
+                .entry(class)
+                .or_insert_with(|| at_entry(class).unwrap_or_else(|| cell.clone()));
+            let a = cell_representative(&equivalents, first.clone());
+            let b = cell_representative(&equivalents, cell);
+            if a < b {
+                equivalents.insert(b, a);
+            } else if b < a {
+                equivalents.insert(a, b);
+            }
+        }
+        equivalents
+    }
+
+    fn canonical_location(
+        location: OutputPort,
+        facts: &GuardFacts,
+        equivalents: &BTreeMap<CellPort, CellPort>,
+    ) -> OutputPort {
+        match location {
+            OutputPort::Binding(wrapper) => OutputPort::Binding(Self::canonical_object(
+                wrapper,
+                IdentityKind::Wrapper,
+                facts,
+            )),
+            OutputPort::Family(mut family) => {
+                family.receiver =
+                    Self::canonical_object(family.receiver, IdentityKind::Allocation, facts);
+                OutputPort::Family(family)
+            }
+            OutputPort::Cell(cell) => OutputPort::Cell(cell_representative(
+                equivalents,
+                Self::canonical_cell(cell, facts),
+            )),
+            result => result,
+        }
+    }
+
+    fn writable(&self, port: PortId) -> bool {
+        let param = match self.port(port) {
+            Some(EntryPort::Edge(holder, _)) => return self.writable(*holder),
+            Some(
+                EntryPort::Wrapper(param)
+                | EntryPort::Immediate(param)
+                | EntryPort::Terminal(param)
+                | EntryPort::Value {
+                    parameter: param, ..
+                },
+            ) => *param,
+            None => return false,
+        };
+        self.parameters.get(param) == Some(&PublicCallParameterAccess::Mutable)
+    }
+
+    fn validate_retained_objects(&self, post: &Post, slots: usize) -> bool {
+        if !strictly_sorted(post.retained.iter().map(|(reference, _)| reference)) {
+            return false;
+        }
+        post.retained.iter().all(|(reference, witness)| {
+            if witness.is_some() != matches!(reference, ObjectRef::Exact(_)) {
+                return false;
+            }
+            match reference {
+                ObjectRef::Exact(ExportPort::Result(path)) => {
+                    path.slot < slots && path.path.iter().all(|selector| !selector.is_collapsed())
+                }
+                ObjectRef::Exact(
+                    ExportPort::Binding(param) | ExportPort::PrivateTerminal(param),
+                ) => *param < self.parameters.len(),
+                ObjectRef::Exact(ExportPort::Cell(path)) => {
+                    path.index < self.parameters.len()
+                        && path.path.iter().all(|selector| !selector.is_collapsed())
+                }
+                ObjectRef::Family(..) => true,
+                ObjectRef::RoutedFamily(anchor, _) => {
+                    let finite = |path: &[CallField]| {
+                        path.iter()
+                            .take(path.len().saturating_sub(1))
+                            .all(|selector| !selector.is_collapsed())
+                    };
+                    match anchor {
+                        ExportPort::Result(path) => path.slot < slots && finite(&path.path),
+                        ExportPort::Binding(param) | ExportPort::PrivateTerminal(param) => {
+                            *param < self.parameters.len()
+                        }
+                        ExportPort::Cell(path) => {
+                            path.index < self.parameters.len() && finite(&path.path)
+                        }
+                    }
+                }
+                ObjectRef::Entry(_) => false,
+            }
+        })
+    }
+
+    fn validate_post(
+        &self,
+        post: &Post,
+        slots: usize,
+        facts: &GuardFacts,
+    ) -> Result<(), InfrastructureFailure> {
+        let writable_port =
+            |port| self.writable(port) && facts.meaning(Predicate::Writable(port)) != Some(false);
+        let entry_slot = |wrapper: &ObjectRef| match wrapper {
+            ObjectRef::Entry(port) if matches!(self.port(*port), Some(EntryPort::Wrapper(_))) => {
+                facts.meaning(Predicate::Role(*port, Role::Slot)) != Some(false)
+                    || post
+                        .bindings
+                        .binary_search_by(|(target, _)| target.cmp(wrapper))
+                        .is_ok_and(|index| matches!(post.bindings[index].1, BindingPost::OwnSlot))
+            }
+            _ => true,
+        };
+        let object = |reference: &ObjectRef, kind| match reference {
+            ObjectRef::Entry(port) => self.identity(
+                *port,
+                match kind {
+                    StorageKind::Wrapper => IdentityKind::Wrapper,
+                    StorageKind::Allocation => IdentityKind::Allocation,
+                },
+            ),
+            ObjectRef::Exact(_) | ObjectRef::Family(..) | ObjectRef::RoutedFamily(..) => {
+                reference.retained_kind() == Some(kind)
+                    && post
+                        .retained
+                        .binary_search_by(|(key, _)| key.cmp(reference))
+                        .is_ok()
+            }
+        };
+        let singleton = |reference: &ObjectRef| !reference.is_family();
+        let writable = |reference: &ObjectRef| match reference {
+            ObjectRef::Entry(port) => writable_port(*port),
+            _ => true,
+        };
+        let cell = |cell: &CellPort, write: bool| match cell {
+            CellPort::Slot(wrapper) => {
+                object(wrapper, StorageKind::Wrapper)
+                    && entry_slot(wrapper)
+                    && (!write || writable(wrapper))
+            }
+            CellPort::Terminal(port) => {
+                matches!(self.port(*port), Some(EntryPort::Terminal(_)))
+                    && (!write || writable_port(*port))
+            }
+            CellPort::Edge(holder, field) => {
+                !field.is_collapsed()
+                    && object(holder, StorageKind::Allocation)
+                    && (!write
+                        || writable(holder)
+                            && match holder {
+                                ObjectRef::Entry(port) => {
+                                    !facts.access.iter().any(|(&predicate, &holds)| {
+                                        matches!(predicate, Predicate::Writable(edge) if !holds
+                                && self.port(edge) == Some(&EntryPort::Edge(*port, *field)))
+                                    })
+                                }
+                                _ => true,
+                            })
+            }
+        };
+        let family = |port: &FamilyPort| {
+            port.selector.is_collapsed()
+                && object(&port.receiver, StorageKind::Allocation)
+                && writable(&port.receiver)
+        };
+        let access = |access: &PathAccess| match &access.derived_from {
+            None => true,
+            Some(Derivation::Entry(port)) => self.port(*port).is_some(),
+            Some(Derivation::Retained(reference)) => {
+                matches!(reference, ObjectRef::Exact(_)) && object(reference, StorageKind::Wrapper)
+            }
+        };
+        let reach = |bound: &ReachBound, write: bool| {
+            !bound.types.is_empty()
+                && strictly_sorted(&bound.types)
+                && !bound.roots.is_empty()
+                && strictly_sorted(&bound.roots)
+                && bound
+                    .roots
+                    .iter()
+                    .all(|&port| self.port(port).is_some() && (!write || writable_port(port)))
+        };
+        let dependencies = |dependencies: &[ReceiverDependency]| {
+            strictly_sorted(dependencies)
+                && dependencies.iter().all(|dependency| match dependency {
+                    ReceiverDependency::Known(receivers) => {
+                        !receivers.is_empty()
+                            && strictly_sorted(receivers)
+                            && receivers
+                                .iter()
+                                .all(|reference| object(reference, StorageKind::Allocation))
+                    }
+                    ReceiverDependency::Unresolved(bound) => reach(bound, false),
+                })
+        };
+        let retained_access = |route: &RetainedRoute| {
+            route.access.restriction.is_some()
+                && access(&route.access)
+                && dependencies(&route.dependencies)
+        };
+        let value = |value: &ValueRef| {
+            let source = match &value.source {
+                ValueSource::Allocation(reference) => object(reference, StorageKind::Allocation),
+                ValueSource::Scalar(ScalarSource::Independent) => true,
+                ValueSource::Scalar(ScalarSource::EntryValue(port)) => self.entry_value(*port),
+                ValueSource::Scalar(ScalarSource::Unresolved(ScalarSourceBound::Values(ports))) => {
+                    !ports.is_empty()
+                        && strictly_sorted(ports)
+                        && ports.iter().all(|&port| self.entry_value(port))
+                }
+                ValueSource::Scalar(ScalarSource::Unresolved(ScalarSourceBound::Reach(bound))) => {
+                    reach(bound, false)
+                }
+            };
+            source && access(&value.access) && dependencies(&value.dependencies)
+        };
+        let contents = |alternatives: &[Option<ValueRef>]| {
+            !alternatives.is_empty()
+                && strictly_sorted(alternatives)
+                && alternatives.iter().flatten().all(value)
+        };
+        let result = |slot| slot < slots;
+        let readable_value = |port| {
+            matches!(
+                self.port(port),
+                Some(EntryPort::Value { .. } | EntryPort::Immediate(_))
+            )
+        };
+        let source_reach = |bound: &ReachBound| {
+            reach(bound, false)
+                && (bound.region != ReachKind::Cell
+                    || bound
+                        .roots
+                        .iter()
+                        .all(|&port| self.identity(port, IdentityKind::Cell)))
+        };
+        let opaque_sources = |sources: &OpaqueSources| {
+            strictly_sorted(&sources.values)
+                && sources.values.iter().all(|source| match source {
+                    OpaqueSource::Value(port) => readable_value(*port),
+                    OpaqueSource::Reach(bound) => source_reach(bound),
+                })
+                && strictly_sorted(&sources.links)
+                && sources.links.iter().all(|&port| {
+                    matches!(self.port(port), Some(EntryPort::Wrapper(_)))
+                        || self.identity(port, IdentityKind::Cell)
+                })
+                && strictly_sorted(&sources.dependencies)
+                && sources.dependencies.iter().all(|source| match source {
+                    OpaqueSource::Value(port) => self.port(*port).is_some(),
+                    OpaqueSource::Reach(bound) => source_reach(bound),
+                })
+                && dependencies(&sources.loans)
+        };
+        let coverage = match &post.coverage {
+            Coverage::Complete => true,
+            Coverage::Unresolved(clauses) => {
+                !clauses.is_empty()
+                    && strictly_sorted(clauses)
+                    && clauses.iter().all(|clause| {
+                        let valid_destination = match &clause.destination {
+                            OpaqueDestination::WritableReach(bound) => {
+                                reach(bound, true)
+                                    && (bound.region != ReachKind::Cell
+                                        || bound.roots.iter().all(|&port| {
+                                            matches!(self.port(port), Some(EntryPort::Wrapper(_)))
+                                                || self.identity(port, IdentityKind::Cell)
+                                        }))
+                            }
+                            OpaqueDestination::Location(location) => match location {
+                                OutputPort::Result(slot) => result(*slot),
+                                OutputPort::Binding(wrapper) => {
+                                    object(wrapper, StorageKind::Wrapper) && writable(wrapper)
+                                }
+                                OutputPort::Cell(target) => cell(target, true),
+                                OutputPort::Family(port) => family(port),
+                            },
+                        };
+                        valid_destination && opaque_sources(&clause.sources)
+                    })
+            }
+        };
+        let valid = coverage
+            && self.validate_retained_objects(post, slots)
+            && strictly_sorted(post.bindings.iter().map(|(target, _)| target))
+            && post.bindings.iter().all(|(target, binding)| {
+                object(target, StorageKind::Wrapper)
+                    && writable(target)
+                    && match binding {
+                        BindingPost::OwnSlot => singleton(target),
+                        BindingPost::Link(source, route) => {
+                            object(source, StorageKind::Wrapper) && retained_access(route)
+                        }
+                        BindingPost::Projected(target, route) => {
+                            !matches!(target, CellPort::Slot(_))
+                                && cell(target, false)
+                                && retained_access(route)
+                        }
+                    }
+            })
+            && strictly_sorted(post.cells.iter().map(|(target, _)| target))
+            && post.cells.iter().all(|(target, payload)| {
+                cell(target, true)
+                    && match payload {
+                        CellPost::Replace(payload) => match target {
+                            CellPort::Slot(wrapper) | CellPort::Edge(wrapper, _) => {
+                                singleton(wrapper) && contents(payload)
+                            }
+                            CellPort::Terminal(_) => contents(payload),
+                        },
+                        CellPost::WeakJoin(payload) => contents(payload),
+                    }
+            })
+            && strictly_sorted(post.families.iter().map(|(port, _)| port))
+            && post.families.iter().all(|(port, edit)| {
+                family(port)
+                    && match edit {
+                        FamilyPost::Extend(members) => {
+                            !members.is_empty()
+                                && strictly_sorted(members.iter().map(|(member, _)| member))
+                                && members.iter().all(|(member, _)| value(member))
+                        }
+                        FamilyPost::ReplaceAll(members) => {
+                            singleton(&port.receiver)
+                                && strictly_sorted(members.iter().map(|(member, _)| member))
+                                && members.iter().all(|(member, _)| value(member))
+                        }
+                    }
+            })
+            && strictly_sorted(post.results.iter().map(|(slot, _)| slot))
+            && post
+                .results
+                .iter()
+                .all(|(slot, payload)| result(*slot) && value(payload));
+        if valid {
+            Ok(())
+        } else {
+            Err(allocation_error(
+                "invalid typed postcondition shape or reference",
+            ))
+        }
+    }
+}
+
+pub(super) fn entry_reaches_value(ports: &[EntryPort], root: PortId, value: PortId) -> bool {
+    let port = |id: PortId| ports.get(id.0 as usize);
+    let Some(EntryPort::Value { parameter, path }) = port(value) else {
+        return false;
+    };
+    match port(root) {
+        Some(EntryPort::Value {
+            parameter: from,
+            path: prefix,
+        }) => from == parameter && path.starts_with(prefix),
+        Some(EntryPort::Wrapper(root) | EntryPort::Immediate(root) | EntryPort::Terminal(root)) => {
+            root == parameter
+        }
+        Some(EntryPort::Edge(holder, selector)) => {
+            matches!(port(*holder),
+                Some(EntryPort::Value { parameter: from, path: prefix })
+                    if from == parameter && path.strip_prefix(&prefix[..])
+                        .is_some_and(|relative| relative.first() == Some(selector)))
+        }
+        None => false,
+    }
+}
+
+fn cell_representative(equivalents: &BTreeMap<CellPort, CellPort>, cell: CellPort) -> CellPort {
+    let Some(mut representative) = equivalents.get(&cell) else {
+        return cell;
+    };
+    while let Some(next) = equivalents.get(representative) {
+        representative = next;
+    }
+    representative.clone()
+}

@@ -38,7 +38,7 @@ use crate::compiler_frontend::hir::structs::HirStruct;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_call_summary::typed::{
-    Lane, PermissionTarget, PortId, SupportId,
+    PermissionTarget, PortId, SupportId, lane::Lane,
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
@@ -692,7 +692,7 @@ pub(super) struct CapturedCallBatch<Post = typed_call::CapturedPost> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SparseCall {
     pub actuals: Rc<typed_call::SparseActuals>,
-    pub lane: crate::compiler_frontend::public_call_summary::typed::Lane,
+    pub lane: crate::compiler_frontend::public_call_summary::typed::lane::Lane,
     pub error: bool,
     pub result_types: InlineVec<TypeId>,
     pub destinations: InlineVec<CapturedDestination>,

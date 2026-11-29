@@ -26,7 +26,8 @@ use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::public_call_summary::typed::{
-    Lane, Product, TypedCallAllocationFacts,
+    TypedCallAllocationFacts,
+    lane::{Lane, Product},
 };
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,

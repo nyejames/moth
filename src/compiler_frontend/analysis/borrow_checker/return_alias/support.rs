@@ -37,7 +37,8 @@ use crate::compiler_frontend::instrumentation::frontend_counters::{
     FrontendCounter, add_frontend_counter,
 };
 use crate::compiler_frontend::public_call_summary::typed::{
-    EntryPort, PortId, Predicate, Role, SupportId,
+    EntryPort, PortId, SupportId,
+    guard::{Predicate, Role},
 };
 use crate::compiler_frontend::public_call_summary::{CallField, PublicCallParameterAccess, typed};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -50,8 +51,8 @@ struct LinearEvents {
     retained: BTreeSet<usize>,
     permissions: BTreeSet<typed::PermissionRequirement>,
     conditioned_permissions: BTreeSet<typed::PermissionRequirement>,
-    returning_conditions: BTreeMap<typed::Lane, typed::Lane>,
-    after_call: Option<typed::Lane>,
+    returning_conditions: BTreeMap<typed::lane::Lane, typed::lane::Lane>,
+    after_call: Option<typed::lane::Lane>,
 }
 
 #[derive(Default)]
@@ -64,7 +65,7 @@ impl LinearTrace {
         retained: &mut BTreeSet<usize>,
         permissions: &mut BTreeSet<typed::PermissionRequirement>,
     ) -> Result<(), BorrowCheckError> {
-        let mut prefix = typed::Lane::Returning(typed::Product::default());
+        let mut prefix = typed::lane::Lane::Returning(typed::lane::Product::default());
         let mut events = self.0.into_iter().peekable();
         while let Some(&((order, _), _)) = events.peek() {
             let mut calls = InlineVec::Empty;
@@ -75,8 +76,8 @@ impl LinearTrace {
             {
                 retained.extend(effects.retained);
                 if !effects.permissions.is_empty() {
-                    let condition =
-                        (!matches!(prefix, typed::Lane::Returning(_))).then(|| prefix.clone());
+                    let condition = (!matches!(prefix, typed::lane::Lane::Returning(_)))
+                        .then(|| prefix.clone());
                     permissions.extend(effects.permissions.into_iter().map(|mut requirement| {
                         requirement.prefix.clone_from(&condition);
                         requirement
@@ -87,7 +88,9 @@ impl LinearTrace {
                 }
                 conditioned.extend(effects.conditioned_permissions);
                 for (source, caller) in effects.returning_conditions {
-                    let current = conditions.entry(source).or_insert(typed::Lane::Bottom);
+                    let current = conditions
+                        .entry(source)
+                        .or_insert(typed::lane::Lane::Bottom);
                     *current = current.union(&caller);
                 }
             }
@@ -110,8 +113,8 @@ impl LinearTrace {
                     ));
                 }
                 if inherited.can_return() {
-                    requirement.prefix =
-                        (!matches!(inherited, typed::Lane::Returning(_))).then_some(inherited);
+                    requirement.prefix = (!matches!(inherited, typed::lane::Lane::Returning(_)))
+                        .then_some(inherited);
                     permissions.insert(requirement);
                 }
             }
@@ -180,11 +183,11 @@ fn visit_entry_roles<E>(
 
 fn visit_entry_identities<E>(
     remaining: &[Predicate],
-    literals: &mut Vec<typed::Literal>,
-    visit: &mut impl FnMut(typed::Guard) -> Result<(), E>,
+    literals: &mut Vec<typed::guard::Literal>,
+    visit: &mut impl FnMut(typed::guard::Guard) -> Result<(), E>,
 ) -> Result<(), E> {
     let Some((&predicate, remaining)) = remaining.split_first() else {
-        return match typed::Guard::new(literals.iter().copied()) {
+        return match typed::guard::Guard::new(literals.iter().copied()) {
             Some(guard) => {
                 #[cfg(feature = "benchmark_counters")]
                 add_frontend_counter(FrontendCounter::BorrowEntryGuardPresentations, 1);
@@ -193,7 +196,7 @@ fn visit_entry_identities<E>(
             None => Ok(()),
         };
     };
-    if typed::Guard::implied_by(literals, predicate).is_some() {
+    if typed::guard::Guard::implied_by(literals, predicate).is_some() {
         return visit_entry_identities(remaining, literals, visit);
     }
     for truth in [false, true] {
@@ -242,7 +245,7 @@ impl SparseFunction {
                         EntryPort::Terminal(_) | EntryPort::Wrapper(_) | EntryPort::Edge(..)
                     )
                 });
-            let mut support_lanes = [typed::Lane::Bottom, typed::Lane::Bottom];
+            let mut support_lanes = [typed::lane::Lane::Bottom, typed::lane::Lane::Bottom];
             visit_entry_roles(wrappers, &mut roles, &mut |roles| {
                 let projection = self.project_entry(checker, function, support, roles)?;
                 let projected = &projection.layout;
@@ -287,7 +290,7 @@ impl SparseFunction {
                                 .entry((view.statement_orders[position], support))
                                 .or_default()
                                 .after_call
-                                .get_or_insert(typed::Lane::Bottom);
+                                .get_or_insert(typed::lane::Lane::Bottom);
                         }
                         for (&position, call) in prepared {
                             let events = trace
@@ -298,7 +301,7 @@ impl SparseFunction {
                                 events
                                     .returning_conditions
                                     .entry(condition.clone())
-                                    .or_insert(typed::Lane::Bottom);
+                                    .or_insert(typed::lane::Lane::Bottom);
                             }
                         }
                         for (order, effects) in effects.into_inner() {
@@ -334,17 +337,17 @@ impl SparseFunction {
                             for condition in effects.returning_conditions {
                                 let returning =
                                     events.returning_conditions.entry(condition).or_default();
-                                *returning = returning.union(&typed::Lane::guarded(
+                                *returning = returning.union(&typed::lane::Lane::guarded(
                                     guard.clone(),
-                                    typed::Product::default(),
+                                    typed::lane::Product::default(),
                                 ));
                             }
                             if effects.returns
                                 && let Some(after) = &mut events.after_call
                             {
-                                *after = after.union(&typed::Lane::guarded(
+                                *after = after.union(&typed::lane::Lane::guarded(
                                     guard.clone(),
-                                    typed::Product::default(),
+                                    typed::lane::Product::default(),
                                 ));
                             }
                         }
@@ -450,12 +453,12 @@ impl SparseFunction {
                     }
                     for (lane, alternatives) in support_lanes.iter_mut().zip(alternatives) {
                         if !alternatives.is_empty() {
-                            let product = typed::Product::new(vec![typed::Component {
+                            let product = typed::lane::Product::new(vec![typed::lane::Component {
                                 support,
                                 alternatives,
                             }])
                             .expect("one projected support");
-                            *lane = lane.union(&typed::Lane::guarded(guard.clone(), product));
+                            *lane = lane.union(&typed::lane::Lane::guarded(guard.clone(), product));
                         }
                     }
                     Ok::<(), BorrowCheckError>(())
@@ -466,7 +469,7 @@ impl SparseFunction {
             }
         }
         trace.finish(checker, &mut may_retain, &mut permissions)?;
-        let [success, error] = lanes.map(typed::Lane::compose_supports);
+        let [success, error] = lanes.map(typed::lane::Lane::compose_supports);
         Ok(typed::TypedCallAllocationFacts {
             ports: self.ports.clone(),
             support_count: self.support_count,
@@ -569,9 +572,9 @@ impl SparseFunction {
                             index,
                             transfer::SparsePermissionProjection {
                                 local: (!local.is_empty())
-                                    .then(|| typed::Lane::compose_supports(local)),
+                                    .then(|| typed::lane::Lane::compose_supports(local)),
                                 foreign: (!foreign.is_empty())
-                                    .then(|| typed::Lane::compose_supports(foreign)),
+                                    .then(|| typed::lane::Lane::compose_supports(foreign)),
                             },
                         );
                     }
@@ -716,7 +719,7 @@ impl SparseFunction {
         checker: &BorrowChecker<'_>,
         function: &HirFunction,
         projection: &EntryProjection<'_>,
-        guard: &typed::Guard,
+        guard: &typed::guard::Guard,
     ) -> Result<(BorrowState, Vec<(PortId, EntryCapture)>), BorrowCheckError> {
         let projected = &projection.layout;
         let ports = self

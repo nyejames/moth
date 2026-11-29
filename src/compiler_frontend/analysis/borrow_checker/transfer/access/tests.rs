@@ -38,12 +38,12 @@ use crate::compiler_frontend::public_call_summary::{
 };
 use std::collections::BTreeMap;
 
-fn typed_test_lane(posts: Vec<typed::Post>) -> typed::Lane {
-    typed::Lane::Returning(typed_test_product(posts))
+fn typed_test_lane(posts: Vec<typed::Post>) -> typed::lane::Lane {
+    typed::lane::Lane::Returning(typed_test_product(posts))
 }
 
-fn typed_test_product(alternatives: Vec<typed::Post>) -> typed::Product {
-    typed::Product::new(vec![typed::Component {
+fn typed_test_product(alternatives: Vec<typed::Post>) -> typed::lane::Product {
+    typed::lane::Product::new(vec![typed::lane::Component {
         support: typed::SupportId(0),
         alternatives,
     }])
@@ -83,7 +83,7 @@ fn typed_test_input<'a>(
     }
 }
 
-fn typed_test_post(input: &impl MatchInput, lane: &typed::Lane) -> CapturedPost {
+fn typed_test_post(input: &impl MatchInput, lane: &typed::lane::Lane) -> CapturedPost {
     match_typed_lane(input, lane)
         .unwrap()
         .pop()
@@ -134,7 +134,11 @@ fn typed_test_captured_store(post: &CapturedPost) -> (&TypedStore, CellId) {
 
 #[test]
 fn sparse_inequality_with_a_missing_terminal_does_not_provide_a_write_target() {
-    use typed::{CellPort, CellPost, Guard, IdentityKind, Lane, PortId, Predicate};
+    use typed::{
+        CellPort, CellPost, PortId,
+        guard::{Guard, IdentityKind, Predicate},
+        lane::Lane,
+    };
 
     let (state, _) = parameter_allocations::<2>();
     let entries = [
@@ -188,7 +192,11 @@ fn sparse_inequality_with_a_missing_terminal_does_not_provide_a_write_target() {
 #[test]
 fn sparse_matcher_prunes_repeated_singleton_actuals_before_enumerating_truths() {
     use std::cell::Cell;
-    use typed::{IdentityKind, Lane, PortId, Predicate, Product};
+    use typed::{
+        PortId,
+        guard::{IdentityKind, Predicate},
+        lane::{Lane, Product},
+    };
 
     struct Counted<'a> {
         state: &'a BorrowState,
@@ -269,7 +277,9 @@ fn sparse_matcher_prunes_repeated_singleton_actuals_before_enumerating_truths() 
 #[test]
 fn sparse_matcher_preserves_conditioned_stores_when_widening_exposes_equality() {
     use typed::{
-        EntryPort, Guard, IdentityKind, Lane, PortId, Predicate, TypedCallAllocationFacts,
+        EntryPort, PortId, TypedCallAllocationFacts,
+        guard::{Guard, IdentityKind, Predicate},
+        lane::Lane,
     };
 
     let (mut state, [a, b, source]) = parameter_allocations::<3>();
@@ -382,7 +392,11 @@ fn sparse_matcher_preserves_conditioned_stores_when_widening_exposes_equality() 
 
 #[test]
 fn sparse_reach_conditions_covered_wrapper_and_terminal_routes() {
-    use typed::{Guard, IdentityKind, Lane, PortId, Predicate, Product};
+    use typed::{
+        PortId,
+        guard::{Guard, IdentityKind, Predicate},
+        lane::{Lane, Product},
+    };
 
     let (mut state, _) = parameter_allocations::<4>();
     let (owner, a, b, disjoint) = (
@@ -455,7 +469,11 @@ fn sparse_reach_conditions_covered_wrapper_and_terminal_routes() {
 
 #[test]
 fn sparse_matcher_uses_one_equality_choice_across_supports() {
-    use typed::{Component, Guard, IdentityKind, Lane, PortId, Predicate, Product, SupportId};
+    use typed::{
+        PortId, SupportId,
+        guard::{Guard, IdentityKind, Predicate},
+        lane::{Component, Lane, Product},
+    };
 
     let (state, [a, b, source]) = parameter_allocations::<3>();
     let either = typed_test_either_allocation(a, b);
@@ -604,7 +622,10 @@ fn sparse_matcher_reuses_one_value_choice_in_results_and_stores() {
 
 #[test]
 fn sparse_matcher_weakens_only_the_tuple_with_a_physical_collision() {
-    use typed::{Component, Lane, Product, SupportId};
+    use typed::{
+        SupportId,
+        lane::{Component, Lane, Product},
+    };
 
     let (mut state, [a, b, old, new_first, new_second]) = parameter_allocations::<5>();
     let field = FieldKey::Field(0);
@@ -674,8 +695,8 @@ fn sparse_matcher_weakens_only_the_tuple_with_a_physical_collision() {
 #[test]
 fn typed_matcher_selects_equal_distinct_or_partial_predecessor_observations() {
     use typed::{
-        CellPort, CellPost, Guard, IdentityKind, ObjectRef, Permission, PortId, Predicate,
-        ScalarSource, ValueSource,
+        CellPort, CellPost, ObjectRef, Permission, PortId, ScalarSource, ValueSource,
+        guard::{Guard, IdentityKind, Predicate},
     };
     let (state, [first, second]) = parameter_allocations::<2>();
     let equality = Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1));
@@ -708,9 +729,11 @@ fn typed_matcher_selects_equal_distinct_or_partial_predecessor_observations() {
         }])
     };
     let lane =
-        typed::Lane::guarded(Guard::new(vec![(equality, true)]).unwrap(), product(true)).union(
-            &typed::Lane::guarded(Guard::new(vec![(equality, false)]).unwrap(), product(false)),
-        );
+        typed::lane::Lane::guarded(Guard::new(vec![(equality, true)]).unwrap(), product(true))
+            .union(&typed::lane::Lane::guarded(
+                Guard::new(vec![(equality, false)]).unwrap(),
+                product(false),
+            ));
     let select = |second, coverage| {
         match_typed_lane(
             &typed_test_input(
@@ -747,7 +770,7 @@ fn typed_matcher_selects_equal_distinct_or_partial_predecessor_observations() {
                 typed_test_allocation(first, Coverage::Complete),
             ],
         ),
-        &typed::Lane::Returning(product(false)),
+        &typed::lane::Lane::Returning(product(false)),
     );
     assert_eq!(colliding.edits.len(), 2);
 }
@@ -757,10 +780,10 @@ fn substituted_wrapper_collision_weakens_both_supports() {
     use typed::{BindingPost, ObjectRef, PortId};
 
     let (state, _) = parameter_allocations::<2>();
-    let lane = typed::Lane::Returning(
-        typed::Product::new(
+    let lane = typed::lane::Lane::Returning(
+        typed::lane::Product::new(
             (0..2)
-                .map(|port| typed::Component {
+                .map(|port| typed::lane::Component {
                     support: typed::SupportId(port),
                     alternatives: vec![typed::Post {
                         bindings: vec![(ObjectRef::Entry(PortId(port)), BindingPost::OwnSlot)],
@@ -798,7 +821,10 @@ fn substituted_wrapper_collision_weakens_both_supports() {
 
 #[test]
 fn typed_matcher_rejects_infeasible_triangle_and_captures_its_feasible_edits() {
-    use typed::{CellPort, CellPost, Guard, IdentityKind, ObjectRef, PortId, Predicate};
+    use typed::{
+        CellPort, CellPost, ObjectRef, PortId,
+        guard::{Guard, IdentityKind, Predicate},
+    };
     let (state, [left, right]) = parameter_allocations::<2>();
     let equality = |a, b| Predicate::Equal(IdentityKind::Allocation, PortId(a), PortId(b));
     let product = |field| {
@@ -812,8 +838,8 @@ fn typed_matcher_rejects_infeasible_triangle_and_captures_its_feasible_edits() {
     };
     let infeasible = Guard::new(vec![(equality(0, 1), true), (equality(0, 2), true)]).unwrap();
     let feasible = Guard::new(vec![(equality(0, 1), true), (equality(0, 2), false)]).unwrap();
-    let lane = typed::Lane::guarded(infeasible, product(1))
-        .union(&typed::Lane::guarded(feasible, product(0)));
+    let lane = typed::lane::Lane::guarded(infeasible, product(1))
+        .union(&typed::lane::Lane::guarded(feasible, product(0)));
     let mut a = typed_test_allocation(left, Coverage::Complete);
     a.value = CapturedValue::new(
         vec![
@@ -858,8 +884,9 @@ fn substituted_guard_factors_share_partial_actuals_for_reach_and_permissions() {
     use super::typed_call::visit_permission_presentations;
     use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
     use typed::{
-        Guard, IdentityKind, Lane, PermissionRequirement, PermissionTarget, PortId, Predicate,
-        Product,
+        PermissionRequirement, PermissionTarget, PortId,
+        guard::{Guard, IdentityKind, Predicate},
+        lane::{Lane, Product},
     };
 
     let (state, _) = parameter_allocations::<6>();
@@ -921,7 +948,11 @@ fn substituted_guard_factors_share_partial_actuals_for_reach_and_permissions() {
 fn independent_guard_arms_only_multiply_distinct_scalar_results() {
     use super::typed_call::SPARSE_TUPLE_STREAM_COUNTS;
     use crate::compiler_frontend::public_call_summary::allocation_error;
-    use typed::{Component, Guard, IdentityKind, Lane, PortId, Predicate, Product, ScalarSource};
+    use typed::{
+        PortId, ScalarSource,
+        guard::{Guard, IdentityKind, Predicate},
+        lane::{Component, Lane, Product},
+    };
 
     fn measure_matcher<T>(matcher: &str, width: usize, run: impl FnOnce() -> T) -> T {
         #[cfg(all(feature = "timers", feature = "benchmark_counters"))]
@@ -1147,7 +1178,9 @@ fn independent_guard_arms_only_multiply_distinct_scalar_results() {
 fn sparse_group_rows_condition_each_independent_transport() {
     use super::typed_call::SPARSE_TUPLE_STREAM_COUNTS;
     use typed::{
-        Component, Guard, IdentityKind, Lane, ObjectRef, PortId, Predicate, Product, ValueSource,
+        ObjectRef, PortId, ValueSource,
+        guard::{Guard, IdentityKind, Predicate},
+        lane::{Component, Lane, Product},
     };
 
     let (mut state, [a, b, c, d]) = parameter_allocations::<4>();
@@ -1233,7 +1266,10 @@ fn sparse_group_rows_condition_each_independent_transport() {
 
 #[test]
 fn collapsed_elements_do_not_prove_a_guarded_cell_equality() {
-    use typed::{Guard, IdentityKind, PortId, Predicate, ScalarSource, ValueSource};
+    use typed::{
+        PortId, ScalarSource, ValueSource,
+        guard::{Guard, IdentityKind, Predicate},
+    };
     let (state, [holder]) = parameter_allocations::<1>();
     let cell = CellId::Projected(holder, FieldKey::Elem);
     let port = EntryCapture {
@@ -1250,9 +1286,10 @@ fn collapsed_elements_do_not_prove_a_guarded_cell_equality() {
             ..Default::default()
         }])
     };
-    let lane = typed::Lane::guarded(Guard::new(vec![(equal, false)]).unwrap(), product(0)).union(
-        &typed::Lane::guarded(Guard::new(vec![(equal, true)]).unwrap(), product(1)),
-    );
+    let lane =
+        typed::lane::Lane::guarded(Guard::new(vec![(equal, false)]).unwrap(), product(0)).union(
+            &typed::lane::Lane::guarded(Guard::new(vec![(equal, true)]).unwrap(), product(1)),
+        );
     let rows = match_typed_lane(&typed_test_input(&state, &[port.clone(), port]), &lane).unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().any(|row| row.guard.contains(&(equal, false))));
@@ -1323,7 +1360,8 @@ fn typed_matcher_weakens_exact_and_partial_write_collisions_in_both_orders() {
 #[test]
 fn distinct_guard_preserves_both_permutations_of_a_two_cell_swap() {
     use typed::{
-        CellPort, CellPost, Guard, IdentityKind, ObjectRef, PortId, Predicate, ValueSource,
+        CellPort, CellPost, ObjectRef, PortId, ValueSource,
+        guard::{Guard, IdentityKind, Predicate},
     };
     let (mut entry, [x, y]) = parameter_allocations::<2>();
     let key = FieldKey::Field(0);
@@ -1360,7 +1398,7 @@ fn distinct_guard_preserves_both_permutations_of_a_two_cell_swap() {
         results: vec![(0, value(0)), (1, value(1))],
         ..Default::default()
     };
-    let lane = typed::Lane::guarded(
+    let lane = typed::lane::Lane::guarded(
         Guard::new(vec![(distinct, false)]).unwrap(),
         typed_test_product(vec![post]),
     );
@@ -1404,10 +1442,10 @@ fn typed_matcher_weakens_may_sharing_writes_across_supports() {
     let view = state.call_view_id(3, false, 1);
     state.relate_views(root, view, true);
     assert!(state.alloc_paths_may_share(&[root], &[], &[view], &[]));
-    let lane = typed::Lane::Returning(
-        typed::Product::new(
+    let lane = typed::lane::Lane::Returning(
+        typed::lane::Product::new(
             (0..2)
-                .map(|port| typed::Component {
+                .map(|port| typed::lane::Component {
                     support: typed::SupportId(port),
                     alternatives: vec![typed::Post {
                         cells: vec![(
@@ -1766,15 +1804,15 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
         writable: Some(true),
         ..Default::default()
     });
-    let product = typed::Product::new(vec![
-        typed::Component {
+    let product = typed::lane::Product::new(vec![
+        typed::lane::Component {
             support: typed::SupportId(0),
             alternatives: vec![typed::Post {
                 coverage: typed::Coverage::Unresolved(vec![bound.clone()]),
                 ..Default::default()
             }],
         },
-        typed::Component {
+        typed::lane::Component {
             support: typed::SupportId(1),
             alternatives: vec![typed::Post {
                 cells: vec![(CellPort::Terminal(PortId(3)), CellPost::Replace(vec![None]))],
@@ -1788,7 +1826,7 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
             captures: typed_test_input(&state, &sibling_entries),
             layout: &layout,
         },
-        &typed::Lane::Returning(product),
+        &typed::lane::Lane::Returning(product),
     )
     .unwrap();
     let [CapturedEdit::Cell(write)] = matched[0].components[1].alternatives[0].edits.as_slice()
@@ -2198,8 +2236,8 @@ fn typed_scalar_matcher_expresses_all_seven_receiver_dependency_probes() {
         ModuleRootRole, OriginTypeCategory, StableModuleOriginIdentity, StablePackageIdentity,
     };
     use typed::{
-        CellPort, CellPost, EntryPort, ExportPort, Layout, ObjectRef, PortId, ScalarSource,
-        ValueSource,
+        CellPort, CellPost, EntryPort, ExportPort, ObjectRef, PortId, ScalarSource, ValueSource,
+        validation::Layout,
     };
 
     struct ProbeLayout<'a> {
@@ -2293,7 +2331,7 @@ fn typed_scalar_matcher_expresses_all_seven_receiver_dependency_probes() {
         };
         facts
             .validate_layout(
-                &typed::Shape {
+                &typed::validation::Shape {
                     parameters: &access,
                     ports,
                     support_count: 1,

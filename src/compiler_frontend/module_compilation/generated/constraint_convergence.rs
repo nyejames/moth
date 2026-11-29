@@ -512,7 +512,8 @@ mod tests {
     use crate::compiler_frontend::module_compilation::generated::known::KnownGeneratedFunctions;
     use crate::compiler_frontend::module_compilation::generated::transaction::GeneratedFunctionTransaction;
     use crate::compiler_frontend::public_call_summary::typed::{
-        Lane, Product, TypedCallAllocationFacts,
+        TypedCallAllocationFacts,
+        lane::{Lane, Product},
     };
     use crate::compiler_frontend::public_call_summary::{
         FunctionReturnAliasSummary, PublicCallSummary,

@@ -108,7 +108,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn boundary_choice(
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct EntryCapture {
     pub wrappers: SmallSet<WrapperId>,
     pub wrapper_coverage: Option<Coverage>,
-    pub role: Option<typed::Role>,
+    pub role: Option<typed::guard::Role>,
     pub writable: Option<bool>,
     pub address: Option<AddressSet>,
     /// This port observes a cell; intermediate wrapper facts are for guards,
@@ -371,9 +371,13 @@ pub(super) fn capture_typed_actuals(
                         }
                         for alt in binding.alternatives {
                             let (alternative, immediate) = match alt.target {
-                                BindingTarget::OwnSlot => (typed::Role::Slot, Some(wrapper)),
-                                BindingTarget::Link(id) => (typed::Role::WholeAlias, Some(id)),
-                                BindingTarget::Projected(..) => (typed::Role::ProjectedAlias, None),
+                                BindingTarget::OwnSlot => (typed::guard::Role::Slot, Some(wrapper)),
+                                BindingTarget::Link(id) => {
+                                    (typed::guard::Role::WholeAlias, Some(id))
+                                }
+                                BindingTarget::Projected(..) => {
+                                    (typed::guard::Role::ProjectedAlias, None)
+                                }
                             };
                             uniform_role &= *role.get_or_insert(alternative) == alternative;
                             if immediate_port {
@@ -395,10 +399,10 @@ pub(super) fn capture_typed_actuals(
                         capture.wrapper_coverage = Some(Coverage::Complete);
                     }
                 } else if place.route.projected {
-                    capture.role = Some(typed::Role::ProjectedAlias);
+                    capture.role = Some(typed::guard::Role::ProjectedAlias);
                 }
             } else if !input.stats.sparse || !place_argument {
-                capture.role = Some(typed::Role::Slot);
+                capture.role = Some(typed::guard::Role::Slot);
             }
             if actual.heap {
                 capture.allocation_coverage =
@@ -533,14 +537,14 @@ type PresentationSite = (CallSite, InlineVec<typed::SupportId>);
 #[derive(Default)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct TypedCallCache {
     reach: RefCell<FxHashMap<InlineVec<TypeId>, Rc<ReachTypes>>>,
-    bases: RefCell<FxHashMap<PresentationSite, Rc<[typed::Predicate]>>>,
+    bases: RefCell<FxHashMap<PresentationSite, Rc<[typed::guard::Predicate]>>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseActuals {
     entries: InlineVec<EntryCapture>,
     parameters: InlineVec<TypeId>,
-    basis: Option<Rc<[typed::Predicate]>>,
+    basis: Option<Rc<[typed::guard::Predicate]>>,
     selection: Option<Box<[typed::SupportId]>>,
 }
 
@@ -605,7 +609,7 @@ pub(super) fn match_call_actuals(
     entries: &[EntryCapture],
     parameters: &[TypeId],
     result_types: &[TypeId],
-    lane: &typed::Lane,
+    lane: &typed::lane::Lane,
     error: bool,
 ) -> Result<MatchedLane, BorrowCheckError> {
     with_call_match(
@@ -643,8 +647,12 @@ pub(super) fn prepare_sparse_actuals(
 ) -> Rc<SparseActuals> {
     let projection = input.projected_call.zip(input.call_components);
     let success = projection.map_or(&facts.success, |(projected, _)| &projected.success);
-    let unguarded =
-        |lane: &typed::Lane| matches!(lane, typed::Lane::Bottom | typed::Lane::Returning(_));
+    let unguarded = |lane: &typed::lane::Lane| {
+        matches!(
+            lane,
+            typed::lane::Lane::Bottom | typed::lane::Lane::Returning(_)
+        )
+    };
     let basis = (!(unguarded(success) && unguarded(&facts.error))
         || entries.len() >= 2 && entries.iter().any(has_sparse_identity_choices))
     .then(|| {
@@ -745,8 +753,11 @@ fn presentation_basis(
     ports: &[typed::EntryPort],
     entries: &[EntryCapture],
     present: impl Fn(usize) -> bool,
-) -> Vec<typed::Predicate> {
-    use typed::{EntryPort, IdentityKind, PortId, Predicate, Role};
+) -> Vec<typed::guard::Predicate> {
+    use typed::{
+        EntryPort, PortId,
+        guard::{IdentityKind, Predicate, Role},
+    };
     let mut basis = Vec::new();
     let active = (0..ports.len()).filter(|&port| present(port));
     for left in active.clone() {
@@ -800,7 +811,7 @@ fn with_call_match<R>(
     entries: &[EntryCapture],
     parameters: &[TypeId],
     result_types: &[TypeId],
-    lane: &typed::Lane,
+    lane: &typed::lane::Lane,
     error: bool,
     selection: Option<&[typed::SupportId]>,
     sparse: bool,
@@ -1140,7 +1151,8 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_permission_p
         return Ok(());
     };
 
-    let local = typed::Lane::guarded(requirement.guard.clone(), typed::Product::default());
+    let local =
+        typed::lane::Lane::guarded(requirement.guard.clone(), typed::lane::Product::default());
     let mut factors = vec![&local];
     prefix.visit_factors(|factor| factors.push(factor));
     let groups = substituted_guard_groups(input, &factors, requirement.target.roots())?;
@@ -1152,7 +1164,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_permission_p
     // A permission presentation refines the actual's authority. Drop absorbed
     // tests before visiting it so redundant literals cannot restrict that authority.
     let subject = joint_guard_group(&groups[0]);
-    typed::Lane::visit_compatible_guards(
+    typed::lane::Lane::visit_compatible_guards(
         [subject.as_ref()],
         |predicate| Ok::<_, E>(observe_typed_guard(input, predicate)?),
         |path| {
@@ -1164,18 +1176,18 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_permission_p
     )
 }
 
-fn joint_guard_group<'a>(group: &[&'a typed::Lane]) -> Cow<'a, typed::Lane> {
+fn joint_guard_group<'a>(group: &[&'a typed::lane::Lane]) -> Cow<'a, typed::lane::Lane> {
     match group {
         [only] => Cow::Borrowed(only),
-        _ => Cow::Owned(typed::Lane::compose_joint(group)),
+        _ => Cow::Owned(typed::lane::Lane::compose_joint(group)),
     }
 }
 
 fn returns_in_presentation(
     input: &impl MatchInput,
-    factors: &[&typed::Lane],
+    factors: &[&typed::lane::Lane],
     sparse: bool,
-    basis: Option<&[typed::Predicate]>,
+    basis: Option<&[typed::guard::Predicate]>,
 ) -> Result<bool, InfrastructureFailure> {
     let mut unguarded_reach = true;
     for factor in factors {
@@ -1188,7 +1200,7 @@ fn returns_in_presentation(
     if unguarded_reach {
         return Ok(true);
     }
-    match typed::Lane::visit_compatible_guards(
+    match typed::lane::Lane::visit_compatible_guards(
         factors.iter().copied(),
         |predicate| {
             #[cfg(feature = "benchmark_counters")]
@@ -1236,9 +1248,9 @@ fn couple_identity_groups(parents: &mut [usize], left: usize, right: usize) {
 /// A partial capture cannot prove two same-typed observations disjoint.
 fn substituted_guard_groups<'a>(
     input: &impl MatchInput,
-    factors: &[&'a typed::Lane],
+    factors: &[&'a typed::lane::Lane],
     first_roots: &[typed::PortId],
-) -> Result<Vec<Vec<&'a typed::Lane>>, InfrastructureFailure> {
+) -> Result<Vec<Vec<&'a typed::lane::Lane>>, InfrastructureFailure> {
     let mut parents: Vec<_> = (0..factors.len()).collect();
     let mut by_type = FxHashMap::<_, Vec<_>>::default();
     let mut by_port = FxHashMap::default();
@@ -1334,7 +1346,7 @@ fn guard_observations_may_share(
     left: typed::PortId,
     right: typed::PortId,
 ) -> Result<bool, InfrastructureFailure> {
-    use typed::IdentityKind;
+    use typed::guard::IdentityKind;
     let a = required(input.entry(left))?;
     let b = required(input.entry(right))?;
     let domains = [
@@ -1355,7 +1367,7 @@ fn guard_observations_may_share(
     for (kind, present) in domains {
         if present {
             observed = true;
-            if observe_typed_guard(input, typed::Predicate::Equal(kind, left, right))?
+            if observe_typed_guard(input, typed::guard::Predicate::Equal(kind, left, right))?
                 != Some(false)
             {
                 return Ok(true);
@@ -1369,10 +1381,10 @@ fn guard_observations_may_share(
 /// reach-only group cannot refine the selected route or its post.
 fn relevant_caller_groups<'l>(
     input: &impl MatchInput,
-    lane: &'l typed::Lane,
+    lane: &'l typed::lane::Lane,
     selection: Option<&[typed::SupportId]>,
-    basis: Option<&[typed::Predicate]>,
-) -> Result<Option<InlineVec<Cow<'l, typed::Lane>>>, InfrastructureFailure> {
+    basis: Option<&[typed::guard::Predicate]>,
+) -> Result<Option<InlineVec<Cow<'l, typed::lane::Lane>>>, InfrastructureFailure> {
     let factors = lane.factors();
     if factors.len() < 2 {
         return Ok(Some(InlineVec::One(Cow::Borrowed(lane))));
@@ -1989,7 +2001,7 @@ impl CapturedPosts for CapturedLane {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct MatchedStratum {
     #[cfg(test)]
-    pub guard: Vec<typed::Literal>,
+    pub guard: Vec<typed::guard::Literal>,
     pub components: InlineVec<MatchedComponent>,
 }
 
@@ -2309,7 +2321,7 @@ fn same_derivation(left: Option<&CapturedDerivation>, right: Option<&CapturedDer
 #[cfg(test)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) fn match_typed_lane(
     input: &impl MatchInput,
-    lane: &typed::Lane,
+    lane: &typed::lane::Lane,
 ) -> Result<MatchedLane, InfrastructureFailure> {
     match_selected_lane(
         input,
@@ -2321,9 +2333,9 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn match_typed_lane(
 }
 
 fn selected_components<'a>(
-    product: &'a typed::Product,
+    product: &'a typed::lane::Product,
     selection: Option<&'a [typed::SupportId]>,
-) -> impl Iterator<Item = &'a typed::Component> {
+) -> impl Iterator<Item = &'a typed::lane::Component> {
     product.components().iter().filter(move |component| {
         selection.is_none_or(|supports| supports.contains(&component.support))
     })
@@ -2333,8 +2345,8 @@ fn selected_components<'a>(
 /// same presentation even when the current lane has compressed its guards.
 pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_sparse_tuples<I: MatchInput>(
     input: &I,
-    lane: &typed::Lane,
-    basis: &[typed::Predicate],
+    lane: &typed::lane::Lane,
+    basis: &[typed::guard::Predicate],
     selection: Option<&[typed::SupportId]>,
     mut visit: impl FnMut(
         InlineVec<GuardCondition>,
@@ -2345,7 +2357,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_sparse_tuple
         .iter()
         .copied()
         .filter(|&predicate| {
-            let typed::Predicate::Equal(kind, left, right) = predicate else {
+            let typed::guard::Predicate::Equal(kind, left, right) = predicate else {
                 return false;
             };
             [left, right].into_iter().any(|port| {
@@ -2377,8 +2389,8 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_sparse_tuple
 
 fn visit_sparse_groups<I: MatchInput>(
     input: &I,
-    lane: &typed::Lane,
-    basis: &[typed::Predicate],
+    lane: &typed::lane::Lane,
+    basis: &[typed::guard::Predicate],
     selection: Option<&[typed::SupportId]>,
     visit: &mut impl FnMut(
         InlineVec<GuardCondition>,
@@ -2518,18 +2530,18 @@ fn visit_sparse_group_product(
 
 fn visit_sparse_lane<I: MatchInput>(
     input: &I,
-    lane: &typed::Lane,
-    basis: &[typed::Predicate],
-    active: &[typed::Predicate],
+    lane: &typed::lane::Lane,
+    basis: &[typed::guard::Predicate],
+    active: &[typed::guard::Predicate],
     selection: Option<&[typed::SupportId]>,
     visit: &mut impl FnMut(
         &GuardPresentation<'_, I>,
-        &[&typed::Component],
+        &[&typed::lane::Component],
         InlineVec<CapturedPost>,
     ) -> Result<(), InfrastructureFailure>,
 ) -> Result<(), InfrastructureFailure> {
     if active.is_empty()
-        && let typed::Lane::Returning(product) = lane
+        && let typed::lane::Lane::Returning(product) = lane
     {
         let presentation = GuardPresentation {
             input,
@@ -2555,7 +2567,7 @@ fn visit_sparse_lane<I: MatchInput>(
     visit_sparse_assignments(&empty, active, &mut Vec::new(), &mut |path, marginal| {
         let mut keys = Vec::new();
         for &(predicate, _) in path {
-            if let typed::Predicate::Equal(kind, left, right) = predicate {
+            if let typed::guard::Predicate::Equal(kind, left, right) = predicate {
                 keys.extend([(kind, left), (kind, right)]);
             }
         }
@@ -2579,7 +2591,7 @@ fn visit_sparse_lane<I: MatchInput>(
                     |predicate| {
                         #[cfg(feature = "benchmark_counters")]
                         add_frontend_counter(FrontendCounter::BorrowMatcherGuardTests, 1);
-                        if let Some(truth) = typed::Guard::implied_by(path, predicate) {
+                        if let Some(truth) = typed::guard::Guard::implied_by(path, predicate) {
                             return Ok(Some(truth));
                         }
                         let observed = observe_typed_guard(presentation, predicate)?;
@@ -2595,10 +2607,12 @@ fn visit_sparse_lane<I: MatchInput>(
                             let residual: InlineVec<_> = lane_path
                                 .iter()
                                 .copied()
-                                .filter(|&(test, _)| typed::Guard::implied_by(path, test).is_none())
+                                .filter(|&(test, _)| {
+                                    typed::guard::Guard::implied_by(path, test).is_none()
+                                })
                                 .collect();
                             if !residual.is_empty()
-                                && typed::Guard::new(path.iter().chain(&*residual).copied())
+                                && typed::guard::Guard::new(path.iter().chain(&*residual).copied())
                                     .is_none()
                             {
                                 return Ok(());
@@ -2609,7 +2623,9 @@ fn visit_sparse_lane<I: MatchInput>(
                             let equalities: InlineVec<_> = residual
                                 .iter()
                                 .copied()
-                                .filter(|&(test, _)| matches!(test, typed::Predicate::Equal(..)))
+                                .filter(|&(test, _)| {
+                                    matches!(test, typed::guard::Predicate::Equal(..))
+                                })
                                 .collect();
                             if equalities.len() > 1
                                 && guard_presentation(presentation, &equalities, &[], true)?
@@ -2637,10 +2653,10 @@ fn visit_sparse_lane<I: MatchInput>(
 
 fn visit_sparse_assignments<'a, I: MatchInput>(
     marginal: &GuardPresentation<'a, I>,
-    mut basis: &[typed::Predicate],
-    path: &mut Vec<typed::Literal>,
+    mut basis: &[typed::guard::Predicate],
+    path: &mut Vec<typed::guard::Literal>,
     visit: &mut impl FnMut(
-        &[typed::Literal],
+        &[typed::guard::Literal],
         &GuardPresentation<'a, I>,
     ) -> Result<(), InfrastructureFailure>,
 ) -> Result<(), InfrastructureFailure> {
@@ -2648,7 +2664,7 @@ fn visit_sparse_assignments<'a, I: MatchInput>(
     while let Some((&predicate, rest)) = basis.split_first() {
         basis = rest;
         let known = observe_typed_guard(marginal, predicate)?;
-        if let Some(truth) = typed::Guard::implied_by(path, predicate) {
+        if let Some(truth) = typed::guard::Guard::implied_by(path, predicate) {
             if known.is_some_and(|known| known != truth) {
                 path.truncate(start);
                 return Ok(());
@@ -2675,7 +2691,7 @@ fn visit_sparse_assignments<'a, I: MatchInput>(
 
 fn visit_sparse_product<'rows, I: MatchInput>(
     input: &GuardPresentation<'_, I>,
-    components: &[&'rows typed::Component],
+    components: &[&'rows typed::lane::Component],
     rows: &mut InlineVec<&'rows typed::Post>,
     visit: &mut impl FnMut(
         &GuardPresentation<'_, I>,
@@ -2722,7 +2738,7 @@ fn visit_sparse_product<'rows, I: MatchInput>(
             if !ports.contains(&(port, kind))
                 && input.entry(port).is_some_and(|entry| match kind {
                     TransportKind::Allocation => {
-                        has_identity_choices(entry, typed::IdentityKind::Allocation)
+                        has_identity_choices(entry, typed::guard::IdentityKind::Allocation)
                             && entry
                                 .value
                                 .alternatives
@@ -2891,14 +2907,14 @@ fn capture_row(
 
 fn match_selected_lane(
     input: &impl MatchInput,
-    lane: &typed::Lane,
+    lane: &typed::lane::Lane,
     selection: Option<&[typed::SupportId]>,
     #[cfg(feature = "detailed_timers")] timing: Option<BorrowTiming>,
 ) -> Result<MatchedLane, InfrastructureFailure> {
     let Some(groups) = relevant_caller_groups(input, lane, selection, None)? else {
         return Ok(Vec::new());
     };
-    let capture_group = |group: &typed::Lane, dedup, strata: &mut MatchedLane| {
+    let capture_group = |group: &typed::lane::Lane, dedup, strata: &mut MatchedLane| {
         match_guard_group(
             input,
             group,
@@ -2968,7 +2984,7 @@ fn match_selected_lane(
 
 fn match_guard_group(
     input: &impl MatchInput,
-    lane: &typed::Lane,
+    lane: &typed::lane::Lane,
     selection: Option<&[typed::SupportId]>,
     dedup: bool,
     strata: &mut MatchedLane,
@@ -3018,8 +3034,8 @@ fn match_guard_group(
 
 fn capture_product(
     input: &GuardPresentation<'_, impl MatchInput>,
-    guard: &[typed::Literal],
-    product: &typed::Product,
+    guard: &[typed::guard::Literal],
+    product: &typed::lane::Product,
     selection: Option<&[typed::SupportId]>,
     isolate_results: bool,
 ) -> Result<InlineVec<MatchedComponent>, InfrastructureFailure> {
@@ -3068,7 +3084,7 @@ fn capture_product(
             let mut keys = Vec::new();
             post.visit_entry_ports(true, &mut |port| {
                 for &(test, _) in guard {
-                    if let typed::Predicate::Equal(kind, left, right) = test
+                    if let typed::guard::Predicate::Equal(kind, left, right) = test
                         && (left == port || right == port)
                     {
                         keys.push((kind, port));
@@ -3100,7 +3116,7 @@ fn capture_product(
 
 fn capture_joint_post<I: MatchInput>(
     marginal: &GuardPresentation<'_, I>,
-    guard: &[typed::Literal],
+    guard: &[typed::guard::Literal],
     choices: &[(IdentityPort, Vec<Candidate>)],
     fixed: &mut Vec<(IdentityPort, Candidate)>,
     sparse: bool,
@@ -3406,8 +3422,11 @@ impl<I: MatchInput> MatchInput for GuardPresentation<'_, I> {
     }
 }
 
-fn observed_candidates(entry: &EntryCapture, kind: typed::IdentityKind) -> (Vec<Candidate>, bool) {
-    use typed::IdentityKind;
+fn observed_candidates(
+    entry: &EntryCapture,
+    kind: typed::guard::IdentityKind,
+) -> (Vec<Candidate>, bool) {
+    use typed::guard::IdentityKind;
     match kind {
         IdentityKind::Wrapper => (
             entry
@@ -3445,25 +3464,25 @@ fn observed_candidates(entry: &EntryCapture, kind: typed::IdentityKind) -> (Vec<
     }
 }
 
-fn has_identity_choices(entry: &EntryCapture, kind: typed::IdentityKind) -> bool {
+fn has_identity_choices(entry: &EntryCapture, kind: typed::guard::IdentityKind) -> bool {
     match kind {
-        typed::IdentityKind::Wrapper => {
+        typed::guard::IdentityKind::Wrapper => {
             entry.wrapper_coverage == Some(Coverage::Complete)
                 && entry.wrappers.as_slice().len() > 1
         }
-        typed::IdentityKind::Cell => entry.address.as_ref().is_some_and(|address| {
+        typed::guard::IdentityKind::Cell => entry.address.as_ref().is_some_and(|address| {
             address.coverage == Coverage::Complete && address.cells().len() > 1
         }),
-        typed::IdentityKind::Allocation => {
+        typed::guard::IdentityKind::Allocation => {
             entry.allocation_coverage == Some(Coverage::Complete) && entry.value.values.len() > 1
         }
     }
 }
 
 pub(super) fn has_sparse_identity_choices(entry: &EntryCapture) -> bool {
-    has_identity_choices(entry, typed::IdentityKind::Allocation)
-        || has_identity_choices(entry, typed::IdentityKind::Cell)
-        || has_identity_choices(entry, typed::IdentityKind::Wrapper)
+    has_identity_choices(entry, typed::guard::IdentityKind::Allocation)
+        || has_identity_choices(entry, typed::guard::IdentityKind::Cell)
+        || has_identity_choices(entry, typed::guard::IdentityKind::Wrapper)
 }
 
 fn has_no_caller_cell(entry: &EntryCapture) -> bool {
@@ -3509,11 +3528,11 @@ fn same_candidate(state: &BorrowState, left: Candidate, right: Candidate) -> Opt
     }
 }
 
-type IdentityPort = (typed::IdentityKind, typed::PortId);
+type IdentityPort = (typed::guard::IdentityKind, typed::PortId);
 
 fn guard_presentation<'a, I: MatchInput>(
     input: &'a I,
-    path: &[typed::Literal],
+    path: &[typed::guard::Literal],
     fixed: &[(IdentityPort, Candidate)],
     sparse: bool,
 ) -> Result<Option<GuardPresentation<'a, I>>, InfrastructureFailure> {
@@ -3523,7 +3542,7 @@ fn guard_presentation<'a, I: MatchInput>(
             entries: FxHashMap::default(),
         }));
     }
-    use typed::Predicate;
+    use typed::guard::Predicate;
     let mut indices = FxHashMap::default();
     let mut domains = Vec::new();
     let mut equalities = Vec::new();
@@ -3532,7 +3551,7 @@ fn guard_presentation<'a, I: MatchInput>(
         let Predicate::Equal(kind, left, right) = predicate else {
             continue;
         };
-        if kind == typed::IdentityKind::Cell
+        if kind == typed::guard::IdentityKind::Cell
             && (has_no_caller_cell(required(input.entry(left))?)
                 || has_no_caller_cell(required(input.entry(right))?))
         {
@@ -3582,7 +3601,7 @@ fn guard_presentation<'a, I: MatchInput>(
     // singular cell are not independent unknown allocations.
     let mut observations = FxHashMap::default();
     for (index, &((kind, port), _)) in domains.iter().enumerate() {
-        if kind != typed::IdentityKind::Allocation {
+        if kind != typed::guard::IdentityKind::Allocation {
             continue;
         }
         let capture = required(input.entry(port))?;
@@ -3724,7 +3743,7 @@ fn guard_presentation<'a, I: MatchInput>(
                 .entry(*port)
                 .or_insert_with(|| input.entry(*port).unwrap().clone());
             match kind {
-                typed::IdentityKind::Wrapper => {
+                typed::guard::IdentityKind::Wrapper => {
                     entry.wrappers =
                         SmallSet::from_iter(allowed.iter().filter_map(|value| match value {
                             Some(Candidate::Wrapper(wrapper)) => Some(*wrapper),
@@ -3736,7 +3755,7 @@ fn guard_presentation<'a, I: MatchInput>(
                         Coverage::Partial
                     });
                 }
-                typed::IdentityKind::Cell => {
+                typed::guard::IdentityKind::Cell => {
                     let address = entry
                         .address
                         .get_or_insert_with(|| AddressSet::from_cells([], Coverage::Partial));
@@ -3749,7 +3768,7 @@ fn guard_presentation<'a, I: MatchInput>(
                         input.state(),
                     );
                 }
-                typed::IdentityKind::Allocation => {
+                typed::guard::IdentityKind::Allocation => {
                     let ids: FxHashSet<_> = allowed
                         .iter()
                         .filter_map(|value| match value {
@@ -3815,7 +3834,7 @@ fn guard_presentation<'a, I: MatchInput>(
     // caller's allocation quotient. Retain both representatives, without
     // manufacturing a singleton or deriving permission from the other route.
     for group in groups.values().filter(|group| group.len() > 1) {
-        if group[0].0 != typed::IdentityKind::Allocation {
+        if group[0].0 != typed::guard::IdentityKind::Allocation {
             continue;
         }
         let ids: FxHashSet<_> = group
@@ -3875,9 +3894,9 @@ fn guard_presentation<'a, I: MatchInput>(
             Predicate::Role(_, role) if truth => entry.role = Some(role),
             Predicate::Role(..) => {
                 let mut possible = [
-                    typed::Role::Slot,
-                    typed::Role::WholeAlias,
-                    typed::Role::ProjectedAlias,
+                    typed::guard::Role::Slot,
+                    typed::guard::Role::WholeAlias,
+                    typed::guard::Role::ProjectedAlias,
                 ]
                 .into_iter()
                 .filter(|&role| !path.contains(&(Predicate::Role(port, role), false)));
@@ -3928,9 +3947,9 @@ fn required<T>(capture: Option<T>) -> Result<T, InfrastructureFailure> {
 
 pub(in crate::compiler_frontend::analysis::borrow_checker) fn observe_typed_guard(
     input: &impl MatchInput,
-    predicate: typed::Predicate,
+    predicate: typed::guard::Predicate,
 ) -> Result<Option<bool>, InfrastructureFailure> {
-    use typed::{IdentityKind, Predicate};
+    use typed::guard::{IdentityKind, Predicate};
     let entry = |port| required(input.entry(port));
     let meaning = match predicate {
         Predicate::Role(port, role) => entry(port)?.role.map(|actual| actual == role),
@@ -4058,7 +4077,7 @@ fn capture_typed_post(
                 let writable = source.writable == Some(true)
                     && route.access.restriction != Some(typed::Permission::ReadOnly);
                 if source.wrappers.as_slice().is_empty()
-                    && source.role == Some(typed::Role::ProjectedAlias)
+                    && source.role == Some(typed::guard::Role::ProjectedAlias)
                 {
                     BindingEdit::Projected {
                         addresses: required(routes)?,

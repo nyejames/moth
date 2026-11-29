@@ -5,7 +5,9 @@ use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
-use crate::compiler_frontend::public_call_summary::typed::{Layout, TypedCallAllocationFacts};
+use crate::compiler_frontend::public_call_summary::typed::{
+    TypedCallAllocationFacts, validation::Layout,
+};
 use crate::compiler_frontend::public_call_summary::{
     CallEndpoint, CallField, PublicCallParameterSummary,
 };

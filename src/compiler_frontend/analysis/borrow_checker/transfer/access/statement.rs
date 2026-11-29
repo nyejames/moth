@@ -48,7 +48,7 @@ use crate::compiler_frontend::hir::statements::{
 };
 use crate::compiler_frontend::hir::terminators::HirFallibleOperation;
 use crate::compiler_frontend::public_call_summary::typed::{
-    Lane, SupportId, TypedCallAllocationFacts,
+    SupportId, TypedCallAllocationFacts, lane::Lane,
 };
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -58,8 +58,8 @@ use std::rc::Rc;
 mod typed_argument_tests {
     use super::*;
     use crate::compiler_frontend::public_call_summary::typed::{
-        Component, Coverage as TypedCoverage, Lane, OpaqueClause, OpaqueDestination, OutputPort,
-        Post, Product, SupportId,
+        Coverage as TypedCoverage, OpaqueClause, OpaqueDestination, OutputPort, Post, SupportId,
+        lane::{Component, Lane, Product},
     };
     use crate::compiler_frontend::tests::external_package_support::default_external_package_registry;
     use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
@@ -417,10 +417,7 @@ probe |item ~Pair|:
     fn absorbed_permission_guard_does_not_restrict_a_writable_heap_copy() {
         use crate::compiler_frontend::analysis::borrow_checker::engine::BorrowChecker;
         use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::InvalidMutableAccessView;
-        use crate::compiler_frontend::public_call_summary::{
-            CallField, PublicCallParameterAccess,
-            typed::{EntryPort, Guard, PermissionRequirement, PermissionTarget, PortId, Predicate},
-        };
+        use crate::compiler_frontend::public_call_summary::{CallField, PublicCallParameterAccess, typed::{EntryPort, PermissionRequirement, PermissionTarget, PortId, guard::{Guard, Predicate}}};
         use crate::compiler_frontend::tests::borrow_fixture_support::assert_borrow_error_view;
         use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
 

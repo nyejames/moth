@@ -5,8 +5,8 @@ use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::hir::statements::HirStatementKind;
 use crate::compiler_frontend::public_call_summary::typed::{
-    CellPort, CellPost, EntryPort, Lane, ObjectRef, PortId, Post, TypedCallAllocationFacts,
-    ValueSource,
+    CellPort, CellPost, EntryPort, ObjectRef, PortId, Post, TypedCallAllocationFacts, ValueSource,
+    lane::Lane,
 };
 use crate::compiler_frontend::public_call_summary::{CallField, FunctionReturnAliasSummary};
 use crate::compiler_frontend::semantic_identity::{
