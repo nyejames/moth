@@ -90,6 +90,25 @@ test("compound writes and line-leading comparisons replay across runtimes", (t) 
     ], /\(binding\b[^]*\(template_text\b/);
 });
 
+test("match arm recovery preserves the next guard and root sibling across runtimes", (t) => {
+    const original = Buffer.from("describe |event Event| -> String {\r\n" +
+        "    return if event is {\r\n        case Event::Opened: then \"open\"\r\n" +
+        "        case Received(message as text) if text is [:🦋: [title]]: then text\r\n" +
+        "        else: then \"other\"\r\n    }\r\n}\r\nindependent = [:keep]");
+    const variant = original.indexOf("Opened:");
+    const armColon = variant + Buffer.byteLength("Opened");
+    const templateColon = original.indexOf(": [title]");
+    assertReplay(parserFixture(t, "moth"), original, [
+        [armColon, 1, "", 1],
+        [armColon, 0, ":", 0],
+        [templateColon, 1, "", 0],
+        [templateColon, 0, ":", 0],
+        [variant, 6, "if", 1],
+        [variant, 2, "trueé", 0],
+        [variant, Buffer.byteLength("trueé"), "Opened", 0],
+    ], /\(binary_expression\b[^]*\(template_text \[3, [^\]]+\][^]*\(binding \[7, 0\]/);
+});
+
 test("MTF formatter mode edits agree with fresh native and Wasm trees", (t) => {
     const original = Buffer.from(
         'café [banner, $code: [$note: [old 🦋]]] \r\n[$html:<b>[title]</b>]\r\n' +

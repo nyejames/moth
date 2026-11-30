@@ -55,6 +55,14 @@ function binaryExpression($, comparisonBreak) {
     );
 }
 
+function qualifiedVariant($, variant = alias(token.immediate(identifier), $.identifier)) {
+    return [field("type", $.identifier), token.immediate("::"), field("variant", variant)];
+}
+
+function choiceExpression($, variant) {
+    return prec.right(seq(...qualifiedVariant($, variant), optional(field("arguments", $.arguments))));
+}
+
 const expressionRules = {
     _value: $ => $._ordinary_expression,
     _ordinary_expression: $ => choice($._operator_expression, $.cast_expression),
@@ -102,11 +110,7 @@ const expressionRules = {
     )),
     arguments: $ => seq(alias($._payload_open, "("), optional(argumentList($, $.named_argument)), ")"),
     named_argument: $ => namedEntry($, $.identifier),
-    choice_expression: $ => prec.right(seq(
-        field("type", $.identifier), token.immediate("::"),
-        field("variant", alias(token.immediate(identifier), $.identifier)),
-        optional(field("arguments", $.arguments)),
-    )),
+    choice_expression: $ => choiceExpression($),
     option_propagation: $ => seq(field("operand", $._postfix_expression), token.immediate("?")),
     error_propagation: $ => seq(field("operand", $._call_like), token.immediate("!")),
 
@@ -167,4 +171,6 @@ const catchRules = {
 // The argument opener distinguishes the two readings.
 const expressionConflicts = $ => [[$.exclusive_access, $._place_member]];
 
-module.exports = { binaryExpression, catchRules, expressionConflicts, expressionList, expressionRules };
+module.exports = {
+    binaryExpression, catchRules, choiceExpression, expressionConflicts, expressionList, expressionRules, qualifiedVariant,
+};
