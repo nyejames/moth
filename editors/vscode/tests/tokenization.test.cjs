@@ -5,12 +5,38 @@ const path = require("node:path");
 const test = require("node:test");
 const oniguruma = require("vscode-oniguruma");
 const textmate = require("vscode-textmate");
+const { codeInstallation } = require("../scripts/code-installation.cjs");
 
 const root = path.join(__dirname, "..");
-const manifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-const grammarPaths = new Map(manifest.contributes.grammars.map(entry => [
-    entry.scopeName, path.join(root, entry.path),
-]));
+const readJson = filename => JSON.parse(fs.readFileSync(filename, "utf8"));
+const manifest = readJson(path.join(root, "package.json"));
+const fixtures = path.join(root, "../tests/fixtures");
+
+function contributedGrammars() {
+    const paths = new Map();
+    const injections = new Map();
+    function add(directory, entries) {
+        for (const entry of entries) {
+            paths.set(entry.scopeName, path.resolve(directory, entry.path));
+            for (const target of entry.injectTo ?? []) {
+                if (!injections.has(target)) injections.set(target, []);
+                injections.get(target).push(entry.scopeName);
+            }
+        }
+    }
+    const { extensions: builtins } = codeInstallation();
+    for (const extension of fs.readdirSync(builtins).sort()) {
+        const directory = path.join(builtins, extension);
+        const filename = path.join(directory, "package.json");
+        if (fs.existsSync(filename)) add(directory, readJson(filename).contributes?.grammars ?? []);
+    }
+    add(root, manifest.contributes.grammars);
+    return { paths, injections };
+}
+
+function fixture(name) {
+    return fs.readFileSync(path.join(fixtures, name), "utf8").trimEnd().split(/\r?\n/);
+}
 
 let registryPromise;
 function loadRegistry() {
@@ -18,14 +44,16 @@ function loadRegistry() {
         registryPromise = (async () => {
             const wasm = fs.readFileSync(require.resolve("vscode-oniguruma/release/onig.wasm"));
             await oniguruma.loadWASM(wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength));
+            const { paths, injections } = contributedGrammars();
             return new textmate.Registry({
                 onigLib: Promise.resolve({
                     createOnigScanner: patterns => new oniguruma.OnigScanner(patterns),
                     createOnigString: source => new oniguruma.OnigString(source),
                 }),
+                getInjections: scope => injections.get(scope) ?? [],
                 loadGrammar: async scope => {
-                    const filename = grammarPaths.get(scope);
-                    return filename ? JSON.parse(fs.readFileSync(filename, "utf8")) : null;
+                    const filename = paths.get(scope);
+                    return filename ? textmate.parseRawGrammar(fs.readFileSync(filename, "utf8"), filename) : null;
                 },
             });
         })();
@@ -41,6 +69,8 @@ async function tokenize(scope, lines) {
         const result = grammar.tokenizeLine(line, stack);
         stack = result.ruleStack;
         return result.tokens.map(token => ({
+            start: token.startIndex,
+            end: Math.min(line.length, token.endIndex),
             text: line.slice(token.startIndex, token.endIndex),
             scopes: token.scopes,
         }));
@@ -49,6 +79,13 @@ async function tokenize(scope, lines) {
 
 function hasScope(tokens, text, scope) {
     return tokens.some(token => token.text.trim() === text && token.scopes.includes(scope));
+}
+
+function assertToken(tokens, start, text, leaf, parent) {
+    const token = tokens.find(candidate => candidate.start === start);
+    assert.deepEqual(token && [token.end, token.text, token.scopes.at(-1)], [start + text.length, text, leaf]);
+    if (parent) assert.ok(token.scopes.includes(parent), `${text}: ${token.scopes.join(" ")}`);
+    return token;
 }
 
 test("braces, case and new arm separator have code scopes", async () => {
@@ -63,17 +100,30 @@ test("braces, case and new arm separator have code scopes", async () => {
 
 test("ordinary code and template body comment markers differ", async () => {
     const [code, body] = await tokenize("source.moth", ["-- comment", "message = [: -- text]"]);
-    assert.ok(code.some(token => token.scopes.includes("comment.line.double-dash.moth")));
+    assertToken(code, 0, "-- comment", "comment.line.double-dash.moth");
+    assertToken(body, 12, " -- text", "string.unquoted.template.body.moth", "meta.embedded.block.raw.moth");
     assert.ok(!body.some(token => token.scopes.includes("comment.line.double-dash.moth")));
-    assert.ok(body.some(token => token.text.includes("-- text") &&
-        token.scopes.includes("string.unquoted.template.body.moth")));
+
+    for (const [id, marker] of [["moth", undefined], ["mtf", undefined], ["mon", "--"]]) {
+        const language = manifest.contributes.languages.find(entry => entry.id === id);
+        assert.equal(readJson(path.resolve(root, language.configuration)).comments?.lineComment, marker, id);
+    }
 });
 
-test("documentation gets Markdown scopes and explicit raw overrides", async () => {
+test("source retains documentation, guest and raw-body boundaries", async () => {
     const [doc, raw] = await tokenize("source.moth", ["$doc [: **important**]", "$doc [$raw: **literal**]"]);
-    assert.ok(doc.some(token => token.text.includes("important") &&
-        token.scopes.includes("meta.embedded.block.markdown.moth")));
+    assertToken(doc, 10, "important", "markup.bold.markdown", "meta.embedded.block.markdown.moth");
+    assertToken(raw, 11, " **literal**", "string.unquoted.template.body.moth", "meta.embedded.block.raw.moth");
     assert.ok(!raw.some(token => token.scopes.includes("meta.embedded.block.markdown.moth")));
+
+    const source = await tokenize("source.moth", fixture("source-structure.moth"));
+    assertToken(source[24], 32, "Cards", "markup.bold.markdown", "meta.documentation.moth");
+    assertToken(source[30], 31, "data-icon", "entity.other.attribute-name.html");
+    assertToken(source[30], 43, "icon", "variable.other.moth", "meta.embedded.inline.moth");
+    const literal = assertToken(source[30], 109, "-- return fake_call() 🦋", "string.unquoted.template.body.moth",
+        "meta.embedded.block.raw.moth");
+    assert.ok(!literal.scopes.includes("comment.line.double-dash.moth"));
+    assertToken(source[35], 10, "true", "constant.language.boolean.moth");
 });
 
 test("traits are distinguished in declaration and conformance positions", async () => {
@@ -90,11 +140,132 @@ test("MON uses literal string escapes, not template interpolation", async () => 
     assert.ok(!line.some(token => token.scopes.includes("meta.template.moth")));
 });
 
-test("literal guest listing and nested Moth template use distinct scopes", async () => {
-    const [listing, template] = await tokenize("source.mtf", [
-        '[$code "json": {"names": ["Priya"]}]', '[$html:<b>[name]</b>]',
-    ]);
-    assert.ok(listing.some(token => token.scopes.includes("meta.embedded.block.code.json.moth")));
-    assert.ok(template.some(token => token.text === "name" &&
-        token.scopes.includes("meta.template.head.moth")));
+test("native HTML and CSS retain their exact scopes around Moth children and siblings", async () => {
+    const [, html, sibling, css, inline, nested, empty, footer] =
+        await tokenize("source.mtf", fixture("mixed-templates.mtf"));
+    assertToken(html, 8, "article", "entity.name.tag.html", "meta.tag.structure.article.start.html");
+    assertToken(html, 16, "class", "entity.other.attribute-name.html", "meta.attribute.class.html");
+    assertToken(html, 24, "class_name", "variable.other.moth", "meta.embedded.inline.moth");
+    assertToken(html, 37, "data-theme", "entity.other.attribute-name.html", "meta.attribute.data-x.data-theme.html");
+    assertToken(html, 49, "pré", "string.quoted.double.html");
+    assertToken(html, 53, "theme", "variable.other.moth", "meta.embedded.inline.moth");
+    assertToken(html, 59, "fix", "string.quoted.double.html");
+    assertToken(html, 87, "Details", "markup.bold.markdown", "meta.embedded.block.markdown.moth");
+    assertToken(html, 143, "article", "entity.name.tag.html", "meta.tag.structure.article.end.html");
+    assertToken(sibling, 14, "aria-label", "entity.other.attribute-name.html", "meta.tag.structure.aside.start.html");
+    assertToken(sibling, 26, "Independent", "string.quoted.double.html");
+
+    assertToken(css, 15, "color", "support.type.property-name.css", "meta.property-list.css");
+    assertToken(css, 23, "colour", "variable.other.moth", "meta.property-value.css");
+    assertToken(css, 43, "scale", "variable.other.moth", "meta.property-value.css");
+    assertToken(inline, 33, "padding", "support.type.property-name.css", "meta.embedded.block.css.moth");
+    assertToken(inline, 42, "1", "constant.numeric.css", "meta.property-value.css");
+    assertToken(inline, 43, "rem", "keyword.other.unit.rem.css");
+    assertToken(inline, 61, "style", "variable.other.moth", "meta.embedded.inline.moth");
+    assertToken(inline, 68, "solid", "support.constant.property-value.css");
+
+    assertToken(nested, 22, "<b>", "string.unquoted.template.body.moth", "meta.embedded.block.raw.moth");
+    assertToken(nested, 26, "live_name", "variable.other.moth", "meta.embedded.inline.moth");
+    const note = assertToken(nested, 52, "not_live", "comment.block.template.comment.moth");
+    assert.ok(!note.scopes.includes("meta.embedded.inline.moth"));
+    const literal = assertToken(nested, 92, "[literal]", "string.quoted.double.html", "meta.embedded.block.code.html.moth");
+    assert.ok(!literal.scopes.includes("meta.embedded.inline.moth"));
+    assertToken(empty, 10, "]", "punctuation.section.template.end.moth");
+    assertToken(empty, 18, "]", "punctuation.section.template.end.moth");
+    assertToken(footer, 16, "keep", "variable.other.moth", "meta.embedded.inline.moth");
+});
+
+test("HTML wrapper slots interpolate inside an enclosing Moth head, but head strings stay literal", async () => {
+    const filename = path.resolve(root,
+        "../../tests/cases/template_children_named_slot_wrapper_application/input/row_helpers.moth");
+    const wrapper = fs.readFileSync(filename, "utf8").trimEnd();
+    for (const [scope, offset] of [["source.moth", 0], ["source.mtf", 8]]) {
+        const [nested, opaque] = await tokenize(scope, [
+            wrapper.slice(offset), '[$html:<p>[$before "[literal]":...]</p>]',
+        ]);
+        assertToken(nested, 25 - offset, "tr", "entity.name.tag.html", "meta.template.head.moth");
+        assertToken(nested, 28 - offset, "style", "entity.other.attribute-name.html", "meta.attribute.style.html");
+        assertToken(nested, 35 - offset, "[", "punctuation.definition.slot.begin.moth");
+        assertToken(nested, 42 - offset, "row_style", "variable.parameter.template.slot.moth", "meta.embedded.inline.moth");
+        assertToken(nested, 51 - offset, "]", "punctuation.definition.slot.end.moth");
+        assertToken(nested, 57 - offset, "$after", "keyword.control.directive.template.moth", "meta.template.head.moth");
+        assertToken(nested, 73 - offset, "tr", "entity.name.tag.html", "meta.tag.structure.tr.end.html");
+        assertToken(nested, 85 - offset, "]", "punctuation.section.template.end.moth");
+        assertToken(opaque, 20, "[literal]", "string.quoted.double.moth");
+        assertToken(opaque, 30, ":", "punctuation.separator.template.head-body.moth");
+    }
+});
+
+test("implicit MTF Markdown differs from literal Markdown listings", async () => {
+    const markdown = await tokenize("source.mtf", fixture("moth-markdown.mtf"));
+    assertToken(markdown[0], 0, "#", "punctuation.definition.heading.markdown", "meta.embedded.block.markdown.moth");
+    assertToken(markdown[0], 8, "Café42", "entity.other.attribute-name.id.moth");
+    assertToken(markdown[6], 0, "####### Seven is plain text", "meta.paragraph.markdown");
+    assertToken(markdown[54], 13, "**HTML override** ", "text.html.basic");
+    assertToken(markdown[55], 5, "HTML child", "markup.bold.markdown");
+    assertToken(markdown[57], 6, "**Raw override** ", "string.unquoted.template.body.moth");
+    assertToken(markdown[58], 4, "Raw child", "markup.italic.markdown");
+    assert.ok(!markdown[32].some(token => token.scopes.includes("comment.line.double-dash.moth")));
+});
+
+test("literal fences load stock guest grammars and balance separately from interpolation", async () => {
+    const listings = await tokenize("source.mtf", fixture("code-listings.mtf"));
+    for (const [line, start, text, leaf, parent] of [
+        [1, 23, "42", "constant.numeric.moth", "meta.embedded.block.code.mothlang.moth"],
+        [2, 30, "[literal]", "string.quoted.double.html", "meta.embedded.block.code.html.moth"],
+        [2, 46, "amp", "constant.character.entity.named.amp.html"],
+        [4, 3, "Guest heading", "entity.name.section.markdown", "meta.embedded.block.code.markdown.moth"],
+        [7, 15, "inline", "markup.inline.raw.string.markdown"],
+        [10, 0, "const", "storage.type.js", "meta.embedded.block.code.markdown.moth"],
+        [13, 5, "data-nested", "entity.other.attribute-name.html"],
+        [14, 0, "]", "punctuation.section.template.end.moth"],
+        // The pinned stock Code distribution contributes no TOML grammar.
+        [15, 14, "enabled = true", "source.toml", "meta.embedded.block.code.toml.moth"],
+        [17, 16, "ready", "support.type.property-name.json", "meta.embedded.block.code.json.moth"],
+        [17, 24, "true", "constant.language.json"],
+        [17, 32, "}", "punctuation.definition.dictionary.end.json"],
+        [17, 33, "]", "punctuation.section.template.end.moth"],
+        [18, 14, "answer", "string.unquoted.plain.out.yaml", "meta.embedded.block.code.yaml.moth"],
+        [20, 21, "padding", "support.type.property-name.css", "meta.embedded.block.code.css.moth"],
+        [21, 28, "return", "keyword.control.c", "meta.embedded.block.code.c.moth"],
+        [22, 13, "SELECT", "keyword.other.DML.sql", "meta.embedded.block.code.sql.moth"],
+        [23, 20, "const", "storage.type.js", "meta.embedded.block.code.js.moth"],
+        [24, 32, "number", "support.type.primitive.ts", "meta.embedded.block.code.ts.moth"],
+        [26, 4, "return", "keyword.control.flow.python", "meta.embedded.block.code.py.moth"],
+        [28, 14, "fn", "keyword.other.fn.rust", "meta.embedded.block.code.rs.moth"],
+        [29, 22, "café", "string.quoted.double.shell", "meta.embedded.block.code.shell.moth"],
+    ]) {
+        assertToken(listings[line - 1], start, text, leaf, parent);
+    }
+    for (const [line, start] of [[31, 23], [32, 16], [33, 31], [34, 35]]) {
+        const tokens = listings[line - 1];
+        const literal = assertToken(tokens, start, "42", "string.unquoted.code.generic.moth",
+            "meta.embedded.block.code.generic.moth");
+        assert.ok(!literal.scopes.includes("meta.embedded.inline.moth"));
+        assertToken(tokens, start + 3, "]", "punctuation.section.template.end.moth");
+    }
+
+    const [siblings] = await tokenize("source.mtf", ['[$code "md":**bold** [literal]][$code "js":const y = 5;]']);
+    assertToken(siblings, 14, "bold", "markup.bold.markdown", "meta.embedded.block.code.markdown.moth");
+    assertToken(siblings, 30, "]", "punctuation.section.template.end.moth");
+    assertToken(siblings, 43, "const", "storage.type.js", "meta.embedded.block.code.js.moth");
+
+    const [, , nestedClose, body, outerClose] =
+        await tokenize("source.mtf", ['[$code "markdown":', "[inner", "]", "outer", "]"]);
+    assertToken(nestedClose, 0, "]", "meta.embedded.block.code.markdown.moth");
+    assertToken(body, 0, "outer", "meta.paragraph.markdown", "meta.embedded.block.code.markdown.moth");
+    assertToken(outerClose, 0, "]", "punctuation.section.template.end.moth");
+});
+
+test("incomplete formatter heads do not start guest content", async () => {
+    for (const [scope, head, body] of [
+        ["source.moth", "[$html", ":<b>[value]</b>]"],
+        ["source.mtf", '[$code "javascript"', ":const value = 42;]"],
+    ]) {
+        const [first, next] = await tokenize(scope, [head, body]);
+        assertToken(first, 1, head.startsWith("[$html") ? "$html" : "$code", "keyword.control.directive.template.moth");
+        assert.ok(!first.some(token => token.scopes.some(name => /meta\.embedded\.block\.(html|code)/.test(name))));
+        assertToken(next, 0, ":", "punctuation.separator.template.head-body.moth");
+        assertToken(next, body.length - 1, "]", "punctuation.section.template.end.moth");
+    }
 });

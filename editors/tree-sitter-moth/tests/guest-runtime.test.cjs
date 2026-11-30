@@ -24,7 +24,7 @@ const listingCases = {
     moth: [["moth"], "42", "number", "(number) @number"],
     html: [["html"], "[literal]", "string", "(attribute_value) @string"],
     markdown: [["md", "markdown"], "Guest heading", "text.title", "(atx_heading heading_content: (inline) @text.title)"],
-    toml: [["toml"], "true", "boolean", "(boolean) @boolean"],
+    toml: [["toml"], "enabled", "property"],
     json: [["json"], "42", "number", "(number) @number"],
     yaml: [["yaml", "yml"], "42", "number", "(integer_scalar) @number"],
     css: [["css"], "padding", "property", "(property_name) @property"],
@@ -267,7 +267,8 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
                 assert.ok(inBody(result, unit).some(({ name, range }) =>
                     name === role && range.startIndex === expectedStart && range.endIndex === expectedEnd), `${id}: ${role} ${witness}`);
                 const expectedBytes = { name: role, start: bytesAt(source, expectedStart), end: bytesAt(source, expectedEnd) };
-                assert.ok(assertNative(probe, assets, source, unit, query).some(({ name, start, end }) =>
+                const nativeQuery = query ?? readFileSync(path.join(build, "queries", `${id}.scm`), "utf8");
+                assert.ok(assertNative(probe, assets, source, unit, nativeQuery).some(({ name, start, end }) =>
                     name === expectedBytes.name && start === expectedBytes.start && end === expectedBytes.end), id);
                 for (const alias of aliases) {
                     const listing = `[$code "${alias}":${unit.body.text}]`;

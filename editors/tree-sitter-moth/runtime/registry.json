@@ -155,6 +155,7 @@
     "integrity": "sha512-873Kl518Qm5ghbWadISY41rwFjee0v+2bU4twwvAw2VAJcWwj2vBo3F3hOCXfbqHaFiqc4qh6eLhkMl2YZJS0g==",
     "grammarPath": ".",
     "queryPath": "queries/highlights.scm",
+    "queryExtension": "query-src/toml-highlights.scm",
     "license": "MIT"
   },
   "json": {

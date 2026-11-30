@@ -1,10 +1,16 @@
 {
   "name": "moth-highligher",
   "displayName": "Moth",
-  "description": "Experimental Moth, MTF and MON syntax fallback (unpublished)",
+  "description": "Moth, MTF and MON editing with portable Tree-sitter parsers (unpublished)",
   "version": "0.0.0",
+  "main": "./dist/extension.js",
   "files": [
     "package.json",
+    "dist/**",
+    "node_modules/web-tree-sitter/LICENSE",
+    "node_modules/web-tree-sitter/package.json",
+    "node_modules/web-tree-sitter/tree-sitter.cjs",
+    "node_modules/web-tree-sitter/tree-sitter.wasm",
     "syntaxes/*.json",
     "language-configuration.json",
     "mtf-language-configuration.json",
@@ -15,15 +21,25 @@
   "publisher": "Nye",
   "license": "Apache-2.0",
   "engines": {
-    "vscode": "^1.95.0"
+    "vscode": "^1.148.0",
+    "node": ">=22"
   },
   "scripts": {
     "test": "node --test tests/*.test.cjs",
-    "test:static": "node --test tests/inventory.test.cjs"
+    "test:static": "node --test tests/inventory.test.cjs",
+    "build": "node scripts/stage-assets.cjs && tsc -p tsconfig.json",
+    "test:runtime": "node --test tests/runtime/documents.test.cjs",
+    "test:host": "node scripts/test-host.cjs",
+    "vscode:prepublish": "npm run build",
+    "package:dev": "vsce package --out moth-development.vsix"
   },
   "categories": [
     "Programming Languages"
   ],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": { "supported": true }
+  },
   "contributes": {
     "languages": [
       {
@@ -68,7 +84,13 @@
         "language": "moth",
         "scopeName": "source.moth",
         "path": "./syntaxes/moth.tmLanguage.json",
+        "tokenTypes": {
+          "punctuation.section.template.begin.moth": "other",
+          "punctuation.section.template.end.moth": "other"
+        },
         "embeddedLanguages": {
+          "meta.embedded.inline.moth": "moth",
+          "meta.embedded.block.raw.moth": "plaintext",
           "meta.embedded.block.markdown.moth": "markdown",
           "meta.embedded.block.css.moth": "css",
           "meta.embedded.block.html.moth": "html",
@@ -93,7 +115,13 @@
         "language": "mtf",
         "scopeName": "source.mtf",
         "path": "./syntaxes/mtf.tmLanguage.json",
+        "tokenTypes": {
+          "punctuation.section.template.begin.moth": "other",
+          "punctuation.section.template.end.moth": "other"
+        },
         "embeddedLanguages": {
+          "meta.embedded.inline.moth": "moth",
+          "meta.embedded.block.raw.moth": "plaintext",
           "meta.embedded.block.markdown.moth": "markdown",
           "meta.embedded.block.css.moth": "css",
           "meta.embedded.block.html.moth": "html",
@@ -119,6 +147,16 @@
         "scopeName": "source.mon",
         "path": "./syntaxes/mon.tmLanguage.json"
       }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "moth",
+        "scopes": { "type.documentation": ["markup.heading"] }
+      },
+      {
+        "language": "mtf",
+        "scopes": { "type.documentation": ["markup.heading"] }
+      }
     ]
   },
   "repository": {
@@ -126,9 +164,19 @@
     "url": "https://github.com/nyejames/moth",
     "directory": "editors/vscode"
   },
+  "dependencies": {
+    "web-tree-sitter": "0.25.10"
+  },
   "devDependencies": {
+    "@types/node": "24.12.2",
+    "@types/vscode": "1.146.0",
+    "@vscode/vsce": "4.1.1",
+    "typescript": "5.9.3",
     "vscode-oniguruma": "2.0.1",
     "vscode-textmate": "9.3.2"
+  },
+  "allowScripts": {
+    "@vscode/vsce-sign@2.1.1": false
   },
   "private": true
 }

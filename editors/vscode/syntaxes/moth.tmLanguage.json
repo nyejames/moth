@@ -58,6 +58,12 @@
       "include": "#identifiers"
     }
   ],
+  "injections": {
+    "L:(meta.embedded.block.html.moth | meta.embedded.block.css.moth) - (meta.template.code | meta.template.comment.note | string.quoted.double.moth | string.quoted.single.char.moth | comment.line.double-dash.moth)": {
+      "comment": "An enclosing head can contain a guest template. Inhibit interpolation only inside opaque literals, not the enclosing head.",
+      "patterns": [{ "include": "#template-nested" }]
+    }
+  },
   "repository": {
     "comments": {
       "patterns": [
@@ -287,9 +293,6 @@
           "include": "#template-code-generic"
         },
         {
-          "include": "#template-css"
-        },
-        {
           "include": "#template-html"
         },
         {
@@ -308,6 +311,7 @@
     },
     "template-head": {
       "name": "meta.template.head.moth",
+      "contentName": "meta.embedded.inline.moth",
       "begin": "(?=[^:\\]])",
       "end": "(?=:(?!:)|\\])",
       "patterns": [
@@ -531,6 +535,7 @@
       "patterns": [
         {
           "name": "meta.template.slot.marker.moth",
+          "contentName": "meta.embedded.inline.moth",
           "begin": "\\[(?=[ \\t\\r\\n]*\\$slot\\b)",
           "beginCaptures": {
             "0": {
@@ -590,7 +595,7 @@
                 }
               },
               "end": "(?=\\])",
-              "contentName": "comment.block.template.comment.moth",
+              "contentName": "meta.embedded.block.raw.moth comment.block.template.comment.moth",
               "patterns": [
                 {
                   "include": "#note-body"
@@ -668,7 +673,7 @@
               "include": "#template-head"
             },
             {
-              "include": "#template-body-raw"
+              "include": "#template-body-generic"
             }
           ]
         }
@@ -695,7 +700,7 @@
               "include": "#template-head"
             },
             {
-              "include": "#template-body-escape-html"
+              "include": "#template-body-generic"
             }
           ]
         }
@@ -723,33 +728,6 @@
             },
             {
               "include": "#template-body-html"
-            }
-          ]
-        }
-      ]
-    },
-    "template-css": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.css.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$css\\b[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-css"
             }
           ]
         }
@@ -1008,52 +986,7 @@
             }
           },
           "end": "(?=\\])",
-          "patterns": [
-            {
-              "include": "#template-nested"
-            },
-            {
-              "name": "string.unquoted.template.body.moth",
-              "match": "[^\\[\\]]+"
-            }
-          ]
-        }
-      ]
-    },
-    "template-body-raw": {
-      "patterns": [
-        {
-          "name": "meta.template.body.moth",
-          "begin": ":",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.separator.template.head-body.moth"
-            }
-          },
-          "end": "(?=\\])",
-          "patterns": [
-            {
-              "include": "#template-nested"
-            },
-            {
-              "name": "string.unquoted.template.body.moth",
-              "match": "[^\\[\\]]+"
-            }
-          ]
-        }
-      ]
-    },
-    "template-body-escape-html": {
-      "patterns": [
-        {
-          "name": "meta.template.body.moth",
-          "begin": ":",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.separator.template.head-body.moth"
-            }
-          },
-          "end": "(?=\\])",
+          "contentName": "meta.embedded.block.raw.moth",
           "patterns": [
             {
               "include": "#template-nested"
@@ -1079,12 +1012,7 @@
           "end": "(?=\\])",
           "contentName": "meta.embedded.block.html.moth text.html.basic",
           "patterns": [
-            {
-              "include": "#embedded-html"
-            },
-            {
-              "include": "#template-nested"
-            }
+            { "include": "text.html.basic" }
           ]
         }
       ]
@@ -1103,10 +1031,22 @@
           "contentName": "meta.embedded.block.css.moth source.css",
           "patterns": [
             {
-              "include": "#embedded-css"
+              "include": "source.css"
             }
           ]
         }
+      ]
+    },
+    "template-body-css-inline": {
+      "name": "meta.template.body.moth",
+      "begin": ":",
+      "beginCaptures": {
+        "0": { "name": "punctuation.separator.template.head-body.moth" }
+      },
+      "end": "(?=\\])",
+      "contentName": "meta.embedded.block.css.moth source.css",
+      "patterns": [
+        { "include": "source.css#rule-list-innards" }
       ]
     },
     "template-body-code-js": {
@@ -1514,310 +1454,6 @@
               "match": "[^*\\[\\]\\n]+"
             }
           ]
-        }
-      ]
-    },
-    "embedded-html": {
-      "patterns": [
-        {
-          "include": "#embedded-html-fragment"
-        },
-        {
-          "include": "#template-nested"
-        }
-      ]
-    },
-    "embedded-html-fragment": {
-      "patterns": [
-        {
-          "name": "comment.block.html.moth",
-          "begin": "<!--",
-          "end": "-->|(?=\\])",
-          "patterns": [
-            {
-              "name": "comment.block.html.moth",
-              "match": "[^-]+"
-            },
-            {
-              "name": "comment.block.html.moth",
-              "match": "."
-            }
-          ]
-        },
-        {
-          "name": "meta.tag.html.moth",
-          "begin": "(</?)(?=[A-Za-z])",
-          "beginCaptures": {
-            "1": {
-              "name": "punctuation.definition.tag.begin.html"
-            }
-          },
-          "end": "(/?>)|(?=\\])",
-          "endCaptures": {
-            "1": {
-              "name": "punctuation.definition.tag.end.html"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#embedded-html-string-double"
-            },
-            {
-              "include": "#embedded-html-string-single"
-            },
-            {
-              "include": "#template-nested"
-            },
-            {
-              "name": "entity.other.attribute-name.html",
-              "match": "\\b[A-Za-z_:][A-Za-z0-9:._-]*\\b(?=\\s*=)"
-            },
-            {
-              "name": "entity.name.tag.html",
-              "match": "\\b[A-Za-z][A-Za-z0-9:-]*\\b"
-            },
-            {
-              "name": "punctuation.separator.key-value.html",
-              "match": "="
-            },
-            {
-              "name": "text.whitespace.moth",
-              "match": "\\s+"
-            },
-            {
-              "name": "invalid.illegal.html-tag-character.moth",
-              "match": "."
-            }
-          ]
-        },
-        {
-          "name": "constant.character.entity.html",
-          "match": "&(?:[A-Za-z][A-Za-z0-9]+|#\\d+|#x[0-9A-Fa-f]+);"
-        },
-        {
-          "name": "text.html.moth",
-          "match": "[^<&\\[\\]]+"
-        },
-        {
-          "name": "text.html.moth",
-          "match": "[^\\[\\]]"
-        }
-      ]
-    },
-    "embedded-html-string-double": {
-      "patterns": [
-        {
-          "name": "meta.attribute.value.html.moth",
-          "begin": "\"",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.definition.string.begin.moth string.quoted.double.html.moth"
-            }
-          },
-          "end": "\"|(?=\\])|(?=>)",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.definition.string.end.moth string.quoted.double.html.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-nested"
-            },
-            {
-              "name": "string.quoted.double.html.moth",
-              "match": "[^\"\\[\\]]+"
-            },
-            {
-              "name": "string.quoted.double.html.moth",
-              "match": "[^\"\\[]"
-            }
-          ]
-        }
-      ]
-    },
-    "embedded-html-string-single": {
-      "patterns": [
-        {
-          "name": "meta.attribute.value.html.moth",
-          "begin": "'",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.definition.string.begin.moth string.quoted.single.html.moth"
-            }
-          },
-          "end": "'|(?=\\])|(?=>)",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.definition.string.end.moth string.quoted.single.html.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-nested"
-            },
-            {
-              "name": "string.quoted.single.html.moth",
-              "match": "[^'\\[\\]]+"
-            },
-            {
-              "name": "string.quoted.single.html.moth",
-              "match": "[^'\\[]"
-            }
-          ]
-        }
-      ]
-    },
-    "embedded-css": {
-      "patterns": [
-        {
-          "name": "meta.embedded.block.css.moth",
-          "begin": "\\[",
-          "end": "\\]",
-          "patterns": [
-            {
-              "include": "#embedded-css"
-            },
-            {
-              "include": "#css-fragment"
-            }
-          ]
-        },
-        {
-          "include": "#css-fragment"
-        }
-      ]
-    },
-    "css-fragment": {
-      "patterns": [
-        {
-          "name": "comment.block.css",
-          "begin": "/\\*",
-          "end": "\\*/",
-          "patterns": [
-            {
-              "name": "comment.block.css",
-              "match": "[^*\\[\\]]+|."
-            }
-          ]
-        },
-        {
-          "name": "string.quoted.double.css",
-          "begin": "\"",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.definition.string.begin.css"
-            }
-          },
-          "end": "\"",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.definition.string.end.css"
-            }
-          },
-          "patterns": [
-            {
-              "name": "constant.character.escape.css",
-              "match": "\\\\."
-            }
-          ]
-        },
-        {
-          "name": "string.quoted.single.css",
-          "begin": "'",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.definition.string.begin.css"
-            }
-          },
-          "end": "'",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.definition.string.end.css"
-            }
-          },
-          "patterns": [
-            {
-              "name": "constant.character.escape.css",
-              "match": "\\\\."
-            }
-          ]
-        },
-        {
-          "name": "support.type.property-name.css",
-          "match": "(?<![-_A-Za-z0-9])(?:--[-_A-Za-z0-9]+|[-_A-Za-z][-_A-Za-z0-9]*)(?=\\s*:)"
-        },
-        {
-          "name": "keyword.control.at-rule.css",
-          "match": "@[-_A-Za-z][-_A-Za-z0-9]*"
-        },
-        {
-          "name": "keyword.other.important.css",
-          "match": "!important\\b"
-        },
-        {
-          "name": "constant.other.color.rgb-value.hex.css",
-          "match": "#[0-9A-Fa-f]{3,8}\\b"
-        },
-        {
-          "name": "constant.numeric.css",
-          "match": "(?<![-_A-Za-z0-9])[-+]?(?:\\d+\\.\\d+|\\d+|\\.\\d+)(?:%|[A-Za-z]+)?\\b"
-        },
-        {
-          "name": "support.function.css",
-          "match": "[-_A-Za-z][-_A-Za-z0-9]*(?=\\()"
-        },
-        {
-          "name": "entity.other.attribute-name.class.css",
-          "match": "\\.[-_A-Za-z][-_A-Za-z0-9]*"
-        },
-        {
-          "name": "entity.other.attribute-name.id.css",
-          "match": "#[-_A-Za-z][-_A-Za-z0-9]*"
-        },
-        {
-          "name": "entity.other.attribute-name.pseudo-class.css",
-          "match": "::?[-_A-Za-z][-_A-Za-z0-9]*"
-        },
-        {
-          "name": "support.constant.property-value.css",
-          "match": "\\b(?:auto|inherit|initial|unset|none|solid|relative|absolute|fixed|sticky|flex|grid|block|inline|inline-block|center|cover|contain|transparent|currentColor)\\b"
-        },
-        {
-          "name": "punctuation.separator.key-value.css",
-          "match": ":"
-        },
-        {
-          "name": "punctuation.terminator.rule.css",
-          "match": ";"
-        },
-        {
-          "name": "punctuation.section.property-list.css",
-          "match": "[{}]"
-        },
-        {
-          "name": "punctuation.section.function.css",
-          "match": "[()]"
-        },
-        {
-          "name": "punctuation.separator.comma.css",
-          "match": ","
-        },
-        {
-          "name": "keyword.operator.css",
-          "match": "[>+~=|^$*]"
-        },
-        {
-          "name": "entity.name.tag.css",
-          "match": "\\b[-_A-Za-z][-_A-Za-z0-9]*\\b"
-        },
-        {
-          "name": "text.whitespace.css",
-          "match": "\\s+"
-        },
-        {
-          "name": "source.css",
-          "match": "[^\\[\\]]"
         }
       ]
     },
@@ -2645,7 +2281,7 @@
         },
         {
           "name": "meta.template.code.generic.moth",
-          "begin": "(?<![A-Za-z0-9_])(\\$code)\\b(?=[ \\t]*:)",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)\\b",
           "beginCaptures": {
             "1": {
               "name": "keyword.control.directive.template.moth"
@@ -2690,7 +2326,7 @@
           "end": "(?=\\])",
           "patterns": [
             {
-              "include": "#template-body-raw"
+              "include": "#template-body-generic"
             },
             {
               "include": "#template-head-patterns"
@@ -2713,6 +2349,19 @@
             {
               "include": "#template-head-patterns"
             }
+          ]
+        },
+        {
+          "name": "meta.template.css.moth",
+          "begin": "(?<![A-Za-z0-9_])(\\$css)[ \\t]+(\"inline\")",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.template.moth" },
+            "2": { "name": "string.quoted.double.moth" }
+          },
+          "end": "(?=\\])",
+          "patterns": [
+            { "include": "#template-body-css-inline" },
+            { "include": "#template-head-patterns" }
           ]
         },
         {
@@ -2744,7 +2393,7 @@
           "end": "(?=\\])",
           "patterns": [
             {
-              "include": "#template-body-escape-html"
+              "include": "#template-body-generic"
             },
             {
               "include": "#template-head-patterns"
@@ -2755,6 +2404,7 @@
     },
     "template-head-until-formatter": {
       "name": "meta.template.head.moth",
+      "contentName": "meta.embedded.inline.moth",
       "begin": "(?!(?:\\$(?:md|raw|html|css|escape_html)\\b(?!\\s*\\()|\\$code\\b)|[:\\]])",
       "end": "(?=\\$(?:md|raw|html|css|escape_html)\\b(?!\\s*\\()|\\$code\\b|:(?!:)|\\])",
       "patterns": [
@@ -2912,6 +2562,24 @@
     "template-body-code-markdown": {
       "patterns": [
         {
+          "comment": "Retokenize a complete single-line listing without giving a Markdown paragraph ownership of the outer bracket.",
+          "match": "(?<separator>:)(?<body>(?:[^\\[\\]\\r\\n]++|\\[\\g<body>\\])*)(?=\\])",
+          "captures": {
+            "1": { "name": "punctuation.separator.template.head-body.moth" },
+            "2": {
+              "name": "meta.template.body.moth meta.embedded.block.code.markdown.moth text.html.markdown",
+              "patterns": [
+                {
+                  "comment": "Set the guest's \\G anchor at the start of the captured body.",
+                  "begin": "(?=.)",
+                  "end": "\\z",
+                  "patterns": [{ "include": "text.html.markdown" }]
+                }
+              ]
+            }
+          }
+        },
+        {
           "name": "meta.template.body.moth",
           "begin": ":",
           "beginCaptures": {
@@ -2931,6 +2599,13 @@
     },
     "embedded-code-markdown": {
       "patterns": [
+        {
+          "comment": "A complete HTML line can use the native HTML grammar without opening Markdown's blank-line-delimited HTML block.",
+          "match": "(?:^|\\G)[ \\t]*(<[^\\r\\n]+>)[ \\t]*(?=\\r?$)",
+          "captures": {
+            "1": { "patterns": [{ "include": "text.html.basic" }] }
+          }
+        },
         {
           "name": "meta.embedded.block.code.markdown.moth",
           "begin": "\\[",

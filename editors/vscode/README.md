@@ -1,37 +1,35 @@
 # Moth for VS Code
 
-Status: unpublished TextMate fallback candidate. It is not the completed TypeScript/Tree-sitter extension.
+Unpublished desktop development extension for `.moth`, `.mtf` and `.mon`. It runs without the Moth compiler, a language server or project code.
 
-## Imported fallback
+## Build and test
 
-Migrated from [moth-vscode-highlighting](https://github.com/nyejames/moth-vscode-highlighting/tree/392641f3476a05bd73951832e3ce45536775ae4c) at commit `392641f3476a05bd73951832e3ce45536775ae4c`. Retain its Apache-2.0 license, language IDs and existing publisher/name (`Nye.moth-highligher`). The original repository is untouched. The placeholder SemVer manifest is not an ObVer release and must not be published.
-
-Reuse the existing nested body, Markdown, dependency and listing rules. Update new brace/arm and square bracket syntax presentation, remove obsolete keyword/raw-string roles, retain `$fresh`, add `$supplied`, documentation Markdown presentation, trait scopes, additional literal guest listing routes and an initial MON fallback. The original bundled icons, old VSIX builds and retired fixtures are not imported. The old test harness informs the focused tests here.
-
-From a clean checkout, run these commands in `editors/vscode` with Node.js v24.21.0 LTS, npm 11.19.0 and network access:
+Use Node.js `24.21.0`, npm `11.19.0` and the Emscripten SDK pinned in the [shared grammar setup](../tree-sitter-moth/README.md). From the repository root:
 
 ```sh
+npm --prefix editors/tree-sitter-moth ci
+cd editors/vscode
 npm ci
 npm test
+npm run package:dev
+npm run test:runtime
+npm run test:host
 ```
 
-`npm ci` installs the locked test dependencies, not the extension in VS Code. `npm test` passes four inventory checks and six tests with the real TextMate/Oniguruma tokenizer. To run only the inventory checks, use `npm run test:static` instead of `npm test`.
+`npm run build` compiles the adapter and stages the shared Wasm parsers, queries and notices in `dist/`. `package:dev` runs that build and writes `moth-development.vsix`. After building, `npx --no-install vsce ls --tree` lists the proposed package contents. The VSIX also includes the locked Web Tree-sitter runtime and its MIT licence.
 
-The tokenizer registry loads only the local Moth, MTF and MON grammars. An embedded scope shows that the candidate selects a guest route, not that the guest grammar loads or highlights the right ranges. These tests do not run VS Code or verify rendering. Generic and explicit plain text currently share the same fallback. Full nesting across guest strings and comments, Moth Markdown and CSS inline declarations remain prototype work. Reproducible local extension packaging and host tests belong to [Phase 7](../pre-activation-plan.md#phase-7---vs-code-development-extension-and-textmate-decision).
+`npm test` loads the actual grammars from desktop VS Code `1.148.0` (`661626d0e72f97806550790a98fb87116c9db825`). Set `VSCODE_BIN` to that installation's `code` CLI if the default isn't suitable. `test:static` needs no Code installation. `test:host` installs the VSIX into a fresh local profile and checks the three file types, public providers, editing and the native scope inspector. It needs a graphical desktop and has been run on macOS arm64. Linux, Windows, remote and web hosts aren't qualified. The Windows host-test launcher isn't supported yet.
 
-## Planned integration
+## What each highlighter owns
 
-- `package.json` and language configuration for .moth, .mtf and .mon.
-- A small TypeScript extension using the shared [Tree-sitter grammar](../tree-sitter-moth/README.md) compiled to Wasm.
-- Document-local parser lifecycle, highlighting and guest-language capture mapping.
-- Native folding, document symbol and selection providers, language configuration, snippets and explicit compiler tasks.
-- Minimal TextMate fallback where needed for initial rendering or host integration.
-- Extension-host tests and packaging configuration.
+Tree-sitter supplies document-local syntax trees, guest ranges, folding, symbols and structural selection. The extension publishes non-overlapping syntax tokens through VS Code's semantic token API. They don't resolve names or infer types. Standard theme selectors still apply: for example, guest tags use `type`, attributes use `property` and headings use `type.documentation` with a `markup.heading` fallback. TextMate provides emphasis, initial tokenisation, semantic-off fallback and the embedded language IDs that native editing commands see. This extension doesn't override the user's semantic highlighting setting.
 
-The first milestone is the mixed-language prototype described in [design.md](../design.md). Prove how HTML, CSS, Moth Markdown and nested code listings work with both semantic highlighting enabled and disabled. Handle guest token precedence, UTF-16 positions, cancellation and disposal without a second full Moth grammar. If the public extension APIs cannot deliver a required capability, record the witness and revisit the approach before expanding it.
+Moth and MTF leave native line commenting disabled rather than inserting `--` into template text. MON retains its line comment command. Source brackets support matching and indentation. Raw text doesn't use Moth brace matching where TextMate selects the raw scope.
 
-The extension must work without the compiler. Saved-source diagnostics and eventual LSP use the shared tooling decision in the design. Do not add a VS Code-specific MON parser or scrape compiler terminal output.
+Stock TextMate still has boundaries the semantic provider cannot repair. Inline CSS without a final semicolon, an HTML tag without `>` and a literal Markdown listing that ends a paragraph with `]` can leave the next Moth binding in the guest language. A tag match in `<div[attrs]>` can also absorb the Moth child. Wasm tokens fix colour where their queries have the range, not the native editing language. Stock Code has no TOML TextMate grammar, so TOML highlighting needs semantic tokens. These are activation blockers, not parity claims. See the [pre-activation evidence](../pre-activation-progress.md) for exact witnesses.
 
-Before publishing, inventory the existing extension source and publisher identity. Prefer an upgrade under the existing identity if access permits. Establish the supported VS Code versions, platforms and extension hosts through testing. Use the Marketplace or other approved distribution channels only when release gates pass.
+## Provenance
 
-References: [syntax highlighting](https://code.visualstudio.com/api/language-extensions/syntax-highlight-guide), [semantic highlighting](https://code.visualstudio.com/api/language-extensions/semantic-highlight-guide) and [extension manifest](https://code.visualstudio.com/api/references/extension-manifest).
+The TextMate fallback comes from [moth-vscode-highlighting](https://github.com/nyejames/moth-vscode-highlighting/tree/392641f3476a05bd73951832e3ce45536775ae4c) at `392641f3476a05bd73951832e3ce45536775ae4c`. This extension retains its Apache-2.0 licence, language IDs and publisher/name `Nye.moth-highligher`. The original repository is unchanged. Version `0.0.0` is local package metadata, not an ObVer release. Don't publish it.
+
+References: [TextMate syntax highlighting](https://code.visualstudio.com/api/language-extensions/syntax-highlight-guide), [semantic highlighting](https://code.visualstudio.com/api/language-extensions/semantic-highlight-guide) and [extension manifest](https://code.visualstudio.com/api/references/extension-manifest).
