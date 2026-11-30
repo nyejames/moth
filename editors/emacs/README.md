@@ -1,21 +1,47 @@
 # Moth for Emacs
 
-Status: design only. No major mode is installable yet.
+Local Tree-sitter modes for `.moth`, `.mtf` and `.mon`. Opening a file doesn't start the Moth compiler or a language server, or download assets.
 
-Implement Tree-sitter-enabled major modes in Emacs Lisp using the [shared Moth grammar project](../tree-sitter-moth/README.md).
+## Install
 
-## Planned integration
+Use a Tree-sitter-enabled GNU Emacs 31.1 or later. The verified build here is `31.1` development revision `fac653279dcb` on macOS arm64. From the repository root, build and install the [shared native parsers](../tree-sitter-moth/README.md) into a new directory:
 
-- A package with major modes and filename associations for .moth, .mtf and .mon.
-- Native parser installation and availability checks.
-- `treesit` font-lock and indentation rules using shared syntax node shapes and Emacs faces.
-- Explicit guest parser ranges and active language selection for mixed template content.
-- Imenu, folding, structural navigation and snippets through appropriate native facilities.
-- Explicit compiler commands and the eventual shared LSP setup.
-- ERT tests and interactive checks for fontification, indentation and editing mixed-language buffers.
+```sh
+npm --prefix editors/tree-sitter-moth ci
+npm --prefix editors/tree-sitter-moth run build:native
+mkdir -p "$PWD/tmp"
+runtime="$PWD/tmp/emacs-moth"
+node editors/emacs/scripts/install.cjs "$runtime"
+```
 
-Choose the minimum supported Tree-sitter-enabled Emacs build during M1. Do not promise legacy regex fontification support for builds without Tree-sitter. Provide an actionable installation message if a required parser is missing.
+Add the adapter and its assets to `init.el`:
 
-Guest ranges must update after edits and leave parent-language interpolation under Moth's control. Respect user configuration and native themes. Adapt shared capture categories to Emacs faces rather than maintain a separate Moth grammar.
+```elisp
+(add-to-list 'load-path "/absolute/path/to/checkout/editors/emacs")
+(setq moth-ts-asset-directory "/absolute/path/to/checkout/tmp/emacs-moth")
+(require 'moth-ts-mode)
+```
 
-Publish through an appropriate Emacs package channel after qualification. See [design.md](../design.md), [shared tests](../tests/README.md) and the Emacs manuals for [Tree-sitter](https://www.gnu.org/software/emacs/manual/html_node/elisp/Parsing-Program-Source.html) and [multiple languages](https://www.gnu.org/software/emacs/manual/html_node/elisp/Multiple-Languages.html).
+The modes use the installed native libraries. An unavailable Tree-sitter build or root parser leaves the buffer editable and reports how to get syntax support. A missing guest leaves the surrounding Moth and other installed guests active. Rebuild the native assets, project into a new directory and restart Emacs after changing libraries.
+
+## Editing
+
+- Imenu and the native defun commands use the source tree. `M-x moth-ts-mark-node` selects a source node and expands to its parent on repetition.
+- `TAB` and `indent-region` use the source or MON tree. Set `moth-ts-indent-offset` to change the indentation width. Opaque template text doesn't acquire source indentation.
+  In a narrowed buffer, use the bound `TAB` command or `M-x moth-ts-indent-for-tab`; explicitly invoking stock `M-x indent-for-tab-command` bypasses the mode's remap and widens before the indentation callback.
+- MON uses `-- ` for line comments. Moth and MTF don't supply a whole-selection line comment prefix, because `--` can be literal template text.
+- Colours follow the active theme. A guest parser receives only its own ordered ranges. Font Lock clips the guest's faces at Moth-owned interpolation and delimiter ranges.
+
+## Verify
+
+Use the installed runtime from the first step:
+
+```sh
+MOTH_TS_ASSETS="$runtime" emacs -Q --batch -L editors/emacs \
+  -l editors/emacs/tests/moth-ts-tests.el -f ert-run-tests-batch-and-exit
+MOTH_TS_ASSETS="$runtime" emacs -Q -nw -L editors/emacs \
+  --eval '(setq moth-ts-asset-directory (getenv "MOTH_TS_ASSETS"))' \
+  -l moth-ts-mode editors/tests/fixtures/mixed-templates.mtf
+```
+
+In the terminal editor, compare `pré`, `[theme]` and `fix` under an installed theme. Use Imenu and `M-x moth-ts-mark-node` in `source-structure.moth`, and try indenting a source statement with `TAB`. A buffer narrowed to the attribute still uses the original HTML intervals on both sides of the Moth interpolation.
