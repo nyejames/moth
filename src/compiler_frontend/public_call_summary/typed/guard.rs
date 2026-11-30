@@ -4,7 +4,7 @@ use super::super::CallField;
 use super::{EntryPort, PortId};
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum IdentityKind {
@@ -310,11 +310,25 @@ impl ProjectionCongruence {
 /// Equality stays separated by object kind. A different parameter spelling
 /// is never, on its own, a disequality.
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) struct GuardFacts {
     parents: BTreeMap<(IdentityKind, PortId), PortId>,
     unequal: Vec<(IdentityKind, PortId, PortId)>,
     pub(super) roles: BTreeMap<PortId, u8>,
     pub(super) access: BTreeMap<Predicate, bool>,
+}
+
+enum GuardUndo {
+    Merge {
+        kind: IdentityKind,
+        leader: PortId,
+        absorbed: PortId,
+        inserted_leader: bool,
+        previous_parent: Option<PortId>,
+    },
+    Disequality,
+    Role(PortId, Option<u8>),
+    Access(Predicate),
 }
 
 impl GuardFacts {
@@ -366,15 +380,35 @@ impl GuardFacts {
         left: PortId,
         right: PortId,
     ) -> Option<(PortId, PortId)> {
-        let left = self.representative(kind, left);
-        let right = self.representative(kind, right);
-        if left == right {
+        let (leader, absorbed) = self.ordered_roots(kind, left, right);
+        if leader == absorbed {
             return None;
         }
-        let (leader, absorbed) = (left.min(right), left.max(right));
-        self.parents.entry((kind, leader)).or_insert(leader);
-        self.parents.insert((kind, absorbed), leader);
+        self.link_roots(kind, leader, absorbed);
         Some((leader, absorbed))
+    }
+
+    fn ordered_roots(&self, kind: IdentityKind, left: PortId, right: PortId) -> (PortId, PortId) {
+        let left = self.representative(kind, left);
+        let right = self.representative(kind, right);
+        (left.min(right), left.max(right))
+    }
+
+    fn link_roots(
+        &mut self,
+        kind: IdentityKind,
+        leader: PortId,
+        absorbed: PortId,
+    ) -> (bool, Option<PortId>) {
+        let inserted_leader = match self.parents.entry((kind, leader)) {
+            Entry::Vacant(entry) => {
+                entry.insert(leader);
+                true
+            }
+            Entry::Occupied(_) => false,
+        };
+        let previous_parent = self.parents.insert((kind, absorbed), leader);
+        (inserted_leader, previous_parent)
     }
 
     fn role_bit(role: Role) -> u8 {
@@ -418,21 +452,91 @@ impl GuardFacts {
         if let Some(known) = self.meaning(predicate) {
             return known == holds;
         }
+        self.add_undecided((predicate, holds));
+        true
+    }
+
+    fn add_undecided(&mut self, (predicate, holds): Literal) -> GuardUndo {
         match predicate {
             Predicate::Equal(kind, left, right) if holds => {
-                let _ = self.merge(kind, left, right);
+                let (leader, absorbed) = self.ordered_roots(kind, left, right);
+                debug_assert_ne!(leader, absorbed);
+                let (inserted_leader, previous_parent) = self.link_roots(kind, leader, absorbed);
+                GuardUndo::Merge {
+                    kind,
+                    leader,
+                    absorbed,
+                    inserted_leader,
+                    previous_parent,
+                }
             }
-            Predicate::Equal(kind, left, right) => self.unequal.push((kind, left, right)),
+            Predicate::Equal(kind, left, right) => {
+                self.unequal.push((kind, left, right));
+                GuardUndo::Disequality
+            }
             Predicate::Role(port, role) => {
-                let possible = self.roles.entry(port).or_insert(0b111);
                 let bit = Self::role_bit(role);
-                *possible &= if holds { bit } else { !bit };
+                let mask = if holds { bit } else { !bit };
+                let previous = match self.roles.entry(port) {
+                    Entry::Occupied(mut entry) => {
+                        let previous = *entry.get();
+                        *entry.get_mut() &= mask;
+                        Some(previous)
+                    }
+                    Entry::Vacant(entry) => {
+                        entry.insert(0b111 & mask);
+                        None
+                    }
+                };
+                GuardUndo::Role(port, previous)
             }
             _ => {
                 self.access.insert(predicate, holds);
+                GuardUndo::Access(predicate)
             }
         }
-        true
+    }
+
+    /// Extend a schema-free prefix after `meaning` returned `None`. Either
+    /// truth remains feasible. Undo only this arm's changes on normal return.
+    pub(super) fn with_undecided<R>(
+        &mut self,
+        literal: Literal,
+        walk: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let undo = self.add_undecided(literal);
+        let result = walk(self);
+        match undo {
+            GuardUndo::Merge {
+                kind,
+                leader,
+                absorbed,
+                inserted_leader,
+                previous_parent,
+            } => {
+                if let Some(previous) = previous_parent {
+                    self.parents.insert((kind, absorbed), previous);
+                } else {
+                    self.parents.remove(&(kind, absorbed));
+                }
+                if inserted_leader {
+                    self.parents.remove(&(kind, leader));
+                }
+            }
+            GuardUndo::Disequality => {
+                self.unequal.pop();
+            }
+            GuardUndo::Role(port, Some(previous)) => {
+                self.roles.insert(port, previous);
+            }
+            GuardUndo::Role(port, None) => {
+                self.roles.remove(&port);
+            }
+            GuardUndo::Access(predicate) => {
+                self.access.remove(&predicate);
+            }
+        }
+        result
     }
 }
 

@@ -20,6 +20,10 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+#[cfg(test)]
+#[path = "tests/lane_normalisation.rs"]
+mod normalisation_tests;
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Component {
     pub support: SupportId,
@@ -458,7 +462,16 @@ impl Lane {
         if self.is_conjunction() || other.is_conjunction() {
             return self.union_conjunction(other);
         }
-        join_lanes(self, other, &mut Vec::new(), &mut BTreeSet::new())
+        #[cfg(test)]
+        if normalisation_tests::use_legacy_walk() {
+            return normalisation_tests::legacy_union(self, other);
+        }
+        join_lanes(
+            self,
+            other,
+            &mut GuardFacts::default(),
+            &mut BTreeSet::new(),
+        )
     }
 
     pub(crate) fn compose_supports(mut lanes: Vec<Self>) -> Self {
@@ -872,9 +885,11 @@ fn structural_reach_requires_both_guard_arms_to_agree() {
 fn join_lanes(
     left: &Lane,
     right: &Lane,
-    path: &mut Vec<Literal>,
+    facts: &mut GuardFacts,
     shared: &mut BTreeSet<Arc<Decision>>,
 ) -> Lane {
+    #[cfg(test)]
+    normalisation_tests::visit();
     let Some(predicate) = left.head().into_iter().chain(right.head()).min() else {
         return match (left, right) {
             (Lane::Returning(a), Lane::Returning(b)) if a != b => Lane::Returning(a.union(b)),
@@ -892,18 +907,18 @@ fn join_lanes(
         let slot_input = arm(Role::Slot);
         let whole_input = arm(Role::WholeAlias);
         let projected_input = arm(Role::ProjectedAlias);
-        let slot = join_lanes(slot_input.0, slot_input.1, path, shared);
+        let slot = join_lanes(slot_input.0, slot_input.1, facts, shared);
         let whole = if same(whole_input, slot_input) {
             slot.clone()
         } else {
-            join_lanes(whole_input.0, whole_input.1, path, shared)
+            join_lanes(whole_input.0, whole_input.1, facts, shared)
         };
         let projected = if same(projected_input, slot_input) {
             slot.clone()
         } else if same(projected_input, whole_input) {
             whole.clone()
         } else {
-            join_lanes(projected_input.0, projected_input.1, path, shared)
+            join_lanes(projected_input.0, projected_input.1, facts, shared)
         };
         let aliases = intern_decision(
             Predicate::Role(port, Role::WholeAlias),
@@ -913,25 +928,23 @@ fn join_lanes(
         );
         return intern_decision(Predicate::Role(port, Role::Slot), aliases, slot, shared);
     }
-    let facts = GuardFacts::under(path);
     if let Some(yes) = facts.meaning(predicate) {
         return join_lanes(
             left.branch(predicate, yes),
             right.branch(predicate, yes),
-            path,
+            facts,
             shared,
         );
     }
     let mut branch = |yes| {
-        path.push((predicate, yes));
-        let lane = join_lanes(
-            left.branch(predicate, yes),
-            right.branch(predicate, yes),
-            path,
-            shared,
-        );
-        path.pop();
-        lane
+        facts.with_undecided((predicate, yes), |facts| {
+            join_lanes(
+                left.branch(predicate, yes),
+                right.branch(predicate, yes),
+                facts,
+                shared,
+            )
+        })
     };
     let no = branch(false);
     let yes = branch(true);
@@ -939,16 +952,12 @@ fn join_lanes(
         // A branch can use different names for the same equality under the
         // parent equation. Drop the split if either arm extends to both
         // feasible contexts, rather than comparing the children structurally.
-        let congruence = ProjectionCongruence::default();
-        let mut agrees = |truth| {
-            path.push((predicate, truth));
-            let equivalent = lane_contains(&no, &yes, &congruence, path)
-                && lane_contains(&yes, &no, &congruence, path);
-            path.pop();
-            equivalent
-        };
+        let mut agrees =
+            |truth| facts.with_undecided((predicate, truth), |facts| lanes_agree(&no, &yes, facts));
         let use_no = agrees(true);
         let use_yes = agrees(false);
+        #[cfg(test)]
+        normalisation_tests::arm_choice(predicate, use_no, use_yes);
         match (use_no, use_yes) {
             (true, true) => return no.min(yes),
             (true, false) => return no,
@@ -957,6 +966,33 @@ fn join_lanes(
         }
     }
     intern_decision(predicate, no, yes, shared)
+}
+
+fn lanes_agree(left: &Lane, right: &Lane, facts: &mut GuardFacts) -> bool {
+    #[cfg(test)]
+    normalisation_tests::visit();
+    if left == right {
+        return true;
+    }
+    let Some(predicate) = left.head().into_iter().chain(right.head()).min() else {
+        // Two returning products mutually contain each other only if their
+        // support IDs and sorted sets of whole alternatives agree. An omitted
+        // support is preserve, not an explicit component or a bottom lane.
+        return false;
+    };
+    let branch = |yes, facts: &mut GuardFacts| {
+        lanes_agree(
+            left.branch(predicate, yes),
+            right.branch(predicate, yes),
+            facts,
+        )
+    };
+    if let Some(yes) = facts.meaning(predicate) {
+        return branch(yes, facts);
+    }
+    [false, true]
+        .into_iter()
+        .all(|yes| facts.with_undecided((predicate, yes), |facts| branch(yes, facts)))
 }
 
 fn intern_decision(
