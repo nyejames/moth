@@ -1,0 +1,195 @@
+const { spawnSync } = require("node:child_process");
+const { createHash } = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const registry = require("../runtime/registry.json");
+
+const root = path.resolve(__dirname, "..");
+const build = path.join(root, "build");
+const cache = path.join(build, "cache");
+const windows = process.platform === "win32";
+const cli = path.join(root, "node_modules", "tree-sitter-cli", windows ? "tree-sitter.exe" : "tree-sitter");
+const cliVersion = require("../package.json").devDependencies["tree-sitter-cli"];
+const npmSetup = `Run npm ci in editors/tree-sitter-moth with the tree-sitter-cli@${cliVersion} install script enabled.`;
+
+function run(command, args, options, hint) {
+    const result = spawnSync(command, args, { stdio: "inherit", ...options });
+    if (result.error) throw new Error(`${result.error.message}. ${hint}`);
+    if (result.status !== 0) throw new Error(`${path.basename(command)} failed (${result.signal ?? result.status}). ${hint}`);
+}
+
+function darwinLinkEnv(env, filename) {
+    const result = { ...env };
+    // cc prefers a target- or host-specific CFLAGS over the generic setting.
+    for (const key of ["CFLAGS", ...Object.keys(env).filter((key) => /^CFLAGS_|^(HOST|TARGET)_CFLAGS$/.test(key))]) {
+        result[key] = `${env[key] ?? ""} -Wl,-install_name,@rpath/${filename}`.trimStart();
+    }
+    return result;
+}
+
+function verifyArchive(bytes, entry, archive) {
+    const actual = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
+    if (actual !== entry.integrity) {
+        throw new Error(`Integrity mismatch for ${entry.package}@${entry.version}. If cached, remove ${archive} and rebuild.`);
+    }
+}
+
+async function getArchive(entry, work) {
+    const filename = `${entry.package.split("/").at(-1)}-${entry.version}.tgz`;
+    const archive = path.join(cache, filename);
+    if (fs.existsSync(archive)) {
+        verifyArchive(fs.readFileSync(archive), entry, archive);
+        return archive;
+    }
+    const url = `https://registry.npmjs.org/${entry.package}/-/${filename}`;
+    console.log(`Fetching checked source for ${entry.package}@${entry.version}`);
+    let bytes;
+    try {
+        const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        bytes = Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+        throw new Error(`Could not download ${url}: ${error.message}. Connect to registry.npmjs.org or place the pinned archive at ${archive}.`);
+    }
+    verifyArchive(bytes, entry, archive);
+    const staged = path.join(work, filename);
+    fs.writeFileSync(staged, bytes);
+    fs.renameSync(staged, archive);
+    return archive;
+}
+
+function checkAbi(grammar, entry) {
+    const source = path.join(grammar, "src", "parser.c");
+    const file = fs.openSync(source, "r");
+    let prefix;
+    try {
+        const buffer = Buffer.alloc(4096);
+        prefix = buffer.toString("utf8", 0, fs.readSync(file, buffer));
+    } finally {
+        fs.closeSync(file);
+    }
+    const abi = Number(/^#define LANGUAGE_VERSION\s+(\d+)\b/m.exec(prefix)?.[1]);
+    if (abi !== entry.abi) {
+        throw new Error(`${source} has ${Number.isNaN(abi) ? "no declared ABI" : `ABI ${abi}`}; expected ABI ${entry.abi}.`);
+    }
+}
+
+async function buildAssets(mode, ids, work) {
+    const assets = new Map();
+    async function sourceRoot(id) {
+        const owner = registry[id].source ?? id;
+        const entry = registry[owner];
+        if (!entry.package) return root;
+        if (assets.has(owner)) return assets.get(owner);
+        const archive = await getArchive(entry, work);
+        const directory = path.join(work, owner);
+        fs.mkdirSync(directory);
+        const packagePath = (file) => path.posix.join("package", file);
+        const parsers = entry.companion ? [entry, registry[entry.companion]] : [entry];
+        const files = ["LICENSE", ...parsers.flatMap((parser) => [
+            path.posix.join(parser.grammarPath, "src"), parser.queryPath, ...(parser.sourceFiles ?? []),
+        ])];
+        // Extract only checked sources, queries and notices, never Node bindings or prebuilds.
+        run("tar", ["-xzf", archive, "-C", directory, ...files.map(packagePath)], {}, "Install tar with gzip support and put it on PATH.");
+        const packageRoot = path.join(directory, "package");
+        if (mode === "wasm") {
+            // The pinned CLI needs a project descriptor, but the explicit path selects the grammar.
+            fs.writeFileSync(path.join(packageRoot, "tree-sitter.json"), JSON.stringify({
+                grammars: [],
+                metadata: { version: entry.version },
+            }));
+        }
+        assets.set(owner, packageRoot);
+        return packageRoot;
+    }
+
+    const suffix = mode === "wasm" ? "wasm" : windows ? "dll" : process.platform === "darwin" ? "dylib" : "so";
+    // Don't use installed parsers, user configuration, or the global rebuild locks.
+    const parserDirectory = path.join(work, "parser-directories");
+    fs.mkdirSync(parserDirectory);
+    fs.writeFileSync(path.join(work, "config.json"), JSON.stringify({ "parser-directories": [parserDirectory] }));
+    const cacheHome = windows ? "LOCALAPPDATA" : "XDG_CACHE_HOME";
+    const env = { ...process.env, TREE_SITTER_DIR: work, TREE_SITTER_LIBDIR: work, [cacheHome]: work };
+    const hint = mode === "wasm"
+        ? "Install and activate the documented Emscripten SDK; ensure emcc and its toolchain are usable from this shell."
+        : "Install a native C compiler (on macOS, xcode-select --install; on Windows, MSVC Build Tools; on Linux, GCC or Clang) or set CC to an available compiler.";
+
+    for (const id of ids) {
+        const entry = registry[id];
+        console.log(`${id}: build ${mode} (ABI ${entry.abi})`);
+        const source = await sourceRoot(id);
+        const grammar = path.join(source, entry.grammarPath);
+        checkAbi(grammar, entry);
+        const query = [fs.readFileSync(path.join(source, entry.queryPath), "utf8")];
+        const projectLicense = path.resolve(root, "../..", "LICENSE");
+        const notices = [fs.readFileSync(source === root ? projectLicense : path.join(source, "LICENSE"), "utf8")];
+        if (entry.queryBase) {
+            const base = await sourceRoot(entry.queryBase);
+            query.push(fs.readFileSync(path.join(base, registry[entry.queryBase].queryPath), "utf8"));
+            notices.push(fs.readFileSync(path.join(base, "LICENSE"), "utf8"));
+        }
+        if (entry.queryExtension) {
+            query.push(fs.readFileSync(path.join(root, entry.queryExtension), "utf8"));
+            notices.push(fs.readFileSync(projectLicense, "utf8"));
+        }
+
+        const filename = `tree-sitter-${id}.${suffix}`;
+        const output = path.join(work, filename);
+        const queryName = `${id}.scm`;
+        const notice = `${id}.txt`;
+        fs.writeFileSync(path.join(work, queryName), query.join("\n"));
+        fs.writeFileSync(path.join(work, notice), notices.join("\n"));
+        // Otherwise ld uses the random staging path as the dylib's install name.
+        const compilerEnv = suffix === "dylib" ? darwinLinkEnv(env, filename) : env;
+        run(cli, ["build", ...(mode === "wasm" ? ["--wasm"] : []), "--output", output, grammar], { cwd: root, env: compilerEnv }, hint);
+        fs.renameSync(output, path.join(build, mode, filename));
+        fs.renameSync(path.join(work, queryName), path.join(build, "queries", queryName));
+        fs.renameSync(path.join(work, notice), path.join(build, "licenses", notice));
+    }
+}
+
+async function main() {
+    const [mode, ...requested] = process.argv.slice(2);
+    if (mode !== "native" && mode !== "wasm") {
+        throw new Error("Usage: node scripts/build.cjs native|wasm [parser-id ...]");
+    }
+    const available = Object.keys(registry).filter((id) => registry[id].symbol);
+    for (const id of requested) {
+        if (!available.includes(id)) throw new Error(`Unknown parser ID ${JSON.stringify(id)}. Choose from: ${available.join(", ")}.`);
+    }
+    const ids = requested.length ? [...new Set(requested.flatMap((id) => {
+        const companion = registry[id].companion;
+        return companion ? [id, companion] : [id];
+    }))] : available;
+
+    const version = spawnSync(cli, ["--version"], { encoding: "utf8" });
+    if (version.status !== 0 || version.stdout?.split(/\s+/)[1] !== cliVersion) {
+        throw new Error(`Tree-sitter CLI ${cliVersion} is missing or unusable. ${npmSetup}`);
+    }
+    if (mode === "wasm") {
+        const emcc = windows ? "emcc.bat" : "emcc";
+        const found = process.env.PATH?.split(path.delimiter).some((dir) => {
+            try {
+                fs.accessSync(path.join(dir, emcc), fs.constants.X_OK);
+                return true;
+            } catch {
+                return false;
+            }
+        });
+        if (!found) throw new Error(`${emcc} is not on PATH. Install and activate the documented Emscripten SDK before running build:wasm.`);
+    }
+    for (const dir of [mode, "cache", "queries", "licenses"]) {
+        fs.mkdirSync(path.join(build, dir), { recursive: true });
+    }
+    const work = fs.mkdtempSync(path.join(build, ".stage-"));
+    try {
+        await buildAssets(mode, ids, work);
+    } finally {
+        fs.rmSync(work, { recursive: true, force: true });
+    }
+}
+
+main().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+});

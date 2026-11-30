@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, "..");
 const executable = process.platform === "win32" ? "tree-sitter.exe" : "tree-sitter";
 const cli = path.join(root, "node_modules", "tree-sitter-cli", executable);
 
-function parserFixture(t, language) {
+function parserFixture(t, language, grammarDirectory = path.join(root, "grammars", language)) {
     const directory = mkdtempSync(path.join(tmpdir(), "moth-parser-"));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     const sourcePath = path.join(directory, `fixture.${language}`);
@@ -16,7 +16,7 @@ function parserFixture(t, language) {
     writeFileSync(configPath, '{"parser-directories":[]}');
     const cacheHome = process.platform === "win32" ? "LOCALAPPDATA" : "XDG_CACHE_HOME";
     const options = {
-        cwd: path.join(root, "grammars", language),
+        cwd: grammarDirectory,
         encoding: "utf8",
         // The CLI uses separate directories for compiled parsers and rebuild locks.
         env: { ...process.env, TREE_SITTER_LIBDIR: path.join(directory, "lib"), [cacheHome]: directory },

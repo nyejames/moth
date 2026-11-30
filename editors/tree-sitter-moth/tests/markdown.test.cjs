@@ -3,7 +3,7 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { Language, Parser, Query } = require("web-tree-sitter");
-const { markdownHighlights } = require("../runtime/markdown.cjs");
+const { GuestSession } = require("../runtime/guests.cjs");
 const { parserFixture } = require("./tree-sitter.cjs");
 
 const fixture = readFileSync(path.join(__dirname, "../../tests/fixtures/moth-markdown.mtf"), "utf8");
@@ -80,15 +80,17 @@ function styledBytes(source, captures) {
     }));
 }
 
-function createCase(source, parser, hostQuery, guestParser, guestQuery, run, expectError = false) {
+function createCase(source, parser, hostQuery, assets, run, expectError = false) {
     const tree = parser.parse(source);
+    const session = new GuestSession(assets);
     try {
         const root = tree.rootNode;
         assert.equal(root.hasError, expectError, root.toString());
-        const markup = [...markdownHighlights(root, source, guestParser, guestQuery)];
+        const { units, captures: markup } = session.update(root, source);
         const host = hostQuery.captures(root);
-        run(markup, host, root);
+        run(markup, host, root, units);
     } finally {
+        session.delete();
         tree.delete();
     }
 }
@@ -107,8 +109,7 @@ test("actual Markdown guest uses the same authored fixture and offsets in all th
             parsers[grammar].delete();
         });
     }
-    const guestParser = parsers["moth-markdown"];
-    const guestQuery = queries["moth-markdown"];
+    const assets = new Map([["moth-markdown", { parser: parsers["moth-markdown"], query: queries["moth-markdown"] }]]);
     for (const ending of ["\n", "\r\n", "\r"]) {
         // An astral scalar before a code span separates Web's UTF-16 indices from UTF-8 offsets.
         const body = fixture.replace("Dynamic `", "Dynamic 🦋 `").replaceAll("\n", ending);
@@ -118,7 +119,7 @@ test("actual Markdown guest uses the same authored fixture and offsets in all th
             ["plain documentation", "moth", `$doc [:${ending}${body}]${ending}page = true${ending}`],
         ]) {
             await t.test(`${context}, ${JSON.stringify(ending)} line endings`, () => {
-                createCase(source, parsers[rootLanguage], queries[rootLanguage], guestParser, guestQuery, (markup, host, root) => {
+                createCase(source, parsers[rootLanguage], queries[rootLanguage], assets, (markup, host, root) => {
                     const expected = rootLanguage === "mtf" ? {
                         ...rootMarkup,
                         "markup.strong": [...rootMarkup["markup.strong"], "**HTML child**"],
@@ -141,7 +142,12 @@ test("actual Markdown guest uses the same authored fixture and offsets in all th
     await t.test("equal raw holes retain typed boundaries and nested bodies never share a parse", () => {
         const source = '🌿 `pré🦀 [type] après`\n🌿 `pré🦀 [:kid] après`\n' +
             '🌿 `début [\n  f("🦋]", "[")\n] fin`\n[$md:`first]\n[$md:second`]';
-        createCase(source, parsers.mtf, queries.mtf, guestParser, guestQuery, (markup) => {
+        createCase(source, parsers.mtf, queries.mtf, assets, (markup, host, root, units) => {
+            const { includedRanges, contentRanges } = units.find(({ body }) => body.equals(root));
+            const text = ({ startIndex, endIndex }) => source.slice(startIndex, endIndex);
+            assert.deepEqual(includedRanges.map(text).filter(chunk => chunk === "[" || chunk === "]"),
+                ["[", "]", "[", "[", "]", "[", "["]);
+            assert.ok(contentRanges.every(range => !["[", "]"].includes(text(range))));
             assert.deepEqual(styledBytes(source, markup), spans(source, {
                 "markup.raw": [["`pré🦀 [type]", "`pré🦀 "], ["[type] après`", " après`"], "`début ", " fin`"],
             }));
@@ -152,42 +158,42 @@ test("actual Markdown guest uses the same authored fixture and offsets in all th
         const source = '$doc [$raw:**ignored**]\na = true\n$doc "*string*"\nb = true\n' +
             'c = [: **ordinary Moth text** [$md:*nested*]]\n$doc [$md:*explicit*]\nd = true\n' +
             '$doc (([:*grouped*]))\ne = true\n$doc (compose([:*not a plain operand*]))\nf = true\n';
-        createCase(source, parsers.moth, queries.moth, guestParser, guestQuery, (markup) => {
+        createCase(source, parsers.moth, queries.moth, assets, (markup) => {
             assert.deepEqual(styledBytes(source, markup), spans(source, { "markup.italic": ["*nested*", "*explicit*", "*grouped*"] }));
         });
     });
 
     await t.test("a directly grouped template is opaque, unlike a call with a template argument", () => {
         const source = '`grouped [([$raw: child [value]])] no span`\n`call [show([:child])] stays code`';
-        createCase(source, parsers.mtf, queries.mtf, guestParser, guestQuery, (markup) => {
+        createCase(source, parsers.mtf, queries.mtf, assets, (markup) => {
             assert.deepEqual(styledBytes(source, markup), spans(source, { "markup.raw": ["`call ", " stays code`"] }));
         });
     });
 
     await t.test("supplied guards inherit the MTF default but keep a local formatter override", () => {
         const source = "[$supplied title: *Inherited*]\n[$supplied title, $raw: *Suppressed*]";
-        createCase(source, parsers.mtf, queries.mtf, guestParser, guestQuery, (markup) => {
+        createCase(source, parsers.mtf, queries.mtf, assets, (markup) => {
             assert.deepEqual(styledBytes(source, markup), spans(source, { "markup.italic": ["*Inherited*"] }));
         });
     });
 
     await t.test("a recovered formatter head cannot select its guest or poison a sibling", () => {
         const source = "pre [💥 $md: # Hidden one] post\n[$md 💥: # Hidden two]\n[$md:## Still heading]";
-        createCase(source, parsers.mtf, queries.mtf, guestParser, guestQuery, (markup) => {
+        createCase(source, parsers.mtf, queries.mtf, assets, (markup) => {
             assert.deepEqual(styledBytes(source, markup), spans(source, { "markup.heading": ["## Still heading"] }));
         }, true);
     });
 
     await t.test("an unfinished child preserves the safe preceding Markdown", () => {
         const source = "**safe** [: *unfinished*";
-        createCase(source, parsers.mtf, queries.mtf, guestParser, guestQuery, (markup) => {
+        createCase(source, parsers.mtf, queries.mtf, assets, (markup) => {
             assert.deepEqual(styledBytes(source, markup), spans(source, { "markup.strong": ["**safe**"] }));
         }, true);
     });
 
     await t.test("an unclosed note cannot hide completed sibling Markdown bodies during recovery", () => {
         const source = "[:[$md:*safe*][:**also safe**][$note:keep [x]";
-        createCase(source, parsers.mtf, queries.mtf, guestParser, guestQuery, (markup) => {
+        createCase(source, parsers.mtf, queries.mtf, assets, (markup) => {
             assert.deepEqual(styledBytes(source, markup), spans(source, {
                 "markup.italic": ["*safe*"], "markup.strong": ["**also safe**"],
             }));
@@ -198,7 +204,7 @@ test("actual Markdown guest uses the same authored fixture and offsets in all th
         const source = "**outer *one* *two* tail**\n\n*@#id *\n\n**@#pending *new* **\n\nA *@#padding  *word*\n\n" +
             "- \u00a0@#\u{10940}\n- \u00a0*Listed*\n  \u00a0@/route (Unicode continuation)\n" +
             "  Inline\u00a0@#not-separate\n- @#linked\n  \u00a0(Unicode label)";
-        createCase(source, parsers.mtf, queries.mtf, guestParser, guestQuery, (markup) => {
+        createCase(source, parsers.mtf, queries.mtf, assets, (markup) => {
             assert.deepEqual(styledBytes(source, markup), spans(source, {
                 "markup.strong": ["**outer *one* *two* tail**"],
                 label: ["@#id", "@#pending", "@#padding", "@#\u{10940}"],

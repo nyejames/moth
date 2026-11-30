@@ -9,9 +9,12 @@
   "scripts": {
     "generate": "node scripts/grammar.cjs generate",
     "test": "node scripts/grammar.cjs test",
+    "build:native": "node scripts/build.cjs native",
+    "build:wasm": "node scripts/build.cjs wasm",
     "test:lexical": "node --test tests/lexical.test.cjs",
     "test:scanner": "node --test tests/scanner-parity.test.cjs",
     "test:markdown": "node --test tests/markdown.test.cjs",
+    "test:runtime": "node --test tests/guest-runtime.test.cjs",
     "validate": "npm run test:lexical && npm run generate && npm test && node --test tests/runner.test.cjs tests/captures.test.cjs",
     "validate:wasm": "npm run test:scanner && npm run test:markdown"
   },

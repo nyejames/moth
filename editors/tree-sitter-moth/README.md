@@ -1,6 +1,6 @@
 # Moth Tree-sitter grammars
 
-Status: native generation and parser checks pass for the initial Moth, MTF and MON grammar subset. The internal Markdown guest has original-source range tests on Web Tree-sitter. This does not establish compiler or codec conformance or integration in any editor host.
+The workspace builds the Moth, MTF and MON parsers, the internal Moth Markdown guest, and the pinned code-listing guests. The parser and capture checks do not establish compiler or codec conformance or full editor support.
 
 The [design](../design.md), [highlighting vocabulary](../highlighting.md) and [roadmap](../roadmap.md) own scope. The three root languages share ordinary JavaScript rule definitions. Tree-sitter generates the parser sources and node metadata per grammar.
 
@@ -9,7 +9,8 @@ The [design](../design.md), [highlighting vocabulary](../highlighting.md) and [r
 - `grammars/mtf/`: implicit template root.
 - `grammars/mon/`: explicit or implicit literal record root, nominal records, choices, sequences and maps.
 - `grammars/moth-markdown/`: internal presentation guest with no file association. It exposes authored highlights, not rendered Markdown.
-- `runtime/markdown.cjs`: selects eligible bodies in Moth and MTF trees and reads guest captures against the original source.
+- `runtime/registry.json`: parser identities, code-listing aliases and pinned guest sources.
+- `runtime/guests.cjs`: selects body-local guest ranges and manages a document's guest parse trees.
 - `query-src/`: authored highlight and injection fragments. `npm run generate` materialises the portable `grammars/*/queries/*.scm` files. `npm test` rejects missing or stale materialised queries.
 - `scripts/grammar.cjs`: native CLI generation and corpus execution per root.
 - Each grammar's `test/corpus/`: exact-tree expectations, including intentional recovery.
@@ -27,7 +28,17 @@ npm run validate
 
 With Emscripten SDK 4.0.21 active, also run `npm run validate:wasm`. This gate builds from the same generated sources and compares fresh and incremental native and Wasm trees after edits in all four grammars (`test:scanner`). It then checks the same shared fixture as an implicit `.mtf`, an explicit `[$md:…]` and a plain `$doc` operand in Web Tree-sitter 0.25.10 (`test:markdown`). Neither test exercises an editor host.
 
-Track generated C, metadata and portable queries, not binaries. Edit the grammar and query fragments, then regenerate. Full native/Wasm equivalence, host versions and package layout remain prototype gates.
+Build the portable parser inventory and check native/Wasm parity:
+
+```sh
+npm run build:native
+npm run build:wasm
+npm run test:runtime
+```
+
+Use the same local CLI and a native C toolchain for `build:native`, and activate Emscripten SDK 4.0.21 for `build:wasm`. Both build the same generated sources. The first-party parsers use ABI 14. The registry records exact third-party ABIs and licences. Libraries and modules land in ignored `build/native/` and `build/wasm/`. Queries and licence notices are in `build/queries/` and `build/licenses/`. The first build needs `tar` and network access to the npm registry for the verified source archives. The parity harness runs on macOS or Linux and needs access to `codeload.github.com` the first time to fetch the pinned C runtime. It tests actual guest syntax, source ranges and edit replay.
+
+Track generated first-party C, metadata and portable queries, not binaries. Edit the grammar and query fragments, then regenerate. An individual build command accepts parser IDs after `--`, for example `npm run build:wasm -- html css`.
 
 Moth and MTF share expressions, `if`/`loop` headers and one bracket construction grammar. The Moth root adds binding types, zero-argument return contracts and simple statement blocks. Neither parser infers receiving types, routes slot contributions, resolves constructors or evaluates expressions. Unqualified `::Variant` remains MON-only.
 
@@ -35,9 +46,11 @@ The `construction` fields locate the original `open`, `head`, `separator`, `body
 
 The MTF default is Markdown for unformatted bodies, including children of explicit formatters. A plain `$doc` template `operand` has the same editor-only Markdown default; explicit formatters override it, and quoted operands remain strings.
 
-The selector supplies one ordered list of included ranges per body in the current source tree. It passes only direct `template_text` and the authored bracket bytes `[]` for a head-expression anchor or `[` for an opaque child. Raw text alone cannot distinguish the two kinds of gap. The guest only captures authored markup leaves: code and emphasis pieces never span a Moth hole, and no capture includes the marker brackets. Use native indices for each runtime (Web Tree-sitter uses UTF-16 indices and columns); no synthetic buffer is needed.
+Each current body owns one ordered range list. HTML and CSS receive only direct `template_text` intervals. CSS inline declarations use the same native grammar entry as a stylesheet. Moth Markdown also receives the authored `[]` bytes for a head-only expression anchor or `[` for an opaque child. Raw text alone cannot distinguish those kinds of gap. The runtime clips captures to content intervals, excluding every marker and Moth interpolation. Use native indices for each runtime: Web Tree-sitter uses UTF-16 indices and columns.
 
-`query-src/template-injections.scm` is a manual single-chunk experiment, not a registered query. It cannot distinguish some recovered invalid heads from valid ones. It does not prove guest parsing, group ranges by body or implement Moth Markdown.
+A code listing gets one range with its inner brackets intact. A recognised literal `$code "language"` chooses the registry parser. Standard Markdown listings use the upstream block and inline grammars, not Moth Markdown. A Moth listing uses the Moth source grammar. An omitted operand gets neutral code styling. `txt`, `text`, computed operands and unknown literals get plain text without evaluation. An unavailable known parser leaves the source captures intact and reports which asset to build or install.
+
+The former single-chunk injection query is kept only as a counterexample under `editors/tests/fixtures/`. The runtime harness compares it with actual body-local guest parses.
 
 MON accepts literal data only. Constructor spelling does not invoke code. The editor captures written Unicode escapes without decoding them, and does not resolve qualifiers or enforce a schema's field membership, defaults, duplicates, map key families or numeric widths. Compiler and codec parity remain activation gates.
 
