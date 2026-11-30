@@ -80,12 +80,13 @@ fn sparse_inequality_with_a_missing_terminal_does_not_provide_a_write_target() {
         }]),
     );
     let mut reached = 0;
-    visit_sparse_tuples(
+    visit_sparse_tuples::<()>(
         &typed_test_input(&state, &entries),
         &lane,
         &[equality],
         None,
-        |_, tuple| {
+        (),
+        |_, tuple, _| {
             let [CapturedEdit::Cell(store)] = tuple[0].edits.as_slice() else {
                 panic!("expected one recorded formal replacement");
             };
@@ -159,12 +160,13 @@ fn sparse_matcher_prunes_repeated_singleton_actuals_before_enumerating_truths() 
         work: Cell::new(0),
     };
     let mut values = Vec::new();
-    visit_sparse_tuples(
+    visit_sparse_tuples::<()>(
         &input,
         &Lane::Returning(Product::default()),
         &basis,
         Some(&[]),
-        |conditions, _| {
+        (),
+        |conditions, _, _| {
             let mut successor = state.clone();
             for condition in conditions {
                 condition.apply(&mut successor);
@@ -275,7 +277,7 @@ fn sparse_matcher_preserves_conditioned_stores_when_widening_exposes_equality() 
 
     let capture = |lane: &Lane| {
         let mut rows = BTreeMap::new();
-        visit_sparse_tuples(&input, lane, &basis, None, |_, mut tuple| {
+        visit_sparse_tuples::<()>(&input, lane, &basis, None, (), |_, mut tuple, _| {
             assert_eq!(tuple.len(), 1);
             let post = tuple.pop().unwrap();
             let (store, cell) = typed_test_captured_store(&post);
@@ -306,12 +308,13 @@ fn sparse_matcher_preserves_conditioned_stores_when_widening_exposes_equality() 
     assert_eq!(after, before);
 
     let mut reaching_holders = Vec::new();
-    visit_sparse_tuples(
+    visit_sparse_tuples::<()>(
         &input,
         &equal_addition,
         &basis,
         Some(&[]),
-        |conditions, tuple| {
+        (),
+        |conditions, tuple, _| {
             assert!(tuple.is_empty());
             let mut successor = state.clone();
             for condition in conditions {
@@ -378,12 +381,13 @@ fn sparse_reach_conditions_covered_wrapper_and_terminal_routes() {
             let equality = Predicate::Equal(kind, PortId(0), PortId(1));
             let lane = Lane::guarded(Guard::new([(equality, true)]).unwrap(), Product::default());
             let mut reached = 0;
-            visit_sparse_tuples(
+            visit_sparse_tuples::<()>(
                 &typed_test_input(&state, &entries),
                 &lane,
                 &[equality],
                 Some(&[]),
-                |conditions, posts| {
+                (),
+                |conditions, posts, _| {
                     assert!(posts.is_empty());
                     let mut successor = state.clone();
                     for condition in conditions {
@@ -437,12 +441,13 @@ fn sparse_matcher_uses_one_equality_choice_across_supports() {
     );
 
     let mut pairs = Vec::new();
-    visit_sparse_tuples(
+    visit_sparse_tuples::<()>(
         &typed_test_input(&state, &entries),
         &lane,
         &[equality],
         Some(&supports),
-        |_, tuple| {
+        (),
+        |_, tuple, _| {
             assert_eq!(tuple.len(), 2);
             let pair = [0, 1].map(|index| {
                 let (_, CellId::Projected(holder, field)) =
@@ -515,12 +520,13 @@ fn sparse_matcher_reuses_one_value_choice_in_results_and_stores() {
         ..Default::default()
     }]);
     let mut rows = Vec::new();
-    visit_sparse_tuples(
+    visit_sparse_tuples::<()>(
         &typed_test_input(&state, &entries),
         &lane,
         &[],
         None,
-        |_, tuple| {
+        (),
+        |_, tuple, _| {
             let [row] = &*tuple else {
                 panic!("one support")
             };
@@ -599,12 +605,13 @@ fn sparse_matcher_weakens_only_the_tuple_with_a_physical_collision() {
     );
 
     let mut destinations = Vec::new();
-    visit_sparse_tuples(
+    visit_sparse_tuples::<()>(
         &typed_test_input(&state, &entries),
         &lane,
         &[],
         None,
-        |_, tuple| {
+        (),
+        |_, tuple, _| {
             assert_eq!(tuple.len(), 2);
             let (first, first_cell) = typed_test_captured_store(&tuple[0]);
             let (second, second_cell) = typed_test_captured_store(&tuple[1]);
@@ -788,7 +795,7 @@ fn independent_guard_arms_only_multiply_distinct_scalar_results() {
             let stop = allocation_error("stop after the first sparse tuple");
             let mut deliveries = 0;
             let failure = measure_matcher("sparse", width, || {
-                visit_sparse_tuples(&input, &lane, &basis, None, |_, tuple| {
+                visit_sparse_tuples::<()>(&input, &lane, &basis, None, (), |_, tuple, _| {
                     deliveries += 1;
                     assert_eq!(tuple.len(), width);
                     for (index, post) in tuple.iter().enumerate() {
@@ -846,7 +853,7 @@ fn independent_guard_arms_only_multiply_distinct_scalar_results() {
 
         let mut sparse = Vec::new();
         measure_matcher("sparse", width, || {
-            visit_sparse_tuples(&input, &lane, &basis, None, |_, tuple| {
+            visit_sparse_tuples::<()>(&input, &lane, &basis, None, (), |_, tuple, _| {
                 let mut rows: Vec<_> = tuple.iter().flat_map(scalar_rows).collect();
                 rows.sort_unstable();
                 sparse.push(rows);
@@ -912,12 +919,13 @@ fn sparse_group_rows_condition_each_independent_transport() {
     assert_eq!(lane.factors().len(), 2);
     let mut rows = Vec::new();
     SPARSE_TUPLE_STREAM_COUNTS.with(|counts| counts.set((0, 0)));
-    visit_sparse_tuples(
+    visit_sparse_tuples::<()>(
         &typed_test_input(&state, &entries),
         &lane,
         &basis,
         None,
-        |conditions, posts| {
+        (),
+        |conditions, posts, _| {
             assert_eq!(conditions.len(), 2);
             let mut successor = state.clone();
             for condition in conditions {

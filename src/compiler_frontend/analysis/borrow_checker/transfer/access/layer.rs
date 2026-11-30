@@ -248,7 +248,7 @@ fn visit_construction_children<T>(
 }
 
 /// Follow values carried by the expression, not operands consumed to compute it.
-pub(super) fn visit_retained_locals(
+pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_retained_locals(
     expressions: &HirExpressionStore,
     value: HirValueId,
     visit: &mut impl FnMut(crate::compiler_frontend::hir::ids::LocalId),

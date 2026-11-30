@@ -9,6 +9,7 @@
 pub(super) mod call_publication;
 pub(super) mod observations;
 
+use self::access::call_capture::EntryCapture;
 use self::access::call_sparse::{SparseCall, replay_sparse_call};
 use self::access::operand_index::StatementAccessTracker;
 use self::access::statement::{transfer_statement, transfer_statement_operation};
@@ -21,8 +22,8 @@ use self::facts::ValueFactBuffer;
 use self::observations::ValueObservations;
 use super::BorrowCheckError;
 use super::diagnostics::BorrowDiagnostics;
-use super::state::allocation_layer::identity::{AllocId, CellId, FieldKey};
-use super::state::layout::FunctionLayout;
+use super::state::allocation_layer::identity::{AllocId, CellId, FieldKey, WrapperId};
+use super::state::layout::{FunctionLayout, OrderKey};
 use super::state::roots::RootSet;
 use super::state::{BorrowState, SmallSet};
 #[cfg(any(test, feature = "show_borrow_checker"))]
@@ -42,8 +43,13 @@ use crate::compiler_frontend::hir::statements::CallOperandSiteId;
 use crate::compiler_frontend::hir::structs::HirStruct;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
+use crate::compiler_frontend::public_call_summary::typed::guard::{
+    Guard, GuardFacts, Literal, ProjectionCongruence,
+};
 use crate::compiler_frontend::public_call_summary::typed::lane::Lane;
-use crate::compiler_frontend::public_call_summary::typed::{PermissionTarget, PortId, SupportId};
+use crate::compiler_frontend::public_call_summary::typed::{
+    EntryPort, PermissionTarget, PortId, SupportId,
+};
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
 };
@@ -148,19 +154,282 @@ impl<T> IntoIterator for InlineVec<T> {
 
 const INLINE_REPLAY_STATES: usize = 3;
 
-pub(super) enum PendingReplayStates {
-    Inline([Option<Rc<BorrowState>>; INLINE_REPLAY_STATES]),
-    Many(Vec<Rc<BorrowState>>),
+/// Execution evidence travels beside the physical state, never into a post or loan.
+/// An unresolved presentation may still impose a necessary caller condition.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ReplayReach {
+    #[default]
+    Any,
+    Condition(Lane),
+    Unresolved(Lane),
+    Incomplete(Box<ReplayReachBounds>),
+    Unknown,
 }
 
-impl Default for PendingReplayStates {
+/// Both bounds include the proved presentations. Their difference is unresolved.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct ReplayReachBounds {
+    proven: Lane,
+    possible: Lane,
+}
+
+impl ReplayReach {
+    pub(super) fn from_lane(lane: Lane) -> Self {
+        match lane.structural_reach() {
+            Some(true) => Self::Any,
+            Some(false) => Self::Condition(Lane::Bottom),
+            None => Self::Condition(lane),
+        }
+    }
+
+    pub(super) fn guard(literals: InlineVec<Literal>) -> Self {
+        if literals.is_empty() {
+            return Self::Any;
+        }
+        Self::Condition(Guard::new(literals).map_or(Lane::Bottom, |guard| {
+            Lane::guarded(guard, Default::default())
+        }))
+    }
+
+    pub(super) fn impossible(&self) -> bool {
+        matches!(self, Self::Condition(Lane::Bottom))
+    }
+
+    fn unfactored(&self) -> bool {
+        let flat = |lane: &Lane| !matches!(lane, Lane::Conjunction(_) | Lane::ReachPrefix(_));
+        match self {
+            Self::Condition(lane) | Self::Unresolved(lane) => flat(lane),
+            Self::Incomplete(bounds) => flat(&bounds.proven) && flat(&bounds.possible),
+            Self::Any | Self::Unknown => true,
+        }
+    }
+
+    pub(super) fn has_unknown(&self) -> bool {
+        matches!(
+            self,
+            Self::Unknown | Self::Unresolved(_) | Self::Incomplete(_)
+        )
+    }
+
+    pub(super) fn unresolved(necessary: Lane) -> Self {
+        match necessary.structural_reach() {
+            Some(false) => Self::Condition(Lane::Bottom),
+            Some(true) => Self::Unknown,
+            None => Self::Unresolved(necessary),
+        }
+    }
+
+    fn from_bounds(proven: Lane, possible: Lane) -> Self {
+        if proven == possible || proven.structural_reach() == Some(true) {
+            Self::from_lane(proven)
+        } else if proven == Lane::Bottom {
+            Self::unresolved(possible)
+        } else {
+            Self::Incomplete(Box::new(ReplayReachBounds { proven, possible }))
+        }
+    }
+
+    fn into_bounds(self) -> (Lane, Lane) {
+        match self {
+            Self::Any => (
+                Lane::Returning(Default::default()),
+                Lane::Returning(Default::default()),
+            ),
+            Self::Condition(lane) => (lane.clone(), lane),
+            Self::Unknown => (Lane::Bottom, Lane::Returning(Default::default())),
+            Self::Unresolved(lane) => (Lane::Bottom, lane),
+            Self::Incomplete(bounds) => (bounds.proven, bounds.possible),
+        }
+    }
+
+    /// This is an upper bound for refutation or a may-effect, not permission evidence.
+    pub(super) fn possible_lane(&self) -> Option<&Lane> {
+        match self {
+            Self::Any | Self::Unknown => None,
+            Self::Condition(lane) | Self::Unresolved(lane) => Some(lane),
+            Self::Incomplete(bounds) => Some(&bounds.possible),
+        }
+    }
+
+    pub(super) fn union(&self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Any, _) | (_, Self::Any) => Self::Any,
+            (Self::Condition(Lane::Bottom), other) => other,
+            (this, Self::Condition(Lane::Bottom)) => this.clone(),
+            (Self::Condition(left), Self::Condition(right)) => Self::from_lane(left.union(&right)),
+            (this, other) if *this == other => other,
+            (this, other) => {
+                let (left_proven, left_possible) = this.clone().into_bounds();
+                let (right_proven, right_possible) = other.into_bounds();
+                let possible = if left_possible.structural_reach() == Some(true) {
+                    left_possible
+                } else if right_possible.structural_reach() == Some(true) {
+                    right_possible
+                } else {
+                    left_possible.union(&right_possible)
+                };
+                Self::from_bounds(left_proven.union(&right_proven), possible)
+            }
+        }
+    }
+
+    fn conjoin(&self, next: Self, intersect: impl Fn(&Lane, Lane) -> Lane) -> Self {
+        match (self, next) {
+            (Self::Condition(Lane::Bottom), _) | (_, Self::Condition(Lane::Bottom)) => {
+                Self::Condition(Lane::Bottom)
+            }
+            (Self::Any, next) => next,
+            (incoming, Self::Any) => incoming.clone(),
+            (Self::Condition(earlier), Self::Condition(next)) => {
+                Self::from_lane(intersect(earlier, next))
+            }
+            (incoming, next) => {
+                let (earlier_proven, earlier_possible) = incoming.clone().into_bounds();
+                let (next_proven, next_possible) = next.into_bounds();
+                let possible = intersect(&earlier_possible, next_possible);
+                if possible == Lane::Bottom {
+                    return Self::Condition(Lane::Bottom);
+                }
+                let proven = intersect(&earlier_proven, next_proven);
+                Self::from_bounds(proven, possible)
+            }
+        }
+    }
+
+    pub(super) fn append_reach(&self, next: Self) -> Self {
+        self.conjoin(next, Lane::append_reach)
+    }
+
+    /// Refute an event before checking whether every feasible presentation is proved.
+    pub(super) fn permission_prefix(
+        &self,
+        ports: &[EntryPort],
+        congruence: &ProjectionCongruence,
+        seeded: Option<&Lane>,
+    ) -> Result<Option<Lane>, ()> {
+        let possible = match (seeded, self.possible_lane()) {
+            (Some(seed), Some(lane)) => {
+                Some(std::borrow::Cow::Owned(seed.append_reach(lane.clone())))
+            }
+            (seed, lane) => seed.or(lane).map(std::borrow::Cow::Borrowed),
+        };
+        // None means bottom; Some(Returning) is exact, unconditional execution.
+        if possible
+            .as_deref()
+            .is_some_and(|lane| !lane.has_compatible_reach(ports, congruence))
+        {
+            return Ok(None);
+        }
+        match self {
+            Self::Any => Ok(Some(Lane::Returning(Default::default()))),
+            Self::Condition(lane) => Ok(Some(lane.clone())),
+            Self::Incomplete(bounds)
+                if possible
+                    .as_deref()
+                    .expect("mixed reach has a possible lane")
+                    .subtract_reach(&bounds.proven, ports, congruence)
+                    .is_empty() =>
+            {
+                Ok(Some(bounds.proven.clone()))
+            }
+            Self::Unknown | Self::Unresolved(_) | Self::Incomplete(_) => Err(()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ReplayState<R = ReplayReach> {
+    pub state: Rc<BorrowState>,
+    pub reach: R,
+}
+
+impl<R: Default> From<Rc<BorrowState>> for ReplayState<R> {
+    fn from(state: Rc<BorrowState>) -> Self {
+        Self {
+            state,
+            reach: R::default(),
+        }
+    }
+}
+
+pub(super) type ScopedValuePorts = BTreeMap<(OrderKey, PortId), PortId>;
+
+pub(super) struct ReplayEntry<'a> {
+    pub facts: &'a GuardFacts,
+    pub congruence: &'a ProjectionCongruence,
+    pub ports: &'a [EntryPort],
+    pub seeded: Lane,
+    pub wrappers: FxHashMap<WrapperId, PortId>,
+    pub cells: FxHashMap<CellId, Option<PortId>>,
+    pub edges: FxHashMap<(PortId, FieldKey), PortId>,
+    pub allocations: FxHashMap<AllocId, Option<PortId>>,
+    pub views: FxHashMap<AllocId, PortId>,
+    pub scoped_values: Option<&'a ScopedValuePorts>,
+    pub entry_values: &'a [(PortId, EntryCapture)],
+    pub value_cells: FxHashMap<CellId, Option<usize>>,
+}
+
+impl ReplayEntry<'_> {
+    fn admits(&self, condition: &Lane) -> bool {
+        self.seeded
+            .append_reach(condition.clone())
+            .has_compatible_reach(self.ports, self.congruence)
+    }
+
+    pub(super) fn extend(&self, incoming: &ReplayReach, next: ReplayReach) -> ReplayReach {
+        if matches!(next, ReplayReach::Any) || *incoming == next {
+            return incoming.clone();
+        }
+        // The incoming reach is already checked. Always check the new reach,
+        // including its upper bound when its caller spelling is incomplete.
+        let result = incoming.conjoin(next, |earlier, next| {
+            if *earlier == next {
+                return next;
+            }
+            if *earlier == Lane::Bottom || next == Lane::Bottom {
+                return Lane::Bottom;
+            }
+            let mut factors = Vec::new();
+            earlier.visit_factors(|factor| factors.push(factor));
+            next.visit_factors(|factor| factors.push(factor));
+            factors.sort_unstable();
+            factors.dedup();
+            Lane::compose_supports(factors.into_iter().cloned().collect())
+        });
+        match result {
+            ReplayReach::Condition(lane) if !self.admits(&lane) => {
+                ReplayReach::Condition(Lane::Bottom)
+            }
+            ReplayReach::Unresolved(lane) if !self.admits(&lane) => {
+                ReplayReach::Condition(Lane::Bottom)
+            }
+            ReplayReach::Incomplete(bounds) => {
+                if !self.admits(&bounds.possible) {
+                    ReplayReach::Condition(Lane::Bottom)
+                } else if !self.admits(&bounds.proven) {
+                    ReplayReach::unresolved(bounds.possible)
+                } else {
+                    ReplayReach::Incomplete(bounds)
+                }
+            }
+            result => result,
+        }
+    }
+}
+
+pub(super) enum PendingReplayStates<R> {
+    Inline([Option<ReplayState<R>>; INLINE_REPLAY_STATES]),
+    Many(Vec<ReplayState<R>>),
+}
+
+impl<R> Default for PendingReplayStates<R> {
     fn default() -> Self {
         Self::Inline(Default::default())
     }
 }
 
-impl PendingReplayStates {
-    fn push(&mut self, state: Rc<BorrowState>) {
+impl<R> PendingReplayStates<R> {
+    fn push(&mut self, state: ReplayState<R>) {
         match self {
             Self::Inline(inline) => {
                 if let Some(empty) = inline.iter_mut().find(|slot| slot.is_none()) {
@@ -181,10 +450,81 @@ impl PendingReplayStates {
     }
 }
 
-impl IntoIterator for PendingReplayStates {
-    type Item = Rc<BorrowState>;
+impl PendingReplayStates<ReplayReach> {
+    fn push_conditioned(&mut self, state: ReplayState, merge: bool) {
+        if merge && state.reach.unfactored() {
+            // Joining a conjunction with a disjoint residual can expand its
+            // whole decision product. Leave such reaches as separate inputs.
+            let can_merge =
+                |prior: &&mut ReplayState| prior.state == state.state && prior.reach.unfactored();
+            let pending = match self {
+                Self::Inline(inline) => inline.iter_mut().flatten().find(can_merge),
+                Self::Many(states) => states.iter_mut().find(can_merge),
+            };
+            if let Some(pending) = pending {
+                pending.reach = pending.reach.union(state.reach);
+                return;
+            }
+        }
+        self.push(state);
+    }
+
+    fn absorb_any(&mut self, state: &BorrowState) {
+        // Keep the first arrival's place relative to other physical states.
+        let mut absorbed = false;
+        let mut keep = |branch: &mut ReplayState| {
+            if branch.state.as_ref() != state {
+                return true;
+            }
+            if absorbed {
+                return false;
+            }
+            branch.reach = ReplayReach::Any;
+            absorbed = true;
+            true
+        };
+        match self {
+            Self::Inline(inline) => {
+                let mut kept = 0;
+                for index in 0..inline.len() {
+                    if inline[index].as_mut().is_some_and(&mut keep) {
+                        inline.swap(kept, index);
+                        kept += 1;
+                    }
+                }
+                inline[kept..].fill(None);
+            }
+            Self::Many(states) => states.retain_mut(keep),
+        }
+    }
+
+    fn extend_fresh(&mut self, state: Rc<BorrowState>, fresh: InlineVec<Lane>, unresolved: bool) {
+        let mut fresh = fresh.into_iter().peekable();
+        while let Some(lane) = fresh.next() {
+            let reach = if unresolved {
+                ReplayReach::unresolved(lane)
+            } else {
+                ReplayReach::from_lane(lane)
+            };
+            if fresh.peek().is_none() {
+                self.push_conditioned(ReplayState { state, reach }, true);
+                return;
+            }
+            self.push_conditioned(
+                ReplayState {
+                    state: Rc::clone(&state),
+                    reach,
+                },
+                true,
+            );
+        }
+    }
+}
+
+impl<R> IntoIterator for PendingReplayStates<R> {
+    type Item = ReplayState<R>;
     type IntoIter = std::iter::Chain<
-        std::iter::Flatten<std::array::IntoIter<Option<Rc<BorrowState>>, INLINE_REPLAY_STATES>>,
+        std::iter::Flatten<std::array::IntoIter<Option<Self::Item>, INLINE_REPLAY_STATES>>,
         std::vec::IntoIter<Self::Item>,
     >;
 
@@ -197,23 +537,156 @@ impl IntoIterator for PendingReplayStates {
     }
 }
 
+struct SeenReplayState {
+    first_batch: usize,
+    reaches: InlineVec<ReplayReach>,
+}
+
+#[derive(Default)]
+pub(super) struct ConditionedReplaySeen {
+    states: FxHashMap<Rc<BorrowState>, SeenReplayState>,
+    batch: usize,
+}
+
+/// Choose once per replay whether executed events need caller-relative
+/// conditions. Physical replay has the original `Rc`-sized state and set.
+pub(super) trait ReplayCondition: Clone + Default + Eq {
+    type Entry<'a>: Copy;
+    type Seen: Default;
+
+    fn projection<'a>(entry: Self::Entry<'a>) -> Option<&'a ReplayEntry<'a>>;
+    fn event_reach(&self) -> &ReplayReach;
+    fn from_projected(reach: ReplayReach) -> Self;
+    fn extend(&self, entry: Self::Entry<'_>, next: Self) -> Self;
+    fn unite(&self, other: Self) -> Self;
+    fn advance(_seen: &mut Self::Seen) {}
+    fn enqueue(
+        queue: &mut ReplayStates<Self>,
+        state: ReplayState<Self>,
+        revisits: bool,
+        entry: Self::Entry<'_>,
+    ) -> bool;
+}
+
+impl ReplayCondition for () {
+    type Entry<'a> = ();
+    type Seen = FxHashSet<Rc<BorrowState>>;
+
+    fn projection<'a>((): ()) -> Option<&'a ReplayEntry<'a>> {
+        None
+    }
+
+    fn event_reach(&self) -> &ReplayReach {
+        &ReplayReach::Any
+    }
+
+    fn from_projected(_: ReplayReach) -> Self {}
+
+    fn extend(&self, (): (), (): ()) -> Self {}
+
+    fn unite(&self, (): ()) -> Self {}
+
+    fn enqueue(
+        queue: &mut ReplayStates<Self>,
+        state: ReplayState<Self>,
+        revisits: bool,
+        (): (),
+    ) -> bool {
+        if queue.seen.is_empty()
+            && let PendingReplayStates::Inline(inline) = &mut queue.pending
+        {
+            if !revisits {
+                for slot in inline.iter_mut() {
+                    match slot {
+                        Some(prior) if prior.state == state.state => return false,
+                        Some(_) => continue,
+                        None => {
+                            *slot = Some(state);
+                            return true;
+                        }
+                    }
+                }
+            }
+            queue
+                .seen
+                .extend(inline.iter().flatten().map(|prior| Rc::clone(&prior.state)));
+        }
+        if !queue.seen.insert(Rc::clone(&state.state)) {
+            return false;
+        }
+        queue.pending.push(state);
+        true
+    }
+}
+
 /// Pending replay inputs retain first-arrival order. Small acyclic sets use
 /// exact equality; recurring blocks keep processed keys alive.
 #[derive(Default)]
-pub(super) struct ReplayStates {
-    pending: PendingReplayStates,
-    seen: FxHashSet<Rc<BorrowState>>,
+pub(super) struct ReplayStates<R: ReplayCondition = ReplayReach> {
+    pending: PendingReplayStates<R>,
+    seen: R::Seen,
 }
 
-impl ReplayStates {
-    pub(super) fn insert(&mut self, state: Rc<BorrowState>, revisits: bool) -> bool {
+impl ReplayCondition for ReplayReach {
+    type Entry<'a> = &'a ReplayEntry<'a>;
+    type Seen = ConditionedReplaySeen;
+
+    fn projection<'a>(entry: Self::Entry<'a>) -> Option<&'a ReplayEntry<'a>> {
+        Some(entry)
+    }
+
+    fn event_reach(&self) -> &ReplayReach {
+        self
+    }
+
+    fn from_projected(reach: ReplayReach) -> Self {
+        reach
+    }
+
+    fn extend(&self, entry: &ReplayEntry<'_>, next: Self) -> Self {
+        entry.extend(self, next)
+    }
+
+    fn unite(&self, other: Self) -> Self {
+        self.union(other)
+    }
+
+    fn advance(seen: &mut Self::Seen) {
+        seen.batch += 1;
+    }
+
+    fn enqueue(
+        queue: &mut ReplayStates<Self>,
+        state: ReplayState,
+        revisits: bool,
+        entry: &ReplayEntry<'_>,
+    ) -> bool {
+        if let ReplayReach::Incomplete(bounds) = state.reach {
+            let ReplayReachBounds { proven, possible } = *bounds;
+            return queue.insert(
+                ReplayState {
+                    state: Rc::clone(&state.state),
+                    reach: ReplayReach::Condition(proven),
+                },
+                revisits,
+                entry,
+            ) | queue.insert(
+                ReplayState {
+                    state: state.state,
+                    reach: ReplayReach::unresolved(possible),
+                },
+                revisits,
+                entry,
+            );
+        }
         if !revisits
-            && self.seen.is_empty()
-            && let PendingReplayStates::Inline(inline) = &mut self.pending
+            && queue.seen.states.is_empty()
+            && let PendingReplayStates::Inline(inline) = &mut queue.pending
         {
             for slot in inline.iter_mut() {
                 match slot {
                     Some(prior) if *prior == state => return false,
+                    Some(prior) if prior.state == state.state => break,
                     Some(_) => continue,
                     None => {
                         *slot = Some(state);
@@ -221,27 +694,113 @@ impl ReplayStates {
                     }
                 }
             }
-            self.seen.extend(inline.iter().flatten().cloned());
         }
-        if !self.seen.insert(Rc::clone(&state)) {
+        let ConditionedReplaySeen {
+            states: seen,
+            batch,
+        } = &mut queue.seen;
+        let batch = *batch;
+        if seen.is_empty()
+            && let PendingReplayStates::Inline(inline) = &queue.pending
+        {
+            for prior in inline.iter().flatten() {
+                seen.entry(Rc::clone(&prior.state))
+                    .or_insert_with(|| SeenReplayState {
+                        first_batch: batch,
+                        reaches: InlineVec::Empty,
+                    })
+                    .reaches
+                    .push(prior.reach.clone());
+            }
+        }
+        let ReplayState { state, reach } = state;
+        let seen = seen
+            .entry(Rc::clone(&state))
+            .or_insert_with(|| SeenReplayState {
+                first_batch: batch,
+                reaches: InlineVec::Empty,
+            });
+        if seen
+            .reaches
+            .iter()
+            .any(|old| *old == reach || *old == ReplayReach::Any)
+        {
             return false;
         }
-        self.pending.push(state);
+        let repeated = !seen.reaches.is_empty();
+        if repeated && reach == ReplayReach::Any && seen.first_batch == batch {
+            // Nothing for this physical state has executed yet. Schedule its
+            // full reach once, rather than subtracting then reuniting it.
+            seen.reaches = InlineVec::One(ReplayReach::Any);
+            queue.pending.absorb_any(&state);
+            return true;
+        }
+        if !repeated || reach.impossible() {
+            seen.reaches.push(reach.clone());
+            queue
+                .pending
+                .push_conditioned(ReplayState { state, reach }, repeated);
+            return true;
+        }
+        let unresolved = reach.has_unknown();
+        if unresolved && seen.reaches.contains(&ReplayReach::Unknown) {
+            return false;
+        }
+        let mut fresh = InlineVec::One(
+            reach
+                .possible_lane()
+                .cloned()
+                .unwrap_or_else(|| Lane::Returning(Default::default())),
+        );
+        for old in seen.reaches.iter().filter_map(|old| match old {
+            ReplayReach::Condition(lane) => Some(lane),
+            ReplayReach::Unresolved(lane) if unresolved => Some(lane),
+            _ => None,
+        }) {
+            fresh = fresh
+                .into_iter()
+                .flat_map(|lane| lane.subtract_reach(old, entry.ports, entry.congruence))
+                .filter(|lane| entry.admits(lane))
+                .collect();
+            if fresh.is_empty() {
+                return false;
+            }
+        }
+        if reach == ReplayReach::Any {
+            seen.reaches = InlineVec::One(ReplayReach::Any);
+        } else {
+            seen.reaches.push(reach);
+        }
+        queue.pending.extend_fresh(state, fresh, unresolved);
         true
     }
+}
 
-    pub(super) fn take_pending(&mut self) -> PendingReplayStates {
+impl<R: ReplayCondition> ReplayStates<R> {
+    pub(super) fn insert(
+        &mut self,
+        state: ReplayState<R>,
+        revisits: bool,
+        entry: R::Entry<'_>,
+    ) -> bool {
+        R::enqueue(self, state, revisits, entry)
+    }
+
+    pub(super) fn take_pending(&mut self) -> PendingReplayStates<R> {
+        if !self.pending.is_empty() {
+            R::advance(&mut self.seen);
+        }
         std::mem::take(&mut self.pending)
     }
 
-    pub(super) fn into_pending(self) -> PendingReplayStates {
+    pub(super) fn into_pending(self) -> PendingReplayStates<R> {
         self.pending
     }
 }
 
-impl IntoIterator for ReplayStates {
-    type Item = Rc<BorrowState>;
-    type IntoIter = <PendingReplayStates as IntoIterator>::IntoIter;
+impl<R: ReplayCondition> IntoIterator for ReplayStates<R> {
+    type Item = ReplayState<R>;
+    type IntoIter = <PendingReplayStates<R> as IntoIterator>::IntoIter;
 
     fn into_iter(self) -> Self::IntoIter {
         self.into_pending().into_iter()
@@ -401,18 +960,30 @@ pub(super) struct SparseCallProjection {
     pub observed: BTreeSet<Lane>,
 }
 
+/// Partition a dispatch prerequisite into this support's factor and foreign
+/// factors resolved from the other supports' matching executions.
+#[derive(Default, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct SparsePermissionProjection {
     pub local: Option<Lane>,
     pub foreign: Option<Lane>,
 }
 
+#[derive(Default, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct SparsePermissionPrerequisite {
+    pub local: ReplayReach,
+    pub foreign: Option<Lane>,
+}
+
+pub(super) type SparsePermissions =
+    BTreeMap<SparsePermissionPrerequisite, BTreeSet<PermissionTarget>>;
+
 /// Executed effects precede the returning arm at the same statement.
 #[derive(Default)]
 pub(super) struct SparseStatementEffects {
-    pub retained: BTreeSet<usize>,
-    pub permissions: BTreeSet<PermissionTarget>,
-    pub conditioned_permissions: BTreeMap<Lane, BTreeSet<PermissionTarget>>,
-    pub returning_conditions: BTreeSet<Lane>,
+    pub retained: BTreeMap<Option<Lane>, BTreeSet<usize>>,
+    pub permissions: SparsePermissions,
+    pub returning_conditions: BTreeMap<Lane, ReplayReach>,
+    pub continuation: ReplayReach,
     pub returns: bool,
 }
 
@@ -451,14 +1022,173 @@ impl PermissionEntries {
 pub(super) type PermissionSink<'a> =
     Option<(&'a PermissionEntries, &'a mut BTreeSet<PermissionTarget>)>;
 
-pub(super) fn transfer_sparse_block(
+#[derive(Clone, Copy, Default)]
+pub(super) struct SparseExecution<'a> {
+    pub entry: Option<&'a ReplayEntry<'a>>,
+    pub permissions: Option<&'a PermissionEntries>,
+}
+
+#[inline]
+fn record_sparse_events(
+    entry: Option<&ReplayEntry<'_>>,
+    incoming: &ReplayReach,
+    local: BTreeSet<PermissionTarget>,
+    stats: &mut BlockTransferStats,
+    permissions: &mut SparsePermissions,
+    linear: bool,
+    retain: impl FnMut(Option<Lane>, BTreeSet<usize>),
+) -> Result<(), BorrowCheckError> {
+    if local.is_empty()
+        && stats.conditioned_permissions.is_empty()
+        && stats.executed_retention.is_empty()
+        && stats.conditioned_retention.is_empty()
+    {
+        return Ok(());
+    }
+    record_nonempty_sparse_events(entry, incoming, local, stats, permissions, linear, retain)
+}
+
+fn record_nonempty_sparse_events(
+    entry: Option<&ReplayEntry<'_>>,
+    incoming: &ReplayReach,
+    local: BTreeSet<PermissionTarget>,
+    stats: &mut BlockTransferStats,
+    permissions: &mut SparsePermissions,
+    linear: bool,
+    mut retain: impl FnMut(Option<Lane>, BTreeSet<usize>),
+) -> Result<(), BorrowCheckError> {
+    let compose = |condition| {
+        if let Some(entry) = entry {
+            entry.extend(incoming, condition)
+        } else {
+            condition
+        }
+    };
+    let mut record = |mut key: SparsePermissionPrerequisite,
+                      targets: BTreeSet<_>|
+     -> Result<(), BorrowCheckError> {
+        if targets.is_empty() {
+            return Ok(());
+        }
+        key.local = compose(key.local);
+        if key.local.impossible() {
+            return Ok(());
+        }
+        if !linear && key.local.has_unknown() {
+            let entry = entry.expect("unresolved execution has a replay entry");
+            key.local = match key.local.permission_prefix(
+                entry.ports,
+                entry.congruence,
+                Some(&entry.seeded),
+            ) {
+                Ok(Some(prefix)) => ReplayReach::from_lane(prefix),
+                Ok(None) => return Ok(()),
+                Err(()) => {
+                    return Err(
+                        crate::compiler_frontend::public_call_summary::allocation_error(
+                            "executed permission prerequisite has no caller presentation",
+                        )
+                        .into(),
+                    );
+                }
+            };
+        }
+        match permissions.entry(key) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(targets);
+            }
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                entry.get_mut().extend(targets);
+            }
+        }
+        Ok(())
+    };
+    record(SparsePermissionPrerequisite::default(), local)?;
+    for (key, targets) in std::mem::take(&mut stats.conditioned_permissions) {
+        record(key, targets)?;
+    }
+    let mut record_retention = |condition, roots: BTreeSet<_>| {
+        if roots.is_empty() {
+            return;
+        }
+        // The public retention bit is a may-effect. An unspelled
+        // prerequisite cannot disprove it, nor can it prove a permission.
+        let reach = compose(condition);
+        if !reach.impossible() {
+            retain(
+                reach
+                    .possible_lane()
+                    .filter(|lane| lane.structural_reach() != Some(true))
+                    .cloned(),
+                roots,
+            );
+        }
+    };
+    record_retention(
+        ReplayReach::Any,
+        std::mem::take(&mut stats.executed_retention),
+    );
+    for (condition, roots) in std::mem::take(&mut stats.conditioned_retention) {
+        record_retention(ReplayReach::from_lane(condition), roots);
+    }
+    Ok(())
+}
+
+impl SparseStatementEffects {
+    fn record(
+        &mut self,
+        entry: Option<&ReplayEntry<'_>>,
+        reach: &ReplayReach,
+        targets: BTreeSet<PermissionTarget>,
+        stats: &mut BlockTransferStats,
+    ) -> Result<(), BorrowCheckError> {
+        record_sparse_events(
+            entry,
+            reach,
+            targets,
+            stats,
+            &mut self.permissions,
+            true,
+            |condition, roots| {
+                self.retained.entry(condition).or_default().extend(roots);
+            },
+        )?;
+        for (source, caller) in std::mem::take(&mut stats.returning_conditions) {
+            let caller = if let Some(entry) = entry {
+                entry.extend(reach, caller)
+            } else {
+                caller
+            };
+            let previous = self
+                .returning_conditions
+                .entry(source)
+                .or_insert(ReplayReach::Condition(Lane::Bottom));
+            *previous = previous.union(caller);
+        }
+        Ok(())
+    }
+
+    fn returning(&mut self, reach: ReplayReach) {
+        if self.returns {
+            self.continuation = self.continuation.union(reach);
+        } else {
+            self.continuation = reach;
+            self.returns = true;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn transfer_sparse_block<R: ReplayCondition>(
     context: &BorrowTransferContext<'_>,
     view: SparseBlockView<'_>,
     block: &HirBlock,
-    state: Rc<BorrowState>,
+    state: ReplayState<R>,
     retained: &mut BTreeSet<usize>,
-    permissions: PermissionSink<'_>,
-) -> Result<InlineVec<(Rc<BorrowState>, InvokeTransfer)>, BorrowCheckError> {
+    entry: R::Entry<'_>,
+    permission_entries: Option<&PermissionEntries>,
+    permissions: &mut SparsePermissions,
+) -> Result<InlineVec<(ReplayState<R>, InvokeTransfer)>, BorrowCheckError> {
     if view.scheduled_positions.is_empty() && view.structural_calls.is_empty() {
         let positions = view
             .statement_positions
@@ -470,6 +1200,8 @@ pub(super) fn transfer_sparse_block(
             block,
             state,
             retained,
+            entry,
+            permission_entries,
             permissions,
             positions,
         );
@@ -495,21 +1227,27 @@ pub(super) fn transfer_sparse_block(
         block,
         state,
         retained,
+        entry,
+        permission_entries,
         permissions,
         positions,
     )
 }
 
-fn transfer_sparse_positions(
+#[allow(clippy::too_many_arguments)]
+fn transfer_sparse_positions<R: ReplayCondition>(
     context: &BorrowTransferContext<'_>,
     view: SparseBlockView<'_>,
     block: &HirBlock,
-    state: Rc<BorrowState>,
+    state: ReplayState<R>,
     retained: &mut BTreeSet<usize>,
-    mut permissions: PermissionSink<'_>,
+    entry: R::Entry<'_>,
+    permission_entries: Option<&PermissionEntries>,
+    permissions: &mut SparsePermissions,
     positions: impl Iterator<Item = (usize, bool)>,
-) -> Result<InlineVec<(Rc<BorrowState>, InvokeTransfer)>, BorrowCheckError> {
+) -> Result<InlineVec<(ReplayState<R>, InvokeTransfer)>, BorrowCheckError> {
     assert_eq!(block.statements.len(), view.statement_orders.len());
+    let projection = R::projection(entry);
     let mut states = PendingReplayStates::Inline([Some(state), None, None]);
     for (position, schedule_only) in positions {
         let statement = &block.statements[position];
@@ -523,7 +1261,8 @@ fn transfer_sparse_positions(
             .and_then(|replay| replay.projected_calls.get(&position));
         let mut effects = SparseStatementEffects::default();
         let mut next = ReplayStates::default();
-        for mut state in states {
+        for ReplayState { mut state, reach } in states {
+            let mut targets = BTreeSet::new();
             let mut stats = BlockTransferStats {
                 sparse: true,
                 schedule_only,
@@ -541,33 +1280,25 @@ fn transfer_sparse_positions(
             );
             transfer.call_components = call_components;
             transfer.projected_call = projected_call;
-            transfer.permissions = permissions.as_mut().map(|(entries, targets)| {
-                let targets = if view.replay.is_some() {
-                    &mut effects.permissions
-                } else {
-                    &mut **targets
-                };
-                (*entries, targets)
-            });
+            transfer.event_entry = projection;
+            transfer.permissions = permission_entries.map(|entries| (entries, &mut targets));
             transfer_statement_operation(&mut transfer, statement)?;
             if view.replay.is_some() {
-                for (condition, mut targets) in stats.conditioned_permissions {
-                    effects
-                        .conditioned_permissions
-                        .entry(condition)
-                        .or_default()
-                        .append(&mut targets);
-                }
-                effects
-                    .returning_conditions
-                    .append(&mut stats.returning_conditions);
-                effects.retained.append(&mut stats.executed_retention);
+                effects.record(projection, reach.event_reach(), targets, &mut stats)?;
             } else {
-                retained.append(&mut stats.executed_retention);
+                record_sparse_events(
+                    projection,
+                    reach.event_reach(),
+                    targets,
+                    &mut stats,
+                    permissions,
+                    false,
+                    |_, roots| retained.extend(roots),
+                )?;
             }
             if !stats.diverges && !stats.deferred {
                 if let Some(batch) = stats.sparse_call {
-                    replay_sparse_call(
+                    replay_sparse_call::<R>(
                         context,
                         block.id,
                         &[],
@@ -576,20 +1307,28 @@ fn transfer_sparse_positions(
                         &[],
                         order,
                         state,
-                        |branch| {
-                            next.insert(branch, false);
+                        entry,
+                        |state, continuation| {
+                            let reach = reach.extend(entry, continuation);
+                            if view.replay.is_some() {
+                                effects.returning(reach.event_reach().clone());
+                            }
+                            next.insert(ReplayState { state, reach }, false, entry);
                         },
                         #[cfg(feature = "detailed_timers")]
                         context.timing,
                     )?;
                 } else {
-                    next.insert(state, false);
+                    if view.replay.is_some() {
+                        effects.returning(reach.event_reach().clone());
+                    }
+                    next.insert(ReplayState { state, reach }, false, entry);
                 }
             }
         }
         states = next.into_pending();
         if let Some(replay) = view.replay {
-            effects.returns = !states.is_empty();
+            debug_assert_eq!(effects.returns, !states.is_empty());
             replay.statement_effects.borrow_mut().insert(order, effects);
         }
         if states.is_empty() {
@@ -601,7 +1340,8 @@ fn transfer_sparse_positions(
         .call_components
         .and_then(|calls| calls.get(&view.statement_orders.len()))
         .map(Vec::as_slice);
-    for mut state in states {
+    let mut terminal_effects = SparseStatementEffects::default();
+    for ReplayState { mut state, reach } in states {
         let mut stats = BlockTransferStats {
             sparse: true,
             schedule_only: !view.transfer_terminator,
@@ -619,11 +1359,23 @@ fn transfer_sparse_positions(
                 None,
             );
             transfer.call_components = call_components;
-            transfer.permissions = permissions
-                .as_mut()
-                .map(|(entries, targets)| (*entries, &mut **targets));
+            let mut targets = BTreeSet::new();
+            transfer.event_entry = projection;
+            transfer.permissions = permission_entries.map(|entries| (entries, &mut targets));
             transfer_terminator_operation(&mut transfer, context, &block.terminator)?;
-            retained.append(&mut stats.executed_retention);
+            if view.replay.is_some() {
+                terminal_effects.record(projection, reach.event_reach(), targets, &mut stats)?;
+            } else {
+                record_sparse_events(
+                    projection,
+                    reach.event_reach(),
+                    targets,
+                    &mut stats,
+                    permissions,
+                    false,
+                    |_, roots| retained.extend(roots),
+                )?;
+            }
         }
         if !stats.diverges && !stats.deferred {
             if let Some(schedule) = context.call_operands {
@@ -635,8 +1387,16 @@ fn transfer_sparse_positions(
                     Rc::make_mut(&mut state).close_call_operand_sites(terminal);
                 }
             }
-            exits.push((state, stats.invoke));
+            exits.push((ReplayState { state, reach }, stats.invoke));
         }
+    }
+    if let Some(replay) = view.replay
+        && (!terminal_effects.permissions.is_empty() || !terminal_effects.retained.is_empty())
+    {
+        replay
+            .statement_effects
+            .borrow_mut()
+            .insert(view.terminator_order, terminal_effects);
     }
     Ok(exits)
 }
@@ -704,8 +1464,9 @@ pub(super) struct BlockTransferStats {
     pub schedule_only: bool,
     pub sparse_call: Option<SparseCall>,
     pub executed_retention: BTreeSet<usize>,
-    pub conditioned_permissions: BTreeMap<Lane, BTreeSet<PermissionTarget>>,
-    pub returning_conditions: BTreeSet<Lane>,
+    pub conditioned_permissions: SparsePermissions,
+    pub conditioned_retention: BTreeMap<Lane, BTreeSet<usize>>,
+    pub returning_conditions: BTreeMap<Lane, ReplayReach>,
 }
 
 /// Executes one forward transfer step for a single basic block.

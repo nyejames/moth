@@ -10,8 +10,9 @@ use super::super::metadata::{
 #[cfg(any(test, feature = "benchmark_counters"))]
 use super::index::IndexCounts;
 use super::index::{
-    CallContinuation, CallRoute, EntryObservations, IndexedCall, IndexedSite, Input, LinearReplay,
-    Snapshot, SparseCfg, SparseFunction, SparseTransferIndex,
+    AuthoredEvidence, CallContinuation, CallRoute, DefinitionSite, EntryObservations, IndexedCall,
+    IndexedSite, Input, LinearReplay, ReachingDefinition, ReachingWriters, Snapshot, SparseCfg,
+    SparseFunction, SparseTransferIndex,
 };
 use super::is_heap;
 use crate::compiler_frontend::analysis::borrow_checker::state::SmallSet;
@@ -20,6 +21,9 @@ use crate::compiler_frontend::analysis::borrow_checker::transfer::access::collec
     CallStorage, call_member_result, call_member_writes,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::access::overlap::PlaceUse;
+use crate::compiler_frontend::analysis::borrow_checker::transfer::access::statement::{
+    AssignmentRoute, AssignmentSource, assignment_source,
+};
 use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics::{
     BorrowedCall, CallReturns,
 };
@@ -126,6 +130,8 @@ macro_rules! count_index_work {
     }};
 }
 
+mod frontier;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum ValidationAccess {
     Read,
@@ -172,9 +178,43 @@ struct AcquisitionRoutes {
     by_type: BTreeMap<TypeId, BTreeSet<(Option<CallField>, EntryPort)>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BindingAcquisition {
+    writer: DefinitionSite,
+    source: HirPlace,
+}
+
+impl std::hash::Hash for BindingAcquisition {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // One authored assignment site names exactly one source place.
+        std::hash::Hash::hash(&self.writer, state);
+    }
+}
+
+impl BindingAcquisition {
+    fn source_use(self, at: IndexedSite) -> IndexedSite {
+        if self.source.projections.is_empty() {
+            at
+        } else {
+            self.writer.operation
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum BindingEvidence {
+    Entry,
+    OwnSlot(DefinitionSite),
+    Alias {
+        acquisition: BindingAcquisition,
+        entry_slot: bool,
+    },
+}
+
 #[derive(Clone, Copy)]
 struct MutableOperand {
     value: HirValueId,
+    site: IndexedSite,
     deep: bool,
     held: Option<CallOperandSiteId>,
 }
@@ -211,6 +251,14 @@ struct IndexedPlace {
     path: Box<[CallField]>,
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ValueDemand {
+    value: HirValueId,
+    path: Box<[CallField]>,
+    kind: DemandKind,
+    before: IndexedSite,
+}
+
 impl Input {
     fn predecessor(self, path: &[CallField]) -> Option<ResultDemand> {
         match self {
@@ -223,7 +271,7 @@ impl Input {
                 receiver,
                 join_selectors(&[CallField::Elem], path),
             )),
-            Self::CallResult(..) => None,
+            Self::CallResult(..) | Self::IntrinsicResult => None,
         }
     }
 }
@@ -264,7 +312,7 @@ pub(super) fn whole_write_can_retarget(
                     && !HirWriteTarget::AssignPlace(place).is_direct_self_update_of(expression)
             }
             Some(Input::CallResult(..)) => true,
-            Some(Input::Member(_) | Input::Jump(_)) | None => false,
+            Some(Input::Member(_) | Input::Jump(_) | Input::IntrinsicResult) | None => false,
         }
 }
 
@@ -312,6 +360,12 @@ impl Supports {
     }
 }
 
+struct LocalDemand {
+    node: usize,
+    id: usize,
+    first: IndexedSite,
+}
+
 pub(super) struct DemandBuilder<'a, 'module> {
     checker: &'a BorrowChecker<'module>,
     call_contracts: Vec<BorrowedCall<'a>>,
@@ -325,6 +379,7 @@ pub(super) struct DemandBuilder<'a, 'module> {
     callees: &'a FxHashMap<FunctionId, SparseFunction>,
     field_ordinals: &'a FxHashMap<FieldId, CallField>,
     parameter_indices: &'a FxHashMap<LocalId, usize>,
+    transfer: &'a SparseTransferIndex,
     #[cfg(any(test, feature = "benchmark_counters"))]
     counts: IndexCounts,
     supports: Supports,
@@ -335,10 +390,13 @@ pub(super) struct DemandBuilder<'a, 'module> {
     pub(super) has_call_guards: bool,
     stores: FxHashMap<LocalId, Vec<(IndexedPlace, IndexedSite, StoreSource)>>,
     result_nodes: BTreeMap<(bool, usize), usize>,
-    local_nodes: FxHashMap<(IndexedPlace, DemandKind), usize>,
+    local_nodes: FxHashMap<(IndexedPlace, DemandKind), LocalDemand>,
+    local_demand_repeats: FxHashSet<(usize, IndexedSite)>,
+    reaching_writers: ReachingWriters,
     ports: Vec<EntryPort>,
     port_index: FxHashMap<EntryPort, PortId>,
     port_nodes: Vec<usize>,
+    derivation_only_wrappers: FxHashSet<usize>,
     validation_accesses: ValidationAccesses,
     acquisition_routes: FxHashMap<usize, AcquisitionRoutes>,
     // Match locations by the containing allocation's type and the selector,
@@ -352,9 +410,9 @@ pub(super) struct DemandBuilder<'a, 'module> {
     wrappers_by_type: BTreeMap<TypeId, BTreeSet<PortId>>,
     constructed_fields: FxHashMap<HirValueId, FxHashMap<CallField, HirValueId>>,
     envelope: BTreeMap<(usize, Box<[CallField]>, DemandKind), usize>,
-    work: VecDeque<(IndexedPlace, DemandKind, usize)>,
-    value_work: VecDeque<(HirValueId, Box<[CallField]>, DemandKind, usize)>,
-    value_nodes: FxHashMap<(HirValueId, Box<[CallField]>, DemandKind), usize>,
+    work: VecDeque<(IndexedPlace, DemandKind, usize, IndexedSite)>,
+    value_work: VecDeque<(ValueDemand, usize)>,
+    value_nodes: FxHashMap<ValueDemand, usize>,
     path_ancestors: Vec<TypeId>,
 }
 
@@ -366,6 +424,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         field_ordinals: &'a FxHashMap<FieldId, CallField>,
         callees: &'a FxHashMap<FunctionId, SparseFunction>,
         declaration_routes: &'a mut FxHashMap<TypeId, Rc<TypedRoutes>>,
+        transfer: &'a SparseTransferIndex,
     ) -> Self {
         Self {
             checker,
@@ -381,6 +440,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             projected_guard_pairs: Vec::new(),
             snapshot,
             field_ordinals,
+            transfer,
             parameter_indices,
             #[cfg(any(test, feature = "benchmark_counters"))]
             counts: IndexCounts {
@@ -397,9 +457,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             stores: FxHashMap::default(),
             result_nodes: BTreeMap::new(),
             local_nodes: FxHashMap::default(),
+            local_demand_repeats: FxHashSet::default(),
+            reaching_writers: ReachingWriters::default(),
             ports: Vec::new(),
             port_index: FxHashMap::default(),
             port_nodes: Vec::new(),
+            derivation_only_wrappers: FxHashSet::default(),
             terminals_by_type: BTreeMap::new(),
             edges_by_value_type: BTreeMap::new(),
             wrappers_by_type: BTreeMap::new(),
@@ -422,6 +485,13 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
     }
 
     fn port(&mut self, port: EntryPort, dependent: Option<usize>) -> PortId {
+        if let EntryPort::Wrapper(parameter) = port {
+            self.derivation_only_wrappers.remove(&parameter);
+        }
+        self.coordinate(port, dependent)
+    }
+
+    fn coordinate(&mut self, port: EntryPort, dependent: Option<usize>) -> PortId {
         let id = match self.port_index.entry(port) {
             Entry::Occupied(entry) => *entry.get(),
             Entry::Vacant(entry) => {
@@ -464,7 +534,13 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
     }
 
-    fn demand_place(&mut self, mut place: IndexedPlace, mut kind: DemandKind, node: usize) {
+    fn demand_place(
+        &mut self,
+        mut place: IndexedPlace,
+        mut kind: DemandKind,
+        node: usize,
+        before: IndexedSite,
+    ) {
         count_index_work!(self.counts.access_incidences += 1);
         let prefix = self.finite_prefix(self.checker.local_types[&place.local], &place.path);
         if prefix != place.path.len() {
@@ -488,14 +564,30 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 })
             };
         }
+        let id = self.local_nodes.len();
         match self.local_nodes.entry((place, kind)) {
             Entry::Occupied(entry) => {
-                let first = *entry.get();
-                self.couple(first, node);
+                let first = entry.get();
+                let owner = first.node;
+                let (place, _) = entry.key();
+                if first.first != before
+                    && !((kind.writes() && place.path.is_empty()
+                        || (self.snapshot.writes.is_empty() && self.snapshot.calls.is_empty()))
+                        && !self.snapshot.definitions.contains_key(&place.local))
+                    && self.local_demand_repeats.insert((first.id, before))
+                {
+                    self.work.push_back((place.clone(), kind, owner, before));
+                }
+                self.couple(owner, node);
             }
             Entry::Vacant(entry) => {
-                self.work.push_back((entry.key().0.clone(), kind, node));
-                entry.insert(node);
+                self.work
+                    .push_back((entry.key().0.clone(), kind, node, before));
+                entry.insert(LocalDemand {
+                    node,
+                    id,
+                    first: before,
+                });
             }
         }
     }
@@ -506,8 +598,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         path: &[CallField],
         kind: DemandKind,
         node: usize,
+        before: IndexedSite,
     ) {
-        self.demand_value_path(value, path.into(), kind, node);
+        self.demand_value_path(value, path.into(), kind, node, before);
     }
 
     fn demand_value_path(
@@ -516,15 +609,20 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         path: Box<[CallField]>,
         kind: DemandKind,
         node: usize,
+        before: IndexedSite,
     ) {
-        match self.value_nodes.entry((value, path, kind)) {
+        match self.value_nodes.entry(ValueDemand {
+            value,
+            path,
+            kind,
+            before,
+        }) {
             Entry::Occupied(entry) => {
                 let first = *entry.get();
                 self.couple(first, node);
             }
             Entry::Vacant(entry) => {
-                self.value_work
-                    .push_back((value, entry.key().1.clone(), kind, node));
+                self.value_work.push_back((entry.key().clone(), node));
                 entry.insert(node);
             }
         }
@@ -800,61 +898,235 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
     }
 
-    fn visit_place(&mut self, place: IndexedPlace, kind: DemandKind, node: usize) {
-        if let Some(&param) = self.parameter_indices.get(&place.local) {
+    fn visit_place(
+        &mut self,
+        place: IndexedPlace,
+        kind: DemandKind,
+        node: usize,
+        before: IndexedSite,
+    ) {
+        let writes =
+            kind.writes() || matches!(kind, DemandKind::Validation(access) if access.writes());
+        let parameter = self.parameter_indices.get(&place.local).copied();
+        let replaces_binding =
+            writes && place.path.is_empty() && matches!(kind, DemandKind::Validation(_));
+        let reaching = if replaces_binding {
+            // Whole-place validation writes inspect the binding acquisition,
+            // not the payload writer they replace.
+            InlineVec::Empty
+        } else {
+            self.place_writers(
+                place.local,
+                before,
+                self.snapshot.definitions.get(&place.local),
+                parameter.is_some(),
+            )
+        };
+        if let Some(param) = parameter
+            && (writes || reaching.contains(&ReachingDefinition::Entry))
+        {
             self.entry(param, &place, kind, node);
         }
-        self.demand_stored_sources(&place, kind, node);
-        let definitions = self.snapshot.definitions.get(&place.local);
-        if !matches!(kind, DemandKind::Validation(_))
-            && let Some(definitions) = definitions
-        {
-            for &(site, _) in definitions {
-                count_index_work!(self.counts.reverse_visits += 1);
-                self.sites.entry(site).or_default().push(node);
+        self.demand_stored_sources(&place, kind, node, before);
+        if !matches!(kind, DemandKind::Validation(_)) {
+            for writer in reaching.iter() {
+                // Keep independent intrinsic definitions as backward-flow
+                // kills, not sparse materialisation roots. Their result has
+                // no predecessor carrier; observable updates and control
+                // effects are selected separately.
+                if let ReachingDefinition::Input(site, source) = writer
+                    && *source != Input::IntrinsicResult
+                {
+                    count_index_work!(self.counts.reverse_visits += 1);
+                    self.sites.entry(site.operation).or_default().push(node);
+                }
             }
         }
-        if kind.writes() {
-            if let Some(sources) = self.snapshot.aliases.get(&place.local) {
-                for &source in sources {
-                    let next = self.place_path(source, &place.path);
-                    let kind = if next.path.is_empty() {
-                        kind
-                    } else if kind == DemandKind::Retarget {
+        if let Some(route) = self.snapshot.alias_locals.get(&place.local)
+            && (writes || (matches!(route, AssignmentRoute::Pin) && !self.stores.is_empty()))
+            && let Some(definitions) = self.snapshot.definitions.get(&place.local)
+        {
+            for binding in self.reaching_bindings(place.local, before, definitions) {
+                let BindingEvidence::Alias { acquisition, .. } = binding else {
+                    continue;
+                };
+                if writes {
+                    let next = self.place_path(acquisition.source, &place.path);
+                    let kind = if !next.path.is_empty() && kind == DemandKind::Retarget {
                         DemandKind::Cell
                     } else {
                         kind
                     };
-                    self.demand_place(next, kind, node);
+                    self.demand_place(next, kind, node, acquisition.source_use(before));
+                } else if self.unchanged_entry_pin(acquisition.source) {
+                    // The physical cell is fixed at acquisition, but a load
+                    // can see stores reaching that same cell at this use.
+                    let cell = self.place_path(acquisition.source, &place.path);
+                    self.demand_stored_sources(&cell, kind, node, before);
                 }
-            }
-            if place.path.is_empty() && !matches!(kind, DemandKind::Reach(_)) {
-                return;
             }
         }
-        if let Some(definitions) = definitions {
-            for &(_, source) in definitions {
-                count_index_work!(self.counts.reverse_visits += 1);
-                if let Some(predecessor) = source.predecessor(&place.path) {
-                    self.demand_predecessor(predecessor, kind, node);
-                    if let Input::Member(receiver) = source {
-                        let referent = match kind {
-                            DemandKind::Validation(_) => kind,
-                            _ => DemandKind::Reach(ReachKind::Referent),
-                        };
-                        self.demand_value(receiver, &[], referent, node);
-                    }
-                } else if let Input::CallResult(call, slot) = source {
-                    self.demand_call_result(call, slot, &place, kind, node);
+        if writes && place.path.is_empty() && !matches!(kind, DemandKind::Reach(_)) {
+            return;
+        }
+        for writer in reaching {
+            let ReachingDefinition::Input(site, source) = writer else {
+                continue;
+            };
+            count_index_work!(self.counts.reverse_visits += 1);
+            if let Some(predecessor) = source.predecessor(&place.path) {
+                self.demand_predecessor(predecessor, kind, node, site.operation);
+                if let Input::Member(receiver) = source {
+                    let referent = match kind {
+                        DemandKind::Validation(_) => kind,
+                        _ => DemandKind::Reach(ReachKind::Referent),
+                    };
+                    self.demand_value(receiver, &[], referent, node, site.operation);
                 }
+            } else if let Input::CallResult(call, slot) = source {
+                self.demand_call_result(call, slot, &place, kind, node);
             }
         }
     }
 
-    fn demand_predecessor(&mut self, predecessor: ResultDemand, kind: DemandKind, node: usize) {
+    fn place_writers(
+        &mut self,
+        local: LocalId,
+        before: IndexedSite,
+        definitions: Option<&InlineVec<(DefinitionSite, Input)>>,
+        needs_entry: bool,
+    ) -> InlineVec<ReachingDefinition> {
+        match definitions {
+            None => {
+                if needs_entry {
+                    InlineVec::One(ReachingDefinition::Entry)
+                } else {
+                    InlineVec::Empty
+                }
+            }
+            // Intrinsics still kill other writers. With no other row or
+            // incoming parameter, however, there is no carrier to demand.
+            Some(InlineVec::One((_, Input::IntrinsicResult))) if !needs_entry => InlineVec::Empty,
+            Some(definitions) => self.reaching(local, before, definitions),
+        }
+    }
+
+    fn reaching(
+        &mut self,
+        local: LocalId,
+        before: IndexedSite,
+        definitions: &[(DefinitionSite, Input)],
+    ) -> InlineVec<ReachingDefinition> {
+        self.snapshot.reaching_definitions(
+            self.transfer,
+            local,
+            definitions,
+            before,
+            &mut self.reaching_writers,
+            #[cfg(any(test, feature = "benchmark_counters"))]
+            &mut self.counts,
+        )
+    }
+
+    /// Find the first acquisition in the reaching binding's lifetime. An
+    /// update to an existing link writes through it, even when its RHS would
+    /// have acquired a link from a slot.
+    fn reaching_bindings(
+        &mut self,
+        local: LocalId,
+        before: IndexedSite,
+        definitions: &[(DefinitionSite, Input)],
+    ) -> InlineVec<BindingEvidence> {
+        let parameter = self.parameter_indices.contains_key(&local);
+        let target = HirPlace::local(local);
+        let mut pending = InlineVec::One((before, None::<BindingAcquisition>));
+        let mut expanded = FxHashSet::default();
+        let mut accepted = FxHashSet::default();
+        let mut evidence = InlineVec::Empty;
+        while let Some((before, later_acquisition)) = pending.pop() {
+            count_index_work!(self.counts.binding_attempts += 1);
+            if !expanded.insert((before, later_acquisition)) {
+                continue;
+            }
+            let mut emit = |binding| {
+                if accepted.insert(binding) {
+                    evidence.push(binding);
+                }
+            };
+            for writer in self.reaching(local, before, definitions) {
+                match writer {
+                    ReachingDefinition::Entry => {
+                        if parameter {
+                            // Entry may already be linked; only the slot arm
+                            // can take the first authored acquisition.
+                            emit(BindingEvidence::Entry);
+                            if let Some(acquisition) = later_acquisition {
+                                emit(BindingEvidence::Alias {
+                                    acquisition,
+                                    entry_slot: true,
+                                });
+                            }
+                        }
+                    }
+                    ReachingDefinition::Input(site, input) => {
+                        let acquisition = if let Input::Value(value) = input
+                            && let AssignmentSource::Place(source) = assignment_source(
+                                &self.checker.module.expressions,
+                                &target,
+                                value,
+                                site.defines_binding,
+                            ) {
+                            Some(BindingAcquisition {
+                                writer: site,
+                                source,
+                            })
+                        } else {
+                            None
+                        };
+                        let acquisition = acquisition.or(later_acquisition);
+                        if site.defines_binding {
+                            emit(acquisition.map_or(
+                                BindingEvidence::OwnSlot(site),
+                                |acquisition| BindingEvidence::Alias {
+                                    acquisition,
+                                    entry_slot: false,
+                                },
+                            ));
+                        } else {
+                            if let Some(new) = acquisition
+                                && Some(new) != later_acquisition
+                                && (self.snapshot.alias_locals.contains_key(&new.source.root)
+                                    || parameter
+                                    || !new.source.projections.is_empty())
+                            {
+                                // An indirect self-route or partial pin can
+                                // preserve the slot. Until shape is proved, keep
+                                // the later candidate in the indexing marginal.
+                                pending.push((site.operation, later_acquisition));
+                            }
+                            pending.push((site.operation, acquisition));
+                        }
+                    }
+                    ReachingDefinition::Cleared(_) => {}
+                }
+            }
+        }
+        count_index_work!(self.counts.binding_evidence += evidence.len());
+        evidence
+    }
+
+    fn demand_predecessor(
+        &mut self,
+        predecessor: ResultDemand,
+        kind: DemandKind,
+        node: usize,
+        before: IndexedSite,
+    ) {
         match predecessor {
-            ResultDemand::Value(value, path) => self.demand_value_path(value, path, kind, node),
-            ResultDemand::Place(place) => self.demand_place(place, kind, node),
+            ResultDemand::Value(value, path) => {
+                self.demand_value_path(value, path, kind, node, before)
+            }
+            ResultDemand::Place(place) => self.demand_place(place, kind, node, before),
         }
     }
 
@@ -1011,7 +1283,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         if slot == Some(0)
             && let Some(receiver) = call_member_result(call.target)
         {
-            self.demand_member(call.args[receiver], &place.path, kind, node);
+            self.demand_member(call.args[receiver], &place.path, kind, node, call.site);
             return;
         }
         let reach = match kind {
@@ -1029,7 +1301,14 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     && let ExternalReturnAlias::AliasArgs(indices) = &slot.alias
                 {
                     for &index in indices {
-                        self.demand_opaque_result(call.args[index], place, kind, reach, node);
+                        self.demand_opaque_result(
+                            call.args[index],
+                            place,
+                            kind,
+                            reach,
+                            node,
+                            call.site,
+                        );
                     }
                 }
             }
@@ -1042,12 +1321,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                             } else {
                                 DemandKind::Reach(reach)
                             };
-                            self.demand_value(actual, &[], demand, node);
+                            self.demand_value(actual, &[], demand, node, call.site);
                         }
                     }
                 } else {
                     for &actual in call.args {
-                        self.demand_opaque_result(actual, place, kind, reach, node);
+                        self.demand_opaque_result(actual, place, kind, reach, node, call.site);
                     }
                 }
                 self.visit_result_routes(
@@ -1061,6 +1340,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                                 join_selectors(&source.input, tail),
                                 kind,
                                 node,
+                                call.site,
                             );
                         }
                     },
@@ -1077,20 +1357,21 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         kind: DemandKind,
         reach: ReachKind,
         node: usize,
+        before: IndexedSite,
     ) {
         let root = if matches!(kind, DemandKind::Validation(_)) {
             kind
         } else {
             DemandKind::Reach(reach)
         };
-        self.demand_value(actual, &[], root, node);
+        self.demand_value(actual, &[], root, node, before);
         // An opaque whole-argument alias provides no construction route.
         // Its selectors can only be refined when the result has the same type.
         if !result.path.is_empty()
             && self.checker.module.expressions.expression(actual).ty
                 == self.checker.local_types[&result.local]
         {
-            self.demand_value(actual, &result.path, kind, node);
+            self.demand_value(actual, &result.path, kind, node, before);
         }
     }
 
@@ -1100,15 +1381,16 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         tail: &[CallField],
         kind: DemandKind,
         node: usize,
+        before: IndexedSite,
     ) {
         let path = join_selectors(&[CallField::Elem], tail);
-        self.demand_value_path(receiver, path, kind, node);
+        self.demand_value_path(receiver, path, kind, node, before);
         let holder = if matches!(kind, DemandKind::Validation(_)) {
             kind
         } else {
             DemandKind::Reach(ReachKind::Referent)
         };
-        self.demand_value(receiver, &[], holder, node);
+        self.demand_value(receiver, &[], holder, node, before);
     }
 
     fn constructed_field(&mut self, value: HirValueId, selector: CallField) -> Option<HirValueId> {
@@ -1135,10 +1417,11 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         tail: &[CallField],
         kind: DemandKind,
         node: usize,
+        before: IndexedSite,
     ) {
         let expressions = &self.checker.module.expressions;
         match self.value_predecessor(value, tail) {
-            ValuePredecessor::Load(place) => self.demand_place(place, kind, node),
+            ValuePredecessor::Load(place) => self.demand_place(place, kind, node, before),
             ValuePredecessor::Copy(place) => {
                 let source = self.place_path(place, tail);
                 let kind = if matches!(kind, DemandKind::Validation(_)) {
@@ -1146,10 +1429,10 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 } else {
                     DemandKind::Value
                 };
-                self.demand_place(source, kind, node);
+                self.demand_place(source, kind, node, before);
             }
             ValuePredecessor::Selected(value, path) => {
-                self.demand_value_path(value, path, kind, node);
+                self.demand_value_path(value, path, kind, node, before);
             }
             ValuePredecessor::Construction => {
                 if kind.writes() && !matches!(kind, DemandKind::Reach(_)) && tail.len() == 1 {
@@ -1162,7 +1445,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                         value,
                         Some(selector),
                         |builder, _, child| {
-                            builder.demand_value(child, tail, kind, node);
+                            builder.demand_value(child, tail, kind, node, before);
                         },
                     )
                 {
@@ -1174,7 +1457,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     } else {
                         DemandKind::Value
                     };
-                    self.demand_value(child, &[], kind, node);
+                    self.demand_value(child, &[], kind, node, before);
                 }
             }
             ValuePredecessor::None => {
@@ -1185,6 +1468,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                             &[],
                             DemandKind::Validation(ValidationAccess::ReadGraph),
                             node,
+                            before,
                         );
                     }
                 }
@@ -1265,15 +1549,24 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
 
     fn drain_demands(&mut self) {
         loop {
-            while let Some((place, kind, node)) = self.work.pop_front() {
+            while let Some((place, kind, node, before)) = self.work.pop_front() {
                 count_index_work!(self.counts.reverse_visits += 1);
-                self.visit_place(place, kind, node);
+                self.visit_place(place, kind, node, before);
             }
-            let Some((value, path, kind, node)) = self.value_work.pop_front() else {
+            let Some((
+                ValueDemand {
+                    value,
+                    path,
+                    kind,
+                    before,
+                },
+                node,
+            )) = self.value_work.pop_front()
+            else {
                 break;
             };
             count_index_work!(self.counts.reverse_visits += 1);
-            self.visit_value(value, &path, kind, node);
+            self.visit_value(value, &path, kind, node, before);
         }
     }
 
@@ -1287,13 +1580,38 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             } else {
                 DemandKind::Cell
             };
-            self.observe(Observation::Place(place, kind), node);
+            self.observe(Observation::Place(place, kind), node, site);
             let cell_reach = DemandKind::Reach(ReachKind::Cell);
             match source {
                 Some(Input::Value(value)) => {
-                    self.observe(Observation::Value(value), node);
+                    self.observe(Observation::Value(value), node, site);
                     if retargets {
-                        self.demand_value(value, &[], cell_reach, node);
+                        self.demand_value(value, &[], cell_reach, node, site);
+                    }
+                    if let AssignmentSource::Place(source) =
+                        assignment_source(expressions, &place, value, false)
+                        && !source.projections.is_empty()
+                        && let Some(&formal) = self.parameter_indices.get(&source.root)
+                        && self.parameter_indices.contains_key(&place.root)
+                    {
+                        // A pin borrows the holder's origin without deciding
+                        // the holder's own wrapper role.
+                        let wrapper = EntryPort::Wrapper(formal);
+                        if !self.port_index.contains_key(&wrapper) {
+                            self.derivation_only_wrappers.insert(formal);
+                        }
+                        self.coordinate(wrapper, Some(node));
+                        // A projection is an edge coordinate when edited,
+                        // but a pin reads the holder's allocation itself.
+                        let projected = self.place_path(source, &[]);
+                        let (_, holder) = projected.path.split_last().expect("projected source");
+                        self.port(
+                            EntryPort::Value {
+                                parameter: formal,
+                                path: holder.into(),
+                            },
+                            Some(node),
+                        );
                     }
                 }
                 Some(Input::CallResult(call, slot)) => self.demand_call_result(
@@ -1303,7 +1621,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     cell_reach,
                     node,
                 ),
-                Some(Input::Member(_) | Input::Jump(_)) | None => {}
+                Some(Input::Member(_) | Input::Jump(_) | Input::IntrinsicResult) | None => {}
             }
         }
 
@@ -1315,27 +1633,29 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 } else {
                     ReachKind::Referent
                 };
-                self.demand_value(receiver, &[], DemandKind::Reach(kind), node);
+                self.demand_value(receiver, &[], DemandKind::Reach(kind), node, site);
                 if op.requires_mutable_receiver() {
-                    self.demand_value(receiver, &[CallField::Elem], DemandKind::Cell, node);
-                    self.demand_value(receiver, &[CallField::MapKey], DemandKind::Cell, node);
+                    self.demand_value(receiver, &[CallField::Elem], DemandKind::Cell, node, site);
+                    self.demand_value(receiver, &[CallField::MapKey], DemandKind::Cell, node, site);
                 }
                 if op == HirMapOp::Set {
                     for &argument in args {
-                        self.observe(Observation::Value(argument), node);
+                        self.observe(Observation::Value(argument), node, site);
                     }
                 }
             }
         }
 
-        for &(site, error, slot, value) in &self.snapshot.returns {
-            let node = self.site(site);
-            if let Some(&previous) = self.result_nodes.get(&(error, slot)) {
-                self.couple(previous, node);
-            } else {
-                self.result_nodes.insert((error, slot), node);
+        for &(site, error, values) in &self.snapshot.returns {
+            for (slot, &value) in values.iter().enumerate() {
+                let node = self.site(site);
+                if let Some(&previous) = self.result_nodes.get(&(error, slot)) {
+                    self.couple(previous, node);
+                } else {
+                    self.result_nodes.insert((error, slot), node);
+                }
+                self.observe(Observation::Value(value), node, site);
             }
-            self.observe(Observation::Value(value), node);
         }
     }
 
@@ -1381,6 +1701,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 self.place_path(place, &[]),
                 DemandKind::Validation(ValidationAccess::Replace),
                 node,
+                site,
             );
         }
         for (position, call) in self.snapshot.calls.iter().enumerate() {
@@ -1392,7 +1713,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     self.call_contracts[position].is_mutable(parameter),
                 );
                 let kind = DemandKind::Validation(usage.into());
-                self.demand_value(arg, &[], kind, node);
+                self.demand_value(arg, &[], kind, node, call.site);
             }
             if let CallTarget::Local(target) = call.target
                 && let Some(callee) = self.callees.get(target)
@@ -1413,29 +1734,36 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                             self.supports.couple(observer, other);
                         }
                     }
-                    self.demand_value(call.args[*parameter], path, access, observer);
+                    self.demand_value(call.args[*parameter], path, access, observer, call.site);
                 }
             }
         }
-        for &(_, op, receiver, args) in &self.snapshot.maps {
+        for &(site, op, receiver, args) in &self.snapshot.maps {
             let node = self.supports.insert();
             let usage =
                 CallStorage::for_map_op(op).argument_usage(0, op.requires_mutable_receiver());
-            self.demand_value(receiver, &[], DemandKind::Validation(usage.into()), node);
+            self.demand_value(
+                receiver,
+                &[],
+                DemandKind::Validation(usage.into()),
+                node,
+                site,
+            );
             for &arg in args {
-                self.demand_value(arg, &[], read, node);
+                self.demand_value(arg, &[], read, node, site);
             }
         }
         for block in &self.snapshot.blocks {
             let block = &self.checker.module.blocks[self.checker.block_index_by_id[block]];
-            for statement in &block.statements {
+            for (position, statement) in block.statements.iter().enumerate() {
+                let site = (block.id.0, position);
                 match statement.kind {
                     HirStatementKind::Write {
                         target: HirWriteTarget::DefineLocal(local),
                         value,
                     } if mutable_alias(local, value) => {
                         let node = self.supports.insert();
-                        self.demand_value(value, &[], mutate, node);
+                        self.demand_value(value, &[], mutate, node, site);
                     }
                     HirStatementKind::ReserveCallOperand { operand, .. } => {
                         // The operand itself is indexed with its dispatch
@@ -1447,7 +1775,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                             if indexes.peek().is_some() {
                                 let node = self.supports.insert();
                                 for index in indexes {
-                                    self.demand_value(index, &[], read, node);
+                                    self.demand_value(index, &[], read, node, site);
                                 }
                             }
                         }
@@ -1455,7 +1783,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     HirStatementKind::Call { .. } | HirStatementKind::MapOp { .. } => {}
                     _ => for_each_statement_read(expressions, statement, |value| {
                         let node = self.supports.insert();
-                        self.demand_value(value, &[], read, node);
+                        self.demand_value(value, &[], read, node, site);
                     }),
                 }
             }
@@ -1469,7 +1797,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             ) {
                 for_each_terminator_read(expressions, &block.terminator, |value| {
                     let node = self.supports.insert();
-                    self.demand_value(value, &[], read, node);
+                    self.demand_value(value, &[], read, node, (block.id.0, block.statements.len()));
                 });
             }
         }
@@ -1489,6 +1817,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 .push(operands.len());
             operands.push(MutableOperand {
                 value,
+                site,
                 deep: matches!(usage, PlaceUse::Mutate { deep: true }),
                 held,
             });
@@ -1681,7 +2010,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         // not for unrelated sequential writes or single-operand calls.
         let competing: BTreeSet<_> = pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
         for operand in competing {
-            let MutableOperand { value, deep, .. } = operands[operand];
+            let MutableOperand {
+                value, site, deep, ..
+            } = operands[operand];
             let node = self.supports.insert();
             self.acquisition_routes.insert(
                 operand,
@@ -1695,6 +2026,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 &[],
                 DemandKind::Validation(ValidationAccess::Acquire { operand, deep }),
                 node,
+                site,
             );
         }
         pairs
@@ -1706,7 +2038,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         site: IndexedSite,
         sources: impl Iterator<Item = StoreSource>,
     ) {
-        let destinations = self.store_destinations(place);
+        let destinations = self.store_destinations(place, site);
         if let InlineVec::One(place) = destinations {
             self.record_store_sources(place, site, sources);
         } else {
@@ -1723,73 +2055,102 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
     }
 
-    fn store_destinations(&mut self, place: IndexedPlace) -> InlineVec<IndexedPlace> {
-        let forwards_place = if place.path.is_empty() {
-            self.snapshot.aliases.contains_key(&place.local)
-        } else {
-            self.snapshot.definitions.contains_key(&place.local)
+    fn store_destinations(
+        &mut self,
+        place: IndexedPlace,
+        before: IndexedSite,
+    ) -> InlineVec<IndexedPlace> {
+        let Some(definitions) = self.store_definitions(&place) else {
+            return InlineVec::One(place);
         };
-        if !forwards_place {
+        if self.finite_prefix(self.checker.local_types[&place.local], &place.path)
+            != place.path.len()
+        {
+            return InlineVec::Empty;
+        }
+        let mut pending = InlineVec::Empty;
+        self.push_store_predecessors(&place, before, definitions, &mut pending);
+        if pending.is_empty() {
             return InlineVec::One(place);
         }
-        let mut destinations = InlineVec::Empty;
-        let mut pending = InlineVec::One(place);
-        let mut seen = FxHashSet::default();
-        while let Some(place) = pending.pop() {
+        let mut seen = FxHashSet::from_iter([(place.clone(), before)]);
+        let mut emitted = FxHashSet::from_iter([place.clone()]);
+        let mut destinations = InlineVec::One(place);
+        while let Some((place, before)) = pending.pop() {
             let prefix = self.finite_prefix(self.checker.local_types[&place.local], &place.path);
-            if prefix != place.path.len() || !seen.insert(place.clone()) {
+            if prefix != place.path.len() || !seen.insert((place.clone(), before)) {
                 continue;
             }
-            if place.path.is_empty() {
-                for &alias in self
-                    .snapshot
-                    .aliases
-                    .get(&place.local)
-                    .into_iter()
-                    .flatten()
-                {
-                    pending.push(self.place_path(alias, &[]));
-                }
-            } else {
-                for &(_, definition) in self
-                    .snapshot
-                    .definitions
-                    .get(&place.local)
-                    .into_iter()
-                    .flatten()
-                {
-                    match definition.predecessor(&place.path) {
-                        Some(ResultDemand::Value(value, path)) => {
-                            self.visit_store_places(value, path, &mut pending)
-                        }
-                        Some(ResultDemand::Place(place)) => pending.push(place),
-                        None => {
-                            let Input::CallResult(position, slot) = definition else {
-                                unreachable!("only call results need result routing");
-                            };
-                            self.visit_result_routes(
-                                position,
-                                slot,
-                                &place,
-                                |builder, actual, source, output, tail| {
-                                    // A result slot is not its source wrapper. A
-                                    // store beneath a forwarded allocation is.
-                                    if output.is_empty() && !tail.is_empty() {
-                                        builder.visit_store_places(
-                                            actual,
-                                            join_selectors(&source.input, tail),
-                                            &mut pending,
-                                        );
-                                    }
-                                },
-                            );
-                        }
-                    }
-                }
+            if let Some(definitions) = self.store_definitions(&place) {
+                self.push_store_predecessors(&place, before, definitions, &mut pending);
             }
-            destinations.push(place);
+            if emitted.insert(place.clone()) {
+                destinations.push(place);
+            }
         }
         destinations
+    }
+
+    fn store_definitions(
+        &self,
+        place: &IndexedPlace,
+    ) -> Option<&'a InlineVec<(DefinitionSite, Input)>> {
+        if place.path.is_empty() && !self.snapshot.alias_locals.contains_key(&place.local) {
+            return None;
+        }
+        self.snapshot.definitions.get(&place.local)
+    }
+
+    fn push_store_predecessors(
+        &mut self,
+        place: &IndexedPlace,
+        before: IndexedSite,
+        definitions: &InlineVec<(DefinitionSite, Input)>,
+        pending: &mut InlineVec<(IndexedPlace, IndexedSite)>,
+    ) {
+        if place.path.is_empty() {
+            for binding in self.reaching_bindings(place.local, before, definitions) {
+                if let BindingEvidence::Alias { acquisition, .. } = binding {
+                    let at = acquisition.source_use(before);
+                    pending.push((self.place_path(acquisition.source, &[]), at));
+                }
+            }
+            return;
+        }
+        for writer in self.place_writers(place.local, before, Some(definitions), false) {
+            let ReachingDefinition::Input(site, definition) = writer else {
+                continue;
+            };
+            let at = site.operation;
+            match definition.predecessor(&place.path) {
+                Some(ResultDemand::Value(value, path)) => {
+                    self.visit_store_places(value, path, |place| pending.push((place, at)));
+                }
+                Some(ResultDemand::Place(place)) => pending.push((place, at)),
+                None if matches!(definition, Input::IntrinsicResult) => {}
+                None => {
+                    let Input::CallResult(position, slot) = definition else {
+                        unreachable!("only call results need result routing");
+                    };
+                    self.visit_result_routes(
+                        position,
+                        slot,
+                        place,
+                        |builder, actual, source, output, tail| {
+                            // A result slot is not its source wrapper. A
+                            // store beneath a forwarded allocation is.
+                            if output.is_empty() && !tail.is_empty() {
+                                builder.visit_store_places(
+                                    actual,
+                                    join_selectors(&source.input, tail),
+                                    |place| pending.push((place, at)),
+                                );
+                            }
+                        },
+                    );
+                }
+            }
+        }
     }
 
     fn record_store_sources(
@@ -1813,12 +2174,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         &mut self,
         value: HirValueId,
         path: Box<[CallField]>,
-        destinations: &mut InlineVec<IndexedPlace>,
+        mut visit: impl FnMut(IndexedPlace),
     ) {
         let mut pending = InlineVec::One((value, path));
         while let Some((value, path)) = pending.pop() {
             match self.value_predecessor(value, &path) {
-                ValuePredecessor::Load(place) => destinations.push(place),
+                ValuePredecessor::Load(place) => visit(place),
                 ValuePredecessor::Selected(value, path) => pending.push((value, path)),
                 ValuePredecessor::Construction => {
                     // The selected cell belongs to this new aggregate; only a
@@ -1842,7 +2203,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             if let Some(source) = source
                 && (!place.projections.is_empty()
                     || self.parameter_indices.contains_key(&place.root)
-                    || self.snapshot.aliases.contains_key(&place.root))
+                    || self.snapshot.alias_locals.contains_key(&place.root))
             {
                 self.index_store(
                     self.place_path(place, &[]),
@@ -1879,7 +2240,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     let mut destinations = InlineVec::Empty;
                     // A write to the actual's own cell and one below its
                     // referent cross different construction edges.
-                    self.visit_store_places(actual, output.clone(), &mut destinations);
+                    self.visit_store_places(actual, output.clone(), |place| {
+                        destinations.push(place)
+                    });
                     for destination in destinations {
                         self.index_store(
                             destination,
@@ -1927,17 +2290,26 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         self.stores.insert(place.local, stores);
     }
 
-    fn demand_stored_sources(&mut self, place: &IndexedPlace, kind: DemandKind, node: usize) {
+    fn demand_stored_sources(
+        &mut self,
+        place: &IndexedPlace,
+        kind: DemandKind,
+        node: usize,
+        before: IndexedSite,
+    ) {
         if kind.writes() && place.path.is_empty() {
             return;
         }
         self.visit_stored_sources(place, |builder, site, input, _| {
+            if !builder.store_may_precede(site, before) {
+                return;
+            }
             if matches!(kind, DemandKind::Validation(_)) {
                 builder.connect_validation_site(node, site);
             } else {
                 builder.sites.entry(site).or_default().push(node);
             }
-            builder.demand_predecessor(input, kind, node);
+            builder.demand_predecessor(input, kind, node, site);
         });
     }
 
@@ -1947,9 +2319,8 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         group
     }
 
-    pub(super) fn collect_call_roots(&mut self) -> Result<(), BorrowCheckError> {
+    pub(super) fn collect_call_contracts(&mut self) -> Result<(), BorrowCheckError> {
         let checker = self.checker;
-        let expressions = &checker.module.expressions;
         let signatures = checker.call_signatures();
         for call in &self.snapshot.calls {
             self.call_contracts.push(signatures.resolve(
@@ -1958,6 +2329,13 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 &checker.diagnostics,
             )?);
         }
+        Ok(())
+    }
+
+    pub(super) fn collect_call_roots(&mut self) -> Result<(), BorrowCheckError> {
+        self.collect_call_contracts()?;
+        let checker = self.checker;
+        let expressions = &checker.module.expressions;
         for (position, call) in self.snapshot.calls.iter().enumerate() {
             if let CallTarget::Local(target) = call.target {
                 if let Some(callee) = self.callees.get(target) {
@@ -1977,7 +2355,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                             self.call_components.push((call.site, support, node));
                             node
                         });
-                        self.demand_value(actual, path, *kind, node);
+                        self.demand_value(actual, path, *kind, node, call.site);
                     }
                     for (&support, observations) in &callee.observations {
                         let Some(&node) = nodes.get(&support) else {
@@ -2002,6 +2380,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                                     path,
                                     DemandKind::Guard(group),
                                     node,
+                                    call.site,
                                 );
                             }
                         }
@@ -2042,7 +2421,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 for (index, (&actual, routes)) in call.args.iter().zip(&*inputs).enumerate() {
                     let writable = contract.is_mutable(index);
                     if writable {
-                        self.demand_value(actual, &[], DemandKind::Retarget, node);
+                        self.demand_value(actual, &[], DemandKind::Retarget, node, call.site);
                     }
                     for (ty, paths) in routes.iter() {
                         let allocation = is_heap(checker, *ty)?;
@@ -2056,9 +2435,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                             } else {
                                 DemandKind::Route
                             };
-                            self.demand_value(actual, path, kind, node);
+                            self.demand_value(actual, path, kind, node, call.site);
                             if writable && !path.is_empty() {
-                                self.demand_value(actual, path, DemandKind::Cell, node);
+                                self.demand_value(actual, path, DemandKind::Cell, node, call.site);
                             }
                         }
                     }
@@ -2074,13 +2453,13 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 let member_writes = call_member_writes(call.target);
                 if let Some(&receiver) = call.args.first() {
                     for &field in member_writes {
-                        self.demand_value(receiver, &[field], DemandKind::Cell, node);
+                        self.demand_value(receiver, &[field], DemandKind::Cell, node, call.site);
                     }
                 }
                 for (index, &actual) in call.args.iter().enumerate() {
                     if is_mutable(index) {
                         if member_writes.is_empty() {
-                            self.demand_value(actual, &[], DemandKind::Retarget, node);
+                            self.demand_value(actual, &[], DemandKind::Retarget, node, call.site);
                         }
                         if is_heap(self.checker, expressions.expression(actual).ty)? {
                             self.demand_value(
@@ -2088,23 +2467,26 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                                 &[],
                                 DemandKind::Reach(ReachKind::EntryStructure),
                                 node,
+                                call.site,
                             );
                         }
                     }
-                    self.demand_value(actual, &[], DemandKind::Value, node);
+                    self.demand_value(actual, &[], DemandKind::Value, node, call.site);
                 }
             }
         }
         Ok(())
     }
 
-    fn observe(&mut self, observation: Observation, node: usize) {
+    fn observe(&mut self, observation: Observation, node: usize, before: IndexedSite) {
         match observation {
             Observation::Place(place, kind) => {
                 let place = self.place_path(place, &[]);
-                self.demand_place(place, kind, node);
+                self.demand_place(place, kind, node, before);
             }
-            Observation::Value(value) => self.demand_value(value, &[], DemandKind::Value, node),
+            Observation::Value(value) => {
+                self.demand_value(value, &[], DemandKind::Value, node, before)
+            }
         }
     }
 
@@ -2373,7 +2755,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
     fn connect_local_accesses(&mut self) {
         // A local can carry a fresh component that has no entry port. A
         // whole-value observation must still be coupled to writes beneath it.
-        for ((place, demand), &node) in &self.local_nodes {
+        for ((place, demand), local) in &self.local_nodes {
             let related = if demand.writes() {
                 [
                     DemandKind::Value,
@@ -2398,9 +2780,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 for demand in related {
                     key.1 = demand;
                     count_index_work!(self.counts.access_incidences += 1);
-                    if let Some(&dependent) = self.local_nodes.get(&key) {
+                    if let Some(dependent) = self.local_nodes.get(&key) {
                         count_index_work!(self.counts.support_candidates += 1);
-                        self.supports.couple(node, dependent);
+                        self.supports.couple(local.node, dependent.node);
                     }
                 }
             }
@@ -2417,12 +2799,19 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             .snapshot
             .returns
             .iter()
-            .map(|&(_, error, slot, returned)| {
+            .flat_map(|&(site, error, values)| {
+                values
+                    .iter()
+                    .enumerate()
+                    .map(move |(slot, &returned)| (site, error, slot, returned))
+            })
+            .map(|(site, error, slot, returned)| {
                 (
                     StructuralOutput::Result((error, slot)),
                     expressions.expression(returned).ty,
                     ResultDemand::Value(returned, Box::default()),
                     Box::default(),
+                    site,
                 )
             })
             .collect();
@@ -2432,53 +2821,69 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 path: Box::default(),
             };
             let ty = self.checker.local_types[&local];
-            self.visit_stored_sources(&place, |_, _, demand, path| {
-                seeds.push((StructuralOutput::Store(parameter), ty, demand, path.into()));
+            self.visit_stored_sources(&place, |_, site, demand, path| {
+                seeds.push((
+                    StructuralOutput::Store(parameter),
+                    ty,
+                    demand,
+                    path.into(),
+                    site,
+                ));
             });
         }
-        for (boundary, result_type, input, path) in seeds {
-            work.push((input, path));
-            while let Some((demand, output)) = work.pop() {
+        for (boundary, result_type, input, path, site) in seeds {
+            work.push((input, path, site));
+            while let Some((demand, output, before)) = work.pop() {
                 count_index_work!(self.counts.reverse_visits += 1);
-                let (input_type, input) = match &demand {
-                    ResultDemand::Value(value, input) => (expressions.expression(*value).ty, input),
+                let (input_type, input, definitions, leaf) = match &demand {
+                    ResultDemand::Value(value, input) => {
+                        (expressions.expression(*value).ty, input, None, false)
+                    }
                     ResultDemand::Place(place) => {
-                        (self.checker.local_types[&place.local], &place.path)
+                        let definitions = self.snapshot.definitions.get(&place.local);
+                        (
+                            self.checker.local_types[&place.local],
+                            &place.path,
+                            definitions,
+                            definitions.is_none() && !self.stores.contains_key(&place.local),
+                        )
                     }
                 };
                 if self.finite_prefix(input_type, input) != input.len()
                     || self.finite_prefix(result_type, &output) != output.len()
-                    || !visited.insert((boundary, demand.clone(), output.clone()))
+                    || (!leaf
+                        && !visited.insert((boundary, demand.clone(), output.clone(), before)))
                 {
                     continue;
                 }
                 match demand {
                     ResultDemand::Place(place) => {
-                        if let Some(&parameter) = self.parameter_indices.get(&place.local) {
-                            sources
-                                .entry(boundary)
-                                .or_default()
-                                .0
-                                .entry(output.clone())
-                                .or_default()
-                                .insert(ResultSource {
-                                    parameter,
-                                    input: place.path.clone(),
-                                });
-                        }
-                        self.visit_stored_sources(&place, |_, _, demand, tail| {
-                            work.push((demand, join_selectors(&output, tail)));
-                        });
-                        for &(_, input) in self
-                            .snapshot
-                            .definitions
-                            .get(&place.local)
-                            .into_iter()
-                            .flatten()
-                        {
+                        let parameter = self.parameter_indices.get(&place.local).copied();
+                        let reaching = if leaf {
+                            // Entry leaves have no predecessor work to deduplicate.
+                            InlineVec::Empty
+                        } else {
+                            self.visit_stored_sources(&place, |builder, site, demand, tail| {
+                                if builder.store_may_precede(site, before) {
+                                    work.push((demand, join_selectors(&output, tail), site));
+                                }
+                            });
+                            self.place_writers(
+                                place.local,
+                                before,
+                                definitions,
+                                parameter.is_some(),
+                            )
+                        };
+                        let entry = leaf || reaching.contains(&ReachingDefinition::Entry);
+                        for writer in reaching {
+                            let ReachingDefinition::Input(site, input) = writer else {
+                                continue;
+                            };
+                            let site = site.operation;
                             count_index_work!(self.counts.reverse_visits += 1);
                             if let Some(actual) = input.predecessor(&place.path) {
-                                work.push((actual, output.clone()));
+                                work.push((actual, output.clone(), site));
                             } else if let Input::CallResult(position, slot) = input {
                                 let call = &self.snapshot.calls[position];
                                 if slot == Some(0)
@@ -2490,6 +2895,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                                             join_selectors(&[CallField::Elem], &place.path),
                                         ),
                                         output.clone(),
+                                        call.site,
                                     ));
                                 } else if matches!(
                                     self.call_contracts[position].returns(),
@@ -2506,20 +2912,33 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                                                     join_selectors(&source.input, input_tail),
                                                 ),
                                                 join_selectors(&output, output_tail),
+                                                site,
                                             ));
                                         },
                                     );
                                 }
                             }
                         }
+                        if entry && let Some(parameter) = parameter {
+                            sources
+                                .entry(boundary)
+                                .or_default()
+                                .0
+                                .entry(output)
+                                .or_default()
+                                .insert(ResultSource {
+                                    parameter,
+                                    input: place.path,
+                                });
+                        }
                     }
                     ResultDemand::Value(value, input) => {
                         match self.value_predecessor(value, &input) {
                             ValuePredecessor::Load(place) => {
-                                work.push((ResultDemand::Place(place), output))
+                                work.push((ResultDemand::Place(place), output, before))
                             }
                             ValuePredecessor::Selected(source, input) => {
-                                work.push((ResultDemand::Value(source, input), output));
+                                work.push((ResultDemand::Value(source, input), output, before));
                             }
                             ValuePredecessor::Construction => {
                                 let selected = input.split_first();
@@ -2532,7 +2951,11 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                                         } else {
                                             (Box::default(), join_selectors(&output, &[selector]))
                                         };
-                                        work.push((ResultDemand::Value(child, input), output));
+                                        work.push((
+                                            ResultDemand::Value(child, input),
+                                            output,
+                                            before,
+                                        ));
                                     },
                                 );
                             }
@@ -2543,6 +2966,14 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             }
         }
         sources
+    }
+
+    // The indexing marginal includes possibly aliasing projected stores. A
+    // non-recurring block cannot observe one of its own later operations.
+    fn store_may_precede(&self, site: IndexedSite, before: IndexedSite) -> bool {
+        site.0 != before.0
+            || site.1 < before.1
+            || self.transfer.recurring.contains(&BlockId(site.0))
     }
 
     fn finite_prefix(&mut self, mut ty: TypeId, path: &[CallField]) -> usize {
@@ -2615,6 +3046,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         mut self,
         transfer: Rc<SparseTransferIndex>,
         dependencies_acyclic: bool,
+        author: bool,
     ) -> SparseFunction {
         let boundary_sources = self.collect_result_sources();
         self.drain_demands();
@@ -2689,7 +3121,11 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             .iter()
             .enumerate()
             .filter_map(|(port, entry)| match *entry {
-                EntryPort::Wrapper(parameter) => Some((PortId(port as u32), parameter)),
+                EntryPort::Wrapper(parameter)
+                    if !self.derivation_only_wrappers.contains(&parameter) =>
+                {
+                    Some((PortId(port as u32), parameter))
+                }
                 _ => None,
             })
             .collect();
@@ -2776,8 +3212,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 SupportId(u32::try_from(support_indices.len()).expect("HIR support capacity"));
             *support_indices.entry(root).or_insert(next)
         };
-        let envelope = self
-            .envelope
+        let envelope = std::mem::take(&mut self.envelope)
             .into_iter()
             .map(|(key, node)| (key, support_of(node)))
             .collect();
@@ -2810,13 +3245,11 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
         #[cfg(test)]
         let conditional_supports = conditional.into_iter().map(&mut support_of).collect();
-        let result_supports: BTreeMap<_, _> = self
-            .result_nodes
+        let result_supports: BTreeMap<_, _> = std::mem::take(&mut self.result_nodes)
             .into_iter()
             .map(|(slot, node)| (slot, support_of(node)))
             .collect();
-        let mut reach_sites: InlineVec<_> = self
-            .reach_sites
+        let mut reach_sites: InlineVec<_> = std::mem::take(&mut self.reach_sites)
             .into_iter()
             .map(|((block, position), node)| {
                 let orders = &transfer.blocks[&BlockId(block)];
@@ -2834,7 +3267,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             .map(|(order, node)| (order, support_of(node)))
             .collect();
         let mut call_components = BTreeMap::<_, BTreeMap<usize, Vec<SupportId>>>::new();
-        for ((block, position), callee, node) in self.call_components {
+        for ((block, position), callee, node) in std::mem::take(&mut self.call_components) {
             call_components
                 .entry((support_of(node), BlockId(block)))
                 .or_default()
@@ -3001,6 +3434,18 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 .identities
                 .push(predicate);
         }
+        let authored = if author {
+            self.author(
+                support_count,
+                &port_supports,
+                &result_supports,
+                &observations,
+            )
+        } else {
+            AuthoredEvidence::Pending
+        };
+        #[cfg(any(test, feature = "benchmark_counters"))]
+        self.record_authored_coverage(&authored, None);
         let call_routes = self
             .snapshot
             .calls
@@ -3048,10 +3493,97 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             transfer,
             envelope,
             boundary_sources,
+            authored,
             call_routes,
             structural_call_reach,
             total,
             dependencies_acyclic,
+        }
+    }
+
+    pub(super) fn author_frozen(
+        mut self,
+        index: &SparseFunction,
+        #[cfg(test)] counts: &mut IndexCounts,
+    ) -> AuthoredEvidence {
+        #[cfg(test)]
+        {
+            self.counts.index_builds = 0;
+        }
+        self.ports.clone_from(&index.ports);
+        let evidence = self.author(
+            index.support_count,
+            &index.port_supports,
+            &index.result_supports,
+            &index.observations,
+        );
+        #[cfg(any(test, feature = "benchmark_counters"))]
+        self.record_authored_coverage(&evidence, Some(index));
+        #[cfg(feature = "benchmark_counters")]
+        self.counts.record(0);
+        #[cfg(test)]
+        {
+            *counts = self.counts;
+        }
+        evidence
+    }
+
+    fn author(
+        &mut self,
+        support_count: usize,
+        owners: &[SupportId],
+        results: &BTreeMap<(bool, usize), SupportId>,
+        observations: &BTreeMap<SupportId, EntryObservations>,
+    ) -> AuthoredEvidence {
+        #[cfg(test)]
+        {
+            self.counts.authored_builds += 1;
+        }
+        self.exact_entry_authority(support_count, owners, results, observations)
+            .map_or(AuthoredEvidence::Unsupported, AuthoredEvidence::Supported)
+    }
+
+    #[cfg(any(test, feature = "benchmark_counters"))]
+    fn record_authored_coverage(
+        &mut self,
+        evidence: &AuthoredEvidence,
+        prior: Option<&SparseFunction>,
+    ) {
+        let AuthoredEvidence::Supported(new) = evidence else {
+            return;
+        };
+        let previous = prior.and_then(|index| match &index.authored {
+            AuthoredEvidence::Supported(declaration) => Some((index, declaration)),
+            AuthoredEvidence::Pending | AuthoredEvidence::Unsupported => None,
+        });
+        for (outcome, components) in new.boundary.iter().enumerate() {
+            for component in components {
+                let earlier = previous.and_then(|(index, declaration)| {
+                    declaration.boundary[outcome]
+                        .binary_search_by(|earlier| earlier.supports.cmp(&component.supports))
+                        .ok()
+                        .map(|i| (index, &declaration.boundary[outcome][i]))
+                });
+                for witness in &component.alternatives {
+                    let known = earlier.and_then(|(index, earlier)| {
+                        earlier
+                            .alternatives
+                            .binary_search_by(|candidate| candidate.post.cmp(&witness.post))
+                            .ok()
+                            .map(|i| (index, &earlier.alternatives[i].condition))
+                    });
+                    // Count newly covered symbolic regions for this complete
+                    // post, not work-list keys or its individual predicates.
+                    self.counts.joint_coverage += match known {
+                        Some((index, known)) if *known != witness.condition => witness
+                            .condition
+                            .subtract_reach(known, &index.ports, &index.congruence)
+                            .len(),
+                        Some(_) => 0,
+                        None => 1,
+                    };
+                }
+            }
         }
     }
 
@@ -3128,7 +3660,13 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     // keep those selections joint in the caller.
                     for (&(parameter, _, _), support) in &callee.envelope {
                         if let Some(&node) = nodes.get(support) {
-                            self.demand_value(call.args[parameter], &[], DemandKind::Route, node);
+                            self.demand_value(
+                                call.args[parameter],
+                                &[],
+                                DemandKind::Route,
+                                node,
+                                call.site,
+                            );
                         }
                     }
                     for stage in self
@@ -3166,7 +3704,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             // A call can retain storage or a loan through an operand even
             // when that route has no candidate equality predicate.
             for &actual in call.args {
-                self.demand_value(actual, &[], DemandKind::Route, node);
+                self.demand_value(actual, &[], DemandKind::Route, node, call.site);
             }
             for stage in self
                 .call_operand_schedule(call)
@@ -3196,7 +3734,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             CallOperandStageKind::ProjectedPin => DemandKind::Cell,
             _ => DemandKind::Value,
         };
-        self.demand_value(stage.presentation, &[], demand, node);
+        self.demand_value(stage.presentation, &[], demand, node, site);
     }
 
     fn connect_control(&mut self, #[cfg(test)] conditional: &mut Vec<usize>) {
@@ -3304,8 +3842,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             for &node in &affected[1..] {
                 self.couple(first, node);
             }
+            let site = (block.0, branch_block.statements.len());
             if let HirTerminator::If { condition, .. } = term {
-                self.demand_value(*condition, &[], DemandKind::Value, first);
+                self.demand_value(*condition, &[], DemandKind::Value, first, site);
                 let expression = self.checker.module.expressions.expression(*condition);
                 if let HirExpressionKind::Load(place) = expression.kind {
                     let key = self.place_path(place, &[]);
@@ -3328,6 +3867,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                         },
                         DemandKind::Value,
                         first,
+                        site,
                     );
                 }
             }

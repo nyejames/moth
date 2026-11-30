@@ -195,6 +195,22 @@ pub(crate) enum FrontendCounter {
     BorrowIndexSupportCandidates,
     #[cfg(feature = "benchmark_counters")]
     BorrowIndexReverseVisits,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowIndexWriterLookups,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowIndexWriterEdges,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowIndexWriterIdentities,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowIndexBindingAttempts,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowIndexBindingEvidence,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowIndexJointAttempts,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowIndexJointEvidence,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowIndexJointCoverage,
     BorrowArgumentPlansScanned,
     BorrowOptionalTransferCandidatesBeforeEligibility,
     BorrowOptionalTransferCandidatesAfterEligibility,
@@ -520,6 +536,14 @@ mod detailed {
     static BORROW_INDEX_COMPATIBILITY_CANDIDATES: AtomicUsize = AtomicUsize::new(0);
     static BORROW_INDEX_SUPPORT_CANDIDATES: AtomicUsize = AtomicUsize::new(0);
     static BORROW_INDEX_REVERSE_VISITS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_INDEX_WRITER_LOOKUPS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_INDEX_WRITER_EDGES: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_INDEX_WRITER_IDENTITIES: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_INDEX_BINDING_ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_INDEX_BINDING_EVIDENCE: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_INDEX_JOINT_ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_INDEX_JOINT_EVIDENCE: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_INDEX_JOINT_COVERAGE: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ARGUMENT_PLANS_SCANNED: AtomicUsize = AtomicUsize::new(0);
     static BORROW_OPTIONAL_TRANSFER_CANDIDATES_BEFORE_ELIGIBILITY: AtomicUsize =
         AtomicUsize::new(0);
@@ -841,6 +865,14 @@ mod detailed {
             FrontendCounter::BorrowIndexCompatibilityCandidates,
             FrontendCounter::BorrowIndexSupportCandidates,
             FrontendCounter::BorrowIndexReverseVisits,
+            FrontendCounter::BorrowIndexWriterLookups,
+            FrontendCounter::BorrowIndexWriterEdges,
+            FrontendCounter::BorrowIndexWriterIdentities,
+            FrontendCounter::BorrowIndexBindingAttempts,
+            FrontendCounter::BorrowIndexBindingEvidence,
+            FrontendCounter::BorrowIndexJointAttempts,
+            FrontendCounter::BorrowIndexJointEvidence,
+            FrontendCounter::BorrowIndexJointCoverage,
             FrontendCounter::BorrowArgumentPlansScanned,
             FrontendCounter::BorrowOptionalTransferCandidatesBeforeEligibility,
             FrontendCounter::BorrowOptionalTransferCandidatesAfterEligibility,
@@ -1183,6 +1215,14 @@ mod detailed {
             }
             FrontendCounter::BorrowIndexSupportCandidates => &BORROW_INDEX_SUPPORT_CANDIDATES,
             FrontendCounter::BorrowIndexReverseVisits => &BORROW_INDEX_REVERSE_VISITS,
+            FrontendCounter::BorrowIndexWriterLookups => &BORROW_INDEX_WRITER_LOOKUPS,
+            FrontendCounter::BorrowIndexWriterEdges => &BORROW_INDEX_WRITER_EDGES,
+            FrontendCounter::BorrowIndexWriterIdentities => &BORROW_INDEX_WRITER_IDENTITIES,
+            FrontendCounter::BorrowIndexBindingAttempts => &BORROW_INDEX_BINDING_ATTEMPTS,
+            FrontendCounter::BorrowIndexBindingEvidence => &BORROW_INDEX_BINDING_EVIDENCE,
+            FrontendCounter::BorrowIndexJointAttempts => &BORROW_INDEX_JOINT_ATTEMPTS,
+            FrontendCounter::BorrowIndexJointEvidence => &BORROW_INDEX_JOINT_EVIDENCE,
+            FrontendCounter::BorrowIndexJointCoverage => &BORROW_INDEX_JOINT_COVERAGE,
             FrontendCounter::BorrowArgumentPlansScanned => &BORROW_ARGUMENT_PLANS_SCANNED,
             FrontendCounter::BorrowOptionalTransferCandidatesBeforeEligibility => {
                 &BORROW_OPTIONAL_TRANSFER_CANDIDATES_BEFORE_ELIGIBILITY
@@ -1667,6 +1707,14 @@ mod detailed {
             }
             FrontendCounter::BorrowIndexSupportCandidates => "borrow_index_support_candidates",
             FrontendCounter::BorrowIndexReverseVisits => "borrow_index_reverse_visits",
+            FrontendCounter::BorrowIndexWriterLookups => "borrow_index_writer_lookups",
+            FrontendCounter::BorrowIndexWriterEdges => "borrow_index_writer_edges",
+            FrontendCounter::BorrowIndexWriterIdentities => "borrow_index_writer_identities",
+            FrontendCounter::BorrowIndexBindingAttempts => "borrow_index_binding_attempts",
+            FrontendCounter::BorrowIndexBindingEvidence => "borrow_index_binding_evidence",
+            FrontendCounter::BorrowIndexJointAttempts => "borrow_index_joint_attempts",
+            FrontendCounter::BorrowIndexJointEvidence => "borrow_index_joint_evidence",
+            FrontendCounter::BorrowIndexJointCoverage => "borrow_index_joint_coverage",
             FrontendCounter::BorrowArgumentPlansScanned => "borrow_argument_plans_scanned",
             FrontendCounter::BorrowOptionalTransferCandidatesBeforeEligibility => {
                 "borrow_optional_transfer_candidates_before_eligibility"

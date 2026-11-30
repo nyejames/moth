@@ -36,6 +36,13 @@ impl<'a> CallSemantics<'a> {
     pub(super) fn returns(&self) -> CallReturns<'a> {
         self.call.returns()
     }
+
+    pub(super) fn user_summary(&self) -> Option<&'a PublicCallSummary> {
+        match self.call {
+            BorrowedCall::User(summary) => Some(summary),
+            BorrowedCall::Host(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

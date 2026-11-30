@@ -2636,6 +2636,27 @@ result = sample(true) catch then 0
 }
 
 #[test]
+fn fixed_numeric_range_fixture_converges_through_live_and_backedge_replay() {
+    const SOURCE: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/cases/fixed_numeric_range_runtime/input/@entry.moth",
+    ));
+    let (outcome, warnings) = compile_owned_service_fixture(SOURCE, false, &[]);
+    let CompilationOutcome::Success {
+        value: frontend, ..
+    } = outcome
+    else {
+        panic!("fixed numeric ranges must complete the production frontend");
+    };
+    assert!(frontend.successful_module_views().any(|module| {
+        let hir = &module.executable.hir;
+        hir.start_function
+            .is_some_and(|entry| hir.functions.iter().any(|function| function.id == entry))
+    }));
+    assert_final_allocation_facts_match_cold(&frontend, warnings.string_table());
+}
+
+#[test]
 fn forward_ordered_base_sidecar_chain_extracts_without_revisits() {
     const SOURCE: &str = "top |value I32| -> I32:\n    return middle(\"tag\", value)\n;\n\
         middle type T |tag T, value I32| -> I32:\n    return leaf(value)\n;\n\

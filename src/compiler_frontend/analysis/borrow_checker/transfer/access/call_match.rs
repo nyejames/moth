@@ -8,7 +8,10 @@ use super::super::call_publication::{
     BindingEdit, CapturedBinding, CapturedDerivation, CapturedEdit, CapturedPost, CapturedResult,
     CorrelatedResultViews, union_optional_roots, weaken_product_collisions,
 };
-use super::super::{BorrowTransferContext, PermissionSink};
+use super::super::{
+    BorrowTransferContext, PermissionSink, ReplayEntry, ReplayReach, SparsePermissionPrerequisite,
+    SparsePermissions,
+};
 use super::CallTransferContext;
 use super::call_capture::{
     CallMatchSite, CallerMatch, EntryCapture, ReachLayout, ReachTypes, allocation_alt,
@@ -97,6 +100,177 @@ pub(super) fn match_call_actuals(
     )
 }
 
+/// Substitute through the original actuals, before a tuple narrows them.
+/// A test can disappear only when an observation or caller premise settles it.
+pub(super) fn project_matched_path(
+    input: &impl MatchInput,
+    replay: &ReplayEntry<'_>,
+    path: impl IntoIterator<Item = typed::guard::Literal>,
+) -> Result<ReplayReach, InfrastructureFailure> {
+    use typed::guard::IdentityKind::{Allocation, Cell, Wrapper};
+    use typed::guard::Predicate::{DerivedFrom, Equal, Role, Writable};
+    use typed::lane::Lane;
+
+    let wrapper = |port| {
+        let actual = input.entry(port)?;
+        match actual.wrappers.as_slice() {
+            [id] if actual.wrapper_coverage == Some(Coverage::Complete) => {
+                replay.wrappers.get(id).copied()
+            }
+            _ => None,
+        }
+    };
+    let route = |port| {
+        input
+            .entry(port)?
+            .route_wrapper
+            .and_then(|id| replay.wrappers.get(&id).copied())
+            .or_else(|| wrapper(port))
+    };
+    let cell = |port| {
+        let address = input.entry(port)?.address.as_ref()?;
+        let cell = address.definite()?;
+        if let CellId::Projected(_, key) = cell
+            && let [view] = address.holder_views()
+            && let Some(holder) = replay.views.get(view)
+        {
+            return replay.edges.get(&(*holder, key)).copied();
+        }
+        replay.cells.get(&cell).copied().flatten()
+    };
+    let allocation = |port| {
+        let actual = input.entry(port)?;
+        if actual.allocation_coverage != Some(Coverage::Complete) || actual.value.values.is_empty()
+        {
+            return None;
+        }
+        let entry_value = |port| {
+            replay
+                .entry_values
+                .binary_search_by_key(&port, |(id, _)| *id)
+                .ok()
+                .map(|index| &replay.entry_values[index].1)
+        };
+        let matches_members = |entry: &EntryCapture| {
+            entry.allocation_coverage == Some(Coverage::Complete)
+                && actual.value.values.iter().map(|value| value.id).eq(entry
+                    .value
+                    .values
+                    .iter()
+                    .map(|value| value.id))
+        };
+        let matches_occurrence = |entry: &EntryCapture| {
+            actual.value.views == entry.value.views && matches_members(entry)
+        };
+        let matches_address = |entry: &EntryCapture| {
+            let Some((actual, entry)) = actual.address.as_ref().zip(entry.address.as_ref()) else {
+                return false;
+            };
+            !actual.cells().is_empty()
+                && actual.may_coverage() == Coverage::Complete
+                && entry.may_coverage() == Coverage::Complete
+                && actual.cells() == entry.cells()
+                && actual.holder_views() == entry.holder_views()
+        };
+        if let Some(scope) = actual.scoped_entry_value {
+            // An unchanged whole shared load names the formal and selector
+            // directly. It needs no reverse lookup, even when another formal
+            // shares its physical address, but must still match that occurrence.
+            let entry = entry_value(scope)?;
+            return (matches_address(entry) && matches_occurrence(entry)).then_some(scope);
+        }
+        let direct = match (
+            actual.value.views.as_slice(),
+            actual.value.values.as_slice(),
+        ) {
+            ([view], _) => replay
+                .views
+                .get(view)
+                .copied()
+                .filter(|&port| entry_value(port).is_some_and(matches_occurrence)),
+            ([], [value]) if input.state().alloc_singular(value.id) => replay
+                .allocations
+                .get(&value.id)
+                .copied()
+                .flatten()
+                .filter(|&port| entry_value(port).is_some_and(matches_members)),
+            _ => None,
+        };
+        direct.or_else(|| {
+            // A collapsed cell can name the whole entry occurrence, not a
+            // member or an arbitrary coordinate sharing the same address.
+            let [cell] = actual.address.as_ref()?.cells() else {
+                return None;
+            };
+            let (port, entry) = replay
+                .entry_values
+                .get(replay.value_cells.get(cell).copied().flatten()?)?;
+            (matches_address(entry) && matches_occurrence(entry)).then_some(*port)
+        })
+    };
+    let project = |predicate| {
+        Some(match predicate {
+            Equal(kind, left, right) => {
+                let (left, right) = match kind {
+                    Allocation => (allocation(left)?, allocation(right)?),
+                    Wrapper => (wrapper(left)?, wrapper(right)?),
+                    Cell => (cell(left)?, cell(right)?),
+                };
+                if left == right {
+                    // Multiple family occurrences can share one coordinate.
+                    return None;
+                }
+                Equal(kind, left.min(right), left.max(right))
+            }
+            Role(port, role) => {
+                let port = route(port)?;
+                if !matches!(replay.ports[port.0 as usize], typed::EntryPort::Wrapper(_)) {
+                    return None;
+                }
+                Role(port, role)
+            }
+            Writable(port) => Writable(
+                route(port)
+                    .or_else(|| cell(port))
+                    .or_else(|| allocation(port))?,
+            ),
+            DerivedFrom(value, holder) => DerivedFrom(
+                allocation(value)
+                    .or_else(|| cell(value))
+                    .or_else(|| route(value))?,
+                wrapper(holder)?,
+            ),
+        })
+    };
+    let mut literals = InlineVec::Empty;
+    let mut unknown = false;
+    for (predicate, truth) in path {
+        match observe_typed_guard(input, predicate)? {
+            Some(actual) if actual == truth => continue,
+            Some(_) => return Ok(ReplayReach::Condition(Lane::Bottom)),
+            None => {}
+        }
+        let Some(projected) = project(predicate) else {
+            unknown = true;
+            continue;
+        };
+        match replay.facts.meaning(projected) {
+            Some(actual) if actual == truth => {}
+            Some(_) => return Ok(ReplayReach::Condition(Lane::Bottom)),
+            None => literals.push((projected, truth)),
+        }
+    }
+    let condition = ReplayReach::guard(literals);
+    if !unknown {
+        return Ok(condition);
+    }
+    let unresolved = match condition {
+        ReplayReach::Condition(lane) => ReplayReach::unresolved(lane),
+        _ => ReplayReach::Unknown,
+    };
+    Ok(replay.extend(&ReplayReach::Any, unresolved))
+}
+
 pub(super) fn account_permissions(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     facts: &typed::TypedCallAllocationFacts,
@@ -125,9 +299,17 @@ pub(super) fn account_permissions(
     let projection = input.projected_call;
     if let Some(projection) = projection {
         for condition in &projection.observed {
-            if returns_in_presentation(&matched, &[condition], true, None)? {
-                input.stats.returning_conditions.insert(condition.clone());
-            }
+            let caller = if let Some(entry) = input.event_entry {
+                project_call_reach(&matched, entry, condition, true)?
+            } else if returns_in_presentation(&matched, &[condition], true, None)? {
+                ReplayReach::Any
+            } else {
+                continue;
+            };
+            input
+                .stats
+                .returning_conditions
+                .insert(condition.clone(), caller);
         }
     }
     for (index, requirement) in facts.permissions.iter().enumerate() {
@@ -158,23 +340,22 @@ pub(super) fn account_permissions(
         {
             continue;
         }
-        let mut conditioned = BTreeSet::new();
-        let mut permissions = input.permissions.as_mut().map(|(entries, targets)| {
-            (
-                *entries,
-                if foreign.is_some() {
-                    &mut conditioned
-                } else {
-                    &mut **targets
-                },
-            )
-        });
+        let mut permissions = input
+            .permissions
+            .as_mut()
+            .map(|(entries, targets)| (*entries, &mut **targets));
+        let mut recording = PermissionRecording {
+            replay: input.event_entry,
+            foreign,
+            conditioned: &mut input.stats.conditioned_permissions,
+        };
         visit_permission_restrictions(
             &matched,
             &facts.ports,
             requirement,
             &mut layout,
             &mut permissions,
+            Some(&mut recording),
             |port, actor, restriction| {
                 if input.validation.is_some() {
                     let parameter = port.parameter(&facts.ports);
@@ -187,14 +368,6 @@ pub(super) fn account_permissions(
                 }
             },
         )?;
-        if let Some(prefix) = foreign.filter(|_| !conditioned.is_empty()) {
-            input
-                .stats
-                .conditioned_permissions
-                .entry(prefix.clone())
-                .or_default()
-                .append(&mut conditioned);
-        }
     }
     if let Some((_, parameter, actor, restriction)) = first_error {
         let issue = site
@@ -266,6 +439,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn entry_contract_adm
             requirement,
             &mut layout,
             &mut None,
+            None,
             |_, _, _| restricted = true,
         )?;
         if restricted {
@@ -275,17 +449,34 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn entry_contract_adm
     Ok(true)
 }
 
+struct PermissionRecording<'a, 'entry> {
+    replay: Option<&'a ReplayEntry<'entry>>,
+    foreign: Option<&'a typed::lane::Lane>,
+    conditioned: &'a mut SparsePermissions,
+}
+
 fn visit_permission_restrictions(
     matched: &CallerMatch<'_, '_>,
     ports: &[typed::EntryPort],
     requirement: &typed::PermissionRequirement,
     layout: &mut Option<std::rc::Rc<ReachTypes>>,
     permissions: &mut PermissionSink<'_>,
+    mut recording: Option<&mut PermissionRecording<'_, '_>>,
     mut restricted: impl FnMut(typed::PortId, Option<usize>, Restriction),
 ) -> Result<(), BorrowCheckError> {
     use super::operands::{record_cells, record_projected_holder, record_referents};
     use typed::PermissionTarget;
-    visit_permission_presentations(matched, requirement, |presentation| {
+    let replay = recording.as_ref().and_then(|record| record.replay);
+    visit_permission_presentations(matched, requirement, replay, |presentation, reach| {
+        if reach.impossible() {
+            return Ok(());
+        }
+        let foreign = recording.as_ref().and_then(|record| record.foreign);
+        let mut targets = BTreeSet::new();
+        let mut sink = permissions.as_mut().map(|(entries, direct)| match reach {
+            ReplayReach::Any if foreign.is_none() => (*entries, &mut **direct),
+            _ => (*entries, &mut targets),
+        });
         for &port in requirement.target.roots() {
             let projected = project_permission_entry(presentation, ports, port)?;
             let entry = required(projected.as_ref().or_else(|| presentation.entry(port)))?;
@@ -296,7 +487,7 @@ fn visit_permission_restrictions(
                     record_cells(
                         matched.context,
                         matched.state,
-                        permissions,
+                        &mut sink,
                         address.cells(),
                         address.holder_views(),
                         ty,
@@ -308,7 +499,7 @@ fn visit_permission_restrictions(
                         record_projected_holder(
                             matched.context,
                             matched.state,
-                            permissions,
+                            &mut sink,
                             address,
                             ty,
                         )?;
@@ -316,7 +507,7 @@ fn visit_permission_restrictions(
                     record_referents(
                         matched.context,
                         matched.state,
-                        permissions,
+                        &mut sink,
                         &entry.value.values,
                         &entry.value.views,
                         ty,
@@ -337,13 +528,26 @@ fn visit_permission_restrictions(
                         layout.as_deref().unwrap(),
                         bound,
                         entry,
-                        permissions,
+                        &mut sink,
                     )?
                 }
             };
             if let Some(restriction) = restriction {
                 restricted(port, entry.authority.actor, restriction);
             }
+        }
+        if !targets.is_empty()
+            && let Some(recording) = &mut recording
+        {
+            let key = SparsePermissionPrerequisite {
+                local: reach,
+                foreign: foreign.cloned(),
+            };
+            recording
+                .conditioned
+                .entry(key)
+                .or_default()
+                .append(&mut targets);
         }
         Ok(())
     })
@@ -352,7 +556,8 @@ fn visit_permission_restrictions(
 fn visit_permission_presentations<I: MatchInput, E: From<InfrastructureFailure>>(
     input: &I,
     requirement: &typed::PermissionRequirement,
-    mut visit: impl FnMut(&GuardPresentation<'_, I>) -> Result<(), E>,
+    replay: Option<&ReplayEntry<'_>>,
+    mut visit: impl FnMut(&GuardPresentation<'_, I>, ReplayReach) -> Result<(), E>,
 ) -> Result<(), E> {
     let guard = requirement.guard.literals();
     for &(predicate, truth) in guard {
@@ -362,7 +567,12 @@ fn visit_permission_presentations<I: MatchInput, E: From<InfrastructureFailure>>
     }
     let Some(prefix) = &requirement.prefix else {
         if let Some(presentation) = guard_presentation(input, guard, &[], false)? {
-            visit(&presentation)?;
+            let reach = if let Some(replay) = replay {
+                project_matched_path(input, replay, guard.iter().copied())?
+            } else {
+                ReplayReach::Any
+            };
+            visit(&presentation, reach)?;
         }
         return Ok(());
     };
@@ -372,8 +582,17 @@ fn visit_permission_presentations<I: MatchInput, E: From<InfrastructureFailure>>
     let mut factors = vec![&local];
     prefix.visit_factors(|factor| factors.push(factor));
     let groups = substituted_guard_groups(input, &factors, requirement.target.roots())?;
+    let mut foreign = ReplayReach::Any;
     for group in &groups[1..] {
-        if !returns_in_presentation(input, group, false, None)? {
+        if let Some(replay) = replay {
+            let Some(reach) = project_matching_reach(input, replay, group, false, None)? else {
+                return Ok(());
+            };
+            foreign = replay.extend(&foreign, reach);
+            if matches!(foreign, ReplayReach::Condition(typed::lane::Lane::Bottom)) {
+                return Ok(());
+            }
+        } else if !returns_in_presentation(input, group, false, None)? {
             return Ok(());
         }
     }
@@ -386,7 +605,13 @@ fn visit_permission_presentations<I: MatchInput, E: From<InfrastructureFailure>>
         |predicate| Ok::<_, E>(observe_typed_guard(input, predicate)?),
         |path| {
             if let Some(presentation) = guard_presentation(input, path, &[], false)? {
-                visit(&presentation)?;
+                let reach = if let Some(replay) = replay {
+                    let local = project_matched_path(input, replay, path.iter().copied())?;
+                    replay.extend(&foreign, local)
+                } else {
+                    ReplayReach::Any
+                };
+                visit(&presentation, reach)?;
             }
             Ok(())
         },
@@ -400,7 +625,7 @@ fn joint_guard_group<'a>(group: &[&'a typed::lane::Lane]) -> Cow<'a, typed::lane
     }
 }
 
-fn returns_in_presentation(
+pub(super) fn returns_in_presentation(
     input: &impl MatchInput,
     factors: &[&typed::lane::Lane],
     sparse: bool,
@@ -446,6 +671,77 @@ fn returns_in_presentation(
         Err(None) => Ok(true),
         Err(Some(error)) => Err(error),
     }
+}
+
+pub(super) fn project_call_reach(
+    input: &impl MatchInput,
+    replay: &ReplayEntry<'_>,
+    lane: &typed::lane::Lane,
+    sparse: bool,
+) -> Result<ReplayReach, InfrastructureFailure> {
+    use typed::lane::Lane;
+    if let Some(returns) = lane.structural_reach() {
+        return Ok(if returns {
+            ReplayReach::Any
+        } else {
+            ReplayReach::Condition(Lane::Bottom)
+        });
+    }
+    let mut factors = Vec::new();
+    lane.visit_factors(|factor| factors.push(factor));
+    let mut reach = ReplayReach::Any;
+    for group in substituted_guard_groups(input, &factors, &[])? {
+        let Some(next) = project_matching_reach(input, replay, &group, sparse, None)? else {
+            return Ok(ReplayReach::Condition(Lane::Bottom));
+        };
+        reach = replay.extend(&reach, next);
+        if matches!(reach, ReplayReach::Condition(Lane::Bottom)) {
+            break;
+        }
+    }
+    Ok(reach)
+}
+
+pub(super) fn project_matching_reach(
+    input: &impl MatchInput,
+    replay: &ReplayEntry<'_>,
+    factors: &[&typed::lane::Lane],
+    sparse: bool,
+    basis: Option<&[typed::guard::Predicate]>,
+) -> Result<Option<ReplayReach>, InfrastructureFailure> {
+    use typed::lane::Lane;
+    if factors
+        .iter()
+        .all(|factor| factor.structural_reach() == Some(true))
+    {
+        return Ok(Some(ReplayReach::Any));
+    }
+    let mut reach = ReplayReach::Condition(Lane::Bottom);
+    let mut feasible = false;
+    Lane::visit_compatible_guards(
+        input.congruence(),
+        factors.iter().copied(),
+        |predicate| {
+            #[cfg(feature = "benchmark_counters")]
+            add_frontend_counter(FrontendCounter::BorrowMatcherGuardTests, 1);
+            let observed = observe_typed_guard(input, predicate)?;
+            if observed.is_none() && basis.is_some_and(|basis| !basis.contains(&predicate)) {
+                return Err(allocation_error(
+                    "typed sparse decision is not in the presentation basis",
+                ));
+            }
+            Ok(observed)
+        },
+        |path| {
+            if guard_presentation(input, path, &[], sparse)?.is_some() {
+                feasible = true;
+                let next = project_matched_path(input, replay, path.iter().copied())?;
+                reach = reach.union(next);
+            }
+            Ok::<_, InfrastructureFailure>(())
+        },
+    )?;
+    Ok(feasible.then_some(reach))
 }
 
 fn identity_group(parents: &mut [usize], mut index: usize) -> usize {
@@ -607,7 +903,7 @@ pub(super) fn relevant_caller_groups<'l>(
     input: &impl MatchInput,
     lane: &'l typed::lane::Lane,
     selection: Option<&[typed::SupportId]>,
-    basis: Option<&[typed::guard::Predicate]>,
+    mut omitted: impl FnMut(&[&typed::lane::Lane]) -> Result<bool, InfrastructureFailure>,
 ) -> Result<Option<InlineVec<Cow<'l, typed::lane::Lane>>>, InfrastructureFailure> {
     let factors = lane.factors();
     if factors.len() < 2 {
@@ -625,7 +921,7 @@ pub(super) fn relevant_caller_groups<'l>(
         }
         if observed {
             selected.push(joint_guard_group(&group));
-        } else if !returns_in_presentation(input, &group, basis.is_some(), basis)? {
+        } else if !omitted(&group)? {
             return Ok(None);
         }
     }
@@ -990,7 +1286,10 @@ fn match_selected_lane(
     selection: Option<&[typed::SupportId]>,
     #[cfg(feature = "detailed_timers")] timing: Option<BorrowTiming>,
 ) -> Result<MatchedLane, InfrastructureFailure> {
-    let Some(groups) = relevant_caller_groups(input, lane, selection, None)? else {
+    let Some(groups) = relevant_caller_groups(input, lane, selection, |group| {
+        returns_in_presentation(input, group, false, None)
+    })?
+    else {
         return Ok(Vec::new());
     };
     let capture_group = |group: &typed::lane::Lane, dedup, strata: &mut MatchedLane| {

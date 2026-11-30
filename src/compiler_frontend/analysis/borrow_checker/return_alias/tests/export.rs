@@ -1,15 +1,23 @@
 use super::super::test_support::{
-    ResultFixture, cell_objects, entry, facts, for_each_post, has_entry_cell_write,
-    has_fresh_result, has_result_entry, result_objects, with_results,
+    ResultFixture, cell_objects, entry, entry_value_port, facts, for_each_post,
+    has_entry_cell_write, has_fresh_result, has_result_entry, named_function, result_objects,
+    with_results,
 };
 use crate::compiler_frontend::analysis::borrow_checker::{BorrowChecker, OptionalTransferStatus};
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::statements::HirStatementKind;
 use crate::compiler_frontend::public_call_summary::typed::{
-    CellPort, CellPost, EntryPort, FamilyPort, FamilyPost, ObjectRef, PortId,
-    TypedCallAllocationFacts, ValueSource, lane::Lane,
+    BindingPost, CellPort, CellPost, Derivation, EntryPort, ExportPort, FamilyPort, FamilyPost,
+    ObjectRef, Permission, PortId, Post, ScalarSource, TypedCallAllocationFacts, ValueSource,
+    declaration::AllocationDeclaration,
+    guard::{Predicate, Role},
+    lane::Lane,
 };
-use crate::compiler_frontend::public_call_summary::{CallField, FunctionReturnAliasSummary, typed};
+use crate::compiler_frontend::public_call_summary::{
+    CallAllocationAdmission, CallField, FunctionReturnAliasSummary, PublicCallParameterSummary,
+    typed,
+};
+use std::sync::Arc;
 
 #[test]
 fn result_without_registered_nominal_identity_keeps_its_opaque_footprint() {
@@ -966,6 +974,1105 @@ replace |holder ~Holder, source {I32}|:
                 }));
             });
             assert!(visited, "a returning replacement has a cell post");
+        },
+    );
+}
+
+fn with_authored_export(
+    source: &str,
+    name: &str,
+    check: impl FnOnce(
+        &TypedCallAllocationFacts,
+        &Arc<AllocationDeclaration>,
+        &[PublicCallParameterSummary],
+    ),
+) {
+    let fixture = ResultFixture::new(source);
+    let (checker, indexes) = fixture.indexed();
+    let function = named_function(&checker, name);
+    let index = &indexes[&function.id];
+    let summary = &checker.public_call_summaries[&function.id];
+    assert!(summary.allocation_declaration.is_none());
+    let candidate = index.evaluate_canonical(&checker, function).unwrap();
+    let proof = index
+        .authored
+        .declaration()
+        .unwrap_or_else(|| panic!("{name}: no authored certificate for {candidate:#?}"));
+    let admission = CallAllocationAdmission::new(
+        &summary.parameters,
+        Some(proof),
+        Some(&candidate),
+        Some((Some(0), false)),
+        None,
+    )
+    .unwrap_or_else(|error| panic!("{name}: {error:?}\n{proof:#?}\n{candidate:#?}"));
+    assert!(admission.has_transfer(), "{name}");
+    check(&candidate, proof, &summary.parameters);
+}
+
+fn authored_port(facts: &TypedCallAllocationFacts, coordinate: EntryPort) -> PortId {
+    let index = facts
+        .ports
+        .iter()
+        .position(|entry| *entry == coordinate)
+        .unwrap_or_else(|| panic!("missing {coordinate:?} in {:?}", facts.ports));
+    PortId(index as u32)
+}
+
+fn assert_wrong_witness_rejected(
+    facts: &TypedCallAllocationFacts,
+    proof: &AllocationDeclaration,
+    parameters: &[PublicCallParameterSummary],
+    mut alter: impl FnMut(&mut Post) -> bool,
+) {
+    let mut wrong = proof.clone();
+    let mut changed = false;
+    for component in &mut wrong.boundary[0] {
+        for witness in &mut component.alternatives {
+            changed |= alter(&mut witness.post);
+        }
+    }
+    assert!(changed, "the negative must change an authored operation");
+    let wrong = Arc::new(wrong);
+    let admit = |facts| {
+        CallAllocationAdmission::new(
+            parameters,
+            Some(&wrong),
+            facts,
+            Some((Some(0), false)),
+            None,
+        )
+    };
+    // The changed declaration is structurally valid; only the actual row exposes the mismatch.
+    assert!(admit(None).is_ok(), "{wrong:#?}");
+    assert!(admit(Some(facts)).is_err(), "{wrong:#?}");
+}
+
+#[test]
+fn authored_whole_formal_assignment_links_a_slot_and_writes_through_aliases() {
+    with_authored_export(
+        r#"
+retarget |dest ~I32, source ~I32|:
+    ~dest = source
+;
+"#,
+        "retarget",
+        |facts, proof, parameters| {
+            let dest = authored_port(facts, EntryPort::Wrapper(0));
+            let source = authored_port(facts, EntryPort::Wrapper(1));
+            let terminal = CellPort::Terminal(authored_port(facts, EntryPort::Terminal(0)));
+            let source_value = ValueSource::Scalar(ScalarSource::EntryValue(
+                entry_value_port(&facts.ports, 1, &[]).expect("source value"),
+            ));
+            let owner = ObjectRef::Entry(dest);
+            for role in [Role::Slot, Role::WholeAlias, Role::ProjectedAlias] {
+                let product = facts
+                    .success
+                    .for_presentation(|test| match test {
+                        Predicate::Role(port, actual) if port == dest => role == actual,
+                        Predicate::Role(_, actual) => actual == Role::Slot,
+                        Predicate::Writable(_) => true,
+                        _ => false,
+                    })
+                    .unwrap_or_else(|| panic!("{role:?} must return"));
+                let posts = product
+                    .components()
+                    .iter()
+                    .flat_map(|group| &group.alternatives);
+                if role == Role::Slot {
+                    assert!(posts.into_iter().any(|post| post.bindings.iter().any(|(target, edit)| {
+                        target == &owner && matches!(edit,
+                            BindingPost::Link(ObjectRef::Entry(port), route)
+                                if *port == source && route.access.restriction == Some(Permission::Writable))
+                    })), "{product:#?}");
+                } else {
+                    let mut wrote_source = false;
+                    for post in posts {
+                        assert!(post.bindings.iter().all(|(target, _)| target != &owner));
+                        wrote_source |= post.cells.iter().any(|(target, edit)| {
+                            let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
+                            target == &terminal
+                                && values
+                                    .iter()
+                                    .flatten()
+                                    .any(|value| value.source == source_value)
+                        });
+                    }
+                    assert!(wrote_source, "{role:?}: {product:#?}");
+                }
+            }
+            assert_wrong_witness_rejected(facts, proof, parameters, |post| {
+                let Some((_, edit @ BindingPost::Link(..))) = post
+                    .bindings
+                    .iter_mut()
+                    .find(|(target, _)| target == &owner)
+                else {
+                    return false;
+                };
+                *edit = BindingPost::OwnSlot;
+                true
+            });
+        },
+    );
+}
+
+#[test]
+fn authored_replacement_retains_the_loaded_formal_after_its_payload_changes() {
+    with_authored_export(
+        r#"
+Holder = |field I32|
+retain_operand |holder ~Holder, source ~I32|:
+    ~source = 7
+    ~holder.field = source
+;
+"#,
+        "retain_operand",
+        |facts, proof, _| {
+            assert_eq!(facts.may_retain, [1]);
+            assert_eq!(
+                proof.executed_retention.keys().copied().collect::<Vec<_>>(),
+                [1]
+            );
+            let field = CellPort::Edge(entry(facts, 0, &[]).unwrap(), CallField::Field(0));
+            let mut replaced = false;
+            for_each_post(&facts.success, |post| {
+                replaced |= post.cells.iter().any(|(target, edit)| {
+                    target == &field
+                        && matches!(edit, CellPost::Replace(values)
+                            if matches!(values.as_slice(), [Some(value)]
+                                if value.source == ValueSource::Scalar(ScalarSource::Independent)))
+                });
+            });
+            assert!(replaced, "{facts:#?}");
+        },
+    );
+}
+
+#[test]
+fn authored_retention_follows_a_local_pin_after_its_payload_changes() {
+    with_authored_export(
+        r#"
+Holder = |selected I32|
+Output = |item I32|
+retain_pin |holder ~Holder, out ~Output|:
+    alias ~= holder.selected
+    ~alias = 7
+    ~out.item = alias
+;
+"#,
+        "retain_pin",
+        |facts, proof, parameters| {
+            assert_eq!(facts.may_retain, [0]);
+            assert_eq!(
+                proof.executed_retention.keys().copied().collect::<Vec<_>>(),
+                [0]
+            );
+            let mut wrong = proof.as_ref().clone();
+            wrong.executed_retention.clear();
+            let wrong = Arc::new(wrong);
+            assert!(
+                CallAllocationAdmission::new(
+                    parameters,
+                    Some(&wrong),
+                    Some(facts),
+                    Some((Some(0), false)),
+                    None,
+                )
+                .is_err()
+            );
+        },
+    );
+}
+
+#[test]
+fn authored_rooted_pin_write_replaces_the_retained_holder() {
+    let cases = [("I32", "incoming", true), ("Input", "incoming.item", false)];
+    for (incoming_type, rhs, has_roles) in cases {
+        for trailing_write in ["", "    ~alias = 7\n"] {
+            let source = format!(
+                r#"
+Holder = |selected I32|
+Output = |item I32|
+Input = |item I32|
+retain_pin |holder ~Holder, out ~Output, incoming {incoming_type}|:
+    alias ~= holder.selected
+    ~alias = {rhs}
+{trailing_write}    ~out.item = alias
+;
+"#,
+            );
+            with_authored_export(&source, "retain_pin", |facts, proof, parameters| {
+                assert_eq!(proof.executed_retention[&2].structural_reach(), Some(true));
+                if !trailing_write.is_empty() {
+                    assert_eq!(facts.may_retain, [0, 2]);
+                    assert_eq!(proof.executed_retention[&0].structural_reach(), Some(true));
+                    return;
+                }
+                if has_roles {
+                    let wrapper = authored_port(facts, EntryPort::Wrapper(2));
+                    assert_eq!(facts.may_retain, [0, 2]);
+                    for role in [Role::Slot, Role::WholeAlias, Role::ProjectedAlias] {
+                        let retains_holder =
+                            proof.executed_retention[&0].for_presentation(|test| {
+                                matches!(test, Predicate::Role(port, actual)
+                                if port == wrapper && actual == role)
+                            });
+                        assert_eq!(retains_holder.is_some(), role != Role::Slot);
+                    }
+                } else {
+                    assert!(!facts.ports.contains(&EntryPort::Wrapper(2)));
+                    assert_eq!(facts.may_retain, [2]);
+                    assert!(!proof.executed_retention.contains_key(&0));
+                    let mut widened = facts.clone();
+                    widened.may_retain.insert(0, 0);
+                    let admit = |declaration| {
+                        CallAllocationAdmission::new(
+                            parameters,
+                            declaration,
+                            Some(&widened),
+                            Some((Some(0), false)),
+                            None,
+                        )
+                    };
+                    assert!(admit(None).is_ok(), "both retention formals are in range");
+                    assert!(
+                        admit(Some(proof)).is_err(),
+                        "the holder is no longer retained"
+                    );
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn authored_write_after_acquisition_follows_the_live_link_only_in_the_slot_role() {
+    with_authored_export(
+        r#"
+overwrite_link |dest ~I32, source ~I32|:
+    ~dest = source
+    ~dest = 7
+;
+"#,
+        "overwrite_link",
+        |facts, proof, parameters| {
+            let dest = authored_port(facts, EntryPort::Wrapper(0));
+            let source = authored_port(facts, EntryPort::Wrapper(1));
+            let dest_terminal = CellPort::Terminal(authored_port(facts, EntryPort::Terminal(0)));
+            let source_terminal = CellPort::Terminal(authored_port(facts, EntryPort::Terminal(1)));
+            let owner = ObjectRef::Entry(dest);
+            for role in [Role::Slot, Role::WholeAlias, Role::ProjectedAlias] {
+                let product = facts
+                    .success
+                    .for_presentation(|test| match test {
+                        Predicate::Role(port, actual) if port == dest => role == actual,
+                        Predicate::Role(_, actual) => actual == Role::Slot,
+                        Predicate::Writable(_) => true,
+                        _ => false,
+                    })
+                    .unwrap_or_else(|| panic!("{role:?} must return"));
+                let mut wrote_expected = false;
+                for post in product
+                    .components()
+                    .iter()
+                    .flat_map(|group| &group.alternatives)
+                {
+                    let acquired = post.bindings.iter().any(|(target, edit)| {
+                        target == &owner
+                            && matches!(edit, BindingPost::Link(ObjectRef::Entry(port), _)
+                                if *port == source)
+                    });
+                    assert!(!acquired || role == Role::Slot);
+                    for (target, edit) in &post.cells {
+                        let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
+                        let independent = values.iter().flatten().any(|value| {
+                            value.source == ValueSource::Scalar(ScalarSource::Independent)
+                        });
+                        if role == Role::Slot {
+                            wrote_expected |= acquired && target == &source_terminal && independent;
+                        } else {
+                            assert_ne!(target, &source_terminal);
+                            wrote_expected |= target == &dest_terminal && independent;
+                        }
+                    }
+                }
+                assert!(wrote_expected, "{role:?}: {product:#?}");
+            }
+            assert_wrong_witness_rejected(facts, proof, parameters, |post| {
+                let before = post.cells.len();
+                post.cells.retain(|(target, _)| target != &source_terminal);
+                post.cells.len() != before
+            });
+        },
+    );
+}
+
+#[test]
+fn authored_direct_append_names_the_entry_family_and_exact_member() {
+    with_authored_export(
+        r#"
+append_child |rows ~{{I32}}, child {I32}|:
+    ~rows.push(child)
+;
+"#,
+        "append_child",
+        |facts, proof, parameters| {
+            let family = FamilyPort {
+                receiver: entry(facts, 0, &[]).unwrap(),
+                selector: CallField::Elem,
+            };
+            let child = ValueSource::Allocation(entry(facts, 1, &[]).unwrap());
+            assert_eq!(facts.may_retain, [1]);
+            let mut appended = false;
+            let mut default_member = None;
+            for_each_post(&facts.success, |post| {
+                appended |= post.families.iter().any(|(target, edit)| {
+                    target == &family
+                        && matches!(edit, FamilyPost::Extend(members)
+                            if members.iter().any(|(value, _)| value.source == child))
+                });
+                for (object, _) in &post.retained {
+                    if matches!(object, ObjectRef::RoutedFamily(ExportPort::Cell(path), _)
+                        if path.index == 0 && path.path == [CallField::Elem])
+                    {
+                        default_member = Some(object.clone());
+                    }
+                }
+            });
+            assert!(appended, "{facts:#?}");
+            let default_member =
+                default_member.expect("I1 also exports the materialised predecessor");
+            let Lane::Returning(product) = &facts.success else {
+                panic!("direct append must return unconditionally");
+            };
+            let mut components = product.components().to_vec();
+            let mut changed = 0;
+            for post in components
+                .iter_mut()
+                .flat_map(|group| &mut group.alternatives)
+            {
+                for (target, edit) in &mut post.families {
+                    if target == &family
+                        && let FamilyPost::Extend(members) = edit
+                    {
+                        for (value, occurrence) in members {
+                            if value.source == child {
+                                assert_eq!(*occurrence, typed::Occurrence::AtMostOnce);
+                                *occurrence = typed::Occurrence::MaybeMany;
+                                changed += 1;
+                            } else if value.source
+                                == ValueSource::Allocation(default_member.clone())
+                            {
+                                assert_eq!(*occurrence, typed::Occurrence::MaybeMany);
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(changed, 1);
+            let mut widened = facts.clone();
+            widened.success = Lane::Returning(typed::lane::Product::new(components).unwrap());
+            let admit = |declaration| {
+                CallAllocationAdmission::new(
+                    parameters,
+                    declaration,
+                    Some(&widened),
+                    Some((Some(0), false)),
+                    None,
+                )
+            };
+            assert!(admit(None).is_ok(), "widened extent is structurally valid");
+            assert!(
+                admit(Some(proof)).is_err(),
+                "one insertion cannot prove repetition"
+            );
+            assert_wrong_witness_rejected(facts, proof, parameters, |post| {
+                for (target, edit) in &mut post.families {
+                    if target == &family
+                        && let FamilyPost::Extend(members) = edit
+                    {
+                        let before = members.len();
+                        members.retain(|(value, _)| {
+                            !matches!(&value.source, ValueSource::Allocation(object)
+                                if object == &default_member)
+                        });
+                        if members.len() != before {
+                            post.retained
+                                .retain(|(object, _)| object != &default_member);
+                            return true;
+                        }
+                    }
+                }
+                false
+            });
+            assert_wrong_witness_rejected(facts, proof, parameters, |post| {
+                let before = post.families.len();
+                post.families.retain(|(target, _)| target != &family);
+                post.families.len() != before
+            });
+        },
+    );
+}
+
+#[test]
+fn authored_repeated_append_widens_the_explicit_member() {
+    with_authored_export(
+        r#"
+append_child |rows ~{{I32}}, child {I32}|:
+    ~rows.push(child)
+    ~rows.push(child)
+;
+"#,
+        "append_child",
+        |facts, proof, _| {
+            let child = ValueSource::Allocation(entry(facts, 1, &[]).unwrap());
+            let repeated = |post: &Post| {
+                post.families.iter().any(|(_, edit)| {
+                    matches!(edit, FamilyPost::Extend(members) if members.iter().any(
+                        |(value, occurrence)| value.source == child
+                            && *occurrence == typed::Occurrence::MaybeMany))
+                })
+            };
+            let mut published = false;
+            for_each_post(&facts.success, |post| published |= repeated(post));
+            assert!(published);
+            assert!(proof.boundary[0].iter().any(|group| {
+                group
+                    .alternatives
+                    .iter()
+                    .any(|witness| repeated(&witness.post))
+            }));
+        },
+    );
+}
+
+#[test]
+fn authored_scalar_append_covers_the_implicit_predecessor() {
+    with_authored_export(
+        "append |rows ~{I32}, value I32|:\n    ~rows.push(value)\n;\n",
+        "append",
+        |facts, _, _| {
+            let mut covered = false;
+            for_each_post(&facts.success, |post| {
+                covered |= post.families.iter().any(|(_, edit)| {
+                    matches!(edit, FamilyPost::Extend(members) if members.iter().any(|(value, occurrence)|
+                        value.source == ValueSource::Scalar(ScalarSource::Independent)
+                            && *occurrence == typed::Occurrence::MaybeMany))
+                });
+            });
+            assert!(covered, "{facts:#?}");
+        },
+    );
+}
+
+#[test]
+fn append_exports_the_implicit_member_and_nested_scalar_and_edge_only_edits() {
+    use super::{BoundaryExport, EntryCapture, EntryValueViews, PayloadKind, ValueAlt};
+    use crate::compiler_frontend::analysis::borrow_checker::state::{
+        CapturedValue, Coverage,
+        allocation_layer::{
+            identity::{CellId, FieldKey},
+            publication::{FamilyMember, Replacement},
+            transfer_tests::{parameter_allocations, writable_value},
+        },
+    };
+    use crate::compiler_frontend::public_call_summary::CallParameterPath;
+
+    let fixture = ResultFixture::new(
+        "Inner = |value I32, heap {I32}|\nRow = |tag I32, inner Inner|\n\
+         append_child |rows ~{Row}, child Row, incoming {I32}|:\n    ~rows.push(child)\n;\n",
+    );
+    let checker = fixture.checker();
+    let function = named_function(&checker, "append_child");
+    let transfer = checker.transfer_context(function.id);
+    let member_type = checker.local_types[&function.params[1]];
+    let ports = [0, 1, 2].map(|parameter| EntryPort::Value {
+        parameter,
+        path: Box::new([]),
+    });
+    let (entry, [holder, child, incoming]) = parameter_allocations::<3>();
+    let captures = [(
+        PortId(0),
+        EntryCapture {
+            value: writable_value(holder),
+            allocation_coverage: Some(Coverage::Complete),
+            ty: Some(checker.local_types[&function.params[0]]),
+            ..Default::default()
+        },
+    )];
+    let entry_allocations = [
+        (holder, PortId(0)),
+        (child, PortId(1)),
+        (incoming, PortId(2)),
+    ]
+    .into_iter()
+    .collect();
+    let views = EntryValueViews::default();
+    let routed = ObjectRef::RoutedFamily(
+        ExportPort::Cell(CallParameterPath {
+            index: 0,
+            path: vec![CallField::Elem],
+        }),
+        checker.project_type(member_type).unwrap(),
+    );
+    let mut state = entry.clone();
+    let lazy = state.alloc_child(holder, FieldKey::Elem);
+    state.publish_family_members(
+        &[holder],
+        Coverage::Complete,
+        FieldKey::Elem,
+        Replacement::May,
+        &[FamilyMember {
+            value: writable_value(child),
+            at_most_once: true,
+        }],
+    );
+    assert!(state.retained_family_values(holder, FieldKey::Elem).any(
+        |(value, _)| matches!(value.kind, PayloadKind::Allocation(member) if member.id == lazy)
+    ));
+    let export = |state: &super::BorrowState| {
+        let mut export = BoundaryExport {
+            uncovered: Default::default(),
+            checker: &checker,
+            transfer: &transfer,
+            state,
+            acyclic: true,
+            entries: &captures,
+            entry_ports: &ports,
+            entry_allocations: &entry_allocations,
+            entry_views: &views,
+            retained: Default::default(),
+            loans: Vec::new(),
+            post: Post::default(),
+        };
+        export.export_entry_family(
+            &entry,
+            &captures[0].1,
+            PortId(0),
+            CallField::Elem,
+            FieldKey::Elem,
+            member_type,
+        );
+        export.finish()
+    };
+    let unchanged = export(&state);
+    assert_eq!(unchanged.retained, [(routed.clone(), None)]);
+    assert!(unchanged.cells.is_empty());
+    assert!(
+        matches!(&unchanged.families[..], [(_, FamilyPost::Extend(members))]
+        if members.len() == 2
+            && members.iter().any(|(value, occurrence)| {
+                value.source == ValueSource::Allocation(ObjectRef::Entry(PortId(1)))
+                    && *occurrence == typed::Occurrence::AtMostOnce
+            })
+            && members.iter().any(|(value, occurrence)| {
+                value.source == ValueSource::Allocation(routed.clone())
+                    && *occurrence == typed::Occurrence::MaybeMany
+            }))
+    );
+
+    let field = |ty, index| super::boundary_child(&transfer, ty, CallField::Field(index)).unwrap();
+    let (tag, _) = field(member_type, 0);
+    let (inner, inner_type) = field(member_type, 1);
+    let (value, _) = field(inner_type, 0);
+    let (heap, _) = field(inner_type, 1);
+    let inner_object = ObjectRef::RoutedFamily(
+        ExportPort::Cell(CallParameterPath {
+            index: 0,
+            path: vec![CallField::Elem],
+        }),
+        checker.project_type(inner_type).unwrap(),
+    );
+    for (path, key, selector, payload, source) in [
+        (
+            None,
+            tag,
+            CallField::Field(0),
+            CapturedValue {
+                alternatives: vec![ValueAlt::plain(PayloadKind::Scalar)],
+                ..Default::default()
+            },
+            ValueSource::Scalar(ScalarSource::Independent),
+        ),
+        (
+            Some(inner),
+            value,
+            CallField::Field(0),
+            CapturedValue {
+                alternatives: vec![ValueAlt::plain(PayloadKind::Scalar)],
+                ..Default::default()
+            },
+            ValueSource::Scalar(ScalarSource::Independent),
+        ),
+        (
+            Some(inner),
+            heap,
+            CallField::Field(1),
+            CapturedValue::fresh(incoming),
+            ValueSource::Allocation(ObjectRef::Entry(PortId(2))),
+        ),
+    ] {
+        let mut changed = state.clone();
+        let target = path.map_or(lazy, |field| changed.alloc_child(lazy, field));
+        changed.record_constructed_value(target, key, &payload, false);
+        if key == heap {
+            assert!(
+                changed
+                    .value_cell(CellId::Projected(target, key))
+                    .is_empty()
+            );
+            assert!(!changed.retained_edge_group(target, key).is_empty());
+        }
+        if let Some(path) = path {
+            assert!(!changed.alloc_group_is_explicit(lazy, path));
+        }
+        let changed = export(&changed);
+        assert_eq!(changed.families, unchanged.families);
+        let receiver = if path.is_some() {
+            assert!(changed.retained.contains(&(inner_object.clone(), None)));
+            assert!(changed.cells.iter().any(|(cell, post)| {
+                *cell == CellPort::Edge(routed.clone(), CallField::Field(1))
+                    && matches!(post, CellPost::WeakJoin(values) if values.iter().flatten()
+                        .any(|value| value.source == ValueSource::Allocation(inner_object.clone())))
+            }));
+            &inner_object
+        } else {
+            &routed
+        };
+        assert!(
+            changed.cells.iter().any(|(cell, post)| {
+                *cell == CellPort::Edge(receiver.clone(), selector)
+                    && matches!(post, CellPost::WeakJoin(values)
+                    if values.iter().flatten().any(|value| value.source == source))
+            }),
+            "{changed:#?}"
+        );
+    }
+}
+
+#[test]
+fn authored_projected_pin_preserves_holder_selector_and_derivation() {
+    with_authored_export(
+        r#"
+Pair = |pad I32, selected I32|
+pin |dest ~I32, holder ~Pair|:
+    ~dest = holder.selected
+;
+"#,
+        "pin",
+        |facts, proof, parameters| {
+            let owner = ObjectRef::Entry(authored_port(facts, EntryPort::Wrapper(0)));
+            let holder = entry(facts, 1, &[]).expect("holder allocation");
+            let field = CellPort::Edge(holder, CallField::Field(1));
+            let derivation = Derivation::Entry(authored_port(facts, EntryPort::Wrapper(1)));
+            let mut pinned = false;
+            for_each_post(&facts.success, |post| {
+                pinned |= post.bindings.iter().any(|(target, edit)| {
+                    target == &owner && matches!(edit, BindingPost::Projected(cell, route)
+                        if cell == &field && route.access.derived_from.as_ref() == Some(&derivation))
+                });
+            });
+            assert!(pinned, "{facts:#?}");
+            assert_wrong_witness_rejected(facts, proof, parameters, |post| {
+                let Some((_, BindingPost::Projected(_, route))) = post
+                    .bindings
+                    .iter_mut()
+                    .find(|(target, _)| target == &owner)
+                else {
+                    return false;
+                };
+                route.access.derived_from.take().is_some()
+            });
+            let terminal = CellPort::Terminal(authored_port(facts, EntryPort::Terminal(0)));
+            assert_wrong_witness_rejected(facts, proof, parameters, |post| {
+                let Some((_, BindingPost::Projected(cell, _))) = post
+                    .bindings
+                    .iter_mut()
+                    .find(|(target, _)| target == &owner)
+                else {
+                    return false;
+                };
+                *cell = terminal.clone();
+                true
+            });
+        },
+    );
+}
+
+#[test]
+fn authored_write_after_projected_pin_names_the_cell_for_each_role() {
+    with_authored_export(
+        r#"
+Pair = |pad I32, selected I32|
+pin_write |dest ~I32, holder ~Pair|:
+    ~dest = holder.selected
+    ~dest = 7
+;
+"#,
+        "pin_write",
+        |facts, proof, parameters| {
+            let dest = authored_port(facts, EntryPort::Wrapper(0));
+            let owner = ObjectRef::Entry(dest);
+            let field = CellPort::Edge(entry(facts, 1, &[]).unwrap(), CallField::Field(1));
+            let terminal = CellPort::Terminal(authored_port(facts, EntryPort::Terminal(0)));
+            for role in [Role::Slot, Role::WholeAlias, Role::ProjectedAlias] {
+                let product = facts
+                    .success
+                    .for_presentation(|test| match test {
+                        Predicate::Role(port, actual) if port == dest => role == actual,
+                        Predicate::Role(_, actual) => actual == Role::Slot,
+                        Predicate::Writable(_) => true,
+                        _ => false,
+                    })
+                    .unwrap_or_else(|| panic!("{role:?} must return"));
+                let mut wrote = false;
+                for post in product
+                    .components()
+                    .iter()
+                    .flat_map(|group| &group.alternatives)
+                {
+                    if role != Role::Slot {
+                        assert!(!post.bindings.iter().any(|(target, _)| target == &owner));
+                        assert!(!post.cells.iter().any(|(target, _)| target == &field));
+                    }
+                    let target = if role == Role::Slot {
+                        &field
+                    } else {
+                        &terminal
+                    };
+                    wrote |= post.cells.iter().any(|(cell, edit)| {
+                        cell == target
+                            && matches!(edit, CellPost::Replace(values)
+                                if matches!(values.as_slice(), [Some(value)]
+                                    if value.source == ValueSource::Scalar(ScalarSource::Independent)))
+                    }) && (role != Role::Slot
+                        || post.bindings.iter().any(|(target, edit)| {
+                            target == &owner
+                                && matches!(edit, BindingPost::Projected(cell, _) if cell == &field)
+                        }));
+                }
+                assert!(wrote, "{role:?}: {product:#?}");
+            }
+            assert_wrong_witness_rejected(facts, proof, parameters, |post| {
+                let Some((_, edit)) = post.cells.iter_mut().find(|(target, _)| target == &field)
+                else {
+                    return false;
+                };
+                let CellPost::Replace(values) = edit else {
+                    panic!("the named pinned field has a strong replacement");
+                };
+                *edit = CellPost::WeakJoin(std::mem::take(values));
+                true
+            });
+        },
+    );
+}
+
+fn admitted_authored_pin_or_reset(
+    source: &str,
+    name: &str,
+    slots: usize,
+) -> crate::compiler_frontend::public_call_summary::PublicCallSummary {
+    use crate::compiler_frontend::public_call_summary::validate_call_allocation_transition;
+
+    let fixture = ResultFixture::new(source);
+    let (checker, indexes) = fixture.indexed();
+    let function = named_function(&checker, name);
+    let index = &indexes[&function.id];
+    let mut candidate = checker.public_call_summaries[&function.id].clone();
+    assert!(candidate.allocation_declaration.is_none());
+    candidate.return_alias = FunctionReturnAliasSummary::Known(Box::new(
+        index.evaluate_canonical(&checker, function).unwrap(),
+    ));
+    candidate.allocation_declaration = Some(
+        index
+            .authored
+            .declaration()
+            .unwrap_or_else(|| panic!("{name}: no authored certificate for {candidate:#?}"))
+            .clone(),
+    );
+    validate_call_allocation_transition(None, &candidate, Some((Some(slots), false)))
+        .unwrap_or_else(|error| panic!("{name}: {error:?}\n{candidate:#?}"));
+    candidate
+}
+
+#[test]
+fn authored_read_after_projected_pin_follows_the_address_at_use() {
+    let branch = "    if choose:\n        return dest\n    ;\n";
+    for (write, branch, writes_through_pin) in [
+        ("~holder.selected = 7", "", false),
+        ("~holder.selected = 7", branch, false),
+        ("~dest = 7", branch, true),
+    ] {
+        let source = format!(
+            r#"
+Pair = |pad I32, selected I32|
+pin_read |dest ~I32, holder ~Pair, choose Bool| -> I32:
+    ~dest = holder.selected
+    {write}
+{branch}    return dest
+;
+"#,
+        );
+        assert_authored_pin_read(&source, writes_through_pin);
+    }
+}
+
+fn assert_authored_pin_read(source: &str, writes_through_pin: bool) {
+    let candidate = admitted_authored_pin_or_reset(source, "pin_read", 1);
+    let facts = candidate.return_alias.facts().unwrap();
+    let dest = authored_port(facts, EntryPort::Wrapper(0));
+    let selected = entry_value_port(&facts.ports, 1, &[CallField::Field(1)]).unwrap();
+    for role in [Role::Slot, Role::WholeAlias, Role::ProjectedAlias] {
+        let product = facts
+            .success
+            .for_presentation(|test| match test {
+                Predicate::Role(port, actual) if port == dest => role == actual,
+                Predicate::Role(_, actual) => actual == Role::Slot,
+                Predicate::Writable(_) => true,
+                _ => false,
+            })
+            .unwrap_or_else(|| panic!("{role:?} must return"));
+        let expected = ValueSource::Scalar(if role == Role::Slot || writes_through_pin {
+            ScalarSource::Independent
+        } else {
+            ScalarSource::EntryValue(selected)
+        });
+        let mut returned = false;
+        for post in product
+            .components()
+            .iter()
+            .flat_map(|group| &group.alternatives)
+        {
+            for (slot, value) in &post.results {
+                assert_eq!((*slot, &value.source), (0, &expected), "{role:?}");
+                returned = true;
+            }
+        }
+        assert!(returned, "{role:?}: {product:#?}");
+    }
+}
+
+#[test]
+fn authored_projected_pin_at_a_bypass_join_fails_closed() {
+    use super::super::index::AuthoredEvidence;
+
+    let fixture = ResultFixture::new(
+        r#"
+Pair = |pad I32, selected I32|
+pin_read |dest ~I32, holder ~Pair, choose Bool| -> I32:
+    if choose:
+        ~dest = holder.selected
+    ;
+    return dest
+;
+"#,
+    );
+    let (checker, indexes) = fixture.indexed();
+    let function = named_function(&checker, "pin_read");
+    assert!(matches!(
+        indexes[&function.id].authored,
+        AuthoredEvidence::Unsupported
+    ));
+}
+
+#[test]
+fn authored_coupled_result_and_older_store_keep_their_writer_columns() {
+    let candidate = admitted_authored_pin_or_reset(
+        r#"
+Holder = |item I32|
+relay |holder ~Holder| -> I32:
+    chosen ~= 0
+    ~holder.item = chosen
+    ~chosen = 7
+    return chosen
+;
+"#,
+        "relay",
+        1,
+    );
+    let facts = candidate.return_alias.facts().unwrap();
+    let cell = CellPort::Edge(entry(facts, 0, &[]).unwrap(), CallField::Field(0));
+    let mut joint = false;
+    for_each_post(&facts.success, |post| {
+        joint |= matches!(post.results.as_slice(), [(0, value)]
+            if value.source == ValueSource::Scalar(ScalarSource::Independent))
+            && post.cells.iter().any(|(target, edit)| {
+                target == &cell
+                    && matches!(edit, CellPost::Replace(values) if matches!(
+                    values.as_slice(), [Some(value)]
+                        if value.source == ValueSource::Scalar(ScalarSource::Independent)))
+            });
+    });
+    assert!(joint, "{facts:#?}");
+}
+
+#[test]
+fn authored_call_clear_effect_live_admits_both_named_map_resets() {
+    use crate::compiler_frontend::public_call_summary::validate_call_allocation_transition;
+    use typed::PermissionTarget;
+
+    let mut candidate = admitted_authored_pin_or_reset(
+        r#"
+Scores as {String = I32}
+edit |scores ~Scores|:
+    ~scores.clear()
+;
+"#,
+        "edit",
+        0,
+    );
+    let facts = candidate.return_alias.facts().unwrap();
+    let receiver = entry_value_port(&facts.ports, 0, &[]).unwrap();
+    let targets = [CallField::Elem, CallField::MapKey].map(|selector| FamilyPort {
+        receiver: ObjectRef::Entry(receiver),
+        selector,
+    });
+    let mut reset = [false; 2];
+    for_each_post(&facts.success, |post| {
+        for (target, edit) in &post.families {
+            let index = targets
+                .iter()
+                .position(|expected| target == expected)
+                .unwrap();
+            assert_eq!(edit, &FamilyPost::ReplaceAll(Vec::new()));
+            reset[index] = true;
+        }
+    });
+    assert_eq!(reset, [true; 2], "{facts:#?}");
+    assert!(facts.permissions.iter().any(|requirement| {
+        requirement.target == PermissionTarget::Referent(receiver)
+            && requirement.guard.literals().is_empty()
+            && requirement.prefix.is_none()
+    }));
+    assert!(facts.may_retain.is_empty());
+
+    let proof = Arc::make_mut(candidate.allocation_declaration.as_mut().unwrap());
+    for component in &mut proof.boundary[0] {
+        for witness in &mut component.alternatives {
+            witness
+                .post
+                .families
+                .retain(|(target, _)| target != &targets[1]);
+        }
+    }
+    assert!(validate_call_allocation_transition(None, &candidate, Some((Some(0), false))).is_err());
+}
+
+#[test]
+fn authored_scalar_replacements_distinguish_strength_and_source() {
+    const SOURCE: &str = r#"
+Pair = |pad I32, selected I32|
+whole |dest ~I32|:
+    ~dest = 7
+;
+named |holder ~Pair, source I32|:
+    ~holder.selected = source
+;
+copied |dest ~I32, source I32|:
+    ~dest = copy source
+;
+"#;
+    for name in ["whole", "named", "copied"] {
+        with_authored_export(SOURCE, name, |facts, proof, parameters| {
+            let named = name == "named";
+            let target = if named {
+                CellPort::Edge(entry(facts, 0, &[]).unwrap(), CallField::Field(1))
+            } else {
+                CellPort::Terminal(authored_port(facts, EntryPort::Terminal(0)))
+            };
+            let source = ValueSource::Scalar(if named {
+                ScalarSource::EntryValue(entry_value_port(&facts.ports, 1, &[]).unwrap())
+            } else {
+                ScalarSource::Independent
+            });
+            let mut replaced = false;
+            for_each_post(&facts.success, |post| {
+                assert!(post.bindings.is_empty(), "{name} must preserve the binding");
+                replaced |= post.cells.iter().any(|(cell, edit)| {
+                    cell == &target
+                        && matches!(edit, CellPost::Replace(values)
+                        if matches!(values.as_slice(), [Some(value)] if value.source == source))
+                });
+            });
+            assert!(replaced, "{name}: {facts:#?}");
+            assert_wrong_witness_rejected(facts, proof, parameters, |post| {
+                let Some((_, edit @ CellPost::Replace(_))) =
+                    post.cells.iter_mut().find(|(cell, _)| cell == &target)
+                else {
+                    return false;
+                };
+                let CellPost::Replace(values) = edit else {
+                    unreachable!()
+                };
+                // Weakening the witness must not authorise the actual strong replacement.
+                *edit = CellPost::WeakJoin(std::mem::take(values));
+                true
+            });
+            if named {
+                assert_wrong_witness_rejected(facts, proof, parameters, |post| {
+                    let Some((_, CellPost::Replace(values))) =
+                        post.cells.iter_mut().find(|(cell, _)| cell == &target)
+                    else {
+                        return false;
+                    };
+                    let [Some(value)] = values.as_mut_slice() else {
+                        return false;
+                    };
+                    value.source = ValueSource::Scalar(ScalarSource::Independent);
+                    true
+                });
+            }
+        });
+    }
+}
+
+#[test]
+fn authored_rebind_retains_a_local_scalar_own_slot() {
+    with_authored_export(
+        r#"
+retain |dest ~I32|:
+    kept ~= 7
+    ~dest = kept
+;
+"#,
+        "retain",
+        |facts, _, _| {
+            let owner = ObjectRef::Entry(authored_port(facts, EntryPort::Wrapper(0)));
+            let mut retained = false;
+            for_each_post(&facts.success, |post| {
+                for (target, edit) in &post.bindings {
+                    let BindingPost::Link(source @ ObjectRef::Exact(ExportPort::Binding(0)), route) =
+                        edit
+                    else {
+                        continue;
+                    };
+                    if target != &owner {
+                        continue;
+                    }
+                    retained = true;
+                    assert_eq!(
+                        route.access.derived_from,
+                        Some(Derivation::Retained(source.clone()))
+                    );
+                    assert!(
+                        post.retained
+                            .iter()
+                            .any(|(object, ty)| object == source && ty.is_some())
+                    );
+                    assert!(
+                        post.bindings
+                            .contains(&(source.clone(), BindingPost::OwnSlot))
+                    );
+                    assert!(post.cells.iter().any(|(cell, edit)| {
+                        cell == &CellPort::Slot(source.clone())
+                            && matches!(edit, CellPost::Replace(values)
+                            if matches!(values.as_slice(), [Some(value)]
+                                if value.source == ValueSource::Scalar(ScalarSource::Independent)))
+                    }));
+                }
+            });
+            assert!(retained, "{facts:#?}");
         },
     );
 }

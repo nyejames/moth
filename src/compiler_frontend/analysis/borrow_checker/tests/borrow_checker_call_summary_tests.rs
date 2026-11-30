@@ -5467,7 +5467,7 @@ probe |slot ~I32, n I32| -> I32:
                     .map(|statement| layout.statement_order_or_unknown(statement.id))
                     .collect();
                 let positions: Vec<_> = (0..orders.len()).collect();
-                let exits = transfer_sparse_block(
+                let exits = transfer_sparse_block::<()>(
                     &context,
                     SparseBlockView {
                         operations: OperationView::from_layout(&layout),
@@ -5483,9 +5483,11 @@ probe |slot ~I32, n I32| -> I32:
                         replay: None,
                     },
                     producer,
-                    std::rc::Rc::new(entry.independent_test_state()),
+                    std::rc::Rc::new(entry.independent_test_state()).into(),
                     &mut Default::default(),
+                    (),
                     None,
+                    &mut Default::default(),
                 )
                 .unwrap();
                 assert!(

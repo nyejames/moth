@@ -1265,6 +1265,193 @@ relay |a Holder, b Holder, c Holder, d Holder, dst ~Saved|:
 }
 
 #[test]
+fn independent_write_requires_a_live_linear_gate_to_be_projectable() {
+    let mut fixture = ResultFixture::new(
+        r#"Leaf = |tag I32|
+Holder = |child Leaf|
+Saved = |value I32|
+gate |left {Holder}, right {Holder}|:
+    return
+;
+control |x Leaf|:
+    left {Holder} = {}
+    right = {Holder(x)}
+    gate(left, right)
+    return
+;
+relay |x Leaf, out ~Saved|:
+    left {Holder} = {}
+    right = {Holder(x)}
+    gate(left, right)
+    ~out.value = 17
+    return
+;
+"#,
+    );
+    guarded_generated_gate(
+        &mut fixture,
+        "gate",
+        &[CallField::Elem, CallField::Field(0)],
+        true,
+    );
+    let (checker, indices) = fixture.indexed();
+    let control = named_function(&checker, "control");
+    let without_write = indices[&control.id]
+        .evaluate_canonical(&checker, control)
+        .unwrap();
+    assert!(
+        without_write.success.can_return(),
+        "unprojectable is not bottom"
+    );
+
+    let relay = named_function(&checker, "relay");
+    let index = &indices[&relay.id];
+    assert!(index.linear.is_some(), "the write must use linear replay");
+    let error = index.evaluate_canonical(&checker, relay).unwrap_err();
+    assert!(
+        format!("{error:?}").contains("Executed permission has an unprojectable call prerequisite"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn independent_exact_factors_can_rule_out_an_unprojectable_linear_permission() {
+    use super::{LinearEvents, LinearTrace, ReplayReach, SparsePermissionPrerequisite};
+    use crate::compiler_frontend::public_call_summary::typed::{
+        PermissionRequirement, SupportId,
+        guard::{Guard, Predicate, ProjectionCongruence},
+    };
+    use std::collections::BTreeSet;
+
+    let fixture = ResultFixture::new(
+        r#"relay |out ~I32|:
+    ~out = 1
+    ~out = 2
+    ~out = 3
+    return
+;
+"#,
+    );
+    let (checker, indices) = fixture.indexed();
+    let relay = named_function(&checker, "relay");
+    let orders = &indices[&relay.id].transfer.blocks[&relay.entry].statements;
+    let ports = [EntryPort::Terminal(0)];
+    let congruence = ProjectionCongruence::new(&ports);
+    let predicate = Predicate::Writable(PortId(0));
+    let guard = |truth| Guard::new([(predicate, truth)]).unwrap();
+    let exact = Lane::guarded(guard(true), Product::default());
+    let write = PermissionRequirement {
+        target: PermissionTarget::Cell(PortId(0)),
+        guard: guard(false),
+        prefix: None,
+    };
+    let mut trace = LinearTrace::default();
+    trace.0.insert(
+        (orders[0], SupportId(0)),
+        LinearEvents {
+            after_call: Some(ReplayReach::Unknown),
+            ..Default::default()
+        },
+    );
+    trace.0.insert(
+        (orders[1], SupportId(1)),
+        LinearEvents {
+            after_call: Some(ReplayReach::Condition(exact)),
+            ..Default::default()
+        },
+    );
+    trace.0.insert(
+        (orders[2], SupportId(2)),
+        LinearEvents {
+            permissions: [(SparsePermissionPrerequisite::default(), [write].into())].into(),
+            ..Default::default()
+        },
+    );
+    let mut permissions = BTreeSet::new();
+    trace
+        .finish(
+            &checker,
+            &ports,
+            &congruence,
+            &mut BTreeSet::new(),
+            &mut permissions,
+        )
+        .unwrap();
+    assert!(permissions.is_empty());
+}
+
+#[test]
+fn a_foreign_call_factor_can_refute_a_locally_unresolved_permission() {
+    use super::{LinearEvents, LinearTrace, ReplayReach, SparsePermissionPrerequisite};
+    use crate::compiler_frontend::public_call_summary::typed::{
+        PermissionRequirement, SupportId,
+        guard::{Guard, Predicate, ProjectionCongruence},
+    };
+    use std::collections::BTreeSet;
+
+    let fixture = ResultFixture::new("relay |out ~I32|:\n    ~out = 1\n    return\n;");
+    let (checker, indices) = fixture.indexed();
+    let relay = named_function(&checker, "relay");
+    let order = indices[&relay.id].transfer.blocks[&relay.entry].statements[0];
+    let ports = [EntryPort::Terminal(0)];
+    let congruence = ProjectionCongruence::new(&ports);
+    let lane = |truth| {
+        Lane::guarded(
+            Guard::new([(Predicate::Writable(PortId(0)), truth)]).unwrap(),
+            Product::default(),
+        )
+    };
+
+    for foreign_truth in [false, true] {
+        let source = lane(true);
+        let write = PermissionRequirement {
+            target: PermissionTarget::Cell(PortId(0)),
+            guard: Guard::new([]).unwrap(),
+            prefix: None,
+        };
+        let event = SparsePermissionPrerequisite {
+            local: ReplayReach::unresolved(lane(false)),
+            foreign: Some(source.clone()),
+        };
+        let mut trace = LinearTrace::default();
+        trace.0.insert(
+            (order, SupportId(0)),
+            LinearEvents {
+                permissions: [(event, [write].into())].into(),
+                ..Default::default()
+            },
+        );
+        trace.0.insert(
+            (order, SupportId(1)),
+            LinearEvents {
+                returning_conditions: [(source, ReplayReach::from_lane(lane(foreign_truth)))]
+                    .into(),
+                ..Default::default()
+            },
+        );
+        let mut permissions = BTreeSet::new();
+        let result = trace.finish(
+            &checker,
+            &ports,
+            &congruence,
+            &mut BTreeSet::new(),
+            &mut permissions,
+        );
+        if foreign_truth {
+            result.unwrap();
+        } else {
+            let error = result.unwrap_err();
+            assert!(
+                format!("{error:?}")
+                    .contains("Executed permission has an unprojectable call prerequisite"),
+                "{error:?}",
+            );
+        }
+        assert!(permissions.is_empty());
+    }
+}
+
+#[test]
 fn forward_preserves_equality_guard_for_store_before_bottom() {
     use crate::compiler_frontend::public_call_summary::typed::guard::{
         IdentityKind, Predicate, Role,
@@ -1875,6 +2062,8 @@ stop |dest ~I32, value ~I32| -> !:
 
 #[test]
 fn terminating_call_uses_executed_retention_without_a_lane() {
+    use crate::compiler_frontend::public_call_summary::typed::guard::{Predicate, Role};
+
     let leaf = r#"
 link_forever |dest ~I32, value ~I32| -> !:
     ~dest = value
@@ -1895,15 +2084,43 @@ outer || -> !:
     forward_forever(~dest, ~value)
 ;
 "#;
-    for (order, source) in [
-        [outer, forward, leaf].concat(),
-        [leaf, forward, outer].concat(),
-        [outer, forward, &leaf.replace("~dest = value", "~dest = 0")].concat(),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let retaining = order < 2;
+    let no_write = leaf.replace("~dest = value", "io.line([:[value]])");
+    let return_only = r#"
+return_operand |value ~I32| -> I32:
+    return value
+;
+"#;
+    for (source, retaining, writes) in [
+        ([outer, forward, leaf].concat(), true, true),
+        ([leaf, forward, outer].concat(), true, true),
+        (
+            [outer, forward, &leaf.replace("~dest = value", "~dest = 0")].concat(),
+            false,
+            true,
+        ),
+        (
+            [
+                outer,
+                forward,
+                &leaf.replace("~dest = value", "~dest = dest"),
+            ]
+            .concat(),
+            false,
+            false,
+        ),
+        ([outer, forward, &no_write].concat(), false, false),
+        (
+            [
+                outer,
+                forward,
+                return_only,
+                &leaf.replace("~dest = value", "unused = return_operand(~value)"),
+            ]
+            .concat(),
+            false,
+            false,
+        ),
+    ] {
         let fixture = ResultFixture::new(&source);
         fixture.with_results(|function, checker| {
             for callee in ["link_forever", "forward_forever", "outer"] {
@@ -1947,11 +2164,197 @@ outer || -> !:
                     OptionalTransferStatus::Transfer
                 },
             );
-            assert_eq!(
-                report.analysis.public_call_summaries[&function("forward_forever")].parameters[0]
+            if writes {
+                assert_eq!(
+                    report.analysis.public_call_summaries[&function("forward_forever")].parameters
+                        [0]
                     .mutation,
-                crate::compiler_frontend::public_call_summary::PublicCallMutationEffect::Writes,
-            );
+                    crate::compiler_frontend::public_call_summary::PublicCallMutationEffect::Writes,
+                );
+            }
         });
     }
+
+    // The first assignment can link the slot, but the terminal dispatch
+    // writes through that link. Its field permission must name the new
+    // holder, not the formal's original field.
+    with_results(
+        r#"
+Holder = |field I32|
+write_forever |dest ~Holder, value I32| -> !:
+    ~dest.field = value
+    loop true:
+        io.line([:[dest.field]])
+    ;
+;
+retarget |stale ~Holder, executed ~Holder, value I32| -> !:
+    ~stale = executed
+    write_forever(~stale, value)
+;
+"#,
+        |function, checker| {
+            let retarget = facts(checker, function("retarget"));
+            assert_eq!(retarget.success, Lane::Bottom);
+            assert_eq!(retarget.error, Lane::Bottom);
+            assert!(
+                retarget.may_retain.contains(&2),
+                "terminal operand was retained"
+            );
+            let cell = |parameter| {
+                PermissionTarget::Cell(field_port(
+                    &retarget.ports,
+                    root_port(&retarget.ports, parameter),
+                    CallField::Field(0),
+                ))
+            };
+            let requires = |target| {
+                retarget.permissions.iter().any(|requirement| {
+                    requirement.target == target
+                        && requirement.for_presentation(|predicate| {
+                            matches!(predicate, Predicate::Role(_, Role::Slot))
+                        })
+                })
+            };
+            assert!(
+                !requires(cell(0)),
+                "the stale holder did not receive the call write"
+            );
+            assert!(requires(cell(1)), "the call wrote the post-retarget actual");
+        },
+    );
+}
+
+#[test]
+fn nonlinear_invoke_conditions_permissions_before_later_bottom() {
+    use crate::compiler_frontend::hir::terminators::HirFallibleOperation;
+    use crate::compiler_frontend::public_call_summary::typed::guard::{Guard, Predicate, Role};
+    use crate::compiler_frontend::semantic_identity::{
+        GeneratedDeclarationIdentity, GeneratedFunctionIdentity, ModulePrivateExecutableCategory,
+        ModulePrivateExecutableIdentity, ModuleRootRole, StableModuleOriginIdentity,
+        StablePackageIdentity,
+    };
+
+    let mut fixture = ResultFixture::new(
+        r#"
+Item = |value I32|
+Good = |value I32|
+Bad = |value I32|
+gate |value Item, permit ~I32| -> I32!:
+    if permit is 0:
+        return! permit
+    ;
+    return
+;
+stop || -> !:
+    loop true:
+        io.line("bottom")
+    ;
+;
+relay |a Item, b Item, permit ~I32, good ~Good, bad ~Bad| -> Item:
+    gate(a, ~permit) catch:
+        ~bad.value = 2
+        return b
+    ;
+    ~good.value = 1
+    stop()
+;
+"#,
+    );
+    let (gate, mut summary) = {
+        let (checker, _) = fixture.indexed();
+        let gate = named_function(&checker, "gate").id;
+        (gate, checker.public_call_summaries[&gate].clone())
+    };
+    let generated = GeneratedFunctionIdentity::new(
+        GeneratedDeclarationIdentity::ModulePrivate(ModulePrivateExecutableIdentity::new(
+            StableModuleOriginIdentity::from_portable_path(
+                StablePackageIdentity::project_local("result-path-tests"),
+                "main".to_owned(),
+                ModuleRootRole::Normal,
+            ),
+            "@entry.moth".to_owned(),
+            ModulePrivateExecutableCategory::GenericFunction,
+            "invoke_event_gate".to_owned(),
+            None,
+        )),
+        Box::new([]),
+        Box::new([]),
+    );
+    let target = fixture
+        .0
+        .hir
+        .blocks
+        .iter_mut()
+        .find_map(|block| match &mut block.terminator {
+            HirTerminator::Invoke {
+                operation: HirFallibleOperation::Call { target, .. },
+                ..
+            } if *target == CallTarget::Local(gate) => Some(target),
+            _ => None,
+        })
+        .expect("the call must lower to Invoke");
+    *target = CallTarget::Generated(Box::new(generated.clone()));
+
+    // Derivation remains symbolic even after the seeded allocation partition
+    // and the mutable operand's role have been fixed.
+    let returns = |truth| {
+        Lane::guarded(
+            Guard::new([(Predicate::DerivedFrom(PortId(1), PortId(0)), truth)]).unwrap(),
+            Product::default(),
+        )
+    };
+    summary.return_alias = FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+        ports: vec![
+            EntryPort::Wrapper(1),
+            EntryPort::Value {
+                parameter: 0,
+                path: Box::new([]),
+            },
+        ],
+        support_count: 1,
+        success: returns(true),
+        error: returns(false),
+        ..Default::default()
+    }));
+    fixture
+        .0
+        .hir
+        .generated_call_summaries
+        .insert(generated, summary);
+
+    fixture.with_results(|function, checker| {
+        let facts = facts(checker, function("relay"));
+        assert!(facts.success.can_return(), "the catch arm returns");
+        assert_eq!(facts.error, Lane::Bottom);
+        let wrapper = PortId(
+            facts
+                .ports
+                .iter()
+                .position(|port| *port == EntryPort::Wrapper(2))
+                .expect("the Invoke observes the mutable actual's wrapper") as u32,
+        );
+        let derives = Predicate::DerivedFrom(root_port(&facts.ports, 0), wrapper);
+        let targets = [3, 4].map(|parameter| {
+            PermissionTarget::Cell(field_port(
+                &facts.ports,
+                root_port(&facts.ports, parameter),
+                CallField::Field(0),
+            ))
+        });
+        for success in [false, true] {
+            let holds = |predicate| match predicate {
+                Predicate::Role(_, role) => role == Role::Slot,
+                predicate => predicate == derives && success,
+            };
+            for (index, target) in targets.iter().enumerate() {
+                assert_eq!(
+                    facts.permissions.iter().any(|requirement| {
+                        requirement.target == *target && requirement.for_presentation(holds)
+                    }),
+                    index == usize::from(!success),
+                    "Invoke arm {success}, including its write before bottom: {target:?}",
+                );
+            }
+        }
+    });
 }

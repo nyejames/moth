@@ -9,8 +9,8 @@ use super::super::call_publication::{
 };
 use super::super::call_semantics::{ArgEffect, CallReturns, resolve_call_semantics};
 use super::super::facts::Demand;
-use super::call_capture::{CallActuals, capture_typed_actuals};
-use super::call_match::match_call_actuals;
+use super::call_capture::{CallActuals, CallerMatch, capture_typed_actuals};
+use super::call_match::{account_permissions, match_call_actuals, project_call_reach};
 use super::call_opaque::{CallLane, capture_native_post};
 use super::call_sparse::{SparseCall, prepare_sparse_actuals};
 use super::collection::{
@@ -31,15 +31,19 @@ use crate::compiler_frontend::analysis::borrow_checker::state::store::TypedStore
 use crate::compiler_frontend::analysis::borrow_checker::transfer::access::{
     CallTransferContext, check_local_update_access, layer, require_initialized_update_target,
 };
-use crate::compiler_frontend::analysis::borrow_checker::transfer::{InlineVec, InvokeLane};
+use crate::compiler_frontend::analysis::borrow_checker::transfer::{
+    InlineVec, InvokeLane, ReplayReach,
+};
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::hir_side_table::CallOperandDispatch;
 use crate::compiler_frontend::hir::ids::{HirValueId, LocalId};
 use crate::compiler_frontend::hir::statements::{CallOperandSiteId, HirLocalDestination};
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 use crate::compiler_frontend::public_call_summary::typed::TypedCallAllocationFacts;
+use crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence;
 use crate::compiler_frontend::public_call_summary::typed::lane::Lane;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 /// Evaluate operation inputs before the outgoing edge retires the previous destinations.
@@ -163,12 +167,16 @@ fn transfer_target_call(
         .map(|(argument, effect)| CallArgumentTransfer { argument, effect })
         .collect();
     let returns = semantics.returns();
-    if let CallReturns::Summary(summary) = returns {
+    if let Some(summary) = semantics.user_summary() {
         return transfer_typed_user_call(
             input,
             &arguments,
             results,
-            summary.facts(),
+            summary.return_alias.facts(),
+            summary
+                .allocation_declaration
+                .as_ref()
+                .map(|seal| &seal.executed_retention),
             result_transfer,
             site,
         );
@@ -432,13 +440,27 @@ pub(super) fn record_executed_retention(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     value: HirValueId,
 ) {
+    record_executed_retention_under(input, value, None);
+}
+
+fn record_executed_retention_under(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    value: HirValueId,
+    condition: Option<Lane>,
+) {
+    let retained = if let Some(condition) = condition {
+        input
+            .stats
+            .conditioned_retention
+            .entry(condition)
+            .or_default()
+    } else {
+        &mut input.stats.executed_retention
+    };
     layer::visit_retained_locals(input.context.expressions, value, &mut |source| {
         if let Some(local) = input.view.index_of(source) {
-            input.stats.executed_retention.insert(local);
-            input
-                .stats
-                .executed_retention
-                .extend(input.state.effective_roots(local).iter_ones());
+            retained.insert(local);
+            retained.extend(input.state.effective_roots(local).iter_ones());
         }
     });
 }
@@ -449,6 +471,7 @@ fn account_typed_call_arguments(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     actuals: &mut CallActuals<'_>,
     facts: Option<&TypedCallAllocationFacts>,
+    retention: Option<&BTreeMap<usize, Lane>>,
     site: Option<CallOperandSiteId>,
     mut selected_retention: impl FnMut(usize) -> bool,
 ) -> Result<Option<InlineVec<crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_capture::EntryCapture>>, BorrowCheckError>{
@@ -461,11 +484,16 @@ fn account_typed_call_arguments(
     let plans = evaluate_call_operands(input, actuals, CallStorage::User, site)?;
     let args = actuals.arguments();
     if let Some(facts) = facts {
-        if input.stats.sparse {
-            for (index, arg) in args.iter().enumerate() {
-                if facts.executed_may_retain(index) {
-                    record_executed_retention(input, arg.argument);
-                }
+        let conditional_retention = input.event_entry.zip(retention).filter(|(_, retention)| {
+            facts.may_retain.iter().any(|parameter| {
+                retention
+                    .get(parameter)
+                    .is_some_and(|condition| condition.structural_reach() != Some(true))
+            })
+        });
+        if input.stats.sparse && conditional_retention.is_none() {
+            for &parameter in &facts.may_retain {
+                record_executed_retention(input, args[parameter].argument);
             }
         }
         check_call_arguments(
@@ -476,7 +504,7 @@ fn account_typed_call_arguments(
             |index| facts.executed_may_retain(index) || selected_retention(index),
             false,
         )?;
-        let entries = if !facts.permissions.is_empty()
+        let check_authority = !facts.permissions.is_empty()
             && (input.permissions.is_some()
                 || input
                     .projected_call
@@ -489,9 +517,40 @@ fn account_typed_call_arguments(
                             args,
                             input.context,
                         )
-                    })) {
-            let entries = capture_typed_actuals(input, actuals, &facts.ports, site, true)?;
-            crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_match::account_permissions(input, facts, &entries, args, site)?;
+                    }));
+        let entries = if check_authority || conditional_retention.is_some() {
+            let entries =
+                capture_typed_actuals(input, actuals, &facts.ports, site, check_authority)?;
+            if let Some((replay, retention)) = conditional_retention {
+                let congruence = ProjectionCongruence::new(&facts.ports);
+                for &parameter in &facts.may_retain {
+                    let reach = if let Some(condition) = retention.get(&parameter) {
+                        let matched = CallerMatch {
+                            state: input.state,
+                            context: input.context,
+                            actuals: &entries,
+                            retained: BTreeMap::new(),
+                            result_types: &[],
+                            local_mutable: input.view.local_mutable,
+                            reach: None,
+                            congruence: &congruence,
+                        };
+                        project_call_reach(&matched, replay, condition, false)?
+                    } else {
+                        ReplayReach::Any
+                    };
+                    if !reach.impossible() {
+                        record_executed_retention_under(
+                            input,
+                            args[parameter].argument,
+                            reach.possible_lane().cloned(),
+                        );
+                    }
+                }
+            }
+            if check_authority {
+                account_permissions(input, facts, &entries, args, site)?;
+            }
             Some(entries)
         } else {
             None
@@ -510,6 +569,7 @@ fn transfer_typed_user_call(
     args: &[CallArgumentTransfer],
     results: impl Iterator<Item = HirLocalDestination> + Clone,
     facts: Option<&TypedCallAllocationFacts>,
+    retention: Option<&BTreeMap<usize, Lane>>,
     transfer: CallResultTransfer,
     site: Option<CallOperandSiteId>,
 ) -> Result<(), BorrowCheckError> {
@@ -578,9 +638,10 @@ fn transfer_typed_user_call(
             })?;
         }
     }
-    let captured = account_typed_call_arguments(input, &mut actuals, facts, site, |index| {
-        retained.as_ref().is_some_and(|slots| slots[index])
-    })?;
+    let captured =
+        account_typed_call_arguments(input, &mut actuals, facts, retention, site, |index| {
+            retained.as_ref().is_some_and(|slots| slots[index])
+        })?;
     let Some(facts) = facts else {
         input.consume_site(site);
         input.stats.deferred = true;
@@ -589,6 +650,7 @@ fn transfer_typed_user_call(
         return Ok(());
     };
     if terminal {
+        // Operand permissions and retention have already executed, even on bottom.
         input.consume_site(site);
         input.stats.diverges = true;
         return Ok(());

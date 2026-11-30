@@ -67,8 +67,14 @@ fn reverse_postorder_consumes_only_stable_regions_around_a_loop() {
 
 #[test]
 fn invoke_replay_states_keep_arrival_order_and_reject_exact_duplicates() {
-    use crate::compiler_frontend::analysis::borrow_checker::transfer::ReplayStates;
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::{ReplayState, ReplayStates};
     use std::rc::Rc;
+
+    assert_eq!(size_of::<ReplayState<()>>(), size_of::<Rc<BorrowState>>());
+    assert_eq!(
+        size_of::<Option<ReplayState<()>>>(),
+        size_of::<Rc<BorrowState>>()
+    );
 
     let entry = BorrowState::new_uninitialized(5);
     let states: Vec<_> = (0..5)
@@ -79,19 +85,259 @@ fn invoke_replay_states_keep_arrival_order_and_reject_exact_duplicates() {
         })
         .collect();
     for revisits in [false, true] {
-        let mut replay = ReplayStates::default();
+        let mut replay = ReplayStates::<()>::default();
         for state in &states {
-            assert!(replay.insert(Rc::clone(state), revisits));
-            assert!(!replay.insert(Rc::new((**state).clone()), revisits));
+            assert!(replay.insert(Rc::clone(state).into(), revisits, ()));
+            assert!(!replay.insert(Rc::new((**state).clone()).into(), revisits, ()));
         }
         if revisits {
-            assert!(replay.take_pending().into_iter().eq(states.iter().cloned()));
-            assert!(!replay.insert(Rc::new((*states[0]).clone()), true));
-            assert!(replay.insert(Rc::new(entry.clone()), true));
-            assert!(replay.into_iter().eq([Rc::new(entry.clone())]));
+            assert!(
+                replay
+                    .take_pending()
+                    .into_iter()
+                    .map(|branch| branch.state)
+                    .eq(states.iter().cloned())
+            );
+            assert!(!replay.insert(Rc::new((*states[0]).clone()).into(), true, ()));
+            assert!(replay.insert(Rc::new(entry.clone()).into(), true, ()));
+            assert!(
+                replay
+                    .into_iter()
+                    .map(|branch| branch.state)
+                    .eq([Rc::new(entry.clone())])
+            );
         } else {
-            assert!(replay.into_iter().eq(states.iter().cloned()));
+            assert!(
+                replay
+                    .into_iter()
+                    .map(|branch| branch.state)
+                    .eq(states.iter().cloned())
+            );
         }
+    }
+}
+
+#[test]
+fn invoke_replay_requeues_only_new_presentations_of_the_same_state() {
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::{
+        ReplayEntry, ReplayReach, ReplayState, ReplayStates,
+    };
+    use crate::compiler_frontend::public_call_summary::typed::{
+        EntryPort, PortId,
+        guard::{Guard, Predicate, ProjectionCongruence},
+        lane::Lane,
+    };
+    use std::rc::Rc;
+
+    let ports = [EntryPort::Terminal(0)];
+    let congruence = ProjectionCongruence::new(&ports);
+    let facts = congruence.close(&[]).unwrap();
+    let entry = ReplayEntry {
+        facts: &facts,
+        congruence: &congruence,
+        ports: &ports,
+        seeded: Lane::Returning(Default::default()),
+        wrappers: Default::default(),
+        cells: Default::default(),
+        edges: Default::default(),
+        allocations: Default::default(),
+        views: Default::default(),
+        scoped_values: None,
+        entry_values: &[],
+        value_cells: Default::default(),
+    };
+    let predicate = Predicate::Writable(PortId(0));
+    let reach = |truth| {
+        ReplayReach::Condition(Lane::guarded(
+            Guard::new([(predicate, truth)]).unwrap(),
+            Default::default(),
+        ))
+    };
+    let mixed = reach(true).union(ReplayReach::unresolved(
+        reach(false).possible_lane().unwrap().clone(),
+    ));
+    assert_eq!(mixed.permission_prefix(&ports, &congruence, None), Err(()));
+    assert_eq!(
+        entry
+            .extend(&mixed, reach(true))
+            .permission_prefix(&ports, &congruence, None),
+        Ok(reach(true).possible_lane().cloned()),
+        "an unresolved alternative must not hide the proof for the other arm",
+    );
+    let state = Rc::new(BorrowState::new_uninitialized(1));
+    let branch = |reach| ReplayState {
+        state: Rc::clone(&state),
+        reach,
+    };
+    let mut replay = ReplayStates::default();
+    assert!(replay.insert(branch(reach(true)), true, &entry));
+    assert_eq!(
+        replay.take_pending().into_iter().next().unwrap().reach,
+        reach(true)
+    );
+    assert!(replay.insert(branch(ReplayReach::Any), true, &entry));
+    assert_eq!(
+        replay.take_pending().into_iter().next().unwrap().reach,
+        reach(false)
+    );
+    assert!(!replay.insert(branch(reach(true)), true, &entry));
+    assert!(!replay.insert(branch(reach(false)), true, &entry));
+
+    let mut joined = ReplayStates::default();
+    assert!(joined.insert(branch(reach(true)), false, &entry));
+    assert!(joined.insert(branch(reach(false)), false, &entry));
+    assert!(
+        joined
+            .into_iter()
+            .map(|branch| branch.reach)
+            .eq([ReplayReach::Any])
+    );
+}
+
+#[test]
+fn replay_absorbs_unprocessed_any_and_keeps_processed_residuals_factored() {
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::{
+        ReplayEntry, ReplayReach, ReplayState, ReplayStates,
+    };
+    use crate::compiler_frontend::public_call_summary::typed::{
+        EntryPort, PortId,
+        guard::{Guard, Predicate, ProjectionCongruence},
+        lane::Lane,
+    };
+    use std::rc::Rc;
+
+    for width in [4, 8, 12, 16] {
+        let ports: Vec<_> = (0..2 * width).map(EntryPort::Terminal).collect();
+        let congruence = ProjectionCongruence::new(&ports);
+        let facts = congruence.close(&[]).unwrap();
+        let entry = ReplayEntry {
+            facts: &facts,
+            congruence: &congruence,
+            ports: &ports,
+            seeded: Lane::Returning(Default::default()),
+            wrappers: Default::default(),
+            cells: Default::default(),
+            edges: Default::default(),
+            allocations: Default::default(),
+            views: Default::default(),
+            scoped_values: None,
+            entry_values: &[],
+            value_cells: Default::default(),
+        };
+        let arm = |port| {
+            Lane::guarded(
+                Guard::new([(Predicate::Writable(PortId(port as u32)), true)]).unwrap(),
+                Default::default(),
+            )
+        };
+        // Interleaving the first and second arms makes a flat joint decision
+        // diagram distinguish all subsets of the initial half of the tests.
+        let narrow =
+            Lane::compose_supports((0..width).map(|i| arm(i).union(&arm(i + width))).collect());
+        let unresolved = entry.extend(
+            &ReplayReach::Unknown,
+            ReplayReach::from_lane(narrow.clone()),
+        );
+        let mut factors = 0;
+        unresolved
+            .possible_lane()
+            .unwrap()
+            .visit_factors(|_| factors += 1);
+        assert_eq!(
+            factors, width,
+            "unresolved reach must keep its independent factors",
+        );
+        let refutes_first_factor = ReplayReach::guard(
+            [0, width]
+                .map(|port| (Predicate::Writable(PortId(port as u32)), false))
+                .into_iter()
+                .collect(),
+        );
+        assert!(entry.extend(&unresolved, refutes_first_factor).impossible());
+        assert!(
+            ReplayReach::Condition(Lane::Bottom)
+                .union(unresolved.clone())
+                .has_unknown(),
+            "bottom does not prove any returning presentation",
+        );
+        assert_eq!(ReplayReach::Any.union(unresolved.clone()), ReplayReach::Any);
+        let state = Rc::new(BorrowState::new_uninitialized(1));
+        let branch = |reach| ReplayState {
+            state: Rc::clone(&state),
+            reach,
+        };
+        let mut unresolved_first = ReplayStates::default();
+        assert!(unresolved_first.insert(branch(unresolved), true, &entry));
+        let _ = unresolved_first.take_pending();
+        assert!(
+            unresolved_first.insert(branch(ReplayReach::from_lane(narrow.clone())), true, &entry,),
+            "a necessary condition is not already proved reach",
+        );
+        let mut queued = ReplayStates::default();
+        assert!(queued.insert(
+            branch(ReplayReach::Condition(narrow.clone())),
+            false,
+            &entry
+        ));
+        assert!(queued.insert(branch(ReplayReach::Any), false, &entry));
+        assert!(!queued.insert(
+            branch(ReplayReach::Condition(narrow.clone())),
+            false,
+            &entry
+        ));
+        assert!(
+            queued
+                .into_iter()
+                .map(|branch| branch.reach)
+                .eq([ReplayReach::Any])
+        );
+
+        let mut processed = ReplayStates::default();
+        assert!(processed.insert(branch(ReplayReach::Condition(narrow.clone())), true, &entry));
+        assert!(
+            processed
+                .take_pending()
+                .into_iter()
+                .map(|branch| branch.reach)
+                .eq([ReplayReach::Condition(narrow)])
+        );
+        assert!(processed.insert(branch(ReplayReach::Any), true, &entry));
+        let residuals: Vec<_> = processed
+            .take_pending()
+            .into_iter()
+            .map(|branch| {
+                let ReplayReach::Condition(lane) = branch.reach else {
+                    panic!("the residual must exclude the already processed reach");
+                };
+                lane
+            })
+            .collect();
+        assert_eq!(residuals.len(), width, "width {width}");
+        let mut factor_visits = 0;
+        for residual in &residuals {
+            residual.visit_factors(|_| factor_visits += 1);
+        }
+        assert_eq!(factor_visits, width * (width + 1) / 2, "width {width}");
+        for missing in (0..width).map(Some).chain([None]) {
+            for second_arm in [false, true] {
+                let hits = residuals
+                    .iter()
+                    .filter(|residual| {
+                        residual
+                            .for_presentation(|predicate| {
+                                let Predicate::Writable(PortId(port)) = predicate else {
+                                    unreachable!();
+                                };
+                                let port = port as usize;
+                                Some(port % width) != missing && (port >= width) == second_arm
+                            })
+                            .is_some()
+                    })
+                    .count();
+                assert_eq!(hits, usize::from(missing.is_some()), "width {width}");
+            }
+        }
+        assert!(!processed.insert(branch(ReplayReach::Any), true, &entry));
     }
 }
 

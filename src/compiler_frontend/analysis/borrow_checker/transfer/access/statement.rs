@@ -31,12 +31,89 @@ use crate::compiler_frontend::analysis::borrow_checker::transfer::{
     BlockTransferStats, BorrowTransferContext, OperationView, ValidationSink,
 };
 use crate::compiler_frontend::analysis::borrow_checker::types::StatementBorrowFact;
-use crate::compiler_frontend::hir::expressions::HirExpressionKind;
+use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
+use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_side_table::CallOperandDispatch;
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId};
 use crate::compiler_frontend::hir::numeric::HirNumericOperands;
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind, HirWriteTarget};
+
+pub(in crate::compiler_frontend::analysis::borrow_checker) enum AssignmentSource {
+    Value,
+    SelfPlace,
+    Place(HirPlace),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) enum AssignmentRoute {
+    /// Follow the source wrapper at each use.
+    Link,
+    /// Capture the source address at acquisition; load its current contents at each use.
+    Pin,
+}
+
+impl AssignmentRoute {
+    pub(in crate::compiler_frontend::analysis::borrow_checker) fn for_source(
+        source: HirPlace,
+    ) -> Self {
+        if source.projections.is_empty() {
+            Self::Link
+        } else {
+            Self::Pin
+        }
+    }
+}
+
+/// Binding acquisition is possible only for a whole target and a place-valued load.
+/// The caller still has to establish that the reaching binding is a slot.
+pub(in crate::compiler_frontend::analysis::borrow_checker) fn assignment_source(
+    expressions: &HirExpressionStore,
+    target: &HirPlace,
+    value: HirValueId,
+    is_definition: bool,
+) -> AssignmentSource {
+    if !target.projections.is_empty() {
+        return AssignmentSource::Value;
+    }
+    match place_load(expressions, value) {
+        Some(place)
+            if !is_definition && place.root == target.root && place.projections.is_empty() =>
+        {
+            AssignmentSource::SelfPlace
+        }
+        Some(place) => AssignmentSource::Place(place),
+        None => AssignmentSource::Value,
+    }
+}
+
+pub(super) fn place_load(expressions: &HirExpressionStore, value: HirValueId) -> Option<HirPlace> {
+    let expression = expressions.expression(value);
+    match &expression.kind {
+        HirExpressionKind::Load(place) if expression.value_kind == ValueKind::Place => Some(*place),
+        _ => None,
+    }
+}
+
+pub(in crate::compiler_frontend::analysis::borrow_checker) enum DirectValueRoots {
+    Unspecified,
+    Empty,
+    Load(HirPlace),
+}
+
+pub(in crate::compiler_frontend::analysis::borrow_checker) fn direct_value_root_source(
+    expressions: &HirExpressionStore,
+    value: HirValueId,
+) -> DirectValueRoots {
+    let expression = expressions.expression(value);
+    match &expression.kind {
+        HirExpressionKind::Load(_) if expression.value_kind == ValueKind::Const => {
+            DirectValueRoots::Empty
+        }
+        HirExpressionKind::Load(place) => DirectValueRoots::Load(*place),
+        _ => DirectValueRoots::Unspecified,
+    }
+}
 
 pub(crate) fn transfer_statement(
     context: &BorrowTransferContext<'_>,

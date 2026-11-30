@@ -27,7 +27,8 @@ use super::transfer::observations::{
 };
 use super::transfer::{
     BlockTransferStats, BorrowTransferContext, InlineVec, InvokeTransfer, OperationView,
-    ReplayStates, transfer_block,
+    PermissionEntries, ReplayCondition, ReplayReach, ReplayState, ReplayStates, SparseExecution,
+    SparsePermissions, transfer_block,
 };
 use super::types::{
     BorrowAnalysis, BorrowCheckReport, BorrowCheckStats, BorrowDropSite, BorrowDropSiteKind,
@@ -80,10 +81,9 @@ pub(super) struct ForwardEdgeSource<'a> {
 }
 
 pub(super) struct SparseEvaluation {
-    pub exits: FxHashMap<BlockId, ReplayStates>,
+    pub exits: FxHashMap<BlockId, ReplayStates<()>>,
     pub retained: BTreeSet<usize>,
-    pub permissions:
-        BTreeSet<crate::compiler_frontend::public_call_summary::typed::PermissionTarget>,
+    pub permissions: SparsePermissions,
 }
 
 #[derive(Default)]
@@ -1255,9 +1255,43 @@ impl<'a> BorrowChecker<'a> {
         &self,
         context: &BorrowTransferContext<'_>,
         function: &HirFunction,
+        entry: BorrowState,
+        support: &ProjectedSupport<'_>,
+        execution: SparseExecution<'_>,
+        replay: Option<super::transfer::SparseReplayOverrides<'_>>,
+    ) -> Result<SparseEvaluation, BorrowCheckError> {
+        if let Some(entry_projection) = execution.entry {
+            self.evaluate_sparse_replay::<ReplayReach>(
+                context,
+                function,
+                entry,
+                support,
+                entry_projection,
+                execution.permissions,
+                replay,
+            )
+        } else {
+            self.evaluate_sparse_replay::<()>(
+                context,
+                function,
+                entry,
+                support,
+                (),
+                execution.permissions,
+                replay,
+            )
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_sparse_replay<R: ReplayCondition>(
+        &self,
+        context: &BorrowTransferContext<'_>,
+        function: &HirFunction,
         mut entry: BorrowState,
         support: &ProjectedSupport<'_>,
-        permission_entries: Option<&super::transfer::PermissionEntries>,
+        entry_projection: R::Entry<'_>,
+        permission_entries: Option<&PermissionEntries>,
         replay: Option<super::transfer::SparseReplayOverrides<'_>>,
     ) -> Result<SparseEvaluation, BorrowCheckError> {
         use super::transfer::transfer_sparse_block;
@@ -1270,15 +1304,16 @@ impl<'a> BorrowChecker<'a> {
         }
         let entry_block = support.continuation(function.entry);
         let mut worklist = ForwardWorklist::with_ranks(entry_block, support.ranks());
-        let mut inputs = FxHashMap::<_, ReplayStates>::default();
-        inputs
-            .entry(entry_block)
-            .or_default()
-            .insert(Rc::new(entry), !acyclic);
+        let mut inputs = FxHashMap::<_, ReplayStates<R>>::default();
+        inputs.entry(entry_block).or_default().insert(
+            Rc::new(entry).into(),
+            !acyclic,
+            entry_projection,
+        );
         let mut result = SparseEvaluation {
             exits: FxHashMap::default(),
             retained: BTreeSet::new(),
-            permissions: BTreeSet::new(),
+            permissions: SparsePermissions::new(),
         };
         while let Some(block_id) = worklist.pop() {
             let block = self.block_by_id_or_error(block_id, function.id)?;
@@ -1312,43 +1347,46 @@ impl<'a> BorrowChecker<'a> {
                 let transfer_terminator = view.transfer_terminator
                     || view.scheduled_terminator
                     || view.structural_terminator;
-                for (state, invoke) in transfer_sparse_block(
+                for (state, mut invoke) in transfer_sparse_block(
                     context,
                     view,
                     block,
                     state,
                     &mut result.retained,
-                    permission_entries.map(|entries| (entries, &mut result.permissions)),
+                    entry_projection,
+                    permission_entries,
+                    &mut result.permissions,
                 )? {
                     if matches!(
                         block.terminator,
                         HirTerminator::Return(_) | HirTerminator::ReturnError(_)
                     ) {
-                        result
-                            .exits
-                            .entry(block_id)
-                            .or_default()
-                            .insert(state, false);
+                        result.exits.entry(block_id).or_default().insert(
+                            state.state.into(),
+                            false,
+                            (),
+                        );
                         continue;
                     }
                     #[cfg(test)]
-                    result
-                        .exits
-                        .entry(block_id)
-                        .or_default()
-                        .insert(Rc::clone(&state), false);
+                    result.exits.entry(block_id).or_default().insert(
+                        Rc::clone(&state.state).into(),
+                        false,
+                        (),
+                    );
                     self.transfer_sparse_successors(
                         context,
                         &source,
-                        transfer_terminator.then_some(invoke),
+                        transfer_terminator.then_some(&mut invoke),
                         state,
                         support,
+                        entry_projection,
                         |successor, incoming| {
-                            if inputs
-                                .entry(successor)
-                                .or_default()
-                                .insert(incoming, !acyclic)
-                            {
+                            if inputs.entry(successor).or_default().insert(
+                                incoming,
+                                !acyclic,
+                                entry_projection,
+                            ) {
                                 worklist.push(successor);
                             }
                         },
@@ -1372,13 +1410,13 @@ impl<'a> BorrowChecker<'a> {
                 function,
                 entry,
                 support,
-                None,
+                SparseExecution::default(),
                 None,
             )?
             .exits
             .into_iter()
             .map(|(block, states)| {
-                let mut states = states.into_iter();
+                let mut states = states.into_iter().map(|branch| branch.state);
                 let mut joined = states.next().expect("exits are nonempty");
                 for incoming in states {
                     Rc::make_mut(&mut joined).join_in_place(&incoming);
@@ -1388,28 +1426,34 @@ impl<'a> BorrowChecker<'a> {
             .collect())
     }
 
-    fn transfer_sparse_successors(
+    #[allow(clippy::too_many_arguments)]
+    fn transfer_sparse_successors<R: ReplayCondition>(
         &self,
         context: &BorrowTransferContext<'_>,
         source: &ForwardEdgeSource<'_>,
-        terminator_effects: Option<InvokeTransfer>,
-        state: Rc<BorrowState>,
+        terminator_effects: Option<&mut InvokeTransfer>,
+        state: ReplayState<R>,
         support: &ProjectedSupport<'_>,
-        mut deliver: impl FnMut(BlockId, Rc<BorrowState>),
+        entry: R::Entry<'_>,
+        mut deliver: impl FnMut(BlockId, ReplayState<R>),
     ) -> Result<(), BorrowCheckError> {
         let terminator = source.terminator;
+        let ReplayState { state, reach } = state;
         let jump_rebinds = terminator_effects.is_some()
             && matches!(terminator, HirTerminator::Jump { args, .. } if !args.is_empty());
         let mut lanes = terminator_effects
             .filter(|_| matches!(terminator, HirTerminator::Invoke { .. }))
-            .map(|invoke| [invoke.success, invoke.error].into_iter());
+            .map(|invoke| [&mut invoke.success, &mut invoke.error]);
         let mut feasible = InlineVec::Empty;
         let mut edge_index = 0;
         try_for_each_terminator_target(terminator, |successor| {
             let index = edge_index;
             edge_index += 1;
-            let lane = lanes.as_mut().and_then(Iterator::next);
-            if lane.as_ref().is_some_and(|lane| lane.unreachable) {
+            if lanes
+                .as_ref()
+                .and_then(|lanes| lanes.get(index))
+                .is_some_and(|lane| lane.unreachable)
+            {
                 return Ok(());
             }
             if !crate::compiler_frontend::analysis::borrow_checker::transfer::access::layer::option_edge_is_possible(
@@ -1421,20 +1465,32 @@ impl<'a> BorrowChecker<'a> {
             ) {
                 return Ok(());
             }
-            feasible.push((index, successor, lane));
+            feasible.push((index, successor));
             Ok::<_, BorrowCheckError>(())
         })?;
         let mut remaining = feasible.len();
         let mut state = Some(state);
-        for (index, successor, mut lane) in feasible {
+        let mut reach = Some(reach);
+        // Determine feasibility before moving the state into an edge, but
+        // keep the invocation's captures in place until that edge needs them.
+        for (index, successor) in feasible {
+            let mut lane = lanes
+                .as_mut()
+                .and_then(|lanes| lanes.get_mut(index))
+                .map(|lane| &mut **lane);
             remaining -= 1;
             let state = if remaining == 0 {
                 state.take().expect("last sparse edge owns its state")
             } else {
                 Rc::clone(state.as_ref().expect("shared sparse output"))
             };
+            let reach = if remaining == 0 {
+                reach.take().expect("last sparse edge owns its reach")
+            } else {
+                reach.as_ref().expect("shared sparse reach").clone()
+            };
             let exits = context.call_operand_edge_exits(source.block, index);
-            let mut deliver = |mut incoming: Rc<BorrowState>| {
+            let mut deliver = |mut incoming: Rc<BorrowState>, reach| {
                 let target = support.continuation(successor);
                 match (
                     support.visibility(successor),
@@ -1454,7 +1510,13 @@ impl<'a> BorrowChecker<'a> {
                     }
                     _ => {}
                 }
-                deliver(target, incoming);
+                deliver(
+                    target,
+                    ReplayState {
+                        state: incoming,
+                        reach,
+                    },
+                );
             };
             if let Some(batch) = lane.as_mut().and_then(|lane| lane.sparse.take())
                 && let HirTerminator::Invoke {
@@ -1468,7 +1530,7 @@ impl<'a> BorrowChecker<'a> {
                     .chain(std::iter::once(error_result))
                     .filter_map(|&local| source.view.index_of(local))
                     .collect();
-                replay_sparse_call(
+                replay_sparse_call::<R>(
                     context,
                     source.block,
                     exits,
@@ -1477,7 +1539,10 @@ impl<'a> BorrowChecker<'a> {
                     &outcomes,
                     source.order,
                     state,
-                    deliver,
+                    entry,
+                    |state, continuation| {
+                        deliver(state, reach.extend(entry, continuation));
+                    },
                     #[cfg(feature = "detailed_timers")]
                     self.timing,
                 )?;
@@ -1504,7 +1569,7 @@ impl<'a> BorrowChecker<'a> {
                 } else if incoming.has_call_operand_exits(exits) {
                     Rc::make_mut(&mut incoming).close_call_operand_sites(exits);
                 }
-                deliver(incoming);
+                deliver(incoming, reach);
             }
         }
         Ok(())

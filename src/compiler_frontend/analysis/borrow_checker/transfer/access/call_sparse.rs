@@ -8,13 +8,14 @@ use super::super::call_publication::{
     weaken_product_collisions,
 };
 use super::super::facts::Demand;
-use super::super::{BorrowTransferContext, InlineVec, OperationView};
+use super::super::{BorrowTransferContext, InlineVec, OperationView, ReplayCondition};
 use super::CallTransferContext;
 use super::call_capture::{CallMatchSite, CallSite, EntryCapture, with_call_match};
 use super::call_match::{
     GuardCondition, GuardPresentation, MatchInput, capture_joint_post, capture_typed_post,
     guard_presentation, has_identity_choices, has_sparse_identity_choices, observe_typed_guard,
-    observed_candidates, relevant_caller_groups, required, selected_components,
+    observed_candidates, project_matched_path, project_matching_reach, relevant_caller_groups,
+    required, returns_in_presentation, selected_components,
 };
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::AllocId;
@@ -105,7 +106,9 @@ pub(super) fn prepare_sparse_actuals(
 
 /// Apply each exact caller-observed tuple to the same call predecessor.
 #[allow(clippy::too_many_arguments)]
-pub(in crate::compiler_frontend::analysis::borrow_checker) fn replay_sparse_call(
+pub(in crate::compiler_frontend::analysis::borrow_checker) fn replay_sparse_call<
+    R: ReplayCondition,
+>(
     context: &BorrowTransferContext<'_>,
     block: BlockId,
     exits: &[CallOperandSiteId],
@@ -114,14 +117,15 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn replay_sparse_call
     outcomes: &[usize],
     order: OrderKey,
     state: Rc<BorrowState>,
-    mut deliver: impl FnMut(Rc<BorrowState>),
+    entry: R::Entry<'_>,
+    mut deliver: impl FnMut(Rc<BorrowState>, R),
     #[cfg(feature = "detailed_timers")] timing: Option<
         crate::compiler_frontend::analysis::borrow_checker::transfer::BorrowTiming,
     >,
 ) -> Result<(), BorrowCheckError> {
     let apply =
         |mut branch: Rc<BorrowState>,
-         tuple: SparseTuple,
+         tuple: SparseTuple<R>,
          destinations: InlineVec<CapturedDestination>|
          -> Result<_, crate::compiler_frontend::compiler_errors::InfrastructureFailure> {
             if !tuple.conditions.is_empty() {
@@ -150,10 +154,10 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn replay_sparse_call
                     timing,
                 )?;
             }
-            Ok(branch)
+            Ok((branch, tuple.reach))
         };
     let mut pending = None;
-    visit_sparse_call(
+    visit_sparse_call::<R>(
         CallMatchSite {
             context,
             state: &state,
@@ -162,19 +166,19 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn replay_sparse_call
             order,
         },
         &batch,
+        entry,
         |next| {
             if let Some(previous) = pending.replace(next) {
-                deliver(apply(
-                    Rc::clone(&state),
-                    previous,
-                    batch.destinations.clone(),
-                )?);
+                let (state, reach) =
+                    apply(Rc::clone(&state), previous, batch.destinations.clone())?;
+                deliver(state, reach);
             }
             Ok(())
         },
     )?;
     if let Some(last) = pending {
-        deliver(apply(state, last, batch.destinations)?);
+        let (state, reach) = apply(state, last, batch.destinations)?;
+        deliver(state, reach);
     }
     Ok(())
 }
@@ -189,10 +193,11 @@ fn has_effects(tuple: &[CapturedPost]) -> bool {
     })
 }
 
-fn visit_sparse_call(
+fn visit_sparse_call<R: ReplayCondition>(
     site: CallMatchSite<'_, '_>,
     call: &SparseCall,
-    mut visit: impl FnMut(SparseTuple) -> Result<(), InfrastructureFailure>,
+    entry: R::Entry<'_>,
+    mut visit: impl FnMut(SparseTuple<R>) -> Result<(), InfrastructureFailure>,
 ) -> Result<(), BorrowCheckError> {
     let actuals = &call.actuals;
     let selection = actuals.selection.as_deref();
@@ -207,12 +212,19 @@ fn visit_sparse_call(
         selection,
         true,
         |matched| {
-            visit_sparse_tuples(
+            visit_sparse_tuples::<R>(
                 matched,
                 &call.lane,
                 actuals.basis.as_deref().unwrap_or_default(),
                 selection,
-                |conditions, posts| visit(SparseTuple { posts, conditions }),
+                entry,
+                |conditions, posts, reach| {
+                    visit(SparseTuple {
+                        posts,
+                        conditions,
+                        reach,
+                    })
+                },
             )
         },
     )
@@ -275,21 +287,24 @@ fn presentation_basis(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct SparseTuple {
+struct SparseTuple<R> {
     posts: InlineVec<CapturedPost>,
     conditions: InlineVec<GuardCondition>,
+    reach: R,
 }
 
 /// Visit one simultaneous tuple at a time. Decisions and captures use the
 /// same presentation even when the current lane has compressed its guards.
-pub(super) fn visit_sparse_tuples<I: MatchInput>(
-    input: &I,
+pub(super) fn visit_sparse_tuples<R: ReplayCondition>(
+    input: &impl MatchInput,
     lane: &typed::lane::Lane,
     basis: &[typed::guard::Predicate],
     selection: Option<&[typed::SupportId]>,
+    entry: R::Entry<'_>,
     mut visit: impl FnMut(
         InlineVec<GuardCondition>,
         InlineVec<CapturedPost>,
+        R,
     ) -> Result<(), InfrastructureFailure>,
 ) -> Result<(), InfrastructureFailure> {
     let active: InlineVec<_> = basis
@@ -306,12 +321,12 @@ pub(super) fn visit_sparse_tuples<I: MatchInput>(
             })
         })
         .collect();
-    let mut emit = |conditions, mut posts: InlineVec<CapturedPost>| {
+    let mut emit = |conditions, mut posts: InlineVec<CapturedPost>, reach| {
         weaken_product_collisions(input.state(), &mut posts);
-        visit(conditions, posts)
+        visit(conditions, posts, reach)
     };
     if active.is_empty() && lane.factors().len() > 1 {
-        return visit_sparse_groups(input, lane, basis, selection, &mut emit);
+        return visit_sparse_groups::<R>(input, lane, basis, selection, entry, &mut emit);
     }
     visit_sparse_lane(
         input,
@@ -319,64 +334,109 @@ pub(super) fn visit_sparse_tuples<I: MatchInput>(
         basis,
         &active,
         selection,
-        &mut |presentation, _, posts| match presentation.exact_conditions() {
-            Some(conditions) => emit(conditions, posts),
+        &mut |presentation, path, lane_path, _, posts| match presentation.exact_conditions() {
+            Some(conditions) => emit(
+                conditions,
+                posts,
+                project_sparse_path::<R>(input, entry, path, lane_path)?,
+            ),
             None => Ok(()),
         },
     )
 }
 
-fn visit_sparse_groups<I: MatchInput>(
-    input: &I,
+fn project_sparse_path<R: ReplayCondition>(
+    input: &impl MatchInput,
+    entry: R::Entry<'_>,
+    basis_path: &[typed::guard::Literal],
+    lane_path: &[typed::guard::Literal],
+) -> Result<R, InfrastructureFailure> {
+    if let Some(entry) = R::projection(entry) {
+        project_matched_path(input, entry, basis_path.iter().chain(lane_path).copied())
+            .map(R::from_projected)
+    } else {
+        Ok(R::default())
+    }
+}
+
+fn visit_sparse_groups<R: ReplayCondition>(
+    input: &impl MatchInput,
     lane: &typed::lane::Lane,
     basis: &[typed::guard::Predicate],
     selection: Option<&[typed::SupportId]>,
+    entry: R::Entry<'_>,
     visit: &mut impl FnMut(
         InlineVec<GuardCondition>,
         InlineVec<CapturedPost>,
+        R,
     ) -> Result<(), InfrastructureFailure>,
 ) -> Result<(), InfrastructureFailure> {
-    let Some(groups) = relevant_caller_groups(input, lane, selection, Some(basis))? else {
+    let mut omitted = R::default();
+    let groups = relevant_caller_groups(input, lane, selection, |group| {
+        let Some(projection) = R::projection(entry) else {
+            return returns_in_presentation(input, group, true, Some(basis));
+        };
+        let Some(condition) = project_matching_reach(input, projection, group, true, Some(basis))?
+        else {
+            return Ok(false);
+        };
+        omitted = omitted.extend(entry, R::from_projected(condition));
+        Ok(true)
+    })?;
+    let Some(groups) = groups else {
         return Ok(());
     };
+    let mut visit = |conditions, posts, reach| {
+        let reach = omitted.extend(entry, reach);
+        visit(conditions, posts, reach)
+    };
     match groups {
-        InlineVec::Empty => visit(InlineVec::Empty, InlineVec::Empty),
+        InlineVec::Empty => visit(InlineVec::Empty, InlineVec::Empty, R::default()),
         InlineVec::One(group) => visit_sparse_lane(
             input,
             &group,
             basis,
             &[],
             selection,
-            &mut |presentation, _, posts| match presentation.exact_conditions() {
-                Some(conditions) => visit(conditions, posts),
+            &mut |presentation, path, lane_path, _, posts| match presentation.exact_conditions() {
+                Some(conditions) => visit(
+                    conditions,
+                    posts,
+                    project_sparse_path::<R>(input, entry, path, lane_path)?,
+                ),
                 None => Ok(()),
             },
         ),
         InlineVec::Many(groups) => {
             let mut tables = Vec::with_capacity(groups.len());
             for group in groups {
-                let mut classes: Vec<SparseGroupRow> = Vec::new();
+                let mut classes: Vec<SparseGroupRow<R>> = Vec::new();
                 visit_sparse_lane(
                     input,
                     &group,
                     basis,
                     &[],
                     selection,
-                    &mut |presentation, components, posts| {
+                    &mut |presentation, path, lane_path, components, posts| {
+                        let Some(conditions) = presentation.exact_conditions() else {
+                            return Ok(());
+                        };
                         let supports = || components.iter().map(|component| component.support);
-                        if let Some(conditions) = presentation.exact_conditions()
-                            && !classes.iter().any(|row| {
-                                row.conditions == conditions
-                                    && row
-                                        .posts
-                                        .iter()
-                                        .map(|(support, post)| (*support, post))
-                                        .eq(supports().zip(posts.iter()))
-                            })
-                        {
+                        let reach = project_sparse_path::<R>(input, entry, path, lane_path)?;
+                        if let Some(row) = classes.iter_mut().find(|row| {
+                            row.conditions == conditions
+                                && row
+                                    .posts
+                                    .iter()
+                                    .map(|(support, post)| (*support, post))
+                                    .eq(supports().zip(posts.iter()))
+                        }) {
+                            row.reach = row.reach.unite(reach);
+                        } else {
                             classes.push(SparseGroupRow {
                                 conditions,
                                 posts: supports().zip(posts).collect(),
+                                reach,
                             });
                         }
                         Ok(())
@@ -387,14 +447,15 @@ fn visit_sparse_groups<I: MatchInput>(
                 }
                 tables.push((0, classes));
             }
-            visit_sparse_group_product(tables, visit)
+            visit_sparse_group_product::<R>(tables, entry, &mut visit)
         }
     }
 }
 
-struct SparseGroupRow {
+struct SparseGroupRow<R> {
     conditions: InlineVec<GuardCondition>,
     posts: Vec<(typed::SupportId, CapturedPost)>,
+    reach: R,
 }
 
 #[cfg(test)]
@@ -408,11 +469,13 @@ thread_local! {
 
 /// A table owns the coalesced rows for one group and its current index.
 /// Only the selected tuple is assembled, in the original product order.
-fn visit_sparse_group_product(
-    mut tables: Vec<(usize, Vec<SparseGroupRow>)>,
+fn visit_sparse_group_product<R: ReplayCondition>(
+    mut tables: Vec<(usize, Vec<SparseGroupRow<R>>)>,
+    entry: R::Entry<'_>,
     visit: &mut impl FnMut(
         InlineVec<GuardCondition>,
         InlineVec<CapturedPost>,
+        R,
     ) -> Result<(), InfrastructureFailure>,
 ) -> Result<(), InfrastructureFailure> {
     #[cfg(test)]
@@ -423,16 +486,19 @@ fn visit_sparse_group_product(
     let mut posts = Vec::new();
     loop {
         let last = tables.iter().all(|(index, rows)| *index + 1 == rows.len());
+        let mut reach = R::default();
         for (index, rows) in &mut tables {
             // Substituted route incidence puts every shared condition key in one group.
             if last {
                 let row = rows.pop().expect("each sparse group has a row");
                 conditions.extend(row.conditions);
                 posts.extend(row.posts);
+                reach = reach.extend(entry, row.reach);
             } else {
                 let row = &rows[*index];
                 conditions.extend(row.conditions.iter().cloned());
                 posts.extend(row.posts.iter().cloned());
+                reach = reach.extend(entry, row.reach.clone());
             }
         }
         // Collision weakening and publication see the same support order
@@ -452,6 +518,7 @@ fn visit_sparse_group_product(
         visit(
             conditions.drain(..).collect(),
             posts.drain(..).map(|(_, post)| post).collect(),
+            reach,
         )?;
         if last {
             return Ok(());
@@ -475,6 +542,8 @@ fn visit_sparse_lane<I: MatchInput>(
     selection: Option<&[typed::SupportId]>,
     visit: &mut impl FnMut(
         &GuardPresentation<'_, I>,
+        &[typed::guard::Literal],
+        &[typed::guard::Literal],
         &[&typed::lane::Component],
         InlineVec<CapturedPost>,
     ) -> Result<(), InfrastructureFailure>,
@@ -493,7 +562,7 @@ fn visit_sparse_lane<I: MatchInput>(
             &presentation,
             &components,
             &mut InlineVec::Empty,
-            &mut |presentation, posts| visit(presentation, &components, posts),
+            &mut |presentation, posts| visit(presentation, &[], &[], &components, posts),
         );
     }
     // Only the finite identity domains can change physical capture. Unproved
@@ -591,7 +660,9 @@ fn visit_sparse_lane<I: MatchInput>(
                             presentation,
                             &components,
                             &mut InlineVec::Empty,
-                            &mut |presentation, posts| visit(presentation, &components, posts),
+                            &mut |presentation, posts| {
+                                visit(presentation, path, lane_path, &components, posts)
+                            },
                         )
                     },
                 )

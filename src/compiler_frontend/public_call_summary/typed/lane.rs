@@ -529,6 +529,68 @@ impl Lane {
         }
     }
 
+    /// Partition the newly reached presentations without joining independent
+    /// factors: each residual records the first factor of `seen` that failed.
+    pub(crate) fn subtract_reach(
+        &self,
+        seen: &Self,
+        ports: &[EntryPort],
+        congruence: &ProjectionCongruence,
+    ) -> Vec<Self> {
+        if self == seen || reach_covers_with(seen, self, ports, congruence, false) {
+            return Vec::new();
+        }
+        if matches!(seen, Self::Bottom) {
+            return vec![self.clone()];
+        }
+        let mut prefix = self.clone();
+        let mut difference = Vec::new();
+        seen.visit_factors(|factor| {
+            // A covered factor is already guaranteed by the prefix. A
+            // refuted factor makes the entire remaining prefix new.
+            if reach_covers_with(factor, &prefix, ports, congruence, false) {
+                return;
+            }
+            let failed = factor.invert_reach();
+            let fresh = if prefix == failed {
+                // A simple complementary arrival is already a residual.
+                // Keep it flat so a still-pending union can absorb it.
+                failed
+            } else {
+                prefix.append_reach(failed)
+            };
+            if !reach_covers_with(&Self::Bottom, &fresh, ports, congruence, false) {
+                difference.push(fresh);
+            }
+            prefix = prefix.append_reach(factor.clone());
+        });
+        difference
+    }
+
+    pub(crate) fn has_compatible_reach(
+        &self,
+        ports: &[EntryPort],
+        congruence: &ProjectionCongruence,
+    ) -> bool {
+        if let Some(returns) = self.structural_reach() {
+            return returns;
+        }
+        !reach_covers_with(&Self::Bottom, self, ports, congruence, false)
+    }
+
+    fn invert_reach(&self) -> Self {
+        match self {
+            Self::Bottom => Self::Returning(Product::default()),
+            Self::Returning(_) => Self::Bottom,
+            Self::Decision(test) => Self::Decision(Arc::new(Decision {
+                predicate: test.predicate,
+                no: test.no.invert_reach(),
+                yes: test.yes.invert_reach(),
+            })),
+            Self::Conjunction(_) | Self::ReachPrefix(_) => unreachable!("flat reach factor"),
+        }
+    }
+
     /// Substitution can connect previously independent factors. Install their
     /// simultaneous rows under the same coherent, ordered guard path.
     pub(crate) fn compose_joint(lanes: &[&Self]) -> Self {
@@ -1524,6 +1586,16 @@ pub(super) fn reach_covers(
     ports: &[EntryPort],
     congruence: &ProjectionCongruence,
 ) -> bool {
+    reach_covers_with(upper, lower, ports, congruence, true)
+}
+
+fn reach_covers_with(
+    upper: &Lane,
+    lower: &Lane,
+    ports: &[EntryPort],
+    congruence: &ProjectionCongruence,
+    sealed: bool,
+) -> bool {
     if upper.structural_reach() == Some(true) || matches!(lower, Lane::Bottom) {
         return true;
     }
@@ -1532,7 +1604,7 @@ pub(super) fn reach_covers(
     upper.visit_factors(|factor| factors.push(factor));
     let mut clauses = vec![0; factors.len()];
     clauses[lower_count..].fill(1);
-    condition_clauses_cover(&factors, &clauses, 1, ports, congruence, true)
+    condition_clauses_cover(&factors, &clauses, 1, ports, congruence, sealed)
 }
 
 fn condition_clauses_cover(

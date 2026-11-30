@@ -1037,7 +1037,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
             let orders: Vec<_> = block.statements.iter()
                 .map(|statement| layout.statement_order_or_unknown(statement.id))
                 .collect();
-            transfer_sparse_block(context, SparseBlockView {
+            transfer_sparse_block::<()>(context, SparseBlockView {
                 operations,
                 statement_orders: &orders,
                 statement_positions: selected,
@@ -1049,7 +1049,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
                 structural_terminator,
                 call_components: None,
                 replay: None,
-            }, block, state, retained, None).unwrap()
+            }, block, state, retained, (), None, &mut Default::default()).unwrap()
         };
         let context = checker.transfer_context(probe.id);
         let (field, _) = boundary_child(
@@ -1098,7 +1098,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
             let exits = run(
                 &context,
                 block,
-                Rc::new(state),
+                Rc::new(state).into(),
                 &selected,
                 &scheduled_statements,
                 selected_call || !invoke,
@@ -1117,12 +1117,12 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
                 };
                 assert!(edge.error.unreachable, "error lane is bottom");
                 assert!(
-                    !state.has_held_call_operands(),
+                    !state.state.has_held_call_operands(),
                     "releases the call's staged operands"
                 );
                 let batch = edge.success.sparse.clone().expect("guarded success lane");
                 let mut incoming = Vec::new();
-                replay_sparse_call(
+                replay_sparse_call::<()>(
                     &context,
                     block.id,
                     &[],
@@ -1130,8 +1130,9 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
                     batch,
                     &[],
                     layout.terminator_order_or_unknown(block.id),
-                    Rc::clone(state),
-                    |branch| incoming.push(branch),
+                    Rc::clone(&state.state),
+                    (),
+                    |branch, _| incoming.push(branch),
                     #[cfg(feature = "detailed_timers")]
                     None,
                 )
@@ -1150,7 +1151,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
                     run(
                         &context,
                         success,
-                        Rc::clone(incoming),
+                        Rc::clone(incoming).into(),
                         &statements,
                         &[],
                         true,
@@ -1171,6 +1172,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
             let [(state, _)] = &*returned else {
                 panic!("only one presentation can reach the downstream result and store");
             };
+            let state = &state.state;
             assert!(
                 !state.has_held_call_operands(),
                 "releases the call's staged operands"
@@ -1538,7 +1540,7 @@ fn fixed_basis_probe(
     let selected: Vec<_> = (0..orders.len())
         .filter(|i| Some(*i) != omitted_call)
         .collect();
-    transfer_sparse_block(
+    transfer_sparse_block::<()>(
         &checker.transfer_context(function),
         SparseBlockView {
             operations: OperationView::from_layout(layout),
@@ -1554,13 +1556,15 @@ fn fixed_basis_probe(
             replay: None,
         },
         block,
-        std::rc::Rc::clone(entry),
+        std::rc::Rc::clone(entry).into(),
         &mut Default::default(),
+        (),
         None,
+        &mut Default::default(),
     )
     .unwrap()
     .into_iter()
-    .map(|(state, _)| state)
+    .map(|(branch, _)| branch.state)
     .collect()
 }
 

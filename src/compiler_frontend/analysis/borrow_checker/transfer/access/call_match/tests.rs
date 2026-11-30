@@ -322,11 +322,11 @@ fn typed_matcher_rejects_infeasible_triangle_and_captures_its_feasible_edits() {
 
 #[test]
 fn substituted_guard_factors_share_partial_actuals_for_reach_and_permissions() {
-    use super::visit_permission_presentations;
+    use super::{ReplayEntry, ReplayReach, visit_permission_presentations};
     use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
     use typed::{
         PermissionRequirement, PermissionTarget, PortId,
-        guard::{Guard, IdentityKind, Predicate},
+        guard::{Guard, IdentityKind, Predicate, ProjectionCongruence},
         lane::{Lane, Product},
     };
 
@@ -369,19 +369,185 @@ fn substituted_guard_factors_share_partial_actuals_for_reach_and_permissions() {
             returns
         );
         let mut sparse_returns = false;
-        visit_sparse_tuples(&input, &lane, &basis, None, |_, _| {
+        visit_sparse_tuples::<()>(&input, &lane, &basis, None, (), |_, _, _| {
             sparse_returns = true;
             Ok(())
         })
         .unwrap();
         assert_eq!(sparse_returns, returns);
         let mut requires_write = false;
-        visit_permission_presentations(&input, &requirement, |_| {
+        visit_permission_presentations(&input, &requirement, None, |_, _| {
             requires_write = true;
             Ok::<_, InfrastructureFailure>(())
         })
         .unwrap();
         assert_eq!(requires_write, returns);
+
+        let congruence = ProjectionCongruence::empty();
+        let facts = congruence.close(&[]).unwrap();
+        let replay = ReplayEntry {
+            facts: &facts,
+            congruence,
+            ports: &[],
+            seeded: Lane::Returning(Product::default()),
+            wrappers: Default::default(),
+            cells: Default::default(),
+            edges: Default::default(),
+            allocations: Default::default(),
+            views: Default::default(),
+            scoped_values: None,
+            entry_values: &[],
+            value_cells: Default::default(),
+        };
+        let mut captured = false;
+        visit_permission_presentations(&input, &requirement, Some(&replay), |_, reach| {
+            captured = true;
+            assert_eq!(reach, ReplayReach::Unknown);
+            assert_eq!(reach.permission_prefix(&[], congruence, None), Err(()));
+            Ok::<_, InfrastructureFailure>(())
+        })
+        .unwrap();
+        assert_eq!(captured, returns);
+    }
+}
+
+#[test]
+fn executed_matcher_permission_waits_for_the_complete_incoming_prerequisite() {
+    use super::super::super::{PermissionEntries, ReplayEntry, ReplayReach, record_sparse_events};
+    use super::{CallerMatch, PermissionRecording, visit_permission_restrictions};
+    use crate::compiler_frontend::analysis::borrow_checker::engine::BorrowChecker;
+    use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
+    use typed::{
+        EntryPort, PermissionRequirement, PermissionTarget, PortId,
+        guard::{Guard, Predicate, ProjectionCongruence},
+    };
+
+    let fixture = PreparedHirFixture::new("probe |out ~I32|:\n    return\n;");
+    let module = &fixture.hir;
+    let projection = fixture.type_projection();
+    let checker = BorrowChecker::new(
+        module,
+        &module.type_environment,
+        &fixture.packages,
+        &fixture.paths,
+        &fixture.strings,
+    )
+    .with_type_projection(&projection);
+    let probe = module
+        .functions
+        .iter()
+        .find(|function| function.params.len() == 1)
+        .unwrap();
+    let context = checker.transfer_context(probe.id);
+    let state = BorrowState::new_uninitialized(2);
+    let cells = [0, 1].map(|index| CellId::Slot(WrapperId::current(index)));
+    let actuals = cells.map(|cell| EntryCapture {
+        ty: Some(TypeId(0)),
+        address: Some(AddressSet::from_cells([cell], Coverage::Complete).with_singleton_proof()),
+        ..Default::default()
+    });
+    let ports = [EntryPort::Terminal(0), EntryPort::Terminal(1)];
+    let congruence = ProjectionCongruence::new(&ports);
+    let matched = CallerMatch {
+        state: &state,
+        context: &context,
+        actuals: &actuals,
+        retained: Default::default(),
+        result_types: &[],
+        local_mutable: &[true; 2],
+        reach: None,
+        congruence: &congruence,
+    };
+    let facts = congruence.close(&[]).unwrap();
+    let replay = ReplayEntry {
+        facts: &facts,
+        congruence: &congruence,
+        ports: &ports,
+        seeded: Lane::Returning(Product::default()),
+        wrappers: Default::default(),
+        cells: [(cells[0], Some(PortId(0)))].into_iter().collect(),
+        edges: Default::default(),
+        allocations: Default::default(),
+        views: Default::default(),
+        scoped_values: None,
+        entry_values: &[],
+        value_cells: Default::default(),
+    };
+    let entries = PermissionEntries {
+        cells: [(cells[0], SmallSet::One(PortId(0)))].into_iter().collect(),
+        ..Default::default()
+    };
+    let [known, unknown] = [0, 1].map(|index| Predicate::Writable(PortId(index)));
+    let p = Lane::guarded(Guard::new([(known, true)]).unwrap(), Product::default());
+    let incoming = replay.extend(&ReplayReach::Unknown, ReplayReach::from_lane(p.clone()));
+    assert_eq!(incoming, ReplayReach::unresolved(p.clone()));
+
+    for local_unknown in [false, true] {
+        let mut literals = vec![(known, false)];
+        if local_unknown {
+            literals.push((unknown, true));
+        }
+        let requirement = PermissionRequirement {
+            target: PermissionTarget::Cell(PortId(0)),
+            guard: Guard::new(literals).unwrap(),
+            prefix: None,
+        };
+        let record = |incoming: &ReplayReach| {
+            let mut direct = Default::default();
+            let mut stats = BlockTransferStats::default();
+            visit_permission_restrictions(
+                &matched,
+                &ports,
+                &requirement,
+                &mut None,
+                &mut Some((&entries, &mut direct)),
+                Some(&mut PermissionRecording {
+                    replay: Some(&replay),
+                    foreign: None,
+                    conditioned: &mut stats.conditioned_permissions,
+                }),
+                |_, _, _| {},
+            )
+            .expect("the matcher cannot decide feasibility without incoming reach");
+            assert_eq!(stats.conditioned_permissions.len(), 1);
+            let mut permissions = Default::default();
+            record_sparse_events(
+                Some(&replay),
+                incoming,
+                direct,
+                &mut stats,
+                &mut permissions,
+                false,
+                |_, _| {},
+            )?;
+            Ok::<_, crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError>(
+                permissions,
+            )
+        };
+        assert!(
+            record(&incoming).unwrap().is_empty(),
+            "unknown then p rules out !p"
+        );
+        assert!(
+            record(&ReplayReach::from_lane(p.clone()))
+                .unwrap()
+                .is_empty(),
+            "exact incoming p rules out a locally unresolved !p",
+        );
+        let error = record(&ReplayReach::Unknown).unwrap_err();
+        assert!(
+            format!("{error:?}")
+                .contains("executed permission prerequisite has no caller presentation"),
+            "{error:?}",
+        );
+        if local_unknown {
+            assert!(
+                record(&ReplayReach::Any).is_err(),
+                "the local unknown is live"
+            );
+        } else {
+            assert_eq!(record(&ReplayReach::Any).unwrap().len(), 1);
+        }
     }
 }
 
@@ -430,7 +596,7 @@ fn one_named_cell_has_one_partial_payload_in_every_call_lane() {
             expected
         );
         let mut returned = false;
-        visit_sparse_tuples(&input, &lane, &basis, None, |_, _| {
+        visit_sparse_tuples::<()>(&input, &lane, &basis, None, (), |_, _, _| {
             returned = true;
             Ok(())
         })
@@ -469,6 +635,167 @@ fn collapsed_elements_do_not_prove_a_guarded_cell_equality() {
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().any(|row| row.guard.contains(&(equal, false))));
     assert!(rows.iter().any(|row| row.guard.contains(&(equal, true))));
+}
+
+#[test]
+fn family_guard_projection_requires_the_whole_entry_occurrence() {
+    use super::{ReplayEntry, ReplayReach, observe_typed_guard, project_matched_path};
+    use typed::{
+        EntryPort, PortId,
+        guard::{Guard, IdentityKind, Predicate, ProjectionCongruence},
+    };
+
+    let (mut state, [left, right, other]) = parameter_allocations::<3>();
+    let cell = |holder| CellId::Projected(holder, FieldKey::Elem);
+    let address = |holder, coverage| Some(AddressSet::from_cells([cell(holder)], coverage));
+    let [first, second, third] =
+        [left, right, other].map(|holder| state.alloc_child(holder, FieldKey::Elem));
+    let [view_a, view_b, view_c] = [0, 1, 2].map(|index| state.entry_view_id(index));
+    state.add_view_member(view_a, first);
+    state.add_view_member(view_b, second);
+    let members = [first, second].map(|id| StoredValue { id, writable: true });
+    let entry = |holder| EntryCapture {
+        address: address(holder, Coverage::Complete),
+        value: CapturedValue::new(members.to_vec(), vec![view_a, view_b]),
+        allocation_coverage: Some(Coverage::Complete),
+        ..Default::default()
+    };
+    let caller_ports = [0, 1].map(|parameter| EntryPort::Value {
+        parameter,
+        path: Box::new([CallField::Elem]),
+    });
+    let entries = [(PortId(0), entry(left)), (PortId(1), entry(right))];
+    let congruence = ProjectionCongruence::empty();
+    let facts = congruence.close(&[]).unwrap();
+    let mut replay = ReplayEntry {
+        facts: &facts,
+        congruence,
+        ports: &caller_ports,
+        seeded: Lane::Returning(Product::default()),
+        wrappers: Default::default(),
+        cells: Default::default(),
+        edges: Default::default(),
+        allocations: [(first, Some(PortId(0)))].into_iter().collect(),
+        views: Default::default(),
+        scoped_values: None,
+        entry_values: &entries,
+        value_cells: [(cell(left), Some(0)), (cell(right), Some(1))]
+            .into_iter()
+            .collect(),
+    };
+    let equal = Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1));
+    let project = |replay: &ReplayEntry<'_>, actual: EntryCapture| {
+        let actuals = [actual, entry(right)];
+        let input = typed_test_input(&state, &actuals);
+        assert_eq!(observe_typed_guard(&input, equal).unwrap(), None);
+        project_matched_path(&input, replay, [(equal, false)]).unwrap()
+    };
+    let projected = ReplayReach::Condition(Lane::guarded(
+        Guard::new([(equal, false)]).unwrap(),
+        Product::default(),
+    ));
+    for scope in [None, Some(PortId(0))] {
+        let original = EntryCapture {
+            scoped_entry_value: scope,
+            ..entry(left)
+        };
+        assert_eq!(project(&replay, original.clone()), projected);
+        for (mismatch, actual) in [
+            (
+                "address",
+                EntryCapture {
+                    address: address(other, Coverage::Complete),
+                    ..original.clone()
+                },
+            ),
+            (
+                "partial address",
+                EntryCapture {
+                    address: address(left, Coverage::Partial),
+                    ..original.clone()
+                },
+            ),
+            (
+                "multiple addresses",
+                EntryCapture {
+                    address: Some(AddressSet::from_cells(
+                        [cell(left), cell(other)],
+                        Coverage::Complete,
+                    )),
+                    ..original.clone()
+                },
+            ),
+            (
+                "members",
+                EntryCapture {
+                    value: CapturedValue::new(
+                        vec![
+                            members[0],
+                            StoredValue {
+                                id: third,
+                                writable: true,
+                            },
+                        ],
+                        vec![view_a, view_b],
+                    ),
+                    ..original.clone()
+                },
+            ),
+            (
+                "occurrence views",
+                EntryCapture {
+                    value: CapturedValue::new(members.to_vec(), vec![view_a, view_c]),
+                    ..original.clone()
+                },
+            ),
+            (
+                "partial value",
+                EntryCapture {
+                    allocation_coverage: Some(Coverage::Partial),
+                    ..original
+                },
+            ),
+        ] {
+            assert_eq!(
+                project(&replay, actual),
+                ReplayReach::Unknown,
+                "{scope:?}: {mismatch}",
+            );
+        }
+    }
+
+    replay.value_cells.insert(cell(left), None);
+    assert_eq!(project(&replay, entry(left)), ReplayReach::Unknown);
+    assert_eq!(
+        project(
+            &replay,
+            EntryCapture {
+                scoped_entry_value: Some(PortId(0)),
+                ..entry(left)
+            },
+        ),
+        projected,
+        "the unchanged named formal is not a choice between physical candidates"
+    );
+    assert_eq!(
+        project(&replay, entry(right)),
+        ReplayReach::Unknown,
+        "substitution to the same family coordinate does not settle equality"
+    );
+    replay.views.insert(view_a, PortId(0));
+    for views in [vec![], vec![view_a]] {
+        assert_eq!(
+            project(
+                &replay,
+                EntryCapture {
+                    value: CapturedValue::new(vec![members[0]], views),
+                    ..entry(left)
+                },
+            ),
+            ReplayReach::Unknown,
+            "neither a selected member nor its view proves the entry family"
+        );
+    }
 }
 
 #[test]

@@ -45,7 +45,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::types_bo
 use crate::compiler_frontend::compiler_messages::{DiagnosticPlace, InvalidMutableAccessReason};
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
-use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
+use crate::compiler_frontend::hir::expressions::HirExpressionKind;
 use crate::compiler_frontend::hir::hir_side_table::{CallOperandDispatch, HirLocalOriginKind};
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId};
 use crate::compiler_frontend::hir::operators::HirBinOp;
@@ -63,7 +63,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) mod layer;
 
 mod move_decision;
 
-pub(super) mod statement;
+pub(in crate::compiler_frontend::analysis::borrow_checker) mod statement;
 
 pub(super) mod terminator;
 
@@ -332,14 +332,25 @@ fn plan_assignment(
         value,
     ));
     // Only a slot acquires a link; an existing alias receives the loaded value.
-    if let Some((source, place)) = place_load_source(view, transfer.expressions, value)
-        .filter(|_| is_definition || mode.contains(LocalMode::SLOT))
-    {
-        let projected = !place.projections.is_empty();
-        if !projected && !is_definition && source == local {
-            plan.preserve_slot = true;
+    if is_definition || mode.contains(LocalMode::SLOT) {
+        let place = match statement::assignment_source(
+            transfer.expressions,
+            target,
+            value,
+            is_definition,
+        ) {
+            statement::AssignmentSource::Value => return Ok(plan),
+            statement::AssignmentSource::SelfPlace => {
+                plan.preserve_slot = true;
+                return Ok(plan);
+            }
+            statement::AssignmentSource::Place(place) => place,
+        };
+        let Some(source) = view.index_of(place.root) else {
             return Ok(plan);
-        }
+        };
+        let projected =
+            statement::AssignmentRoute::for_source(place) == statement::AssignmentRoute::Pin;
         let mut resolved = resolve_place(view, state, transfer.expressions, &place)
             .expect("assignment source's root is in the layout");
         if !projected && !is_definition {
@@ -778,14 +789,8 @@ fn place_load_source(
     expressions: &HirExpressionStore,
     expression_id: HirValueId,
 ) -> Option<(usize, HirPlace)> {
-    let expression = expressions.expression(expression_id);
-    if expression.value_kind != ValueKind::Place {
-        return None;
-    }
-    let HirExpressionKind::Load(place) = &expression.kind else {
-        return None;
-    };
-    Some((view.index_of(place.root)?, *place))
+    let place = statement::place_load(expressions, expression_id)?;
+    Some((view.index_of(place.root)?, place))
 }
 
 fn direct_value_roots_from_expression(
@@ -793,21 +798,20 @@ fn direct_value_roots_from_expression(
     state: &BorrowState,
     expression_id: HirValueId,
 ) -> Result<Option<RootSet>, BorrowCheckError> {
-    let expression = values.context.expressions.expression(expression_id);
-    let HirExpressionKind::Load(place) = &expression.kind else {
-        return Ok(None);
-    };
-    match expression.value_kind {
-        ValueKind::Place | ValueKind::RValue => {
+    use statement::DirectValueRoots;
+
+    match statement::direct_value_root_source(values.context.expressions, expression_id) {
+        DirectValueRoots::Unspecified => Ok(None),
+        DirectValueRoots::Empty => Ok(Some(RootSet::empty(values.view.local_count()))),
+        DirectValueRoots::Load(place) => {
             increment_frontend_counter(FrontendCounter::BorrowPlaceAccessCount);
             let index = require_place_index(
                 values.view.index_of(place.root),
                 &values.context.diagnostics,
-                place,
+                &place,
             )?;
             Ok(Some(state.effective_roots(index)))
         }
-        ValueKind::Const => Ok(Some(RootSet::empty(values.view.local_count()))),
     }
 }
 
@@ -1396,6 +1400,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) struct Call
     pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) projected_call: Option<
         &'a crate::compiler_frontend::analysis::borrow_checker::transfer::SparseCallProjection,
     >,
+    pub(super) event_entry: Option<&'a super::ReplayEntry<'a>>,
     pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) permissions:
         PermissionSink<'stats>,
     stats: &'stats mut BlockTransferStats,
@@ -1425,6 +1430,7 @@ impl<'a, 'module, 'state, 'tracker, 'stats, 'facts>
             location,
             call_components: None,
             projected_call: None,
+            event_entry: None,
             permissions: None,
             stats,
             validation,

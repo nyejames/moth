@@ -12,10 +12,14 @@ use super::is_heap;
 use crate::compiler_frontend::analysis::borrow_checker::state::layout::{
     OrderKey, UNKNOWN_ORDER_KEY, cyclic_blocks,
 };
+use crate::compiler_frontend::analysis::borrow_checker::transfer::InlineVec;
+use crate::compiler_frontend::analysis::borrow_checker::transfer::access::statement::{
+    AssignmentRoute, AssignmentSource, assignment_source,
+};
 use crate::compiler_frontend::analysis::borrow_checker::{BorrowCheckError, BorrowChecker};
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
-use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirMapOp, ValueKind};
+use crate::compiler_frontend::hir::expressions::HirMapOp;
 use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::hir_side_table::{
     CallOperandDispatch, CallOperandEdge, CallOperandSuccessor,
@@ -32,6 +36,7 @@ use crate::compiler_frontend::instrumentation::frontend_counters::{
     FrontendCounter, add_frontend_counter,
 };
 use crate::compiler_frontend::public_call_summary::CallField;
+use crate::compiler_frontend::public_call_summary::typed::declaration::AllocationDeclaration;
 use crate::compiler_frontend::public_call_summary::typed::{
     EntryPort, PortId, SupportId,
     guard::{Predicate, ProjectionCongruence},
@@ -40,6 +45,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A HIR revision owns these coordinates. Published contracts use the typed
 /// ports, not the local, operation or block IDs of the producer.
@@ -68,10 +74,68 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseFunction
     pub(super) transfer: Rc<SparseTransferIndex>,
     pub(super) envelope: BTreeMap<(usize, Box<[CallField]>, DemandKind), SupportId>,
     pub(super) boundary_sources: BTreeMap<StructuralOutput, ResultSources>,
+    pub(super) authored: AuthoredEvidence,
     pub(super) call_routes: Box<[CallRoute]>,
     pub(super) structural_call_reach: bool,
     pub(super) total: bool,
     pub(super) dependencies_acyclic: bool,
+}
+
+/// Within a frozen structural epoch, pending < a growing set of supported
+/// witnesses and presentations < unsupported. The latter is absorbing: a
+/// reachable unrepresentable operation cannot become unreachable when more
+/// positive evidence arrives. Height is finite: posts refer only to the
+/// frozen ports, supports and bounded caller-side writer coordinates.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) enum AuthoredEvidence {
+    #[default]
+    Pending,
+    Supported(Arc<AllocationDeclaration>),
+    Unsupported,
+}
+
+impl AuthoredEvidence {
+    #[cfg(test)]
+    pub(super) fn declaration(&self) -> Option<&Arc<AllocationDeclaration>> {
+        match self {
+            Self::Supported(declaration) => Some(declaration),
+            Self::Pending | Self::Unsupported => None,
+        }
+    }
+
+    fn advance(&mut self, next: Self) -> bool {
+        if matches!(self, Self::Unsupported) || matches!(next, Self::Pending) || *self == next {
+            return false;
+        }
+        // On frozen coordinates the producer sees every previously feasible
+        // dispatch and all of its witnesses again. Supported recursive
+        // transport carries only unconditioned witnesses.
+        if let (Self::Supported(old), Self::Supported(new)) = (&*self, &next) {
+            debug_assert!(old.outcome_reach.iter().zip(&new.outcome_reach).all(
+                |(old, new)| matches!(
+                    old,
+                    crate::compiler_frontend::public_call_summary::typed::lane::Lane::Bottom
+                ) || old == new
+            ));
+            debug_assert!(
+                old.boundary
+                    .iter()
+                    .zip(&new.boundary)
+                    .all(
+                        |(old, new)| old.iter().all(|component| new.iter().any(
+                            |candidate| candidate.supports == component.supports
+                                && component.alternatives.iter().all(|witness| candidate
+                                    .alternatives
+                                    .binary_search_by(|candidate| candidate.post.cmp(&witness.post))
+                                    .is_ok_and(|index| candidate.alternatives[index].condition
+                                        == witness.condition))
+                        ))
+                    )
+            );
+        }
+        *self = next;
+        true
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -101,7 +165,7 @@ pub(super) struct SparseTransferIndex {
     pub(super) first_write: Vec<i32>,
     pub(super) last_match_read: Vec<usize>,
     pub(super) successors: FxHashMap<BlockId, Vec<BlockId>>,
-    pub(super) predecessors: FxHashMap<BlockId, Vec<BlockId>>,
+    pub(super) predecessors: FxHashMap<BlockId, Vec<(BlockId, usize)>>,
     pub(super) local_regions: Vec<RegionId>,
     pub(super) exits_by_region: FxHashMap<RegionId, Vec<BlockId>>,
     pub(super) recurring: Rc<FxHashSet<BlockId>>,
@@ -325,8 +389,12 @@ impl SparseTransferIndex {
                         .insert(block.id, scheduled.into_boxed_slice());
                 }
             }
-            for &next in successors.iter() {
-                result.predecessors.entry(next).or_default().push(block.id);
+            for (edge, &next) in successors.iter().enumerate() {
+                result
+                    .predecessors
+                    .entry(next)
+                    .or_default()
+                    .push((block.id, edge));
                 let target_region = checker.module.blocks[checker.block_index_by_id[&next]].region;
                 let mut source_region = block.region;
                 while !checker.is_region_ancestor_of(source_region, target_region, next)? {
@@ -431,6 +499,16 @@ impl SparseTransferIndex {
         }
         Ok(result)
     }
+
+    pub(super) fn visit_predecessor_edges(
+        &self,
+        block: BlockId,
+        mut visit: impl FnMut(BlockId, usize),
+    ) {
+        for &(source, edge) in self.predecessors.get(&block).into_iter().flatten() {
+            visit(source, edge);
+        }
+    }
 }
 
 impl SparseFunction {
@@ -455,6 +533,8 @@ pub(super) struct IndexCounts {
     #[cfg(test)]
     pub(super) index_builds: usize,
     #[cfg(test)]
+    pub(super) authored_builds: usize,
+    #[cfg(test)]
     pub(super) statements: usize,
     /// HIR operands counted once per snapshot, not probes on every build.
     #[cfg(test)]
@@ -465,6 +545,14 @@ pub(super) struct IndexCounts {
     pub(super) compatibility_candidates: usize,
     pub(super) support_candidates: usize,
     pub(super) reverse_visits: usize,
+    pub(super) writer_lookups: usize,
+    pub(super) writer_edges: usize,
+    pub(super) writer_identities: usize,
+    pub(super) binding_attempts: usize,
+    pub(super) binding_evidence: usize,
+    pub(super) joint_attempts: usize,
+    pub(super) joint_evidence: usize,
+    pub(super) joint_coverage: usize,
 }
 
 #[cfg(test)]
@@ -472,6 +560,7 @@ impl std::ops::AddAssign for IndexCounts {
     fn add_assign(&mut self, other: Self) {
         self.blocks += other.blocks;
         self.index_builds += other.index_builds;
+        self.authored_builds += other.authored_builds;
         self.statements += other.statements;
         self.arguments += other.arguments;
         self.access_incidences += other.access_incidences;
@@ -480,6 +569,14 @@ impl std::ops::AddAssign for IndexCounts {
         self.compatibility_candidates += other.compatibility_candidates;
         self.support_candidates += other.support_candidates;
         self.reverse_visits += other.reverse_visits;
+        self.writer_lookups += other.writer_lookups;
+        self.writer_edges += other.writer_edges;
+        self.writer_identities += other.writer_identities;
+        self.binding_attempts += other.binding_attempts;
+        self.binding_evidence += other.binding_evidence;
+        self.joint_attempts += other.joint_attempts;
+        self.joint_evidence += other.joint_evidence;
+        self.joint_coverage += other.joint_coverage;
     }
 }
 
@@ -498,23 +595,117 @@ impl IndexCounts {
             ),
             (BorrowIndexSupportCandidates, self.support_candidates),
             (BorrowIndexReverseVisits, self.reverse_visits),
+            (BorrowIndexWriterLookups, self.writer_lookups),
+            (BorrowIndexWriterEdges, self.writer_edges),
+            (BorrowIndexWriterIdentities, self.writer_identities),
+            (BorrowIndexBindingAttempts, self.binding_attempts),
+            (BorrowIndexBindingEvidence, self.binding_evidence),
+            (BorrowIndexJointAttempts, self.joint_attempts),
+            (BorrowIndexJointEvidence, self.joint_evidence),
+            (BorrowIndexJointCoverage, self.joint_coverage),
         ] {
             add_frontend_counter(counter, count);
         }
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Input {
     Value(HirValueId),
     Jump(LocalId),
     Member(HirValueId),
     CallResult(usize, Option<usize>),
+    IntrinsicResult,
 }
 
-// HIR IDs deliberately have no global ordering. The block ordinal is only a
-// stable order within the owning revision.
+// HIR IDs have no global ordering. This coordinate is only meaningful within
+// the owning revision; it names an operation, not an outgoing edge.
 pub(super) type IndexedSite = (u32, usize);
+
+/// An edge writer is available on its selected successor only. Its operands
+/// still read before the producing terminator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct DefinitionSite {
+    pub(super) operation: IndexedSite,
+    pub(super) successor: Option<usize>,
+    pub(super) defines_binding: bool,
+}
+
+impl DefinitionSite {
+    fn statement(operation: IndexedSite) -> Self {
+        Self {
+            operation,
+            successor: None,
+            defines_binding: true,
+        }
+    }
+
+    fn edge(operation: IndexedSite, successor: usize) -> Self {
+        Self {
+            operation,
+            successor: Some(successor),
+            defines_binding: true,
+        }
+    }
+
+    fn update(mut self, update: bool) -> Self {
+        self.defines_binding = !update;
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum ReachingDefinition {
+    Entry,
+    Cleared(DefinitionSite),
+    Input(DefinitionSite, Input),
+}
+
+#[derive(Default)]
+pub(super) struct ReachingWriters {
+    at_entry: FxHashMap<(LocalId, BlockId), InlineVec<ReachingDefinition>>,
+    pending: Vec<(BlockId, usize)>,
+    visited: Vec<usize>,
+    generation: usize,
+    writers: FxHashSet<ReachingDefinition>,
+}
+
+impl ReachingDefinition {
+    /// Invoke clears both destination sets before defining its selected arm.
+    /// Jump has no opposite edge. Earlier statements are visible only if the
+    /// terminator leaves this local alone.
+    fn on_edge(
+        definitions: &[(DefinitionSite, Input)],
+        block: BlockId,
+        edge: usize,
+    ) -> Option<Self> {
+        if let &[(site, input)] = definitions {
+            if site.operation.0 != block.0 {
+                return None;
+            }
+            return Some(match site.successor {
+                Some(successor) if successor != edge => {
+                    Self::Cleared(DefinitionSite::edge(site.operation, edge))
+                }
+                _ => Self::Input(site, input),
+            });
+        }
+        let end = definitions.partition_point(|(site, _)| site.operation.0 <= block.0);
+        let mut clear = None;
+        for &(site, input) in definitions[..end]
+            .iter()
+            .rev()
+            .take_while(|(site, _)| site.operation.0 == block.0)
+        {
+            match site.successor {
+                Some(successor) if successor == edge => return Some(Self::Input(site, input)),
+                Some(_) => clear = Some(Self::Cleared(DefinitionSite::edge(site.operation, edge))),
+                None => return Some(clear.unwrap_or(Self::Input(site, input))),
+            }
+        }
+        clear
+    }
+}
 
 pub(super) struct IndexedCall<'a> {
     pub(super) site: IndexedSite,
@@ -543,16 +734,176 @@ pub(super) struct Snapshot<'a> {
     pub(super) function: &'a HirFunction,
     pub(super) blocks: Vec<BlockId>,
     pub(super) writes: Vec<(IndexedSite, HirPlace, Option<Input>)>,
-    pub(super) returns: Vec<(IndexedSite, bool, usize, HirValueId)>,
+    pub(super) returns: Vec<(IndexedSite, bool, &'a [HirValueId])>,
     pub(super) maps: Vec<(IndexedSite, HirMapOp, HirValueId, &'a [HirValueId])>,
-    pub(super) definitions: FxHashMap<LocalId, Vec<(IndexedSite, Input)>>,
-    pub(super) aliases: FxHashMap<LocalId, Vec<HirPlace>>,
+    /// Also supplies conservative scheduling marginals; only the reaching
+    /// query may attribute a writer to a particular use.
+    pub(super) definitions: FxHashMap<LocalId, InlineVec<(DefinitionSite, Input)>>,
+    // A Pin entry means at least one projected acquisition, not that all
+    // reaching aliases are projected.
+    pub(super) alias_locals: FxHashMap<LocalId, AssignmentRoute>,
     pub(super) calls: Vec<IndexedCall<'a>>,
     #[cfg(test)]
     counts: IndexCounts,
 }
 
 impl<'a> Snapshot<'a> {
+    fn statement_writer(
+        definitions: &[(DefinitionSite, Input)],
+        before: IndexedSite,
+    ) -> Option<ReachingDefinition> {
+        let end = definitions.partition_point(|(site, _)| site.operation < before);
+        let &(site, input) = definitions[..end].last()?;
+        (site.operation.0 == before.0 && site.successor.is_none())
+            .then_some(ReachingDefinition::Input(site, input))
+    }
+
+    pub(super) fn writer_before(
+        &self,
+        local: LocalId,
+        at: IndexedSite,
+    ) -> Option<(DefinitionSite, Input)> {
+        match Self::statement_writer(self.definitions.get(&local)?, at)? {
+            ReachingDefinition::Input(site, input) => Some((site, input)),
+            _ => unreachable!("a statement writer has an input"),
+        }
+    }
+
+    pub(super) fn edge_writer(
+        &self,
+        local: LocalId,
+        source: BlockId,
+        edge: usize,
+    ) -> Option<ReachingDefinition> {
+        let definitions = self.definitions.get(&local)?;
+        ReachingDefinition::on_edge(definitions, source, edge).filter(|writer| {
+            !matches!(writer, ReachingDefinition::Input(site, _) if site.successor.is_none())
+        })
+    }
+
+    /// A local continues backwards only through block entries not masked by a
+    /// reaching writer. Joining at such an entry preserves all possibilities
+    /// for this local; it does not establish compatibility between outputs.
+    pub(super) fn reaching_definitions(
+        &self,
+        transfer: &SparseTransferIndex,
+        local: LocalId,
+        definitions: &[(DefinitionSite, Input)],
+        before: IndexedSite,
+        reaching_writers: &mut ReachingWriters,
+        #[cfg(any(test, feature = "benchmark_counters"))] counts: &mut IndexCounts,
+    ) -> InlineVec<ReachingDefinition> {
+        #[cfg(any(test, feature = "benchmark_counters"))]
+        {
+            counts.writer_lookups += 1;
+        }
+        let home = BlockId(before.0);
+        let immediate = match definitions {
+            // A sole ordinary writer is visible after its statement, or in
+            // every other block if the statement belongs to entry.
+            &[(site, input)] => (site.successor.is_none()
+                && ((site.operation.0 == before.0 && site.operation.1 < before.1)
+                    || (site.operation.0 == self.function.entry.0 && home != self.function.entry)))
+                .then_some(ReachingDefinition::Input(site, input)),
+            _ => Self::statement_writer(definitions, before),
+        }
+        .or_else(|| {
+            (home == self.function.entry && !transfer.predecessors.contains_key(&home))
+                .then_some(ReachingDefinition::Entry)
+        });
+        if let Some(writer) = immediate {
+            #[cfg(any(test, feature = "benchmark_counters"))]
+            {
+                counts.writer_identities += 1;
+            }
+            return InlineVec::One(writer);
+        }
+
+        // A slow lookup starts at the block entry: no statement preceding the
+        // use writes this local. Other such uses in the same block share the
+        // exact answer, including Invoke clears on each individual edge.
+        let ReachingWriters {
+            at_entry,
+            pending,
+            visited,
+            generation,
+            writers,
+        } = reaching_writers;
+        let cached = match at_entry.entry((local, home)) {
+            Entry::Occupied(entry) => return entry.get().clone(),
+            Entry::Vacant(entry) => entry,
+        };
+        let mut result = InlineVec::Empty;
+        debug_assert!(pending.is_empty());
+        debug_assert!(writers.is_empty());
+        if visited.is_empty() {
+            visited.resize(transfer.ranks.len(), 0);
+        }
+        *generation += 1;
+        let generation = *generation;
+        visited[transfer.ranks[&home]] = generation;
+        if home == self.function.entry {
+            result.push(ReachingDefinition::Entry);
+        }
+        let mut first_writer = None;
+        let mut expand = Some(home);
+        loop {
+            if let Some(block) = expand.take() {
+                transfer.visit_predecessor_edges(block, |source, edge| {
+                    #[cfg(any(test, feature = "benchmark_counters"))]
+                    {
+                        counts.writer_edges += 1;
+                    }
+                    pending.push((source, edge));
+                });
+            }
+            let Some((block, edge)) = pending.pop() else {
+                break;
+            };
+            #[cfg(any(test, feature = "benchmark_counters"))]
+            {
+                counts.writer_lookups += 1;
+            }
+            if let Some(writer) = ReachingDefinition::on_edge(definitions, block, edge) {
+                let is_new = match first_writer {
+                    Some(first) => first != writer && writers.insert(writer),
+                    None => {
+                        first_writer = Some(writer);
+                        true
+                    }
+                };
+                if is_new {
+                    result.push(writer);
+                }
+                continue;
+            }
+            let mark = &mut visited[transfer.ranks[&block]];
+            if *mark == generation {
+                continue;
+            }
+            *mark = generation;
+            // Entry contributes an initial value in addition to any backedge.
+            if block == self.function.entry {
+                result.push(ReachingDefinition::Entry);
+            }
+            expand = Some(block);
+        }
+        writers.clear();
+        #[cfg(any(test, feature = "benchmark_counters"))]
+        {
+            counts.writer_identities += result.len();
+        }
+        cached.insert(result.clone());
+        result
+    }
+
+    fn define(&mut self, local: LocalId, site: DefinitionSite, input: Input) {
+        self.definitions
+            .entry(local)
+            .or_default()
+            .push((site, input));
+    }
+
     fn call(
         &mut self,
         site: IndexedSite,
@@ -573,10 +924,11 @@ impl<'a> Snapshot<'a> {
             continuation,
         });
         for (local, slot) in results {
-            self.definitions
-                .entry(local)
-                .or_default()
-                .push((site, Input::CallResult(index, slot)));
+            let definition = match continuation {
+                CallContinuation::Invoke => DefinitionSite::edge(site, usize::from(slot.is_none())),
+                _ => DefinitionSite::statement(site),
+            };
+            self.define(local, definition, Input::CallResult(index, slot));
         }
     }
 
@@ -586,24 +938,20 @@ impl<'a> Snapshot<'a> {
         op: HirMapOp,
         receiver: HirValueId,
         args: &'a [HirValueId],
-        result: Option<LocalId>,
-    ) {
+    ) -> Input {
         #[cfg(test)]
         {
             self.counts.arguments += 1 + args.len();
         }
         self.maps.push((site, op, receiver, args));
-        if matches!(op, HirMapOp::Get | HirMapOp::Remove)
-            && let Some(local) = result
-        {
-            self.definitions
-                .entry(local)
-                .or_default()
-                .push((site, Input::Member(receiver)));
+        if matches!(op, HirMapOp::Get | HirMapOp::Remove) {
+            Input::Member(receiver)
+        } else {
+            Input::IntrinsicResult
         }
     }
 
-    fn collect(
+    pub(super) fn collect(
         checker: &BorrowChecker<'a>,
         function: &'a HirFunction,
     ) -> Result<Self, BorrowCheckError> {
@@ -615,7 +963,7 @@ impl<'a> Snapshot<'a> {
             returns: Vec::new(),
             maps: Vec::new(),
             definitions: FxHashMap::default(),
-            aliases: FxHashMap::default(),
+            alias_locals: FxHashMap::default(),
             calls: Vec::new(),
             #[cfg(test)]
             counts: IndexCounts::default(),
@@ -644,6 +992,11 @@ impl<'a> Snapshot<'a> {
                 &block.terminator,
                 expressions,
             );
+        }
+        for definitions in result.definitions.values_mut() {
+            if let InlineVec::Many(definitions) = definitions {
+                definitions.sort_by_key(|(site, _)| site.operation);
+            }
         }
         result.blocks = blocks;
         Ok(result)
@@ -690,26 +1043,31 @@ impl<'a> Snapshot<'a> {
                 args,
                 result,
             } => {
-                self.map(
-                    site,
-                    *op,
-                    *receiver,
-                    expressions.values(*args),
-                    result.map(HirLocalDestination::local),
-                );
+                let source = self.map(site, *op, *receiver, expressions.values(*args));
+                if let Some(destination) = *result {
+                    self.define(
+                        destination.local(),
+                        DefinitionSite::statement(site)
+                            .update(matches!(destination, HirLocalDestination::Update(_))),
+                        source,
+                    );
+                    self.collect_update(site, destination, Some(source));
+                }
                 return;
             }
             _ => None,
         };
         for_each_statement_result(statement, |slot, destination| {
-            let source = call.map(|call| Input::CallResult(call, Some(slot)));
-            if let Some(source) = source {
-                self.definitions
-                    .entry(destination.local())
-                    .or_default()
-                    .push((site, source));
-            }
-            self.collect_update(site, destination, source);
+            let source = call.map_or(Input::IntrinsicResult, |call| {
+                Input::CallResult(call, Some(slot))
+            });
+            self.define(
+                destination.local(),
+                DefinitionSite::statement(site)
+                    .update(matches!(destination, HirLocalDestination::Update(_))),
+                source,
+            );
+            self.collect_update(site, destination, Some(source));
         });
     }
 
@@ -732,16 +1090,21 @@ impl<'a> Snapshot<'a> {
         update_target: Option<HirPlace>,
         expressions: &HirExpressionStore,
     ) {
-        self.definitions
-            .entry(local)
-            .or_default()
-            .push((site, Input::Value(value)));
-        let expression = expressions.expression(value);
-        if expression.value_kind == ValueKind::Place
-            && let HirExpressionKind::Load(source) = expression.kind
-            && Some(source) != update_target
+        let target = update_target.unwrap_or_else(|| HirPlace::local(local));
+        let definition = update_target.is_none();
+        self.define(
+            local,
+            DefinitionSite::statement(site).update(!definition),
+            Input::Value(value),
+        );
+        if let AssignmentSource::Place(source) =
+            assignment_source(expressions, &target, value, definition)
         {
-            self.aliases.entry(local).or_default().push(source);
+            let route = AssignmentRoute::for_source(source);
+            let prior = self.alias_locals.entry(local).or_insert(route);
+            if matches!(route, AssignmentRoute::Pin) {
+                *prior = route;
+            }
         }
     }
 
@@ -758,10 +1121,11 @@ impl<'a> Snapshot<'a> {
                     self.counts.arguments += args.len();
                 }
                 for argument in args {
-                    self.definitions
-                        .entry(argument.destination)
-                        .or_default()
-                        .push((site, Input::Jump(argument.source)));
+                    self.define(
+                        argument.destination,
+                        DefinitionSite::edge(site, 0),
+                        Input::Jump(argument.source),
+                    );
                 }
             }
             HirTerminator::Invoke {
@@ -781,16 +1145,27 @@ impl<'a> Snapshot<'a> {
                     .chain([(*error_result, None)]),
             ),
             HirTerminator::Invoke {
-                operation: HirFallibleOperation::MapOp { op, receiver, args },
+                operation,
                 success_results,
+                error_result,
                 ..
-            } => self.map(
-                site,
-                *op,
-                *receiver,
-                expressions.values(*args),
-                success_results.first().copied(),
-            ),
+            } => {
+                let mut success = success_results.iter().copied();
+                if let HirFallibleOperation::MapOp { op, receiver, args } = operation {
+                    let source = self.map(site, *op, *receiver, expressions.values(*args));
+                    if let Some(local) = success.next() {
+                        self.define(local, DefinitionSite::edge(site, 0), source);
+                    }
+                }
+                for local in success {
+                    self.define(local, DefinitionSite::edge(site, 0), Input::IntrinsicResult);
+                }
+                self.define(
+                    *error_result,
+                    DefinitionSite::edge(site, 1),
+                    Input::IntrinsicResult,
+                );
+            }
             HirTerminator::NeverCall { target, args } => self.call(
                 site,
                 target,
@@ -799,15 +1174,12 @@ impl<'a> Snapshot<'a> {
                 [],
             ),
             HirTerminator::Return(values) => {
-                self.returns.extend(
-                    expressions
-                        .values(*values)
-                        .iter()
-                        .enumerate()
-                        .map(|(slot, &value)| (site, false, slot, value)),
-                );
+                self.returns
+                    .push((site, false, expressions.values(*values)));
             }
-            HirTerminator::ReturnError(value) => self.returns.push((site, true, 0, *value)),
+            HirTerminator::ReturnError(value) => {
+                self.returns.push((site, true, std::slice::from_ref(value)));
+            }
             _ => {}
         }
     }
@@ -1078,7 +1450,12 @@ impl SparseFunction {
         checker: &BorrowChecker<'_>,
     ) -> Result<FxHashMap<FunctionId, SparseFunction>, BorrowCheckError> {
         let mut indices = FxHashMap::default();
-        Self::build_sparse_for(checker, 0..checker.module.functions.len(), &mut indices)?;
+        Self::build_sparse_for(
+            checker,
+            0..checker.module.functions.len(),
+            &mut indices,
+            true,
+        )?;
         Ok(indices)
     }
 
@@ -1086,6 +1463,7 @@ impl SparseFunction {
         checker: &BorrowChecker<'_>,
         positions: impl IntoIterator<Item = usize>,
         indices: &mut FxHashMap<FunctionId, Self>,
+        author: bool,
     ) -> Result<(), BorrowCheckError> {
         let mut fields = FxHashMap::default();
         let mut declaration_routes = FxHashMap::default();
@@ -1163,6 +1541,7 @@ impl SparseFunction {
                 &fields,
                 indices,
                 &mut declaration_routes,
+                transfer,
             );
             builder.collect_call_roots()?;
             if builder.has_call_guards && snapshot.blocks.len() == 1 && dependencies_acyclic {
@@ -1196,7 +1575,11 @@ impl SparseFunction {
             }
             builder.collect_roots();
             builder.collect_stores();
-            let index = builder.seal(Rc::clone(transfer), dependencies_acyclic);
+            let index = builder.seal(
+                Rc::clone(transfer),
+                dependencies_acyclic,
+                author && unscheduled_dependencies[position] == 0,
+            );
             let id = snapshot.function.id;
             let entry = indices.entry(id);
             let previous = match &entry {
@@ -1229,6 +1612,58 @@ impl SparseFunction {
                 }
             }
             if changed && let Some(callers) = callers.get(&snapshot.function.id) {
+                for &caller in callers {
+                    if !std::mem::replace(&mut pending[caller], true) {
+                        work.push_back(caller);
+                    }
+                }
+            }
+        }
+        if !author {
+            return Ok(());
+        }
+        // Build authored proofs for the cyclic suffix only after the structural
+        // fixed point. Acyclic providers in the ready prefix already authored
+        // against their final inputs and do not need a second build.
+        for (position, &unresolved) in unscheduled_dependencies.iter().enumerate() {
+            if unresolved != 0 {
+                work.push_back(position);
+                pending[position] = true;
+            }
+        }
+        while let Some(position) = work.pop_front() {
+            pending[position] = false;
+            let snapshot = &snapshots[position];
+            let id = snapshot.function.id;
+            let index = &indices[&id];
+            if matches!(index.authored, AuthoredEvidence::Unsupported) {
+                continue;
+            }
+            let mut builder = DemandBuilder::new(
+                checker,
+                snapshot,
+                &index.transfer.parameters,
+                &fields,
+                indices,
+                &mut declaration_routes,
+                &index.transfer,
+            );
+            builder.collect_call_contracts()?;
+            #[cfg(test)]
+            let mut counts = IndexCounts::default();
+            let evidence = builder.author_frozen(
+                index,
+                #[cfg(test)]
+                &mut counts,
+            );
+            let index = indices.get_mut(&id).expect("frozen sparse index");
+            #[cfg(test)]
+            {
+                index.counts += counts;
+            }
+            if index.authored.advance(evidence)
+                && let Some(callers) = callers.get(&id)
+            {
                 for &caller in callers {
                     if !std::mem::replace(&mut pending[caller], true) {
                         work.push_back(caller);

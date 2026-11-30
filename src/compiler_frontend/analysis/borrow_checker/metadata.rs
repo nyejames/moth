@@ -335,6 +335,9 @@ impl BorrowMetadataCache {
             checker,
             rebuilding.iter().copied(),
             &mut self.indices,
+            // No production consumer requests authored evidence until the
+            // graph installs seals. Build only the structural descriptor.
+            false,
         )
         .and_then(|()| {
             for &position in rebuilding {

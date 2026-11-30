@@ -87,6 +87,9 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct EntryCapture {
     pub cell_only: bool,
     pub route_wrapper: Option<WrapperId>,
     pub value: CapturedValue,
+    /// The caller formal and selector of an unchanged whole shared load.
+    /// This identifies the occurrence, not a representative of its family.
+    pub scoped_entry_value: Option<typed::PortId>,
     pub allocation_coverage: Option<Coverage>,
     pub derivation: Option<WrapperId>,
     pub derivation_roots: Option<RootSet>,
@@ -416,6 +419,11 @@ pub(super) fn capture_typed_actuals(
                 selector,
             )?;
         }
+        entry.scoped_entry_value = input
+            .event_entry
+            .and_then(|replay| replay.scoped_values)
+            .and_then(|ports| ports.get(&(input.current_order, typed::PortId(at as u32))))
+            .copied();
         captured[at] = entry;
     }
     for (at, port) in ports.iter().enumerate() {
@@ -456,7 +464,9 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn capture_entry_edge
         graph
             .ids
             .iter()
-            .chain(&graph.views)
+            // Views distinguish occurrences of a physical holder, not extra
+            // candidate cells. Use them as holders only without physical IDs.
+            .chain(graph.views.iter().filter(|_| graph.ids.is_empty()))
             .map(|&id| CellId::Projected(id, key)),
         graph.holder_coverage(),
     );
@@ -504,6 +514,7 @@ impl Default for EntryCapture {
             cell_only: false,
             route_wrapper: None,
             value: CapturedValue::default(),
+            scoped_entry_value: None,
             allocation_coverage: None,
             derivation: None,
             derivation_roots: None,

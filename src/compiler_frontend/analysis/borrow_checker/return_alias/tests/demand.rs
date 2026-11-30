@@ -1,14 +1,134 @@
-use super::super::index::SparseFunction;
+use super::super::index::{AuthoredEvidence, SparseFunction};
 use super::super::test_support::{
     ResultFixture, entry, facts, for_each_post, has_fresh_result, has_result_entry, named_function,
     result_objects, use_generated_call, with_results,
 };
 use super::{DemandKind, StructuralOutput};
-use crate::compiler_frontend::public_call_summary::CallField;
 use crate::compiler_frontend::public_call_summary::typed::{
-    EntryPort, ObjectRef, PortId, ValueSource,
+    EntryPort, ObjectRef, PortId, ScalarSource, ValueSource,
+};
+use crate::compiler_frontend::public_call_summary::{
+    CallField, FunctionReturnAliasSummary, validate_call_allocation_transition,
 };
 use rustc_hash::FxHashMap;
+use std::collections::BTreeSet;
+
+#[test]
+fn production_entry_routes_do_not_query_reaching_writers() {
+    use super::super::index::Snapshot;
+    use super::{BorrowChecker, ResultSource};
+
+    let fixture = ResultFixture::new(
+        r#"
+Cell = |items {I32}|
+relay |holder ~Cell, value {I32}| -> {I32}:
+    ~holder.items = value
+    return holder.items
+;
+"#,
+    );
+    let mut checker = fixture.checker();
+    checker.public_call_summaries =
+        BorrowChecker::seed_public_call_summaries(checker.module, &checker.diagnostics).unwrap();
+    let relay = named_function(&checker, "relay");
+    let snapshot = Snapshot::collect(&checker, relay).unwrap();
+    assert!(snapshot.definitions.is_empty());
+    let position = checker
+        .module
+        .functions
+        .iter()
+        .position(|function| function.id == relay.id)
+        .unwrap();
+    let mut indices = FxHashMap::default();
+    SparseFunction::build_sparse_for(&checker, [position], &mut indices, false).unwrap();
+    let index = &indices[&relay.id];
+    assert_eq!(index.counts.authored_builds, 0);
+    assert_eq!(index.counts.writer_lookups, 0);
+    assert_eq!(index.counts.writer_edges, 0);
+    let field = [CallField::Field(0)];
+    let result = &index.boundary_sources[&StructuralOutput::Result((false, 0))].0;
+    assert_eq!(
+        result[&[][..]],
+        BTreeSet::from([
+            ResultSource {
+                parameter: 0,
+                input: field.into(),
+            },
+            ResultSource {
+                parameter: 1,
+                input: Box::new([]),
+            },
+        ]),
+    );
+    let stores = &index.boundary_sources[&StructuralOutput::Store(0)].0;
+    assert_eq!(
+        stores[&field[..]],
+        BTreeSet::from([ResultSource {
+            parameter: 1,
+            input: Box::new([]),
+        }]),
+    );
+}
+
+#[test]
+fn repeated_observation_enrols_each_typed_place_in_the_same_support() {
+    use super::{DemandBuilder, IndexedPlace, Snapshot};
+
+    let fixture = ResultFixture::new(
+        r#"relay || -> I32:
+    left ~= 0
+    right ~= 0
+    ~left = 1
+    ~right = 2
+    return left
+;
+"#,
+    );
+    let (checker, indices) = fixture.indexed();
+    let relay = named_function(&checker, "relay");
+    let snapshot = Snapshot::collect(&checker, relay).unwrap();
+    let transfer = &indices[&relay.id].transfer;
+    let [left, right] = snapshot.writes.as_slice() else {
+        panic!("expected two distinct reaching writes");
+    };
+    let fields = FxHashMap::default();
+    let mut routes = FxHashMap::default();
+    let mut builder = DemandBuilder::new(
+        &checker,
+        &snapshot,
+        &transfer.parameters,
+        &fields,
+        &indices,
+        &mut routes,
+        transfer,
+    );
+    let node = builder.supports.insert();
+    let before = left.0;
+    let use_site = snapshot.returns[0].0;
+    for at in [before, use_site, use_site] {
+        for &(_, target, _) in [left, right] {
+            builder.demand_place(
+                IndexedPlace {
+                    local: target.root,
+                    path: Box::new([]),
+                },
+                DemandKind::Value,
+                node,
+                at,
+            );
+        }
+    }
+    assert_eq!(builder.work.len(), 4, "once per typed place and use");
+    builder.drain_demands();
+    assert_eq!(
+        builder.sites.get(&left.0).map(Vec::as_slice),
+        Some(&[node][..])
+    );
+    assert_eq!(
+        builder.sites.get(&right.0).map(Vec::as_slice),
+        Some(&[node][..])
+    );
+}
 
 #[test]
 fn resultless_projected_write_through_call_result_keeps_descendant_provenance() {
@@ -187,6 +307,7 @@ odd |again Bool, holders {Holder}, fallback {I32}| -> {I32}:
         &checker,
         (0..checker.module.functions.len()).rev(),
         &mut reverse,
+        true,
     )
     .unwrap();
     let named_child = [CallField::Elem, CallField::Field(0)];
@@ -225,6 +346,169 @@ odd |again Bool, holders {Holder}, fallback {I32}| -> {I32}:
             "{name}"
         );
     }
+}
+
+#[test]
+fn recursive_relay_rebases_reaching_sources_at_each_dispatch() {
+    let fixture = ResultFixture::new(
+        r#"
+first |steps I32, left {I32}, right {I32}| -> {I32}:
+    if steps <= 0:
+        return left
+    ;
+    return second(steps - 1, left, right)
+;
+second |steps I32, left {I32}, right {I32}| -> {I32}:
+    return third(steps, right, left)
+;
+third |steps I32, left {I32}, right {I32}| -> {I32}:
+    return first(steps, left, right)
+;
+"#,
+    );
+    let (mut checker, indexes) = fixture.indexed();
+    checker.build_public_call_summaries().unwrap();
+    for name in ["first", "second", "third"] {
+        let function = named_function(&checker, name);
+        let index = &indexes[&function.id];
+        let sources = &index.boundary_sources[&StructuralOutput::Result((false, 0))].0;
+        let expected = BTreeSet::from_iter([1, 2].map(|parameter| super::ResultSource {
+            parameter,
+            input: Box::default(),
+        }));
+        assert_eq!(sources.get(&[][..]), Some(&expected), "{name}: {sources:?}");
+
+        let proof = index
+            .authored
+            .declaration()
+            .unwrap_or_else(|| panic!("{name}: no relay proof"));
+        let [component] = proof.boundary[0].as_slice() else {
+            panic!("{name}: {proof:?}")
+        };
+        assert_eq!(component.alternatives.len(), 2, "{name}: {component:?}");
+        let witnessed = BTreeSet::from_iter(component.alternatives.iter().map(|witness| {
+            let [(0, value)] = witness.post.results.as_slice() else {
+                panic!("{witness:?}")
+            };
+            let ValueSource::Allocation(ObjectRef::Entry(port)) = &value.source else {
+                panic!("{value:?}")
+            };
+            assert!(value.access.restriction.is_none());
+            assert!(value.access.derived_from.is_none());
+            assert!(value.dependencies.is_empty());
+            proof.ports[port.0 as usize].clone()
+        }));
+        assert_eq!(
+            witnessed,
+            BTreeSet::from([1, 2].map(|parameter| EntryPort::Value {
+                parameter,
+                path: Box::default(),
+            })),
+            "{name}"
+        );
+
+        let work = index.counts;
+        assert!(work.index_builds > 1, "{name}: {work:?}");
+        assert!(work.writer_lookups < 384, "{name}: {work:?}");
+        assert!(
+            (2..=2 * work.authored_builds).contains(&work.joint_evidence),
+            "{name}: {work:?}"
+        );
+        assert!(
+            (work.joint_coverage + 1..128).contains(&work.joint_attempts),
+            "{name}: {work:?}"
+        );
+
+        let mut receipt = checker.public_call_summaries[&function.id].clone();
+        assert!(receipt.allocation_declaration.is_none());
+        receipt.allocation_declaration = Some(proof.clone());
+        receipt.return_alias = FunctionReturnAliasSummary::Known(Box::new(
+            index.evaluate_canonical(&checker, function).unwrap(),
+        ));
+        validate_call_allocation_transition(None, &receipt, Some((Some(1), false)))
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+    }
+}
+
+#[test]
+fn mutual_relay_with_unsupported_fresh_transport_reaches_a_stable_top() {
+    let first = r#"
+first |done Bool, left {I32}, right {I32}| -> {I32}:
+    if done:
+        return right
+    ;
+    return second(done, left, {1})
+;
+"#;
+    let second = r#"
+second |done Bool, left {I32}, right {I32}| -> {I32}:
+    if done:
+        return left
+    ;
+    return first(done, left, right)
+;
+"#;
+    for source in [[first, second].concat(), [second, first].concat()] {
+        let fixture = ResultFixture::new(&source);
+        let (checker, indexes) = fixture.indexed();
+        for name in ["first", "second"] {
+            let index = &indexes[&named_function(&checker, name).id];
+            assert_eq!(index.authored, AuthoredEvidence::Unsupported, "{name}");
+            assert!(
+                (2..=4).contains(&index.counts.authored_builds),
+                "{name}: {:?}",
+                index.counts
+            );
+        }
+    }
+}
+
+#[test]
+fn local_dispatch_keeps_coupled_scalar_results_in_one_witness() {
+    let fixture = ResultFixture::new(
+        r#"
+provider |take_left Bool, left I32, right I32| -> I32, I32:
+    if take_left:
+        return left, right
+    ;
+    return right, 0
+;
+
+relay |take_left Bool, left I32, right I32| -> I32, I32:
+    return provider(take_left, right, left)
+;
+"#,
+    );
+    let (checker, indexes) = fixture.indexed();
+    let relay = named_function(&checker, "relay");
+    let proof = indexes[&relay.id]
+        .authored
+        .declaration()
+        .expect("relay certificate");
+    let [component] = proof.boundary[0].as_slice() else {
+        panic!("{proof:?}")
+    };
+    assert_eq!(component.alternatives.len(), 2, "{component:?}");
+    let witnessed = BTreeSet::from_iter(component.alternatives.iter().map(|witness| {
+        let [(0, left), (1, right)] = witness.post.results.as_slice() else {
+            panic!("{witness:?}")
+        };
+        [left, right].map(|value| match &value.source {
+            ValueSource::Scalar(ScalarSource::EntryValue(port)) => {
+                let EntryPort::Value { parameter, path } = &proof.ports[port.0 as usize] else {
+                    panic!("{value:?}")
+                };
+                assert!(path.is_empty());
+                Some(*parameter)
+            }
+            ValueSource::Scalar(ScalarSource::Independent) => None,
+            _ => panic!("{value:?}"),
+        })
+    }));
+    assert_eq!(
+        witnessed,
+        BTreeSet::from([[Some(2), Some(1)], [Some(1), None]])
+    );
 }
 
 #[test]
@@ -335,7 +619,8 @@ read_count |wrapped Envelope| -> I32:
             &[field(0), field(0)][..],
         ),
     ] {
-        let ports = &indexes[&named_function(&checker, name).id].ports;
+        let index = &indexes[&named_function(&checker, name).id];
+        let ports = &index.ports;
         let has_path = |expected: &[CallField]| {
             ports.iter().any(|port| {
             matches!(port, EntryPort::Value { parameter: 0, path } if path.as_ref() == expected)
@@ -343,6 +628,26 @@ read_count |wrapped Envelope| -> I32:
         };
         assert!(has_path(selected), "{name}");
         assert!(!has_path(sibling), "{name}");
+        let proof = index
+            .authored
+            .declaration()
+            .unwrap_or_else(|| panic!("{name}: no projected transport proof"));
+        let [component] = proof.boundary[0].as_slice() else {
+            panic!("{name}: {proof:?}")
+        };
+        let [witness] = component.alternatives.as_slice() else {
+            panic!("{name}: {component:?}")
+        };
+        let [(0, value)] = witness.post.results.as_slice() else {
+            panic!("{name}: {witness:?}")
+        };
+        let ValueSource::Scalar(ScalarSource::EntryValue(port)) = &value.source else {
+            panic!("{name}: {value:?}")
+        };
+        assert!(
+            matches!(&proof.ports[port.0 as usize], EntryPort::Value { parameter: 0, path } if path.as_ref() == selected),
+            "{name}"
+        );
     }
 }
 
