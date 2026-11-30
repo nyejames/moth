@@ -157,9 +157,13 @@ test("actual Markdown guest uses the same authored fixture and offsets in all th
     await t.test("documentation overrides beat the editor default and nested explicit bodies remain independent", () => {
         const source = '$doc [$raw:**ignored**]\na = true\n$doc "*string*"\nb = true\n' +
             'c = [: **ordinary Moth text** [$md:*nested*]]\n$doc [$md:*explicit*]\nd = true\n' +
-            '$doc (([:*grouped*]))\ne = true\n$doc (compose([:*not a plain operand*]))\nf = true\n';
+            '$doc (([:*grouped*]))\ne = true\n$doc (compose([:*not a plain operand*]))\nf = true\n' +
+            '$doc [:**pré 🦋**] +\r\nnormal = 1\r\n';
         createCase(source, parsers.moth, queries.moth, assets, (markup) => {
-            assert.deepEqual(styledBytes(source, markup), spans(source, { "markup.italic": ["*nested*", "*explicit*", "*grouped*"] }));
+            assert.deepEqual(styledBytes(source, markup), spans(source, {
+                "markup.italic": ["*nested*", "*explicit*", "*grouped*"],
+                "markup.strong": ["**pré 🦋**"],
+            }));
         });
     });
 

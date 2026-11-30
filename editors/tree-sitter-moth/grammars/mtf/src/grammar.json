@@ -1244,7 +1244,7 @@
                 "type": "ALIAS",
                 "content": {
                   "type": "PATTERN",
-                  "value": "[_A-Za-z][_A-Za-z0-9]*[[\\p{Alphabetic}\\p{N}]&&[^\\x00-\\x7f]][_\\p{Alphabetic}\\p{N}]*",
+                  "value": "[_A-Za-z][_A-Za-z0-9]*[[_\\p{Alphabetic}\\p{N}]&&[^\\x00-\\x7f]][_\\p{Alphabetic}\\p{N}]*",
                   "flags": "v"
                 },
                 "named": true,
@@ -1296,7 +1296,7 @@
                     "type": "ALIAS",
                     "content": {
                       "type": "PATTERN",
-                      "value": "[_A-Za-z][_A-Za-z0-9]*[[\\p{Alphabetic}\\p{N}]&&[^\\x00-\\x7f]][_\\p{Alphabetic}\\p{N}]*",
+                      "value": "[_A-Za-z][_A-Za-z0-9]*[[_\\p{Alphabetic}\\p{N}]&&[^\\x00-\\x7f]][_\\p{Alphabetic}\\p{N}]*",
                       "flags": "v"
                     },
                     "named": true,

@@ -9,8 +9,17 @@ function binary(left, operator, right, continuation) {
     );
 }
 
-function member($, receiver, dot = ".") {
-    return seq(field("receiver", receiver), dot, field("name", $.identifier));
+function member($, receiver, dot = ".", name = $.identifier) {
+    return seq(field("receiver", receiver), dot, field("name", name));
+}
+
+function memberExpression($, name, alternateReceiver) {
+    return choice(
+        member($, choice($._plain_postfix, $._call_like, $._direct_propagation,
+            ...(alternateReceiver ? [alternateReceiver] : [])), ".", name),
+        // A dot attached to a bare component is path text, not a separator.
+        member($, $._bare_file_value, alias($._path_member_dot, "."), name),
+    );
 }
 
 function grouped(value) {
@@ -40,18 +49,29 @@ const provider = `(?:${bare.undotted}|"${quoted.undotted}")`;
 const quotedFile = `"${quoted.extended}"`;
 const file = `(?:${bare.extended}|${quotedFile})`;
 const pathPrefix = `@(?:(?:${provider}|${file})[/\\\\])*`;
+const exportRoute = new RegExp(`@${bare.undotted}(?:/${bare.undotted})*`, "u");
+// Match the complete broken path, not a standalone slash that could hide
+// ordinary string escape or dependency errors during lexer recovery.
+const unterminatedProviderPath = new RegExp(`${pathPrefix}${provider}[/\\\\]`, "u");
+
+function binaryOperators($) {
+    const symbolic = token => alias(token, $.symbolic_operator);
+    return [
+        "or", "and", choice("is", alias($._is_not, $.comparison_operator), symbolic($._order_operator)),
+        symbolic($._sum_operator), symbolic($._product_operator), symbolic($._power_operator),
+    ];
+}
 
 function binaryExpression($, comparisonBreak) {
     const expression = $._operator_expression;
-    const symbolic = token => alias(token, $.symbolic_operator);
-    const comparison = choice("is", alias($._is_not, $.comparison_operator), symbolic($._order_operator));
+    const [or, and, comparison, sum, product, power] = binaryOperators($);
     return choice(
-        prec.left(1, binary(expression, "or", expression)),
-        prec.left(2, binary(expression, "and", expression)),
+        prec.left(1, binary(expression, or, expression)),
+        prec.left(2, binary(expression, and, expression)),
         prec.left(3, binary(expression, comparison, expression, comparisonBreak)),
-        prec.left(4, binary(expression, symbolic($._sum_operator), expression)),
-        prec.left(5, binary(expression, symbolic($._product_operator), expression)),
-        prec.right(6, binary(expression, symbolic($._power_operator), expression)),
+        prec.left(4, binary(expression, sum, expression)),
+        prec.left(5, binary(expression, product, expression)),
+        prec.right(6, binary(expression, power, expression)),
     );
 }
 
@@ -98,11 +118,7 @@ const expressionRules = {
         $.option_propagation, $.error_propagation, alias($._grouped_propagation, $.grouped_expression),
     ),
     _grouped_propagation: $ => grouped($._direct_propagation),
-    member: $ => prec.left(choice(
-        member($, choice($._plain_postfix, $._call_like, $._direct_propagation)),
-        // A dot attached to a bare component is path text, not a member separator.
-        member($, $._bare_file_value, alias($._path_member_dot, ".")),
-    )),
+    member: $ => prec.left(memberExpression($)),
     _mutable_member: $ => member($, $.exclusive_access),
     call: $ => prec.left(seq(
         field("callee", choice($.identifier, $.qualified_reference, $.member, alias($._mutable_member, $.member))),
@@ -172,5 +188,7 @@ const catchRules = {
 const expressionConflicts = $ => [[$.exclusive_access, $._place_member]];
 
 module.exports = {
-    binaryExpression, catchRules, choiceExpression, expressionConflicts, expressionList, expressionRules, qualifiedVariant,
+    binaryExpression, binaryOperators, catchRules, choiceExpression, exportRoute,
+    expressionConflicts, expressionList, expressionRules, memberExpression, qualifiedVariant,
+    unterminatedProviderPath,
 };

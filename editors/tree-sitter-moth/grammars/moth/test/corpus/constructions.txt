@@ -484,11 +484,14 @@ literal #= "text"
 ---
 
 (source_file
-  (documentation operand: (construction body: (template_body (template_text)
-    (construction head: (construction_head (identifier))))))
-  (binding name: (identifier) value: (string))
-  (documentation operand: (construction head: (construction_head formatter: (formatter_directive))
-    body: (template_body (template_text))))
-  (binding name: (identifier) value: (string))
-  (documentation operand: (string))
-  (binding name: (identifier) value: (string)))
+  (annotated_declaration
+    (documentation operand: (construction body: (template_body (template_text)
+      (construction head: (construction_head (identifier))))))
+    target: (binding name: (identifier) value: (string)))
+  (annotated_declaration
+    (documentation operand: (construction head: (construction_head formatter: (formatter_directive))
+      body: (template_body (template_text))))
+    target: (binding name: (identifier) value: (string)))
+  (annotated_declaration
+    (documentation operand: (string))
+    target: (binding name: (identifier) value: (string))))

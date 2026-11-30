@@ -157,3 +157,21 @@ next = false
     (construction (ERROR)
       (construction_head (identifier) (comment) (ERROR) (boolean))))
   (binding (identifier) (boolean)))
+
+==================
+An invalid Unicode token stays inside its ordinary call
+==================
+run || {
+  show(🦋)
+  next()
+}
+target = true
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (call callee: (identifier) arguments: (arguments (ERROR)))
+      (call callee: (identifier) arguments: (arguments))))
+  (binding name: (identifier) value: (boolean)))

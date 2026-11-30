@@ -91,12 +91,15 @@ space = true
 ---
 
 (source_file
-  (documentation (construction (template_body (template_text))))
-  (binding (identifier) (string))
-  (documentation (grouped_expression (string)))
-  (binding (identifier) (string))
-  (documentation (string))
-  (binding (identifier) (boolean)))
+  (annotated_declaration
+    (documentation operand: (construction body: (template_body (template_text))))
+    target: (binding name: (identifier) value: (string)))
+  (annotated_declaration
+    (documentation operand: (grouped_expression value: (string)))
+    target: (binding name: (identifier) value: (string)))
+  (annotated_declaration
+    (documentation operand: (string))
+    target: (binding name: (identifier) value: (boolean))))
 
 ==================
 Documentation cannot start an operand on the next line
@@ -109,10 +112,11 @@ present = true
 ---
 
 (source_file
-  (ERROR)
-  (binding (identifier) (boolean))
-  (documentation (construction (template_body (template_text))))
-  (binding (identifier) (boolean)))
+  (annotated_declaration (invalid_source_annotations (documentation)))
+  (binding name: (identifier) value: (boolean))
+  (annotated_declaration
+    (documentation operand: (construction body: (template_body (template_text))))
+    target: (binding name: (identifier) value: (boolean))))
 
 ==================
 Source directives do not take attached argument lists
@@ -130,8 +134,11 @@ value = @math square(12)
 ---
 
 (source_file
-  (ERROR (call callee: (qualified_reference provider: (provider_path) name: (identifier))
-    arguments: (arguments (number))))
+  (dependency_clause
+    provider: (provider_path)
+    (dependency_selection name: (identifier)))
+  (MISSING _statement_break)
+  (ERROR (grouped_expression value: (number)))
   (binding name: (identifier)
     value: (call
       callee: (qualified_reference provider: (provider_path) name: (identifier))

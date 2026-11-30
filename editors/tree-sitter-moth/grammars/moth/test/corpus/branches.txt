@@ -182,7 +182,8 @@ next = true
   (function_definition
     signature: (function_signature name: (identifier) parameters: (parameters))
     body: (statement_block (ERROR (identifier) (ERROR (identifier)))))
-  (ERROR (call callee: (identifier) arguments: (arguments)))
+  (call callee: (identifier) arguments: (arguments))
+  (ERROR)
   (binding name: (identifier) value: (boolean)))
 
 ==================
@@ -280,7 +281,7 @@ check || {
     body: (statement_block
       (match_expression
         subject: (identifier)
-        (ERROR (ERROR (UNEXPECTED ':')) (identifier))
+        (ERROR (ERROR) (identifier))
         arm: (match_arm
           pattern: (number)
           body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
@@ -314,7 +315,7 @@ check || {
             payload: (pattern_payload
               (payload_capture field: (identifier))
               (payload_capture field: (identifier))
-              (ERROR (identifier))))
+              (ERROR (field_separator) (identifier))))
           body: (match_arm_body (call callee: (identifier) arguments: (arguments))))
         arm: (match_arm
           pattern: (variant_pattern

@@ -109,6 +109,63 @@ test("match arm recovery preserves the next guard and root sibling across runtim
     ], /\(binary_expression\b[^]*\(template_text \[3, [^\]]+\][^]*\(binding \[7, 0\]/);
 });
 
+test("annotation stacks replay across comment, blank and horizontal boundaries", (t) => {
+    const original = Buffer.from("$doc [:pré 🦋] $export @forms\r\n-- keep this comment\r\n" +
+        'headline #= "OK"\r\nindependent = [:keep]');
+    const comment = original.indexOf("-- keep");
+    const target = original.indexOf("headline");
+    const stackGap = original.indexOf(" $export");
+    const detached = /\(invalid_source_annotations\b[^]*\n  \(binding \[3, 0\]/;
+    assertReplay(parserFixture(t, "moth"), original, [
+        [target, 0, "\r\n", 0, detached],
+        [target, 2, "", 0],
+        [comment, 0, "\u00a0\r\n", 0, detached],
+        [comment, Buffer.byteLength("\u00a0\r\n"), "", 0],
+        [stackGap, 1, "", 1],
+        [stackGap, 0, " ", 0],
+    ], /\n  \(binding\b[^]*\(template_text\b/);
+});
+
+test("unfinished source operands cannot adopt the next branch during an edit", (t) => {
+    const complete = " enabled\r\n    work()";
+    const original = Buffer.from("run || {\r\n  if ready {\r\n    $todo true and not not" + complete +
+        "\r\n  else\r\n    fallback()\r\n  }\r\n}\r\nindependent = true");
+    const operand = original.indexOf(complete);
+    assertReplay(parserFixture(t, "moth"), original, [
+        [operand, Buffer.byteLength(complete), "", 0,
+            /\(invalid_source_annotations \[2, 4\][^]*alternative: \(else_clause \[3, 2\]/],
+        [operand, 0, complete, 0],
+    ], /alternative: \(else_clause\b[^]*\n  \(binding\b/);
+});
+
+test("an unfinished directive retains its marker at EOF across runtimes", (t) => {
+    const complete = " 2\r\nvalue = true";
+    const original = Buffer.from("independent = true\r\n$todo 1 +" + complete);
+    const operand = original.indexOf(complete);
+    assertReplay(parserFixture(t, "moth"), original, [
+        [operand, complete.length, "", 0,
+            /\(invalid_source_annotations \[1, 0\][^]*\(todo_directive \[1, 0\][^]*\(symbolic_operator \[1, 8\]/],
+        [operand, 0, complete, 0],
+    ], /\n  \(binding \[0, 0\]/);
+});
+
+test("dependency lookahead cannot steal a following binding across a CRLF", (t) => {
+    const original = Buffer.from("@core/math sin,\r\n-- select π\r\ncos\r\n" +
+        "@vendor/entrée.js as drawing\r\nindependent = drawing.value");
+    const selection = original.indexOf("cos\r\n") + Buffer.byteLength("cos");
+    const alias = original.indexOf(" drawing\r\n");
+    assertReplay(parserFixture(t, "moth"), original, [
+        [selection, 0, " = 2", 1],
+        [selection, 4, "", 0],
+        [selection, 0, ", tangent = 2", 1, /\n  \(multi_binding \[2, 0\]/],
+        [selection, Buffer.byteLength(", tangent = 2"), "", 0],
+        [selection, 0, ",\r\ntangent = 2", 1, /\n  \(multi_binding \[2, 0\]/],
+        [selection, Buffer.byteLength(",\r\ntangent = 2"), "", 0],
+        [alias, 8, "", 1],
+        [alias, 0, " drawing", 0],
+    ], /\n  \(binding \[[45], 0\][^]*\(member\b/);
+});
+
 test("MTF formatter mode edits agree with fresh native and Wasm trees", (t) => {
     const original = Buffer.from(
         'café [banner, $code: [$note: [old 🦋]]] \r\n[$html:<b>[title]</b>]\r\n' +
@@ -172,12 +229,13 @@ function assertReplay(fixture, original, steps, survivingNode) {
 
     const edits = [];
     let snapshot = original;
-    for (const [offset, remove, insert, status] of steps) {
+    for (const [offset, remove, insert, status, expectedTree] of steps) {
         edits.push(`${offset} ${remove} ${insert}`);
         snapshot = Buffer.concat([snapshot.subarray(0, offset), Buffer.from(insert), snapshot.subarray(offset + remove)]);
         fixture.write(snapshot);
         const fresh = parse(false, status);
         assert.match(fresh, survivingNode);
+        if (expectedTree) assert.match(fresh, expectedTree);
         assert.equal(parse(true, status), fresh);
         fixture.write(original);
         assert.equal(parse(false, status, edits), fresh);

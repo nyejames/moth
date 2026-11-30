@@ -1,0 +1,457 @@
+==================
+Dependency namespaces, flat selections and aliases
+==================
+@core/math
+inspect(1)
+@child/forms as forms  -- the namespace ends before this comment
+@components render as render_component, Button as UiButton, Card
+@vendor/drawing.js as drawing
+@vendor/drawing.js draw
+@"vendor data"/"drawing board.js" paint as paint_board
+@資料/図形 色 as 選色, 描画
+@core/text ascii
+io.line("done")
+---
+
+(source_file
+  (dependency_clause provider: (provider_path))
+  (call callee: (identifier) arguments: (arguments (number)))
+  (dependency_clause provider: (provider_path) alias: (identifier))
+  (comment)
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier) alias: (identifier))
+    (dependency_selection name: (identifier) alias: (identifier))
+    (dependency_selection name: (identifier)))
+  (dependency_clause provider: (provider_path) alias: (identifier))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier)))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier) alias: (identifier)))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier) alias: (identifier))
+    (dependency_selection name: (identifier)))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier)))
+  (call callee: (member receiver: (identifier) name: (identifier))
+    arguments: (arguments (string))))
+
+==================
+Dependency continuation belongs to a preceding comma
+==================
+@core/math sin, -- the comma keeps this open
+    -- comment-only continuation line
+    cos, PI as pi
+next = true
+@core/math sin -- no comma
+io.line("next")
+---
+
+(source_file
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier))
+    (comment)
+    (comment)
+    (dependency_selection name: (identifier))
+    (dependency_selection name: (identifier) alias: (identifier)))
+  (binding name: (identifier) value: (boolean))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier)))
+  (comment)
+  (call callee: (member receiver: (identifier) name: (identifier))
+    arguments: (arguments (string))))
+
+==================
+Dependency cannot start a selection, alias or comma on the next line
+==================
+@math sin
+, cos
+after_comma = 1
+@math sin
+as sine
+after_as = 2
+@math
+  sin
+after_no_gap = 3
+---
+
+(source_file
+  (dependency_clause provider: (provider_path) (dependency_selection name: (identifier)))
+  (ERROR (identifier))
+  (binding name: (identifier) value: (number))
+  (dependency_clause provider: (provider_path) (dependency_selection name: (identifier)))
+  (ERROR (binding_target name: (identifier) type: (type_annotation (type_name (identifier)))))
+  (binding name: (identifier) value: (number))
+  (dependency_clause provider: (provider_path))
+  (ERROR (identifier))
+  (binding name: (identifier) value: (number)))
+
+==================
+Dependency incomplete clauses preserve following declarations
+==================
+@math sin,
+after_comma = 1
+@math sin as
+after_alias = 2
+@math as
+after_namespace = 3
+@vendor/drawing.js
+after_file = 4
+---
+
+(source_file
+  (dependency_clause provider: (provider_path) (dependency_selection name: (identifier)))
+  (ERROR)
+  (binding name: (identifier) value: (number))
+  (dependency_clause provider: (provider_path) (dependency_selection name: (identifier)))
+  (ERROR (identifier))
+  (binding name: (identifier) value: (number))
+  (dependency_clause provider: (provider_path))
+  (ERROR (identifier))
+  (binding name: (identifier) value: (number))
+  (ERROR (provider_path))
+  (binding name: (identifier) value: (number)))
+
+==================
+Dependency trailing comma needs another selection at EOF
+==================
+@core/math sin, cos,
+---
+
+(source_file
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier))
+    (dependency_selection name: (identifier)))
+  (ERROR))
+
+==================
+Dependency namespace alias cannot also select names
+==================
+@components as Ui Button, Card
+next = true
+---
+
+(source_file
+  (dependency_clause provider: (provider_path)
+    (ERROR (identifier) (identifier))
+    alias: (identifier))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Dependency selections cannot contain nested paths, wildcards or providers
+==================
+@components panel/title, Card
+after_nested = 2
+@components panel, *, Card
+after_wildcard = 3
+@components panel, @other, Card
+after_provider = 4
+---
+
+(source_file
+  (dependency_clause provider: (provider_path)
+    (ERROR (identifier) (UNEXPECTED '/'))
+    (dependency_selection name: (identifier))
+    (dependency_selection name: (identifier)))
+  (binding name: (identifier) value: (number))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier))
+    (ERROR (UNEXPECTED '*'))
+    (dependency_selection name: (identifier)))
+  (binding name: (identifier) value: (number))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier))
+    (ERROR (provider_path))
+    (dependency_selection name: (identifier)))
+  (binding name: (identifier) value: (number)))
+
+==================
+Dependency paths cannot be rooted, dot-relative or traverse parents
+==================
+@/core/math sin
+after_root = 1
+@../math sin
+after_parent = 2
+@./math sin
+after_relative = 3
+@core/../math sin
+after_embedded_parent = 4
+---
+
+(source_file
+  (ERROR (UNEXPECTED '/') (identifier) (UNEXPECTED '/')
+    (binding_target name: (identifier) type: (type_annotation (type_name (identifier)))))
+  (binding name: (identifier) value: (number))
+  (ERROR (UNEXPECTED '/')
+    (binding_target name: (identifier) type: (type_annotation (type_name (identifier)))))
+  (binding name: (identifier) value: (number))
+  (ERROR (UNEXPECTED '/')
+    (binding_target name: (identifier) type: (type_annotation (type_name (identifier)))))
+  (binding name: (identifier) value: (number))
+  (ERROR (UNEXPECTED '/')
+    (binding_target name: (identifier) type: (type_annotation (type_name (identifier)))))
+  (binding name: (identifier) value: (number)))
+
+==================
+Dependency providers stay distinct from resource and qualified values
+==================
+drawn = @vendor/drawing.js draw("x")
+file = @vendor/drawing.js
+site = @/
+---
+
+(source_file
+  (binding name: (identifier) value: (call
+    callee: (qualified_reference provider: (provider_path) name: (identifier))
+    arguments: (arguments (string))))
+  (binding name: (identifier) value: (file_path))
+  (binding name: (identifier) value: (site_root_url)))
+
+==================
+Dependency prefixes cannot start a root catch or propagation
+==================
+@math square(12) catch then 0
+after_catch = true
+@vendor/drawing.js draw("x")!
+after_force = true
+---
+
+(source_file
+  (dependency_clause provider: (provider_path) (dependency_selection name: (identifier)))
+  (MISSING _statement_break)
+  (ERROR
+    (grouped_expression value: (number))
+    (binding_target name: (identifier) type: (type_annotation (type_name (identifier))))
+    (number))
+  (binding name: (identifier) value: (boolean))
+  (dependency_clause provider: (provider_path) (dependency_selection name: (identifier)))
+  (MISSING _statement_break)
+  (ERROR (grouped_expression value: (string)))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Closing a quoted dependency path permits an attached name or alias
+==================
+@"core"/"math"sin,cos
+@"vendor"/"drawing.js"as drawing
+@"core"/"math"asé
+@math one,
+  next, after as après,asé as asé2
+@math asyncé as checkedé, checked_ok, asyncö
+ordinary = @"core"/"math" sin(1)
+---
+
+(source_file
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier))
+    (dependency_selection name: (identifier)))
+  (dependency_clause provider: (provider_path) alias: (identifier))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier)))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier))
+    (dependency_selection name: (identifier))
+    (dependency_selection name: (identifier) alias: (identifier))
+    (dependency_selection name: (identifier) alias: (identifier)))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier) alias: (identifier))
+    (dependency_selection name: (identifier))
+    (dependency_selection name: (identifier)))
+  (binding name: (identifier) value: (call
+    callee: (qualified_reference provider: (provider_path) name: (identifier))
+    arguments: (arguments (number)))))
+
+==================
+Dangling dependency commas preserve the following grouped assignments
+==================
+@math one,
+next, after = 2
+@math one, -- unfinished
+  -- comment-only line
+  résultat,après I32 = 3
+@math two,
+  ~rec.next, result = 4
+@math one,
+résultat, -- multiline grouped assignment
+ -- comment-only line
+après I32 = 5
+---
+
+(source_file
+  (dependency_clause provider: (provider_path) (dependency_selection name: (identifier)))
+  (ERROR)
+  (multi_binding
+    target: (binding_target name: (identifier))
+    target: (binding_target name: (identifier))
+    value: (number))
+  (dependency_clause provider: (provider_path) (dependency_selection name: (identifier)))
+  (ERROR)
+  (comment)
+  (comment)
+  (multi_binding
+    target: (binding_target name: (identifier))
+    target: (binding_target name: (identifier) type: (type_annotation (type_name (builtin_type))))
+    value: (number))
+  (dependency_clause provider: (provider_path) (dependency_selection name: (identifier)))
+  (ERROR)
+  (multi_binding
+    target: (exclusive_access operand: (member receiver: (identifier) name: (identifier)))
+    target: (binding_target name: (identifier))
+    value: (number))
+  (dependency_clause provider: (provider_path) (dependency_selection name: (identifier)))
+  (ERROR)
+  (multi_binding
+    target: (binding_target name: (identifier))
+    (comment)
+    (comment)
+    target: (binding_target name: (identifier) type: (type_annotation (type_name (builtin_type))))
+    value: (number)))
+
+==================
+The dependency alias keyword cannot itself be selected or used as an alias
+==================
+@math one, as
+next = 1
+@math as as
+after_namespace = 2
+@math one as as, two
+after_entry = 3
+---
+
+(source_file
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier))
+    (dependency_selection (invalid_dependency_name)))
+  (binding name: (identifier) value: (number))
+  (dependency_clause provider: (provider_path) (invalid_dependency_name))
+  (binding name: (identifier) value: (number))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier) (invalid_dependency_name))
+    (dependency_selection name: (identifier)))
+  (binding name: (identifier) value: (number)))
+
+==================
+A multiline dependency list can end at an alias before a grouped assignment
+==================
+@math one, -- comma
+  two,
+  three,
+  four as quattro,
+  last,
+  latter = 3
+@math one,
+  two,
+  three,
+  four
+next = 1
+---
+
+(source_file
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier))
+    (comment)
+    (dependency_selection name: (identifier))
+    (dependency_selection name: (identifier))
+    (dependency_selection name: (identifier) alias: (identifier)))
+  (ERROR)
+  (multi_binding
+    target: (binding_target name: (identifier))
+    target: (binding_target name: (identifier))
+    value: (number))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier))
+    (dependency_selection name: (identifier))
+    (dependency_selection name: (identifier))
+    (dependency_selection name: (identifier)))
+  (binding name: (identifier) value: (number)))
+
+==================
+Pinned source keywords are not dependency names
+==================
+@math async
+after_first = 1
+@math one, checked
+after_second = 2
+@math one as async
+after_entry = 4
+@math as checked
+---
+
+(source_file
+  (dependency_clause provider: (provider_path) (dependency_selection (invalid_dependency_name)))
+  (binding name: (identifier) value: (number))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier))
+    (dependency_selection (invalid_dependency_name)))
+  (binding name: (identifier) value: (number))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier) (invalid_dependency_name)))
+  (binding name: (identifier) value: (number))
+  (dependency_clause provider: (provider_path) (invalid_dependency_name)))
+
+==================
+An invalid dependency name stays local to its multiline selection
+==================
+@math one,
+    two,
+    checked,
+    three
+next = true
+---
+
+(source_file
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier))
+    (dependency_selection name: (identifier))
+    (dependency_selection (invalid_dependency_name))
+    (dependency_selection name: (identifier)))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Lexical dependency fields leave config shadowing policy to the binder
+==================
+@math as config
+@math one as config
+@math as Config
+@math one as _config
+@math config as rename
+@math as configé
+@math one as configurable
+next = true
+---
+
+(source_file
+  (dependency_clause provider: (provider_path) alias: (identifier))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier) alias: (identifier)))
+  (dependency_clause provider: (provider_path) alias: (identifier))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier) alias: (identifier)))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier) alias: (identifier)))
+  (dependency_clause provider: (provider_path) alias: (identifier))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier) alias: (identifier)))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+A reserved dependency prefix needs an actual Unicode identifier continuation
+==================
+@math checked🦋
+next = 1
+@math one as async🦋
+after_alias = 2
+@math asyncé as checkedé, I32é
+---
+
+(source_file
+  (dependency_clause provider: (provider_path)
+    (dependency_selection (invalid_dependency_name)))
+  (ERROR (UNEXPECTED 129419))
+  (binding name: (identifier) value: (number))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier) (invalid_dependency_name)))
+  (ERROR (UNEXPECTED 129419))
+  (binding name: (identifier) value: (number))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier) alias: (identifier))
+    (dependency_selection name: (identifier))))

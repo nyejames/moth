@@ -104,6 +104,322 @@
     }
   },
   {
+    "type": "annotated_declaration",
+    "named": true,
+    "fields": {
+      "target": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "assignment",
+            "named": true
+          },
+          {
+            "type": "binding",
+            "named": true
+          },
+          {
+            "type": "call",
+            "named": true
+          },
+          {
+            "type": "catch_expression",
+            "named": true
+          },
+          {
+            "type": "choice_declaration",
+            "named": true
+          },
+          {
+            "type": "construction",
+            "named": true
+          },
+          {
+            "type": "dependency_clause",
+            "named": true
+          },
+          {
+            "type": "error_propagation",
+            "named": true
+          },
+          {
+            "type": "function_definition",
+            "named": true
+          },
+          {
+            "type": "if_statement",
+            "named": true
+          },
+          {
+            "type": "loop_statement",
+            "named": true
+          },
+          {
+            "type": "match_expression",
+            "named": true
+          },
+          {
+            "type": "multi_binding",
+            "named": true
+          },
+          {
+            "type": "region_statement",
+            "named": true
+          },
+          {
+            "type": "struct_declaration",
+            "named": true
+          },
+          {
+            "type": "trait_conformance",
+            "named": true
+          },
+          {
+            "type": "trait_declaration",
+            "named": true
+          },
+          {
+            "type": "type_alias",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "configuration_directive",
+          "named": true
+        },
+        {
+          "type": "documentation",
+          "named": true
+        },
+        {
+          "type": "export_directive",
+          "named": true
+        },
+        {
+          "type": "fast_math_directive",
+          "named": true
+        },
+        {
+          "type": "infallible_directive",
+          "named": true
+        },
+        {
+          "type": "invalid_source_annotations",
+          "named": true
+        },
+        {
+          "type": "safe_math_directive",
+          "named": true
+        },
+        {
+          "type": "todo_directive",
+          "named": true
+        },
+        {
+          "type": "unknown_source_directive",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "annotated_statement",
+    "named": true,
+    "fields": {
+      "target": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "assignment",
+            "named": true
+          },
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "binding",
+            "named": true
+          },
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "break_statement",
+            "named": true
+          },
+          {
+            "type": "call",
+            "named": true
+          },
+          {
+            "type": "cast_expression",
+            "named": true
+          },
+          {
+            "type": "catch_expression",
+            "named": true
+          },
+          {
+            "type": "character",
+            "named": true
+          },
+          {
+            "type": "choice_expression",
+            "named": true
+          },
+          {
+            "type": "construction",
+            "named": true
+          },
+          {
+            "type": "continue_statement",
+            "named": true
+          },
+          {
+            "type": "copy_expression",
+            "named": true
+          },
+          {
+            "type": "error_propagation",
+            "named": true
+          },
+          {
+            "type": "exclusive_access",
+            "named": true
+          },
+          {
+            "type": "file_path",
+            "named": true
+          },
+          {
+            "type": "float",
+            "named": true
+          },
+          {
+            "type": "grouped_expression",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "if_statement",
+            "named": true
+          },
+          {
+            "type": "loop_statement",
+            "named": true
+          },
+          {
+            "type": "match_expression",
+            "named": true
+          },
+          {
+            "type": "member",
+            "named": true
+          },
+          {
+            "type": "multi_binding",
+            "named": true
+          },
+          {
+            "type": "none",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          },
+          {
+            "type": "option_propagation",
+            "named": true
+          },
+          {
+            "type": "qualified_reference",
+            "named": true
+          },
+          {
+            "type": "record",
+            "named": true
+          },
+          {
+            "type": "region_statement",
+            "named": true
+          },
+          {
+            "type": "return_statement",
+            "named": true
+          },
+          {
+            "type": "site_root_url",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "then_statement",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "documentation",
+          "named": true
+        },
+        {
+          "type": "export_directive",
+          "named": true
+        },
+        {
+          "type": "fast_math_directive",
+          "named": true
+        },
+        {
+          "type": "infallible_directive",
+          "named": true
+        },
+        {
+          "type": "invalid_source_annotations",
+          "named": true
+        },
+        {
+          "type": "safe_math_directive",
+          "named": true
+        },
+        {
+          "type": "todo_directive",
+          "named": true
+        },
+        {
+          "type": "unknown_source_directive",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "arguments",
     "named": true,
     "fields": {},
@@ -690,7 +1006,7 @@
       },
       "operator": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "#=",
@@ -728,7 +1044,7 @@
       },
       "value": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "binary_expression",
@@ -1016,6 +1332,10 @@
       "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "annotated_statement",
+          "named": true
+        },
         {
           "type": "assignment",
           "named": true
@@ -2006,12 +2326,88 @@
     }
   },
   {
+    "type": "dependency_clause",
+    "named": true,
+    "fields": {
+      "alias": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "provider": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "provider_path",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "dependency_selection",
+          "named": true
+        },
+        {
+          "type": "invalid_dependency_name",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "dependency_selection",
+    "named": true,
+    "fields": {
+      "alias": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "invalid_dependency_name",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "documentation",
     "named": true,
     "fields": {
       "operand": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "binary_expression",
@@ -2106,7 +2502,129 @@
             "named": true
           }
         ]
+      },
+      "receiver": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "call",
+            "named": true
+          },
+          {
+            "type": "character",
+            "named": true
+          },
+          {
+            "type": "choice_expression",
+            "named": true
+          },
+          {
+            "type": "construction",
+            "named": true
+          },
+          {
+            "type": "error_propagation",
+            "named": true
+          },
+          {
+            "type": "exclusive_access",
+            "named": true
+          },
+          {
+            "type": "file_path",
+            "named": true
+          },
+          {
+            "type": "float",
+            "named": true
+          },
+          {
+            "type": "grouped_expression",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "member",
+            "named": true
+          },
+          {
+            "type": "none",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          },
+          {
+            "type": "option_propagation",
+            "named": true
+          },
+          {
+            "type": "qualified_reference",
+            "named": true
+          },
+          {
+            "type": "record",
+            "named": true
+          },
+          {
+            "type": "site_root_url",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
       }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "comparison_operator",
+          "named": true
+        },
+        {
+          "type": "grouped_expression",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "member",
+          "named": true
+        },
+        {
+          "type": "provider_path",
+          "named": true
+        },
+        {
+          "type": "symbolic_operator",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -2117,6 +2635,10 @@
       "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "annotated_statement",
+          "named": true
+        },
         {
           "type": "assignment",
           "named": true
@@ -2363,6 +2885,22 @@
           {
             "type": "~",
             "named": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "export_directive",
+    "named": true,
+    "fields": {
+      "operand": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "export_route",
+            "named": true
           }
         ]
       }
@@ -3284,6 +3822,194 @@
           }
         ]
       }
+    }
+  },
+  {
+    "type": "invalid_configuration_name",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "invalid_dependency_name",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "invalid_source_annotations",
+    "named": true,
+    "fields": {
+      "operator": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "=",
+            "named": false
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "type_annotation",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "call",
+            "named": true
+          },
+          {
+            "type": "cast_expression",
+            "named": true
+          },
+          {
+            "type": "catch_expression",
+            "named": true
+          },
+          {
+            "type": "character",
+            "named": true
+          },
+          {
+            "type": "choice_expression",
+            "named": true
+          },
+          {
+            "type": "construction",
+            "named": true
+          },
+          {
+            "type": "copy_expression",
+            "named": true
+          },
+          {
+            "type": "error_propagation",
+            "named": true
+          },
+          {
+            "type": "exclusive_access",
+            "named": true
+          },
+          {
+            "type": "file_path",
+            "named": true
+          },
+          {
+            "type": "float",
+            "named": true
+          },
+          {
+            "type": "grouped_expression",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "match_expression",
+            "named": true
+          },
+          {
+            "type": "member",
+            "named": true
+          },
+          {
+            "type": "none",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          },
+          {
+            "type": "option_propagation",
+            "named": true
+          },
+          {
+            "type": "qualified_reference",
+            "named": true
+          },
+          {
+            "type": "record",
+            "named": true
+          },
+          {
+            "type": "site_root_url",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "configuration_directive",
+          "named": true
+        },
+        {
+          "type": "documentation",
+          "named": true
+        },
+        {
+          "type": "export_directive",
+          "named": true
+        },
+        {
+          "type": "fast_math_directive",
+          "named": true
+        },
+        {
+          "type": "infallible_directive",
+          "named": true
+        },
+        {
+          "type": "invalid_configuration_name",
+          "named": true
+        },
+        {
+          "type": "safe_math_directive",
+          "named": true
+        },
+        {
+          "type": "todo_directive",
+          "named": true
+        },
+        {
+          "type": "unknown_source_directive",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -4280,6 +5006,10 @@
       "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "annotated_statement",
+          "named": true
+        },
         {
           "type": "assignment",
           "named": true
@@ -6167,11 +6897,19 @@
       "required": false,
       "types": [
         {
+          "type": "annotated_declaration",
+          "named": true
+        },
+        {
           "type": "assignment",
           "named": true
         },
         {
           "type": "binding",
+          "named": true
+        },
+        {
+          "type": "call",
           "named": true
         },
         {
@@ -6187,7 +6925,7 @@
           "named": true
         },
         {
-          "type": "documentation",
+          "type": "dependency_clause",
           "named": true
         },
         {
@@ -6256,6 +6994,10 @@
       "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "annotated_statement",
+          "named": true
+        },
         {
           "type": "assignment",
           "named": true
@@ -6606,6 +7348,232 @@
           }
         ]
       }
+    }
+  },
+  {
+    "type": "todo_directive",
+    "named": true,
+    "fields": {
+      "operand": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "call",
+            "named": true
+          },
+          {
+            "type": "cast_expression",
+            "named": true
+          },
+          {
+            "type": "character",
+            "named": true
+          },
+          {
+            "type": "choice_expression",
+            "named": true
+          },
+          {
+            "type": "construction",
+            "named": true
+          },
+          {
+            "type": "copy_expression",
+            "named": true
+          },
+          {
+            "type": "error_propagation",
+            "named": true
+          },
+          {
+            "type": "exclusive_access",
+            "named": true
+          },
+          {
+            "type": "file_path",
+            "named": true
+          },
+          {
+            "type": "float",
+            "named": true
+          },
+          {
+            "type": "grouped_expression",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "member",
+            "named": true
+          },
+          {
+            "type": "none",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          },
+          {
+            "type": "option_propagation",
+            "named": true
+          },
+          {
+            "type": "qualified_reference",
+            "named": true
+          },
+          {
+            "type": "record",
+            "named": true
+          },
+          {
+            "type": "site_root_url",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
+            "named": true
+          }
+        ]
+      },
+      "receiver": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "call",
+            "named": true
+          },
+          {
+            "type": "character",
+            "named": true
+          },
+          {
+            "type": "choice_expression",
+            "named": true
+          },
+          {
+            "type": "construction",
+            "named": true
+          },
+          {
+            "type": "error_propagation",
+            "named": true
+          },
+          {
+            "type": "exclusive_access",
+            "named": true
+          },
+          {
+            "type": "file_path",
+            "named": true
+          },
+          {
+            "type": "float",
+            "named": true
+          },
+          {
+            "type": "grouped_expression",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "member",
+            "named": true
+          },
+          {
+            "type": "none",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          },
+          {
+            "type": "option_propagation",
+            "named": true
+          },
+          {
+            "type": "qualified_reference",
+            "named": true
+          },
+          {
+            "type": "record",
+            "named": true
+          },
+          {
+            "type": "site_root_url",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "comparison_operator",
+          "named": true
+        },
+        {
+          "type": "grouped_expression",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "member",
+          "named": true
+        },
+        {
+          "type": "provider_path",
+          "named": true
+        },
+        {
+          "type": "symbolic_operator",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -7051,6 +8019,10 @@
     "named": false
   },
   {
+    "type": "$export",
+    "named": false
+  },
+  {
     "type": "$html",
     "named": false
   },
@@ -7072,6 +8044,10 @@
   },
   {
     "type": "$supplied",
+    "named": false
+  },
+  {
+    "type": "$todo",
     "named": false
   },
   {
@@ -7244,6 +8220,10 @@
     "extra": true
   },
   {
+    "type": "configuration_directive",
+    "named": true
+  },
+  {
     "type": "continue_statement",
     "named": true
   },
@@ -7260,8 +8240,16 @@
     "named": true
   },
   {
+    "type": "export_route",
+    "named": true
+  },
+  {
     "type": "false",
     "named": false
+  },
+  {
+    "type": "fast_math_directive",
+    "named": true
   },
   {
     "type": "field_separator",
@@ -7286,6 +8274,10 @@
   {
     "type": "if",
     "named": false
+  },
+  {
+    "type": "infallible_directive",
+    "named": true
   },
   {
     "type": "into",
@@ -7344,6 +8336,10 @@
     "named": false
   },
   {
+    "type": "safe_math_directive",
+    "named": true
+  },
+  {
     "type": "symbolic_operator",
     "named": true
   },
@@ -7370,6 +8366,10 @@
   {
     "type": "type",
     "named": false
+  },
+  {
+    "type": "unknown_source_directive",
+    "named": true
   },
   {
     "type": "{",

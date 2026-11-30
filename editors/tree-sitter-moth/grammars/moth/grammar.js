@@ -1,9 +1,13 @@
-const { codeExtras, identifierWithNonAsciiContinuation, mothExternals } = require("../../common/lexical");
-const { binaryExpression, catchRules, choiceExpression, expressionConflicts, expressionList } = require("../../common/expressions");
+const {
+    codeExtras, identifierWithNonAsciiContinuation, malformedUnicodeIdentifier, mothExternals,
+} = require("../../common/lexical");
+const { binaryExpression, catchRules, choiceExpression, exportRoute, expressionConflicts, expressionList } = require("../../common/expressions");
 const { mothRules, statementLines } = require("../../common/moth");
 const { typeComma, typeRules } = require("../../common/types");
+const { annotationRules } = require("./annotations");
 const { branchingRules } = require("./branching");
 const { declarationRules, sourceIdentifier } = require("./declarations");
+const { dependencyRules } = require("./dependencies");
 
 const blockOpen = $ => alias($._block_open, "{");
 const assign = $ => alias($.field_separator, "=");
@@ -12,6 +16,11 @@ const producer = $ => choice($.if_expression, alias($._producing_match, $.match_
 const receivedValue = $ => choice(executableValue($), producer($));
 const bindingType = $ => field("type", $.type_annotation);
 const bindingTarget = $ => field("target", choice($.binding_target, $.exclusive_access));
+const constantType = $ => field("type", alias($._constant_type_annotation, $.type_annotation));
+const constantValue = $ => field("value", choice($._value, alias($._constant_cast_catch, $.catch_expression), producer($)));
+const configurationBinding = ($, name) => seq(
+    name, constantType($), optional(seq(field("operator", assign($)), constantValue($))),
+);
 
 module.exports = grammar({
     name: "moth",
@@ -25,6 +34,10 @@ module.exports = grammar({
         $.assignment_operator, $._comparison_break, $._inline_branch_gap, $._match_is, $._arm_colon,
         $._case_pattern_start, $._required_arm_colon,
         $._source_variant_start, $._source_variant_unicode_start,
+        $._annotation_gap, $._annotation_break, $._annotation_stop, $._configuration_break, $._annotation_operand_end,
+        $._dependency_start, $._dependency_as, $._dependency_comma, $._dependency_namespace_end,
+        $._dependency_continuation_comma,
+        $._invalid_dependency_name, $._dependency_reserved_prefix,
     ],
     word: $ => $.identifier,
     conflicts: $ => [
@@ -45,16 +58,18 @@ module.exports = grammar({
         [$.type_name, $._fixed_collection_type_tail],
     ],
     rules: {
-        source_file: $ => statementLines($, choice(
-            $._statement, $.function_definition, $.documentation,
-            $.construction, $.catch_expression, $.error_propagation,
+        source_file: $ => statementLines($, choice($._root_item, $.annotated_declaration)),
+        _root_item: $ => choice(
+            $._statement, $.function_definition, $.dependency_clause,
+            $.construction, $.call, $.catch_expression, $.error_propagation,
             $.struct_declaration, $.choice_declaration, $.type_alias,
             $.trait_declaration, $.trait_conformance,
-        )),
+        ),
         _statement: $ => choice(
             $.binding, $.multi_binding, $.assignment, $.if_statement, $.match_expression, $.loop_statement, $.region_statement,
         ),
-        _body_statement: $ => choice(
+        _body_statement: $ => choice($._body_source_item, $.annotated_statement),
+        _body_source_item: $ => choice(
             // The compiler decides which expression statements have effects.
             $._statement, executableValue($),
             $.return_statement, $.break_statement, $.continue_statement, $.then_statement,
@@ -79,10 +94,10 @@ module.exports = grammar({
             choice(
                 seq(
                     choice(
-                        seq(field("type", alias($._constant_type_annotation, $.type_annotation)), field("operator", assign($))),
+                        seq(constantType($), field("operator", assign($))),
                         field("operator", alias($._const_binding, "#=")),
                     ),
-                    field("value", choice($._value, alias($._constant_cast_catch, $.catch_expression), producer($))),
+                    constantValue($),
                 ),
                 seq(
                     choice(
@@ -97,6 +112,10 @@ module.exports = grammar({
                 ),
             ),
         ),
+        _configuration_binding: $ => configurationBinding($, field("name", $.identifier)),
+        _malformed_configuration_binding: $ => configurationBinding($, $.invalid_configuration_name),
+        invalid_configuration_name: $ => $._malformed_configuration_name,
+        _malformed_configuration_name: _ => token(prec(1, malformedUnicodeIdentifier)),
         binding_target: $ => seq(field("name", $.identifier), optional(bindingType($))),
         multi_binding: $ => seq(
             bindingTarget($), repeat1(seq(typeComma($), bindingTarget($))),
@@ -111,7 +130,9 @@ module.exports = grammar({
         ),
         ...typeRules,
         ...declarationRules,
-        documentation: $ => seq("$doc", $._directive_operand_start, field("operand", $._value)),
+        ...annotationRules,
+        ...dependencyRules,
+        export_route: _ => token(exportRoute),
         catch_body: $ => seq(blockOpen($), statementLines($, $._body_statement), "}"),
         ...mothRules,
         ...branchingRules,

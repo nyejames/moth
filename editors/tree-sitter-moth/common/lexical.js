@@ -2,10 +2,21 @@
 const whole = /-?[0-9](_?[0-9])*/;
 const fraction = /\.[0-9](_?[0-9])*/;
 const exponent = /e[+-]?[0-9](_?[0-9])*/;
-const identifier = /[_\p{Alphabetic}][_\p{Alphabetic}\p{N}]*/u;
+const identifierStart = String.raw`_\p{Alphabetic}`;
+const identifierContinue = String.raw`${identifierStart}\p{N}`;
+const identifier = new RegExp(`[${identifierStart}][${identifierContinue}]*`, "u");
 // A reserved ASCII prefix can start a longer name, but only an actual
 // non-ASCII identifier scalar continues it, not arbitrary punctuation.
-const identifierWithNonAsciiContinuation = /[_A-Za-z][_A-Za-z0-9]*[[\p{Alphabetic}\p{N}]&&[^\x00-\x7f]][_\p{Alphabetic}\p{N}]*/v;
+const identifierWithNonAsciiContinuation = new RegExp(
+    String.raw`[_A-Za-z][_A-Za-z0-9]*[[${identifierContinue}]&&[^\x00-\x7f]][${identifierContinue}]*`, "v",
+);
+// A failed approximate scanner candidate must not skip to a later binding.
+const invalidUnicodeScalar = characters => String.raw`[^${characters}\p{White_Space}\x00-\x7f]`;
+const approximateIdentifierTail = String.raw`(?:[_A-Za-z0-9]|[^\p{White_Space}\x00-\x7f])*`;
+const malformedUnicodeIdentifier = new RegExp(
+    `(?:${identifier.source}${invalidUnicodeScalar(identifierContinue)}|${invalidUnicodeScalar(identifierStart)})` +
+    approximateIdentifierTail, "u",
+);
 const codeExtras = $ => [/\p{White_Space}+/u, $.comment];
 const codeExternals = $ => [$.field_separator, $.map_separator, $._char_escape_quote];
 const mothExternals = $ => [
@@ -55,4 +66,7 @@ function lexicalRules(mon = false) {
     };
 }
 
-module.exports = { codeExternals, codeExtras, identifier, identifierWithNonAsciiContinuation, lexicalRules, mothExternals };
+module.exports = {
+    codeExternals, codeExtras, identifier, identifierWithNonAsciiContinuation, lexicalRules,
+    malformedUnicodeIdentifier, mothExternals,
+};
