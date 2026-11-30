@@ -5,7 +5,7 @@ The workspace builds the Moth, MTF and MON parsers, the internal Moth Markdown g
 The [design](../design.md), [highlighting vocabulary](../highlighting.md) and [roadmap](../roadmap.md) own scope. The three root languages share ordinary JavaScript rule definitions. Tree-sitter generates the parser sources and node metadata per grammar.
 
 - `common/`: shared lexical leaves, expressions, records, types, control headers and templates.
-- `grammars/moth/`: code root with bindings, type annotations, simple blocks and documentation operands.
+- `grammars/moth/`: source root with bindings, typed signatures, nominal and generic declarations, traits, statement blocks and documentation operands.
 - `grammars/mtf/`: implicit template root.
 - `grammars/mon/`: explicit or implicit literal record root, nominal records, choices, sequences and maps.
 - `grammars/moth-markdown/`: internal presentation guest with no file association. It exposes authored highlights, not rendered Markdown.
@@ -40,7 +40,7 @@ Use the same local CLI and a native C toolchain for `build:native`, and activate
 
 Track generated first-party C, metadata and portable queries, not binaries. Edit the grammar and query fragments, then regenerate. An individual build command accepts parser IDs after `--`, for example `npm run build:wasm -- html css`.
 
-Moth and MTF share expressions, `if`/`loop` headers and one bracket construction grammar. The Moth root adds binding types, zero-argument return contracts and simple statement blocks. Neither parser infers receiving types, routes slot contributions, resolves constructors or evaluates expressions. Unqualified `::Variant` remains MON-only.
+Moth and MTF share expressions, `if`/`loop` headers and one bracket construction grammar. The Moth root adds typed declarations and statement blocks. The compiler checks name validity, type constraints and declaration semantics. Neither editor parser infers receiving types, routes slot contributions, resolves constructors or evaluates expressions. Unqualified `::Variant` remains MON-only.
 
 The `construction` fields locate the original `open`, `head`, `separator`, `body` and `close`. A map has entries or `=` as its head; a formatting directive belongs to its own `construction_head` only. A live `template_body` contains ordered `template_text` and child constructions; a `listing_body` and a `note_body` contain literal balanced brackets, never live children. When a colon is present without a body node, the body is empty. A guest selector must reject errors anywhere before the colon, including recovery nodes outside the `head` field.
 

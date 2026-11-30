@@ -73,7 +73,6 @@
 (catch_expression binding: (identifier) @variable.parameter)
 (binding name: (identifier) @constant type: (type_annotation "#"))
 (function_signature name: (identifier) @function)
-(parameters) @punctuation.bracket
 ["{" "}"] @punctuation.bracket
 (optional_type operator: "?" @operator)
 (error_return_slot operator: "!" @operator)

@@ -117,16 +117,16 @@ next = true
 
 (source_file
   (binding name: (identifier)
-    type: (type_annotation (collection_type (ERROR (number)) element: (type_name (builtin_type))))
+    (ERROR (number) (identifier))
     value: (construction))
   (binding name: (identifier)
-    type: (type_annotation (collection_type (ERROR (number)) element: (type_name (builtin_type))))
+    (ERROR (number) (identifier))
     value: (construction))
   (binding name: (identifier)
-    type: (type_annotation (collection_type (ERROR (number)) element: (type_name (identifier))))
+    (ERROR (number) (identifier))
     value: (construction))
   (binding name: (identifier)
-    type: (type_annotation (fixed_collection_type capacity: (identifier) (ERROR) element: (type_name (builtin_type))))
+    type: (type_annotation (collection_type element: (type_name (identifier)) (ERROR (identifier))))
     value: (construction))
   (binding name: (identifier) value: (boolean)))
 
@@ -140,9 +140,9 @@ next = true
 (source_file
   (binding name: (identifier)
     type: (type_annotation
-      (collection_type element: (generic_type constructor: (type_name (identifier))
-        (ERROR (type_name (identifier)))
-        argument: (type_name (builtin_type)) argument: (type_name (builtin_type)))))
+      (collection_type
+        element: (generic_type constructor: (type_name (identifier)) argument: (type_name (identifier)))
+        (ERROR (identifier) (identifier) (identifier))))
     value: (construction))
   (binding name: (identifier) value: (boolean)))
 
@@ -158,10 +158,12 @@ next = true
   (ERROR
     (function_signature name: (identifier) parameters: (parameters)
       returns: (return_contract error: (error_return_slot type: (type_name (builtin_type)))))
+    (identifier)
     (UNEXPECTED '{'))
   (ERROR
     (function_signature name: (identifier) parameters: (parameters)
       returns: (return_contract never: (never_return)))
+    (identifier)
     (UNEXPECTED '{'))
   (binding name: (identifier) value: (boolean)))
 
@@ -174,11 +176,8 @@ next = true
 ---
 
 (source_file
-  (binding name: (identifier) (ERROR (UNEXPECTED '#')) value: (number))
-  (function_definition
-    signature: (function_signature name: (identifier) parameters: (parameters)
-      returns: (return_contract (ERROR (UNEXPECTED '#')) success: (type_name (builtin_type))))
-    body: (statement_block))
+  (binding name: (identifier) (ERROR (UNEXPECTED '#') (identifier)) value: (number))
+  (ERROR (identifier) (parameters) (UNEXPECTED '#') (identifier) (UNEXPECTED '{'))
   (binding name: (identifier) value: (boolean)))
 
 ==================
@@ -193,5 +192,5 @@ valid = true
 (source_file
   (ERROR (identifier) (number))
   (ERROR (identifier) (UNEXPECTED '#') (number))
-  (ERROR (identifier) (UNEXPECTED '~') (number))
+  (ERROR (identifier) (number))
   (binding (identifier) (boolean)))

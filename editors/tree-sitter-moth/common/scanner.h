@@ -14,6 +14,7 @@ enum {
     NEGATE, EXCLUSIVE, SITE_ROOT_URL, SELECTION_GAP, CAPTURE_OPEN, INLINE_GAP, PATH_MEMBER_DOT,
     DIRECTIVE_OPERAND_START, DIRECTIVE_TARGET_START, DIRECTIVE_UNICODE_TARGET_START, BARE_SLOT_ASSIGN,
     CONST_TYPE_MARKER, MUTABLE_TYPE_MARKER, CONST_BINDING, MUTABLE_BINDING, BINDING_TYPE_GAP,
+    TYPE_COMMA, RETURN_ARROW, TRAIT_RECEIVER_OPEN,
 };
 
 // Unicode White_Space is also Rust char::is_whitespace; it excludes U+FEFF.
@@ -213,6 +214,33 @@ static bool scan_directive_target(TSLexer *lexer, const bool *valid) {
     return valid[DIRECTIVE_TARGET_START];
 }
 
+#ifdef SCAN_MOTH_BINDINGS
+// Recovery must not take the broken requirement's closing pipe for the
+// opener of a new requirement. Only the pipe itself belongs to this token.
+static bool scan_trait_receiver_open(TSLexer *lexer) {
+    lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+    for (;;) {
+        while (is_whitespace(lexer->lookahead)) lexer->advance(lexer, false);
+        if (lexer->lookahead != '-') break;
+        lexer->advance(lexer, false);
+        if (lexer->lookahead != '-') return false;
+        while (lexer->lookahead && !is_line_ending(lexer->lookahead)) {
+            lexer->advance(lexer, false);
+        }
+    }
+    if (lexer->lookahead == '~') lexer->advance(lexer, false);
+    for (const char *receiver = "This"; *receiver; receiver++) {
+        if (lexer->lookahead != *receiver) return false;
+        lexer->advance(lexer, false);
+    }
+    if (possible_label_char(lexer->lookahead)) return false;
+    if (lexer->lookahead) lexer->advance(lexer, false);
+    lexer->result_symbol = TRAIT_RECEIVER_OPEN;
+    return true;
+}
+#endif
+
 static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizontal,
                                  bool gap, bool selection_gap) {
     const int32_t ch = lexer->lookahead;
@@ -224,6 +252,14 @@ static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizon
     if (horizontal) {
         if (ch == '{' && valid[BLOCK_OPEN]) return finish_token(lexer, BLOCK_OPEN);
         if (ch == '|' && valid[CAPTURE_OPEN]) return finish_token(lexer, CAPTURE_OPEN);
+#ifdef SCAN_MOTH_BINDINGS
+        if (ch == '|' && valid[TRAIT_RECEIVER_OPEN]) return scan_trait_receiver_open(lexer);
+        if (ch == ',' && valid[TYPE_COMMA]) return finish_token(lexer, TYPE_COMMA);
+        if (ch == '-' && valid[RETURN_ARROW]) {
+            lexer->advance(lexer, false);
+            return lexer->lookahead == '>' && finish_token(lexer, RETURN_ARROW);
+        }
+#endif
         const bool selection = gap && selection_gap && valid[SELECTION_GAP] &&
                                possible_label_char(ch) && !(ch >= '0' && ch <= '9');
         if (selection || valid[INLINE_GAP]) return scan_gap(lexer, selection ? SELECTION_GAP : INLINE_GAP);

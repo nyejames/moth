@@ -185,16 +185,30 @@ test("comparison operators capture the words and leave line comments separate", 
     ]);
 });
 
-test("zero-argument signatures and Never contracts highlight their punctuation", (t) => {
-    const text = "arrêt || -> ! {}";
+test("signatures capture only authored pipes, separators and return markers", (t) => {
+    const text = "arrêt || -> ! {}\r\n" +
+        "mettre |pair Pair of A\u00a0, B, valeur I32| -> String , I32 {}";
     const source = Buffer.from(text);
+    const typed = source.indexOf("mettre");
+    const firstComma = source.indexOf(",", typed);
+    const secondComma = source.indexOf(",", firstComma + 1);
+    const emptyPipe = source.indexOf("|");
     assert.deepEqual(captureRanges(parserFixture(t, "moth"), text)
-        .filter(([role]) => role === "operator" || role === "punctuation.bracket" || role === "type.builtin"), [
-        namedRange(source, "punctuation.bracket", "||"),
+        .filter(([role]) => role === "operator" || role === "punctuation.bracket" || role === "punctuation.delimiter"), [
+        namedRange(source, "punctuation.bracket", "|", emptyPipe),
+        namedRange(source, "punctuation.bracket", "|", emptyPipe + 1),
         namedRange(source, "operator", "->"),
         namedRange(source, "operator", "!"),
         namedRange(source, "punctuation.bracket", "{"),
         namedRange(source, "punctuation.bracket", "}"),
+        namedRange(source, "punctuation.bracket", "|", typed),
+        namedRange(source, "punctuation.delimiter", ",", firstComma),
+        namedRange(source, "punctuation.delimiter", ",", secondComma),
+        namedRange(source, "punctuation.bracket", "|", secondComma),
+        namedRange(source, "operator", "->", typed),
+        namedRange(source, "punctuation.delimiter", ",", secondComma + 1),
+        namedRange(source, "punctuation.bracket", "{", typed),
+        namedRange(source, "punctuation.bracket", "}", typed),
     ]);
 });
 

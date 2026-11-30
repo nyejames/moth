@@ -54,6 +54,23 @@ test("Moth code boundaries agree across native and Wasm after edits", (t) => {
     ], /\(template_text\b/);
 });
 
+test("declaration delimiter and trait receiver boundaries survive native and Wasm edits", (t) => {
+    const original = Buffer.from("arrêt |value I32 , step I32| -> String , I32 {}\r\n" +
+        "COMPARE must {\r\n    reset |~This|\r\n    mirror |This| -> This\r\n}\r\nhealthy = true");
+    const parameterGap = original.indexOf(" ,");
+    const returnGap = original.indexOf(" ,", parameterGap + 1);
+    const receiver = original.indexOf("~This") + 1;
+    assertReplay(parserFixture(t, "moth"), original, [
+        [returnGap, 1, "\r\n", 1],
+        [returnGap, 2, " ", 0],
+        [parameterGap, 1, "\r\n\r\n", 0],
+        [parameterGap, 4, "\u00a0", 0],
+        [parameterGap, 2, " ", 0],
+        [receiver, 1, "t", 1],
+        [receiver, 1, "T", 0],
+    ], /\(trait_requirement\b[^]*\(binding\b/);
+});
+
 test("MTF formatter mode edits agree with fresh native and Wasm trees", (t) => {
     const original = Buffer.from(
         'café [banner, $code: [$note: [old 🦋]]] \r\n[$html:<b>[title]</b>]\r\n' +
