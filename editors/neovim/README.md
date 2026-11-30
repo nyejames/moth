@@ -1,20 +1,47 @@
 # Moth for Neovim
 
-Status: design only. No plugin is installable yet.
+Local Tree-sitter support for `.moth`, `.mtf` and `.mon`. The plugin doesn't start a compiler, language server or download when you open a file.
 
-Use Neovim's native Tree-sitter integration and the [shared Moth grammar project](../tree-sitter-moth/README.md). Lua owns editor configuration, not language parsing.
+## Install
 
-## Planned integration
+Use [Neovim 0.12.6](https://github.com/neovim/neovim/releases/tag/v0.12.6), tested on macOS arm64. Build the [shared native parser inventory](../tree-sitter-moth/README.md) with Node.js `24.21.0`, npm `11.19.0`, `tar` and a native C toolchain. From the repository root:
 
-- Filetype detection for .moth, .mtf and .mon.
-- Buffer-local setup through `ftplugin/` or the equivalent native filetype API.
-- Parser registration and a documented installation route for the native parser libraries and guest parsers.
-- `queries/` for highlights, injections and structural features, reusing the common query sources where possible.
-- Small Lua modules for folds, indentation, text objects/navigation, snippets and optional compiler tasks where native facilities need configuration.
-- Headless tests and real-editor checks for buffer lifecycle, captures and commands.
+```sh
+npm --prefix editors/tree-sitter-moth ci
+npm --prefix editors/tree-sitter-moth run build:native
+mkdir -p "$PWD/tmp"
+runtime="$PWD/tmp/neovim-moth"
+node editors/neovim/scripts/install.cjs "$runtime"
+```
 
-Decide the minimum Neovim version and parser installation method in M1. Avoid requiring a separate parsing engine or an untested dependency on a particular plugin manager. A registry entry is useful if it can consume a reproducible grammar release.
+Choose a new output directory. Keep it in place while Neovim uses it. Add the directory to `runtimepath` in `init.lua` before opening a Moth file:
 
-Use buffer-local settings and respect user overrides. Missing guest parsers should degrade gracefully without disabling Moth highlighting, with a clear installation remedy. Test nested injections and range grouping on the supported version. Do not globally combine unrelated template bodies.
+```lua
+vim.opt.runtimepath:append('/absolute/path/to/tmp/neovim-moth')
+```
 
-Compiler diagnostics follow the shared tooling design and eventual native LSP integration, not a Lua implementation of MON. See [design.md](../design.md), [shared tests](../tests/README.md) and the [Neovim Tree-sitter documentation](https://neovim.io/doc/user/treesitter/).
+The explicit build needs network access on a cold archive cache. Neovim only reads the installed native libraries and queries. It uses the `moth`, `moth_template` and `mon` parser keys and separate `moth_guest_*` keys so a user's installed HTML, CSS or other guest parser can't change the Moth views. If a library goes missing, rebuild the assets and project a fresh runtime directory.
+
+Your filetype, parser and buffer options take precedence. To opt out of automatic Tree-sitter setup for one buffer, set `vim.b.moth_disable_treesitter = true` before its `FileType` event.
+
+## Editing
+
+- Colours follow the active theme. The native highlighter clips guest tokens at original Moth interpolation ranges.
+- Indentation follows the source tree when you use `=`. The plugin leaves a pre-existing `indentexpr` alone and skips opaque template and guest text. Use `:setlocal preserveindent` if you want Neovim to keep existing tabs and spaces on non-blank lines. Stock `=` still trims whitespace-only lines. Neovim's `in` and `an` select Tree-sitter nodes in Visual mode.
+- To fold in the current window, use `:setlocal foldmethod=expr foldexpr=v:lua.vim.treesitter.foldexpr()`. The plugin doesn't change window folding defaults.
+- MON uses `-- ` for line comments. The plugin doesn't supply that prefix in Moth or MTF, where the same spelling can be literal body text.
+
+## Verify
+
+With the projected runtime from the install step:
+
+```sh
+nvim --headless -u NONE -i NONE -n -l editors/neovim/tests/integration.lua "$runtime"
+MOTH_RUNTIME="$runtime" nvim -u NONE -i NONE -n \
+  --cmd 'lua vim.opt.runtimepath:append(vim.env.MOTH_RUNTIME)' \
+  --cmd 'filetype plugin indent on' editors/tests/fixtures/mixed-templates.mtf
+```
+
+In the terminal editor, choose a theme and compare `pré`, `[theme]` and `fix` in the HTML article. The two HTML fragments share a guest colour family, with a separate Moth capture on `theme`. Open `source-structure.moth` to check `=` indentation, `vin` node selection and opt-in folds on `display`. Use `:Inspect` for capture details, not to prove clipping: it can list the whole HTML node at a point where the renderer clips its colour.
+
+Neovim 0.12.6 scans each visible range separately when one buffer appears in multiple windows. A body that intersects two viewports can get two identical guest trees. The adapter doesn't combine unrelated bodies or force a whole-buffer query on each edit to hide this limitation. Its queries rely on the pinned host passing the directive callback's projected captures to the injection engine. Recheck both behaviours before changing the Neovim pin.

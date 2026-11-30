@@ -9,6 +9,13 @@ const cache = path.join(build, "cache");
 const windows = process.platform === "win32";
 const cli = path.join(root, "node_modules", "tree-sitter-cli", windows ? "tree-sitter.exe" : "tree-sitter");
 
+function nativeAssetStamp(registry, id, library, query, notice) {
+    const entry = registry[id];
+    const identity = [id, entry, registry[entry.source], registry[entry.queryBase]];
+    const hashes = [library, query, notice].map(bytes => createHash("sha256").update(bytes).digest("hex"));
+    return `${createHash("sha256").update(JSON.stringify([identity, hashes])).digest("hex")}\n`;
+}
+
 function run(command, args, options, hint) {
     const result = spawnSync(command, args, { stdio: "inherit", ...options });
     if (result.error) throw new Error(`${result.error.message}. ${hint}`);
@@ -145,14 +152,22 @@ async function buildAssets(mode, ids, registry, work) {
         const output = path.join(work, filename);
         const queryName = `${id}.scm`;
         const notice = `${id}.txt`;
-        fs.writeFileSync(path.join(work, queryName), query.join("\n"));
-        fs.writeFileSync(path.join(work, notice), notices.join("\n"));
+        const queryText = query.join("\n");
+        const noticeText = notices.join("\n");
+        fs.writeFileSync(path.join(work, queryName), queryText);
+        fs.writeFileSync(path.join(work, notice), noticeText);
         // Otherwise ld uses the random staging path as the dylib's install name.
         const compilerEnv = suffix === "dylib" ? darwinLinkEnv(env, filename) : env;
         run(cli, ["build", ...(mode === "wasm" ? ["--wasm"] : []), "--output", output, grammar], { cwd: root, env: compilerEnv }, hint);
+        const stamp = `${filename}.sha256`;
+        if (mode === "native") {
+            fs.writeFileSync(path.join(work, stamp), nativeAssetStamp(registry, id, fs.readFileSync(output), queryText, noticeText));
+        }
         fs.renameSync(output, path.join(build, mode, filename));
         fs.renameSync(path.join(work, queryName), path.join(build, "queries", queryName));
         fs.renameSync(path.join(work, notice), path.join(build, "licenses", notice));
+        // Publish the stamp last. An interrupted replacement is not an installable set.
+        if (mode === "native") fs.renameSync(path.join(work, stamp), path.join(build, mode, stamp));
     }
 }
 
@@ -200,7 +215,7 @@ async function main() {
     }
 }
 
-module.exports = { sourceRoots, checkAbi };
+module.exports = { sourceRoots, checkAbi, nativeAssetStamp };
 
 if (require.main === module) {
     main().catch((error) => {
