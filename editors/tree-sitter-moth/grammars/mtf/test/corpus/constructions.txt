@@ -67,3 +67,16 @@ Construction incomplete note keeps preceding live data and its opaque body
   (construction head: (construction_head (identifier)))
   (construction_head (note_directive))
   (note_body (note_text) (note_brackets (note_body (note_text)))))
+
+==================
+Qualified variants reject exact source words but keep Unicode continuations
+==================
+[Event::case] [Event::caseé]
+---
+
+(template_file
+  (construction head: (construction_head (identifier))
+    (ERROR (identifier)))
+  (template_text)
+  (construction head: (construction_head
+    (choice_expression type: (identifier) variant: (identifier)))))

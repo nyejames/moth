@@ -6,17 +6,19 @@
 #define SCANNER(suffix) JOIN(SCANNER_PREFIX, _external_scanner_##suffix)
 
 // Keep each root's external order in sync with lexical.js and the Moth
-// grammar. MON stops at PAYLOAD_OPEN, MTF at BARE_SLOT_ASSIGN.
+// grammar. MON stops at PAYLOAD_OPEN, MTF at SOURCE_VARIANT_UNICODE_START.
 enum {
     FIELD_SEPARATOR, MAP_SEPARATOR, CHAR_ESCAPE_QUOTE, PAYLOAD_OPEN,
     BLOCK_OPEN, STATEMENT_BREAK,
     SUM_OPERATOR, PRODUCT_OPERATOR, ORDER_OPERATOR, POWER_OPERATOR,
     NEGATE, EXCLUSIVE, SITE_ROOT_URL, SELECTION_GAP, CAPTURE_OPEN, INLINE_GAP, PATH_MEMBER_DOT,
     DIRECTIVE_OPERAND_START, DIRECTIVE_TARGET_START, DIRECTIVE_UNICODE_TARGET_START, BARE_SLOT_ASSIGN,
+    SOURCE_VARIANT_START, SOURCE_VARIANT_UNICODE_START,
     CONST_TYPE_MARKER, MUTABLE_TYPE_MARKER, CONST_BINDING, MUTABLE_BINDING, BINDING_TYPE_GAP,
     TYPE_COMMA, RETURN_ARROW, TRAIT_RECEIVER_OPEN,
-    ASSIGNMENT_OPERATOR, COMPARISON_BREAK, INLINE_BRANCH_GAP, MATCH_IS, ARM_COLON,
-    CASE_PATTERN_START, REQUIRED_ARM_COLON, SOURCE_VARIANT_START, SOURCE_VARIANT_UNICODE_START,
+    ASSIGNMENT_OPERATOR, COMPARISON_BREAK, SUM_BREAK, CONTINUED_SUM_OPERATOR,
+    INLINE_BRANCH_GAP, MATCH_IS, ARM_COLON,
+    CASE_PATTERN_START, REQUIRED_ARM_COLON,
     ANNOTATION_GAP, ANNOTATION_BREAK, ANNOTATION_STOP, CONFIGURATION_BREAK, ANNOTATION_OPERAND_END,
     DEPENDENCY_START, DEPENDENCY_AS, DEPENDENCY_COMMA, DEPENDENCY_NAMESPACE_END,
     DEPENDENCY_CONTINUATION_COMMA,
@@ -136,24 +138,46 @@ static void advance_line_comment(TSLexer *lexer) {
     } while (!lexer->eof(lexer) && !is_line_ending(lexer->lookahead));
 }
 
-static bool scan_line_initial_is(TSLexer *lexer) {
+static bool follows_line_initial_sum(TSLexer *lexer) {
+    if (!is_whitespace(lexer->lookahead) || is_line_ending(lexer->lookahead)) {
+        // An edit to the last byte can turn this scalar into whitespace.
+        if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+        return false;
+    }
+    advance_horizontal_whitespace(lexer);
+    // Do not consume the statement break for a bare operator or one followed
+    // only by a comment: an unrelated binding or arm may be on the next line.
+    if (lexer->eof(lexer) || is_line_ending(lexer->lookahead)) return false;
+    const bool minus = lexer->lookahead == '-';
+    lexer->advance(lexer, false);
+    if (!minus) return true;
+    const bool comment = lexer->lookahead == '-';
+    if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+    return !comment;
+}
+
+static int line_initial_continuation(TSLexer *lexer, const bool *valid) {
     // Look through layout without owning it. The normal lexer retains
     // comment nodes and the returned token spans just the first break.
     for (;;) {
         while (is_whitespace(lexer->lookahead)) lexer->advance(lexer, false);
         if (lexer->lookahead != '-') break;
         lexer->advance(lexer, false);
-        if (lexer->lookahead != '-') return false;
+        if (lexer->lookahead != '-') {
+            return valid[SUM_BREAK] && follows_line_initial_sum(lexer) ? SUM_BREAK : STATEMENT_BREAK;
+        }
         advance_line_comment(lexer);
     }
-    const char *keyword = "is";
-    while (*keyword && lexer->lookahead == *keyword) {
+    if (valid[SUM_BREAK] && lexer->lookahead == '+') {
         lexer->advance(lexer, false);
-        keyword++;
+        return follows_line_initial_sum(lexer) ? SUM_BREAK : STATEMENT_BREAK;
     }
-    const bool comparison = !*keyword && !possible_label_char(lexer->lookahead);
+    if (valid[COMPARISON_BREAK] && lexer->lookahead == 'i' && match_word(lexer, "is")) {
+        if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+        return COMPARISON_BREAK;
+    }
     if (!lexer->eof(lexer)) lexer->advance(lexer, false);
-    return comparison;
+    return STATEMENT_BREAK;
 }
 #endif
 
@@ -223,8 +247,8 @@ static bool scan_statement_break(TSLexer *lexer, const bool *valid, bool recover
     advance_line_ending(lexer);
     lexer->mark_end(lexer);
 #ifdef SCAN_MOTH_BINDINGS
-    if (!recovery && valid[COMPARISON_BREAK] && scan_line_initial_is(lexer)) {
-        lexer->result_symbol = COMPARISON_BREAK;
+    if (!recovery && (valid[COMPARISON_BREAK] || valid[SUM_BREAK])) {
+        lexer->result_symbol = line_initial_continuation(lexer, valid);
         return true;
     }
 #else
@@ -549,6 +573,13 @@ static bool scan_trait_receiver_open(TSLexer *lexer) {
 static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizontal,
                                  bool gap, bool selection_gap) {
     const int32_t ch = lexer->lookahead;
+#ifdef SCAN_MOTH_BINDINGS
+    // After the break token, the operator may be at column zero.
+    if (valid[CONTINUED_SUM_OPERATOR] && (ch == '+' || ch == '-')) {
+        lexer->advance(lexer, false);
+        return !is_line_ending(lexer->lookahead) && finish_spaced_operator(lexer, CONTINUED_SUM_OPERATOR);
+    }
+#endif
     if (gap && (valid[DIRECTIVE_TARGET_START] || valid[DIRECTIVE_UNICODE_TARGET_START])
         && possible_label_char(ch)) {
         return scan_symbol_start(lexer, valid, DIRECTIVE_TARGET_START, DIRECTIVE_UNICODE_TARGET_START);
@@ -574,12 +605,12 @@ static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizon
     if (horizontal) {
         if (ch == '{' && valid[BLOCK_OPEN]) return finish_token(lexer, BLOCK_OPEN);
         if (ch == '|' && valid[CAPTURE_OPEN]) return finish_token(lexer, CAPTURE_OPEN);
-#ifdef SCAN_MOTH_BINDINGS
-        if (gap && ch == '$' && valid[ANNOTATION_GAP]) return scan_gap(lexer, ANNOTATION_GAP);
         if (!gap && (valid[SOURCE_VARIANT_START] || valid[SOURCE_VARIANT_UNICODE_START]) &&
             possible_label_char(ch)) {
             return scan_symbol_start(lexer, valid, SOURCE_VARIANT_START, SOURCE_VARIANT_UNICODE_START);
         }
+#ifdef SCAN_MOTH_BINDINGS
+        if (gap && ch == '$' && valid[ANNOTATION_GAP]) return scan_gap(lexer, ANNOTATION_GAP);
         if (ch == '|' && valid[TRAIT_RECEIVER_OPEN]) return scan_trait_receiver_open(lexer);
         if (ch == ',' && valid[TYPE_COMMA]) return scan_type_comma(lexer);
         if (ch == '-' && valid[RETURN_ARROW]) {

@@ -7863,6 +7863,48 @@
         },
         {
           "type": "PREC_LEFT",
+          "value": 4,
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "FIELD",
+                "name": "left",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_operator_expression"
+                }
+              },
+              {
+                "type": "SYMBOL",
+                "name": "_sum_break"
+              },
+              {
+                "type": "FIELD",
+                "name": "operator",
+                "content": {
+                  "type": "ALIAS",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "_continued_sum_operator"
+                  },
+                  "named": true,
+                  "value": "symbolic_operator"
+                }
+              },
+              {
+                "type": "FIELD",
+                "name": "right",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_operator_expression"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "PREC_LEFT",
           "value": 5,
           "content": {
             "type": "SEQ",
@@ -8707,6 +8749,43 @@
           }
         ]
       }
+    },
+    "_source_variant": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_source_variant_start"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "identifier"
+            }
+          ]
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_source_variant_unicode_start"
+            },
+            {
+              "type": "ALIAS",
+              "content": {
+                "type": "PATTERN",
+                "value": "[_A-Za-z][_A-Za-z0-9]*[[_\\p{Alphabetic}\\p{N}]&&[^\\x00-\\x7f]][_\\p{Alphabetic}\\p{N}]*",
+                "flags": "v"
+              },
+              "named": true,
+              "value": "identifier"
+            }
+          ]
+        }
+      ]
     },
     "option_propagation": {
       "type": "SEQ",
@@ -10356,43 +10435,6 @@
         }
       ]
     },
-    "_source_variant": {
-      "type": "CHOICE",
-      "members": [
-        {
-          "type": "SEQ",
-          "members": [
-            {
-              "type": "SYMBOL",
-              "name": "_source_variant_start"
-            },
-            {
-              "type": "SYMBOL",
-              "name": "identifier"
-            }
-          ]
-        },
-        {
-          "type": "SEQ",
-          "members": [
-            {
-              "type": "SYMBOL",
-              "name": "_source_variant_unicode_start"
-            },
-            {
-              "type": "ALIAS",
-              "content": {
-                "type": "PATTERN",
-                "value": "[_A-Za-z][_A-Za-z0-9]*[[_\\p{Alphabetic}\\p{N}]&&[^\\x00-\\x7f]][_\\p{Alphabetic}\\p{N}]*",
-                "flags": "v"
-              },
-              "named": true,
-              "value": "identifier"
-            }
-          ]
-        }
-      ]
-    },
     "_protected_expression": {
       "type": "CHOICE",
       "members": [
@@ -10829,6 +10871,14 @@
     },
     {
       "type": "SYMBOL",
+      "name": "_source_variant_start"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_source_variant_unicode_start"
+    },
+    {
+      "type": "SYMBOL",
       "name": "_const_type_marker"
     },
     {
@@ -10869,6 +10919,14 @@
     },
     {
       "type": "SYMBOL",
+      "name": "_sum_break"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_continued_sum_operator"
+    },
+    {
+      "type": "SYMBOL",
       "name": "_inline_branch_gap"
     },
     {
@@ -10886,14 +10944,6 @@
     {
       "type": "SYMBOL",
       "name": "_required_arm_colon"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_source_variant_start"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_source_variant_unicode_start"
     },
     {
       "type": "SYMBOL",

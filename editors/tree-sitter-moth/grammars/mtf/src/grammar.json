@@ -2889,17 +2889,8 @@
             "type": "FIELD",
             "name": "variant",
             "content": {
-              "type": "ALIAS",
-              "content": {
-                "type": "IMMEDIATE_TOKEN",
-                "content": {
-                  "type": "PATTERN",
-                  "value": "[_\\p{Alphabetic}][_\\p{Alphabetic}\\p{N}]*",
-                  "flags": "u"
-                }
-              },
-              "named": true,
-              "value": "identifier"
+              "type": "SYMBOL",
+              "name": "_source_variant"
             }
           },
           {
@@ -2920,6 +2911,43 @@
           }
         ]
       }
+    },
+    "_source_variant": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_source_variant_start"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "identifier"
+            }
+          ]
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_source_variant_unicode_start"
+            },
+            {
+              "type": "ALIAS",
+              "content": {
+                "type": "PATTERN",
+                "value": "[_A-Za-z][_A-Za-z0-9]*[[_\\p{Alphabetic}\\p{N}]&&[^\\x00-\\x7f]][_\\p{Alphabetic}\\p{N}]*",
+                "flags": "v"
+              },
+              "named": true,
+              "value": "identifier"
+            }
+          ]
+        }
+      ]
     },
     "option_propagation": {
       "type": "SEQ",
@@ -3467,6 +3495,14 @@
     {
       "type": "SYMBOL",
       "name": "_bare_slot_assign"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_source_variant_start"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_source_variant_unicode_start"
     }
   ],
   "inline": [],

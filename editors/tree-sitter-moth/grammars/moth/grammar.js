@@ -1,7 +1,5 @@
-const {
-    codeExtras, identifierWithNonAsciiContinuation, malformedUnicodeIdentifier, mothExternals,
-} = require("../../common/lexical");
-const { binaryExpression, catchRules, choiceExpression, exportRoute, expressionConflicts, expressionList } = require("../../common/expressions");
+const { codeExtras, malformedUnicodeIdentifier, mothExternals } = require("../../common/lexical");
+const { binaryExpression, catchRules, exportRoute, expressionConflicts, expressionList } = require("../../common/expressions");
 const { mothRules, statementLines } = require("../../common/moth");
 const { typeComma, typeRules } = require("../../common/types");
 const { annotationRules } = require("./annotations");
@@ -31,9 +29,9 @@ module.exports = grammar({
         $._const_binding, $._mutable_binding,
         $._binding_type_gap,
         $._type_comma, $._return_arrow, $._trait_receiver_open,
-        $.assignment_operator, $._comparison_break, $._inline_branch_gap, $._match_is, $._arm_colon,
+        $.assignment_operator, $._comparison_break, $._sum_break, $._continued_sum_operator,
+        $._inline_branch_gap, $._match_is, $._arm_colon,
         $._case_pattern_start, $._required_arm_colon,
-        $._source_variant_start, $._source_variant_unicode_start,
         $._annotation_gap, $._annotation_break, $._annotation_stop, $._configuration_break, $._annotation_operand_end,
         $._dependency_start, $._dependency_as, $._dependency_comma, $._dependency_namespace_end,
         $._dependency_continuation_comma,
@@ -136,12 +134,7 @@ module.exports = grammar({
         catch_body: $ => seq(blockOpen($), statementLines($, $._body_statement), "}"),
         ...mothRules,
         ...branchingRules,
-        binary_expression: $ => binaryExpression($, $._comparison_break),
-        choice_expression: $ => choiceExpression($, $._source_variant),
-        _source_variant: $ => choice(
-            seq($._source_variant_start, $.identifier),
-            seq($._source_variant_unicode_start, alias(identifierWithNonAsciiContinuation, $.identifier)),
-        ),
+        binary_expression: $ => binaryExpression($, $._comparison_break, $._sum_break),
         ...catchRules,
         identifier: _ => sourceIdentifier,
     },

@@ -496,6 +496,51 @@ next = true
   (binding name: (identifier) value: (boolean)))
 
 ==================
+Line-leading additive operators keep following binding and case arms separate
+==================
+value = 1
+ + 2
+healthy = true
+run || {
+    if value is {
+        case 1: total = 1
+            -- continue the arithmetic
+- 2
+        case 2: done()
+    }
+}
+---
+
+(source_file
+  (binding name: (identifier) value: (binary_expression
+    left: (number) operator: (symbolic_operator) right: (number)))
+  (binding name: (identifier) value: (boolean))
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters))
+    body: (statement_block
+      (match_expression subject: (identifier)
+        arm: (match_arm pattern: (number)
+          body: (match_arm_body
+            (binding name: (identifier) value: (binary_expression
+              left: (number) (comment) operator: (symbolic_operator) right: (number)))))
+        arm: (match_arm pattern: (number)
+          body: (match_arm_body (call callee: (identifier) arguments: (arguments))))))))
+
+==================
+Line-leading plus without an operand does not adopt the next binding
+==================
+value = 1
+ + -- pending
+healthy = true
+---
+
+(source_file
+  (binding name: (identifier) value: (number))
+  (ERROR (UNEXPECTED '+'))
+  (comment)
+  (binding name: (identifier) value: (boolean)))
+
+==================
 Braced and inline catches preserve ordered then values
 ==================
 run || {

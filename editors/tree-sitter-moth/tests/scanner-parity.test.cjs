@@ -92,6 +92,34 @@ test("compound writes and line-leading comparisons replay across runtimes", (t) 
     ], /\(binding\b[^]*\(template_text\b/);
 });
 
+test("line-leading additive edits preserve the next binding and case arm across runtimes", (t) => {
+    const original = Buffer.from("value = 1\r\n + 2\r\nhealthy = true\r\nrun || {\r\n" +
+        "    if value is {\r\n        case 1: total = 1\r\n            + 2\r\n" +
+        "        case 2: done()\r\n    }\r\n}\r\nindependent = [:keep]");
+    const operator = original.indexOf("+");
+    const gap = operator + 1;
+    const armOperator = original.indexOf("+", gap);
+    assertReplay(parserFixture(t, "moth"), original, [
+        [gap, 1, "", 1],
+        [gap, 0, " ", 0, /operator: \(symbolic_operator \[1, 1\] - \[1, 2\]\)/],
+        [gap + 1, 1, "", 1],
+        [gap + 1, 0, "2", 0],
+        [operator, 1, "*", 1],
+        [operator, 1, "+", 0],
+        [armOperator, 1, "-", 0, /operator: \(symbolic_operator \[6, 12\] - \[6, 13\]\)/],
+    ], /\n  \(binding \[2, 0\][^]*\n        arm: \(match_arm \[7, 8\][^]*\n  \(binding \[10, 0\]/);
+});
+
+test("editing the final byte of rejected additive spacing reparses the statement break", (t) => {
+    const prefix = Buffer.from("value = 1\n+\u200B");
+    // CLI edit text must be UTF-8. Delete U+200B's last byte to expose the
+    // following raw byte and leave U+2000 (E2 80 80) instead.
+    const original = Buffer.concat([prefix, Buffer.from([0x80]), Buffer.from("2\nhealthy = true")]);
+    assertReplay(parserFixture(t, "moth"), original, [
+        [prefix.length - 1, 1, "", 0, /operator: \(symbolic_operator \[1, 0\] - \[1, 1\]\)/],
+    ], /\n  \(binding \[2, 0\]/, 1);
+});
+
 test("match arm recovery preserves the next guard and root sibling across runtimes", (t) => {
     const original = Buffer.from("describe |event Event| -> String {\r\n" +
         "    return if event is {\r\n        case Event::Opened: then \"open\"\r\n" +
@@ -226,7 +254,7 @@ test("Markdown anchor and reference edits agree with fresh native and Wasm trees
     ], /\(heading\b/);
 });
 
-function assertReplay(fixture, original, steps, survivingNode) {
+function assertReplay(fixture, original, steps, survivingNode, initialStatus = 0) {
     const parse = (wasm, expectedStatus, edits = []) => {
         const args = wasm ? ["--wasm"] : [];
         args.push(fixture.sourcePath);
@@ -238,7 +266,7 @@ function assertReplay(fixture, original, steps, survivingNode) {
     };
 
     fixture.write(original);
-    assert.equal(parse(true, 0), parse(false, 0));
+    assert.equal(parse(true, initialStatus), parse(false, initialStatus));
 
     const edits = [];
     let snapshot = original;

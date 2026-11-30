@@ -163,6 +163,15 @@ test("shared source captures distinguish calls, operators, named arguments and p
     }
 });
 
+test("MTF qualified variant captures require a non-reserved source word", (t) => {
+    const text = "[Event::case] [Event::as] [Event::I32] [Event::caseé] [Event::asé] [Event::I32é] [Event::Case]";
+    const source = Buffer.from(text);
+    const captures = captureRanges(parserFixture(t, "mtf"), text, 1)
+        .filter(([role]) => role === "constant.enum");
+    assert.deepEqual(captures, ["caseé", "asé", "I32é", "Case"]
+        .map((spelling) => namedRange(source, "constant.enum", spelling)));
+});
+
 test("assert and project captures distinguish exact spellings and contexts", (t) => {
     const roles = new Set(["function.call", "function.builtin", "function.method.call", "module", "module.builtin"]);
     const moth = [

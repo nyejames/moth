@@ -71,7 +71,7 @@ const branchingRules = {
         field("value", choice($.number, $.float, $.character)),
     ),
     variant_pattern: $ => seq(
-        choice(field("variant", $.identifier), seq(...qualifiedVariant($, $._source_variant))),
+        choice(field("variant", $.identifier), seq(...qualifiedVariant($))),
         optional(field("payload", $.pattern_payload)),
     ),
     pattern_payload: $ => seq(alias($._payload_open, "("), commaList($.payload_capture), ")"),

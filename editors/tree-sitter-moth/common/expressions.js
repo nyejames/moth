@@ -1,10 +1,10 @@
-const { identifier } = require("./lexical");
+const { identifierWithNonAsciiContinuation } = require("./lexical");
 const { argumentList, namedEntry } = require("./records");
 const { typeComma } = require("./types");
 
 function binary(left, operator, right, continuation) {
     return seq(
-        field("left", left), ...(continuation ? [optional(continuation)] : []),
+        field("left", left), ...(continuation ? [continuation] : []),
         field("operator", operator), field("right", right),
     );
 }
@@ -62,25 +62,24 @@ function binaryOperators($) {
     ];
 }
 
-function binaryExpression($, comparisonBreak) {
+function binaryExpression($, comparisonBreak, sumBreak) {
     const expression = $._operator_expression;
     const [or, and, comparison, sum, product, power] = binaryOperators($);
     return choice(
         prec.left(1, binary(expression, or, expression)),
         prec.left(2, binary(expression, and, expression)),
-        prec.left(3, binary(expression, comparison, expression, comparisonBreak)),
+        prec.left(3, binary(expression, comparison, expression, comparisonBreak && optional(comparisonBreak))),
         prec.left(4, binary(expression, sum, expression)),
+        ...(sumBreak ? [prec.left(4, binary(
+            expression, alias($._continued_sum_operator, $.symbolic_operator), expression, sumBreak,
+        ))] : []),
         prec.left(5, binary(expression, product, expression)),
         prec.right(6, binary(expression, power, expression)),
     );
 }
 
-function qualifiedVariant($, variant = alias(token.immediate(identifier), $.identifier)) {
+function qualifiedVariant($, variant = $._source_variant) {
     return [field("type", $.identifier), token.immediate("::"), field("variant", variant)];
-}
-
-function choiceExpression($, variant) {
-    return prec.right(seq(...qualifiedVariant($, variant), optional(field("arguments", $.arguments))));
 }
 
 const expressionRules = {
@@ -126,7 +125,11 @@ const expressionRules = {
     )),
     arguments: $ => seq(alias($._payload_open, "("), optional(argumentList($, $.named_argument)), ")"),
     named_argument: $ => namedEntry($, $.identifier),
-    choice_expression: $ => choiceExpression($),
+    choice_expression: $ => prec.right(seq(...qualifiedVariant($), optional(field("arguments", $.arguments)))),
+    _source_variant: $ => choice(
+        seq($._source_variant_start, $.identifier),
+        seq($._source_variant_unicode_start, alias(identifierWithNonAsciiContinuation, $.identifier)),
+    ),
     option_propagation: $ => seq(field("operand", $._postfix_expression), token.immediate("?")),
     error_propagation: $ => seq(field("operand", $._call_like), token.immediate("!")),
 
@@ -188,7 +191,7 @@ const catchRules = {
 const expressionConflicts = $ => [[$.exclusive_access, $._place_member]];
 
 module.exports = {
-    binaryExpression, binaryOperators, catchRules, choiceExpression, exportRoute,
+    binaryExpression, binaryOperators, catchRules, exportRoute,
     expressionConflicts, expressionList, expressionRules, memberExpression, qualifiedVariant,
     unterminatedProviderPath,
 };
