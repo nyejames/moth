@@ -1,4 +1,4 @@
-; Manual single-chunk experiment only; not registered as an injection query.
+; Negative control for the runtime range test, not a registered injection query.
 ; Do not set injection.combined: unrelated template bodies must stay separate.
 ((construction
   head: (construction_head formatter: (formatter_directive "$html"))

@@ -8,22 +8,25 @@ import type { CancellationToken, SemanticTokens, TextDocument, TextDocumentChang
 export const rootLanguages = ['moth', 'mtf', 'mon'] as const;
 
 type Assets = Map<string, { parser: Parser; query: Query }>;
+type GuestUnit = { language: string; body: Node; includedRanges: Range[]; contentRanges: Range[] };
 type GuestCapture = { language: string; name: string; range: Range };
 type GuestSession = {
-    update(root: Node, source: string, edits?: Edit[]): {
+    update(units: GuestUnit[], source: string, edits?: Edit[]): {
         captures: GuestCapture[];
         missing: { language: string; reason: string }[];
     };
     delete(): void;
 };
-const { GuestSession } = require('./runtime/guests.cjs') as {
+const { GuestSession, guestUnits } = require('./runtime/guests.cjs') as {
     GuestSession: new (assets: Assets) => GuestSession;
+    guestUnits(root: Node): Iterable<GuestUnit>;
 };
-const registry = require('./runtime/registry.json') as Record<string, { symbol?: string; abi?: number }>;
+const registry = require('./runtime/registry.json') as Record<string, { symbol?: string; abi?: number; companion?: string }>;
+const repair = 'Rebuild the development extension (npm run build) or reinstall it.';
 
 export interface Documents {
     root(document: TextDocument, token: CancellationToken): Node | undefined;
-    tokens(document: TextDocument, token: CancellationToken): SemanticTokens | undefined;
+    tokens(document: TextDocument, token: CancellationToken): Promise<SemanticTokens | undefined>;
     change(event: TextDocumentChangeEvent): void;
     close(document: TextDocument): void;
     dispose(): void;
@@ -36,19 +39,19 @@ type Snapshot = {
     lineStarts: number[];
     tree: Tree;
     root: Node;
-    guests?: { session: GuestSession; captures: GuestCapture[] };
+    guests?: { session: GuestSession; edits?: Edit[]; captures?: GuestCapture[] };
+    selection?: { units: GuestUnit[]; ready?: Promise<void> };
     tokens?: SemanticTokens;
 };
 
 export async function createDocuments(assetDirectory: string, report: (message: string) => void): Promise<Documents> {
-    const assets: Assets = new Map();
     const reported = new Set<string>();
     function reportOnce(key: string, message: string): void {
         if (reported.has(key)) return;
         reported.add(key);
         report(message);
     }
-    const repair = 'Rebuild the development extension (npm run build) or reinstall it.';
+    const assets = new SyntaxAssets(assetDirectory, reportOnce);
     try {
         await Parser.init();
     } catch (error) {
@@ -56,25 +59,88 @@ export async function createDocuments(assetDirectory: string, report: (message: 
         return new DocumentCache(assets, reportOnce);
     }
 
-    for (const [id, { symbol, abi }] of Object.entries(registry)) {
-        if (!symbol) continue;
+    for (const id of rootLanguages) await assets.ensure(id);
+    return new DocumentCache(assets, reportOnce);
+}
+
+class SyntaxAssets {
+    readonly loaded: Assets = new Map();
+    private readonly requests = new Map<string, Promise<void> | null>();
+    private disposed = false;
+    private loading = Promise.resolve();
+
+    constructor(
+        private readonly directory: string,
+        private readonly reportOnce: (key: string, message: string) => void,
+    ) {}
+
+    ensure(id: string): Promise<void> | undefined {
+        if (this.disposed || !registry[id]?.symbol) return;
+        const existing = this.requests.get(id);
+        if (existing !== undefined) return existing ?? undefined;
+
+        // The Wasm binding's dynamic linker shares relocation state between loads.
+        const request = this.loading.then(() => this.load(id)).finally(() => {
+            if (!this.disposed) this.requests.set(id, null);
+        });
+        this.loading = request.catch(() => {}); // Leave the error with this request's callers.
+        this.requests.set(id, request);
+        return request;
+    }
+
+    prepareGuests(units: GuestUnit[]): Promise<void> | undefined {
+        const pending: Promise<void>[] = [];
+        const seen = new Set<string>();
+        for (const { language } of units) {
+            if (seen.has(language)) continue;
+            seen.add(language);
+            const asset = this.ensure(language);
+            const companion = registry[language]?.companion;
+            if (asset && companion) {
+                pending.push(asset.then(() => this.loaded.has(language) ? this.ensure(companion) : undefined));
+            } else if (asset) {
+                pending.push(asset);
+            } else if (companion && this.loaded.has(language)) {
+                const inline = this.ensure(companion);
+                if (inline) pending.push(inline);
+            }
+        }
+        if (pending.length) return Promise.all(pending).then(() => {});
+    }
+
+    dispose(): void {
+        this.disposed = true;
+        for (const { parser, query } of this.loaded.values()) {
+            query.delete();
+            parser.delete();
+        }
+        this.loaded.clear();
+        this.requests.clear();
+    }
+
+    private async load(id: string): Promise<void> {
+        if (this.disposed) return;
+        const { abi } = registry[id];
         let parser: Parser | undefined;
         let component = `wasm/tree-sitter-${id}.wasm`;
         try {
-            const language = await Language.load(join(assetDirectory, component));
+            const language = await Language.load(join(this.directory, component));
+            if (this.disposed) return;
             if (language.abiVersion !== abi) throw new Error(`expected ABI ${abi}, got ${language.abiVersion}`);
+            component = `queries/${id}.scm`;
+            const source = await readFile(join(this.directory, component), 'utf8');
+            if (this.disposed) return;
             parser = new Parser();
             parser.setLanguage(language);
-            component = `queries/${id}.scm`;
-            const source = await readFile(join(assetDirectory, component), 'utf8');
             const query = new Query(language, source);
-            assets.set(id, { parser, query });
+            this.loaded.set(id, { parser, query });
         } catch (error) {
             parser?.delete();
-            reportOnce(`asset:${id}`, `Cannot load the '${id}' syntax asset ${component}: ${String(error)}. ${repair}`);
+            if (!this.disposed) {
+                this.reportOnce(`asset:${id}`, `Cannot load the '${id}' syntax asset ${component}: ${String(error)}. ${repair}`);
+            }
         }
     }
-    return new DocumentCache(assets, reportOnce);
 }
 
 class DocumentCache implements Documents {
@@ -82,7 +148,7 @@ class DocumentCache implements Documents {
     private disposed = false;
 
     constructor(
-        private readonly assets: Assets,
+        private readonly assets: SyntaxAssets,
         private readonly reportOnce: (key: string, message: string) => void,
     ) {}
 
@@ -91,21 +157,36 @@ class DocumentCache implements Documents {
         return snapshot && this.canServe(document, snapshot, token) ? snapshot.root : undefined;
     }
 
-    tokens(document: TextDocument, token: CancellationToken): SemanticTokens | undefined {
+    async tokens(document: TextDocument, token: CancellationToken): Promise<SemanticTokens | undefined> {
         const snapshot = this.current(document, token);
         if (!snapshot || !this.canServe(document, snapshot, token)) return;
         if (snapshot.tokens) return snapshot.tokens;
 
+        let units: GuestUnit[] | undefined;
+        if (snapshot.language !== 'mon' && !snapshot.guests?.captures) {
+            // Share discovery and loading across requests for this snapshot.
+            if (!snapshot.selection) {
+                const selected = [...guestUnits(snapshot.root)];
+                snapshot.selection = { units: selected, ready: this.assets.prepareGuests(selected) };
+            }
+            const selection = snapshot.selection;
+            if (selection.ready) {
+                await selection.ready;
+                if (!this.canServe(document, snapshot, token)) return;
+                if (snapshot.tokens) return snapshot.tokens;
+            }
+            if (!snapshot.guests?.captures) units = selection.units;
+        }
+
         const candidates: Candidate[] = [];
-        const { query } = this.assets.get(snapshot.language)!;
+        const { query } = this.assets.loaded.get(snapshot.language)!;
         for (const { name, node } of query.captures(snapshot.root, { progressCallback: () => token.isCancellationRequested })) {
             appendCandidate(candidates, name, snapshot.language, node, false);
         }
         if (!this.canServe(document, snapshot, token)) return;
 
-        if (!snapshot.guests && snapshot.language !== 'mon') {
-            snapshot.guests = this.updateGuests(new GuestSession(this.assets), snapshot);
-        }
+        if (units && (units.length || snapshot.guests)) this.updateGuests(snapshot, units);
+        snapshot.selection = undefined;
         if (!this.canServe(document, snapshot, token)) return;
         for (const { name, language, range } of snapshot.guests?.captures ?? []) {
             appendCandidate(candidates, name, language, range, true);
@@ -145,15 +226,11 @@ class DocumentCache implements Documents {
     dispose(): void {
         this.disposed = true;
         for (const document of this.snapshots.keys()) this.close(document);
-        for (const { parser, query } of this.assets.values()) {
-            query.delete();
-            parser.delete();
-        }
-        this.assets.clear();
+        this.assets.dispose();
     }
 
     private canServe(document: TextDocument, snapshot: Snapshot, token: CancellationToken): boolean {
-        return !token.isCancellationRequested && !document.isClosed && document.version === snapshot.version &&
+        return !this.disposed && !token.isCancellationRequested && !document.isClosed && document.version === snapshot.version &&
             document.languageId === snapshot.language && this.snapshots.get(document) === snapshot;
     }
 
@@ -174,12 +251,13 @@ class DocumentCache implements Documents {
     ): Snapshot | undefined {
         this.snapshots.delete(document);
         const { languageId, version } = document;
-        const session = previous?.guests?.session;
+        const previousGuests = previous?.guests;
         let tree: Tree | null | undefined;
         let retained = false;
+        let transferredGuests = false;
         try {
             if (document.isClosed || !rootLanguages.some(id => id === languageId)) return;
-            const asset = this.assets.get(languageId);
+            const asset = this.assets.loaded.get(languageId);
             if (!asset) return;
             const source = document.getText();
             if (token?.isCancellationRequested || document.version !== version || document.languageId !== languageId) return;
@@ -197,30 +275,34 @@ class DocumentCache implements Documents {
             }
             if (!tree || token?.isCancellationRequested) return;
             const snapshot: Snapshot = { language: languageId, version, source, lineStarts: lineStarts(source), tree, root: tree.rootNode };
-            if (session && languageId !== 'mon') snapshot.guests = this.updateGuests(session, snapshot, edits);
+            // Guests run only when tokens are requested. Retain trees only when
+            // one observed edit (or no text change) can take them to this version.
             if (this.disposed || document.isClosed || document.version !== version || document.languageId !== languageId) return;
+            if (previous?.guests?.captures && edits && edits.length <= 1 && version === previous.version + 1) {
+                snapshot.guests = { session: previous.guests.session, edits };
+                transferredGuests = true;
+            }
             this.snapshots.set(document, snapshot);
             retained = true;
             return snapshot;
         } finally {
             previous?.tree.delete();
-            if (!retained || languageId === 'mon') session?.delete();
+            if (!transferredGuests) previousGuests?.session.delete();
             if (!retained) tree?.delete();
         }
     }
 
-    private updateGuests(session: GuestSession, snapshot: Snapshot, edits?: Edit[]): NonNullable<Snapshot['guests']> {
+    private updateGuests(snapshot: Snapshot, units: GuestUnit[]): void {
+        const guests = snapshot.guests ??= { session: new GuestSession(this.assets.loaded) };
         try {
-            // Replaying a large multi-cursor batch in every guest multiplies
-            // the edit count by the number of bodies. Keep the root incremental
-            // and rebuild guest trees for batches; preserve reuse for one edit.
-            const guestEdits = edits && edits.length <= 1 ? edits : undefined;
-            const { captures, missing } = session.update(snapshot.root, snapshot.source, guestEdits);
+            const { captures, missing } = guests.session.update(units, snapshot.source, guests.edits);
+            guests.captures = captures;
             for (const { language, reason } of missing) this.reportOnce(`asset:${language}`, reason);
-            return { session, captures };
         } catch (error) {
+            guests.captures = [];
             this.reportOnce(`guests:${snapshot.language}`, `Cannot highlight embedded syntax in '${snapshot.language}': ${String(error)}. Rebuild or reinstall the Moth extension.`);
-            return { session, captures: [] };
+        } finally {
+            guests.edits = undefined;
         }
     }
 }

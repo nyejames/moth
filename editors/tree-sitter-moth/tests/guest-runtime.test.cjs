@@ -7,7 +7,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { Language, Parser, Query } = require("web-tree-sitter");
 const registry = require("../runtime/registry.json");
-const { GuestSession } = require("../runtime/guests.cjs");
+const { GuestSession, guestUnits } = require("../runtime/guests.cjs");
 const { nativeProbe } = require("./native-range.cjs");
 const { parserFixture, queriedByteRanges } = require("./tree-sitter.cjs");
 
@@ -207,7 +207,7 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
             counts.observeParse = (id, ranges) => calls.push({ id, ranges });
             let result;
             try {
-                result = session.update(root.rootNode, source);
+                result = session.update([...guestUnits(root.rootNode)], source);
             } finally {
                 delete counts.observeParse;
             }
@@ -275,7 +275,7 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
                     const aliasRoot = host.parser.parse(listing);
                     const alternate = new GuestSession(assets);
                     try {
-                        const aliasResult = alternate.update(aliasRoot.rootNode, listing);
+                        const aliasResult = alternate.update([...guestUnits(aliasRoot.rootNode)], listing);
                         const actual = aliasResult.units.find(({ body }) => body.type === "listing_body");
                         assert.equal(actual?.language, id, alias);
                         assert.equal(actual.tree.rootNode.toString(), unit.tree.rootNode.toString(), alias);
@@ -290,7 +290,7 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
             const txtRoot = host.parser.parse(text);
             const txtSession = new GuestSession(assets);
             try {
-                const txt = txtSession.update(txtRoot.rootNode, text).units.find(({ body }) => body.type === "listing_body");
+                const txt = txtSession.update([...guestUnits(txtRoot.rootNode)], text).units.find(({ body }) => body.type === "listing_body");
                 assert.equal(txt?.language, "text");
                 assert.equal(txt.tree, undefined);
             } finally { txtSession.delete(); txtRoot.delete(); }
@@ -308,7 +308,7 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
         const root = host.parser.parse(source);
         const session = new GuestSession(partial);
         try {
-            const snapshot = session.update(root.rootNode, source);
+            const snapshot = session.update([...guestUnits(root.rootNode)], source);
             assert.deepEqual(snapshot.missing.map(({ language }) => language), ["html", registry.markdown.companion]);
             for (const { language, reason } of snapshot.missing) {
                 assert.ok(reason.includes(language));
@@ -347,7 +347,7 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
         const root = host.parser.parse(source);
         const session = new GuestSession(assets);
         try {
-            const snapshot = session.update(root.rootNode, source);
+            const snapshot = session.update([...guestUnits(root.rootNode)], source);
             const roles = snapshot.captures.filter(({ language, name }) =>
                 language === "css" && (name === "constant" || name === "variable")).map(({ name, range }) =>
                 [name, range.startIndex - prefix.length, range.endIndex - prefix.length]);
@@ -478,8 +478,8 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
             try {
                 assert.equal(root.rootNode.toString(), baseline.rootNode.toString());
                 assert.equal(probe(host.native, registry.mtf.symbol, source).tree, baseline.rootNode.toString());
-                const current = incremental.update(root.rootNode, source, edits);
-                const reference = fresh.update(baseline.rootNode, source);
+                const current = incremental.update([...guestUnits(root.rootNode)], source, edits);
+                const reference = fresh.update([...guestUnits(baseline.rootNode)], source);
                 assert.deepEqual(concreteSnapshot(current), concreteSnapshot(reference));
                 assert.deepEqual(current.missing, []);
                 const article = current.units.find(({ body }) => body.text.startsWith("<article"));
@@ -561,14 +561,16 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
         const partial = new Map(assets);
         const session = new GuestSession(partial);
         try {
-            assert.equal(session.update(root.rootNode, source).missing.length, 0);
+            // Each update owns its selected units and attaches only this update's trees.
+            const select = () => [...guestUnits(root.rootNode)];
+            assert.equal(session.update(select(), source).missing.length, 0);
             const html = partial.get("html");
             const expected = Error("injected guest query failure");
             partial.set("html", { ...html, query: { captures() { throw expected; } } });
-            assert.throws(() => session.update(root.rootNode, source, []), (error) => error === expected);
+            assert.throws(() => session.update(select(), source, []), (error) => error === expected);
             assert.equal(counts.live.size, baseline, "failed query retained stale or partial guest trees");
             partial.set("html", html);
-            const recovered = session.update(root.rootNode, source);
+            const recovered = session.update(select(), source);
             assert.deepEqual(recovered.captures.filter(({ name }) => name === "tag").map(({ range }) =>
                 source.slice(range.startIndex, range.endIndex)), ["b", "b"]);
         } finally { session.delete(); root.delete(); }
@@ -584,7 +586,7 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
         const rootTime = performance.now() - start;
         const session = new GuestSession(assets);
         try {
-            const snapshot = session.update(root.rootNode, source);
+            const snapshot = session.update([...guestUnits(root.rootNode)], source);
             const elapsed = performance.now() - start;
             assert.equal(root.rootNode.hasError, false, root.rootNode.toString());
             assert.deepEqual(snapshot.missing, []);

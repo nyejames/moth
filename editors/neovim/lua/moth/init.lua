@@ -1,5 +1,6 @@
 local api, ts = vim.api, vim.treesitter
 local parsers = require('moth.parsers')
+local injections = require('moth.injections')
 local M = {}
 local attached = {}
 local unloads = {}
@@ -109,7 +110,7 @@ function M.undo(buf, next_filetype)
 end
 
 function M.attach(buf, filetype)
-  require('moth.injections').register()
+  injections.register()
   buf = current_buf(buf)
   local vars, options = vim.b[buf], vim.bo[buf]
   if vars.did_ftplugin then
@@ -180,19 +181,23 @@ function M.attach(buf, filetype)
   require('moth.structure').attach(buf, lang)
 end
 
-local function language_at(parser, row, col)
+local function language_at(parser, row, col, host_tree)
+  local lang = parser:lang()
   for _, tree in pairs(parser:trees()) do
     for _, range in ipairs(tree:included_ranges(true)) do
       local after_start = row > range[1] or (row == range[1] and col >= range[2])
       local before_end = row < range[4] or (row == range[4] and col < range[5])
       if after_start and before_end then
+        if host_tree and injections.is_markdown_marker(lang, host_tree, range) then
+          return
+        end
         for _, child in pairs(parser:children()) do
-          local lang = language_at(child, row, col)
-          if lang then
-            return lang
+          local guest = language_at(child, row, col, tree)
+          if guest then
+            return guest
           end
         end
-        return parser:lang()
+        return lang
       end
     end
   end

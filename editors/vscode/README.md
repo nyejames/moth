@@ -18,13 +18,27 @@ npm run test:host
 
 `npm run build` compiles the adapter and stages the shared Wasm parsers, queries and notices in `dist/`. `package:dev` runs that build and writes `moth-development.vsix`. After building, `npx --no-install vsce ls --tree` lists the proposed package contents. The VSIX also includes the locked Web Tree-sitter runtime and its MIT licence.
 
+A cold build needs `tar` and network access for the pinned grammar sources. The installed VSIX reads local assets. To keep the development build separate from an existing install, use a private desktop profile from `editors/vscode`:
+
+```sh
+profile="$PWD/../../tmp/vscode-moth"
+"${VSCODE_BIN:-code}" --user-data-dir "$profile/user-data" \
+  --extensions-dir "$profile/extensions" --install-extension "$PWD/moth-development.vsix"
+"${VSCODE_BIN:-code}" --user-data-dir "$profile/user-data" \
+  --extensions-dir "$profile/extensions" ../tests/fixtures/mixed-templates.mtf
+```
+
 `npm test` loads the actual grammars from desktop VS Code `1.148.0` (`661626d0e72f97806550790a98fb87116c9db825`). Set `VSCODE_BIN` to that installation's `code` CLI if the default isn't suitable. `test:static` needs no Code installation. `test:host` installs the VSIX into a fresh local profile and checks the three file types, public providers, editing and the native scope inspector. It needs a graphical desktop and has been run on macOS arm64. Linux, Windows, remote and web hosts aren't qualified. The Windows host-test launcher isn't supported yet.
 
 ## What each highlighter owns
 
 Tree-sitter supplies document-local syntax trees, guest ranges, folding, symbols and structural selection. The extension publishes non-overlapping syntax tokens through VS Code's semantic token API. They don't resolve names or infer types. Standard theme selectors still apply: for example, guest tags use `type`, attributes use `property` and headings use `type.documentation` with a `markup.heading` fallback. TextMate provides emphasis, initial tokenisation, semantic-off fallback and the embedded language IDs that native editing commands see. This extension doesn't override the user's semantic highlighting setting.
 
+Guest assets load when a token request reaches a body that uses them. Edits keep the root tree current without running guest queries when nobody asks for syntax tokens.
+
 Moth and MTF leave native line commenting disabled rather than inserting `--` into template text. MON retains its line comment command. Source brackets support matching and indentation. Raw text doesn't use Moth brace matching where TextMate selects the raw scope.
+
+If syntax assets fail to load, check the **Moth** Output channel, then rebuild or reinstall the VSIX. A missing root removes Tree-sitter features for that file format but leaves TextMate active. A missing guest leaves the root and other available guests active.
 
 Stock TextMate still has boundaries the semantic provider cannot repair. Inline CSS without a final semicolon, an HTML tag without `>` and a literal Markdown listing that ends a paragraph with `]` can leave the next Moth binding in the guest language. A tag match in `<div[attrs]>` can also absorb the Moth child. Wasm tokens fix colour where their queries have the range, not the native editing language. Stock Code has no TOML TextMate grammar, so TOML highlighting needs semantic tokens. These are activation blockers, not parity claims. See the [pre-activation evidence](../pre-activation-progress.md) for exact witnesses.
 

@@ -95,8 +95,8 @@ function bodyLanguage(body, implicitMarkdown) {
     if (owner?.type === "documentation" && owner.childForFieldName("operand")?.equals(operand)) return "moth-markdown";
 }
 
-// Append in reverse traversal order. Use only the original delimiters to encode
-// [] for a head-expression insert and [ for an opaque child. Never include live syntax.
+// Project only the original delimiters: [] for a dynamic expression anchor,
+// [ for an opaque child template. Never include live syntax.
 function appendReverseMarkdown(child, type, included, content) {
     if (type === "template_text" && !child.isMissing) {
         const range = rangeOf(child);
@@ -293,16 +293,15 @@ class GuestSession {
         this.#assets = assets;
     }
 
-    // Pass a complete sequence of Tree-sitter edits since the last update to
-    // enable reuse. The returned trees are borrowed until the next update/delete.
-    update(root, source, edits) {
+    // Accept one snapshot's selected units and a complete edit sequence since
+    // the last update. Returned trees are borrowed until the next update/delete.
+    update(units, source, edits) {
         const previous = this.#entries;
         const previousSource = this.#source;
         const next = [];
         this.#entries = [];
         this.#source = undefined;
         try {
-            const units = [...guestUnits(root)];
             const captures = [];
             const missing = new Map();
             const reusable = new Map();

@@ -11,7 +11,7 @@ The [design](../design.md), [highlighting vocabulary](../highlighting.md) and [r
 - `grammars/moth-markdown/`: internal presentation guest with no file association. It exposes authored highlights, not rendered Markdown.
 - `runtime/registry.json`: parser identities, code-listing aliases and pinned guest sources.
 - `runtime/guests.cjs`: selects body-local guest ranges and manages a document's guest parse trees.
-- `query-src/`: authored highlight and injection fragments. `npm run generate` materialises the portable `grammars/*/queries/*.scm` files. `npm test` rejects missing or stale materialised queries.
+- `query-src/`: authored highlight fragments. `npm run generate` materialises portable highlight queries in `grammars/*/queries/`. `npm test` rejects missing or stale queries. Native adapters own their injection projections, while the shared Wasm runtime owns guest selection for its consumers.
 - `scripts/grammar.cjs`: native CLI generation and corpus execution per root.
 - Each grammar's `test/corpus/`: exact-tree expectations, including intentional recovery.
 
@@ -25,6 +25,8 @@ npm run validate
 `npm ci` uses the tracked lockfile and the package-local `allowScripts` approval for `tree-sitter-cli@0.25.10`. Use an npm release that supports `allowScripts` in `package.json`: npm 10 ignores it. Keep the exact approval without changing global npm permissions. If the CLI executable is missing, rerun `npm ci` here and check that npm ran the approved install script.
 
 `npm run validate` runs the JavaScript spelling checks, generates the ABI 14 artifacts and portable queries, then runs the native corpus and query checks. It also tests the missing-CLI remedy and exact native highlight ranges, including MON fields and constructors. These tests do not establish compiler or codec conformance.
+
+For qualification, run `npm run generate` a second time and compare the generated grammar C, node metadata, headers and materialised queries against the first run and the tracked files. Run the host gates after building all parser assets. See the [shared fixture commands](../tests/README.md#integration-and-release-checks) and [measured qualification](../pre-activation-progress.md) for the clean-checkout evidence.
 
 With Emscripten SDK 4.0.21 active, also run `npm run validate:wasm`. This gate builds from the same generated sources and compares fresh and incremental native and Wasm trees after edits in all four grammars (`test:scanner`). It then checks the same shared fixture as an implicit `.mtf`, an explicit `[$md:…]` and a plain `$doc` operand in Web Tree-sitter 0.25.10 (`test:markdown`). Neither test exercises an editor host.
 
@@ -44,13 +46,13 @@ Moth and MTF share expressions, `if`/`loop` headers and one bracket construction
 
 The `construction` fields locate the original `open`, `head`, `separator`, `body` and `close`. A map has entries or `=` as its head; a formatting directive belongs to its own `construction_head` only. A live `template_body` contains ordered `template_text` and child constructions; a `listing_body` and a `note_body` contain literal balanced brackets, never live children. When a colon is present without a body node, the body is empty. A guest selector must reject errors anywhere before the colon, including recovery nodes outside the `head` field.
 
-The MTF default is Markdown for unformatted bodies, including children of explicit formatters. A plain `$doc` template `operand` has the same editor-only Markdown default; explicit formatters override it, and quoted operands remain strings.
+MTF defaults unformatted bodies to Moth Markdown, including a `$supplied` guard without its own formatter. Explicit formatters override that default. A plain `$doc` template `operand` has the same editor-only Markdown default. Quoted operands remain strings.
 
 Each current body owns one ordered range list. HTML and CSS receive only direct `template_text` intervals. CSS inline declarations use the same native grammar entry as a stylesheet. Moth Markdown also receives the authored `[]` bytes for a head-only expression anchor or `[` for an opaque child. Raw text alone cannot distinguish those kinds of gap. The runtime clips captures to content intervals, excluding every marker and Moth interpolation. Use native indices for each runtime: Web Tree-sitter uses UTF-16 indices and columns.
 
 A code listing gets one range with its inner brackets intact. A recognised literal `$code "language"` chooses the registry parser. Standard Markdown listings use the upstream block and inline grammars, not Moth Markdown. A Moth listing uses the Moth source grammar. An omitted operand gets neutral code styling. `txt`, `text`, computed operands and unknown literals get plain text without evaluation. An unavailable known parser leaves the source captures intact and reports which asset to build or install.
 
-The former single-chunk injection query is kept only as a counterexample under `editors/tests/fixtures/`. The runtime harness compares it with actual body-local guest parses.
+The shared runtime test executes the [former single-chunk injection query](../tests/fixtures/single-chunk-injections.scm) as a negative control against body-local grouping. No adapter registers it.
 
 MON accepts literal data only. Constructor spelling does not invoke code. The editor captures written Unicode escapes without decoding them, and does not resolve qualifiers or enforce a schema's field membership, defaults, duplicates, map key families or numeric widths. Compiler and codec parity remain activation gates.
 

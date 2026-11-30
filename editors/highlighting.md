@@ -53,3 +53,19 @@ A computed operand gets a conservative fallback without evaluation. Unknown or u
 ## Acceptance
 
 Every role must have a real source-range witness in its owning corpus or host test. Separate syntax-only coverage from semantic refinements. A function call versus constructor distinction that needs resolution remains neutral until LSP. Distinguish grammar coverage, shared query coverage and actual editor rendering. No requirement for identical colours across themes.
+
+## Pre-activation coverage
+
+**Verified** means a portable range test or a pinned host checked an authored occurrence. It does not cover every spelling, semantic distinction or host. **Syntax only** means a grammar or query exists without that range proof, or the role awaits the delivered language. **Blocked** refers to a named host boundary, not a missing shared role.
+
+| Role family | Verified | Syntax only or deferred |
+|---|---|---|
+| Comments and directives | `@comment`, `@comment.todo`, `@keyword.directive` and balanced `$note` | `@comment.documentation` has no doc-comment token. `$doc` has a directive and Markdown operand. `$escape_html` still needs a dedicated range witness. |
+| Keywords and operators | `@operator` for authored writes, comparisons, qualification and tested symbolic and word operators | `@keyword` and `.conditional`, `.repeat`, `.return`, `.exception`, `.import`, `.type` have grammar/query coverage without exact portable ranges. Closure `=>`, channel `<<` and `>>` and readiness syntax await their language deliveries. |
+| Delimiters and literals | `@punctuation.bracket`, `@punctuation.delimiter`, `@string`, `@string.escape`, `@character`, `@number`, `@number.float`, `@boolean` | `@punctuation.special` arm colons and `@constant.builtin` for `none` still need range witnesses. |
+| Types, constructors and calls | `@type`, `@type.builtin`, `@type.trait`, `@constructor` and `@constant.enum` in MON, native `@function` colour, `@function.call`, `@function.method.call`, `@function.builtin` | `@type.definition`, `@type.parameter` and `@function.method` lack exact portable range proofs. Constructor and variant meaning in source, resolved method identity and trait/receiver validity stay compiler-owned. |
+| Names, paths and recovery | `@variable`, `@variable.parameter`, `@variable.builtin`, `@variable.member`, `@property`, `@constant`, `@module`, `@module.builtin`, `@string.special.path`, `@label` for slots/section IDs and local `@error` | Named-region syntax exists, but the `into` label lacks a range witness. No capture resolves names, schema, builder slots, mutability, region execution or semantic errors. |
+| Templates and Markdown | Plain/raw text and generic listing boundaries, Moth Markdown heading/list/strong/emphasis/code/link/ID ranges, Standard Markdown block and inline ranges, and all 24 literal listing aliases (22 parsed and two plain) | CommonMark syntax stays outside Moth Markdown. Standard Markdown listings do not run recursive fenced-language injections. |
+| HTML and CSS | Guest tag, attribute, entity, selector, declaration/property and value ranges, including inline CSS and authored holes. Runtime evidence covers comments, quoted text and units. | Checked syntax and colour do not establish compiler formatter validity. |
+
+**Host blockers:** Stock Zed paints the full HTML attribute capture across an excluded interpolation. Stock Code's TextMate can overrun three incomplete or final body boundaries, swallow `<div[attrs]>` interpolation and leave TOML uncoloured with semantic tokens off. See the [handoff](pre-activation-progress.md) for exact witnesses, actual editor proof and the narrower coverage of individual hosts.

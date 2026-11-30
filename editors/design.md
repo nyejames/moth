@@ -1,6 +1,6 @@
 # Editor support design
 
-Status: approved direction with open prototype decisions. This document describes the intended first release, not implemented support. Syntax authority remains with the delivered language references. Open technical decisions are marked explicitly.
+Status: approved first-release direction. Preparation proved the local architecture below and recorded its limits in the [evidence ledger](pre-activation-progress.md). Delivered language references still own syntax. Nothing here qualifies V1 for release.
 
 ## Goals
 
@@ -45,7 +45,7 @@ editors/
   tests/
 ```
 
-The grammar project owns shared JavaScript grammar definitions, generated parser sources and node metadata, portable queries and grammar corpus tests. See [highlighting vocabulary](highlighting.md) for the required syntax roles and formatter inventory. The project uses Node.js LTS, npm and a pinned Tree-sitter CLI. Start with ABI 14 for native host compatibility and revisit it against measured host requirements. Track generated C and node metadata after successful generation, not native or Wasm build products. Generate separate parser entry points for `moth`, `moth_template` and `mon`. A small internal Moth Markdown grammar may be needed for injection. Its packaging and entry point count follow the prototype rather than being fixed now.
+The grammar project owns shared JavaScript rules, generated parser sources and node metadata, portable queries and corpus tests. See the [highlighting vocabulary](highlighting.md) for the capture and formatter requirements. Tree-sitter CLI 0.25.10 generates ABI 14 for `moth`, `moth_template`, `mon` and the internal `moth_markdown` guest. The checked-in runtime registry pins third-party parser sources and ABIs. Track generated C and node metadata, not native or Wasm build products.
 
 Share identifier, literal, named-entry, record, sequence and map productions when their syntax is the same. Parameterise the allowed value forms where necessary. MON rejects arbitrary expressions, calls, templates and references even if a Moth expression could fold. Respect its implicit or explicit root record, commas, spacing, literal qualifier rules and exact string/character escapes. Retain any intentional lexical differences between Moth and MON. Do not approximate schema validation, duplicate key equality or type inference in editor grammar rules.
 
@@ -99,6 +99,8 @@ Keep the canonical syntax capture categories and shared query patterns with the 
 
 Use editor-native comments, auto-closing and indentation where they respect syntax modes. Comment commands must not insert Moth's line-comment marker into raw template text as if it were a comment. Prefer conservative behaviour in an ambiguous context. Snippets insert only canonical syntax. Avoid changing global user settings or automatically running a build.
 
+The local adapters proved three ways to keep authored guest ranges: the shared VS Code Wasm runtime, native Neovim query directives and independent Emacs native parser overlays. Stock Zed groups the ranges but can paint a guest node across an excluded Moth interpolation. Its declarative projection remains the local development path, not a proof of equivalent rendering. In VS Code, TextMate owns the native editing language and the semantic-off fallback. Wasm syntax tokens don't repair those scopes, and both owners retain named limits in the handoff.
+
 ## Compiler tooling and MON
 
 The existing compiler can remain unchanged throughout the syntax-only implementation. The branch currently proposes no compiler changes. On activation inspect the structured report owner in `src/projects/check.rs`, CLI parsing and presentation in `crates/moth-cli/src/cli.rs` and the standalone `moth-mon` crate. The user-facing machine-readable command is:
@@ -124,6 +126,8 @@ Treat compiler execution as a user-controlled operation. Honour workspace trust 
 Keep source in this monorepo. Generated parser C, node types, native/Wasm parser binaries, guest parsers and host query files must come from reproducible pinned revisions. Pin a compatible Tree-sitter CLI/runtime ABI and minimum supported editor versions based on the spike. Use host-required metadata and lockfiles. Do not commit native build products to the source tree unless the actual release process requires them.
 
 Zed may need an exported standalone grammar repository, and Neovim parser registries may require one. Confirm whether each supports subdirectory or multiple grammar packaging before choosing the release layout. If needed, publish a reproducible projection of the monorepo directory, never a second hand-maintained source of truth. Distribute VS Code through its existing extension identity where access permits, Zed through its registry, Neovim through plugin managers and Emacs through an appropriate package channel. Establish ownership of publisher credentials and the existing VS Code extension before publication. Removal or replacement of the old extension occurs only after the new one passes release gates.
+
+Preparation uses a reproducible local Git projection for Zed, a local VSIX for Code and installed shared native assets for Neovim and Emacs. None creates a public package or a second maintained source repository.
 
 See [versioning.md](versioning.md) for public releases, registry identities and release tooling.
 

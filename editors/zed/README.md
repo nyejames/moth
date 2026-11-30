@@ -4,10 +4,10 @@ Local, unpublished development extension for `.moth`, `.mtf` and `.mon`. It uses
 
 ## Prepare and install
 
-Use Node.js `24.21.0`, Git, `tar`, [Zed 1.30.2](https://github.com/zed-industries/zed/releases/tag/v1.30.2) and WASI SDK `34.0`. From the repository root, pick a new output directory:
+Use Node.js `24.21.0`, Git, `tar`, [Zed 1.30.2](https://github.com/zed-industries/zed/releases/tag/v1.30.2) and WASI SDK `34.0`. The tested platform is macOS arm64. From the repository root, pick a new output directory:
 
 ```sh
-grammar=59b61a221fe7fe18a333d7e45a73a21c771a54d8
+grammar=fee05d0123aec22a2eec67702a6698431db18d8f
 out="$PWD/tmp/zed-moth"
 mkdir -p "$PWD/tmp"
 node editors/zed/scripts/project.cjs "$grammar" "$out"
@@ -15,7 +15,7 @@ node editors/zed/scripts/project.cjs "$grammar" "$out"
 
 The first projection can fetch the shared, checksum-verified npm guest archives. It reads first-party sources from the committed grammar revision, not your uncommitted edits. It writes one local Git source with separate grammar paths and an installable `extension/` directory. Zed loads it over a local `file://` URL. Keep the generated directory in place while the extension's installed. No mirror or registry publication is needed. A new grammar revision requires a new projection.
 
-On macOS, start the pinned app with `WASI_SDK_PATH` set and a separate `--user-data-dir`. In the Command Palette, choose **zed: install dev extension** and select `$out/extension`. Zed builds the pinned Wasms during install, not when a Moth file opens.
+On macOS, start the pinned app with a valid local `WASI_SDK_PATH` and a separate `--user-data-dir`. In the Command Palette, choose **zed: install dev extension** and select `$out/extension`. Zed builds the pinned Wasms during install, not when a Moth file opens. Without a local SDK, the pinned builder can try to fetch one.
 
 To run the automated macOS smoke check instead, use a fresh projection and Python 3.11 or newer:
 
@@ -24,7 +24,7 @@ export WASI_SDK_PATH=/absolute/path/to/wasi-sdk-34.0
 python3 editors/zed/tests/stock_host.py "$out" /absolute/path/to/Zed.app
 ```
 
-The test fetches the committed local projection, builds with the pinned stock WASI flags, registers it in an isolated desktop profile and opens the fixtures. It checks native language, included ranges and a saved MON edit using Zed's trace. It doesn't drive the graphical install command or inspect rendered colours.
+The test fetches the committed local projection, builds with the pinned stock WASI flags and links the result into an isolated profile with HTML extension auto-install disabled. It opens actual fixtures and checks native languages, included ranges and tree retention after a saved edit. It doesn't drive the graphical install command or inspect rendered colours.
 
 ## Manual desktop checklist
 
@@ -38,3 +38,5 @@ The test fetches the committed local projection, builds with the pinned stock WA
 Stock Zed paints a guest node's full range, even when it crosses an excluded Moth interpolation. In the shared article, the HTML string covers zero-based byte columns `[49,63)` on row 1 while the Moth hole covers `[53,60)`. Dropping that capture would also drop the two valid string fragments. Native grouping does not fix rendering. The graphical checks above still need a desktop session with inspection access.
 
 Zed's declarative query API also can't reject every nested error before a formatter's colon, truncate a guest precisely before every malformed child or clip Standard Markdown's inline block-continuation prefixes. The [pre-activation evidence](../pre-activation-progress.md) records the verified subset and exact known limits. See Zed's [language extension guide](https://zed.dev/docs/extensions/languages) for the host contract.
+
+In a fresh profile, the Standard Markdown inline parser can reach the registry before Zed discovers its nested paragraph. The stock smoke test first makes a saved edit in that paragraph, then proves that a later edit reuses the committed inline tree. The delay on a cold open remains unqualified.

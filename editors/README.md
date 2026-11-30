@@ -1,12 +1,13 @@
 # Moth editor support
 
-Status: initial grammar and fallback preparation. No editor package is release-ready.
+Status: local editor preparation. All four adapters have runnable development installations. None is release-ready.
 
 This directory owns the official editor integrations for Moth, Moth template files and MON. The first release supports VS Code, Zed, Neovim and Emacs through a shared Tree-sitter grammar project. Highlighting works without an installed compiler or language server.
 
 - [Design](design.md): goals, syntax ownership, embedded languages, editor integration and compiler tooling boundaries.
 - [Roadmap](roadmap.md): ordered work, prerequisites and release gates.
 - [Pre-activation implementation plan](pre-activation-plan.md): agent-ready editor-only phases, tests, review gates and activation handoff.
+- [Evidence and activation handoff](pre-activation-progress.md): tested revisions, checks, measured costs and remaining blockers.
 - [Highlighting vocabulary](highlighting.md): V1 capture roles and embedded language requirements.
 - [Versioning](versioning.md): public ObVer and internal SemVer boundaries.
 - [Tree-sitter grammars](tree-sitter-moth/README.md): shared grammar, queries and parser tests.

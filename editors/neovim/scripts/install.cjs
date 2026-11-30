@@ -46,9 +46,6 @@ function install(destination) {
         for (const dir of ["ftdetect", "ftplugin", "lua", "plugin"]) {
             fs.cpSync(path.join(plugin, dir), path.join(destination, dir), { recursive: true });
         }
-        if (fs.existsSync(path.join(plugin, "plugin"))) {
-            fs.cpSync(path.join(plugin, "plugin"), path.join(destination, "plugin"), { recursive: true });
-        }
         for (const dir of ["parser", "licenses", "queries"]) fs.mkdirSync(path.join(destination, dir));
         for (const { id, library, filename, notice, languages, portable } of assets) {
             fs.writeFileSync(path.join(destination, "licenses", `${id}.txt`), notice);

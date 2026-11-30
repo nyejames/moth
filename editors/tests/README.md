@@ -1,6 +1,6 @@
 # Shared editor integration tests
 
-Status: shared test design. Initial grammar-local corpus expectations now live with each grammar. Cross-host fixture runner and real-host tests are still pending.
+The shared fixtures feed the native/Wasm runtime checks and the four editor-specific gates. The gates have different observation points: a host capture or renderer check proves more than grammar compilation. See [pre-activation evidence](../pre-activation-progress.md) for the pins and limits.
 
 Grammar-local corpus and query tests belong in [tree-sitter-moth](../tree-sitter-moth/README.md). This directory owns the shared editor-facing fixtures and cross-host conformance checks. Adapter-specific API and lifecycle tests live with the adapter that owns them.
 
@@ -27,7 +27,7 @@ Use one shared fixture per behaviour where practical. Each editor checks the sam
 
 ## Integration and release checks
 
-Test native and Wasm parser generation from the same source, exact CST shapes, query compilation, fixture capture ranges, deterministic edit replay and missing asset handling. Test all three file types and guest language installation in VS Code, Zed, Neovim and Emacs. Validate real editor rendering, not just the shared query output. Include a representative large source file and MTF page for cold and incremental parse evidence.
+Run [shared native and Wasm checks](../tree-sitter-moth/README.md), then use the isolated install and host checks for [VS Code](../vscode/README.md#build-and-test), [Zed](../zed/README.md#prepare-and-install), [Neovim](../neovim/README.md#verify) and [Emacs](../emacs/README.md#verify). Compare included ranges and rendered roles at authored offsets. Zed's automated test observes a real desktop first frame and native ranges, not graphical editing or theme colours. The [qualification record](../pre-activation-progress.md) owns comparable cold, warm and edit-replay measurements.
 
 Compiler integration tests must use a real saved-source report and the agreed `--mon` contract when available. Include success, source diagnostics, source-less failures, related sites, discovery stops, stale edits, Unicode/CRLF, cancelled or failed processes and unusual file paths. The client must not show old diagnostics as current. Missing compilers must not disable syntax features.
 

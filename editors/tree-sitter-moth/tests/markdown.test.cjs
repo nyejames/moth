@@ -3,7 +3,7 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { Language, Parser, Query } = require("web-tree-sitter");
-const { GuestSession } = require("../runtime/guests.cjs");
+const { GuestSession, guestUnits } = require("../runtime/guests.cjs");
 const { parserFixture } = require("./tree-sitter.cjs");
 
 const fixture = readFileSync(path.join(__dirname, "../../tests/fixtures/moth-markdown.mtf"), "utf8");
@@ -86,7 +86,7 @@ function createCase(source, parser, hostQuery, assets, run, expectError = false)
     try {
         const root = tree.rootNode;
         assert.equal(root.hasError, expectError, root.toString());
-        const { units, captures: markup } = session.update(root, source);
+        const { units, captures: markup } = session.update([...guestUnits(root)], source);
         const host = hostQuery.captures(root);
         run(markup, host, root, units);
     } finally {

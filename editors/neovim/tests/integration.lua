@@ -11,6 +11,13 @@ local function eq(want, got, label)
   end
 end
 
+local function has_capture(buf, row, col, lang, role)
+  for _, capture in ipairs(ts.get_captures_at_pos(buf, row, col)) do
+    if capture.lang == lang and (not role or capture.capture == role) then return true end
+  end
+  return false
+end
+
 local function open(path, ft)
   vim.cmd.edit({ args = { path } })
   local buf = api.nvim_get_current_buf()
@@ -134,27 +141,59 @@ open(configured_path, 'text')
 api.nvim_set_current_buf(buf)
 
 -- The HTML CST string crosses [theme]; only the renderer's cells prove clipping.
-vim.api.nvim_set_hl(0, '@string.' .. html, { fg = 0x2c99ff })
-vim.api.nvim_set_hl(0, '@variable.moth_template', { fg = 0xe68c48 })
+local guest_group = '@string.' .. html
+local guest_rgb, host_rgb, bracket_rgb, variable_rgb = 0x2c99ff, 0xb967aa, 0x70d080, 0xe68c48
+api.nvim_set_hl(0, guest_group, { fg = guest_rgb })
+api.nvim_set_hl(0, '@string.moth_template', { fg = host_rgb })
+api.nvim_set_hl(0, '@punctuation.bracket.moth_template', { fg = bracket_rgb })
+api.nvim_set_hl(0, '@variable.moth_template', { fg = variable_rgb })
 vim.wo.wrap = false
+-- The pinned test API enables highlight inspection on its first call.
+-- Redraw after that so the grid uses the resulting attribute table.
 vim.cmd.redraw({ bang = true })
-local line = api.nvim_buf_get_lines(buf, 1, 2, false)[1]
-local function cell(col)
-  return vim.fn.screenattr(2, vim.fn.strdisplaywidth(line:sub(1, col)) + 1)
+api.nvim__inspect_cell(1, 1, 0)
+local function check_rendering(stage, incomplete, string_rgb)
+  eq(incomplete, assert(parser:parse(true)[1]):root():has_error(), stage .. ': root recovery')
+  vim.cmd.redraw({ bang = true })
+  local line = api.nvim_buf_get_lines(buf, 1, 2, false)[1]
+  local start = assert(line:find('pré[theme]fix', 1, true)) - 1
+  local column = vim.fn.strdisplaywidth(line:sub(1, start))
+  for _, span in ipairs({
+    { 'pré', string_rgb }, { '[', bracket_rgb }, { 'theme', variable_rgb }, { ']', bracket_rgb }, { 'fix', string_rgb },
+  }) do
+    for _, glyph in ipairs(vim.fn.split(span[1], '\\zs')) do
+      local cell = api.nvim__inspect_cell(1, 1, column)
+      eq({ glyph, span[2] }, { cell[1], cell[2].foreground }, stage .. ': screen column ' .. (column + 1))
+      column = column + vim.fn.strdisplaywidth(glyph)
+    end
+  end
+  assert(has_capture(buf, 1, start, html, 'string'), stage .. ': missing HTML string capture')
+  assert(has_capture(buf, 1, start + #'pré[', 'moth_template', 'variable'), stage .. ': missing Moth variable capture')
 end
-eq(cell(49), cell(60), 'HTML string starts again beyond the Moth hole')
-assert(cell(49) ~= cell(54) and cell(54) ~= 0, 'HTML string paints through [theme]')
-for _, capture in ipairs(ts.get_captures_at_pos(buf, 1, 54)) do
-  if capture.lang == 'moth_template' and capture.capture == 'variable' then goto checked_root_highlight end
-end
-error('Moth variable was not highlighted at the interpolation')
-::checked_root_highlight::
+
+local title_open = assert(api.nvim_buf_get_lines(buf, 1, 2, false)[1]:find('[title]', 1, true)) - 1
+check_rendering('complete article', false, guest_rgb)
+api.nvim_set_hl(0, guest_group, {})
+check_rendering('HTML capture with host fallback colour', false, host_rgb)
+api.nvim_set_hl(0, guest_group, { fg = guest_rgb })
+api.nvim_buf_set_text(buf, 1, title_open, 1, title_open + 1, {})
+check_rendering('article with an incomplete title interpolation', true, guest_rgb)
+api.nvim_buf_set_text(buf, 1, title_open, 1, title_open, { '[' })
+check_rendering('restored article', false, guest_rgb)
 
 local listing = open(vim.fs.joinpath(fixtures, 'code-listings.mtf'), 'mtf')
 local listings = parse(listing, 'moth_template')
 for _, name in ipairs({ 'moth', 'html', 'markdown', 'toml', 'json', 'yaml', 'css', 'c', 'sql', 'javascript', 'typescript', 'python', 'rust', 'bash' }) do
   local child = assert(listings:children()['moth_guest_' .. name], 'unsupported installed listing ' .. name)
   eq(1, #child:trees(), 'one local body for ' .. name)
+end
+for _, literal in ipairs({ { 0, '[42]', 'moth_guest_moth' }, { 1, '[literal]', html } }) do
+  local row, spelling, lang = unpack(literal)
+  local line = api.nvim_buf_get_lines(listing, row, row + 1, false)[1]
+  local start = assert(line:find(spelling, 1, true)) - 1
+  eq(lang, moth.active_language(listing, row, start), 'literal listing opening bracket')
+  eq(lang, moth.active_language(listing, row, start + #spelling - 1), 'literal listing closing bracket')
+  eq('moth_template', moth.active_language(listing, row, #line - 1), 'listing construction closing bracket')
 end
 local listing_md = listings:children().moth_guest_markdown
 local inline = assert(listing_md:children().moth_guest_markdown_inline)
@@ -176,6 +215,24 @@ for row, entry in ipairs(aliases) do
   local owner = entry[2] and 'moth_guest_' .. entry[2] or 'moth_template'
   eq(owner, moth.active_language(alias_buf, row - 1, #entry[1] + 11), 'listing alias ' .. entry[1])
 end
+
+local markup = open(vim.fs.joinpath(fixtures, 'moth-markdown.mtf'), 'mtf')
+local markup_parser = parse(markup, 'moth_template')
+local markup_ranges = ' ' .. table.concat(ranges(markup, markup_parser, markdown), ' ') .. ' '
+for _, marker in ipairs({ { 45, 16, '[' }, { 45, 27, ']' }, { 47, 15, '[' } }) do
+  local row, col, spelling = unpack(marker)
+  local line = api.nvim_buf_get_lines(markup, row, row + 1, false)[1]
+  eq(spelling, line:sub(col + 1, col + 1), 'original Markdown marker')
+  local range = ('%d:%d–%d:%d'):format(row, col, row, col + 1)
+  assert(markup_ranges:find(' ' .. range .. ' ', 1, true), 'Markdown parser lost original marker ' .. range)
+  eq('moth_template', moth.active_language(markup, row, col), 'projected marker stays Moth-owned')
+  assert(has_capture(markup, row, col, 'moth_template', 'punctuation.bracket'), 'missing original Moth bracket capture')
+  assert(not has_capture(markup, row, col, markdown), 'Markdown coloured a projected marker')
+end
+eq(markdown, moth.active_language(markup, 45, 14), 'authored Markdown before an expression')
+eq(markdown, moth.active_language(markup, 45, 28), 'authored Markdown after an expression')
+eq('moth_template', moth.active_language(markup, 45, 17), 'expression gap stays Moth-owned')
+assert(has_capture(markup, 45, 14, markdown, 'markup.raw'), 'missing Markdown code span before marker')
 
 -- Bare `[` markers survive a CRLF file; changing the head-only child updates
 -- just the owning body, without merging its still-valid sibling.
@@ -221,6 +278,7 @@ eq({ ['<aside>Independent</aside>'] = true },
 local source = open(vim.fs.joinpath(fixtures, 'source-structure.moth'), 'moth')
 local source_parser = parse(source, 'moth')
 assert(not source_parser:parse(true)[1]:root():has_error(), 'shared source fixture did not parse')
+assert(has_capture(source, 26, 4, 'moth', 'function.builtin'), 'missing built-in source assert capture')
 local function enable_folds()
   vim.wo.foldmethod, vim.wo.foldexpr = 'expr', 'v:lua.vim.treesitter.foldexpr()'
   vim.cmd('normal! zx')
@@ -282,6 +340,7 @@ eq(129, #many_trees[1]:included_ranges(true), 'every authored HTML fragment surv
 local mon = scratch('.mon', { 'settings = (', 'title = "Café 🦋",', 'values = [1, true],', '),', 'enabled = true' })
 local _, mon_tree = parse(mon, 'mon')
 assert(not mon_tree:root():has_error(), mon_tree:root():sexpr())
+assert(has_capture(mon, 1, 0, 'mon', 'property'), 'missing MON record field capture')
 vim.cmd('normal 2gggcc')
 assert(api.nvim_buf_get_lines(mon, 1, 2, false)[1]:find('-- ', 1, true), 'stock gcc failed to comment a MON record field')
 vim.cmd('normal gcc')

@@ -174,6 +174,10 @@ async function run() {
             writeFileSync(file, text);
             return vscode.workspace.openTextDocument(vscode.Uri.file(file));
         };
+        // Exercise a cold root-only provider before any embedded body is selected.
+        const mon = await open("preferences.mon", "settings = (\n    name = \"Café 🦋\",\n    ready = true,\n)\n");
+        const monTokens = await semantic(mon);
+        expectToken(mon, monTokens, "ready", "property", "\n    name");
         const source = await open("source.moth", fixture("source-structure.moth"));
         // Unlike workspace.openTextDocument, opening the workbench editor
         // does not leave a timed model reference alive after the tab closes.
@@ -187,7 +191,6 @@ async function run() {
             return editor.document;
         };
         const mixed = await openMixed();
-        const mon = await open("preferences.mon", "settings = (\n    name = \"Café 🦋\",\n    ready = true,\n)\n");
         const guestList = await open("listings.mtf", fixture("code-listings.mtf"));
         const raw = await open("raw.moth", "run || {\n    line = [$raw:\n-- ordinary { [text] }\n]\n}\n");
         const probes = [
@@ -208,12 +211,12 @@ async function run() {
         expectToken(mixed, mixedBefore, "theme", "variable", 'data-theme="pré[');
         expectToken(mixed, mixedBefore, "fix", "string", 'data-theme="pré[theme]');
         expectToken(mixed, mixedBefore, "padding", "property", '[$css "inline":');
-        const monTokens = await semantic(mon);
-        expectToken(mon, monTokens, "ready", "property", "\n    name");
         const listings = await semantic(guestList);
         expectToken(guestList, listings, "enabled", "property", '[$code "toml":');
         expectToken(guestList, listings, "const", "keyword", '[$code "javascript":');
         expectToken(guestList, listings, "42", "number", 'const answer = ');
+        expectToken(guestList, listings, "SELECT", "keyword", '[$code "sql":');
+        expectToken(guestList, listings, "inline", "string", "continued `", ["documentation"]);
         const mixedEditor = await vscode.window.showTextDocument(mixed, { preview: false });
         const positions = [offsetOf(mixed, "[class_name]"), offsetOf(mixed, "[keep]")];
         assert.equal(await mixedEditor.edit(edit => {

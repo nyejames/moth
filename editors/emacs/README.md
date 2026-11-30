@@ -44,4 +44,6 @@ MOTH_TS_ASSETS="$runtime" emacs -Q -nw -L editors/emacs \
   -l moth-ts-mode editors/tests/fixtures/mixed-templates.mtf
 ```
 
+If the pinned macOS build reports errors from its native Lisp compiler during this smoke check, start `emacs -nw --no-site-file --no-site-lisp --init-directory <private-directory>` instead of `emacs -Q -nw`. Put `(setq native-comp-jit-compilation nil native-comp-enable-subr-trampolines nil)` in that directory's `early-init.el` and keep the adapter flags above. This doesn't change the Tree-sitter grammar libraries or your normal Emacs profile.
+
 In the terminal editor, compare `pré`, `[theme]` and `fix` under an installed theme. Use Imenu and `M-x moth-ts-mark-node` in `source-structure.moth`, and try indenting a source statement with `TAB`. A buffer narrowed to the attribute still uses the original HTML intervals on both sides of the Moth interpolation.

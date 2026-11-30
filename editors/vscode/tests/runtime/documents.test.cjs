@@ -4,12 +4,11 @@ const Module = require('node:module');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const test = require('node:test');
-const { Parser, Query, Tree } = require('web-tree-sitter');
+const { Language, Parser, Query, Tree } = require('web-tree-sitter');
 
 const dist = resolve(__dirname, '../../dist');
 const assets = join(dist, 'assets');
-const registry = require(join(dist, 'runtime/registry.json'));
-const languages = Object.keys(registry).filter(id => registry[id].symbol);
+const roots = ['moth', 'mtf', 'mon'];
 
 class SemanticTokensLegend {
     constructor(tokenTypes, tokenModifiers) {
@@ -102,6 +101,8 @@ function checkIntervals(document, tokens) {
 }
 
 function traceWasm(t) {
+    const loads = [];
+    const queried = [];
     const parsed = [];
     const edited = new Map();
     const deletedTrees = [];
@@ -114,6 +115,16 @@ function traceWasm(t) {
     const setLanguage = Parser.prototype.setLanguage;
     const deleteParser = Parser.prototype.delete;
     const deleteQuery = Query.prototype.delete;
+    const load = Language.load;
+    const captures = Query.prototype.captures;
+    t.mock.method(Language, 'load', function (file) {
+        loads.push(file.match(/tree-sitter-(.+)\.wasm$/)?.[1]);
+        return load.call(this, file);
+    });
+    t.mock.method(Query.prototype, 'captures', function (...args) {
+        queried.push(this);
+        return captures.apply(this, args);
+    });
     t.mock.method(Parser.prototype, 'setLanguage', function (language) {
         parsers.push(this);
         return setLanguage.call(this, language);
@@ -140,7 +151,7 @@ function traceWasm(t) {
         deletedQueries.push(this);
         return deleteQuery.call(this);
     });
-    return { parsed, edited, deletedTrees, parsers, deletedParsers, deletedQueries };
+    return { loads, queried, parsed, edited, deletedTrees, parsers, deletedParsers, deletedQueries };
 }
 
 function checkDeleted(all, deleted) {
@@ -159,12 +170,21 @@ test('UTF-16 CRLF batches reuse the root and rebuild guests; single edits reuse 
     const documents = await createDocuments(assets, message => reports.push(message));
     t.after(() => documents.dispose());
     assert.deepEqual(reports, []);
-    assert.equal(trace.parsers.length, languages.length);
+    assert.deepEqual(trace.loads, roots);
+    const mon = new Document('mon', '(ready = true)');
+    capture(mon, await documents.tokens(mon, neverCancelled), '= true', 'true', 'keyword');
+    assert.deepEqual(trace.loads, roots, 'MON must not request off-path Wasm such as SQL');
 
     const document = new Document('mtf', original);
-    const first = documents.tokens(document, neverCancelled);
+    const structure = documents.root(document, neverCancelled);
+    assert.ok(structure);
+    assert.deepEqual(trace.loads, roots);
+    assert.equal(trace.queried.length, 1, 'structural access must not query guests');
+    assert.ok(trace.parsed.every(call => !call.ranges), 'structural access must not parse guests');
+    const first = await documents.tokens(document, neverCancelled);
     assert.ok(first.length);
-    assert.strictEqual(documents.tokens(document, neverCancelled), first);
+    assert.strictEqual(await documents.tokens(document, neverCancelled), first);
+    assert.deepEqual(trace.loads.slice(roots.length).sort(), ['css', 'html', 'moth-markdown']);
     checkIntervals(document, first);
     capture(document, first, '<article data-theme', 'article', 'type');
     capture(document, first, '<article data-theme', 'data-theme', 'property');
@@ -178,7 +198,8 @@ test('UTF-16 CRLF batches reuse the root and rebuild guests; single edits reuse 
     unpainted(document, first, '>raw</article>', 'raw');
 
     const beforeBatch = trace.parsed.length;
-    const root = trace.parsed.find(({ ranges }) => !ranges);
+    const beforeBatchQueries = trace.queried.length;
+    const root = trace.parsed.find(({ tree }) => tree === structure.tree);
     const html = trace.parsed.find(({ ranges }) => ranges &&
         original.slice(ranges[0].startIndex, ranges[0].endIndex).includes('<article'));
     assert.ok(root && html);
@@ -203,38 +224,54 @@ test('UTF-16 CRLF batches reuse the root and rebuild guests; single edits reuse 
     assert.ok(trace.deletedTrees.includes(root.tree));
     assert.equal(trace.edited.has(html.tree), false);
     assert.ok(trace.deletedTrees.includes(html.tree));
+    assert.equal(trace.queried.length, beforeBatchQueries, 'editing must not run guest queries');
+    assert.equal(trace.parsed.slice(beforeBatch).filter(call => call.ranges).length, 0);
+    const incremental = await documents.tokens(document, neverCancelled);
     const batchGuests = trace.parsed.slice(beforeBatch).filter(call => call.ranges);
     const batchHtml = batchGuests.find(call => call.parser === html.parser);
     assert.ok(batchHtml);
     assert.ok(batchGuests.every(call => call.previous === null), 'a multi-range batch must rebuild every guest');
 
-    const incremental = documents.tokens(document, neverCancelled);
     checkIntervals(document, incremental);
     capture(document, incremental, 'pré[theme]tail', 'tail', 'string');
-    assert.deepEqual(documents.tokens(new Document('mtf', nextSource), neverCancelled), incremental);
+    assert.deepEqual(await documents.tokens(new Document('mtf', nextSource), neverCancelled), incremental);
     const beforeSingle = trace.parsed.length;
     const finalSource = nextSource.replace('tail', 'finish');
     const finalOffset = nextSource.indexOf('tail');
     apply(documents, document, finalSource, [{ rangeOffset: finalOffset, rangeLength: 4, text: 'finish' }]);
+    const pending = trace.parsed.slice(beforeSingle);
+    assert.equal(pending.length, 1, 'only the root reparses before a token request');
+    assert.ok(pending[0].previous, 'root still uses the previous tree');
+    assert.equal(trace.edited.has(batchHtml.tree), false);
+    assert.equal(trace.deletedTrees.includes(batchHtml.tree), false, 'one replayable guest snapshot is retained');
+    const current = await documents.tokens(document, neverCancelled);
     assert.ok(trace.parsed.slice(beforeSingle).some(call => call.parser === html.parser && call.previous === batchHtml.tree));
     assert.equal(trace.edited.get(batchHtml.tree).length, 1);
     assert.ok(trace.deletedTrees.includes(batchHtml.tree));
-    const current = documents.tokens(document, neverCancelled);
     capture(document, current, 'pré[theme]finish', 'finish', 'string');
     const other = new Document('mtf', finalSource);
-    assert.deepEqual(documents.tokens(other, neverCancelled), current);
+    assert.deepEqual(await documents.tokens(other, neverCancelled), current);
+    const beforeSkipped = trace.parsed.length;
+    const skippedSource = finalSource.replace('finish', 'last');
+    const skippedOffset = finalSource.indexOf('finish');
+    apply(documents, document, skippedSource, [{ rangeOffset: skippedOffset, rangeLength: 6, text: 'last' }]);
+    apply(documents, document, skippedSource.replace('last', 'done'), [{ rangeOffset: skippedOffset, rangeLength: 4, text: 'done' }]);
+    assert.equal(trace.parsed.slice(beforeSkipped).filter(call => call.ranges).length, 0);
+    capture(document, await documents.tokens(document, neverCancelled), 'pré[theme]done', 'done', 'string');
+    const rebuilt = trace.parsed.slice(beforeSkipped).filter(call => call.ranges);
+    assert.ok(rebuilt.length && rebuilt.every(call => call.previous === null), 'two unrequested edits rebuild guests');
     const retained = documents.root(document, neverCancelled).tree;
     document.isClosed = true;
     documents.close(document);
     assert.ok(trace.deletedTrees.includes(retained));
-    assert.equal(documents.tokens(document, neverCancelled), undefined);
-    assert.deepEqual(documents.tokens(other, neverCancelled), current);
-    assert.equal(trace.parsers.length, languages.length, 'multiple documents must share the loaded parser set');
+    assert.equal(await documents.tokens(document, neverCancelled), undefined);
+    assert.deepEqual(await documents.tokens(other, neverCancelled), current);
+    assert.equal(trace.loads.length, roots.length + 3, 'multiple documents share the selected assets');
 
     documents.dispose();
     checkDeleted(trace.parsed.map(call => call.tree), trace.deletedTrees);
     checkDeleted(trace.parsers, trace.deletedParsers);
-    assert.equal(new Set(trace.deletedQueries).size, languages.length);
+    assert.equal(new Set(trace.deletedQueries).size, trace.loads.length);
     assert.equal(documents.root(other, neverCancelled), undefined);
 });
 
@@ -242,14 +279,14 @@ test('local invalid annotations and TOML keys keep their precise syntactic roles
     const documents = await createDocuments(assets, message => assert.fail(message));
     t.after(() => documents.dispose());
     const moth = new Document('moth', '$doc "Attached"\nvalue = true\n\n$doc "Detached"\n\nother = false\n');
-    const mothTokens = documents.tokens(moth, neverCancelled);
+    const mothTokens = await documents.tokens(moth, neverCancelled);
     capture(moth, mothTokens, '$doc "Attached"', '$doc', 'decorator');
     capture(moth, mothTokens, '$doc "Detached"', '$doc', 'operator');
     capture(moth, mothTokens, '$doc "Detached"', '"Detached"', 'string');
     capture(moth, mothTokens, 'other = false', 'other', 'variable');
 
     const mtf = new Document('mtf', '[$code "toml":\ncolour = "blue"\n"gains" = 2\ncluster.\'part\' = true\n]');
-    const guestTokens = documents.tokens(mtf, neverCancelled);
+    const guestTokens = await documents.tokens(mtf, neverCancelled);
     capture(mtf, guestTokens, 'colour = "blue"', 'colour', 'property');
     unpainted(mtf, guestTokens, 'colour = "blue"', ' ');
     capture(mtf, guestTokens, 'colour = "blue"', '"blue"', 'string');
@@ -264,7 +301,7 @@ test('cancelled and superseded results are not published or cached', async t => 
     t.after(() => documents.dispose());
     const document = new Document('mon', '(value = 1)');
     const token = { isCancellationRequested: true };
-    assert.equal(documents.tokens(document, token), undefined);
+    assert.equal(await documents.tokens(document, token), undefined);
     assert.equal(documents.root(document, token), undefined);
     assert.equal(trace.parsed.length, 0);
 
@@ -274,7 +311,7 @@ test('cancelled and superseded results are not published or cached', async t => 
         return build.call(this);
     });
     token.isCancellationRequested = false;
-    assert.equal(documents.tokens(document, token), undefined);
+    assert.equal(await documents.tokens(document, token), undefined);
     assert.equal(cancellation.mock.callCount(), 1);
     cancellation.mock.restore();
 
@@ -284,10 +321,10 @@ test('cancelled and superseded results are not published or cached', async t => 
         document.replace('(value = 42)');
         return build.call(this);
     });
-    assert.equal(documents.tokens(document, neverCancelled), undefined);
+    assert.equal(await documents.tokens(document, neverCancelled), undefined);
     assert.equal(stale.mock.callCount(), 1, 'cancelled rendering must not populate the token cache');
     stale.mock.restore();
-    capture(document, documents.tokens(document, neverCancelled), '= 42', '42', 'number');
+    capture(document, await documents.tokens(document, neverCancelled), '= 42', '42', 'number');
     assert.equal(trace.parsed.length, 2);
     assert.equal(trace.parsed[1].previous, null);
     assert.ok(trace.deletedTrees.includes(trace.parsed[0].tree));
@@ -299,7 +336,7 @@ test('missing root and guest Wasm and an invalid query report once while healthy
     t.after(() => rm(scratch, { recursive: true, force: true }));
     await mkdir(join(scratch, 'wasm'));
     await mkdir(join(scratch, 'queries'));
-    for (const id of languages) {
+    for (const id of [...roots, 'html', 'css', 'json', 'moth-markdown']) {
         if (id !== 'mon' && id !== 'html') {
             const wasm = `wasm/tree-sitter-${id}.wasm`;
             await symlink(join(assets, wasm), join(scratch, wasm));
@@ -311,24 +348,119 @@ test('missing root and guest Wasm and an invalid query report once while healthy
     const reports = [];
     const documents = await createDocuments(scratch, message => reports.push(message));
     t.after(() => documents.dispose());
+    assert.equal(reports.length, 1, 'only the missing root is requested during activation');
+    assert.ok(reports[0].includes('wasm/tree-sitter-mon.wasm'));
+    assert.deepEqual(trace.loads, roots);
+    assert.equal(trace.parsers.length, 2);
+    assert.equal(trace.deletedParsers.length, 0);
+    assert.equal(documents.root(new Document('mon', '(value = 1)'), neverCancelled), undefined);
+    assert.ok(documents.root(new Document('moth', 'value = 1'), neverCancelled));
+    const document = new Document('mtf', '[$html: <p>Text</p>] [$css: p { margin: 2rem; }] [$code "json": {"n": 7}]');
+    const [tokens, duplicate] = await Promise.all([
+        documents.tokens(document, neverCancelled), documents.tokens(document, neverCancelled),
+    ]);
+    assert.strictEqual(tokens, duplicate);
     assert.equal(reports.length, 3);
     for (const file of ['wasm/tree-sitter-mon.wasm', 'wasm/tree-sitter-html.wasm', 'queries/css.scm']) {
         assert.ok(reports.some(message => message.includes(file) && message.includes('npm run build')));
     }
-    assert.equal(trace.parsers.length, languages.length - 2);
     assert.equal(trace.deletedParsers.length, 1, 'roll back the parser allocated before the failed CSS query');
-    assert.equal(documents.root(new Document('mon', '(value = 1)'), neverCancelled), undefined);
-    assert.ok(documents.root(new Document('moth', 'value = 1'), neverCancelled));
-    const document = new Document('mtf', '[$html: <p>Text</p>] [$css: p { margin: 2rem; }] [$code "json": {"n": 7}]');
-    const tokens = documents.tokens(document, neverCancelled);
     capture(document, tokens, '"n": 7', '"n"', 'property');
     capture(document, tokens, ' <p>Text</p>', ' <p>Text</p>', 'string');
     capture(document, tokens, ' p { margin: 2rem; }', ' p { margin: 2rem; }', 'string');
     document.replace(document.source + ' tail');
-    documents.tokens(document, neverCancelled);
+    await documents.tokens(document, neverCancelled);
+    assert.deepEqual(trace.loads.slice(roots.length).sort(), ['css', 'html', 'json', 'moth-markdown']);
     assert.equal(reports.length, 3, 'missing components must not be reported again on use');
 
     documents.dispose();
     checkDeleted(trace.parsers, trace.deletedParsers);
-    assert.equal(new Set(trace.deletedQueries).size, languages.length - 3);
+    assert.equal(new Set(trace.deletedQueries).size, 4);
+});
+
+test('awaiting guest requests reject stale ownership and share the one valid result', { timeout: 5000 }, async t => {
+    const trace = traceWasm(t);
+    const documents = await createDocuments(assets, message => assert.fail(message));
+    const gates = new Map(['html', 'css'].map(id => [id, {
+        started: Promise.withResolvers(), release: Promise.withResolvers(),
+    }]));
+    t.after(() => {
+        for (const { release } of gates.values()) release.resolve();
+        documents.dispose();
+    });
+    const load = Language.load;
+    t.mock.method(Language, 'load', async function (file) {
+        const gate = gates.get(file.match(/tree-sitter-(.+)\.wasm$/)?.[1]);
+        if (gate) {
+            gate.started.resolve();
+            await gate.release.promise;
+        }
+        return load.call(this, file);
+    });
+
+    const source = '[$html:<p data-value="[theme]">x</p>]';
+    const closing = new Document('mtf', source);
+    const changing = new Document('mtf', source);
+    const cancelling = new Document('mtf', source);
+    const token = { isCancellationRequested: false };
+    const closedResult = documents.tokens(closing, neverCancelled);
+    const staleResult = documents.tokens(changing, neverCancelled);
+    const cancelledResult = documents.tokens(cancelling, token);
+    await gates.get('html').started.promise;
+    const closingTree = documents.root(closing, neverCancelled).tree;
+    closing.isClosed = true;
+    documents.close(closing);
+    assert.ok(trace.deletedTrees.includes(closingTree));
+    const offset = source.indexOf('theme');
+    apply(documents, changing, source.replace('theme', 'current'), [{ rangeOffset: offset, rangeLength: 5, text: 'current' }]);
+    token.isCancellationRequested = true;
+    const currentResult = documents.tokens(changing, neverCancelled);
+    const duplicateResult = documents.tokens(changing, neverCancelled);
+    assert.equal(trace.queried.length, 0);
+    assert.ok(trace.parsed.every(call => !call.ranges));
+    gates.get('html').release.resolve();
+    const [closed, stale, cancelled, current, duplicate] = await Promise.all([
+        closedResult, staleResult, cancelledResult, currentResult, duplicateResult,
+    ]);
+    assert.deepEqual([closed, stale, cancelled], [undefined, undefined, undefined]);
+    assert.strictEqual(current, duplicate);
+    assert.strictEqual(await documents.tokens(changing, neverCancelled), current);
+    capture(changing, current, 'data-value="[current]"', 'current', 'variable');
+    capture(changing, current, '<p data-value', 'data-value', 'property');
+    assert.deepEqual(trace.loads.slice(roots.length).sort(), ['html', 'moth-markdown']);
+    assert.equal(trace.parsed.filter(call => call.ranges &&
+        changing.source.slice(call.ranges[0].startIndex, call.ranges[0].endIndex).startsWith('<p')).length, 1);
+
+    const disposing = documents.tokens(new Document('mtf', '[$css:p { color: red; }]'), neverCancelled);
+    await gates.get('css').started.promise;
+    documents.dispose();
+    gates.get('css').release.resolve();
+    assert.equal(await disposing, undefined);
+    checkDeleted(trace.parsed.map(call => call.tree), trace.deletedTrees);
+    checkDeleted(trace.parsers, trace.deletedParsers);
+    assert.equal(new Set(trace.deletedQueries).size, trace.parsers.length);
+});
+
+test('standard Markdown companion parses only on token demand', async t => {
+    const trace = traceWasm(t);
+    const documents = await createDocuments(assets, message => assert.fail(message));
+    t.after(() => documents.dispose());
+    const document = new Document('mtf', '`canonical`');
+    const documentation = 1 << semanticLegend.tokenModifiers.indexOf('documentation');
+    capture(document, await documents.tokens(document, neverCancelled), '`canonical`', 'canonical', 'string', documentation);
+    assert.deepEqual(trace.loads, [...roots, 'moth-markdown']);
+
+    const source = '[$code "markdown":\nPlain `inline` text.\n]';
+    apply(documents, document, source, [{ rangeOffset: 0, rangeLength: document.source.length, text: source }]);
+    assert.deepEqual(trace.loads, [...roots, 'moth-markdown'], 'editing alone does not load Markdown');
+    capture(document, await documents.tokens(document, neverCancelled), '`inline`', 'inline', 'string', documentation);
+    assert.deepEqual(trace.loads, [...roots, 'moth-markdown', 'markdown', 'markdown-inline']);
+    const inline = trace.parsed.find(call => call.ranges && call.ranges[0].startIndex === source.indexOf('Plain'));
+    assert.ok(inline?.tree && trace.deletedTrees.includes(inline.tree), 'inline trees live only for capture collection');
+    const count = trace.parsed.length;
+    const offset = source.indexOf('inline');
+    apply(documents, document, source.replace('inline', 'edited'), [{ rangeOffset: offset, rangeLength: 6, text: 'edited' }]);
+    assert.equal(trace.parsed.length, count + 1, 'editing a previous listing still reparses only the root');
+    capture(document, await documents.tokens(document, neverCancelled), '`edited`', 'edited', 'string', documentation);
+    assert.equal(trace.loads.length, roots.length + 3, 'Markdown assets stay loaded');
 });
