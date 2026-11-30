@@ -222,12 +222,25 @@ test("live bodies retain whitespace and exact delimiter spans on both source roo
             namedRange(bytes, "text", after, child),
             namedRange(bytes, "close", "]", bytes.length - 1),
         ], language);
-        assert.deepEqual(captureRanges(fixture, text).filter(([role]) => role === "string" || role === "comment"), [
-            ...(language === "mtf" ? [namedRange(bytes, "string", prefix)] : []),
+        assert.deepEqual(captureRanges(fixture, text).filter(([role]) => role === "string" || role === "comment" || role === "variable"), [
+            language === "mtf" ? namedRange(bytes, "string", prefix) : namedRange(bytes, "variable", "café"),
             namedRange(bytes, "string", before),
+            namedRange(bytes, "variable", "name", child),
             namedRange(bytes, "string", after, child),
         ], language);
     }
+});
+
+test("an incomplete interpolation cannot colour a recovered HTML tag name", (t) => {
+    const fixture = parserFixture(t, "mtf");
+    const source = "[still]\n[$html:<footer>[keep]</footer>]";
+    const broken = source.replace("[keep]", "[keep");
+    const variables = (text, status) => captureRanges(fixture, text, status).filter(([name]) => name === "variable");
+    assert.deepEqual(variables(broken, 1), [namedRange(Buffer.from(broken), "variable", "still")]);
+    assert.deepEqual(variables(source, 0), [
+        namedRange(Buffer.from(source), "variable", "still"),
+        namedRange(Buffer.from(source), "variable", "keep"),
+    ]);
 });
 
 test("head-local operands, targets and balanced modes have independent ranges", (t) => {

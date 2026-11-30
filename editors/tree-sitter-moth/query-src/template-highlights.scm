@@ -1,4 +1,10 @@
 (template_text) @string
+; Anchor a simple interpolation so a recovered tag name is not a Moth variable.
+(construction
+  open: "[" .
+  head: (construction_head . (identifier) @variable .) .
+  close: "]"
+  !separator)
 (construction body: (note_body) @comment)
 (ERROR (note_body) @comment)
 (formatter_directive ["$html" "$css" "$md" "$raw" "$escape_html"] @keyword.directive)
