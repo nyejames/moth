@@ -9,15 +9,15 @@ scores [String = I32] = ["Priya" = 10]
 (source_file
   (binding name: (identifier)
     type: (type_annotation (type_name (builtin_type)))
-    value: (construction (construction_head (number))))
+    value: (construction head: (construction_head (number))))
   (binding name: (identifier)
     type: (type_annotation (collection_type element: (type_name (builtin_type))))
-    value: (construction (construction_head (number))))
+    value: (construction head: (construction_head (number))))
   (binding name: (identifier)
     type: (type_annotation
       (map_type key: (type_name (builtin_type)) operator: (map_separator) value: (type_name (builtin_type))))
     value: (construction
-      (map_entries (map_entry key: (string) operator: (map_separator) value: (number))))))
+      head: (map_entries (map_entry key: (string) operator: (map_separator) value: (number))))))
 
 ==================
 Fixed capacity tokens do not resolve constants or check widths
@@ -41,7 +41,7 @@ sample = [8]
   (binding name: (identifier)
     type: (type_annotation (fixed_collection_type capacity: (number) element: (type_name (builtin_type))))
     value: (construction))
-  (binding name: (identifier) value: (construction (construction_head (number)))))
+  (binding name: (identifier) value: (construction head: (construction_head (number)))))
 
 ==================
 Options and applications have distinct type nodes

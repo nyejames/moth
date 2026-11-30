@@ -10,7 +10,6 @@
         "moth"
       ],
       "highlights": "grammars/moth/queries/highlights.scm",
-      "injections": "grammars/moth/queries/injections.scm",
       "injection-regex": "^moth$"
     },
     {
@@ -22,8 +21,7 @@
       "file-types": [
         "mtf"
       ],
-      "highlights": "grammars/mtf/queries/highlights.scm",
-      "injections": "grammars/mtf/queries/injections.scm"
+      "highlights": "grammars/mtf/queries/highlights.scm"
     },
     {
       "name": "mon",

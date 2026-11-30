@@ -1,6 +1,7 @@
 // Shared source expressions and constructions for Moth and MTF.
 const { lexicalRules } = require("./lexical");
 const { expressionRules } = require("./expressions");
+const { headerRules } = require("./headers");
 const { recordRules } = require("./records");
 const { templateRules } = require("./templates");
 
@@ -15,6 +16,7 @@ const mothRules = {
     ...recordRules,
     ...templateRules,
     ...expressionRules,
+    ...headerRules,
 };
 
 module.exports = { mothRules, statementLines };

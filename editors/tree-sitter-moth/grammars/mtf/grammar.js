@@ -9,7 +9,7 @@ module.exports = grammar({
     word: $ => $.identifier,
     conflicts: expressionConflicts,
     rules: {
-        template_file: $ => repeat(choice($.template_text, $.construction)),
+        template_file: $ => repeat($._body_item),
         ...mothRules,
     },
 });

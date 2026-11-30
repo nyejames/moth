@@ -1,18 +1,19 @@
 #include "tree_sitter/parser.h"
+#include <string.h>
 
 #define JOIN_(a, b) a##b
 #define JOIN(a, b) JOIN_(a, b)
 #define SCANNER(suffix) JOIN(SCANNER_PREFIX, _external_scanner_##suffix)
 
 // Keep each root's external order in sync with lexical.js and the Moth
-// grammar. MON stops at PAYLOAD_OPEN, MTF at PATH_MEMBER_DOT.
+// grammar. MON stops at PAYLOAD_OPEN, MTF at BARE_SLOT_ASSIGN.
 enum {
     FIELD_SEPARATOR, MAP_SEPARATOR, CHAR_ESCAPE_QUOTE, PAYLOAD_OPEN,
     BLOCK_OPEN, STATEMENT_BREAK,
     SUM_OPERATOR, PRODUCT_OPERATOR, ORDER_OPERATOR, POWER_OPERATOR,
     NEGATE, EXCLUSIVE, SITE_ROOT_URL, SELECTION_GAP, CAPTURE_OPEN, INLINE_GAP, PATH_MEMBER_DOT,
+    DIRECTIVE_OPERAND_START, DIRECTIVE_TARGET_START, DIRECTIVE_UNICODE_TARGET_START, BARE_SLOT_ASSIGN,
     CONST_TYPE_MARKER, MUTABLE_TYPE_MARKER, CONST_BINDING, MUTABLE_BINDING, BINDING_TYPE_GAP,
-    DIRECTIVE_OPERAND_START,
 };
 
 // Unicode White_Space is also Rust char::is_whitespace; it excludes U+FEFF.
@@ -173,9 +174,52 @@ static bool scan_gap(TSLexer *lexer, int symbol) {
     return true;
 }
 
+static bool scan_directive_target(TSLexer *lexer, const bool *valid) {
+    // Structural targets must be symbols (or positional integers for slots),
+    // not words with lexical roles. Keep the wildcard and SourceWord::ALL,
+    // with the cutover's `case`/`into` and without `async`/`checked`.
+    static const char *const words[] = {
+        "Bool", "Byte", "Char", "F16", "F32", "F64", "False",
+        "I16", "I32", "I64", "I8", "None", "String", "This", "True",
+        "U16", "U32", "U64", "U8", "_", "and", "as", "assert", "break", "by",
+        "case", "cast", "catch", "continue", "copy", "else", "false",
+        "if", "into", "is", "loop", "must", "none", "not", "of", "or",
+        "return", "then", "this", "to", "true", "type",
+    };
+    lexer->mark_end(lexer);
+    char word[sizeof("continue")];
+    size_t length = 0;
+    while (lexer->lookahead < 0x80 && possible_label_char(lexer->lookahead)) {
+        const int32_t ch = lexer->lookahead;
+        lexer->advance(lexer, false);
+        if (length == sizeof(word) - 1) {
+            lexer->result_symbol = DIRECTIVE_TARGET_START;
+            return valid[DIRECTIVE_TARGET_START];
+        }
+        word[length++] = (char)ch;
+    }
+    word[length] = '\0';
+    const bool non_ascii_tail = lexer->lookahead >= 0x80 && possible_label_char(lexer->lookahead);
+    if (non_ascii_tail) lexer->advance(lexer, false);
+    for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+        if (strcmp(word, words[i]) == 0) {
+            // The grammar checks whether the following scalar really is an
+            // identifier continuation rather than punctuation.
+            lexer->result_symbol = DIRECTIVE_UNICODE_TARGET_START;
+            return non_ascii_tail && valid[DIRECTIVE_UNICODE_TARGET_START];
+        }
+    }
+    lexer->result_symbol = DIRECTIVE_TARGET_START;
+    return valid[DIRECTIVE_TARGET_START];
+}
+
 static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizontal,
                                  bool gap, bool selection_gap) {
     const int32_t ch = lexer->lookahead;
+    if (gap && (valid[DIRECTIVE_TARGET_START] || valid[DIRECTIVE_UNICODE_TARGET_START])
+        && possible_label_char(ch)) {
+        return scan_directive_target(lexer, valid);
+    }
     if (ch == '.' && gap && valid[PATH_MEMBER_DOT]) return finish_token(lexer, PATH_MEMBER_DOT);
     if (horizontal) {
         if (ch == '{' && valid[BLOCK_OPEN]) return finish_token(lexer, BLOCK_OPEN);
@@ -183,12 +227,13 @@ static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizon
         const bool selection = gap && selection_gap && valid[SELECTION_GAP] &&
                                possible_label_char(ch) && !(ch >= '0' && ch <= '9');
         if (selection || valid[INLINE_GAP]) return scan_gap(lexer, selection ? SELECTION_GAP : INLINE_GAP);
-#ifdef SCAN_MOTH_BINDINGS
-        // An attached parenthesis looks like a directive argument list.
-        if (valid[DIRECTIVE_OPERAND_START] && (gap || ch != '(')) {
-            return scan_gap(lexer, DIRECTIVE_OPERAND_START);
+        // An attached label extends the directive name; an attached `(` cannot start its operand.
+        if (valid[DIRECTIVE_OPERAND_START] && (gap || (ch != '(' && !possible_label_char(ch)))) {
+            switch (ch) {
+                case ':': case ',': case ']': case '}': case ')': case '=': break;
+                default: return scan_gap(lexer, DIRECTIVE_OPERAND_START);
+            }
         }
-#endif
     }
     if (ch == '@' && valid[SITE_ROOT_URL]) return scan_site_root(lexer);
 #ifdef SCAN_MOTH_BINDINGS
@@ -280,6 +325,12 @@ bool SCANNER(scan)(void *payload, TSLexer *lexer, const bool *valid_symbols) {
     if (payload_open && horizontal && lexer->lookahead == '(') {
         return finish_token(lexer, PAYLOAD_OPEN);
     }
+#ifdef SCAN_MOTH_EXPRESSIONS
+    // Without a target on its line, `$slot` permits an attached default.
+    if (moth && horizontal && lexer->lookahead == '=' && valid_symbols[BARE_SLOT_ASSIGN]) {
+        return finish_token(lexer, BARE_SLOT_ASSIGN);
+    }
+#endif
     if (!gap || (!map && !(field && horizontal)) || lexer->lookahead != '=') {
 #ifdef SCAN_MOTH_EXPRESSIONS
         return moth && scan_moth_expression(lexer, valid_symbols, horizontal, gap, selection_gap);

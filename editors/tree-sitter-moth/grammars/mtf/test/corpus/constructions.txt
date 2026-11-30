@@ -1,0 +1,69 @@
+==================
+Construction overrides stay local to their body in an implicit template
+==================
+**Outer** [$html:<div>[: **Default** [name]][$raw:<i>[value]</i>]</div>] then [: **Default again** [later]].
+---
+
+(template_file
+  (template_text)
+  (construction head: (construction_head formatter: (formatter_directive))
+    body: (template_body
+      (template_text)
+      (construction body: (template_body (template_text)
+        (construction head: (construction_head (identifier)))))
+      (construction head: (construction_head formatter: (formatter_directive))
+        body: (template_body (template_text)
+          (construction head: (construction_head (identifier)))
+          (template_text)))
+      (template_text)))
+  (template_text)
+  (construction body: (template_body (template_text)
+    (construction head: (construction_head (identifier)))))
+  (template_text))
+
+==================
+Construction CSS remains live while adjacent listing and note bodies are opaque
+==================
+Styles [$css "inline":color: [colour];] [$note: [draft]] [$code "text":[literal]] then [live].
+---
+
+(template_file
+  (template_text)
+  (construction head: (construction_head formatter: (formatter_directive operand: (string)))
+    body: (template_body (template_text)
+      (construction head: (construction_head (identifier)))
+      (template_text)))
+  (template_text)
+  (construction head: (construction_head (note_directive))
+    body: (note_body (note_text) (note_brackets (note_body (note_text)))))
+  (template_text)
+  (construction head: (construction_head formatter: (code_directive operand: (string)))
+    body: (listing_body (listing_brackets (listing_body (listing_text)))))
+  (template_text)
+  (construction head: (construction_head (identifier)))
+  (template_text))
+
+==================
+Construction incomplete listing keeps preceding live data and its literal child
+==================
+Keep [value] then [$code "text":[literal]
+---
+
+(template_file
+  (template_text)
+  (construction head: (construction_head (identifier)))
+  (template_text)
+  (construction head: (construction_head formatter: (code_directive operand: (string)))
+    body: (listing_body (listing_brackets (listing_body (listing_text))))
+    close: (MISSING "]")))
+
+==================
+Construction incomplete note keeps preceding live data and its opaque body
+==================
+[:[live][$note:keep [x]
+---
+
+(ERROR
+  (construction head: (construction_head (identifier)))
+  (construction_head (note_directive))
+  (note_body (note_text) (note_brackets (note_body (note_text)))))

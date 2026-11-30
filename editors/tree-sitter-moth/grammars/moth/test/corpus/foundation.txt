@@ -74,7 +74,7 @@ listing = [$code "moth": [1, 2]]
 (source_file
   (binding (identifier)
     (construction
-      (code_directive (string))
+      (construction_head (code_directive (string)))
       (listing_body
         (listing_text)
         (listing_brackets (listing_body (listing_text)))))))

@@ -3,12 +3,12 @@ const { writeFileSync } = require("node:fs");
 const test = require("node:test");
 const { parserFixture } = require("./tree-sitter.cjs");
 
-function captureRanges(fixture, text, status = 0) {
+function captureRanges(fixture, text, status = 0, query = "queries/highlights.scm") {
     const source = Buffer.from(text);
     fixture.write(source);
     const parsed = fixture.run("parse", "--quiet", fixture.sourcePath);
     assert.equal(parsed.status, status, parsed.stdout + parsed.stderr);
-    const result = fixture.run("query", "--captures", "queries/highlights.scm", fixture.sourcePath);
+    const result = fixture.run("query", "--captures", query, fixture.sourcePath);
     assert.equal(result.status, 0, result.stderr);
     const captures = result.stdout;
 
@@ -115,7 +115,7 @@ test("Moth binding names and type annotations use original UTF-8 ranges", (t) =>
     assert.deepEqual(captures.filter(([role]) => roles.has(role)), expected.map(([role, spelling]) => namedRange(source, role, spelling)));
 });
 
-test("Moth and MTF queries capture the named note directive, not an anonymous token", (t) => {
+test("Moth and MTF capture the whole note once and do not highlight its contents as live syntax", (t) => {
     const noteBody = "discard [$raw:secret] tail";
     const body = `avant é[$note:${noteBody}][$raw:après]`;
     const roles = new Set(["string", "keyword.directive", "comment"]);
@@ -129,17 +129,15 @@ test("Moth and MTF queries capture the named note directive, not an anonymous to
             namedRange(source, "string", "avant é"),
             namedRange(source, "keyword.directive", "$note"),
             comment,
-            namedRange(source, "comment", "$raw:secret"),
             namedRange(source, "keyword.directive", "$raw", comment[2]),
             namedRange(source, "string", "après"),
         ], language);
 
-        // The shipped query above matches (note_directive); its spelling alone is not a node type.
-        const invalidQueryPath = `${fixture.sourcePath}.scm`;
-        writeFileSync(invalidQueryPath, '"$note" @keyword.directive\n');
-        const invalid = fixture.run("query", "--captures", invalidQueryPath, fixture.sourcePath);
-        assert.ok(invalid.status > 0, `${language}: ${invalid.stdout}${invalid.stderr}`);
-        assert.match(invalid.stderr, /Invalid node type[^\n]*\$note/);
+        const unfinishedBody = "[live][$note:keep [x]";
+        const unfinished = (language === "moth" ? "message = [:" : "") + unfinishedBody;
+        assert.deepEqual(captureRanges(fixture, unfinished, 1).filter(([role]) => role === "comment"), [
+            namedRange(Buffer.from(unfinished), "comment", "keep [x]"),
+        ], language);
     }
 });
 
@@ -197,5 +195,102 @@ test("zero-argument signatures and Never contracts highlight their punctuation",
         namedRange(source, "operator", "!"),
         namedRange(source, "punctuation.bracket", "{"),
         namedRange(source, "punctuation.bracket", "}"),
+    ]);
+});
+
+test("live bodies retain whitespace and exact delimiter spans on both source roots", (t) => {
+    const before = " \t\r\n-- body \\`{};🦋\r";
+    const after = "\n \t";
+    const body = `[:${before}[name]${after}]`;
+    for (const [language, prefix] of [["moth", "café = "], ["mtf", "café "]]) {
+        const fixture = parserFixture(t, language);
+        const text = prefix + body;
+        const bytes = Buffer.from(text);
+        const query = `${fixture.sourcePath}.scm`;
+        writeFileSync(query, `
+(construction open: "[" @open close: "]" @close)
+(construction separator: ":" @separator)
+(template_body (template_text) @text)
+`);
+        const child = bytes.indexOf("[name]");
+        assert.deepEqual(captureRanges(fixture, text, 0, query), [
+            namedRange(bytes, "open", "["),
+            namedRange(bytes, "separator", ":"),
+            namedRange(bytes, "text", before),
+            namedRange(bytes, "open", "[", child),
+            namedRange(bytes, "close", "]", child),
+            namedRange(bytes, "text", after, child),
+            namedRange(bytes, "close", "]", bytes.length - 1),
+        ], language);
+        assert.deepEqual(captureRanges(fixture, text).filter(([role]) => role === "string" || role === "comment"), [
+            ...(language === "mtf" ? [namedRange(bytes, "string", prefix)] : []),
+            namedRange(bytes, "string", before),
+            namedRange(bytes, "string", after, child),
+        ], language);
+    }
+});
+
+test("head-local operands, targets and balanced modes have independent ranges", (t) => {
+    const listing = ' let letters = "[é]"; -- [literal]\r\n';
+    const note = " old [command] ";
+    const text = "cartão = [:[=][]" +
+        `[codeblock, $in resumo, $code language:${listing}][$note:${note}]` +
+        '[$supplied present, $html:<b>[$slot label = "Default"]</b>]' +
+        '[$before "<li>", $after "</li>":[$fresh:child]]]';
+    const bytes = Buffer.from(text);
+    const fixture = parserFixture(t, "moth");
+    const query = `${fixture.sourcePath}.scm`;
+    writeFileSync(query, `
+(construction head: "=" @empty_map)
+(construction body: (listing_body) @listing)
+(construction body: (note_body) @note)
+(construction_head formatter: (code_directive operand: (_) @language))
+(slot_directive default: (_) @default)
+[(before_directive operand: (_) @operand) (after_directive operand: (_) @operand)]
+`);
+    assert.deepEqual(captureRanges(fixture, text, 0, query), [
+        namedRange(bytes, "empty_map", "=", bytes.indexOf("[=]")),
+        namedRange(bytes, "language", "language"),
+        namedRange(bytes, "listing", listing),
+        namedRange(bytes, "note", note),
+        namedRange(bytes, "default", '"Default"'),
+        namedRange(bytes, "operand", '"<li>"'),
+        namedRange(bytes, "operand", '"</li>"'),
+    ]);
+    const roles = new Set(["keyword.directive", "label", "comment"]);
+    assert.deepEqual(captureRanges(fixture, text).filter(([role]) => roles.has(role)), [
+        namedRange(bytes, "keyword.directive", "$in"),
+        namedRange(bytes, "label", "resumo"),
+        namedRange(bytes, "keyword.directive", "$code"),
+        namedRange(bytes, "keyword.directive", "$note"),
+        namedRange(bytes, "comment", note),
+        namedRange(bytes, "keyword.directive", "$supplied"),
+        namedRange(bytes, "label", "present"),
+        namedRange(bytes, "keyword.directive", "$html"),
+        namedRange(bytes, "keyword.directive", "$slot"),
+        namedRange(bytes, "label", "label"),
+        namedRange(bytes, "keyword.directive", "$before"),
+        namedRange(bytes, "keyword.directive", "$after"),
+        namedRange(bytes, "keyword.directive", "$fresh"),
+    ]);
+});
+
+test("documentation exposes its whole operand, explicit formatter and body separately", (t) => {
+    const text = '$doc [:**Intro**\r\n]\r\nintro = 1\r$doc [$raw: literal ]\nnotes = 2\n$doc "quoted"\nthird = 3';
+    const bytes = Buffer.from(text);
+    const fixture = parserFixture(t, "moth");
+    const query = `${fixture.sourcePath}.scm`;
+    writeFileSync(query, `
+(documentation operand: (_) @operand)
+(documentation operand: (construction body: (template_body) @body))
+(documentation operand: (construction head: (construction_head formatter: (formatter_directive) @formatter)))
+`);
+    assert.deepEqual(captureRanges(fixture, text, 0, query), [
+        namedRange(bytes, "operand", "[:**Intro**\r\n]"),
+        namedRange(bytes, "body", "**Intro**\r\n"),
+        namedRange(bytes, "operand", "[$raw: literal ]"),
+        namedRange(bytes, "formatter", "$raw"),
+        namedRange(bytes, "body", " literal "),
+        namedRange(bytes, "operand", '"quoted"'),
     ]);
 });

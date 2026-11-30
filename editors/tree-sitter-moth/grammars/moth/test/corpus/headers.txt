@@ -124,7 +124,7 @@ map_value = [x +
     value: (binary_expression left: (identifier) operator: (symbolic_operator) right: (identifier)))
   (binding name: (identifier)
     value: (construction
-      (map_entries
+      head: (map_entries
         (map_entry
           key: (binary_expression left: (identifier) operator: (symbolic_operator) right: (identifier))
           operator: (map_separator)

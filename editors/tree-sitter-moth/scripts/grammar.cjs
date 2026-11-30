@@ -36,9 +36,6 @@ try {
     materializeQuery("moth", "highlights", "common-highlights", "expression-highlights", "template-highlights", "moth-highlights");
     materializeQuery("mtf", "highlights", "common-highlights", "expression-highlights", "template-highlights");
     materializeQuery("mon", "highlights", "common-highlights", "mon-highlights");
-    for (const language of ["moth", "mtf"]) {
-        materializeQuery(language, "injections", "template-injections");
-    }
 
     // The per-grammar fallback does not track the shared scanner header in its cache.
     // Isolate the CLI's separate rebuild locks too, or it can skip a fresh build.

@@ -10,13 +10,9 @@
 (binding name: (identifier) @constant type: (type_annotation "#"))
 (function_signature name: (identifier) @function)
 (parameters) @punctuation.bracket
-["{" "}" "|"] @punctuation.bracket
-(option_condition "is" @operator name: (identifier) @variable.parameter)
-(loop_bindings [(identifier) @variable.parameter])
-(if_header "if" @keyword.conditional)
-(loop_header ["loop" "to" "by"] @keyword.repeat)
+["{" "}"] @punctuation.bracket
 (optional_type operator: "?" @operator)
 (error_return_slot operator: "!" @operator)
 (never_return operator: "!" @operator)
-["->" "&"] @operator
+"->" @operator
 "of" @keyword.type

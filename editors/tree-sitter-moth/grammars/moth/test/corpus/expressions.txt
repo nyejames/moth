@@ -17,7 +17,7 @@ changed = ~widget.items.push(7)
         (grouped_expression value: (binary_expression left: (identifier) operator: (symbolic_operator) right: (number)))
         (named_argument name: (identifier) operator: (field_separator)
           value: (record (record_fields (record_field name: (identifier) operator: (field_separator)
-            value: (construction (template_body (template_text))))))))))
+            value: (construction body: (template_body (template_text))))))))))
   (binding name: (identifier)
     value: (grouped_expression value: (call
       callee: (identifier)

@@ -34,11 +34,28 @@
 [(file_path) (site_root_url)] @string.special.path
 ["." "::"] @punctuation.delimiter
 (template_text) @string
-(note_body) @comment
+(construction body: (note_body) @comment)
+(ERROR (note_body) @comment)
 (formatter_directive ["$html" "$css" "$md" "$raw" "$escape_html"] @keyword.directive)
-"$code" @keyword.directive
-(note_directive) @keyword.directive
+(code_directive "$code" @keyword.directive)
+[(note_directive) (fresh_directive)] @keyword.directive
+(slot_directive "$slot" @keyword.directive)
+(insert_directive "$in" @keyword.directive)
+(supplied_directive "$supplied" @keyword.directive)
+(before_directive "$before" @keyword.directive)
+(after_directive "$after" @keyword.directive)
+[
+  (slot_directive target: (identifier) @label)
+  (insert_directive target: (identifier) @label)
+  (supplied_directive target: (identifier) @label)
+]
 ":" @punctuation.delimiter
+(option_condition "is" @operator name: (identifier) @variable.parameter)
+(loop_bindings [(identifier) @variable.parameter])
+(if_header "if" @keyword.conditional)
+(loop_header ["loop" "to" "by"] @keyword.repeat)
+(loop_header inclusive: "&" @operator)
+"|" @punctuation.bracket
 (binding name: (identifier) @variable)
 (binding name: (identifier) @constant operator: "#=")
 (builtin_type) @type.builtin
@@ -51,13 +68,9 @@
 (binding name: (identifier) @constant type: (type_annotation "#"))
 (function_signature name: (identifier) @function)
 (parameters) @punctuation.bracket
-["{" "}" "|"] @punctuation.bracket
-(option_condition "is" @operator name: (identifier) @variable.parameter)
-(loop_bindings [(identifier) @variable.parameter])
-(if_header "if" @keyword.conditional)
-(loop_header ["loop" "to" "by"] @keyword.repeat)
+["{" "}"] @punctuation.bracket
 (optional_type operator: "?" @operator)
 (error_return_slot operator: "!" @operator)
 (never_return operator: "!" @operator)
-["->" "&"] @operator
+"->" @operator
 "of" @keyword.type

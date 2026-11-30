@@ -1,6 +1,5 @@
 const { codeExtras, mothExternals } = require("../../common/lexical");
 const { catchRules, expressionConflicts } = require("../../common/expressions");
-const { headerRules } = require("../../common/headers");
 const { mothRules, statementLines } = require("../../common/moth");
 const { typeRules } = require("../../common/types");
 
@@ -12,7 +11,6 @@ module.exports = grammar({
         $._const_type_marker, $._mutable_type_marker,
         $._const_binding, $._mutable_binding,
         $._binding_type_gap,
-        $._directive_operand_start,
     ],
     word: $ => $.identifier,
     conflicts: expressionConflicts,
@@ -55,9 +53,8 @@ module.exports = grammar({
                 ),
             ),
         ),
-        ...headerRules,
         ...typeRules,
-        documentation: $ => seq("$doc", $._directive_operand_start, $._value),
+        documentation: $ => seq("$doc", $._directive_operand_start, field("operand", $._value)),
         catch_body: $ => seq(
             alias($._block_open, "{"), statementLines($, choice($._body_statement, $.then_statement)), "}",
         ),

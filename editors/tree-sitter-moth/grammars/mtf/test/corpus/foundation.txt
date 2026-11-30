@@ -26,7 +26,7 @@ Balanced note is not live code
 
 (template_file
   (construction
-    (note_directive)
+    (construction_head (note_directive))
     (note_body
       (note_text)
       (note_brackets
