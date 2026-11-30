@@ -1,28 +1,14 @@
 const assert = require("node:assert/strict");
 const { writeFileSync } = require("node:fs");
 const test = require("node:test");
-const { parserFixture } = require("./tree-sitter.cjs");
+const { parserFixture, queriedByteRanges } = require("./tree-sitter.cjs");
 
 function captureRanges(fixture, text, status = 0, query = "queries/highlights.scm") {
     const source = Buffer.from(text);
     fixture.write(source);
     const parsed = fixture.run("parse", "--quiet", fixture.sourcePath);
     assert.equal(parsed.status, status, parsed.stdout + parsed.stderr);
-    const result = fixture.run("query", "--captures", query, fixture.sourcePath);
-    assert.equal(result.status, 0, result.stderr);
-    const captures = result.stdout;
-
-    // Native Tree-sitter counts byte columns and advances rows only on LF.
-    const lineStarts = [0];
-    for (let offset = source.indexOf(10); offset !== -1; offset = source.indexOf(10, offset + 1)) {
-        lineStarts.push(offset + 1);
-    }
-    return Array.from(captures.matchAll(/^ +pattern: +\d+, capture: +\d+ - (\S+), start: \((\d+), (\d+)\), end: \((\d+), (\d+)\), text:/gm),
-        ([, role, startRow, startColumn, endRow, endColumn]) => [
-            role,
-            lineStarts[startRow] + Number(startColumn),
-            lineStarts[endRow] + Number(endColumn),
-        ]);
+    return queriedByteRanges(fixture, source, query).map(({ name, start, end }) => [name, start, end]);
 }
 
 function namedRange(source, role, spelling, from = 0) {
@@ -100,7 +86,8 @@ test("MON field labels, qualifiers and variants have separate syntax roles", (t)
 });
 
 test("Moth binding names and type annotations use original UTF-8 ranges", (t) => {
-    const text = "échelle I32 = 1\r\nétape Étape = échelle\nversion #= 2";
+    const text = "échelle I32 = 1\r\nétape Étape = échelle\n" +
+        "version #= 2\r\nlimite #I32 = 3\r\nmodifiable ~I32 = 4\r\ncourant ~= 5";
     const source = Buffer.from(text);
     const roles = new Set(["variable", "type.builtin", "type", "constant"]);
     const expected = [
@@ -108,11 +95,15 @@ test("Moth binding names and type annotations use original UTF-8 ranges", (t) =>
         ["type.builtin", "I32"],
         ["variable", "étape"],
         ["type", "Étape"],
-        ["variable", "version"],
         ["constant", "version"],
+        ["constant", "limite"],
+        ["type.builtin", "I32", source.indexOf("limite")],
+        ["variable", "modifiable"],
+        ["type.builtin", "I32", source.indexOf("modifiable")],
+        ["variable", "courant"],
     ];
     const captures = captureRanges(parserFixture(t, "moth"), text);
-    assert.deepEqual(captures.filter(([role]) => roles.has(role)), expected.map(([role, spelling]) => namedRange(source, role, spelling)));
+    assert.deepEqual(captures.filter(([role]) => roles.has(role)), expected.map(([role, spelling, from]) => namedRange(source, role, spelling, from)));
 });
 
 test("Moth and MTF capture the whole note once and do not highlight its contents as live syntax", (t) => {
@@ -143,7 +134,7 @@ test("Moth and MTF capture the whole note once and do not highlight its contents
 
 test("shared source captures distinguish calls, operators, named arguments and paths", (t) => {
     const expression = 'panel.badge(1\u00a0+\u00a02, icon = @docs/"my file.md", label = @web/forms title)';
-    const roles = new Set(["function.call", "module", "operator", "property", "string.special.path", "variable.member"]);
+    const roles = new Set(["function.method.call", "module", "operator", "property", "string.special.path", "variable.member"]);
     const cases = [
         ["moth", `café #= ${expression}`, [["operator", "#="]]],
         ["mtf", `café @docs/other.svg [${expression}]`, []],
@@ -153,7 +144,7 @@ test("shared source captures distinguish calls, operators, named arguments and p
         const expected = [
             ...leading,
             ["variable.member", "badge"],
-            ["function.call", "badge"],
+            ["function.method.call", "badge"],
             ["operator", "+"],
             ["property", "icon"],
             ["operator", "="],
@@ -170,6 +161,98 @@ test("shared source captures distinguish calls, operators, named arguments and p
             return range;
         }), language);
     }
+});
+
+test("assert and project captures distinguish exact spellings and contexts", (t) => {
+    const roles = new Set(["function.call", "function.builtin", "function.method.call", "module", "module.builtin"]);
+    const moth = [
+        "@project as racine",
+        "@projected as projection",
+        'assert(true, "Café 🦋")',
+        "assertλ(true)",
+        "appel = @project draw()",
+        'appel_assigne = invoke("🦋", assert(true))',
+        "racine.assert(true)",
+    ].join("\r\n");
+    const mtf = "Café 🦋 [assert(true)][@project draw()][@projected draw()]";
+    const cases = [
+        ["moth", moth, [
+            ["module.builtin", "@project"],
+            ["module", "racine"],
+            ["module", "@projected"],
+            ["module", "projection", "as projection"],
+            ["function.call", "assert"],
+            ["function.builtin", "assert"],
+            ["function.call", "assertλ"],
+            ["module.builtin", "@project", "appel ="],
+            ["function.call", "draw"],
+            ["function.call", "invoke"],
+            ["function.call", "assert", "invoke("],
+            ["function.method.call", "assert", "racine.assert"],
+        ]],
+        ["mtf", mtf, [
+            ["function.call", "assert"],
+            ["module.builtin", "@project"],
+            ["function.call", "draw"],
+            ["module", "@projected"],
+            ["function.call", "draw", "@projected"],
+        ]],
+    ];
+    for (const [language, text, expected] of cases) {
+        const source = Buffer.from(text);
+        assert.deepEqual(captureRanges(parserFixture(t, language), text).filter(([role]) => roles.has(role)),
+            expected.map(([role, name, context]) =>
+                namedRange(source, role, name, context && namedRange(source, role, context)[1])), language);
+    }
+});
+
+test("only exact this is a builtin receiver name and operand", (t) => {
+    const text = "present |this Widget, thisé Widget| -> Widget {\r\n" +
+        '    output("🦋", this.title, thisé.title)\r\n' +
+        "    sample = [: this thisé]\r\n" +
+        "    ~this.refresh()\r\n" +
+        "    return this\r\n}";
+    const source = Buffer.from(text);
+    const roles = new Set(["variable.builtin", "variable.parameter"]);
+    assert.deepEqual(captureRanges(parserFixture(t, "moth"), text).filter(([role]) => roles.has(role)), [
+        namedRange(source, "variable.builtin", "this"),
+        namedRange(source, "variable.parameter", "thisé"),
+        namedRange(source, "variable.builtin", "this", source.indexOf("this.title")),
+        namedRange(source, "variable.builtin", "this", source.indexOf("~this")),
+        namedRange(source, "variable.builtin", "this", source.indexOf("return this")),
+    ]);
+});
+
+test("source errors capture only visible invalid names and annotation markers", (t) => {
+    const text = [
+        "@math one as case",
+        "@math into🦋",
+        "$doc",
+        "after_missing = true",
+        '$doc "Premier 🦋" "En trop"',
+        "healthy = true",
+        '$todo "Après 🦋"',
+        "",
+        "next #I32 = 1",
+        "$config 10",
+        "after_config = true",
+        "$export @forms @second",
+        "after_export = true",
+        "$config",
+        "bad🦋name #I32?",
+        "after = true",
+    ].join("\r\n");
+    const source = Buffer.from(text);
+    const captures = captureRanges(parserFixture(t, "moth"), text, 1);
+    assert.deepEqual(captures.filter(([role]) => role === "error"), [
+        ["case"], ["into"], ["$doc"], ["$doc", '$doc "Premier'], ["$todo"],
+        ["$config"], ["$export"], ["bad🦋name"],
+    ].map(([spelling, context]) => namedRange(source, "error", spelling, context && source.indexOf(context))));
+    const todo = captures.filter(([role]) => role === "comment.todo");
+    assert.deepEqual(todo, [namedRange(source, "comment.todo", "$todo")]);
+    const healthy = ["after_missing", "healthy", "after_config", "after_export", "after"]
+        .map((spelling) => namedRange(source, "variable", spelling, spelling === "after" ? source.indexOf("after =") : 0));
+    assert.deepEqual(captures.filter(([role, start]) => role === "variable" && start >= healthy[0][1]), healthy);
 });
 
 test("comparison operators capture the words and leave line comments separate", (t) => {

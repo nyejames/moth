@@ -365,15 +365,15 @@ next = 1
   (binding name: (identifier) value: (number)))
 
 ==================
-Pinned source keywords are not dependency names
+Settled source keywords are not dependency names
 ==================
-@math async
+@math case
 after_first = 1
-@math one, checked
+@math one, into
 after_second = 2
-@math one as async
+@math one as case
 after_entry = 4
-@math as checked
+@math as into
 ---
 
 (source_file
@@ -393,7 +393,7 @@ An invalid dependency name stays local to its multiline selection
 ==================
 @math one,
     two,
-    checked,
+    case,
     three
 next = true
 ---
@@ -407,7 +407,7 @@ next = true
   (binding name: (identifier) value: (boolean)))
 
 ==================
-Lexical dependency fields leave config shadowing policy to the binder
+Lexical dependency fields retain retired words and leave config shadowing to the binder
 ==================
 @math as config
 @math one as config
@@ -416,6 +416,7 @@ Lexical dependency fields leave config shadowing policy to the binder
 @math config as rename
 @math as configé
 @math one as configurable
+@math async as checked, yield
 next = true
 ---
 
@@ -431,16 +432,19 @@ next = true
   (dependency_clause provider: (provider_path) alias: (identifier))
   (dependency_clause provider: (provider_path)
     (dependency_selection name: (identifier) alias: (identifier)))
+  (dependency_clause provider: (provider_path)
+    (dependency_selection name: (identifier) alias: (identifier))
+    (dependency_selection name: (identifier)))
   (binding name: (identifier) value: (boolean)))
 
 ==================
 A reserved dependency prefix needs an actual Unicode identifier continuation
 ==================
-@math checked🦋
+@math case🦋
 next = 1
-@math one as async🦋
+@math one as into🦋
 after_alias = 2
-@math asyncé as checkedé, I32é
+@math caseé as intoé, I32é
 ---
 
 (source_file

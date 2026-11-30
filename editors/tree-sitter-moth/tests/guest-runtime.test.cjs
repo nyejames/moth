@@ -9,7 +9,7 @@ const { Language, Parser, Query } = require("web-tree-sitter");
 const registry = require("../runtime/registry.json");
 const { GuestSession } = require("../runtime/guests.cjs");
 const { nativeProbe } = require("./native-range.cjs");
-const { parserFixture } = require("./tree-sitter.cjs");
+const { parserFixture, queriedByteRanges } = require("./tree-sitter.cjs");
 
 const workspace = path.resolve(__dirname, "..");
 const build = path.join(workspace, "build");
@@ -124,6 +124,12 @@ function compareRanges(a, b) {
     return a.start - b.start || a.end - b.end || a.name.localeCompare(b.name);
 }
 
+function byteCaptures(query, root, source) {
+    return query.captures(root).map(({ name, node }) => ({
+        name, start: bytesAt(source, node.startIndex), end: bytesAt(source, node.endIndex),
+    }));
+}
+
 function clipCaptures(captures, ranges) {
     return captures.flatMap(({ name, start, end }) => ranges.flatMap((range) => {
         const first = Math.max(start, range.start);
@@ -142,9 +148,7 @@ function assertNative(probe, assets, source, unit, queryText) {
     assert.equal(actual.tree, tree.rootNode.toString(), id);
     const query = new Query(language, queryText);
     try {
-        const wasm = query.captures(tree.rootNode).map(({ name, node }) => ({
-            name, start: bytesAt(source, node.startIndex), end: bytesAt(source, node.endIndex),
-        }));
+        const wasm = byteCaptures(query, tree.rootNode, source);
         const expected = clipCaptures(wasm, authored);
         assert.deepEqual(clipCaptures(actual.captures, authored), expected, id);
         return expected;
@@ -331,12 +335,9 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
         const cssSource = "border: 1px solid; view-transition-name: --example;";
         fixture.write(cssSource);
         const queryPath = path.join(build, "queries/css.scm");
-        const native = fixture.run("query", "--captures", queryPath, fixture.sourcePath);
-        assert.equal(native.status, 0, native.stderr);
-        const nativeRoles = native.stdout.split("\n").flatMap((line) => {
-            const match = /- (constant|variable), +start: \(0, (\d+)\), +end: \(0, (\d+)\)/.exec(line);
-            return match ? [[match[1], Number(match[2]), Number(match[3])]] : [];
-        });
+        const nativeRoles = queriedByteRanges(fixture, Buffer.from(cssSource), queryPath)
+            .filter(({ name }) => name === "constant" || name === "variable")
+            .map(({ name, start, end }) => [name, start, end]);
         const offset = cssSource.indexOf("solid");
         const variable = cssSource.indexOf("--example");
         assert.deepEqual(nativeRoles, [["constant", offset, offset + 5], ["variable", variable, variable + 9]]);
@@ -351,6 +352,108 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
                 [name, range.startIndex - prefix.length, range.endIndex - prefix.length]);
             assert.deepEqual(roles, nativeRoles);
         } finally { session.delete(); root.delete(); }
+    });
+
+    await t.test("source-structure captures match native byte ranges through a detached directive edit", (t) => {
+        const original = readFileSync(path.join(fixtures, "source-structure.moth"), "utf8").replaceAll("\n", "\r\n");
+        const annotation = '$todo "Localise café 🦋"\r\n';
+        const moth = assets.get("moth");
+        const fixture = parserFixture(t, "moth");
+        const queryPath = path.join(build, "queries/moth.scm");
+        let source = original;
+        let root = moth.parser.parse(source);
+
+        function compare(detached) {
+            const fresh = moth.parser.parse(source);
+            try {
+                const bytes = Buffer.from(source);
+                const shape = fresh.rootNode.toString();
+                assert.equal(root.rootNode.toString(), shape);
+                assert.equal(fresh.rootNode.hasError, false, shape);
+                const native = probe(moth.native, registry.moth.symbol, bytes);
+                assert.equal(native.abi, registry.moth.abi);
+                assert.equal(native.tree, shape);
+                assert.equal(shape.includes("(invalid_source_annotations"), detached);
+
+                // The standalone C probe only accepts predicate-free witnesses.
+                // Use the native CLI to evaluate the full shipped query, including predicates.
+                fixture.write(bytes);
+                const nativeCaptures = queriedByteRanges(fixture, bytes, queryPath).sort(compareRanges);
+                const captures = byteCaptures(moth.query, root.rootNode, source).sort(compareRanges);
+                assert.deepEqual(captures, byteCaptures(moth.query, fresh.rootNode, source).sort(compareRanges));
+                assert.deepEqual(captures, nativeCaptures);
+
+                // Anchor in authored UTF-8 bytes, independently of either parser's node positions.
+                function span(context, leaf) {
+                    const anchor = bytes.indexOf(context);
+                    assert.notEqual(anchor, -1, context);
+                    assert.equal(bytes.indexOf(context, anchor + 1), -1, context);
+                    const start = bytes.indexOf(leaf, anchor);
+                    const end = start + Buffer.byteLength(leaf);
+                    assert.ok(anchor <= start && end <= anchor + Buffer.byteLength(context), `${leaf} in ${context}`);
+                    return [start, end];
+                }
+                function roles(context, leaf, ...names) {
+                    const [start, end] = span(context, leaf);
+                    assert.deepEqual(captures.filter((capture) => capture.start === start && capture.end === end)
+                        .map(({ name }) => name), names.sort(), `${leaf} in ${context}`);
+                }
+
+                roles("DISPLAY_LIMIT #=", "DISPLAY_LIMIT", "constant");
+                roles("DISPLAY_TEXT must {", "DISPLAY_TEXT", "type.trait");
+                roles("Label must DISPLAY_TEXT", "DISPLAY_TEXT", "type.trait");
+                roles("Item is DISPLAY_TEXT", "DISPLAY_TEXT", "type.trait");
+                roles("display |This,", "display", "function.method");
+                roles("display |this Label,", "display", "function.method");
+                roles("this.title", "this", "variable.builtin");
+                roles("display |this Label,", "this", "variable.builtin");
+                roles("item.display(", "display", "function.method.call", "variable.member");
+                roles("render type Item", "render", "function");
+                roles("[render(label)]", "render", "function.call");
+                roles("assert(ready)", "assert", "function.builtin", "function.call");
+                roles("fallback String| -> String {", "fallback", "variable.parameter");
+                roles("|caption|", "caption", "variable.parameter");
+                roles("fallback = \"Café 🦋\"", "fallback", "property");
+                roles("title String?", "title", "property");
+                roles("Card type Content", "Card", "type.definition");
+                roles("Card type Content", "Content", "type.parameter");
+                roles("@vendor/drawing.js as drawing", "@vendor/drawing.js", "module");
+                roles("@project as project_values", "@project", "module.builtin");
+                roles("as drawing", "drawing", "module");
+                roles("icon = @vendor/drawing.js", "@vendor/drawing.js", "string.special.path");
+                roles("home = @/", "@/", "string.special.path");
+                roles("$export @cards/demo", "@cards/demo", "string.special.path");
+                roles("$export @cards/demo", "$export", "keyword.directive");
+                roles("$doc [$md:", "$doc", "keyword.directive");
+                roles(annotation, "$todo", "comment.todo", ...(detached ? ["error"] : []), "keyword.directive");
+                const [todoStart, todoEnd] = span(annotation, "$todo");
+                assert.deepEqual(captures.filter(({ name }) => name === "error"),
+                    detached ? [{ name: "error", start: todoStart, end: todoEnd }] : []);
+                roles("title String?", "?", "operator");
+                roles("Error! {", "!", "operator");
+                roles("healthy = true", "healthy", "variable");
+                roles("healthy = true", "true", "boolean");
+                const raw = "-- return fake_call() 🦋";
+                const [start, end] = span(`[$raw:${raw}]`, raw);
+                assert.deepEqual(captures.filter((capture) => capture.start < end && start < capture.end),
+                    [{ name: "string", start, end }]);
+            } finally { fresh.delete(); }
+        }
+
+        try {
+            compare(false);
+            for (const detached of [true, false]) {
+                const blank = annotation + "\r\n";
+                const [next, edit] = oneEdit(source, detached ? annotation : blank, detached ? blank : annotation);
+                root.edit(edit);
+                const oldRoot = root;
+                root = moth.parser.parse(next, oldRoot);
+                oldRoot.delete();
+                source = next;
+                compare(detached);
+            }
+            assert.equal(source, original);
+        } finally { root.delete(); }
     });
 
     await t.test("live mixed edits keep each child and sibling in its own byte intervals", () => {

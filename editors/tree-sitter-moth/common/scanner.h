@@ -72,8 +72,8 @@ static enum SourceWordClass scan_source_word(TSLexer *lexer) {
         "String", "U8", "U16", "U32", "U64",
     };
     static const char *const words[] = {
-        "Byte", "False", "None", "This", "True", "_", "and", "assert", "async", "break", "by",
-        "case", "cast", "catch", "checked", "continue", "copy", "else", "false",
+        "Byte", "False", "None", "This", "True", "_", "and", "assert", "break", "by",
+        "case", "cast", "catch", "continue", "copy", "else", "false",
         "if", "into", "is", "loop", "must", "none", "not", "of", "or",
         "return", "then", "this", "to", "true", "type",
     };

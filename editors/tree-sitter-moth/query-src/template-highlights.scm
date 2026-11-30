@@ -20,7 +20,7 @@
   (insert_directive target: (identifier) @label)
   (supplied_directive target: (identifier) @label)
 ]
-":" @punctuation.delimiter
+(construction separator: ":" @punctuation.delimiter)
 (option_condition "is" @operator name: (identifier) @variable.parameter)
 (loop_bindings [(identifier) @variable.parameter])
 (if_header "if" @keyword.conditional)

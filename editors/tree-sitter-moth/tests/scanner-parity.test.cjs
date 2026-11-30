@@ -1,4 +1,6 @@
 const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
 const test = require("node:test");
 const { parserFixture } = require("./tree-sitter.cjs");
 
@@ -136,6 +138,17 @@ test("unfinished source operands cannot adopt the next branch during an edit", (
             /\(invalid_source_annotations \[2, 4\][^]*alternative: \(else_clause \[3, 2\]/],
         [operand, 0, complete, 0],
     ], /alternative: \(else_clause\b[^]*\n  \(binding\b/);
+});
+
+test("source-structure directive attachment survives native and Wasm edits", (t) => {
+    const source = readFileSync(join(__dirname, "../../tests/fixtures/source-structure.moth"), "utf8");
+    const original = Buffer.from(source.replaceAll("\n", "\r\n"));
+    const blank = original.indexOf("\r\n        return caption") + 2;
+    assert.ok(blank > 1);
+    assertReplay(parserFixture(t, "moth"), original, [
+        [blank, 0, "\r\n", 0, /\(invalid_source_annotations\b[^]*\(return_statement\b[^]*alternative: \(else_clause\b/],
+        [blank, 2, "", 0, /\(todo_directive\b[^]*target: \(return_statement\b[^]*alternative: \(else_clause\b/],
+    ], /\n  \(binding \[[^\n]+\n    name: \(identifier [^\n]+\n    value: \(boolean [^\n]+\)\)\)$/);
 });
 
 test("an unfinished directive retains its marker at EOF across runtimes", (t) => {
