@@ -345,7 +345,8 @@ next = 3
 
 (source_file
   (binding (identifier) (exclusive_access (identifier)))
-  (ERROR)
+  (MISSING _statement_break)
+  (ERROR (record))
   (binding (identifier) (number)))
 
 ==================

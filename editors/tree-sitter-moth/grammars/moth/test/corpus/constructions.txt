@@ -197,7 +197,7 @@ boolean = [:[$slot true—]]
 (source_file
   (binding name: (identifier)
     value: (construction body: (template_body
-      (construction (ERROR) head: (construction_head (identifier))
+      (construction head: (construction_head (slot_directive))
         (ERROR (UNEXPECTED 8212))))))
   (binding name: (identifier)
     value: (construction body: (template_body
@@ -217,18 +217,17 @@ guard = [:[$supplied _:body]]
     value: (construction body: (template_body
       (construction
         head: (construction_head (slot_directive))
-        (ERROR (identifier))))))
+        (ERROR (UNEXPECTED ']'))))))
   (binding name: (identifier)
     value: (construction body: (template_body
       (construction
-        (ERROR)
-        head: (construction_head (identifier))
+        (ERROR (UNEXPECTED ':'))
         body: (template_body (template_text))))))
   (binding name: (identifier)
     value: (construction body: (template_body
       (construction
         head: (construction_head (supplied_directive))
-        (ERROR (identifier))
+        (ERROR (UNEXPECTED ':'))
         body: (template_body (template_text)))))))
 
 ==================

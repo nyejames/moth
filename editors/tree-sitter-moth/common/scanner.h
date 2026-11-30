@@ -15,6 +15,7 @@ enum {
     DIRECTIVE_OPERAND_START, DIRECTIVE_TARGET_START, DIRECTIVE_UNICODE_TARGET_START, BARE_SLOT_ASSIGN,
     CONST_TYPE_MARKER, MUTABLE_TYPE_MARKER, CONST_BINDING, MUTABLE_BINDING, BINDING_TYPE_GAP,
     TYPE_COMMA, RETURN_ARROW, TRAIT_RECEIVER_OPEN,
+    ASSIGNMENT_OPERATOR, COMPARISON_BREAK,
 };
 
 // Unicode White_Space is also Rust char::is_whitespace; it excludes U+FEFF.
@@ -43,15 +44,6 @@ static bool finish_spaced_operator(TSLexer *lexer, int symbol) {
 }
 
 #ifdef SCAN_MOTH_EXPRESSIONS
-static bool scan_statement_break(TSLexer *lexer) {
-    const bool cr = lexer->lookahead == '\r';
-    lexer->advance(lexer, false);
-    if (cr && lexer->lookahead == '\n') lexer->advance(lexer, false);
-    lexer->mark_end(lexer);
-    lexer->result_symbol = STATEMENT_BREAK;
-    return true;
-}
-
 static bool is_line_ending(int32_t ch) {
     return ch == '\r' || ch == '\n';
 }
@@ -59,6 +51,47 @@ static bool is_line_ending(int32_t ch) {
 static bool possible_label_char(int32_t ch) {
     return ch == '_' || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
            (ch >= '0' && ch <= '9') || (ch >= 0x80 && !is_whitespace(ch));
+}
+
+#ifdef SCAN_MOTH_BINDINGS
+static bool scan_line_initial_is(TSLexer *lexer) {
+    // Look through layout without owning it. The normal lexer retains
+    // comment nodes and the returned token spans just the first break.
+    for (;;) {
+        while (is_whitespace(lexer->lookahead)) lexer->advance(lexer, false);
+        if (lexer->lookahead != '-') break;
+        lexer->advance(lexer, false);
+        if (lexer->lookahead != '-') return false;
+        do lexer->advance(lexer, false);
+        while (lexer->lookahead && !is_line_ending(lexer->lookahead));
+    }
+    const char *keyword = "is";
+    while (*keyword && lexer->lookahead == *keyword) {
+        lexer->advance(lexer, false);
+        keyword++;
+    }
+    const bool comparison = !*keyword && !possible_label_char(lexer->lookahead);
+    if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+    return comparison;
+}
+#endif
+
+static bool scan_statement_break(TSLexer *lexer, const bool *valid, bool recovery) {
+    const bool cr = lexer->lookahead == '\r';
+    lexer->advance(lexer, false);
+    if (cr && lexer->lookahead == '\n') lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+#ifdef SCAN_MOTH_BINDINGS
+    if (!recovery && valid[COMPARISON_BREAK] && scan_line_initial_is(lexer)) {
+        lexer->result_symbol = COMPARISON_BREAK;
+        return true;
+    }
+#else
+    (void)valid;
+    (void)recovery;
+#endif
+    lexer->result_symbol = STATEMENT_BREAK;
+    return true;
 }
 
 // Recovery only: the ordinary lexer still owns identifier validity.
@@ -82,7 +115,7 @@ static bool next_line_starts_binding(TSLexer *lexer) {
     return true;
 }
 
-static bool scan_symbolic_operator(TSLexer *lexer, const bool *valid) {
+static bool scan_symbolic_operator(TSLexer *lexer, const bool *valid, bool horizontal) {
     const int32_t ch = lexer->lookahead;
     int symbol;
     switch (ch) {
@@ -92,12 +125,23 @@ static bool scan_symbolic_operator(TSLexer *lexer, const bool *valid) {
         case '^': symbol = POWER_OPERATOR; break;
         default: return false;
     }
-    if (!valid[symbol]) return false;
+#ifdef SCAN_MOTH_BINDINGS
+    const bool assignment = horizontal && valid[ASSIGNMENT_OPERATOR] && symbol != ORDER_OPERATOR;
+#else
+    const bool assignment = false;
+    (void)horizontal;
+#endif
+    if (!valid[symbol] && !assignment) return false;
     lexer->advance(lexer, false);
     if ((ch == '/' && lexer->lookahead == '/') ||
         (symbol == ORDER_OPERATOR && lexer->lookahead == '=')) {
         lexer->advance(lexer, false);
     }
+    if (assignment && lexer->lookahead == '=') {
+        lexer->advance(lexer, false);
+        return finish_spaced_operator(lexer, ASSIGNMENT_OPERATOR);
+    }
+    if (!valid[symbol]) return false;
     // In statement position, don't adopt the next binding's name as an
     // operand. Delimited expressions can still use it as part of a map key.
     if (!valid[STATEMENT_BREAK]) return finish_spaced_operator(lexer, symbol);
@@ -142,6 +186,20 @@ static bool scan_binding_type_gap(TSLexer *lexer) {
     lexer->mark_end(lexer);
     lexer->advance(lexer, false);
     lexer->result_symbol = BINDING_TYPE_GAP;
+    return true;
+}
+
+static bool scan_type_comma(TSLexer *lexer) {
+    lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+    // Do not commit a delimiter-free list to another item before an `=`.
+    // On a trailing multi-bind comma this would consume the next statement.
+    while (is_whitespace(lexer->lookahead) && !is_line_ending(lexer->lookahead)) {
+        lexer->advance(lexer, false);
+    }
+    if (lexer->lookahead == '=') return false;
+    if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+    lexer->result_symbol = TYPE_COMMA;
     return true;
 }
 #endif
@@ -254,7 +312,7 @@ static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizon
         if (ch == '|' && valid[CAPTURE_OPEN]) return finish_token(lexer, CAPTURE_OPEN);
 #ifdef SCAN_MOTH_BINDINGS
         if (ch == '|' && valid[TRAIT_RECEIVER_OPEN]) return scan_trait_receiver_open(lexer);
-        if (ch == ',' && valid[TYPE_COMMA]) return finish_token(lexer, TYPE_COMMA);
+        if (ch == ',' && valid[TYPE_COMMA]) return scan_type_comma(lexer);
         if (ch == '-' && valid[RETURN_ARROW]) {
             lexer->advance(lexer, false);
             return lexer->lookahead == '>' && finish_token(lexer, RETURN_ARROW);
@@ -288,7 +346,7 @@ static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizon
         lexer->advance(lexer, false);
         return finish_attached_prefix(lexer, NEGATE);
     }
-    return gap && scan_symbolic_operator(lexer, valid);
+    return gap && scan_symbolic_operator(lexer, valid, horizontal);
 }
 #endif
 
@@ -333,7 +391,9 @@ bool SCANNER(scan)(void *payload, TSLexer *lexer, const bool *valid_symbols) {
     while (is_whitespace(lexer->lookahead)) {
         if (lexer->lookahead == '\r' || lexer->lookahead == '\n') {
 #ifdef SCAN_MOTH_EXPRESSIONS
-            if (valid_symbols[STATEMENT_BREAK]) return scan_statement_break(lexer);
+            if (valid_symbols[STATEMENT_BREAK]) {
+                return scan_statement_break(lexer, valid_symbols, recovery);
+            }
 #endif
             if (!map && !quote && !moth) return false;
             horizontal = false;

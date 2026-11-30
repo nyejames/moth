@@ -2,15 +2,25 @@ const { statementLines } = require("../../common/moth");
 const { commaList } = require("../../common/records");
 const { ordinaryReturnType, returnContract, returnSlot, typeComma, typeList, typeWord } = require("../../common/types");
 
-// ABI 14 has no reserved-word sets. Keep exact `This` out of ordinary
-// Moth identifiers, while leaving lowercase `this` available in expressions.
+// ABI 14 has no reserved-word sets. Keep exact structural words out of
+// ordinary source names so a stray branch marker cannot open a named region.
 const identifierTail = String.raw`_\p{Alphabetic}\p{N}`;
+function exceptWord(initial, suffix) {
+    return [
+        ...Array.from(suffix, (letter, index) =>
+            `[${initial}]${suffix.slice(0, index)}(?:[[${identifierTail}]--[${letter}]][${identifierTail}]*)?`),
+        `[${initial}]${suffix}[${identifierTail}]+`,
+    ];
+}
+
 function identifierWithoutReceiver(initial) {
     return new RegExp([
-        String.raw`[[_\p{Alphabetic}]--[${initial}]][${identifierTail}]*`,
-        ...Array.from("his", (letter, index) =>
-            `[${initial}]${"his".slice(0, index)}(?:[[${identifierTail}]--[${letter}]][${identifierTail}]*)?`),
-        `[${initial}]his[${identifierTail}]+`,
+        String.raw`_[${identifierTail}]+`,
+        String.raw`[\p{Alphabetic}--[${initial}cei]][${identifierTail}]*`,
+        ...exceptWord(initial, "his"),
+        ...exceptWord("e", "lse"),
+        ...exceptWord("c", "ase"),
+        ...exceptWord("i", "nto"),
     ].join("|"), "v");
 }
 const sourceIdentifier = identifierWithoutReceiver("T");

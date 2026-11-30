@@ -71,6 +71,25 @@ test("declaration delimiter and trait receiver boundaries survive native and Was
     ], /\(trait_requirement\b[^]*\(binding\b/);
 });
 
+test("compound writes and line-leading comparisons replay across runtimes", (t) => {
+    const original = Buffer.from("ajuster |compte ~I32, actif Bool| -> Bool {\r\n" +
+        "    ~compte //=\u00a02\r\n    return actif\r\n\r\n    -- compare the result\r\n" +
+        "        is true\r\n}\r\nindependent = [:keep 🦋]");
+    const beforeOperator = original.indexOf(" //=");
+    const afterOperator = beforeOperator + Buffer.byteLength(" //=");
+    const comparison = original.indexOf("is true");
+    assertReplay(parserFixture(t, "moth"), original, [
+        [beforeOperator, 1, "", 1],
+        [beforeOperator, 0, " ", 0],
+        [afterOperator, 2, "", 1],
+        [afterOperator, 0, "\u00a0", 0],
+        [comparison, 2, "island", 1],
+        [comparison, 6, "is", 0],
+        [comparison, 7, "island = true", 0],
+        [comparison, 13, "is true", 0],
+    ], /\(binding\b[^]*\(template_text\b/);
+});
+
 test("MTF formatter mode edits agree with fresh native and Wasm trees", (t) => {
     const original = Buffer.from(
         'café [banner, $code: [$note: [old 🦋]]] \r\n[$html:<b>[title]</b>]\r\n' +

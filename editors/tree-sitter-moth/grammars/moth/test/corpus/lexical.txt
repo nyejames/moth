@@ -56,7 +56,7 @@ g Int = 0
   (binding (identifier) (type_annotation (type_name (identifier))) (number)))
 
 ==================
-Retired words and tolerant names outside keyword-bearing syntax
+Retired words and case variants are distinct from exact case and into
 ==================
 async = checked
 yield = case
@@ -70,7 +70,9 @@ reserved_variant = _Config
 (source_file
   (binding (identifier) (identifier))
   (binding (identifier) (identifier))
+  (ERROR (identifier))
   (binding (identifier) (identifier))
+  (ERROR (identifier))
   (binding (identifier) (identifier))
   (binding (identifier) (identifier))
   (binding (identifier) (identifier))

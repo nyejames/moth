@@ -260,8 +260,8 @@ good [I32] = [1, 2]
 ---
 
 (source_file
-  (binding name: (identifier) (ERROR (UNEXPECTED '{') (identifier))
-    value: (construction head: (construction_head (number) (number))))
+  (ERROR (region_statement name: (identifier) body: (statement_block (identifier))))
+  (construction head: (construction_head (number) (number)))
   (binding name: (identifier)
     type: (type_annotation (collection_type element: (type_name (builtin_type))))
     value: (construction head: (construction_head (number) (number)))))
@@ -349,7 +349,8 @@ healthy = true
         success: (generic_type constructor: (type_name (identifier))
           argument: (type_name (builtin_type))
           argument: (type_name (identifier)))))
-    (identifier) (identifier) (UNEXPECTED '{'))
+    (identifier))
+  (region_statement name: (identifier) body: (statement_block))
   (binding name: (identifier) value: (boolean)))
 
 ==================

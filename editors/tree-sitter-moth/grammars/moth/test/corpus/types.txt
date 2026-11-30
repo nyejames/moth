@@ -138,11 +138,10 @@ next = true
 ---
 
 (source_file
-  (binding name: (identifier)
-    type: (type_annotation
-      (collection_type
-        element: (generic_type constructor: (type_name (identifier)) argument: (type_name (identifier)))
-        (ERROR (identifier) (identifier) (identifier))))
+  (ERROR (identifier) (generic_type constructor: (type_name (identifier)) argument: (type_name (identifier))))
+  (multi_binding target: (binding_target name: (identifier) type: (type_annotation (type_name (builtin_type))))
+    target: (binding_target name: (identifier))
+    (ERROR)
     value: (construction))
   (binding name: (identifier) value: (boolean)))
 
@@ -157,14 +156,12 @@ next = true
 (source_file
   (ERROR
     (function_signature name: (identifier) parameters: (parameters)
-      returns: (return_contract error: (error_return_slot type: (type_name (builtin_type)))))
-    (identifier)
-    (UNEXPECTED '{'))
+      returns: (return_contract error: (error_return_slot type: (type_name (builtin_type))))))
+  (region_statement name: (identifier) body: (statement_block))
   (ERROR
     (function_signature name: (identifier) parameters: (parameters)
-      returns: (return_contract never: (never_return)))
-    (identifier)
-    (UNEXPECTED '{'))
+      returns: (return_contract never: (never_return))))
+  (region_statement name: (identifier) body: (statement_block))
   (binding name: (identifier) value: (boolean)))
 
 ==================
@@ -177,7 +174,8 @@ next = true
 
 (source_file
   (binding name: (identifier) (ERROR (UNEXPECTED '#') (identifier)) value: (number))
-  (ERROR (identifier) (parameters) (UNEXPECTED '#') (identifier) (UNEXPECTED '{'))
+  (ERROR (identifier) (parameters) (UNEXPECTED '#'))
+  (region_statement name: (identifier) body: (statement_block))
   (binding name: (identifier) value: (boolean)))
 
 ==================

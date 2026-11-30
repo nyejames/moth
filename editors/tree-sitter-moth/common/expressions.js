@@ -1,8 +1,12 @@
 const { identifier } = require("./lexical");
 const { argumentList, namedEntry } = require("./records");
+const { typeComma } = require("./types");
 
-function binary(left, operator, right) {
-    return seq(field("left", left), field("operator", operator), field("right", right));
+function binary(left, operator, right, continuation) {
+    return seq(
+        field("left", left), ...(continuation ? [optional(continuation)] : []),
+        field("operator", operator), field("right", right),
+    );
 }
 
 function member($, receiver, dot = ".") {
@@ -37,23 +41,26 @@ const quotedFile = `"${quoted.extended}"`;
 const file = `(?:${bare.extended}|${quotedFile})`;
 const pathPrefix = `@(?:(?:${provider}|${file})[/\\\\])*`;
 
+function binaryExpression($, comparisonBreak) {
+    const expression = $._operator_expression;
+    const symbolic = token => alias(token, $.symbolic_operator);
+    const comparison = choice("is", alias($._is_not, $.comparison_operator), symbolic($._order_operator));
+    return choice(
+        prec.left(1, binary(expression, "or", expression)),
+        prec.left(2, binary(expression, "and", expression)),
+        prec.left(3, binary(expression, comparison, expression, comparisonBreak)),
+        prec.left(4, binary(expression, symbolic($._sum_operator), expression)),
+        prec.left(5, binary(expression, symbolic($._product_operator), expression)),
+        prec.right(6, binary(expression, symbolic($._power_operator), expression)),
+    );
+}
+
 const expressionRules = {
     _value: $ => $._ordinary_expression,
     _ordinary_expression: $ => choice($._operator_expression, $.cast_expression),
     _operator_expression: $ => choice($._postfix_expression, $._nonpostfix_operator),
     _nonpostfix_operator: $ => choice($.unary_expression, $.copy_expression, $.binary_expression),
-    binary_expression: $ => {
-        const expression = $._operator_expression;
-        const symbolic = token => alias(token, $.symbolic_operator);
-        return choice(
-            prec.left(1, binary(expression, "or", expression)),
-            prec.left(2, binary(expression, "and", expression)),
-            prec.left(3, binary(expression, choice("is", alias($._is_not, $.comparison_operator), symbolic($._order_operator)), expression)),
-            prec.left(4, binary(expression, symbolic($._sum_operator), expression)),
-            prec.left(5, binary(expression, symbolic($._product_operator), expression)),
-            prec.right(6, binary(expression, symbolic($._power_operator), expression)),
-        );
-    },
+    binary_expression: $ => binaryExpression($),
     _is_not: _ => prec(8, seq("is", "not")),
     unary_expression: $ => prec.right(7, unary(choice("not", alias($._negate, "-")), $._operator_expression)),
     cast_expression: $ => seq("cast", field("operand", $._operator_expression)),
@@ -127,18 +134,25 @@ const expressionRules = {
     )),
 };
 
+function expressionList($, name, expression) {
+    const value = field(name, expression);
+    return seq(value, repeat(seq(typeComma($), value)));
+}
+
 function catchExpression($, protectedExpression) {
-    return seq(
-        field("protected", protectedExpression), "catch",
+    return prec.right(seq(
+        // Inside an argument, recover `catch` as a word instead of
+        // manufacturing a closing parenthesis to start an outer handler.
+        field("protected", protectedExpression), token(prec(-1, "catch")),
         optional(seq(
             alias($._capture_open, "|"), $._inline_gap, field("binding", $.identifier),
             $._inline_gap, token.immediate("|"),
         )),
         choice(
-            seq($._inline_gap, token.immediate("then"), $._inline_gap, field("fallback", $._ordinary_expression)),
+            seq($._inline_gap, token.immediate("then"), $._inline_gap, expressionList($, "fallback", $._ordinary_expression)),
             field("handler", $.catch_body),
         ),
-    );
+    ));
 }
 
 const catchRules = {
@@ -153,4 +167,4 @@ const catchRules = {
 // The argument opener distinguishes the two readings.
 const expressionConflicts = $ => [[$.exclusive_access, $._place_member]];
 
-module.exports = { catchRules, expressionConflicts, expressionRules };
+module.exports = { binaryExpression, catchRules, expressionConflicts, expressionList, expressionRules };

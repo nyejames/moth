@@ -130,7 +130,8 @@ value = @math square(12)
 ---
 
 (source_file
-  (ERROR (provider_path) (identifier) (number))
+  (ERROR (call callee: (qualified_reference provider: (provider_path) name: (identifier))
+    arguments: (arguments (number))))
   (binding name: (identifier)
     value: (call
       callee: (qualified_reference provider: (provider_path) name: (identifier))
