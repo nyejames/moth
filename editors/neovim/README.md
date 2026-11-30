@@ -20,9 +20,9 @@ Choose a new output directory. Keep it in place while Neovim uses it. Add the di
 vim.opt.runtimepath:append('/absolute/path/to/tmp/neovim-moth')
 ```
 
-The explicit build needs network access on a cold archive cache. Neovim only reads the installed native libraries and queries. It uses the `moth`, `moth_template` and `mon` parser keys and separate `moth_guest_*` keys so a user's installed HTML, CSS or other guest parser can't change the Moth views. If a library goes missing, rebuild the assets and project a fresh runtime directory.
+The explicit build needs network access on a cold archive cache. Neovim only reads the installed native libraries and queries. It uses the `moth`, `moth_template` and `mon` parser keys and separate `moth_guest_*` keys, so a query or parser under the stock `html` or `css` key can't replace the Moth guest. Neovim still honours overrides under the private keys. The plugin warns if a guest library or highlights query can't load. A missing query leaves the guest uncoloured but keeps its parser and any healthy nested guests. A library or query error skips the affected guest. Check query overrides first. To replace missing or outdated installed assets, rebuild and project a fresh runtime.
 
-Your filetype, parser and buffer options take precedence. To opt out of automatic Tree-sitter setup for one buffer, set `vim.b.moth_disable_treesitter = true` before its `FileType` event.
+Your filetype, parser and buffer options take precedence. Automatic Tree-sitter highlighting requires syntax to be enabled when the filetype loads. Neovim enables syntax in a normal session unless you turn it off. With `:syntax off`, tree-based indentation and other structural editing still work. For a `-u NONE` session, run `:syntax on` before opening files if you want colours. To opt out of automatic Tree-sitter setup for one buffer, set `vim.b.moth_disable_treesitter = true` before its `FileType` event.
 
 ## Editing
 
@@ -39,7 +39,7 @@ With the projected runtime from the install step:
 nvim --headless -u NONE -i NONE -n -l editors/neovim/tests/integration.lua "$runtime"
 MOTH_RUNTIME="$runtime" nvim -u NONE -i NONE -n \
   --cmd 'lua vim.opt.runtimepath:append(vim.env.MOTH_RUNTIME)' \
-  --cmd 'filetype plugin indent on' editors/tests/fixtures/mixed-templates.mtf
+  --cmd 'filetype plugin indent on' --cmd 'syntax on' editors/tests/fixtures/mixed-templates.mtf
 ```
 
 In the terminal editor, choose a theme and compare `pré`, `[theme]` and `fix` in the HTML article. The two HTML fragments share a guest colour family, with a separate Moth capture on `theme`. Open `source-structure.moth` to check `=` indentation, `vin` node selection and opt-in folds on `display`. Use `:Inspect` for capture details, not to prove clipping: it can list the whole HTML node at a point where the renderer clips its colour.

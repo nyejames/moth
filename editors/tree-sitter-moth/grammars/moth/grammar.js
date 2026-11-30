@@ -40,8 +40,7 @@ module.exports = grammar({
     word: $ => $.identifier,
     conflicts: $ => [
         ...expressionConflicts($),
-        // Producer predicates and comparisons share the `is Name` prefix.
-        [$._plain_postfix, $.variant_pattern],
+        // A qualified or payload predicate can start as an ordinary expression.
         [$.choice_expression, $.variant_pattern],
         [$._plain_postfix, $.payload_capture],
         // A break before another statement stays in the body; a break

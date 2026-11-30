@@ -101,6 +101,7 @@ function M.undo(buf, next_filetype)
   if state and state.highlighter and state.filetype == next_filetype
     and vim.bo[buf].filetype == next_filetype
     and ts.highlighter.active[buf] == state.highlighter
+    and vim.g.syntax_on == 1
     and not vim.b[buf].moth_disable_treesitter
     and root_language(next_filetype, next_filetype) == state.highlighter.tree:lang()
   then
@@ -160,12 +161,19 @@ function M.attach(buf, filetype)
   end
   local loaded, error_message = parsers.load(lang)
   if not loaded then
-    parsers.warn(lang, 'Root', error_message)
+    parsers.warn(lang, 'Root Tree-sitter parser', error_message)
     return
   end
   local parser, parser_error = ts.get_parser(buf, lang)
   if not parser then
-    parsers.warn(lang, 'Root', parser_error)
+    parsers.warn(lang, 'Root Tree-sitter parser', parser_error)
+    return
+  end
+  require('moth.structure').attach(buf, lang)
+
+  -- Neovim otherwise sources syntax/synload.vim in ts.start(), enabling
+  -- global syntax and replacing Syntax hooks even in a syntax-off session.
+  if vim.g.syntax_on ~= 1 then
     return
   end
 
@@ -178,7 +186,6 @@ function M.attach(buf, filetype)
   state.highlighter = ts.highlighter.active[buf]
   state.syntax = options.syntax
   state.added_spell_flag = not vim.tbl_contains(vim.split(spelloptions, ',', { plain = true }), 'noplainbuffer')
-  require('moth.structure').attach(buf, lang)
 end
 
 local function language_at(parser, row, col, host_tree)

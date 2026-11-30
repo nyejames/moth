@@ -476,6 +476,29 @@ results || -> String {
           alternative: (inline_else_clause value: (identifier)))))))
 
 ==================
+Bare equality stays ordinary in a value-producing if
+==================
+compare |left String?, right String?| -> String {
+    return if left is right then "yes" else "no"
+}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature
+      name: (identifier)
+      parameters: (parameters
+        (parameter name: (identifier) type: (optional_type type: (type_name (builtin_type))))
+        (parameter name: (identifier) type: (optional_type type: (type_name (builtin_type)))))
+      returns: (return_contract success: (type_name (builtin_type))))
+    body: (statement_block
+      (return_statement
+        value: (if_expression
+          header: (if_header condition: (binary_expression left: (identifier) right: (identifier)))
+          consequence: (then_statement value: (string))
+          alternative: (inline_else_clause value: (string)))))))
+
+==================
 Option and payload predicates produce values in inline and block branches
 ==================
 label || -> String {

@@ -4,10 +4,10 @@ Local, unpublished development extension for `.moth`, `.mtf` and `.mon`. It uses
 
 ## Prepare and install
 
-Use Node.js `24.21.0`, Git, `tar`, [Zed 1.30.2](https://github.com/zed-industries/zed/releases/tag/v1.30.2) and WASI SDK `34.0`. The tested platform is macOS arm64. From the repository root, pick a new output directory:
+Use Node.js `24.21.0`, Git, `tar`, [Zed 1.30.2](https://github.com/zed-industries/zed/releases/tag/v1.30.2) and WASI SDK `34.0`. The tested platform is macOS arm64. From the root of a checkout of `editor-support`, record its full revision and pick a new output directory:
 
 ```sh
-grammar=fee05d0123aec22a2eec67702a6698431db18d8f
+grammar=$(git rev-parse HEAD)
 out="$PWD/tmp/zed-moth"
 mkdir -p "$PWD/tmp"
 node editors/zed/scripts/project.cjs "$grammar" "$out"

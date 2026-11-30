@@ -64,15 +64,22 @@ const branchingRules = {
     _producing_match_else: $ => seq("else", alias($._required_arm_colon, ":"), field("body", $.match_arm_body)),
     match_arm_body: $ => seq(repeat($._statement_break), $._body_statement,
         repeat(seq(repeat1($._statement_break), $._body_statement))),
-    _match_pattern: $ => choice($._literal, $.option_pattern, $.relational_pattern, $.variant_pattern),
+    _match_pattern: $ => choice(
+        $._literal, $.option_pattern, $.relational_pattern, $.variant_pattern,
+        alias($._bare_variant_pattern, $.variant_pattern),
+    ),
     option_pattern: $ => seq("|", field("name", $.identifier), "|"),
     relational_pattern: $ => seq(
         field("operator", alias(choice("<", "<=", ">", ">="), $.symbolic_operator)),
         field("value", choice($.number, $.float, $.character)),
     ),
-    variant_pattern: $ => seq(
-        choice(field("variant", $.identifier), seq(...qualifiedVariant($))),
-        optional(field("payload", $.pattern_payload)),
+    // Only `case` disambiguates a bare name. In a producing condition,
+    // leave `value is name` to ordinary equality unless the pattern has
+    // a qualifier or payload.
+    _bare_variant_pattern: $ => field("variant", $.identifier),
+    variant_pattern: $ => choice(
+        seq(...qualifiedVariant($), optional(field("payload", $.pattern_payload))),
+        seq(field("variant", $.identifier), field("payload", $.pattern_payload)),
     ),
     pattern_payload: $ => seq(alias($._payload_open, "("), commaList($.payload_capture), ")"),
     payload_capture: $ => seq(field("field", $.identifier), optional(seq("as", field("name", $.identifier)))),

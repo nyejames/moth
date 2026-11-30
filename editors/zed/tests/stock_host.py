@@ -217,7 +217,11 @@ def verify_fixture(binary, extension, extension_id, smoke, name):
     initial.update({"pinned build": REVISION, "desktop first frame": "Rendered first frame", name: re.escape(heading)})
     if name == "code-listings.mtf":
         inline_attempt = initial[inline]
-        initial[inline] += r'|reparse range \d+\.\.\d+ for language "Moth Guest markdown-inline"'
+        # Cold discovery can log the paragraph before the inline grammar has
+        # loaded. The saved warm-up edit below must still produce its real range.
+        initial[inline] = re.escape(
+            "parse step depth:2, range:(5, 4)..(6, 27), language:Moth Guest markdown-inline"
+        )
     retained = layers | {description: re.escape(fragment) for description, fragment in includes.items()}
     committed = {description: r"existing layer\. " + pattern for description, pattern in retained.items()}
     env = dict(os.environ, HOME=str(home), ZED_STATELESS="1", ZED_LOG="language::syntax_map=trace")

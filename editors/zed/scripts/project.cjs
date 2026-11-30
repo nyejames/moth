@@ -3,12 +3,13 @@ const fs = require("node:fs");
 const { devNull } = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { sourceRoots, checkAbi } = require("../../tree-sitter-moth/scripts/build.cjs");
+const { sourceRoots, checkAbi, treeSitterNotice } = require("../../tree-sitter-moth/scripts/build.cjs");
 const { materializeQueries, projectHighlightRoles } = require("./queries.cjs");
 
 const zedRoot = path.resolve(__dirname, "..");
 const repositoryRoot = path.resolve(zedRoot, "../..");
 const sharedPath = "editors/tree-sitter-moth";
+const zedPath = "editors/zed";
 const roots = new Set(["moth", "mtf", "mon"]);
 const gitEnv = {
     ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
@@ -77,7 +78,10 @@ async function projectParsers(registry, grammarPath, archiveCache, work, grammar
             fs.renameSync(parser, path.join(destination, "parser.generated.inc"));
             fs.writeFileSync(parser, `#define tree_sitter_${entry.symbol} tree_sitter_${grammar}\n#include "parser.generated.inc"\n`);
             if (owner === id) {
-                copyAsset(path.join(source, "LICENSE"), path.join(grammarRepo, packagePath, "LICENSE"));
+                const license = path.join(source, "LICENSE");
+                copyAsset(license, path.join(grammarRepo, packagePath, "LICENSE"));
+                // The extension also distributes the external highlight queries.
+                copyAsset(license, path.join(extensionPath, "licenses", `${owner}.txt`));
                 for (const file of entry.sourceFiles ?? []) {
                     copyAsset(path.join(source, file), path.join(grammarRepo, packagePath, file));
                 }
@@ -121,6 +125,7 @@ async function main() {
         const work = fs.mkdtempSync(path.join(output, ".stage-"));
         const snapshot = path.join(work, "snapshot");
         const grammarPath = path.join(snapshot, sharedPath);
+        const zedSource = path.join(snapshot, zedPath);
         const archive = path.join(work, "source.tar");
         // Local info/attributes can change git archive even without global attributes.
         const archiveRepo = path.join(work, "archive.git");
@@ -128,7 +133,8 @@ async function main() {
         fs.writeFileSync(path.join(archiveRepo, "objects/info/alternates"), `${objects}\n`);
         fs.mkdirSync(snapshot);
         run("git", [...gitAttributes, "archive", "--format=tar", "--output", archive, commit, "--", "LICENSE",
-            ...["grammars", "common/scanner.h", "query-src", "runtime/registry.json"].map((file) => `${sharedPath}/${file}`),
+            ...["grammars", "common/scanner.h", "query-src", "runtime/registry.json", treeSitterNotice].map(file => `${sharedPath}/${file}`),
+            `${zedPath}/extension.toml`, `${zedPath}/languages`, `${zedPath}/queries`,
         ], archiveRepo, gitEnv);
         run("tar", ["-xf", archive, "-C", snapshot]);
 
@@ -136,22 +142,22 @@ async function main() {
         const extensionPath = path.join(output, "extension");
         fs.mkdirSync(grammarRepo);
         fs.mkdirSync(extensionPath);
-        for (const file of ["common/scanner.h", "runtime/registry.json"]) {
+        for (const file of ["common/scanner.h", "runtime/registry.json", treeSitterNotice]) {
             copyAsset(path.join(grammarPath, file), path.join(grammarRepo, file));
         }
         fs.cpSync(path.join(grammarPath, "query-src"), path.join(grammarRepo, "query-src"), { recursive: true });
         for (const destination of [grammarRepo, extensionPath]) {
             copyAsset(path.join(snapshot, "LICENSE"), path.join(destination, "LICENSE"));
         }
-        fs.cpSync(path.join(zedRoot, "languages"), path.join(extensionPath, "languages"), { recursive: true });
+        fs.cpSync(path.join(zedSource, "languages"), path.join(extensionPath, "languages"), { recursive: true });
         const registry = JSON.parse(fs.readFileSync(path.join(grammarPath, "runtime/registry.json"), "utf8"));
         const archiveCache = path.join(repositoryRoot, sharedPath, "build/cache");
         const registrations = await projectParsers(registry, grammarPath, archiveCache, work, grammarRepo, extensionPath);
-        await materializeQueries(extensionPath, grammarPath, registry);
+        await materializeQueries(extensionPath, grammarPath, path.join(zedSource, "queries"), registry);
 
         const revision = commitProjection(grammarRepo, commit);
         const repository = pathToFileURL(grammarRepo).href;
-        const metadata = fs.readFileSync(path.join(zedRoot, "extension.toml"), "utf8");
+        const metadata = fs.readFileSync(path.join(zedSource, "extension.toml"), "utf8");
         const manifest = registrations.map(({ grammar, parserPath }) => [
             `[grammars.${grammar}]`,
             `repository = ${JSON.stringify(repository)}`,

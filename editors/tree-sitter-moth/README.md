@@ -34,11 +34,14 @@ Build the portable parser inventory and check native/Wasm parity:
 
 ```sh
 npm run build:native
+node --test tests/native-install.test.cjs
 npm run build:wasm
 npm run test:runtime
 ```
 
 Use the same local CLI and a native C toolchain for `build:native`, and activate Emscripten SDK 4.0.21 for `build:wasm`. Both build the same generated sources. The first-party parsers use ABI 14. The registry records exact third-party ABIs and licences. Libraries and modules land in ignored `build/native/` and `build/wasm/`. Queries and licence notices are in `build/queries/` and `build/licenses/`. The first build needs `tar` and network access to the npm registry for the verified source archives. The parity harness runs on macOS or Linux and needs access to `codeload.github.com` the first time to fetch the pinned C runtime. It tests actual guest syntax, source ranges and edit replay.
+
+The native install test checks that Neovim and Emacs preserve the project and dependency notices and reject intact assets built against different scanner sources.
 
 Track generated first-party C, metadata and portable queries, not binaries. Edit the grammar and query fragments, then regenerate. An individual build command accepts parser IDs after `--`, for example `npm run build:wasm -- html css`.
 

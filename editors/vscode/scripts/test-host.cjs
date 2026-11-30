@@ -35,28 +35,37 @@ function runHost(bin, args, env, logPath) {
 }
 
 async function main() {
+    const args = process.argv.slice(2);
+    const manual = args.length === 1 && args[0] === "--manual";
+    if (args.length && !manual) throw new Error("Usage: node scripts/test-host.cjs [--manual]");
     if (process.platform === "win32") {
-        throw new Error("The isolated desktop host test does not yet support the Windows Code launcher.");
+        throw new Error("The isolated desktop launcher does not yet support Windows.");
     }
     const root = path.join(__dirname, "..");
     const vsix = path.join(root, "moth-development.vsix");
     if (!fs.existsSync(vsix)) throw new Error("Run npm run package:dev before the host test.");
-    const { bin, extensions } = codeInstallation();
-    // Launch the editor itself so a timeout can stop this isolated process,
-    // not just the CLI wrapper that asked macOS to open it.
+    const { extensions } = codeInstallation();
     const app = path.dirname(extensions);
     const desktop = path.resolve(app, process.platform === "darwin" ? "../../MacOS/Code" : "../../code");
-    const profile = fs.mkdtempSync(path.join(os.tmpdir(), "moth-vscode-"));
+    const product = JSON.parse(fs.readFileSync(path.join(app, "product.json"), "utf8"));
+    if ("target" in product) throw new Error("Use a stock VS Code installation that supports portable mode.");
+
+    const profile = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "moth-vscode-"));
+    let keepProfile = false;
     try {
         const userData = path.join(profile, "user-data");
         const user = path.join(userData, "User");
-        const harness = path.join(profile, "harness");
+        const isolate = ["--user-data-dir", userData, "--extensions-dir", path.join(profile, "extensions"),
+            "--use-inmemory-secretstorage"];
+        // Pinned Code gives an existing VSCODE_PORTABLE path priority over both
+        // adjacent portable data and --user-data-dir. It also moves argv.json
+        // and shared data into this directory instead of reading the user's home.
+        const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+            !/^(VSCODE_|ELECTRON_|NODE_OPTIONS$|NODE_PATH$|NODE_REPL_EXTERNAL_MODULE$)/.test(name)));
+        env.VSCODE_PORTABLE = profile;
+
         fs.mkdirSync(user, { recursive: true });
-        fs.mkdirSync(harness);
-        fs.writeFileSync(path.join(harness, "package.json"), JSON.stringify({
-            name: "installed-moth-test", publisher: "moth-test", version: "0.0.0",
-            engines: { vscode: "^1.148.0" },
-        }));
+        const windowArgs = [...isolate, "--new-window", "--skip-welcome", "--skip-release-notes", "--locale=en"];
         fs.writeFileSync(path.join(user, "settings.json"), JSON.stringify({
             "telemetry.telemetryLevel": "off",
             "chat.disableAIFeatures": true,
@@ -69,19 +78,37 @@ async function main() {
             "editor.minimap.enabled": false,
             "editor.wordWrap": "off",
         }));
-        const isolate = ["--user-data-dir", userData, "--extensions-dir", path.join(profile, "extensions")];
-        const env = { ...process.env };
-        delete env.VSCODE_IPC_HOOK_CLI;
-        delete env.ELECTRON_RUN_AS_NODE;
-        execFileSync(bin, [...isolate, "--install-extension", vsix], { env, stdio: "inherit" });
+        // Enter the pinned app's CLI directly in Electron's Node mode, not a
+        // shell launcher that can forward to an existing Code session.
+        execFileSync(desktop, [path.join(app, "out", "cli.js"), ...isolate, "--install-extension", vsix],
+            { env: { ...env, ELECTRON_RUN_AS_NODE: "1" }, stdio: "inherit" });
+        if (manual) {
+            const sample = path.join(profile, "mixed-templates.mtf");
+            fs.copyFileSync(path.join(root, "..", "tests", "fixtures", "mixed-templates.mtf"), sample);
+            // A full app relaunch can outlive the process we start here.
+            keepProfile = true;
+            console.log(`Private VS Code profile: ${profile}`);
+            console.log("Delete this directory only after quitting the isolated Code instance and any relaunched copies.");
+            execFileSync(desktop, [...windowArgs, sample], { env, stdio: "inherit" });
+            return;
+        }
+
+        const harness = path.join(profile, "harness");
+        fs.mkdirSync(harness);
+        fs.writeFileSync(path.join(harness, "package.json"), JSON.stringify({
+            name: "installed-moth-test", publisher: "moth-test", version: "0.0.0",
+            engines: { vscode: "^1.148.0" }, main: "./index.cjs",
+        }));
+        fs.writeFileSync(path.join(harness, "index.cjs"), "exports.activate = context => context.globalStorageUri;\n");
         const port = await debugPort();
         const receipt = path.join(profile, "host-result.txt");
         const log = path.join(profile, "host.log");
         try {
-            await runHost(desktop, [...isolate, "--new-window", "--skip-welcome", "--skip-release-notes", "--locale=en",
+            await runHost(desktop, [...windowArgs,
                 "--verbose", "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${port}`,
                 `--extensionDevelopmentPath=${harness}`, `--extensionTestsPath=${path.join(root, "tests", "host", "installed.cjs")}`,
-            ], { ...env, MOTH_VSCODE_INSPECT_PORT: String(port), MOTH_VSCODE_HOST_RECEIPT: receipt }, log);
+            ], { ...env, MOTH_VSCODE_TEST_PROFILE: profile, MOTH_VSCODE_INSPECT_PORT: String(port),
+                MOTH_VSCODE_HOST_RECEIPT: receipt }, log);
             if (!fs.existsSync(receipt)) throw new Error("VS Code exited without completing the installed extension tests.");
             const result = fs.readFileSync(receipt, "utf8");
             if (!result.startsWith("Installed VSIX:")) throw new Error("VS Code did not complete the installed extension tests.");
@@ -91,7 +118,7 @@ async function main() {
             throw error;
         }
     } finally {
-        fs.rmSync(profile, { recursive: true, force: true });
+        if (!keepProfile) fs.rmSync(profile, { recursive: true, force: true });
     }
 }
 

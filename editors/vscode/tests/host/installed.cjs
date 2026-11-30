@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const vscode = require("vscode");
@@ -162,11 +162,24 @@ async function testSourceEditing() {
 }
 
 async function run() {
+    const profile = process.env.MOTH_VSCODE_TEST_PROFILE;
+    assert.ok(profile, "expected a private VS Code profile");
+    const harnessId = "moth-test.installed-moth-test";
+    const harness = vscode.extensions.getExtension(harnessId);
+    assert.ok(harness, "private VS Code test harness");
+    // Read the storage location reported by the running host before any
+    // ConfigurationTarget.Global updates.
+    const storage = await harness.activate();
+    assert.equal(storage.fsPath, path.join(profile, "user-data", "User", "globalStorage", harnessId),
+        "VS Code selected the private user data directory");
+
     const directory = mkdtempSync(path.join(os.tmpdir(), "moth-host-documents-"));
     let inspector;
     try {
         const installed = vscode.extensions.getExtension("Nye.moth-highligher");
         assert.ok(installed, "locally installed development VSIX");
+        assert.equal(path.dirname(realpathSync(installed.extensionPath)), path.join(profile, "extensions"),
+            "VS Code loaded the VSIX from the private extensions directory");
         await installed.activate();
         assert.ok(installed.isActive);
         const open = (name, text) => {
@@ -247,6 +260,7 @@ async function run() {
         const observations = await testInspection(reopened, source, mon, raw, probes, inspector);
         writeFileSync(process.env.MOTH_VSCODE_HOST_RECEIPT,
             ["Installed VSIX: all formats, guest highlighting, incremental reopen and structural providers passed.",
+                "Profile isolation: host reported private user data and installed extension paths.",
                 ...observations, ""].join("\n"));
     } finally {
         inspector?.close();

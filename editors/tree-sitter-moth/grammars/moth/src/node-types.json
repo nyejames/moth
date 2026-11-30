@@ -2931,6 +2931,10 @@
             "named": true
           },
           {
+            "type": "catch_expression",
+            "named": true
+          },
+          {
             "type": "character",
             "named": true
           },
@@ -6048,6 +6052,10 @@
           },
           {
             "type": "cast_expression",
+            "named": true
+          },
+          {
+            "type": "catch_expression",
             "named": true
           },
           {

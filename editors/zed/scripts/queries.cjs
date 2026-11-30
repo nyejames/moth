@@ -128,9 +128,9 @@ function templateInjections(nodes, registry, language) {
     return `${queries.join("\n\n")}\n`;
 }
 
-async function materializeQueries(extensionPath, grammarPath, registry) {
+async function materializeQueries(extensionPath, grammarPath, queryPath, registry) {
     const languagePath = path.join(extensionPath, "languages");
-    const local = name => fs.readFile(path.join(__dirname, "../queries", name), "utf8");
+    const local = name => fs.readFile(path.join(queryPath, name), "utf8");
     const genericListing = await local("generic-listing.scm");
     for (const [id, destinations] of Object.entries({
         moth: ["moth", "guest-moth"],

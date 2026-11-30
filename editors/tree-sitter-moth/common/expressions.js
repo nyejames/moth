@@ -162,7 +162,7 @@ function expressionList($, name, expression) {
     return seq(value, repeat(seq(typeComma($), value)));
 }
 
-function catchExpression($, protectedExpression) {
+function catchExpression($, protectedExpression, fallback) {
     return prec.right(seq(
         // Inside an argument, recover `catch` as a word instead of
         // manufacturing a closing parenthesis to start an outer handler.
@@ -172,7 +172,7 @@ function catchExpression($, protectedExpression) {
             $._inline_gap, token.immediate("|"),
         )),
         choice(
-            seq($._inline_gap, token.immediate("then"), $._inline_gap, expressionList($, "fallback", $._ordinary_expression)),
+            seq($._inline_gap, token.immediate("then"), $._inline_gap, fallback),
             field("handler", $.catch_body),
         ),
     ));
@@ -182,8 +182,10 @@ const catchRules = {
     // A direct propagation, even grouped, already handles its own result.
     // The compiler checks propagation nested inside other operands.
     _protected_expression: $ => choice($._noncall_expression, $._call_like),
-    catch_expression: $ => catchExpression($, $._protected_expression),
-    _constant_cast_catch: $ => catchExpression($, $.cast_expression),
+    catch_expression: $ => catchExpression($, $._protected_expression, expressionList($, "fallback", $._ordinary_expression)),
+    // A constant or typed default receives one value. A following comma
+    // in a member list starts the next declaration, not another fallback.
+    _constant_cast_catch: $ => catchExpression($, $.cast_expression, field("fallback", $._ordinary_expression)),
 };
 
 // A dot after `~place` may extend the place or begin the final method suffix.

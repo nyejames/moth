@@ -71,10 +71,56 @@ local function projected(buf, child)
   return bodies
 end
 
+local html, css = 'moth_guest_html', 'moth_guest_css'
+local markdown = 'moth_guest_moth_markdown'
+local listing_markdown, listing_inline = 'moth_guest_markdown', 'moth_guest_markdown_inline'
+local listings_fixture = vim.fs.joinpath(fixtures, 'code-listings.mtf')
+local mixed_fixture = vim.fs.joinpath(fixtures, 'mixed-templates.mtf')
 local missing = arg[2]
+if missing == 'syntax-default' then
+  eq(1, vim.g.syntax_on, 'normal startup enabled syntax')
+  parse(open(mixed_fixture, 'mtf'), 'moth_template')
+  return
+elseif missing == 'syntax-off' then
+  eq(nil, vim.g.syntax_on, 'startup honours syntax off')
+  local hook_calls, loader_calls = 0, 0
+  api.nvim_create_autocmd('Syntax', {
+    pattern = 'moth_test_hook',
+    callback = function() hook_calls = hook_calls + 1 end,
+  })
+  api.nvim_create_autocmd('SourcePre', {
+    pattern = '*/syntax/synload.vim',
+    callback = function() loader_calls = loader_calls + 1 end,
+  })
+  local buf = api.nvim_get_current_buf()
+  vim.bo[buf].syntax = 'moth_test_hook'
+  vim.bo[buf].spelloptions = 'camel'
+  api.nvim_buf_set_lines(buf, 0, -1, false, { 'display |this Label| -> String {', 'return "x"', '}' })
+  vim.bo[buf].shiftwidth = 2
+  vim.bo[buf].filetype = 'moth'
+  vim.cmd('normal! gg=G')
+  eq('  return "x"', api.nvim_buf_get_lines(buf, 1, 2, false)[1], 'syntax off preserves native indentation')
+  assert(not ts.highlighter.active[buf], 'syntax off did not prevent automatic highlighting')
+  eq(nil, vim.g.syntax_on, 'attach changed global syntax state')
+  eq(0, loader_calls, 'attach sourced the global syntax loader')
+  eq('moth_test_hook', vim.bo[buf].syntax, 'attach changed the local syntax option')
+  eq('camel', vim.bo[buf].spelloptions, 'attach changed the local spell options')
+  local before = hook_calls
+  api.nvim_exec_autocmds('Syntax', { pattern = 'moth_test_hook' })
+  eq(before + 1, hook_calls, 'attach removed the user Syntax hook')
+  vim.bo[buf].filetype = 'text'
+  eq('', vim.bo[buf].indentexpr, 'syntax-off filetype cleanup removes Moth indentation')
+  return
+end
+
+-- The isolated -u NONE harness deliberately enables syntax for colour tests.
+vim.cmd('syntax on')
 if missing then
   local notified = {}
-  vim.notify = function(message) notified[#notified + 1] = message end
+  vim.notify = function(message, level)
+    eq(vim.log.levels.WARN, level, 'missing asset notification level')
+    notified[#notified + 1] = message
+  end
   if missing == 'guest' then
     assert(require('moth.parsers').load('moth_template'))
     local custom = api.nvim_create_buf(false, true)
@@ -84,34 +130,82 @@ if missing then
     vim.bo[custom].filetype = 'mtf'
     parser:parse(true)
     assert(not vim.wait(100, function() return #notified > 0 end), 'warned about a guest ignored by the active query')
+  elseif missing == 'guest-query-invalid' then
+    local healthy = scratch('.mtf', { '[$html:<p>healthy</p>]' })
+    parse(healthy, 'moth_template')
+    assert(has_capture(healthy, 0, 8, html), 'bundled HTML query was not healthy')
+    ts.query.set(html, 'highlights', '(moth_test_no_such_node) @tag')
   end
-  local buf = open(vim.fs.joinpath(fixtures, 'mixed-templates.mtf'), 'mtf')
+  local buf = open(mixed_fixture, 'mtf')
   if missing == 'root' then
     assert(not ts.highlighter.active[buf], 'missing root activated a highlighter')
-  elseif missing == 'guest' then
+  elseif missing == 'guest' or missing == 'guest-query-missing' or missing == 'guest-query-invalid' then
     local parser = parse(buf, 'moth_template')
-    assert(not parser:children().moth_guest_html, 'unexpected fallback to an unrelated HTML parser')
-    assert(parser:children().moth_guest_css and parser:children().moth_guest_moth_markdown, 'missing HTML disabled another guest')
+    eq(missing == 'guest-query-missing', parser:children()[html] ~= nil,
+      'only a load or query error prevents HTML injection')
+    assert(not has_capture(buf, 1, 8, html), 'unavailable HTML query still colours a tag')
+    assert(parser:children()[css] and parser:children()[markdown], 'unavailable HTML disabled another guest')
+    assert(has_capture(buf, 1, 54, 'moth_template', 'variable'), 'unavailable HTML disabled root colour')
+    assert(has_capture(buf, 3, 15, css), 'unavailable HTML disabled CSS colour')
   elseif missing == 'manifest' then
     local parser = parse(buf, 'moth_template')
     assert(not parser:children().moth_guest_html, 'private guest cannot load safely with no manifest')
   else
     error('unknown missing asset lane')
   end
-  assert(vim.wait(1000, function() return #notified > 0 end), 'no missing parser message')
+  assert(vim.wait(1000, function() return #notified > 0 end), 'no missing asset warning')
   local message = table.concat(notified, '\n')
-  local expected = { root = 'moth_template', guest = 'html', manifest = 'parsers.json' }
+  local expected = { root = 'moth_template', guest = html, manifest = 'parsers.json',
+    ['guest-query-missing'] = 'no effective query found', ['guest-query-invalid'] = 'moth_test_no_such_node' }
   assert(message:find(expected[missing], 1, true), message)
-  if missing == 'guest' then eq(1, #notified, 'multiple HTML bodies warn once') end
+  if missing == 'guest' or missing:find('guest-query', 1, true) then
+    eq(1, #notified, 'multiple HTML bodies warn once')
+  end
+  if missing:find('guest-query', 1, true) then
+    assert(message:find('highlights query', 1, true), message)
+    assert(message:find('queries/' .. html .. '/highlights.scm', 1, true), message)
+  end
   assert(message:find('install', 1, true), 'missing remedy: ' .. message)
+  if missing == 'guest-query-missing' then
+    local html_rgb = 0x2c99ff
+    api.nvim_set_hl(0, '@tag.' .. html, { fg = html_rgb })
+    vim.cmd.redraw({ bang = true })
+    api.nvim__inspect_cell(1, 1, 8)
+    vim.cmd.redraw({ bang = true })
+    local cell = api.nvim__inspect_cell(1, 1, 8)
+    eq('a', cell[1], 'first rendered byte of article tag')
+    assert(cell[2].foreground ~= html_rgb, 'missing HTML query still renders a tag colour')
+
+    local listing = open(listings_fixture, 'mtf')
+    local parser = parse(listing, 'moth_template')
+    local block = assert(parser:children()[listing_markdown], 'missing query disabled Markdown block parsing')
+    assert(block:children()[listing_inline], 'missing query disabled the healthy inline child')
+    assert(not has_capture(listing, 3, 3, listing_markdown), 'missing query still colours a Markdown heading')
+    assert(has_capture(listing, 6, 15, listing_inline, 'markup.raw'), 'missing block query disabled inline code colour')
+    assert(vim.wait(1000, function() return #notified >= 2 end), 'no missing Markdown highlights warning')
+    eq(2, #notified, 'one missing HTML and one missing Markdown highlights warning')
+    assert(notified[2]:find('queries/' .. listing_markdown .. '/highlights.scm', 1, true), notified[2])
+
+    local predicate = 'moth-test-unregistered?'
+    ts.query.set(html, 'highlights', ('((tag_name) @test.html_override (#not-%s @test.html_override))'):format(predicate))
+    local invalid = scratch('.mtf', { '[$html:<p>invalid override</p>]' })
+    local invalid_parser = parse(invalid, 'moth_template')
+    assert(not invalid_parser:children()[html], 'query with an unregistered handler still injected')
+    assert(vim.wait(1000, function() return #notified >= 3 end), 'missing-query warning hid invalid override warning')
+    eq(3, #notified, 'unregistered handler warns once')
+    assert(notified[3]:find('no registered handler for #not-' .. predicate, 1, true), notified[3])
+
+    ts.query.add_predicate(predicate, function() return false end)
+    local override = scratch('.mtf', { '[$html:<p>override</p>]' })
+    parse(override, 'moth_template')
+    assert(has_capture(override, 0, 8, html, 'test.html_override'), 'registering the handler did not restore HTML colour')
+  end
   print('Neovim missing ' .. missing .. ': ' .. message)
   return
 end
 
-local html, css = 'moth_guest_html', 'moth_guest_css'
-local markdown = 'moth_guest_moth_markdown'
 local moth = require('moth')
-local buf = open(vim.fs.joinpath(fixtures, 'mixed-templates.mtf'), 'mtf')
+local buf = open(mixed_fixture, 'mtf')
 local parser = parse(buf, 'moth_template')
 eq({
   '1:7–1:23 1:35–1:53 1:60–1:69 1:76–1:81 1:142–1:152',
@@ -351,13 +445,11 @@ vim.opt_local.spelloptions:append('camel')
 vim.bo[mon].filetype = 'text'
 assert(not ts.highlighter.active[mon], 'filetype change leaked the original highlighter')
 eq('camel', vim.bo[mon].spelloptions, 'filetype cleanup preserves a later spell setting')
-vim.cmd('syntax on')
 vim.bo[mon].syntax = 'vim'
 vim.cmd.bunload({ args = { tostring(mon) }, bang = true })
 assert(not api.nvim_buf_is_loaded(mon), 'fixture did not unload the switched buffer')
 eq('camel', vim.bo[mon].spelloptions, 'a stale native detach callback must not reset spelloptions')
 eq('vim', vim.bo[mon].syntax, 'a stale native detach callback must not reset syntax')
-vim.cmd('syntax off')
 api.nvim_buf_delete(indented, { force = true })
 assert(not ts.highlighter.active[indented], 'wiped buffer leaked a highlighter')
 assert(ts.highlighter.active[buf], 'cleanup affected another loaded buffer')
@@ -390,22 +482,50 @@ eq('# %s', vim.bo[override].commentstring, 'pre-existing user commentstring')
 vim.bo[override].filetype = 'text'
 assert(vim.bo[override].preserveindent, 'filetype cleanup overwrote a user preserveindent setting')
 
--- Neovim holds loaded library symbols until exit. Each negative lane gets
--- a fresh editor and omits only its selected runtime asset.
+-- Use fresh hosts for startup settings and for unavailable assets. A loaded
+-- parser library stays resident until the editor exits.
 local script = debug.getinfo(1, 'S').source:sub(2)
+local function test_child(child_runtime, lane, startup)
+  local command = { vim.v.progpath, '--headless', '-i', 'NONE', '-n' }
+  vim.list_extend(command, startup or { '-u', 'NONE' })
+  vim.list_extend(command, { '-l', script, child_runtime, lane })
+  local result = vim.system(command, { text = true }):wait(3000)
+  assert(result.code == 0, lane .. ': ' .. result.stderr)
+end
+local prepend_runtime = ('lua vim.opt.runtimepath:prepend(%q)'):format(runtime)
+test_child(runtime, 'syntax-default', { '--clean', '--cmd', prepend_runtime })
+test_child(runtime, 'syntax-off', { '--clean', '--cmd', prepend_runtime, '--cmd', 'syntax off' })
+test_child(runtime, 'guest-query-invalid')
+
 local manifest = vim.fs.joinpath(runtime, 'lua/moth/parsers.json')
 local assets = vim.json.decode(table.concat(vim.fn.readfile(manifest), '\n'))
-for _, lane in ipairs({ { 'root', 'moth_template' }, { 'guest', 'moth_guest_html' }, { 'manifest' } }) do
+for _, lane in ipairs({
+  { 'root', 'moth_template' }, { 'guest', html }, { 'manifest' }, { 'guest-query-missing' },
+}) do
   local degraded = vim.fn.tempname()
   assert(vim.uv.fs_mkdir(degraded, 448))
   local ok, failure = pcall(function()
-    for _, dir in ipairs({ 'ftdetect', 'ftplugin', 'queries' }) do
+    for _, dir in ipairs({ 'ftdetect', 'ftplugin' }) do
       assert(vim.uv.fs_symlink(vim.fs.joinpath(runtime, dir), vim.fs.joinpath(degraded, dir)))
+    end
+    local queries = vim.fs.joinpath(runtime, 'queries')
+    local projected_queries = vim.fs.joinpath(degraded, 'queries')
+    if lane[1] == 'guest-query-missing' then
+      assert(vim.fn.mkdir(projected_queries, 'p') == 1)
+      for name, kind in vim.fs.dir(queries, { depth = 2 }) do
+        if kind == 'directory' then
+          assert(vim.uv.fs_mkdir(vim.fs.joinpath(projected_queries, name), 448))
+        elseif name ~= html .. '/highlights.scm' and name ~= listing_markdown .. '/highlights.scm' then
+          assert(vim.uv.fs_symlink(vim.fs.joinpath(queries, name), vim.fs.joinpath(projected_queries, name)))
+        end
+      end
+    else
+      assert(vim.uv.fs_symlink(queries, projected_queries))
     end
     local binary_dir = vim.fs.joinpath(degraded, 'parser')
     assert(vim.uv.fs_mkdir(binary_dir, 448))
     local omitted = lane[2] and assert(vim.iter(assets):find(function(entry) return entry.lang == lane[2] end)).path
-    if not omitted then
+    if lane[1] == 'manifest' then
       local modules = vim.fs.joinpath(degraded, 'lua', 'moth')
       assert(vim.fn.mkdir(modules, 'p') == 1)
       for name in vim.fs.dir(vim.fs.dirname(manifest)) do
@@ -422,9 +542,7 @@ for _, lane in ipairs({ { 'root', 'moth_template' }, { 'guest', 'moth_guest_html
         assert(vim.uv.fs_symlink(vim.fs.joinpath(installed, name), vim.fs.joinpath(binary_dir, name)))
       end
     end
-    local result = vim.system({ vim.v.progpath, '--headless', '-u', 'NONE', '-i', 'NONE', '-n', '-l', script, degraded, lane[1] },
-      { text = true }):wait(3000)
-    assert(result.code == 0, result.stderr)
+    test_child(degraded, lane[1])
   end)
   vim.fn.delete(degraded, 'rf')
   assert(ok, failure)

@@ -59,6 +59,39 @@ stop |message String| -> ! { abort(message) }
     body: (statement_block (call callee: (identifier) arguments: (arguments (identifier))))))
 
 ==================
+Typed defaults accept cast recovery without consuming the next member
+==================
+sample |count I32 = cast "42" catch then 0, label String| {}
+Counter = |count I32 = cast "42" catch then 0, step I32|
+Reading = { Sample |count I32 = cast "42" catch then 0, label String| }
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier)
+      parameters: (parameters
+        (parameter name: (identifier) type: (type_name (builtin_type))
+          default: (catch_expression protected: (cast_expression operand: (string)) fallback: (number)))
+        (parameter name: (identifier) type: (type_name (builtin_type)))))
+    body: (statement_block))
+  (struct_declaration name: (identifier) fields: (field_list
+    (field_declaration name: (identifier) type: (type_name (builtin_type))
+      default: (catch_expression protected: (cast_expression operand: (string)) fallback: (number)))
+    (field_declaration name: (identifier) type: (type_name (builtin_type)))))
+  (choice_declaration name: (identifier)
+    variant: (choice_variant name: (identifier) fields: (field_list
+      (field_declaration name: (identifier) type: (type_name (builtin_type))
+        default: (catch_expression protected: (cast_expression operand: (string)) fallback: (number)))
+      (field_declaration name: (identifier) type: (type_name (builtin_type)))))))
+
+==================
+A non-cast catch is not a typed default
+:error
+==================
+sample |count I32 = parse_count() catch then 0| {}
+---
+
+==================
 Nominal fields and nonempty choices use distinct delimiters
 ==================
 Counter = |

@@ -18,17 +18,15 @@ npm run test:host
 
 `npm run build` compiles the adapter and stages the shared Wasm parsers, queries and notices in `dist/`. `package:dev` runs that build and writes `moth-development.vsix`. After building, `npx --no-install vsce ls --tree` lists the proposed package contents. The VSIX also includes the locked Web Tree-sitter runtime and its MIT licence.
 
-A cold build needs `tar` and network access for the pinned grammar sources. The installed VSIX reads local assets. To keep the development build separate from an existing install, use a private desktop profile from `editors/vscode`:
+A cold build needs `tar` and network access for the pinned grammar sources. The installed VSIX reads local assets. From `editors/vscode`, open a copy of the mixed-template sample in a disposable desktop profile:
 
 ```sh
-profile="$PWD/../../tmp/vscode-moth"
-"${VSCODE_BIN:-code}" --user-data-dir "$profile/user-data" \
-  --extensions-dir "$profile/extensions" --install-extension "$PWD/moth-development.vsix"
-"${VSCODE_BIN:-code}" --user-data-dir "$profile/user-data" \
-  --extensions-dir "$profile/extensions" ../tests/fixtures/mixed-templates.mtf
+node scripts/test-host.cjs --manual
 ```
 
-`npm test` loads the actual grammars from desktop VS Code `1.148.0` (`661626d0e72f97806550790a98fb87116c9db825`). Set `VSCODE_BIN` to that installation's `code` CLI if the default isn't suitable. `test:static` needs no Code installation. `test:host` installs the VSIX into a fresh local profile and checks the three file types, public providers, editing and the native scope inspector. It needs a graphical desktop and has been run on macOS arm64. Linux, Windows, remote and web hosts aren't qualified. The Windows host-test launcher isn't supported yet.
+The launcher prints the temporary profile path and keeps it across relaunches. Quit the isolated Code instance and any relaunched copies before deleting that directory. Both install and launch use private user data and extensions, even if you run the command from a Code terminal or keep portable data next to the app.
+
+`npm test` loads the actual grammars from desktop VS Code `1.148.0` (`661626d0e72f97806550790a98fb87116c9db825`). Set `VSCODE_BIN` to the `code` CLI inside that stock installation if the default doesn't suit your setup. `test:static` needs no Code installation. `test:host` installs the VSIX in a fresh local profile and checks the three file types, public providers, editing and the native scope inspector. It needs a graphical desktop. The tested host is macOS arm64. Linux, Windows, remote and web hosts aren't qualified. The isolated launcher doesn't support Windows.
 
 ## What each highlighter owns
 

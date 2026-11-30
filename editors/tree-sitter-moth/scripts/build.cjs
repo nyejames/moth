@@ -8,12 +8,55 @@ const build = path.join(root, "build");
 const cache = path.join(build, "cache");
 const windows = process.platform === "win32";
 const cli = path.join(root, "node_modules", "tree-sitter-cli", windows ? "tree-sitter.exe" : "tree-sitter");
+const cliVersion = require("../package.json").devDependencies["tree-sitter-cli"];
+const projectLicense = "../../LICENSE";
+// The unmodified upstream LICENSE from Tree-sitter v0.25.10 (da6fe9beb4f7f67beb75914ca8e0d48ae48d6406).
+const treeSitterNotice = "licenses/tree-sitter.txt";
 
-function nativeAssetStamp(registry, id, library, query, notice) {
+function nativeAssetInputs(registry, id, staging) {
     const entry = registry[id];
-    const identity = [id, entry, registry[entry.source], registry[entry.queryBase]];
-    const hashes = [library, query, notice].map(bytes => createHash("sha256").update(bytes).digest("hex"));
-    return `${createHash("sha256").update(JSON.stringify([identity, hashes])).digest("hex")}\n`;
+    const owner = registry[entry.source ?? id];
+    const base = registry[entry.queryBase];
+    const localBase = base && !registry[base.source ?? entry.queryBase].package;
+    const files = new Map();
+    const read = (file) => files.set(file, fs.readFileSync(path.join(root, file)));
+    if (!owner.package) {
+        const srcPath = path.join(entry.grammarPath, "src");
+        const src = path.join(root, srcPath);
+        const dependencies = fs.readdirSync(src, { recursive: true, withFileTypes: true })
+            .filter(file => file.isFile() && /\.(?:c|h)$/.test(file.name))
+            .map(file => path.relative(root, path.join(file.parentPath, file.name)));
+        // The native CLI reads grammar.json to select the exported symbol. The
+        // project descriptor names scanner dependencies outside the src directory.
+        const descriptor = JSON.parse(fs.readFileSync(path.join(root, "tree-sitter.json"), "utf8"));
+        const grammar = descriptor.grammars.find(grammar => grammar.path === entry.grammarPath);
+        const sources = [path.join(srcPath, "grammar.json"), ...dependencies, ...(grammar["external-files"] ?? [])];
+        for (const file of sources) {
+            read(file);
+            if (staging) {
+                const destination = path.join(staging, file);
+                fs.mkdirSync(path.dirname(destination), { recursive: true });
+                fs.writeFileSync(destination, files.get(file));
+            }
+        }
+        read(entry.queryPath);
+    }
+    if (localBase) read(base.queryPath);
+    if (entry.queryExtension) read(entry.queryExtension);
+    if (!owner.package || localBase || entry.queryExtension) read(projectLicense);
+    read(treeSitterNotice);
+    return files;
+}
+
+function nativeAssetStamp(registry, id, library, query, notice, inputs = nativeAssetInputs(registry, id)) {
+    const entry = registry[id];
+    const base = registry[entry.queryBase];
+    // Checked archives already identify the complete guest source, including its dependencies.
+    const identity = [cliVersion, id, entry, registry[entry.source], base, registry[base?.source]];
+    const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+    const local = [...inputs.keys()].sort().map(file => [file.split(path.sep).join("/"), hash(inputs.get(file))]);
+    const hashes = [library, query, notice].map(hash);
+    return `${hash(JSON.stringify([identity, local, hashes]))}\n`;
 }
 
 function run(command, args, options, hint) {
@@ -125,9 +168,17 @@ async function buildAssets(mode, ids, registry, work) {
         const entry = registry[id];
         console.log(`${id}: build ${mode} (ABI ${entry.abi})`);
         const source = await sourceRoot(id);
-        const grammar = path.join(source, entry.grammarPath);
+        const local = source === root;
+        // Compile the same bytes recorded in the stamp, even if the checkout
+        // changes during the build. Guest inputs are already staged from verified tarballs.
+        const staging = mode === "native" && local ? path.join(work, "local", id) : undefined;
+        const inputs = mode === "native" ? nativeAssetInputs(registry, id, staging) : undefined;
+        const readAsset = (directory, file) => directory === root && inputs
+            ? inputs.get(file).toString("utf8")
+            : fs.readFileSync(path.join(directory, file), "utf8");
+        const grammar = path.join(staging ?? source, entry.grammarPath);
         checkAbi(grammar, entry);
-        if (mode === "wasm" && source !== root && !fs.existsSync(path.join(source, "tree-sitter.json"))) {
+        if (mode === "wasm" && !local && !fs.existsSync(path.join(source, "tree-sitter.json"))) {
             // The pinned CLI needs a project descriptor, but the explicit path selects the grammar.
             const owner = registry[entry.source ?? id];
             fs.writeFileSync(path.join(source, "tree-sitter.json"), JSON.stringify({
@@ -135,17 +186,19 @@ async function buildAssets(mode, ids, registry, work) {
                 metadata: { version: owner.version },
             }));
         }
-        const query = [fs.readFileSync(path.join(source, entry.queryPath), "utf8")];
-        const projectLicense = path.resolve(root, "../..", "LICENSE");
-        const notices = [fs.readFileSync(source === root ? projectLicense : path.join(source, "LICENSE"), "utf8")];
+        const query = [readAsset(source, entry.queryPath)];
+        const notices = new Set([readAsset(source, local ? projectLicense : "LICENSE")]);
         if (entry.queryBase) {
             const base = await sourceRoot(entry.queryBase);
-            query.push(fs.readFileSync(path.join(base, registry[entry.queryBase].queryPath), "utf8"));
-            notices.push(fs.readFileSync(path.join(base, "LICENSE"), "utf8"));
+            query.push(readAsset(base, registry[entry.queryBase].queryPath));
+            notices.add(readAsset(base, base === root ? projectLicense : "LICENSE"));
         }
         if (entry.queryExtension) {
-            query.push(fs.readFileSync(path.join(root, entry.queryExtension), "utf8"));
-            notices.push(fs.readFileSync(projectLicense, "utf8"));
+            query.push(readAsset(root, entry.queryExtension));
+            notices.add(readAsset(root, projectLicense));
+        }
+        if (local || fs.existsSync(path.join(grammar, "src/tree_sitter/parser.h"))) {
+            notices.add(readAsset(root, treeSitterNotice));
         }
 
         const filename = `tree-sitter-${id}.${suffix}`;
@@ -153,7 +206,7 @@ async function buildAssets(mode, ids, registry, work) {
         const queryName = `${id}.scm`;
         const notice = `${id}.txt`;
         const queryText = query.join("\n");
-        const noticeText = notices.join("\n");
+        const noticeText = [...notices].join("\n");
         fs.writeFileSync(path.join(work, queryName), queryText);
         fs.writeFileSync(path.join(work, notice), noticeText);
         // Otherwise ld uses the random staging path as the dylib's install name.
@@ -161,7 +214,7 @@ async function buildAssets(mode, ids, registry, work) {
         run(cli, ["build", ...(mode === "wasm" ? ["--wasm"] : []), "--output", output, grammar], { cwd: root, env: compilerEnv }, hint);
         const stamp = `${filename}.sha256`;
         if (mode === "native") {
-            fs.writeFileSync(path.join(work, stamp), nativeAssetStamp(registry, id, fs.readFileSync(output), queryText, noticeText));
+            fs.writeFileSync(path.join(work, stamp), nativeAssetStamp(registry, id, fs.readFileSync(output), queryText, noticeText, inputs));
         }
         fs.renameSync(output, path.join(build, mode, filename));
         fs.renameSync(path.join(work, queryName), path.join(build, "queries", queryName));
@@ -173,7 +226,6 @@ async function buildAssets(mode, ids, registry, work) {
 
 async function main() {
     const registry = require("../runtime/registry.json");
-    const cliVersion = require("../package.json").devDependencies["tree-sitter-cli"];
     const npmSetup = `Run npm ci in editors/tree-sitter-moth with the tree-sitter-cli@${cliVersion} install script enabled.`;
     const [mode, ...requested] = process.argv.slice(2);
     if (mode !== "native" && mode !== "wasm") {
@@ -215,7 +267,7 @@ async function main() {
     }
 }
 
-module.exports = { sourceRoots, checkAbi, nativeAssetStamp };
+module.exports = { sourceRoots, checkAbi, nativeAssetStamp, treeSitterNotice };
 
 if (require.main === module) {
     main().catch((error) => {

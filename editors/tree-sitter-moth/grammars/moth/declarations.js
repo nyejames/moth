@@ -39,7 +39,8 @@ const memberType = ($, type) => seq(
     ),
     field("type", type),
 );
-const defaultValue = $ => optional(seq(assign($), $._inline_gap, field("default", $._value)));
+const defaultValue = $ => optional(seq(assign($), $._inline_gap,
+    field("default", choice($._value, alias($._constant_cast_catch, $.catch_expression)))));
 
 function memberTail($, member) {
     const lineBreaks = repeat($._statement_break);

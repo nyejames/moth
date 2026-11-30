@@ -277,6 +277,32 @@ test("comparison operators capture the words and leave line comments separate", 
     ]);
 });
 
+test("bare producing equality does not capture a variant, but an explicit case does", (t) => {
+    const text = [
+        "compare |left String?, right String?| -> String {",
+        '    return if left is right then "yes" else "no"',
+        "}",
+        "describe |event WindowEvent| -> String {",
+        "    return if event is {",
+        '        case Opened: then "open"',
+        '        else: then "other"',
+        "    }",
+        "}",
+    ].join("\r\n");
+    const source = Buffer.from(text);
+    const roles = new Set(["constant.enum", "operator"]);
+    const condition = source.indexOf("if left is right");
+    const branch = source.indexOf('then "yes"');
+    const match = source.indexOf("if event is");
+    const captures = captureRanges(parserFixture(t, "moth"), text)
+        .filter(([role, start]) => roles.has(role) && ((start >= condition && start < branch) || start >= match));
+    assert.deepEqual(captures, [
+        namedRange(source, "operator", "is", condition),
+        namedRange(source, "operator", "is", match),
+        namedRange(source, "constant.enum", "Opened"),
+    ]);
+});
+
 test("signatures capture only authored pipes, separators and return markers", (t) => {
     const text = "arrêt || -> ! {}\r\n" +
         "mettre |pair Pair of A\u00a0, B, valeur I32| -> String , I32 {}";
