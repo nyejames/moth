@@ -33,11 +33,18 @@
         "mon"
       ],
       "highlights": "grammars/mon/queries/highlights.scm"
+    },
+    {
+      "name": "moth_markdown",
+      "camelcase": "MothMarkdown",
+      "scope": "text.moth-markdown",
+      "path": "grammars/moth-markdown",
+      "highlights": "grammars/moth-markdown/queries/highlights.scm"
     }
   ],
   "metadata": {
     "version": "0.0.0",
-    "description": "Moth, Moth template and MON syntax parsers",
+    "description": "Moth, Moth template, MON and internal Markdown syntax parsers",
     "authors": [
       {
         "name": "Moth contributors"

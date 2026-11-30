@@ -79,6 +79,28 @@ test("MTF formatter mode edits agree with fresh native and Wasm trees", (t) => {
     ], /\(template_text\b/);
 });
 
+test("Markdown anchor and reference edits agree with fresh native and Wasm trees", (t) => {
+    const original = Buffer.from("## Café🦋 @#intro\r\n`before [] after`\r\n@/route\r\n (Label)\r\n\r\n@/other (Title\n1)\u2000 tail");
+    const anchor = original.indexOf("[]") + 1;
+    const closer = original.indexOf("`\r\n");
+    const lineBreak = original.indexOf("\r\n", original.indexOf("@/route"));
+    const label = original.indexOf(")");
+    const unicodeSeparator = original.indexOf("\u2000");
+    assertReplay(parserFixture(t, "moth-markdown"), original, [
+        [anchor, 1, "", 0],
+        [anchor, 0, "]", 0],
+        [closer, 1, "", 0],
+        [closer, 0, "`", 0],
+        [label, 1, "", 0],
+        [label, 0, ")", 0],
+        [lineBreak, 0, "\r\n", 0],
+        [lineBreak, 2, "", 0],
+        // Delete just the last UTF-8 byte that changed the speculative list marker.
+        [unicodeSeparator + 2, 1, "", 0],
+        [unicodeSeparator, 2, "\u2000", 0],
+    ], /\(heading\b/);
+});
+
 function assertReplay(fixture, original, steps, survivingNode) {
     const parse = (wasm, expectedStatus, edits = []) => {
         const args = wasm ? ["--wasm"] : [];

@@ -24,6 +24,13 @@ function parserFixture(t, language) {
     return {
         sourcePath,
         write: (source) => writeFileSync(sourcePath, source),
+        buildWasm() {
+            const output = path.join(directory, `tree-sitter-${language}.wasm`);
+            const result = spawnSync(cli, ["build", "--wasm", "--output", output], options);
+            assert.ifError(result.error);
+            assert.equal(result.status, 0, result.stderr);
+            return output;
+        },
         run(command, ...args) {
             const result = spawnSync(cli, [command, "--config-path", configPath, ...args], options);
             assert.ifError(result.error);

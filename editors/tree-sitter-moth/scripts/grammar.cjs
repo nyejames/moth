@@ -36,6 +36,7 @@ try {
     materializeQuery("moth", "highlights", "common-highlights", "expression-highlights", "template-highlights", "moth-highlights");
     materializeQuery("mtf", "highlights", "common-highlights", "expression-highlights", "template-highlights");
     materializeQuery("mon", "highlights", "common-highlights", "mon-highlights");
+    materializeQuery("moth-markdown", "highlights", "markdown-highlights");
 
     // The per-grammar fallback does not track the shared scanner header in its cache.
     // Isolate the CLI's separate rebuild locks too, or it can skip a fresh build.
@@ -43,7 +44,7 @@ try {
     const cacheHome = process.platform === "win32" ? "LOCALAPPDATA" : "XDG_CACHE_HOME";
     const env = testLibDir ? { ...process.env, TREE_SITTER_LIBDIR: testLibDir, [cacheHome]: testLibDir } : undefined;
     const args = action === "generate" ? ["generate", "--abi", "14"] : ["test"];
-    for (const language of ["moth", "mtf", "mon"]) {
+    for (const language of ["moth", "mtf", "mon", "moth-markdown"]) {
         console.log(language + ": " + action);
         const result = spawnSync(cli, args, {
             cwd: path.join(root, "grammars", language),

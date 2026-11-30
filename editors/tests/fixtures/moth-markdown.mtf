@@ -1,0 +1,59 @@
+# One @#Café42
+## Two
+### Three
+#### Four
+##### Five
+###### Six
+####### Seven is plain text
+
+@#Δelta_2 A paragraph with **bold**, *italic*, and `@#code-marker @/ignored (Not a link)`.
+It continues on a second line.
+
+- Parent @#list-item
+  1. Nested ordered
+  2) Nested ordered again
+    + Nested bullet
+    * Another bullet
+- Sibling
+
+@./missing-page (Relative), @/missing-route (Site), @https://example.invalid/missing (Absolute), @#not-defined (Fragment).
+@./labels (A label with @#label-marker).
+@../one-break
+ (One break).
+
+@./unlabelled and @bogus (Bad target), prefix@#embedded and @./joined(No separator).
+@#empty ()
+
+@#unclosed (Missing close
+
+@./two-breaks
+
+(Two breaks).
+
+[commonmark](./not-moth) and <b>literal HTML</b> -- body text.
+| A | B |
+|---|---|
+| x | y |
+
+```text
+not a fence
+```
+Empty `` and repeated ``not code``; unmatched ` here.
+
+Multiline `not
+code` either.
+
+Dynamic `before [show(item)] ["[literal]"] after` and live [choose(fetch(item), "live")].
+
+Opaque `before [: code child] after`.
+
+Opaque **before [: strong child] after** and *before [: emphasis child] after*.
+
+@/expression-gap (Before [label_value] after).
+@/child-gap (Before [: label child] after).
+
+[$html:<span>**HTML override** [html_value]</span>
+[: **HTML child** [html_child_value]]]
+
+[$raw:**Raw override** [raw_value]
+[: *Raw child* [raw_child_value]]]
