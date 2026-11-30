@@ -14,6 +14,25 @@
 ["(" ")" "[" "]"] @punctuation.bracket
 "," @punctuation.delimiter
 "=" @operator
+(binary_expression operator: [(symbolic_operator) "is" "and" "or"] @operator)
+(comparison_operator ["is" "not"] @operator)
+(unary_expression operator: _ @operator)
+(exclusive_access operator: _ @operator)
+[(option_propagation "?" @operator) (error_propagation "!" @operator)]
+["copy" "cast"] @keyword
+(member name: (identifier) @variable.member)
+(call callee: [
+  (identifier) @function.call
+  (member name: (identifier) @function.call)
+  (qualified_reference name: (identifier) @function.call)
+])
+(named_argument name: (identifier) @property)
+(choice_expression type: (identifier) @type)
+(choice_expression variant: (identifier) @constructor arguments: (arguments))
+(choice_expression variant: (identifier) @constant.enum !arguments)
+(provider_path) @module
+[(file_path) (site_root_url)] @string.special.path
+["." "::"] @punctuation.delimiter
 (template_text) @string
 (note_body) @comment
 (formatter_directive ["$html" "$css" "$md" "$raw" "$escape_html"] @keyword.directive)
@@ -26,3 +45,19 @@
 (type_name (identifier) @type)
 ["#=" "~=" "#" "~"] @operator
 "$doc" @keyword.directive
+"catch" @keyword.exception
+"then" @keyword
+(catch_expression binding: (identifier) @variable.parameter)
+(binding name: (identifier) @constant type: (type_annotation "#"))
+(function_signature name: (identifier) @function)
+(parameters) @punctuation.bracket
+["{" "}" "|"] @punctuation.bracket
+(option_condition "is" @operator name: (identifier) @variable.parameter)
+(loop_bindings [(identifier) @variable.parameter])
+(if_header "if" @keyword.conditional)
+(loop_header ["loop" "to" "by"] @keyword.repeat)
+(optional_type operator: "?" @operator)
+(error_return_slot operator: "!" @operator)
+(never_return operator: "!" @operator)
+["->" "&"] @operator
+"of" @keyword.type

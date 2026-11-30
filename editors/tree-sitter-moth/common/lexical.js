@@ -5,6 +5,13 @@ const exponent = /e[+-]?[0-9](_?[0-9])*/;
 const identifier = /[_\p{Alphabetic}][_\p{Alphabetic}\p{N}]*/u;
 const codeExtras = $ => [/\p{White_Space}+/u, $.comment];
 const codeExternals = $ => [$.field_separator, $.map_separator, $._char_escape_quote];
+const mothExternals = $ => [
+    ...codeExternals($),
+    $._payload_open, $._block_open, $._statement_break,
+    $._sum_operator, $._product_operator, $._order_operator, $._power_operator,
+    $._negate, $._exclusive, $._site_root_url,
+    $._selection_gap, $._capture_open, $._inline_gap, $._path_member_dot,
+];
 const stringEscape = /\\["\\nrt]/;
 const charEscape = /\\['\\nrt]/;
 
@@ -43,4 +50,4 @@ function lexicalRules(mon = false) {
     };
 }
 
-module.exports = { codeExternals, codeExtras, identifier, lexicalRules };
+module.exports = { codeExternals, codeExtras, identifier, lexicalRules, mothExternals };

@@ -1,13 +1,20 @@
-// Shared expression subset for ordinary code and implicit template roots.
+// Shared source expressions and constructions for Moth and MTF.
 const { lexicalRules } = require("./lexical");
+const { expressionRules } = require("./expressions");
 const { recordRules } = require("./records");
 const { templateRules } = require("./templates");
+
+// The last item can end at EOF or at its enclosing delimiter.
+function statementLines($, item) {
+    const separator = $._statement_break;
+    return seq(repeat(choice(separator, seq(item, separator))), optional(item));
+}
 
 const mothRules = {
     ...lexicalRules(),
     ...recordRules,
     ...templateRules,
-    _value: $ => choice($._literal, $.identifier, $.record, $.construction),
+    ...expressionRules,
 };
 
-module.exports = { mothRules };
+module.exports = { mothRules, statementLines };

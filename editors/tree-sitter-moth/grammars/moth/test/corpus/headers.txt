@@ -1,0 +1,131 @@
+==================
+Control headers retain option captures, conditions and iteration roles
+==================
+if maybe_name is |name| { show(name) }
+if status is Ready {}
+loop active {}
+loop scanner.next_token() is |token| {}
+loop items by -2 |item, index| {}
+loop 10 to 0 by -2 |value| {}
+loop to & 10 {}
+---
+
+(source_file
+  (if_statement (if_header (option_condition (identifier) (identifier)))
+    (statement_block (call (identifier) (arguments (identifier)))))
+  (if_statement (if_header (binary_expression (identifier) (identifier))) (statement_block))
+  (loop_statement (loop_header (identifier)) (statement_block))
+  (loop_statement
+    (loop_header (option_condition (call (member (identifier) (identifier)) (arguments)) (identifier)))
+    (statement_block))
+  (loop_statement (loop_header (identifier) (number) (loop_bindings (identifier) (identifier))) (statement_block))
+  (loop_statement (loop_header (number) (number) (number) (loop_bindings (identifier))) (statement_block))
+  (loop_statement (loop_header (number)) (statement_block)))
+
+==================
+A statement block opener cannot follow a line comment and layout break
+==================
+if ready -- inline
+{}
+next = 3
+---
+
+(source_file
+  (ERROR (if_header (identifier)))
+  (comment)
+  (ERROR (UNEXPECTED '{'))
+  (binding (identifier) (number)))
+
+==================
+Braced catch preserves the protected expression, error binding and recovery value
+==================
+count I32 = cast text catch |err| {
+    io.warn(err.message)
+    fallback = 0
+    then fallback
+}
+next = 3
+---
+
+(source_file
+  (binding (identifier) (type_annotation (type_name (builtin_type)))
+    (catch_expression
+      (cast_expression (identifier))
+      (identifier)
+      (catch_body
+        (call (member (identifier) (identifier)) (arguments (member (identifier) (identifier))))
+        (binding (identifier) (number))
+        (then_statement (identifier)))))
+  (binding (identifier) (number)))
+
+==================
+Zero-result calls can propagate as statements inside a block
+==================
+run || { reader.flush()! }
+---
+
+(source_file
+  (function_definition
+    (function_signature (identifier) (parameters))
+    (statement_block (error_propagation (call (member (identifier) (identifier)) (arguments))))))
+
+==================
+Explicit constant cast can use an ordinary recovery handler
+==================
+value #I32 = cast "42" catch { then 0 }
+---
+
+(source_file
+  (binding (identifier) (type_annotation (type_name (builtin_type)))
+    (catch_expression (cast_expression (string)) (catch_body (then_statement (number))))))
+
+==================
+Non-cast arithmetic cannot use catch in a constant initializer
+:error
+==================
+value #I32 = 1 + 2 catch then 0
+---
+
+==================
+Grouping does not allow a catch handler in a condition
+==================
+if (poll() catch { then false }) {}
+valid = true
+---
+
+(source_file
+  (if_statement
+    (if_header
+      (grouped_expression
+        (ERROR (call (identifier) (arguments)) (identifier) (UNEXPECTED '{'))
+        (boolean)
+        (ERROR)))
+    (statement_block))
+  (binding (identifier) (boolean)))
+
+==================
+Incomplete operands preserve following statements without breaking multiline expressions
+==================
+broken = amount +
+next = 3
+last = 4
+continued = x +
+ y
+map_value = [x +
+ y = z]
+---
+
+(source_file
+  (binding name: (identifier) value: (identifier))
+  (ERROR (UNEXPECTED '+'))
+  (binding name: (identifier) value: (number))
+  (binding name: (identifier) value: (number))
+  (binding name: (identifier)
+    value: (binary_expression left: (identifier) operator: (symbolic_operator) right: (identifier)))
+  (binding name: (identifier)
+    value: (construction
+      (map_entries
+        (map_entry
+          key: (binary_expression left: (identifier) operator: (symbolic_operator) right: (identifier))
+          operator: (map_separator)
+          value: (identifier))))))

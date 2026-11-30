@@ -10,6 +10,11 @@ function namedEntry($, name) {
     );
 }
 
+function argumentList($, namedField) {
+    const named = commaList(namedField);
+    return choice(named, commaList($._value, named));
+}
+
 const recordRules = {
     record: $ => seq("(", optional($.record_fields), ")"),
     record_fields: $ => commaList($.record_field),
@@ -22,4 +27,4 @@ const recordRules = {
     ),
 };
 
-module.exports = { commaList, namedEntry, recordRules };
+module.exports = { argumentList, commaList, namedEntry, recordRules };

@@ -33,8 +33,8 @@ function materializeQuery(language, name, ...fragments) {
 
 let testLibDir;
 try {
-    materializeQuery("moth", "highlights", "common-highlights", "template-highlights", "moth-highlights");
-    materializeQuery("mtf", "highlights", "common-highlights", "template-highlights");
+    materializeQuery("moth", "highlights", "common-highlights", "expression-highlights", "template-highlights", "moth-highlights");
+    materializeQuery("mtf", "highlights", "common-highlights", "expression-highlights", "template-highlights");
     materializeQuery("mon", "highlights", "common-highlights", "mon-highlights");
     for (const language of ["moth", "mtf"]) {
         materializeQuery(language, "injections", "template-injections");

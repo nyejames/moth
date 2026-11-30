@@ -104,7 +104,7 @@ next = true
 
 (source_file
   (binding (identifier) (ERROR (UNEXPECTED 'u')) (identifier))
-  (ERROR (UNEXPECTED '{') (number) (UNEXPECTED '}'))
+  (ERROR (UNEXPECTED '{') (number))
   (binding (identifier) (boolean)))
 
 ==================
@@ -128,8 +128,7 @@ next = true
 ---
 
 (source_file
-  (binding (identifier) (ERROR (UNEXPECTED '\n')) (identifier))
-  (ERROR)
+  (binding (identifier) (string (ERROR (UNEXPECTED '\n') (identifier))))
   (binding (identifier) (boolean)))
 
 ==================
@@ -154,5 +153,5 @@ next = false
 (source_file
   (binding (identifier)
     (construction (ERROR)
-      (construction_head (identifier) (comment) (ERROR (UNEXPECTED ''')) (boolean))))
+      (construction_head (identifier) (comment) (ERROR) (boolean))))
   (binding (identifier) (boolean)))

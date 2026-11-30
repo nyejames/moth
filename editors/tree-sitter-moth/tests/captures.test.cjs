@@ -142,3 +142,60 @@ test("Moth and MTF queries capture the named note directive, not an anonymous to
         assert.match(invalid.stderr, /Invalid node type[^\n]*\$note/);
     }
 });
+
+test("shared source captures distinguish calls, operators, named arguments and paths", (t) => {
+    const expression = 'panel.badge(1\u00a0+\u00a02, icon = @docs/"my file.md", label = @web/forms title)';
+    const roles = new Set(["function.call", "module", "operator", "property", "string.special.path", "variable.member"]);
+    const cases = [
+        ["moth", `café #= ${expression}`, [["operator", "#="]]],
+        ["mtf", `café @docs/other.svg [${expression}]`, []],
+    ];
+    for (const [language, text, leading] of cases) {
+        const source = Buffer.from(text);
+        const expected = [
+            ...leading,
+            ["variable.member", "badge"],
+            ["function.call", "badge"],
+            ["operator", "+"],
+            ["property", "icon"],
+            ["operator", "="],
+            ["string.special.path", '@docs/"my file.md"'],
+            ["property", "label"],
+            ["operator", "="],
+            ["module", "@web/forms"],
+        ];
+        const captures = captureRanges(parserFixture(t, language), text);
+        let searchStart = 0;
+        assert.deepEqual(captures.filter(([role]) => roles.has(role)), expected.map(([role, spelling]) => {
+            const range = namedRange(source, role, spelling, searchStart);
+            searchStart = range[1];
+            return range;
+        }), language);
+    }
+});
+
+test("comparison operators capture the words and leave line comments separate", (t) => {
+    const text = "result = entrée is -- comment\r\nnot sortie\r\nif maybe is |valeur| {}";
+    const source = Buffer.from(text);
+    assert.deepEqual(captureRanges(parserFixture(t, "moth"), text)
+        .filter(([role]) => role === "operator" || role === "comment"), [
+        namedRange(source, "operator", "="),
+        namedRange(source, "operator", "is"),
+        namedRange(source, "comment", "-- comment"),
+        namedRange(source, "operator", "not"),
+        namedRange(source, "operator", "is", source.indexOf("if maybe")),
+    ]);
+});
+
+test("zero-argument signatures and Never contracts highlight their punctuation", (t) => {
+    const text = "arrêt || -> ! {}";
+    const source = Buffer.from(text);
+    assert.deepEqual(captureRanges(parserFixture(t, "moth"), text)
+        .filter(([role]) => role === "operator" || role === "punctuation.bracket" || role === "type.builtin"), [
+        namedRange(source, "punctuation.bracket", "||"),
+        namedRange(source, "operator", "->"),
+        namedRange(source, "operator", "!"),
+        namedRange(source, "punctuation.bracket", "{"),
+        namedRange(source, "punctuation.bracket", "}"),
+    ]);
+});

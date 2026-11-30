@@ -82,11 +82,57 @@ listing = [$code "moth": [1, 2]]
 ==================
 Documentation operand
 ==================
-$doc [: **Greeting**]
+$doc[: **Greeting**]
 message #= "hi"
+$doc ("Other message")
+other = "bye"
+$doc "Nonbreaking space"
+space = true
 ---
 
 (source_file
   (documentation (construction (template_body (template_text))))
-  (binding (identifier) (string)))
+  (binding (identifier) (string))
+  (documentation (grouped_expression (string)))
+  (binding (identifier) (string))
+  (documentation (string))
+  (binding (identifier) (boolean)))
+
+==================
+Documentation cannot start an operand on the next line
+==================
+$doc
+next = true
+$doc [:Line one
+Line two]
+present = true
+---
+
+(source_file
+  (ERROR)
+  (binding (identifier) (boolean))
+  (documentation (construction (template_body (template_text))))
+  (binding (identifier) (boolean)))
+
+==================
+Source directives do not take attached argument lists
+:error
+==================
+$doc("Description")
+next = true
+---
+
+==================
+A root path is not a standalone call
+==================
+@math square(12)
+value = @math square(12)
+---
+
+(source_file
+  (ERROR (provider_path) (identifier) (number))
+  (binding name: (identifier)
+    value: (call
+      callee: (qualified_reference provider: (provider_path) name: (identifier))
+      arguments: (arguments (number)))))
 

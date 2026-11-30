@@ -4,8 +4,16 @@
 #define JOIN(a, b) JOIN_(a, b)
 #define SCANNER(suffix) JOIN(SCANNER_PREFIX, _external_scanner_##suffix)
 
-// Keep the order in sync with codeExternals in lexical.js and MON's extra slot.
-enum { FIELD_SEPARATOR, MAP_SEPARATOR, CHAR_ESCAPE_QUOTE, PAYLOAD_OPEN };
+// Keep each root's external order in sync with lexical.js and the Moth
+// grammar. MON stops at PAYLOAD_OPEN, MTF at PATH_MEMBER_DOT.
+enum {
+    FIELD_SEPARATOR, MAP_SEPARATOR, CHAR_ESCAPE_QUOTE, PAYLOAD_OPEN,
+    BLOCK_OPEN, STATEMENT_BREAK,
+    SUM_OPERATOR, PRODUCT_OPERATOR, ORDER_OPERATOR, POWER_OPERATOR,
+    NEGATE, EXCLUSIVE, SITE_ROOT_URL, SELECTION_GAP, CAPTURE_OPEN, INLINE_GAP, PATH_MEMBER_DOT,
+    CONST_TYPE_MARKER, MUTABLE_TYPE_MARKER, CONST_BINDING, MUTABLE_BINDING, BINDING_TYPE_GAP,
+    DIRECTIVE_OPERAND_START,
+};
 
 // Unicode White_Space is also Rust char::is_whitespace; it excludes U+FEFF.
 static bool is_whitespace(int32_t ch) {
@@ -14,6 +22,194 @@ static bool is_whitespace(int32_t ch) {
            ch == 0x2028 || ch == 0x2029 || ch == 0x202f || ch == 0x205f ||
            ch == 0x3000;
 }
+
+static bool finish_token(TSLexer *lexer, int symbol) {
+    lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+    lexer->result_symbol = symbol;
+    return true;
+}
+
+// The full following whitespace scalar participates in incremental relexing,
+// but never in the returned operator span.
+static bool finish_spaced_operator(TSLexer *lexer, int symbol) {
+    lexer->mark_end(lexer);
+    if (!is_whitespace(lexer->lookahead)) return false;
+    lexer->advance(lexer, false);
+    lexer->result_symbol = symbol;
+    return true;
+}
+
+#ifdef SCAN_MOTH_EXPRESSIONS
+static bool scan_statement_break(TSLexer *lexer) {
+    const bool cr = lexer->lookahead == '\r';
+    lexer->advance(lexer, false);
+    if (cr && lexer->lookahead == '\n') lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+    lexer->result_symbol = STATEMENT_BREAK;
+    return true;
+}
+
+static bool is_line_ending(int32_t ch) {
+    return ch == '\r' || ch == '\n';
+}
+
+static bool possible_label_char(int32_t ch) {
+    return ch == '_' || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+           (ch >= '0' && ch <= '9') || (ch >= 0x80 && !is_whitespace(ch));
+}
+
+// Recovery only: the ordinary lexer still owns identifier validity.
+static bool next_line_starts_binding(TSLexer *lexer) {
+    const bool cr = lexer->lookahead == '\r';
+    lexer->advance(lexer, false);
+    if (cr && lexer->lookahead == '\n') lexer->advance(lexer, false);
+    while (is_whitespace(lexer->lookahead) && !is_line_ending(lexer->lookahead)) {
+        lexer->advance(lexer, false);
+    }
+    if (!possible_label_char(lexer->lookahead)) return false;
+    do lexer->advance(lexer, false);
+    while (possible_label_char(lexer->lookahead));
+    if (!is_whitespace(lexer->lookahead) || is_line_ending(lexer->lookahead)) return false;
+    do lexer->advance(lexer, false);
+    while (is_whitespace(lexer->lookahead) && !is_line_ending(lexer->lookahead));
+    if (lexer->lookahead != '=') return false;
+    lexer->advance(lexer, false);
+    if (!is_whitespace(lexer->lookahead)) return false;
+    lexer->advance(lexer, false);
+    return true;
+}
+
+static bool scan_symbolic_operator(TSLexer *lexer, const bool *valid) {
+    const int32_t ch = lexer->lookahead;
+    int symbol;
+    switch (ch) {
+        case '+': case '-': symbol = SUM_OPERATOR; break;
+        case '*': case '/': case '%': symbol = PRODUCT_OPERATOR; break;
+        case '<': case '>': symbol = ORDER_OPERATOR; break;
+        case '^': symbol = POWER_OPERATOR; break;
+        default: return false;
+    }
+    if (!valid[symbol]) return false;
+    lexer->advance(lexer, false);
+    if ((ch == '/' && lexer->lookahead == '/') ||
+        (symbol == ORDER_OPERATOR && lexer->lookahead == '=')) {
+        lexer->advance(lexer, false);
+    }
+    // In statement position, don't adopt the next binding's name as an
+    // operand. Delimited expressions can still use it as part of a map key.
+    if (!valid[STATEMENT_BREAK]) return finish_spaced_operator(lexer, symbol);
+    lexer->mark_end(lexer);
+    if (!is_whitespace(lexer->lookahead)) return false;
+    while (is_whitespace(lexer->lookahead) && !is_line_ending(lexer->lookahead)) {
+        lexer->advance(lexer, false);
+    }
+    if (is_line_ending(lexer->lookahead) && next_line_starts_binding(lexer)) return false;
+    lexer->result_symbol = symbol;
+    return true;
+}
+
+static bool finish_attached_prefix(TSLexer *lexer, int symbol) {
+    lexer->mark_end(lexer);
+    const int32_t next = lexer->lookahead;
+    if (!next || is_whitespace(next) || next == '-' || next == '=') return false;
+    // Attached numerals belong to the grammar's existing signed tokens.
+    if (symbol == NEGATE && next >= '0' && next <= '9') return false;
+    lexer->advance(lexer, false);
+    lexer->result_symbol = symbol;
+    return true;
+}
+
+#ifdef SCAN_MOTH_BINDINGS
+static bool scan_binding_marker(TSLexer *lexer, const bool *valid) {
+    const bool constant = lexer->lookahead == '#';
+    const int type = constant ? CONST_TYPE_MARKER : MUTABLE_TYPE_MARKER;
+    const int assignment = constant ? CONST_BINDING : MUTABLE_BINDING;
+    lexer->advance(lexer, false);
+    if (valid[assignment] && lexer->lookahead == '=') {
+        lexer->advance(lexer, false);
+        return finish_spaced_operator(lexer, assignment);
+    }
+    return valid[type] && finish_attached_prefix(lexer, type);
+}
+
+static bool scan_binding_type_gap(TSLexer *lexer) {
+    const int32_t ch = lexer->lookahead;
+    if (!(ch == '[' || ch == '_' || (ch >= 'A' && ch <= 'Z') ||
+          (ch >= 'a' && ch <= 'z') || ch >= 0x80)) return false;
+    lexer->mark_end(lexer);
+    lexer->advance(lexer, false);
+    lexer->result_symbol = BINDING_TYPE_GAP;
+    return true;
+}
+#endif
+
+static bool scan_site_root(TSLexer *lexer) {
+    lexer->advance(lexer, false);
+    if (lexer->lookahead != '/') return false;
+    lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+    switch (lexer->lookahead) {
+        case 0: break;
+        case ':': case ']': case ')': case '}': case ',': case ';':
+            lexer->advance(lexer, false);
+            break;
+        default:
+            if (!is_whitespace(lexer->lookahead)) return false;
+            lexer->advance(lexer, false);
+    }
+    lexer->result_symbol = SITE_ROOT_URL;
+    return true;
+}
+
+// A zero-width decision leaves the next grammar token's range intact.
+static bool scan_gap(TSLexer *lexer, int symbol) {
+    const int32_t ch = lexer->lookahead;
+    if (!ch) return false;
+    lexer->mark_end(lexer);
+    lexer->advance(lexer, false);
+    if (ch == '-' && lexer->lookahead == '-') return false;
+    lexer->result_symbol = symbol;
+    return true;
+}
+
+static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizontal,
+                                 bool gap, bool selection_gap) {
+    const int32_t ch = lexer->lookahead;
+    if (ch == '.' && gap && valid[PATH_MEMBER_DOT]) return finish_token(lexer, PATH_MEMBER_DOT);
+    if (horizontal) {
+        if (ch == '{' && valid[BLOCK_OPEN]) return finish_token(lexer, BLOCK_OPEN);
+        if (ch == '|' && valid[CAPTURE_OPEN]) return finish_token(lexer, CAPTURE_OPEN);
+        const bool selection = gap && selection_gap && valid[SELECTION_GAP] &&
+                               possible_label_char(ch) && !(ch >= '0' && ch <= '9');
+        if (selection || valid[INLINE_GAP]) return scan_gap(lexer, selection ? SELECTION_GAP : INLINE_GAP);
+#ifdef SCAN_MOTH_BINDINGS
+        // An attached parenthesis looks like a directive argument list.
+        if (valid[DIRECTIVE_OPERAND_START] && (gap || ch != '(')) {
+            return scan_gap(lexer, DIRECTIVE_OPERAND_START);
+        }
+#endif
+    }
+    if (ch == '@' && valid[SITE_ROOT_URL]) return scan_site_root(lexer);
+#ifdef SCAN_MOTH_BINDINGS
+    const bool spaced = gap && horizontal;
+    if (spaced && ((ch == '#' && (valid[CONST_TYPE_MARKER] || valid[CONST_BINDING])) ||
+                   (ch == '~' && (valid[MUTABLE_TYPE_MARKER] || valid[MUTABLE_BINDING])))) {
+        return scan_binding_marker(lexer, valid);
+    }
+    if (spaced && valid[BINDING_TYPE_GAP]) return scan_binding_type_gap(lexer);
+#endif
+    if (ch == '~' && valid[EXCLUSIVE]) {
+        lexer->advance(lexer, false);
+        return finish_attached_prefix(lexer, EXCLUSIVE);
+    }
+    if (ch == '-' && valid[NEGATE] && !(gap && valid[SUM_OPERATOR])) {
+        lexer->advance(lexer, false);
+        return finish_attached_prefix(lexer, NEGATE);
+    }
+    return gap && scan_symbolic_operator(lexer, valid);
+}
+#endif
 
 void *SCANNER(create)(void) { return NULL; }
 void SCANNER(destroy)(void *payload) { (void)payload; }
@@ -33,14 +229,21 @@ bool SCANNER(scan)(void *payload, TSLexer *lexer, const bool *valid_symbols) {
     const bool field = valid_symbols[FIELD_SEPARATOR];
     const bool map = valid_symbols[MAP_SEPARATOR];
     const bool quote = valid_symbols[CHAR_ESCAPE_QUOTE];
+    // Keep real line boundaries available for recovery without letting
+    // speculative gap or opening-delimiter tokens hide ordinary punctuation.
+    const bool recovery = field && map && quote;
 #ifdef SCAN_PAYLOAD_OPEN
-    // Only error recovery enables all externals together. Let the ordinary
-    // lexer recognize an anonymous record opener there.
-    const bool payload_open = valid_symbols[PAYLOAD_OPEN] && !(field && map && quote);
+    const bool payload_open = valid_symbols[PAYLOAD_OPEN] && !recovery;
 #else
     const bool payload_open = false;
 #endif
-    if (!field && !map && !quote && !payload_open) return false;
+#ifdef SCAN_MOTH_EXPRESSIONS
+    const bool moth = !recovery;
+    bool selection_gap = true;
+#else
+    const bool moth = false;
+#endif
+    if (!field && !map && !quote && !payload_open && !moth) return false;
 
     // Comments are ordinary extras. After a comment the scanner sees its line
     // ending, which can start a map separator's gap but not a field's gap.
@@ -48,9 +251,15 @@ bool SCANNER(scan)(void *payload, TSLexer *lexer, const bool *valid_symbols) {
     bool gap = false;
     while (is_whitespace(lexer->lookahead)) {
         if (lexer->lookahead == '\r' || lexer->lookahead == '\n') {
-            if (!map && !quote) return false;
+#ifdef SCAN_MOTH_EXPRESSIONS
+            if (valid_symbols[STATEMENT_BREAK]) return scan_statement_break(lexer);
+#endif
+            if (!map && !quote && !moth) return false;
             horizontal = false;
         }
+#ifdef SCAN_MOTH_EXPRESSIONS
+        selection_gap &= lexer->lookahead == ' ' || lexer->lookahead == '\t';
+#endif
         gap = true;
         lexer->advance(lexer, true);
     }
@@ -69,20 +278,16 @@ bool SCANNER(scan)(void *payload, TSLexer *lexer, const bool *valid_symbols) {
     // Only commit horizontal trivia when a payload actually follows. Skipped
     // trivia is not part of the opener's range; line endings block this token.
     if (payload_open && horizontal && lexer->lookahead == '(') {
-        lexer->advance(lexer, false);
-        lexer->mark_end(lexer);
-        lexer->result_symbol = PAYLOAD_OPEN;
-        return true;
+        return finish_token(lexer, PAYLOAD_OPEN);
     }
-    if (!gap || (!map && !(field && horizontal)) || lexer->lookahead != '=') return false;
+    if (!gap || (!map && !(field && horizontal)) || lexer->lookahead != '=') {
+#ifdef SCAN_MOTH_EXPRESSIONS
+        return moth && scan_moth_expression(lexer, valid_symbols, horizontal, gap, selection_gap);
+#else
+        return false;
+#endif
+    }
 
-    // Mark '=' as the whole token, then include the full following whitespace
-    // code point in the lookahead range so edits to any of its bytes relex '='.
     lexer->advance(lexer, false);
-    lexer->mark_end(lexer);
-    if (!is_whitespace(lexer->lookahead)) return false;
-    lexer->advance(lexer, false);
-
-    lexer->result_symbol = field && horizontal ? FIELD_SEPARATOR : MAP_SEPARATOR;
-    return true;
+    return finish_spaced_operator(lexer, field && horizontal ? FIELD_SEPARATOR : MAP_SEPARATOR);
 }

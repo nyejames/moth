@@ -2,8 +2,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { parserFixture } = require("./tree-sitter.cjs");
 
-test("external tokens agree across native and Wasm after edits", (t) => {
-    const fixture = parserFixture(t, "mon");
+test("MON separators and character quotes agree across native and Wasm after edits", (t) => {
     const original = Buffer.from(`λ²\u00a0= 1,\r\nwide =\u20001,\r\nletter = 'x',\r\nitems = ["🦋" --comment\r\n = 2],\r\nevent = Window::Resized\u00a0(1280)`);
     const horizontalGap = original.indexOf("\u00a0");
     const afterEquals = original.indexOf("= 1") + 1;
@@ -27,6 +26,35 @@ test("external tokens agree across native and Wasm after edits", (t) => {
         // Changing only the last byte of a lookahead scalar must invalidate `=`.
         [original.indexOf("\u2000") + 2, 1, "x", 1],
     ];
+    assertReplay(parserFixture(t, "mon"), original, steps, /\(map_entry\b/);
+});
+
+test("Moth code boundaries agree across native and Wasm after edits", (t) => {
+    const original = Buffer.from(
+        'snapshot #= 1\u2000+\u20002\r\nvalue = @child/forms\tbutton("🦋")\r' +
+        'loop items by -2 |item| { show(item) }\r\nlast = [:keep]\r\n' +
+        '$doc\u00a0("Hello")\r\ndocumented = true\r\nfallback = source +\r\namount',
+    );
+    const afterPlus = original.indexOf("+") + 1;
+    const selection = original.indexOf("\t");
+    const block = original.indexOf(" {");
+    const docGap = original.indexOf("\u00a0");
+    const operandEnd = original.length;
+    assertReplay(parserFixture(t, "moth"), original, [
+        [afterPlus + 2, 1, "x", 1],
+        [afterPlus, 3, "\u2000", 0],
+        [selection, 1, "\r", 1],
+        [selection, 1, "\t", 0],
+        [block, 1, "\r", 1],
+        [block, 1, " ", 0],
+        [docGap, 2, "", 1],
+        [docGap, 0, "\u00a0", 0],
+        [operandEnd, 0, " = 3", 1],
+        [operandEnd, 4, "", 0],
+    ], /\(template_text\b/);
+});
+
+function assertReplay(fixture, original, steps, survivingNode) {
     const parse = (wasm, expectedStatus, edits = []) => {
         const args = wasm ? ["--wasm"] : [];
         args.push(fixture.sourcePath);
@@ -47,10 +75,10 @@ test("external tokens agree across native and Wasm after edits", (t) => {
         snapshot = Buffer.concat([snapshot.subarray(0, offset), Buffer.from(insert), snapshot.subarray(offset + remove)]);
         fixture.write(snapshot);
         const fresh = parse(false, status);
-        assert.match(fresh, /\(map_entry\b/);
+        assert.match(fresh, survivingNode);
         assert.equal(parse(true, status), fresh);
         fixture.write(original);
         assert.equal(parse(false, status, edits), fresh);
         assert.equal(parse(true, status, edits), fresh);
     }
-});
+}

@@ -1,0 +1,156 @@
+const { identifier } = require("./lexical");
+const { argumentList, namedEntry } = require("./records");
+
+function binary(left, operator, right) {
+    return seq(field("left", left), field("operator", operator), field("right", right));
+}
+
+function member($, receiver, dot = ".") {
+    return seq(field("receiver", receiver), dot, field("name", $.identifier));
+}
+
+function grouped(value) {
+    return seq("(", field("value", value), ")");
+}
+
+function unary(operator, operand) {
+    return seq(field("operator", operator), field("operand", operand));
+}
+
+// Paths live only in code positions, never in template body text. Keep the
+// extensionless provider and explicitly extended file forms distinct.
+const componentDelimiters = String.raw`\p{Cc}\p{White_Space}./\\\[\]{},()<>:"|?*`;
+const bareStart = `[^${componentDelimiters};@]`;
+const bareCharacter = `[^${componentDelimiters};]`;
+const quotedCharacter = `(?: |[^${componentDelimiters}])`;
+
+function pathComponents(start, character) {
+    const undotted = `(?:${start}|\\.${character})${character}*`;
+    const extended = `(?:${start}|\\.)(?:${character}|\\.)*\\.${character}+`;
+    return { undotted, extended };
+}
+
+const bare = pathComponents(bareStart, bareCharacter);
+const quoted = pathComponents(quotedCharacter, quotedCharacter);
+const provider = `(?:${bare.undotted}|"${quoted.undotted}")`;
+const quotedFile = `"${quoted.extended}"`;
+const file = `(?:${bare.extended}|${quotedFile})`;
+const pathPrefix = `@(?:(?:${provider}|${file})[/\\\\])*`;
+
+const expressionRules = {
+    _value: $ => $._ordinary_expression,
+    _ordinary_expression: $ => choice($._operator_expression, $.cast_expression),
+    _operator_expression: $ => choice($._postfix_expression, $._nonpostfix_operator),
+    _nonpostfix_operator: $ => choice($.unary_expression, $.copy_expression, $.binary_expression),
+    binary_expression: $ => {
+        const expression = $._operator_expression;
+        const symbolic = token => alias(token, $.symbolic_operator);
+        return choice(
+            prec.left(1, binary(expression, "or", expression)),
+            prec.left(2, binary(expression, "and", expression)),
+            prec.left(3, binary(expression, choice("is", alias($._is_not, $.comparison_operator), symbolic($._order_operator)), expression)),
+            prec.left(4, binary(expression, symbolic($._sum_operator), expression)),
+            prec.left(5, binary(expression, symbolic($._product_operator), expression)),
+            prec.right(6, binary(expression, symbolic($._power_operator), expression)),
+        );
+    },
+    _is_not: _ => prec(8, seq("is", "not")),
+    unary_expression: $ => prec.right(7, unary(choice("not", alias($._negate, "-")), $._operator_expression)),
+    cast_expression: $ => seq("cast", field("operand", $._operator_expression)),
+    copy_expression: $ => seq("copy", field("operand", $._place_expression)),
+    exclusive_access: $ => unary(alias($._exclusive, "~"), $._place_expression),
+
+    _place_expression: $ => choice(
+        $.identifier,
+        alias($._place_member, $.member),
+        alias($._grouped_place, $.grouped_expression),
+    ),
+    _place_member: $ => member($, $._place_expression),
+    _grouped_place: $ => grouped($._place_expression),
+    _postfix_expression: $ => choice($._noncall_postfix, $._call_like, $._direct_propagation),
+    _noncall_postfix: $ => choice($._plain_postfix, $._bare_file_value, $.exclusive_access),
+    _plain_postfix: $ => choice(
+        $._literal, $.identifier, $.record, $.construction, $.grouped_expression,
+        $._quoted_file_value, $.site_root_url, $.qualified_reference, $.choice_expression, $.member,
+    ),
+    // Parentheses preserve whether the immediate operand is a call, an
+    // explicit propagation, or neither, without cloning the operator rules.
+    _noncall_expression: $ => choice($._noncall_postfix, $._nonpostfix_operator, $.cast_expression),
+    grouped_expression: $ => grouped($._noncall_expression),
+    _call_like: $ => choice($.call, alias($._grouped_call, $.grouped_expression)),
+    _grouped_call: $ => grouped($._call_like),
+    _direct_propagation: $ => choice(
+        $.option_propagation, $.error_propagation, alias($._grouped_propagation, $.grouped_expression),
+    ),
+    _grouped_propagation: $ => grouped($._direct_propagation),
+    member: $ => prec.left(choice(
+        member($, choice($._plain_postfix, $._call_like, $._direct_propagation)),
+        // A dot attached to a bare component is path text, not a member separator.
+        member($, $._bare_file_value, alias($._path_member_dot, ".")),
+    )),
+    _mutable_member: $ => member($, $.exclusive_access),
+    call: $ => prec.left(seq(
+        field("callee", choice($.identifier, $.qualified_reference, $.member, alias($._mutable_member, $.member))),
+        field("arguments", $.arguments),
+    )),
+    arguments: $ => seq(alias($._payload_open, "("), optional(argumentList($, $.named_argument)), ")"),
+    named_argument: $ => namedEntry($, $.identifier),
+    choice_expression: $ => prec.right(seq(
+        field("type", $.identifier), token.immediate("::"),
+        field("variant", alias(token.immediate(identifier), $.identifier)),
+        optional(field("arguments", $.arguments)),
+    )),
+    option_propagation: $ => seq(field("operand", $._postfix_expression), token.immediate("?")),
+    error_propagation: $ => seq(field("operand", $._call_like), token.immediate("!")),
+
+    _bare_file_path: _ => token(new RegExp(pathPrefix + bare.extended, "u")),
+    _quoted_file_path: _ => token(new RegExp(pathPrefix + quotedFile, "u")),
+    // Share the gap with qualified references so the ordinary word lexer
+    // can still select `is`/`and`/`or` after an unselected file path.
+    _bare_file_value: $ => seq(alias($._bare_file_path, $.file_path), optional($._selection_gap)),
+    _quoted_file_value: $ => seq(alias($._quoted_file_path, $.file_path), optional($._selection_gap)),
+    site_root_url: $ => $._site_root_url,
+    provider_path: _ => token(new RegExp(pathPrefix + provider, "u")),
+    qualified_reference: $ => seq(
+        field("provider", choice(
+            $.provider_path,
+            alias($._bare_file_path, $.provider_path),
+            alias($._quoted_file_path, $.provider_path),
+        )),
+        $._selection_gap,
+        field("name", $.identifier),
+    ),
+
+    // Capture syntax is a condition header, not a general comparison operator.
+    option_condition: $ => prec.left(3, seq(
+        field("value", $._operator_expression), "is", "|", field("name", $.identifier), "|",
+    )),
+};
+
+function catchExpression($, protectedExpression) {
+    return seq(
+        field("protected", protectedExpression), "catch",
+        optional(seq(
+            alias($._capture_open, "|"), $._inline_gap, field("binding", $.identifier),
+            $._inline_gap, token.immediate("|"),
+        )),
+        choice(
+            seq($._inline_gap, token.immediate("then"), $._inline_gap, field("fallback", $._ordinary_expression)),
+            field("handler", $.catch_body),
+        ),
+    );
+}
+
+const catchRules = {
+    // A direct propagation, even grouped, already handles its own result.
+    // The compiler checks propagation nested inside other operands.
+    _protected_expression: $ => choice($._noncall_expression, $._call_like),
+    catch_expression: $ => catchExpression($, $._protected_expression),
+    _constant_cast_catch: $ => catchExpression($, $.cast_expression),
+};
+
+// A dot after `~place` may extend the place or begin the final method suffix.
+// The argument opener distinguishes the two readings.
+const expressionConflicts = $ => [[$.exclusive_access, $._place_member]];
+
+module.exports = { catchRules, expressionConflicts, expressionRules };
