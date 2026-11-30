@@ -2,15 +2,12 @@ const { spawnSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const registry = require("../runtime/registry.json");
 
 const root = path.resolve(__dirname, "..");
 const build = path.join(root, "build");
 const cache = path.join(build, "cache");
 const windows = process.platform === "win32";
 const cli = path.join(root, "node_modules", "tree-sitter-cli", windows ? "tree-sitter.exe" : "tree-sitter");
-const cliVersion = require("../package.json").devDependencies["tree-sitter-cli"];
-const npmSetup = `Run npm ci in editors/tree-sitter-moth with the tree-sitter-cli@${cliVersion} install script enabled.`;
 
 function run(command, args, options, hint) {
     const result = spawnSync(command, args, { stdio: "inherit", ...options });
@@ -34,9 +31,9 @@ function verifyArchive(bytes, entry, archive) {
     }
 }
 
-async function getArchive(entry, work) {
+async function getArchive(entry, archiveCache) {
     const filename = `${entry.package.split("/").at(-1)}-${entry.version}.tgz`;
-    const archive = path.join(cache, filename);
+    const archive = path.join(archiveCache, filename);
     if (fs.existsSync(archive)) {
         verifyArchive(fs.readFileSync(archive), entry, archive);
         return archive;
@@ -52,9 +49,15 @@ async function getArchive(entry, work) {
         throw new Error(`Could not download ${url}: ${error.message}. Connect to registry.npmjs.org or place the pinned archive at ${archive}.`);
     }
     verifyArchive(bytes, entry, archive);
-    const staged = path.join(work, filename);
-    fs.writeFileSync(staged, bytes);
-    fs.renameSync(staged, archive);
+    fs.mkdirSync(archiveCache, { recursive: true });
+    const staging = fs.mkdtempSync(path.join(archiveCache, ".fetch-"));
+    try {
+        const staged = path.join(staging, filename);
+        fs.writeFileSync(staged, bytes);
+        fs.renameSync(staged, archive);
+    } finally {
+        fs.rmSync(staging, { recursive: true, force: true });
+    }
     return archive;
 }
 
@@ -74,14 +77,14 @@ function checkAbi(grammar, entry) {
     }
 }
 
-async function buildAssets(mode, ids, work) {
+function sourceRoots(registry, localRoot, archiveCache, work) {
     const assets = new Map();
-    async function sourceRoot(id) {
+    return async function sourceRoot(id) {
         const owner = registry[id].source ?? id;
         const entry = registry[owner];
-        if (!entry.package) return root;
+        if (!entry.package) return localRoot;
         if (assets.has(owner)) return assets.get(owner);
-        const archive = await getArchive(entry, work);
+        const archive = await getArchive(entry, archiveCache);
         const directory = path.join(work, owner);
         fs.mkdirSync(directory);
         const packagePath = (file) => path.posix.join("package", file);
@@ -92,16 +95,13 @@ async function buildAssets(mode, ids, work) {
         // Extract only checked sources, queries and notices, never Node bindings or prebuilds.
         run("tar", ["-xzf", archive, "-C", directory, ...files.map(packagePath)], {}, "Install tar with gzip support and put it on PATH.");
         const packageRoot = path.join(directory, "package");
-        if (mode === "wasm") {
-            // The pinned CLI needs a project descriptor, but the explicit path selects the grammar.
-            fs.writeFileSync(path.join(packageRoot, "tree-sitter.json"), JSON.stringify({
-                grammars: [],
-                metadata: { version: entry.version },
-            }));
-        }
         assets.set(owner, packageRoot);
         return packageRoot;
-    }
+    };
+}
+
+async function buildAssets(mode, ids, registry, work) {
+    const sourceRoot = sourceRoots(registry, root, cache, work);
 
     const suffix = mode === "wasm" ? "wasm" : windows ? "dll" : process.platform === "darwin" ? "dylib" : "so";
     // Don't use installed parsers, user configuration, or the global rebuild locks.
@@ -120,6 +120,14 @@ async function buildAssets(mode, ids, work) {
         const source = await sourceRoot(id);
         const grammar = path.join(source, entry.grammarPath);
         checkAbi(grammar, entry);
+        if (mode === "wasm" && source !== root && !fs.existsSync(path.join(source, "tree-sitter.json"))) {
+            // The pinned CLI needs a project descriptor, but the explicit path selects the grammar.
+            const owner = registry[entry.source ?? id];
+            fs.writeFileSync(path.join(source, "tree-sitter.json"), JSON.stringify({
+                grammars: [],
+                metadata: { version: owner.version },
+            }));
+        }
         const query = [fs.readFileSync(path.join(source, entry.queryPath), "utf8")];
         const projectLicense = path.resolve(root, "../..", "LICENSE");
         const notices = [fs.readFileSync(source === root ? projectLicense : path.join(source, "LICENSE"), "utf8")];
@@ -149,6 +157,9 @@ async function buildAssets(mode, ids, work) {
 }
 
 async function main() {
+    const registry = require("../runtime/registry.json");
+    const cliVersion = require("../package.json").devDependencies["tree-sitter-cli"];
+    const npmSetup = `Run npm ci in editors/tree-sitter-moth with the tree-sitter-cli@${cliVersion} install script enabled.`;
     const [mode, ...requested] = process.argv.slice(2);
     if (mode !== "native" && mode !== "wasm") {
         throw new Error("Usage: node scripts/build.cjs native|wasm [parser-id ...]");
@@ -183,13 +194,17 @@ async function main() {
     }
     const work = fs.mkdtempSync(path.join(build, ".stage-"));
     try {
-        await buildAssets(mode, ids, work);
+        await buildAssets(mode, ids, registry, work);
     } finally {
         fs.rmSync(work, { recursive: true, force: true });
     }
 }
 
-main().catch((error) => {
-    console.error(error.message);
-    process.exitCode = 1;
-});
+module.exports = { sourceRoots, checkAbi };
+
+if (require.main === module) {
+    main().catch((error) => {
+        console.error(error.message);
+        process.exitCode = 1;
+    });
+}
