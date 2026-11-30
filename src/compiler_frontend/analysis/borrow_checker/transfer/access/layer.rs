@@ -92,7 +92,9 @@ pub(super) fn stored_allocations(
     let readonly = !source_writable || resolved.readonly;
     let mut value =
         capture_resolved_allocations(local_mutable, state, Cow::Owned(resolved), source_writable);
-    value.restrict_permission(readonly);
+    if readonly {
+        value.restrict_physical_permission();
+    }
     value
 }
 
@@ -114,15 +116,29 @@ pub(super) fn capture_resolved_allocations(
                     .is_none_or(|origin| local_mutable[origin]),
         })
         .collect();
-    let (views, alternatives) = match resolved {
-        Cow::Owned(place) => (place.views, place.alternatives),
-        Cow::Borrowed(place) => (place.views.clone(), place.alternatives.clone()),
+    let (views, alternatives, occurrences) = match resolved {
+        Cow::Owned(place) => (place.views, place.alternatives, place.occurrences),
+        Cow::Borrowed(place) => (
+            place.views.clone(),
+            place.alternatives.clone(),
+            place.occurrences.clone(),
+        ),
     };
-    CapturedValue {
+    let mut value = CapturedValue {
         values,
         views,
         alternatives,
-    }
+        occurrences,
+    };
+    value.for_occurrences(|row| {
+        if !source_writable
+            || matches!(row.value.kind, PayloadKind::Allocation(value)
+            if state.alloc_origin_local(value.id).is_some_and(|origin| !local_mutable[origin]))
+        {
+            row.restrict_permission();
+        }
+    });
+    value
 }
 
 pub(super) fn isolated_projected_binding(state: &BorrowState, resolved: &PlaceResolution) -> bool {

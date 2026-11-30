@@ -13,14 +13,16 @@ use super::is_heap;
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::bindings::{
     BindingSpec, BindingTarget,
 };
-use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::WrapperId;
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::{
+    CellId, WrapperId,
+};
 use crate::compiler_frontend::analysis::borrow_checker::state::layout::{
     OrderKey, UNKNOWN_ORDER_KEY,
 };
 use crate::compiler_frontend::analysis::borrow_checker::state::roots::RootSet;
 use crate::compiler_frontend::analysis::borrow_checker::state::store::TypedStore;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    BorrowState, CapturedValue, Coverage,
+    BorrowState, CapturedValue, Coverage, StoredValue, ValueAlt, ValueKind, ViewedValue,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_capture::{
     BoundaryChoice, EntryCapture, boundary_child, boundary_choice, capture_entry_edge,
@@ -47,13 +49,32 @@ use crate::compiler_frontend::instrumentation::frontend_counters::{
 };
 use crate::compiler_frontend::public_call_summary::typed::{
     EntryPort, PortId, SupportId,
-    guard::{Guard, GuardFacts, Predicate, ProjectionCongruence, Role},
+    guard::{Guard, GuardFacts, IdentityKind, Predicate, ProjectionCongruence, Role},
 };
 use crate::compiler_frontend::public_call_summary::{CallField, PublicCallParameterAccess, typed};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+
+#[cfg(test)]
+type ReplayRetention = BTreeMap<usize, Vec<typed::lane::Lane>>;
+
+#[cfg(test)]
+thread_local! {
+    static RETENTION_TRACE: RefCell<Option<ReplayRetention>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn observe_retention(roots: impl Iterator<Item = usize>, condition: &typed::lane::Lane) {
+    RETENTION_TRACE.with_borrow_mut(|trace| {
+        if let Some(trace) = trace {
+            for root in roots {
+                trace.entry(root).or_default().push(condition.clone());
+            }
+        }
+    });
+}
 
 #[derive(Default)]
 struct LinearEvents {
@@ -89,6 +110,8 @@ impl LinearTrace {
                         condition
                     };
                     if possible.has_compatible_reach(ports, congruence) {
+                        #[cfg(test)]
+                        observe_retention(roots.iter().copied(), &possible);
                         retained.extend(roots);
                     }
                 }
@@ -219,7 +242,7 @@ fn visit_entry_roles<E>(
     Ok(())
 }
 
-fn visit_entry_identities<E>(
+pub(super) fn visit_entry_identities<E>(
     congruence: &ProjectionCongruence,
     remaining: &[Predicate],
     literals: &mut Vec<typed::guard::Literal>,
@@ -296,6 +319,21 @@ impl SparseFunction {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(in super::super) fn evaluate_with_retention_trace(
+        &self,
+        checker: &BorrowChecker<'_>,
+        function: &HirFunction,
+    ) -> Result<(typed::TypedCallAllocationFacts, ReplayRetention), BorrowCheckError> {
+        RETENTION_TRACE.with_borrow_mut(|trace| {
+            assert!(trace.is_none(), "nested replay retention trace");
+            *trace = Some(BTreeMap::new());
+        });
+        let replay = self.evaluate_canonical(checker, function);
+        let trace = RETENTION_TRACE.with_borrow_mut(|trace| trace.take().unwrap());
+        replay.map(|facts| (facts, trace))
+    }
+
     pub(in super::super) fn evaluate_canonical(
         &self,
         checker: &BorrowChecker<'_>,
@@ -309,6 +347,7 @@ impl SparseFunction {
             .iter()
             .any(|parameter| parameter.access == PublicCallParameterAccess::Mutable);
         let signatures = checker.call_signatures();
+        let authored_exits = self.authored.declaration().is_some();
         // A parameterless body cannot export an entry permission or retain a
         // formal. The matcher still tests each actual presentation, but there
         // is no boundary event for which a caller-relative prefix is needed.
@@ -351,10 +390,12 @@ impl SparseFunction {
                         plan,
                         support,
                         &mut identities,
-                        needs_reach.then_some(&mut scoped_values),
+                        (needs_reach || authored_exits).then_some(&mut scoped_values),
                     )
                 })
                 .transpose()?;
+            let family_occurrences =
+                authored_exits.then(|| self.authored_family_occurrences(support, identities));
             let exports_entry_edits = self
                 .ports_by_support
                 .get(support.0 as usize)
@@ -382,19 +423,30 @@ impl SparseFunction {
                         #[cfg(feature = "benchmark_counters")]
                         add_frontend_counter(FrontendCounter::BorrowEntryGuardPresentations, 1);
                         let guard = Guard::new(literals.iter().copied()).expect("feasible guard");
-                        let (entry, entries) =
-                            self.seed_support(checker, function, &projection, facts)?;
+                        let (entry, entries) = self.seed_support(
+                            checker,
+                            function,
+                            &projection,
+                            facts,
+                            family_occurrences.as_deref(),
+                        )?;
                         let mut entry_allocations = FxHashMap::default();
                         for (port, entry) in &entries {
                             for value in &entry.value.values {
                                 entry_allocations.entry(value.id).or_insert(*port);
                             }
                         }
-                        let entry_views = if facts.allocation_members().next().is_some() {
+                        let entry_views = if family_occurrences
+                            .as_ref()
+                            .is_some_and(|occurrences| !occurrences.is_empty())
+                            || facts.allocation_members().next().is_some()
+                        {
                             EntryValueViews::new(&entry, &entries)
                         } else {
                             EntryValueViews::default()
                         };
+                        let cuts =
+                            authored_exits.then(|| RefCell::new(transfer::AuthoredCuts::default()));
                         let (permission_entries, replay_entry) = self.event_entries(
                             &context,
                             function,
@@ -402,27 +454,47 @@ impl SparseFunction {
                             &entry,
                             &entries,
                             has_mutable_formals,
-                            needs_reach.then_some((&guard, facts, &scoped_values)),
+                            (needs_reach || authored_exits).then_some((
+                                &guard,
+                                facts,
+                                &scoped_values,
+                                cuts.as_ref(),
+                            )),
                         )?;
                         let effects = RefCell::new(BTreeMap::new());
                         let predecessor = exports_entry_edits.then(|| entry.clone());
-                        let evaluated = checker.evaluate_sparse_support(
-                            &context,
-                            function,
-                            entry,
-                            projected,
-                            transfer::SparseExecution {
-                                entry: replay_entry.as_ref(),
-                                permissions: (!permission_entries.is_empty())
-                                    .then_some(&permission_entries),
-                            },
-                            prepared.as_ref().map(|projected_calls| {
-                                transfer::SparseReplayOverrides {
-                                    projected_calls,
-                                    statement_effects: &effects,
-                                }
-                            }),
-                        )?;
+                        let execution = transfer::SparseExecution {
+                            entry: replay_entry.as_ref(),
+                            permissions: (!permission_entries.is_empty())
+                                .then_some(&permission_entries),
+                        };
+                        let replay = prepared.as_ref().map(|projected_calls| {
+                            transfer::SparseReplayOverrides {
+                                projected_calls,
+                                statement_effects: &effects,
+                            }
+                        });
+                        let (plain_exits, authored, retained, executed) = if authored_exits {
+                            let result = checker.evaluate_authored_sparse_support(
+                                &context, function, entry, projected, execution, replay,
+                            )?;
+                            (
+                                None,
+                                Some(result.exits),
+                                result.retained,
+                                result.permissions,
+                            )
+                        } else {
+                            let result = checker.evaluate_sparse_support(
+                                &context, function, entry, projected, execution, replay,
+                            )?;
+                            (
+                                Some(result.exits),
+                                None,
+                                result.retained,
+                                result.permissions,
+                            )
+                        };
                         if let Some(prepared) = &prepared {
                             let view = projected.block_view(function.entry);
                             for &position in view.structural_calls {
@@ -503,13 +575,21 @@ impl SparseFunction {
                                 }
                             }
                         }
-                        may_retain.extend(evaluated.retained.into_iter().filter_map(|index| {
+                        let formal = |index: usize| {
                             self.transfer
                                 .parameters
                                 .get(&projected.local_ids[index])
                                 .copied()
-                        }));
-                        for (key, targets) in evaluated.permissions {
+                        };
+                        #[cfg(test)]
+                        if RETENTION_TRACE.with_borrow(Option::is_some) {
+                            observe_retention(
+                                retained.iter().copied().filter_map(formal),
+                                &typed::lane::Lane::guarded(guard.clone(), Default::default()),
+                            );
+                        }
+                        may_retain.extend(retained.into_iter().filter_map(formal));
+                        for (key, targets) in executed {
                             debug_assert!(key.foreign.is_none());
                             debug_assert!(!key.local.has_unknown());
                             let prefix = key.local.possible_lane().cloned();
@@ -521,12 +601,10 @@ impl SparseFunction {
                                 }
                             }));
                         }
-                        let mut alternatives = [Vec::new(), Vec::new()];
-                        for (block, exit) in
-                            evaluated.exits.into_iter().flat_map(|(block, states)| {
-                                states.into_iter().map(move |state| (block, state))
-                            })
-                        {
+                        let visit_exit = |block,
+                                          exit: Rc<BorrowState>,
+                                          alternatives: &mut [Vec<typed::Post>; 2]|
+                         -> Result<(), BorrowCheckError> {
                             let terminator =
                                 &checker.block_by_id_or_error(block, function.id)?.terminator;
                             let (error, values) = match terminator {
@@ -536,10 +614,17 @@ impl SparseFunction {
                                 HirTerminator::ReturnError(value) => {
                                     (true, std::slice::from_ref(value))
                                 }
-                                _ => continue,
+                                _ => return Ok(()),
                             };
-                            let mut state = Rc::try_unwrap(exit.state)
-                                .unwrap_or_else(|state| state.as_ref().clone());
+                            #[cfg(feature = "benchmark_counters")]
+                            if authored_exits {
+                                add_frontend_counter(
+                                    FrontendCounter::BorrowAuthoredExitAttempts,
+                                    1,
+                                );
+                            }
+                            let mut state =
+                                Rc::try_unwrap(exit).unwrap_or_else(|state| state.as_ref().clone());
                             let view = projected.block_view(block).operations;
                             let mut result = Vec::new();
                             for (slot, &value) in values.iter().enumerate() {
@@ -549,8 +634,12 @@ impl SparseFunction {
                                         &context, view, block, &mut state, value,
                                     )?;
                                     let scalar = !is_heap(checker, ty)?;
-                                    let varying =
-                                        captured.values.len().max(captured.alternatives.len()) > 1;
+                                    let varying = captured
+                                        .values
+                                        .len()
+                                        .max(captured.alternatives.len())
+                                        .max(captured.occurrences().len())
+                                        > 1;
                                     let needs_choice =
                                         varying || scalar && !captured.alternatives.is_empty();
                                     let (choice, address) = if needs_choice {
@@ -561,7 +650,7 @@ impl SparseFunction {
                                     } else {
                                         (None, None)
                                     };
-                                    let (values, views) =
+                                    let (values, views, occurrences) =
                                         boundary_value_alternatives(captured, scalar);
                                     let scalar_sources = if scalar && let Some(address) = &address {
                                         scalar_boundary_sources(&state, address, &values)
@@ -579,6 +668,7 @@ impl SparseFunction {
                                         choice,
                                         values,
                                         views,
+                                        occurrences,
                                         scalar_sources,
                                     });
                                 }
@@ -590,12 +680,14 @@ impl SparseFunction {
                                 acyclic: self.transfer.recurring.is_empty(),
                                 entries: &entries,
                                 entry_ports: &self.ports,
+                                cuts: cuts.as_ref(),
                                 entry_allocations: &entry_allocations,
                                 entry_views: &entry_views,
                                 retained: FxHashMap::default(),
                                 loans: Vec::new(),
                                 uncovered: BTreeMap::new(),
                                 post: typed::Post::default(),
+                                unproved: None,
                             };
                             let selected = &mut alternatives[usize::from(error)];
                             visit_boundary_rows(
@@ -607,22 +699,117 @@ impl SparseFunction {
                                         self.export_entry_cells(
                                             function, projected, entry, &entries, &mut row, choices,
                                         )?;
+                                        if row.state.has_binding_alternatives() {
+                                            return self.visit_entry_binding_rows(
+                                                function,
+                                                projected,
+                                                entry,
+                                                row,
+                                                self.ports_by_support
+                                                    .get(support.0 as usize)
+                                                    .map_or(&[][..], Vec::as_slice),
+                                                &mut |row| {
+                                                    selected.push(row.finish()?);
+                                                    Ok(())
+                                                },
+                                            );
+                                        }
                                     }
-                                    selected.push(row.finish());
+                                    selected.push(row.finish()?);
                                     Ok(())
                                 },
                             )?;
+                            Ok(())
+                        };
+                        let returning = |alternatives| {
+                            typed::lane::Lane::guarded(
+                                guard.clone(),
+                                typed::lane::Product::new(vec![typed::lane::Component {
+                                    support,
+                                    alternatives,
+                                }])
+                                .expect("one projected support"),
+                            )
+                        };
+                        let mut alternatives = [Vec::new(), Vec::new()];
+                        if let Some(exits) = plain_exits {
+                            for (block, states) in exits {
+                                for exit in states {
+                                    visit_exit(block, exit.state, &mut alternatives)?;
+                                }
+                            }
+                        }
+                        if let Some(exits) = authored {
+                            // Only identical complete posts share reach. In
+                            // particular, do not join edits from different arms
+                            // before attaching their conditions.
+                            let mut posts = [BTreeMap::new(), BTreeMap::new()];
+                            for (block, states) in exits {
+                                for exit in states {
+                                    visit_exit(block, exit.state, &mut alternatives)?;
+                                    for (posts, alternatives) in
+                                        posts.iter_mut().zip(&mut alternatives)
+                                    {
+                                        for post in alternatives.drain(..) {
+                                            posts
+                                                .entry(post)
+                                                .and_modify(|known: &mut ReplayReach| {
+                                                    let union = known.union(exit.reach.clone());
+                                                    #[cfg(feature = "benchmark_counters")]
+                                                    if *known != union {
+                                                        add_frontend_counter(
+                                                            FrontendCounter::BorrowAuthoredExitReachGrowth,
+                                                            1,
+                                                        );
+                                                    }
+                                                    *known = union;
+                                                })
+                                                .or_insert_with(|| {
+                                                    #[cfg(feature = "benchmark_counters")]
+                                                    add_frontend_counter(
+                                                        FrontendCounter::BorrowAuthoredExitReachGrowth,
+                                                        1,
+                                                    );
+                                                    exit.reach.clone()
+                                                });
+                                        }
+                                    }
+                                }
+                            }
+                            let entry = replay_entry.as_ref().expect("authored entry");
+                            for (lane, posts) in support_lanes.iter_mut().zip(posts) {
+                                let mut by_condition = BTreeMap::<_, Vec<_>>::new();
+                                for (post, reach) in posts {
+                                    let condition = reach
+                                        .permission_prefix(entry.ports, entry.congruence, Some(&entry.seeded))
+                                        .map_err(|()| {
+                                            context.diagnostics.internal_error(
+                                                "Cannot prove the residual condition of an authored borrow exit",
+                                            )
+                                        })?;
+                                    if let Some(condition) = condition {
+                                        #[cfg(feature = "benchmark_counters")]
+                                        add_frontend_counter(
+                                            FrontendCounter::BorrowAuthoredExitPosts,
+                                            1,
+                                        );
+                                        by_condition.entry(condition).or_default().push(post);
+                                    }
+                                }
+                                for (condition, alternatives) in by_condition {
+                                    let row = returning(alternatives);
+                                    let row = if condition.structural_reach() == Some(true) {
+                                        row
+                                    } else {
+                                        typed::lane::Lane::compose_supports(vec![row, condition])
+                                    };
+                                    *lane = lane.union(&row);
+                                }
+                            }
                         }
                         for (lane, alternatives) in support_lanes.iter_mut().zip(alternatives) {
                             if !alternatives.is_empty() {
-                                let product =
-                                    typed::lane::Product::new(vec![typed::lane::Component {
-                                        support,
-                                        alternatives,
-                                    }])
-                                    .expect("one projected support");
-                                *lane =
-                                    lane.union(&typed::lane::Lane::guarded(guard.clone(), product));
+                                *lane = lane.union(&returning(alternatives));
                             }
                         }
                         Ok::<(), BorrowCheckError>(())
@@ -837,7 +1024,12 @@ impl SparseFunction {
         state: &BorrowState,
         entries: &'a [(PortId, EntryCapture)],
         has_mutable_formals: bool,
-        replay_facts: Option<(&Guard, &'a GuardFacts, &'a ScopedValuePorts)>,
+        replay_facts: Option<(
+            &Guard,
+            &'a GuardFacts,
+            &'a ScopedValuePorts,
+            Option<&'a RefCell<transfer::AuthoredCuts>>,
+        )>,
     ) -> Result<
         (
             transfer::PermissionEntries,
@@ -846,20 +1038,24 @@ impl SparseFunction {
         BorrowCheckError,
     > {
         use state::allocation_layer::identity::CellId;
-        let mut replay = replay_facts.map(|(guard, facts, scoped_values)| transfer::ReplayEntry {
-            facts,
-            congruence: &self.congruence,
-            ports: &self.ports,
-            seeded: typed::lane::Lane::guarded(guard.clone(), Default::default()),
-            wrappers: FxHashMap::default(),
-            cells: FxHashMap::default(),
-            edges: FxHashMap::default(),
-            allocations: FxHashMap::default(),
-            views: FxHashMap::default(),
-            scoped_values: Some(scoped_values),
-            entry_values: entries,
-            value_cells: FxHashMap::default(),
-        });
+        let mut replay =
+            replay_facts.map(
+                |(guard, facts, scoped_values, cuts)| transfer::ReplayEntry {
+                    cuts,
+                    facts,
+                    congruence: &self.congruence,
+                    ports: &self.ports,
+                    seeded: typed::lane::Lane::guarded(guard.clone(), Default::default()),
+                    wrappers: FxHashMap::default(),
+                    cells: FxHashMap::default(),
+                    edges: FxHashMap::default(),
+                    allocations: FxHashMap::default(),
+                    views: FxHashMap::default(),
+                    scoped_values: Some(scoped_values),
+                    entry_values: entries,
+                    value_cells: FxHashMap::default(),
+                },
+            );
         let mut result = transfer::PermissionEntries::default();
         if !has_mutable_formals && replay.is_none() {
             return Ok((result, replay));
@@ -915,14 +1111,25 @@ impl SparseFunction {
                             unique_coordinate(&mut replay.allocations, value.id, port);
                         }
                     }
-                    if let [view] = entry.value.views.as_slice()
+                    let occurrence = if state.has_authored_occurrences() {
+                        let authored = match entry.value.occurrences() {
+                            [row] => row.view,
+                            _ => None,
+                        };
+                        authored.filter(|&view| state.entry_view_source(view) == Some(port.0))
+                    } else if let [view] = entry.value.views.as_slice()
                         && *view == state.entry_view_id(port.0)
                     {
+                        Some(*view)
+                    } else {
+                        None
+                    };
+                    if let Some(view) = occurrence {
                         if mutable {
-                            result.views.insert(*view, port);
+                            result.views.insert(view, port);
                         }
                         if let Some(replay) = &mut replay {
-                            replay.views.insert(*view, port);
+                            replay.views.insert(view, port);
                         }
                     }
                 }
@@ -1017,12 +1224,47 @@ impl SparseFunction {
         })
     }
 
+    fn authored_family_occurrences(
+        &self,
+        support: SupportId,
+        identities: &[Predicate],
+    ) -> Vec<PortId> {
+        let in_family = |port: PortId| {
+            matches!(&self.ports[port.0 as usize], EntryPort::Value { path, .. }
+                if path.iter().any(|field| field.is_collapsed()))
+        };
+        let mut occurrences: Vec<_> = self
+            .ports_by_support
+            .get(support.0 as usize)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&port| in_family(port))
+            .collect();
+        if !occurrences.is_empty() {
+            // Distinct predecessors still supply exact occurrences. Seed the
+            // ordinary entry paths that may be installed into the family as
+            // well as the collapsed paths of its predecessor members.
+            for &test in identities {
+                if let Predicate::Equal(IdentityKind::Allocation, left, right) = test
+                    && (in_family(left) || in_family(right))
+                {
+                    occurrences.extend([left, right]);
+                }
+            }
+            occurrences.sort_unstable();
+            occurrences.dedup();
+        }
+        occurrences
+    }
+
     fn seed_support(
         &self,
         checker: &BorrowChecker<'_>,
         function: &HirFunction,
         projection: &EntryProjection<'_>,
         facts: &GuardFacts,
+        family_occurrences: Option<&[PortId]>,
     ) -> Result<(BorrowState, Vec<(PortId, EntryCapture)>), BorrowCheckError> {
         let projected = &projection.layout;
         let ports = self
@@ -1038,9 +1280,23 @@ impl SparseFunction {
         for &(index, anchor, role) in &*projection.alias_anchors {
             state.initialize_entry_alias(index, anchor, role, projected.mutable[index]);
         }
+        if family_occurrences.is_some() {
+            state.track_authored_occurrences();
+        }
         state.track_family_resets();
         let view = projected.block_view(function.entry).operations;
-        self.seed_entry_allocations(checker, function, view, &mut state, facts)?;
+        if let Some(family_occurrences) = family_occurrences {
+            self.seed_authored_entry_allocations(
+                checker,
+                function,
+                view,
+                &mut state,
+                facts,
+                family_occurrences,
+            )?;
+        } else {
+            self.seed_entry_allocations(checker, function, view, &mut state, facts)?;
+        }
         let capture = |state: &BorrowState, parameter, path: &[CallField]| {
             capture_entry_value(checker, function, view, state, parameter, path)
         };
@@ -1114,6 +1370,96 @@ impl SparseFunction {
         state: &mut BorrowState,
         facts: &GuardFacts,
     ) -> Result<bool, BorrowCheckError> {
+        self.seed_entry_allocations_for::<false>(checker, function, view, state, facts, &[])
+    }
+
+    #[inline(never)]
+    fn seed_authored_entry_allocations(
+        &self,
+        checker: &BorrowChecker<'_>,
+        function: &HirFunction,
+        view: OperationView<'_>,
+        state: &mut BorrowState,
+        facts: &GuardFacts,
+        family_occurrences: &[PortId],
+    ) -> Result<bool, BorrowCheckError> {
+        let shared = self.seed_entry_allocations_for::<true>(
+            checker,
+            function,
+            view,
+            state,
+            facts,
+            family_occurrences,
+        )?;
+        if !family_occurrences.is_empty() {
+            self.seed_family_peer_projections(checker, function, view, state, family_occurrences)?;
+        }
+        Ok(shared)
+    }
+
+    fn seed_family_peer_projections(
+        &self,
+        checker: &BorrowChecker<'_>,
+        function: &HirFunction,
+        view: OperationView<'_>,
+        state: &mut BorrowState,
+        peers: &[PortId],
+    ) -> Result<(), BorrowCheckError> {
+        for (index, port) in self.ports.iter().enumerate() {
+            let EntryPort::Value { parameter, path } = port else {
+                continue;
+            };
+            let Some((_, holder_path)) = path.split_last() else {
+                continue;
+            };
+            if !peers.iter().any(|peer| {
+                matches!(
+                    &self.ports[peer.0 as usize],
+                    EntryPort::Value { parameter: formal, path: prefix }
+                        if formal == parameter && holder_path.starts_with(prefix)
+                )
+            }) {
+                continue;
+            }
+            let entry = capture_entry_value(checker, function, view, state, *parameter, path)?;
+            let Some(address) = entry.address else {
+                continue;
+            };
+            let [CellId::Projected(holder, field)] = address.cells() else {
+                continue;
+            };
+            let [parent] = address.holder_views() else {
+                continue;
+            };
+            let [payload] = entry.value.values.as_slice() else {
+                continue;
+            };
+            // A collapsed path and its peer can share one predecessor
+            // cell. Add the peer's route without changing the payload
+            // already selected for that cell by the guard.
+            if address.may_coverage() == Coverage::Complete
+                && state
+                    .boundary_cell_occurrences(CellId::Projected(*holder, *field))
+                    .iter()
+                    .any(|row| row.seeded)
+            {
+                let child = state.entry_view_id(index as u32);
+                state.add_view_member(child, payload.id);
+                state.seed_authored_projection(*parent, *field, child);
+            }
+        }
+        Ok(())
+    }
+
+    fn seed_entry_allocations_for<const AUTHORED: bool>(
+        &self,
+        checker: &BorrowChecker<'_>,
+        function: &HirFunction,
+        view: OperationView<'_>,
+        state: &mut BorrowState,
+        facts: &GuardFacts,
+        family_occurrences: &[PortId],
+    ) -> Result<bool, BorrowCheckError> {
         // Algebraic sparse rows may describe a class that cannot be acquired
         // by a caller. They never grant authority to an admitted shared class.
         let shared = self.entry_sharing(function, facts).unwrap_or_default();
@@ -1124,6 +1470,41 @@ impl SparseFunction {
             };
             if view.index_of(function.params[*parameter]).is_some() {
                 equal_values.push((path.as_ref(), *parameter, leader, port));
+            }
+        }
+        let mut ancestor_occurrences = BTreeSet::new();
+        if AUTHORED {
+            // Seed parents before children, including named peers of a
+            // family member. The child route is projected from its actual
+            // parent, even where a guard equates two physical allocations.
+            for (path, parameter) in equal_values
+                .iter()
+                .map(|&(path, parameter, _, _)| (path, parameter))
+                .chain(family_occurrences.iter().map(|port| {
+                    let EntryPort::Value { parameter, path } = &self.ports[port.0 as usize] else {
+                        unreachable!("only entry values can be family occurrences")
+                    };
+                    (path.as_ref(), *parameter)
+                }))
+            {
+                for length in 0..=path.len() {
+                    let coordinate = EntryPort::Value {
+                        parameter,
+                        path: path[..length].into(),
+                    };
+                    if let Ok(index) = self.ports.binary_search(&coordinate) {
+                        let port = PortId(index as u32);
+                        if facts.allocation_members().all(|(member, _)| member != port) {
+                            ancestor_occurrences.insert(port);
+                        }
+                    }
+                }
+            }
+            for &port in &ancestor_occurrences {
+                let EntryPort::Value { parameter, path } = &self.ports[port.0 as usize] else {
+                    unreachable!("only entry values can be ancestor occurrences")
+                };
+                equal_values.push((path.as_ref(), *parameter, port, port));
             }
         }
         // Seed the holder before resolving a projection on that holder. Several
@@ -1138,21 +1519,73 @@ impl SparseFunction {
             let address = entry
                 .address
                 .expect("an entry value has its predecessor storage");
-            if let Some(cell) = address.definite() {
+            // A collapsed entry path names a predecessor representative, not
+            // a singleton writable member. Seed it through the symbolic
+            // holder even when that position cannot be strongly updated.
+            let family_cell = match address.cells() {
+                [cell @ CellId::Projected(..)]
+                    if AUTHORED
+                        && path.iter().any(|field| field.is_collapsed())
+                        && address.may_coverage() == Coverage::Complete =>
+                {
+                    Some(*cell)
+                }
+                _ => None,
+            };
+            let seed_cell = family_cell.or_else(|| address.definite());
+            let singleton = if AUTHORED && ancestor_occurrences.contains(&port) {
+                let [stored] = entry.value.values.as_slice() else {
+                    continue;
+                };
+                if seed_cell.is_none() {
+                    continue;
+                }
+                Some(stored.id)
+            } else {
+                None
+            };
+            let occurrence = AUTHORED.then(|| state.entry_view_id(port.0));
+            if let Some(view) = occurrence
+                && let (Some(CellId::Projected(_, key)), [holder]) =
+                    (seed_cell, address.holder_views())
+            {
+                state.seed_authored_projection(*holder, key, view);
+            }
+            if let Some(cell) = seed_cell {
                 if seeded.contains(&cell) {
                     continue;
                 }
                 seeded.push(cell);
             }
-            let allocation = state.entry_allocation_id(leader.0);
+            let allocation = singleton.unwrap_or_else(|| state.entry_allocation_id(leader.0));
             let view = state.entry_view_id(port.0);
             state.add_view_member(view, allocation);
             let mut value = CapturedValue::fresh(allocation);
             value.views.push(view);
+            if AUTHORED {
+                value.extend_occurrences(std::iter::once(ViewedValue {
+                    value: ValueAlt::plain(ValueKind::Allocation(StoredValue {
+                        id: allocation,
+                        writable: true,
+                    })),
+                    view: occurrence,
+                    derivation: None,
+                    seeded: !path.is_empty(),
+                    read_from: None,
+                    family_once: path
+                        .last()
+                        .is_some_and(|field| field.is_collapsed())
+                        .then_some(false),
+                }));
+            }
             value.restrict_permission(!path.is_empty() && shared.contains(&leader));
-            state.publish_store(
-                &TypedStore::replace_cells(address, value).with_explicit_slot_payload(),
-            );
+            if let Some(CellId::Projected(holder, key)) = family_cell {
+                state.seed_authored_family_path(holder, key, &value);
+            } else {
+                state.seed_entry_cell(
+                    &TypedStore::replace_cells(address, value).with_explicit_slot_payload(),
+                );
+            }
         }
         Ok(!shared.is_empty())
     }
@@ -1228,7 +1661,7 @@ impl SparseFunction {
         )
     }
 
-    fn project_support(
+    pub(super) fn project_support(
         &self,
         support: SupportId,
         anchors: impl IntoIterator<Item = LocalId>,

@@ -32,6 +32,12 @@ pub(in super::super::super) struct Edge {
     pub single: bool,
 }
 
+fn family_value_is_single(edges: &[Edge], value: &ValueAlt) -> bool {
+    matches!(value.kind, ValueKind::Allocation(member)
+        if edges.binary_search_by_key(&member.id, |edge| edge.held)
+            .is_ok_and(|index| edges[index].single))
+}
+
 impl Edge {
     pub(super) fn sort_key(&self) -> (AllocId, FieldKey, AllocId) {
         (self.holder, self.key, self.held)
@@ -766,14 +772,7 @@ impl BorrowState {
         values
             .iter()
             .map(move |value| {
-                let once = if let ValueKind::Allocation(member) = value.kind {
-                    edges
-                        .binary_search_by_key(&member.id, |edge| edge.held)
-                        .ok()
-                        .is_some_and(|index| edges[index].single)
-                } else {
-                    false
-                };
+                let once = family_value_is_single(edges, value);
                 (Cow::Borrowed(value), once)
             })
             .chain(
@@ -783,6 +782,15 @@ impl BorrowState {
                     .map(|edge| (Cow::Owned(edge.value_alternative()), edge.single)),
             )
             .filter(|(value, _)| value.kind != ValueKind::Absent)
+    }
+
+    pub(in super::super::super) fn retained_family_value_is_single(
+        &self,
+        holder: AllocId,
+        key: FieldKey,
+        value: &ValueAlt,
+    ) -> bool {
+        family_value_is_single(self.retained_edge_group(holder, key), value)
     }
 
     /// Raw explicit edge groups preserve the distinction between an absent

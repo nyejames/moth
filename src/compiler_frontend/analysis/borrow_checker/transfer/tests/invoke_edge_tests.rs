@@ -133,6 +133,7 @@ fn invoke_replay_requeues_only_new_presentations_of_the_same_state() {
     let congruence = ProjectionCongruence::new(&ports);
     let facts = congruence.close(&[]).unwrap();
     let entry = ReplayEntry {
+        cuts: None,
         facts: &facts,
         congruence: &congruence,
         ports: &ports,
@@ -211,6 +212,7 @@ fn replay_absorbs_unprocessed_any_and_keeps_processed_residuals_factored() {
         let congruence = ProjectionCongruence::new(&ports);
         let facts = congruence.close(&[]).unwrap();
         let entry = ReplayEntry {
+            cuts: None,
             facts: &facts,
             congruence: &congruence,
             ports: &ports,
@@ -1278,7 +1280,7 @@ fn native_mixed_results_freeze_implicit_definition_before_receiving_update() {
 fn native_update_uses_the_retained_call_wrapper_not_a_layout_local() {
     use crate::compiler_frontend::analysis::borrow_checker::state::{
         SmallSet,
-        allocation_layer::bindings::{BindingAlt, BindingSpec, BindingTarget},
+        allocation_layer::bindings::{BindingAlt, BindingReplacement, BindingSpec, BindingTarget},
         allocation_layer::publication::Replacement,
     };
     let (layout, _) = invoke_fixture(2);
@@ -1299,8 +1301,8 @@ fn native_update_uses_the_retained_call_wrapper_not_a_layout_local() {
             writable: true,
         }),
         Coverage::Complete,
-        Vec::new(),
-        Replacement::Must,
+        Default::default(),
+        BindingReplacement::Known(Replacement::Must),
         None,
     );
     let cell = CellId::Slot(wrapper);

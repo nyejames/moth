@@ -6,6 +6,162 @@
 //! pay for or print this diagnostic data. Counter storage and logging are gated by
 //! `benchmark_counters`, independent of `detailed_timers`.
 
+macro_rules! authored_counters {
+    ($($(#[$attr:meta])* $site:ident => $name:literal),+ $(,)?) => {
+        #[derive(Clone, Copy)]
+        pub(crate) enum AuthoredCounter { $($(#[$attr])* $site),+ }
+
+        #[cfg(feature = "benchmark_counters")]
+        impl AuthoredCounter {
+            const ALL: &'static [Self] = &[$(Self::$site),+];
+
+            fn name(self) -> &'static str {
+                match self { $(Self::$site => concat!("borrow_authored_", $name)),+ }
+            }
+        }
+    };
+}
+
+authored_counters! {
+    #[cfg(feature = "benchmark_counters")]
+    Declaration => "declaration",
+    #[cfg(feature = "benchmark_counters")]
+    LatticePending => "lattice_pending",
+    #[cfg(feature = "benchmark_counters")]
+    LatticeUnsupported => "lattice_unsupported",
+    #[cfg(feature = "benchmark_counters")]
+    LatticeNotApplicable => "lattice_not_applicable",
+    Dispatches => "unsupported_dispatches",
+    NonStatementAppend => "unsupported_nonstatement_append",
+    MissingDispatchDeclaration => "unsupported_missing_dispatch_declaration",
+    DispatchNotApplicable => "unsupported_dispatch_not_applicable",
+    DispatchUnsupportedLocal => "unsupported_dispatch_local",
+    DispatchUnselectedLocal => "unsupported_dispatch_unselected_local",
+    DispatchUnsupportedTarget => "unsupported_dispatch_target",
+    BoundaryWrites => "unsupported_boundary_writes",
+    FamilyWrites => "unsupported_family_writes",
+    LiveAcquisitions => "unsupported_live_acquisitions",
+    PinPermissions => "unsupported_pin_permissions",
+    PermissionReach => "unsupported_permission_reach",
+    DispatchEffects => "unsupported_dispatch_effects",
+    Retention => "unsupported_retention",
+    ReturnReach => "unsupported_return_reach",
+    ReturnSupport => "unsupported_return_support",
+    RoleVisit => "unsupported_role_visit",
+    ExitWriters => "unsupported_exit_writers",
+    ExitMissingSource => "unsupported_exit_missing_source",
+    ExitCertificate => "unsupported_exit_certificate",
+    ExitNativeValue => "unsupported_exit_native_value",
+    ExitBindingSuffix => "unsupported_exit_binding_suffix",
+    ExitPrivateValue => "unsupported_exit_private_value",
+    ExitPrivateSlot => "unsupported_exit_private_slot",
+    ExitCellSuffix => "unsupported_exit_cell_suffix",
+    ExitExactCell => "unsupported_exit_exact_cell",
+    ExitFamily => "unsupported_exit_family",
+    ExitResult => "unsupported_exit_result",
+    ExitDestination => "unsupported_exit_destination",
+    ExitAccess => "unsupported_exit_access",
+    #[cfg(feature = "benchmark_counters")]
+    SharedGuardPaths => "unsupported_shared_guard_paths",
+    #[cfg(feature = "benchmark_counters")]
+    GuardPathDecisions => "guard_path_decisions",
+    #[cfg(feature = "benchmark_counters")]
+    DispatchGuardPaths => "dispatch_guard_paths",
+    WriterReadRoute => "unsupported_writer_read_route",
+    WriterResolvePins => "unsupported_writer_resolve_pins",
+    WriterFamilyEdit => "unsupported_writer_family_edit",
+    WriterCellSuffix => "unsupported_writer_cell_suffix",
+    WriterLive => "unsupported_writer_live",
+    WriterExitLookup => "unsupported_writer_exit_lookup",
+    WriterExitDemands => "unsupported_writer_exit_demands",
+    WriterEntryPendingOperand => "unsupported_writer_entry_pending_operand",
+    WriterDeferPin => "unsupported_writer_defer_pin",
+    WriterColumn => "unsupported_writer_column",
+    WriterEntryResolvePins => "unsupported_writer_entry_resolve_pins",
+    WriterEntryLookup => "unsupported_writer_entry_lookup",
+    WriterEntryDemands => "unsupported_writer_entry_demands",
+    WriterEdgeEntry => "unsupported_writer_edge_entry",
+    WriterBuiltinResult => "unsupported_writer_builtin_result",
+    WriterBuiltinReceiver => "unsupported_writer_builtin_receiver",
+    WriterStorePrefix => "unsupported_writer_store_prefix",
+    WriterFamilyPrefix => "unsupported_writer_family_prefix",
+    WriterNativeCell => "unsupported_writer_native_cell",
+    WriterBindingAcquisition => "unsupported_writer_binding_acquisition",
+    WriterBuiltinPredecessor => "unsupported_writer_builtin_predecessor",
+    WriterDemand => "unsupported_writer_demand",
+    WriterPredecessor => "unsupported_writer_predecessor",
+    DispatchStatement => "unsupported_dispatch_statement",
+    DispatchInvoke => "unsupported_dispatch_invoke",
+    DispatchSubstitute => "unsupported_dispatch_substitute",
+    DispatchOperands => "unsupported_dispatch_operands",
+    DispatchUnresolvedRoute => "unsupported_dispatch_unresolved_route",
+    DispatchOperandBackedge => "unsupported_dispatch_operand_backedge",
+    DispatchOperandWriters => "unsupported_dispatch_operand_writers",
+    DispatchOperandValue => "unsupported_dispatch_operand_value",
+    DispatchReturns => "unsupported_dispatch_returns",
+    DispatchOutcomeCondition => "unsupported_dispatch_outcome_condition",
+    DispatchResultSupport => "unsupported_dispatch_result_support",
+    DispatchWritableReach => "unsupported_dispatch_writable_reach",
+    DispatchOutput => "unsupported_dispatch_output",
+    DispatchWitnessCondition => "unsupported_dispatch_witness_condition",
+    DispatchResultValue => "unsupported_dispatch_result_value",
+    DispatchResultMutatedTail => "unsupported_dispatch_result_mutated_tail",
+    DispatchResultTailAccess => "unsupported_dispatch_result_tail_access",
+    DispatchLoad => "unsupported_dispatch_load",
+    DispatchLoadAddress => "unsupported_dispatch_load_address",
+    DispatchEdit => "unsupported_dispatch_edit",
+    DispatchFamilyCertificate => "unsupported_dispatch_family_certificate",
+    DispatchFamilyDemand => "unsupported_dispatch_family_demand",
+    DispatchBindingCertificate => "unsupported_dispatch_binding_certificate",
+    DispatchBindingDemand => "unsupported_dispatch_binding_demand",
+    DispatchCellCertificate => "unsupported_dispatch_cell_certificate",
+    DispatchCellDemand => "unsupported_dispatch_cell_demand",
+    WriteLocalProjection => "unsupported_write_local_projection",
+    WriteLocalDefinitions => "unsupported_write_local_definitions",
+    WriteLocalBindingJoin => "unsupported_write_local_binding_join",
+    WriteLocalBindingRoute => "unsupported_write_local_binding_route",
+    WriteInput => "unsupported_write_input",
+    WriteLocation => "unsupported_write_location",
+    WriteFrozenHolder => "unsupported_write_frozen_holder",
+    WriteRelocatedLoop => "unsupported_write_relocated_loop",
+    WriteJoinedHolder => "unsupported_write_joined_holder",
+    WritePendingProjection => "unsupported_write_pending_projection",
+    WriteThroughRoute => "unsupported_write_through_route",
+    WriteThroughLocation => "unsupported_write_through_location",
+    WriteThroughSupport => "unsupported_write_through_support",
+    WriteAcquire => "unsupported_write_acquire",
+    LivePredecessor => "unsupported_live_predecessor",
+    LiveBindingShape => "unsupported_live_binding_shape",
+    LiveAliasShape => "unsupported_live_alias_shape",
+    LiveAliasLocation => "unsupported_live_alias_location",
+    LiveAliasSupport => "unsupported_live_alias_support",
+    PinPermissionShape => "unsupported_pin_permission_shape",
+    PinPermissionWidth => "unsupported_pin_permission_width",
+    PinPermissionValue => "unsupported_pin_permission_value",
+    PinPermissionSource => "unsupported_pin_permission_source",
+    RetentionReach => "unsupported_retention_reach",
+    RetentionDefinitions => "unsupported_retention_definitions",
+    RetentionEntryFormal => "unsupported_retention_entry_formal",
+    RetentionPin => "unsupported_retention_pin",
+    RetentionMixed => "unsupported_retention_mixed",
+    RetentionWriters => "unsupported_retention_writers",
+    PinnedRootsDefinitions => "unsupported_pinned_roots_definitions",
+    PinnedRootsFormal => "unsupported_pinned_roots_formal",
+    PinnedRootsValue => "unsupported_pinned_roots_value",
+    PinnedRootsWriter => "unsupported_pinned_roots_writer",
+}
+
+impl AuthoredCounter {
+    /// Counts a failing authored stage. Ancestors may report it again as it propagates;
+    /// the final lattice counters, not the sum of these reasons, count functions.
+    #[inline]
+    pub(crate) fn unsupported<T>(self) -> Option<T> {
+        #[cfg(feature = "benchmark_counters")]
+        increment_frontend_counter(FrontendCounter::BorrowAuthored(self));
+        None
+    }
+}
+
 /// Stable local benchmark counters grouped by the compiler stage that owns the work.
 ///
 /// These counters are diagnostic evidence for benchmark reports. They deliberately stay in one
@@ -179,6 +335,40 @@ pub(crate) enum FrontendCounter {
     BorrowCapturePostVisits,
     #[cfg(feature = "benchmark_counters")]
     BorrowEntryGuardPresentations,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAuthoredExitAttempts,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAuthoredExitPosts,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAuthoredCutAlternatives,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAuthoredCutRebases,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAuthoredExitReachGrowth,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAuthoredLoadDormantOpaqueSlot,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAuthoredLoadDormantOwnSlot,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAuthoredLoadUnmappedBindingLink,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAuthoredLoadUnmappedBindingProjection,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAuthoredLoadMutatedBinding,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAuthoredLoadUnmappedReplacement,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAuthoredLoadMutatedReplacement,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAuthoredLoadUnprovedRetained,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAuthoredLoadInvalidScalarProjection,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAuthoredPermissionCongruentCell,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAuthoredPinUnmappedEdge,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowAuthored(AuthoredCounter),
     #[cfg(feature = "benchmark_counters")]
     BorrowProjectionAdjacencyVisits,
     #[cfg(feature = "benchmark_counters")]
@@ -382,11 +572,13 @@ use crate::compiler_frontend::compiler_messages::compiler_dev_logging::log_bench
 
 #[cfg(feature = "benchmark_counters")]
 mod detailed {
-    use super::FrontendCounter;
-    use super::log_benchmark_counter;
+    use super::{AuthoredCounter, FrontendCounter, log_benchmark_counter};
     #[cfg(test)]
     use std::cell::Cell;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static AUTHORED_COUNTERS: [AtomicUsize; AuthoredCounter::ALL.len()] =
+        [const { AtomicUsize::new(0) }; AuthoredCounter::ALL.len()];
 
     static TYPE_ENVIRONMENT_FIELDS_FOR_QUERIES: AtomicUsize = AtomicUsize::new(0);
     static TYPE_ENVIRONMENT_FIELDS_RETURNED: AtomicUsize = AtomicUsize::new(0);
@@ -544,6 +736,22 @@ mod detailed {
     static BORROW_INDEX_JOINT_ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_INDEX_JOINT_EVIDENCE: AtomicUsize = AtomicUsize::new(0);
     static BORROW_INDEX_JOINT_COVERAGE: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_AUTHORED_EXIT_ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_AUTHORED_EXIT_POSTS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_AUTHORED_CUT_ALTERNATIVES: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_AUTHORED_CUT_REBASES: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_AUTHORED_EXIT_REACH_GROWTH: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_AUTHORED_LOAD_DORMANT_OPAQUE_SLOT: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_AUTHORED_LOAD_DORMANT_OWN_SLOT: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_AUTHORED_LOAD_UNMAPPED_BINDING_LINK: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_AUTHORED_LOAD_UNMAPPED_BINDING_PROJECTION: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_AUTHORED_LOAD_MUTATED_BINDING: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_AUTHORED_LOAD_UNMAPPED_REPLACEMENT: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_AUTHORED_LOAD_MUTATED_REPLACEMENT: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_AUTHORED_LOAD_UNPROVED_RETAINED: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_AUTHORED_LOAD_INVALID_SCALAR_PROJECTION: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_AUTHORED_PERMISSION_CONGRUENT_CELL: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_AUTHORED_PIN_UNMAPPED_EDGE: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ARGUMENT_PLANS_SCANNED: AtomicUsize = AtomicUsize::new(0);
     static BORROW_OPTIONAL_TRANSFER_CANDIDATES_BEFORE_ELIGIBILITY: AtomicUsize =
         AtomicUsize::new(0);
@@ -671,7 +879,7 @@ mod detailed {
             return;
         }
 
-        for &counter in all_counters() {
+        for counter in counters() {
             atomic_counter(counter).store(0, Ordering::Relaxed);
         }
     }
@@ -739,10 +947,19 @@ mod detailed {
         // emits directly.
         update_scope_capacity_derived_counters();
 
-        for &counter in all_counters() {
+        for counter in counters() {
             let value = counter_value(counter);
             log_benchmark_counter(counter_metric_name(counter), value as f64);
         }
+    }
+
+    fn counters() -> impl Iterator<Item = FrontendCounter> {
+        all_counters().iter().copied().chain(
+            AuthoredCounter::ALL
+                .iter()
+                .copied()
+                .map(FrontendCounter::BorrowAuthored),
+        )
     }
 
     fn all_counters() -> &'static [FrontendCounter] {
@@ -857,6 +1074,22 @@ mod detailed {
             FrontendCounter::BorrowMatcherProductVisits,
             FrontendCounter::BorrowCapturePostVisits,
             FrontendCounter::BorrowEntryGuardPresentations,
+            FrontendCounter::BorrowAuthoredExitAttempts,
+            FrontendCounter::BorrowAuthoredExitPosts,
+            FrontendCounter::BorrowAuthoredCutAlternatives,
+            FrontendCounter::BorrowAuthoredCutRebases,
+            FrontendCounter::BorrowAuthoredExitReachGrowth,
+            FrontendCounter::BorrowAuthoredLoadDormantOpaqueSlot,
+            FrontendCounter::BorrowAuthoredLoadDormantOwnSlot,
+            FrontendCounter::BorrowAuthoredLoadUnmappedBindingLink,
+            FrontendCounter::BorrowAuthoredLoadUnmappedBindingProjection,
+            FrontendCounter::BorrowAuthoredLoadMutatedBinding,
+            FrontendCounter::BorrowAuthoredLoadUnmappedReplacement,
+            FrontendCounter::BorrowAuthoredLoadMutatedReplacement,
+            FrontendCounter::BorrowAuthoredLoadUnprovedRetained,
+            FrontendCounter::BorrowAuthoredLoadInvalidScalarProjection,
+            FrontendCounter::BorrowAuthoredPermissionCongruentCell,
+            FrontendCounter::BorrowAuthoredPinUnmappedEdge,
             FrontendCounter::BorrowProjectionAdjacencyVisits,
             FrontendCounter::BorrowIndexEntryPorts,
             FrontendCounter::BorrowIndexAccessIncidences,
@@ -1204,6 +1437,11 @@ mod detailed {
             FrontendCounter::BorrowMatcherProductVisits => &BORROW_MATCHER_PRODUCT_VISITS,
             FrontendCounter::BorrowCapturePostVisits => &BORROW_CAPTURE_POST_VISITS,
             FrontendCounter::BorrowEntryGuardPresentations => &BORROW_ENTRY_GUARD_PRESENTATIONS,
+            FrontendCounter::BorrowAuthoredExitAttempts => &BORROW_AUTHORED_EXIT_ATTEMPTS,
+            FrontendCounter::BorrowAuthoredExitPosts => &BORROW_AUTHORED_EXIT_POSTS,
+            FrontendCounter::BorrowAuthoredCutAlternatives => &BORROW_AUTHORED_CUT_ALTERNATIVES,
+            FrontendCounter::BorrowAuthoredCutRebases => &BORROW_AUTHORED_CUT_REBASES,
+            FrontendCounter::BorrowAuthoredExitReachGrowth => &BORROW_AUTHORED_EXIT_REACH_GROWTH,
             FrontendCounter::BorrowProjectionAdjacencyVisits => &BORROW_PROJECTION_ADJACENCY_VISITS,
             FrontendCounter::BorrowValueFactCount => &BORROW_VALUE_FACT_COUNT,
             FrontendCounter::BorrowIndexEntryPorts => &BORROW_INDEX_ENTRY_PORTS,
@@ -1223,6 +1461,38 @@ mod detailed {
             FrontendCounter::BorrowIndexJointAttempts => &BORROW_INDEX_JOINT_ATTEMPTS,
             FrontendCounter::BorrowIndexJointEvidence => &BORROW_INDEX_JOINT_EVIDENCE,
             FrontendCounter::BorrowIndexJointCoverage => &BORROW_INDEX_JOINT_COVERAGE,
+            FrontendCounter::BorrowAuthoredLoadDormantOpaqueSlot => {
+                &BORROW_AUTHORED_LOAD_DORMANT_OPAQUE_SLOT
+            }
+            FrontendCounter::BorrowAuthoredLoadDormantOwnSlot => {
+                &BORROW_AUTHORED_LOAD_DORMANT_OWN_SLOT
+            }
+            FrontendCounter::BorrowAuthoredLoadUnmappedBindingLink => {
+                &BORROW_AUTHORED_LOAD_UNMAPPED_BINDING_LINK
+            }
+            FrontendCounter::BorrowAuthoredLoadUnmappedBindingProjection => {
+                &BORROW_AUTHORED_LOAD_UNMAPPED_BINDING_PROJECTION
+            }
+            FrontendCounter::BorrowAuthoredLoadMutatedBinding => {
+                &BORROW_AUTHORED_LOAD_MUTATED_BINDING
+            }
+            FrontendCounter::BorrowAuthoredLoadUnmappedReplacement => {
+                &BORROW_AUTHORED_LOAD_UNMAPPED_REPLACEMENT
+            }
+            FrontendCounter::BorrowAuthoredLoadMutatedReplacement => {
+                &BORROW_AUTHORED_LOAD_MUTATED_REPLACEMENT
+            }
+            FrontendCounter::BorrowAuthoredLoadUnprovedRetained => {
+                &BORROW_AUTHORED_LOAD_UNPROVED_RETAINED
+            }
+            FrontendCounter::BorrowAuthoredLoadInvalidScalarProjection => {
+                &BORROW_AUTHORED_LOAD_INVALID_SCALAR_PROJECTION
+            }
+            FrontendCounter::BorrowAuthoredPermissionCongruentCell => {
+                &BORROW_AUTHORED_PERMISSION_CONGRUENT_CELL
+            }
+            FrontendCounter::BorrowAuthoredPinUnmappedEdge => &BORROW_AUTHORED_PIN_UNMAPPED_EDGE,
+            FrontendCounter::BorrowAuthored(site) => &AUTHORED_COUNTERS[site as usize],
             FrontendCounter::BorrowArgumentPlansScanned => &BORROW_ARGUMENT_PLANS_SCANNED,
             FrontendCounter::BorrowOptionalTransferCandidatesBeforeEligibility => {
                 &BORROW_OPTIONAL_TRANSFER_CANDIDATES_BEFORE_ELIGIBILITY
@@ -1478,6 +1748,7 @@ mod detailed {
 
     fn counter_metric_name(counter: FrontendCounter) -> &'static str {
         match counter {
+            FrontendCounter::BorrowAuthored(site) => site.name(),
             FrontendCounter::ModuleCount => "module_count",
 
             FrontendCounter::SourceFileCount => "source_file_count",
@@ -1695,6 +1966,11 @@ mod detailed {
             FrontendCounter::BorrowMatcherProductVisits => "borrow_matcher_product_visits",
             FrontendCounter::BorrowCapturePostVisits => "borrow_capture_post_visits",
             FrontendCounter::BorrowEntryGuardPresentations => "borrow_entry_guard_presentations",
+            FrontendCounter::BorrowAuthoredExitAttempts => "borrow_authored_exit_attempts",
+            FrontendCounter::BorrowAuthoredExitPosts => "borrow_authored_exit_posts",
+            FrontendCounter::BorrowAuthoredCutAlternatives => "borrow_authored_cut_alternatives",
+            FrontendCounter::BorrowAuthoredCutRebases => "borrow_authored_cut_rebases",
+            FrontendCounter::BorrowAuthoredExitReachGrowth => "borrow_authored_exit_reach_growth",
             FrontendCounter::BorrowProjectionAdjacencyVisits => {
                 "borrow_projection_adjacency_visits"
             }
@@ -1715,6 +1991,37 @@ mod detailed {
             FrontendCounter::BorrowIndexJointAttempts => "borrow_index_joint_attempts",
             FrontendCounter::BorrowIndexJointEvidence => "borrow_index_joint_evidence",
             FrontendCounter::BorrowIndexJointCoverage => "borrow_index_joint_coverage",
+            FrontendCounter::BorrowAuthoredLoadDormantOpaqueSlot => {
+                "borrow_authored_load_dormant_opaque_slot"
+            }
+            FrontendCounter::BorrowAuthoredLoadDormantOwnSlot => {
+                "borrow_authored_load_dormant_own_slot"
+            }
+            FrontendCounter::BorrowAuthoredLoadUnmappedBindingLink => {
+                "borrow_authored_load_unmapped_binding_link"
+            }
+            FrontendCounter::BorrowAuthoredLoadUnmappedBindingProjection => {
+                "borrow_authored_load_unmapped_binding_projection"
+            }
+            FrontendCounter::BorrowAuthoredLoadMutatedBinding => {
+                "borrow_authored_load_mutated_binding"
+            }
+            FrontendCounter::BorrowAuthoredLoadUnmappedReplacement => {
+                "borrow_authored_load_unmapped_replacement"
+            }
+            FrontendCounter::BorrowAuthoredLoadMutatedReplacement => {
+                "borrow_authored_load_mutated_replacement"
+            }
+            FrontendCounter::BorrowAuthoredLoadUnprovedRetained => {
+                "borrow_authored_load_unproved_retained"
+            }
+            FrontendCounter::BorrowAuthoredLoadInvalidScalarProjection => {
+                "borrow_authored_load_invalid_scalar_projection"
+            }
+            FrontendCounter::BorrowAuthoredPermissionCongruentCell => {
+                "borrow_authored_permission_congruent_cell"
+            }
+            FrontendCounter::BorrowAuthoredPinUnmappedEdge => "borrow_authored_pin_unmapped_edge",
             FrontendCounter::BorrowArgumentPlansScanned => "borrow_argument_plans_scanned",
             FrontendCounter::BorrowOptionalTransferCandidatesBeforeEligibility => {
                 "borrow_optional_transfer_candidates_before_eligibility"

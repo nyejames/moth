@@ -18,7 +18,7 @@ use super::identity::{
 use super::places::HolderViews;
 use super::publication::normalize_observation;
 use super::sharing::SharingRow;
-use super::{AllocationExtras, AllocationLayer};
+use super::{AllocationExtras, AllocationLayer, BindingAlternative, BindingCuts};
 use crate::compiler_frontend::analysis::borrow_checker::types::LocalMode;
 use crate::compiler_frontend::instrumentation::{
     FrontendCounter, add_frontend_counter, increment_frontend_counter,
@@ -130,6 +130,55 @@ impl AllocationLayer {
         };
         let bound = select(&self.bound_by_base);
         let wrappers = select(&self.wrappers_by_base);
+        let rename = |id: AllocId, table: &mut AllocTable| {
+            if id != AllocId::EMPTY
+                && let Some(to) = replacement(table.base(id))
+            {
+                return table.rebase(id, to, false);
+            }
+            id
+        };
+        if let Some(authored) = self.extras.authored_mut() {
+            for (cell, writer) in std::mem::take(&mut authored.cell_writers) {
+                let cell = cell.remap(|wrapper| wrapper, |id| rename(id, &mut table));
+                authored
+                    .cell_writers
+                    .entry(cell)
+                    .and_modify(|stored| *stored = stored.join(writer))
+                    .or_insert(writer);
+            }
+            let old = std::mem::take(&mut authored.cells);
+            for (cell, mut rows) in old {
+                let cell = cell.remap(|wrapper| wrapper, |id| rename(id, &mut table));
+                for row in &mut rows {
+                    row.remap(&mut |id| rename(id, &mut table));
+                }
+                authored.cells.entry(cell).or_default().append(&mut rows);
+            }
+            for rows in authored.cells.values_mut() {
+                rows.sort_unstable();
+                rows.dedup();
+            }
+            for cuts in authored.binding_cuts.values_mut() {
+                cuts.remap_prefixes(|prefix| {
+                    prefix.alternatives.remap(|alt| match alt.target {
+                        BindingTarget::Projected(holder, field) => BindingAlt {
+                            target: BindingTarget::Projected(rename(holder, &mut table), field),
+                            ..alt
+                        },
+                        _ => alt,
+                    });
+                    for (cell, dependencies) in &mut prefix.routes {
+                        if let CellId::Projected(holder, _) = cell {
+                            *holder = rename(*holder, &mut table);
+                        }
+                        remap_dependencies(dependencies, |id| rename(id, &mut table));
+                    }
+                    prefix.routes.sort_unstable();
+                    prefix.routes.dedup();
+                });
+            }
+        }
         if !has_edges
             && cells.is_empty()
             && observations.is_empty()
@@ -139,14 +188,6 @@ impl AllocationLayer {
         {
             return;
         }
-        let rename = |id: AllocId, table: &mut AllocTable| {
-            if id != AllocId::EMPTY
-                && let Some(to) = replacement(table.base(id))
-            {
-                return table.rebase(id, to, false);
-            }
-            id
-        };
         if has_edges {
             self.edges.rebase(&mut table, only, &replacement, rename);
         }
@@ -225,6 +266,29 @@ impl AllocationLayer {
             for view in &mut entry.views {
                 *view = rename(*view, &mut table);
             }
+            if let Some(authored) = self.extras.authored_mut()
+                && let Some(rows) = authored.observations.get_mut(&local)
+            {
+                Self::index_observation_occurrences(
+                    &table,
+                    &mut self.observations_by_base,
+                    local,
+                    rows,
+                    false,
+                );
+                for row in &mut *rows {
+                    row.remap(&mut |id| rename(id, &mut table));
+                }
+                rows.sort_unstable();
+                rows.dedup();
+                Self::index_observation_occurrences(
+                    &table,
+                    &mut self.observations_by_base,
+                    local,
+                    rows,
+                    true,
+                );
+            }
             remap_value_alternatives(&mut entry.alternatives, |id| rename(id, &mut table));
             normalize_observation(entry);
             Self::index_observation(&table, &mut self.observations_by_base, entry, true);
@@ -263,8 +327,10 @@ impl BorrowState {
         wrapper: impl Fn(WrapperId) -> WrapperId,
         rename: impl Fn(AllocBase) -> Option<AllocBase>,
     ) {
-        let AllocationExtras::Holding(held) = &mut self.layer.extras else {
-            return;
+        let rows = match &mut self.layer.extras {
+            AllocationExtras::Holding(held) => &mut held.rows,
+            AllocationExtras::Authored(evidence) => &mut evidence.held.rows,
+            _ => return,
         };
         let table = &self.layer.table;
         let allocation = |id| {
@@ -277,7 +343,7 @@ impl BorrowState {
                 id
             }
         };
-        for row in &mut held.rows {
+        for row in rows {
             row.wrappers.remap(&wrapper);
             row.refresh_presentation();
             if let Some(access) = &mut row.operand.access {
@@ -289,6 +355,10 @@ impl BorrowState {
                     for id in content.ids.iter_mut().chain(&mut content.views) {
                         *id = allocation(*id);
                     }
+                    super::super::AuthoredOccurrences::update(&mut content.occurrences, |row| {
+                        row.remap(&mut &allocation);
+                        row.derivation = row.derivation.map(&wrapper);
+                    });
                     content.sort_capture_ids();
                     remap_value_alternatives(&mut content.alternatives, &allocation);
                 }
@@ -497,6 +567,9 @@ impl BorrowState {
     }
 
     fn materialize_wrapper_prior(&mut self, current: WrapperId, prior: WrapperId, init: Init) {
+        if self.has_authored_occurrences() {
+            self.retain_binding_evidence(current, prior);
+        }
         let mut row = self
             .binding_row(current)
             .cloned()
@@ -516,6 +589,24 @@ impl BorrowState {
         if row.has_slot() {
             let current_cell = CellId::Slot(current);
             let prior_cell = CellId::Slot(prior);
+            if self.has_authored_occurrences() {
+                let current_writer = self.boundary_cell_writer(current_cell);
+                let prior_writer = self.boundary_cell_writer(prior_cell);
+                let writer = match (prior_writer, current_writer) {
+                    (a, b) if !self.owns_slot(prior) => a.or(b),
+                    (Some(a), Some(b)) => Some(a.join(b)),
+                    (None, None) => None,
+                    _ => Some(super::CellWriter::Weak),
+                };
+                let rows = Self::join_viewed_payload((self, prior_cell), (self, current_cell));
+                let authored = self.layer.extras.authored_mut().unwrap();
+                if let Some(writer) = writer {
+                    authored.cell_writers.insert(prior_cell, writer);
+                }
+                if let Some(rows) = rows {
+                    authored.cells.insert(prior_cell, rows);
+                }
+            }
             if let Some(alternatives) =
                 Self::join_cell_payload((self, prior_cell), (self, current_cell))
             {
@@ -577,6 +668,43 @@ impl BorrowState {
         self.put_binding_row(row);
     }
 
+    fn retain_binding_evidence(&mut self, current: WrapperId, prior: WrapperId) {
+        let current_rows = self.binding_alternatives(current);
+        let prior_rows = self.binding_alternatives(prior);
+        let existing = (prior_rows.is_empty() && self.binding_row(prior).is_some())
+            .then(|| self.boundary_binding(prior));
+        let current = self.boundary_binding(current);
+        if current_rows == prior_rows && (existing.is_none() || existing.as_ref() == Some(&current))
+        {
+            return;
+        }
+        let mut incoming = if current_rows.is_empty() {
+            BindingCuts(vec![BindingAlternative::exact(current)])
+        } else {
+            BindingCuts(current_rows.to_vec())
+        };
+        if let Some(existing) = existing {
+            incoming.insert(BindingAlternative::exact(existing));
+        }
+        match self
+            .layer
+            .extras
+            .authored_mut()
+            .unwrap()
+            .binding_cuts
+            .entry(prior)
+        {
+            std::collections::btree_map::Entry::Occupied(mut row) => {
+                for incoming in incoming.0 {
+                    row.get_mut().insert(incoming);
+                }
+            }
+            std::collections::btree_map::Entry::Vacant(row) => {
+                row.insert(incoming);
+            }
+        }
+    }
+
     fn age_wrappers(
         &mut self,
         locals: impl IntoIterator<Item = usize>,
@@ -592,6 +720,43 @@ impl BorrowState {
         wrappers: impl IntoIterator<Item = WrapperId>,
         remap: impl Fn(WrapperId) -> WrapperId,
     ) {
+        if let Some(authored) = self.layer.extras.authored_mut() {
+            for rows in authored.cells.values_mut() {
+                for row in &mut *rows {
+                    row.derivation = row.derivation.map(&remap);
+                }
+                rows.sort_unstable();
+                rows.dedup();
+            }
+            for cuts in authored.binding_cuts.values_mut() {
+                cuts.remap_prefixes(|prefix| {
+                    prefix.alternatives.remap(|alt| BindingAlt {
+                        target: match alt.target {
+                            BindingTarget::Link(source) => BindingTarget::Link(remap(source)),
+                            target => target,
+                        },
+                        origin: alt.origin.map(|origin| Origin {
+                            wrapper: remap(origin.wrapper),
+                            owner: origin.owner.map(&remap),
+                            isolated: origin.isolated,
+                        }),
+                        ..alt
+                    });
+                    for (cell, _) in &mut prefix.routes {
+                        *cell = cell.remap(&remap, |id| id);
+                    }
+                    prefix.routes.sort_unstable();
+                    prefix.routes.dedup();
+                });
+            }
+            for rows in authored.observations.values_mut() {
+                for row in &mut *rows {
+                    row.derivation = row.derivation.map(&remap);
+                }
+                rows.sort_unstable();
+                rows.dedup();
+            }
+        }
         let users: BTreeSet<_> = wrappers
             .into_iter()
             .flat_map(|wrapper| self.layer.wrapper_users(wrapper))

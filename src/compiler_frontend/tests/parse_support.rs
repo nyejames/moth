@@ -46,11 +46,18 @@ use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::paths::module_roots::ModuleRootTable;
 use crate::compiler_frontend::paths::path_resolution::ProjectPathResolver;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
-use crate::compiler_frontend::semantic_identity::ModuleRootRole;
+use crate::compiler_frontend::public_interface::{
+    DirectExportSeed, ProviderDependencyKind, PublicSemanticInterface, SourceProviderDependency,
+    SourceProviderDependencySet, build_direct_export_seed,
+};
+use crate::compiler_frontend::semantic_identity::{
+    ModuleRootRole, PublicExportRoute, StableModuleOriginIdentity,
+};
 use crate::compiler_frontend::source::test_support::TestSourceContext;
 use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, FrozenIdentityHandle, LocalSpan, SourceDatabase, SourceId, SourceSpan,
 };
+use crate::compiler_frontend::source_module_origin::SourceModuleOriginTable;
 use crate::compiler_frontend::source_packages::root_file::PreparedSourcePackageRoots;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -235,15 +242,66 @@ pub(crate) fn parse_single_file_ast_build_result_with_recovery_policy(
     parse_single_file_ast_build_result_inner(source, "@entry.moth", registry, recovery_policy)
 }
 
+/// Extra interface work requested by the authored HIR fixture.
+pub(super) enum SingleFileInterface<'a> {
+    Donor(&'a StableModuleOriginIdentity),
+    Relay(&'a PublicSemanticInterface),
+}
+
+pub(super) fn parse_single_file_with_interface(
+    source: &str,
+    interface: SingleFileInterface<'_>,
+) -> Result<SingleFileAst, PreparedFailure> {
+    let path = match &interface {
+        SingleFileInterface::Donor(_) => "@mod.moth",
+        SingleFileInterface::Relay(_) => "@entry.moth",
+    };
+    build_single_file_ast(
+        source,
+        path,
+        ExternalPackageRegistry::new(),
+        AstRecoveryPolicy::configured_defaults(),
+        Some(interface),
+    )
+}
+
+pub(super) struct SingleFileAst {
+    pub(super) build: AstBuildResult,
+    pub(super) paths: PathInternerFork,
+    pub(super) strings: StringTable,
+    pub(super) export_seed: Option<DirectExportSeed>,
+}
+
 fn parse_single_file_ast_build_result_inner(
     source: &str,
     path: &str,
     registry: ExternalPackageRegistry,
     recovery_policy: AstRecoveryPolicy,
 ) -> Result<(AstBuildResult, PathInternerFork, StringTable), PreparedFailure> {
-    let mut source_context = TestSourceContext::new(path);
+    let parsed = build_single_file_ast(source, path, registry, recovery_policy, None)?;
+    Ok((parsed.build, parsed.paths, parsed.strings))
+}
 
-    let mut path_fork = PathInternerFork::empty();
+fn build_single_file_ast(
+    source: &str,
+    path: &str,
+    registry: ExternalPackageRegistry,
+    recovery_policy: AstRecoveryPolicy,
+    interface: Option<SingleFileInterface<'_>>,
+) -> Result<SingleFileAst, PreparedFailure> {
+    let (mut source_context, source_files) = if interface.is_some() {
+        // A one-file database places its physical source just after the compilation root.
+        let source_id = SourceId::from_index(1);
+        let mut context = TestSourceContext::with_source_id(source_id, path);
+        let file = Path::new(path);
+        let files = SourceDatabase::build([file], file, None, context.preparation_parts().0)
+            .expect("authored HIR fixture source should register");
+        assert_eq!(files.get_by_canonical_path(file).unwrap().id, source_id);
+        (context, files)
+    } else {
+        (TestSourceContext::new(path), SourceDatabase::empty())
+    };
+    let mut path_fork = source_files.fork_path_interner();
     let style_directives = StyleDirectiveRegistry::built_ins();
     let external_package_registry = Arc::new(registry);
     let project_path_resolver = test_project_path_resolver();
@@ -319,6 +377,29 @@ fn parse_single_file_ast_build_result_inner(
         &output.structural_file_references,
         output.path_syntax.table(),
     );
+    let providers = match interface {
+        Some(SingleFileInterface::Relay(provider)) => {
+            assert!(
+                !output.file_dependency_clauses.is_empty(),
+                "relay must name the donor in an authored dependency clause"
+            );
+            SourceProviderDependencySet::new(
+                output
+                    .file_dependency_clauses
+                    .iter()
+                    .map(|clause| SourceProviderDependency {
+                        kind: ProviderDependencyKind::Authored {
+                            shell: clause.dependency.dependency_shell_id,
+                            route: PublicExportRoute::ROOT,
+                        },
+                        interface: provider,
+                    })
+                    .collect(),
+            )
+            .expect("relay dependency should resolve to the completed donor interface")
+        }
+        _ => SourceProviderDependencySet::default(),
+    };
 
     let prepared_syntax = prepare_header_syntax(
         &mut [output],
@@ -345,9 +426,9 @@ fn parse_single_file_ast_build_result_inner(
         prepared_syntax,
         external_package_registry.as_ref(),
         &ExternalImportResolutionTable::default(),
-        &crate::compiler_frontend::public_interface::SourceProviderDependencySet::default(),
+        &providers,
         Some(&project_path_resolver),
-        &crate::compiler_frontend::source::SourceDatabase::empty(),
+        &source_files,
         string_table,
         &mut path_fork,
     )
@@ -379,6 +460,23 @@ fn parse_single_file_ast_build_result_inner(
     let entry_path = path_fork
         .try_intern_portable_path("@entry.moth", string_table)
         .expect("test entry path fits");
+    let export_seed = match interface {
+        Some(SingleFileInterface::Donor(origin)) => Some(
+            build_direct_export_seed(
+                &SourceModuleOriginTable::from_synthetic_origin(&source_files, origin),
+                file_id,
+                &sorted.headers,
+                &sorted.module_symbols,
+                &providers,
+                &external_package_registry,
+                string_table,
+                &path_fork,
+            )
+            .expect("donor export seed should project from authored headers"),
+        ),
+        _ => None,
+    };
+
     let build_result = Ast::new(
         AstBuildInput {
             headers: sorted.headers,
@@ -411,7 +509,12 @@ fn parse_single_file_ast_build_result_inner(
         },
     )?;
 
-    Ok((build_result, path_fork, std::mem::take(string_table)))
+    Ok(SingleFileAst {
+        build: build_result,
+        paths: path_fork,
+        strings: std::mem::take(string_table),
+        export_seed,
+    })
 }
 
 pub(crate) fn parse_single_file_ast_result(

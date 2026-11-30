@@ -14,6 +14,8 @@ use super::{
     PermissionRequirement, PortId, Post, ReachKind, SupportId, TypedCallAllocationFacts,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+#[cfg(feature = "benchmark_counters")]
+use crate::compiler_frontend::instrumentation::AuthoredCounter;
 use crate::compiler_frontend::instrumentation::{
     FrontendCounter, add_frontend_counter, increment_frontend_counter,
 };
@@ -729,6 +731,273 @@ impl Lane {
         factors
     }
 
+    fn authored_factor_is_explicit(&self, decision: &mut impl FnMut()) -> bool {
+        fn tree(
+            lane: &Lane,
+            nodes: &mut BTreeSet<(Predicate, usize, usize)>,
+            decision: &mut impl FnMut(),
+        ) -> Option<usize> {
+            match lane {
+                Lane::Bottom => Some(0),
+                Lane::Returning(_) => Some(1),
+                Lane::Decision(test) => {
+                    decision();
+                    let key = (
+                        test.predicate,
+                        tree(&test.no, nodes, decision)?,
+                        tree(&test.yes, nodes, decision)?,
+                    );
+                    nodes.insert(key).then(|| nodes.len() + 1)
+                }
+                // The gateway rejects factors nested inside a decision.
+                Lane::Conjunction(_) | Lane::ReachPrefix(_) => Some(1),
+            }
+        }
+        tree(self, &mut BTreeSet::new(), decision).is_some()
+    }
+
+    /// Detect shared suffixes in an authored reach factor without expanding
+    /// them. Shape keys make eligibility independent of interner history.
+    pub(crate) fn has_shared_authored_paths(&self) -> bool {
+        fn shared(
+            lane: &Lane,
+            prefixes: &mut BTreeSet<*const ReachPrefix>,
+            decision: &mut impl FnMut(),
+        ) -> bool {
+            match lane {
+                Lane::Conjunction(factors) => factors
+                    .0
+                    .iter()
+                    .any(|factor| !factor.authored_factor_is_explicit(decision)),
+                Lane::ReachPrefix(prefix) => {
+                    !prefixes.insert(Arc::as_ptr(prefix))
+                        || shared(&prefix.earlier, prefixes, decision)
+                        || shared(&prefix.next, prefixes, decision)
+                }
+                lane => !lane.authored_factor_is_explicit(decision),
+            }
+        }
+
+        #[cfg(feature = "benchmark_counters")]
+        let mut decisions = 0;
+        let shared = shared(self, &mut BTreeSet::new(), &mut || {
+            #[cfg(feature = "benchmark_counters")]
+            {
+                decisions += 1;
+            }
+        });
+        #[cfg(feature = "benchmark_counters")]
+        add_frontend_counter(
+            FrontendCounter::BorrowAuthored(AuthoredCounter::GuardPathDecisions),
+            decisions,
+        );
+        shared
+    }
+
+    /// Widen a shared reach circuit without expanding it. Each explicit
+    /// conjunct stays a necessary condition; duplicate prefixes are
+    /// idempotent and a shared local decision is conservatively omitted.
+    pub(crate) fn explicit_reach_upper(&self) -> std::borrow::Cow<'_, Self> {
+        #[derive(Default)]
+        struct Factors {
+            prefixes: BTreeSet<*const ReachPrefix>,
+            conjunctions: BTreeSet<*const Lane>,
+            explicit: Vec<Lane>,
+            shared: bool,
+        }
+        impl Factors {
+            fn visit(&mut self, lane: &Lane) {
+                match lane {
+                    Lane::ReachPrefix(prefix) => {
+                        if self.prefixes.insert(Arc::as_ptr(prefix)) {
+                            self.visit(&prefix.earlier);
+                            self.visit(&prefix.next);
+                        } else {
+                            self.shared = true;
+                        }
+                    }
+                    Lane::Conjunction(factors) => {
+                        if self.conjunctions.insert(factors.0.as_ptr()) {
+                            for factor in factors.0.iter() {
+                                self.visit(factor);
+                            }
+                        }
+                    }
+                    Lane::Returning(_) => {}
+                    lane if lane.authored_factor_is_explicit(&mut || {}) => {
+                        self.explicit.push(lane.clone());
+                    }
+                    _ => self.shared = true,
+                }
+            }
+        }
+        if !self.is_conjunction() {
+            return if self.authored_factor_is_explicit(&mut || {}) {
+                std::borrow::Cow::Borrowed(self)
+            } else {
+                std::borrow::Cow::Owned(Self::Returning(Product::default()))
+            };
+        }
+        let mut factors = Factors::default();
+        factors.visit(self);
+        if factors.shared {
+            std::borrow::Cow::Owned(Self::compose_supports(factors.explicit))
+        } else {
+            std::borrow::Cow::Borrowed(self)
+        }
+    }
+
+    /// Check every incoming order edge before consulting its memoized shape.
+    /// Also check explicit factors, even when another factor is shared, and
+    /// return whether the entire condition has explicit proof paths.
+    pub(super) fn validate_authored_proof_shape(
+        &self,
+        valid_predicate: impl Fn(Predicate) -> bool,
+        mut check_explicit: impl FnMut(&Lane) -> Result<(), InfrastructureFailure>,
+    ) -> Result<bool, InfrastructureFailure> {
+        #[derive(Default)]
+        struct Shapes {
+            decisions: BTreeMap<*const Decision, usize>,
+            keys: BTreeMap<(Predicate, usize, usize), usize>,
+            factors: BTreeSet<*const Lane>,
+            prefixes: BTreeSet<*const ReachPrefix>,
+        }
+        impl Shapes {
+            fn factor(
+                &mut self,
+                lane: &Lane,
+                earlier: Option<Predicate>,
+                valid: &impl Fn(Predicate) -> bool,
+            ) -> Result<usize, InfrastructureFailure> {
+                match lane {
+                    Lane::Bottom => Ok(0),
+                    Lane::Returning(product) if product.components().is_empty() => Ok(1),
+                    Lane::Returning(_) => {
+                        Err(allocation_error("declared reach condition contains posts"))
+                    }
+                    Lane::Decision(test) => {
+                        let predicate = test.predicate;
+                        let invalid = || allocation_error("invalid typed guard decision");
+                        if earlier.is_some_and(|earlier| earlier >= predicate) {
+                            return Err(invalid());
+                        }
+                        let ptr = Arc::as_ptr(test);
+                        if let Some(&id) = self.decisions.get(&ptr) {
+                            return Ok(id);
+                        }
+                        if !valid(predicate) {
+                            return Err(invalid());
+                        }
+                        let no = self.factor(&test.no, Some(predicate), valid)?;
+                        let yes = self.factor(&test.yes, Some(predicate), valid)?;
+                        if no == yes {
+                            return Err(invalid());
+                        }
+                        let next = self.keys.len() + 2;
+                        let id = *self.keys.entry((predicate, no, yes)).or_insert(next);
+                        self.decisions.insert(ptr, id);
+                        Ok(id)
+                    }
+                    Lane::Conjunction(_) | Lane::ReachPrefix(_) => Err(allocation_error(
+                        "sealed proof requires explicit local guard paths",
+                    )),
+                }
+            }
+
+            fn check_factor(
+                &mut self,
+                lane: &Lane,
+                valid: &impl Fn(Predicate) -> bool,
+                check_explicit: &mut impl FnMut(&Lane) -> Result<(), InfrastructureFailure>,
+                explicit: &mut bool,
+            ) -> Result<(), InfrastructureFailure> {
+                self.factor(lane, None, valid)?;
+                if lane.authored_factor_is_explicit(&mut || {}) {
+                    check_explicit(lane)?;
+                } else {
+                    *explicit = false;
+                }
+                Ok(())
+            }
+
+            fn reach(
+                &mut self,
+                lane: &Lane,
+                valid: &impl Fn(Predicate) -> bool,
+                check_explicit: &mut impl FnMut(&Lane) -> Result<(), InfrastructureFailure>,
+                explicit: &mut bool,
+            ) -> Result<(), InfrastructureFailure> {
+                match lane {
+                    Lane::Conjunction(factors) => {
+                        if self.factors.insert(factors.0.as_ptr()) {
+                            for factor in factors.0.iter() {
+                                self.check_factor(factor, valid, check_explicit, explicit)?;
+                            }
+                        }
+                    }
+                    Lane::ReachPrefix(prefix) => {
+                        if self.prefixes.insert(Arc::as_ptr(prefix)) {
+                            self.reach(&prefix.earlier, valid, check_explicit, explicit)?;
+                            self.reach(&prefix.next, valid, check_explicit, explicit)?;
+                        } else {
+                            *explicit = false;
+                        }
+                    }
+                    lane => self.check_factor(lane, valid, check_explicit, explicit)?,
+                }
+                Ok(())
+            }
+        }
+        let mut explicit = true;
+        Shapes::default().reach(self, &valid_predicate, &mut check_explicit, &mut explicit)?;
+        Ok(explicit)
+    }
+
+    /// Preserve `Lane`'s structural order for proof prefixes without
+    /// comparing the subtrees of an already compared pair twice.
+    pub(super) fn compare_proof_prefixes(&self, other: &Self) -> Ordering {
+        fn variant(lane: &Lane) -> u8 {
+            match lane {
+                Lane::Bottom => 0,
+                Lane::Returning(_) => 1,
+                Lane::Decision(_) => 2,
+                Lane::Conjunction(_) => 3,
+                Lane::ReachPrefix(_) => 4,
+            }
+        }
+        fn compare(
+            left: &Lane,
+            right: &Lane,
+            seen: &mut BTreeSet<(*const Lane, *const Lane)>,
+        ) -> Ordering {
+            if std::ptr::eq(left, right) || !seen.insert((left, right)) {
+                // A non-equal pair would already have ended the comparison.
+                return Ordering::Equal;
+            }
+            match (left, right) {
+                (Lane::Decision(left), Lane::Decision(right)) => left
+                    .predicate
+                    .cmp(&right.predicate)
+                    .then_with(|| compare(&left.no, &right.no, seen))
+                    .then_with(|| compare(&left.yes, &right.yes, seen)),
+                (Lane::Conjunction(left), Lane::Conjunction(right)) => left
+                    .0
+                    .iter()
+                    .zip(right.0.iter())
+                    .map(|(left, right)| compare(left, right, seen))
+                    .find(|order| !order.is_eq())
+                    .unwrap_or_else(|| left.0.len().cmp(&right.0.len())),
+                (Lane::ReachPrefix(left), Lane::ReachPrefix(right)) => {
+                    compare(&left.next, &right.next, seen)
+                        .then_with(|| compare(&left.earlier, &right.earlier, seen))
+                }
+                (Lane::Returning(left), Lane::Returning(right)) => left.cmp(right),
+                _ => variant(left).cmp(&variant(right)),
+            }
+        }
+        compare(self, other, &mut BTreeSet::new())
+    }
+
     /// A seal supplies explicit proof paths, not a circuit whose expansion
     /// can be exponential. Sharing between separate factors is harmless.
     pub(super) fn check_explicit_proof(&self) -> Result<(), InfrastructureFailure> {
@@ -905,6 +1174,38 @@ fn structural_reach_requires_both_guard_arms_to_agree() {
     assert_eq!(yes.structural_reach(), None);
     assert_eq!(yes.union(&arm(false)).structural_reach(), Some(true));
     assert_eq!(Lane::Bottom.structural_reach(), Some(false));
+}
+
+#[cfg(test)]
+pub(crate) fn stacked_guard_diamonds(width: u32) -> Lane {
+    let choose = |port, no, yes| {
+        Lane::Decision(Arc::new(Decision {
+            predicate: Predicate::Writable(PortId(port)),
+            no,
+            yes,
+        }))
+    };
+    let mut suffix = Lane::Returning(Product::default());
+    for level in (0..width).rev() {
+        suffix = choose(
+            2 * level,
+            choose(2 * level + 1, suffix.clone(), Lane::Bottom),
+            choose(2 * level + 1, Lane::Bottom, suffix),
+        );
+    }
+    suffix
+}
+
+#[test]
+fn authored_shared_suffixes_are_classified_without_guard_expansion() {
+    for width in [4, 8, 12, 16] {
+        let suffix = stacked_guard_diamonds(width);
+        assert!(
+            suffix.has_shared_authored_paths(),
+            "{width} stacked diamonds"
+        );
+        assert!(suffix.check_explicit_proof().is_err());
+    }
 }
 
 fn join_lanes(

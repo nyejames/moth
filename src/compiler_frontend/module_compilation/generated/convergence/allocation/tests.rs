@@ -615,6 +615,7 @@ fn generated_publication_rejects_a_sealed_terminal_cut_without_abi_evidence() {
     );
     let post = |destination| Post {
         coverage: Coverage::Unresolved(vec![OpaqueClause {
+            access: Default::default(),
             destination,
             sources: OpaqueSources::default(),
         }]),

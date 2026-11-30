@@ -3,8 +3,8 @@ use super::super::call_match::tests::{
     typed_test_allocation, typed_test_captured_store, typed_test_field_store, typed_test_input,
     typed_test_lane, typed_test_product, typed_test_value,
 };
-use super::super::call_match::{MatchInput, match_typed_lane};
-use super::visit_sparse_tuples;
+use super::super::call_match::{ExplicitMatchInput, MatchInput, match_typed_lane};
+use super::{MatchedAuthority, visit_sparse_tuples};
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::bindings::BindingSpec;
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::{
     AllocId, CellId, FieldKey, WrapperId,
@@ -21,6 +21,7 @@ use crate::compiler_frontend::analysis::borrow_checker::state::{
 use crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::{
     CapturedEdit, CapturedPost,
 };
+use crate::compiler_frontend::analysis::borrow_checker::transfer::{ReplayEntry, ReplayReach};
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::public_call_summary::{
     CallField, FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
@@ -38,6 +39,379 @@ fn typed_test_either_allocation(first: AllocId, second: AllocId) -> EntryCapture
             Vec::new(),
         ),
         ..typed_test_allocation(first, Coverage::Complete)
+    }
+}
+
+struct SealedMatch<'a> {
+    input: ExplicitMatchInput<'a>,
+    seal: &'a typed::declaration::AllocationDeclaration,
+    replay: Option<&'a ReplayEntry<'a>>,
+}
+
+impl MatchInput for SealedMatch<'_> {
+    fn state(&self) -> &BorrowState {
+        self.input.state()
+    }
+
+    fn entry(&self, id: typed::PortId) -> Option<&EntryCapture> {
+        self.input.entry(id)
+    }
+
+    fn retained(&self, object: &typed::ObjectRef) -> Option<&EntryCapture> {
+        self.input.retained(object)
+    }
+
+    fn field(&self, ty: TypeId, selector: CallField) -> Option<FieldKey> {
+        self.input.field(ty, selector)
+    }
+
+    fn boundary_authority(&self) -> Option<MatchedAuthority<'_>> {
+        Some(MatchedAuthority {
+            declaration: self.seal,
+            error: false,
+            replay: self.replay.map(|replay| (replay, 7)),
+        })
+    }
+}
+
+#[test]
+fn authored_sparse_replay_rejects_a_delivered_opaque_cut_with_an_unsealed_root() {
+    use typed::declaration::{AllocationDeclaration, BoundaryComponent, BoundaryWitness};
+    use typed::lane::{Lane, Product};
+    use typed::{
+        EntryPort, OpaqueClause, OpaqueDestination, OpaqueSource, OpaqueSources, OutputPort,
+        PortId, Post, SupportId,
+    };
+
+    let (state, actuals) = parameter_allocations::<2>();
+    let captures = actuals.map(|value| typed_test_allocation(value, Coverage::Complete));
+    let cut = |port| Post {
+        coverage: typed::Coverage::Unresolved(vec![OpaqueClause {
+            access: Default::default(),
+            destination: OpaqueDestination::Location(OutputPort::Result(0)),
+            sources: OpaqueSources {
+                values: vec![OpaqueSource::Value(PortId(port))],
+                ..Default::default()
+            },
+        }]),
+        ..Default::default()
+    };
+    let declaration = AllocationDeclaration {
+        ports: [0, 1]
+            .map(|parameter| EntryPort::Value {
+                parameter,
+                path: Box::new([]),
+            })
+            .into(),
+        support_count: 1,
+        boundary: [
+            vec![BoundaryComponent {
+                supports: Box::new([SupportId(0)]),
+                alternatives: vec![BoundaryWitness {
+                    condition: Lane::Returning(Product::default()),
+                    post: cut(0),
+                }],
+            }],
+            Vec::new(),
+        ],
+        ..Default::default()
+    };
+    // Deliberately inject a shape-correct but unauthorised delivery at the
+    // replay boundary. It must fail before the opaque lowerer reads its roots.
+    let input = SealedMatch {
+        input: typed_test_input(&state, &captures),
+        seal: &declaration,
+        replay: None,
+    };
+    let wrong = visit_sparse_tuples::<()>(
+        &input,
+        &typed_test_lane(vec![cut(1)]),
+        &[],
+        None,
+        (),
+        |_, _, _| panic!("a delivery cannot enlarge its declaration"),
+    )
+    .unwrap_err();
+    assert!(format!("{wrong:?}").contains("no compatible declared boundary witness"));
+    assert_eq!(declaration.boundary[0][0].alternatives[0].post, cut(0));
+}
+
+#[test]
+fn authored_sparse_replay_uses_omitted_group_reach_before_minting_a_scalar_cut() {
+    check_factored_scalar_cut(false);
+}
+
+#[test]
+fn authored_sparse_replay_uses_other_selected_group_reach_before_minting_a_scalar_cut() {
+    check_factored_scalar_cut(true);
+}
+
+fn check_factored_scalar_cut(select_peer_post: bool) {
+    use super::SPARSE_TUPLE_STREAM_COUNTS;
+    use crate::compiler_frontend::analysis::borrow_checker::state::CutKey;
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::AuthoredCuts;
+    use std::cell::RefCell;
+    use std::sync::Arc;
+    use typed::declaration::{
+        AllocationDeclaration, BoundaryComponent, BoundaryWitness, EntryObservations,
+    };
+    use typed::guard::{Guard, Predicate, ProjectionCongruence};
+    use typed::lane::{Component, Lane, Product};
+    use typed::{
+        EntryPort, PortId, Post, ScalarSource, ScalarSourceBound, SupportId,
+        TypedCallAllocationFacts, ValueSource,
+    };
+
+    let (mut state, _) = parameter_allocations::<3>();
+    let wrapper = WrapperId::current(0);
+    let [source, wrong_source] = [PortId(1), PortId(2)];
+    let scalar_capture = |state: &mut BorrowState, port: PortId| {
+        let address = state.resolve_cells(port.0 as usize);
+        state.initialize_entry_scalar(&address, port.0);
+        EntryCapture {
+            ty: Some(TypeId(0)),
+            value: state
+                .capture_jump_value(port.0 as usize, true, false)
+                .unwrap(),
+            address: Some(address),
+            ..Default::default()
+        }
+    };
+    let captures = [
+        EntryCapture {
+            ty: Some(TypeId(1)),
+            route_wrapper: Some(wrapper),
+            ..Default::default()
+        },
+        scalar_capture(&mut state, source),
+        scalar_capture(&mut state, wrong_source),
+    ];
+    let entry_values = [
+        (source, captures[1].clone()),
+        (wrong_source, captures[2].clone()),
+    ];
+    let predicate = Predicate::Writable(PortId(0));
+    let guarded =
+        |truth, product| Lane::guarded(Guard::new([(predicate, truth)]).unwrap(), product);
+    let prerequisite = guarded(true, Product::default());
+    let returning = Lane::Returning(Product::default());
+    let descriptor = |source| {
+        typed_test_value(ValueSource::Scalar(ScalarSource::Unresolved(
+            ScalarSourceBound::Values(vec![source]),
+        )))
+    };
+    let result = |source| Post {
+        results: vec![(0, descriptor(source))],
+        ..Default::default()
+    };
+    let peer = Post {
+        results: vec![(
+            1,
+            typed_test_value(ValueSource::Scalar(ScalarSource::Independent)),
+        )],
+        ..Default::default()
+    };
+    let mut result_supports = BTreeMap::from([((false, 0), SupportId(0))]);
+    let mut boundary = vec![BoundaryComponent {
+        supports: Box::new([SupportId(0)]),
+        alternatives: vec![BoundaryWitness {
+            condition: prerequisite.clone(),
+            post: result(source),
+        }],
+    }];
+    if select_peer_post {
+        result_supports.insert((false, 1), SupportId(1));
+        boundary.push(BoundaryComponent {
+            supports: Box::new([SupportId(1)]),
+            alternatives: vec![BoundaryWitness {
+                condition: returning.clone(),
+                post: peer.clone(),
+            }],
+        });
+    }
+    let slots = result_supports.len();
+    let seal = Arc::new(AllocationDeclaration {
+        ports: [
+            EntryPort::Wrapper(0),
+            EntryPort::Value {
+                parameter: 1,
+                path: Box::new([]),
+            },
+            EntryPort::Value {
+                parameter: 2,
+                path: Box::new([]),
+            },
+        ]
+        .into(),
+        port_supports: [SupportId(1), SupportId(0), SupportId(0)].into(),
+        support_count: 2,
+        observations: [(
+            SupportId(1),
+            EntryObservations {
+                wrappers: vec![(PortId(0), 0)],
+                identities: vec![predicate],
+            },
+        )]
+        .into(),
+        result_supports,
+        outcome_reach: [returning.clone(), Lane::Bottom],
+        boundary: [boundary, Vec::new()],
+        ..Default::default()
+    });
+    let congruence = ProjectionCongruence::new(&seal.ports);
+    let facts = congruence.close(&[]).unwrap();
+    let cuts = RefCell::new(AuthoredCuts::default());
+    let replay = ReplayEntry {
+        cuts: Some(&cuts),
+        facts: &facts,
+        congruence: &congruence,
+        ports: &seal.ports,
+        seeded: returning,
+        wrappers: [(wrapper, PortId(0))].into_iter().collect(),
+        cells: Default::default(),
+        edges: Default::default(),
+        allocations: Default::default(),
+        views: Default::default(),
+        scoped_values: None,
+        entry_values: &entry_values,
+        value_cells: Default::default(),
+    };
+    let input = SealedMatch {
+        input: typed_test_input(&state, &captures),
+        seal: &seal,
+        replay: Some(&replay),
+    };
+    let admit = |success| {
+        let summary = PublicCallSummary {
+            parameters: vec![
+                PublicCallParameterSummary {
+                    access: PublicCallParameterAccess::Mutable,
+                    mutation: PublicCallMutationEffect::NoWrite,
+                };
+                3
+            ],
+            return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+                ports: seal.ports.to_vec(),
+                support_count: seal.support_count,
+                success,
+                ..Default::default()
+            })),
+            allocation_declaration: Some(Arc::clone(&seal)),
+            escapes_builtin_failure: false,
+            uses_fast_semantics: false,
+            may_trap: false,
+            may_fail: false,
+        };
+        validate_call_allocation_transition(None, &summary, Some((Some(slots), false)))
+    };
+    let peer_component = || Component {
+        support: SupportId(1),
+        alternatives: vec![peer.clone()],
+    };
+    let peer_product = || {
+        if select_peer_post {
+            Product::new(vec![peer_component()]).unwrap()
+        } else {
+            Product::default()
+        }
+    };
+    let factored = |source, truth| {
+        Lane::compose_supports(vec![
+            typed_test_lane(vec![result(source)]),
+            guarded(truth, peer_product()),
+        ])
+    };
+    let unfactored = |source, truth| {
+        let mut components = vec![Component {
+            support: SupportId(0),
+            alternatives: vec![result(source)],
+        }];
+        if select_peer_post {
+            components.push(peer_component());
+        }
+        guarded(truth, Product::new(components).unwrap())
+    };
+    let valid = factored(source, true);
+    assert_eq!(valid.factors().len(), 2);
+    let expected_reach = ReplayReach::from_lane(prerequisite);
+    // Wrong reach and a different, shape-correct source must both fail
+    // without mutably borrowing the interner, even in the factored form.
+    let unminted = cuts.borrow();
+    let mut invalid = vec![
+        factored(source, false),
+        factored(wrong_source, true),
+        unfactored(source, false),
+        unfactored(wrong_source, true),
+    ];
+    if !select_peer_post {
+        invalid.push(typed_test_lane(vec![result(source)]));
+    }
+    for lane in invalid {
+        let failure = admit(lane.clone()).unwrap_err();
+        assert!(
+            failure
+                .message
+                .contains("lacks a compatible declared boundary witness")
+        );
+        // Inject an invalid receipt past admission to exercise replay's own gate.
+        let failure = visit_sparse_tuples::<ReplayReach>(
+            &input,
+            &lane,
+            &[predicate],
+            None,
+            &replay,
+            |_, _, _| panic!("an unmet prerequisite cannot publish a cut"),
+        )
+        .unwrap_err();
+        assert!(
+            failure
+                .message
+                .contains("no compatible declared boundary witness")
+        );
+    }
+    drop(unminted);
+    let mut expected = None;
+    for lane in [unfactored(source, true), valid] {
+        admit(lane.clone()).unwrap();
+        SPARSE_TUPLE_STREAM_COUNTS.with(|counts| counts.set((0, 0)));
+        let mut delivered = 0;
+        visit_sparse_tuples::<ReplayReach>(
+            &input,
+            &lane,
+            &[predicate],
+            None,
+            &replay,
+            |conditions, posts, reach| {
+                assert!(conditions.is_empty());
+                assert_eq!(reach, expected_reach);
+                assert_eq!(posts.len(), slots);
+                assert_eq!(posts[0].results.len(), 1);
+                let [value] = posts[0].results[0].value.alternatives.as_slice() else {
+                    panic!("the guarded result carries one scalar cut");
+                };
+                assert_eq!(value.kind, ValueKind::ScalarCut(CutKey(0)));
+                assert_eq!(cuts.borrow().value(CutKey(0)), &descriptor(source));
+                if select_peer_post {
+                    assert_eq!(posts[1].results.len(), 1);
+                    assert_eq!(posts[1].results[0].slot, 1);
+                }
+                if let Some(expected) = &expected {
+                    assert_eq!(expected, &posts);
+                } else {
+                    expected = Some(posts);
+                }
+                delivered += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(delivered, 1);
+        let expected_stream = if select_peer_post && lane.factors().len() == 2 {
+            (2, 1)
+        } else {
+            (0, 0)
+        };
+        SPARSE_TUPLE_STREAM_COUNTS.with(|counts| assert_eq!(counts.get(), expected_stream));
     }
 }
 
@@ -561,6 +935,84 @@ fn sparse_matcher_reuses_one_value_choice_in_results_and_stores() {
     let mut expected = vec![(a, c), (a, d), (b, c), (b, d)];
     expected.sort_unstable();
     assert_eq!(rows, expected);
+}
+
+#[test]
+fn sparse_transport_selects_one_viewed_occurrence_for_result_and_store() {
+    use crate::compiler_frontend::analysis::borrow_checker::state::ViewedValue;
+    use typed::{CellPort, CellPost, ObjectRef, PortId, ValueSource};
+    let (mut state, [same, destination]) = parameter_allocations::<2>();
+    state.track_authored_occurrences();
+    let views = [state.entry_view_id(0), state.entry_view_id(1)];
+    let mut capture = CapturedValue::fresh(same);
+    capture.views.extend(views);
+    capture.extend_occurrences(views.into_iter().enumerate().map(|(index, view)| {
+        state.add_view_member(view, same);
+        ViewedValue {
+            value: ValueAlt {
+                kind: ValueKind::Allocation(StoredValue {
+                    id: same,
+                    writable: index != 0,
+                }),
+                deps: vec![ReceiverDependency {
+                    entries: SmallSet::One(view),
+                    coverage: Coverage::Complete,
+                }],
+            },
+            view: Some(view),
+            derivation: None,
+            seeded: false,
+            read_from: None,
+            family_once: None,
+        }
+    }));
+    let entries = [
+        EntryCapture {
+            value: capture,
+            ..typed_test_allocation(same, Coverage::Complete)
+        },
+        EntryCapture {
+            address: Some(state.resolve_cells(1)),
+            ..typed_test_allocation(destination, Coverage::Complete)
+        },
+    ];
+    let source = typed_test_value(ValueSource::Allocation(ObjectRef::Entry(PortId(0))));
+    let lane = typed_test_lane(vec![typed::Post {
+        results: vec![(0, source.clone())],
+        cells: vec![(
+            CellPort::Terminal(PortId(1)),
+            CellPost::Replace(vec![Some(source)]),
+        )],
+        ..Default::default()
+    }]);
+    let mut selected = Vec::new();
+    visit_sparse_tuples::<()>(
+        &typed_test_input(&state, &entries),
+        &lane,
+        &[],
+        None,
+        (),
+        |_, tuple, _| {
+            let [row] = &*tuple else {
+                panic!("one support")
+            };
+            let [result] = row.results.as_slice() else {
+                panic!("one result")
+            };
+            let [CapturedEdit::Cell(store)] = row.edits.as_slice() else {
+                panic!("one store")
+            };
+            let result_rows = result.value.occurrences();
+            assert_eq!(result_rows, store.captured_value().unwrap().occurrences());
+            let [observed] = result_rows else {
+                panic!("one selected occurrence")
+            };
+            selected.push((observed.view.unwrap(), result.value.values[0].writable));
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(selected, [(views[0], false), (views[1], true)]);
 }
 
 #[test]

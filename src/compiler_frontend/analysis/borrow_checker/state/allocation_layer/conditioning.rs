@@ -71,6 +71,16 @@ impl BorrowState {
                 .collect();
             self.layer.set_contents(cell, retained);
         }
+        if let Some(authored) = self.layer.extras.authored_mut()
+            && let Some(rows) = authored.cells.get_mut(&cell)
+        {
+            rows.retain(|row| {
+                !matches!(row.value.kind, ValueKind::Allocation(value) if !allowed.contains(&value.id))
+            });
+            if rows.is_empty() {
+                authored.cells.remove(&cell);
+            }
+        }
         self.invalidate_observations(&[cell], Coverage::Complete);
     }
 

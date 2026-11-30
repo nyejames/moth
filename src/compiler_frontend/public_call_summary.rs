@@ -489,6 +489,26 @@ pub(crate) fn validate_call_allocation_transition(
 
 pub(crate) type TerminalTypeMatch<'a> = dyn Fn(usize, &CanonicalTypeIdentity) -> bool + 'a;
 
+#[inline]
+fn with_parameter_access<R>(
+    parameters: &[PublicCallParameterSummary],
+    use_access: impl FnOnce(&[PublicCallParameterAccess]) -> R,
+) -> R {
+    let mut inline = [PublicCallParameterAccess::Shared; 8];
+    if let Some(access) = inline.get_mut(..parameters.len()) {
+        for (slot, parameter) in access.iter_mut().zip(parameters) {
+            *slot = parameter.access;
+        }
+        use_access(access)
+    } else {
+        let access: Vec<_> = parameters
+            .iter()
+            .map(|parameter| parameter.access)
+            .collect();
+        use_access(&access)
+    }
+}
+
 /// One incoming row checked against one outcome contract. A delivery can reuse
 /// this check for mirrors of that contract, but must compare every retained row.
 /// Each receiver counts its preflight before candidate admission or cache lookup.
@@ -536,33 +556,21 @@ impl<'a> CallAllocationAdmission<'a> {
                 !matches!(seal.outcome_reach[1], typed::lane::Lane::Bottom),
             )
         });
-        let mut inline = [PublicCallParameterAccess::Shared; 8];
-        let heap;
-        let access: &[PublicCallParameterAccess] =
-            if let Some(access) = inline.get_mut(..parameters.len()) {
-                for (slot, parameter) in access.iter_mut().zip(parameters) {
-                    *slot = parameter.access;
-                }
-                access
-            } else {
-                heap = parameters
-                    .iter()
-                    .map(|parameter| parameter.access)
-                    .collect::<Vec<_>>();
-                &heap
-            };
-        if let Some(declaration) = declaration {
-            admitted.sealed_has_transfer = Some(declaration.validate_candidate(
-                facts,
-                access,
-                success_slots,
-                error_slot,
-                terminal_type_matches,
-            )?);
-        } else if let Some(facts) = facts {
-            increment_frontend_counter(FrontendCounter::BorrowAllocationAdmissions);
-            facts.validate(&facts.shape(access, success_slots, error_slot))?;
-        }
+        with_parameter_access(parameters, |access| -> Result<(), InfrastructureFailure> {
+            if let Some(declaration) = declaration {
+                admitted.sealed_has_transfer = Some(declaration.validate_candidate(
+                    facts,
+                    access,
+                    success_slots,
+                    error_slot,
+                    terminal_type_matches,
+                )?);
+            } else if let Some(facts) = facts {
+                increment_frontend_counter(FrontendCounter::BorrowAllocationAdmissions);
+                facts.validate(&facts.shape(access, success_slots, error_slot))?;
+            }
+            Ok(())
+        })?;
         Ok(admitted)
     }
 

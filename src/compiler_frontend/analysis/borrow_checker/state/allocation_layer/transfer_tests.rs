@@ -1162,7 +1162,7 @@ fn exact_store_replaces_view_but_weak_store_preserves_old_value_and_siblings() {
                 true,
             );
         }
-        for view in capture.views {
+        for &view in &capture.views {
             state.link_view(wrapper, key, view);
         }
     }

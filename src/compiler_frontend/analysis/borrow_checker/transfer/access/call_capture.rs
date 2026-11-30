@@ -470,7 +470,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn capture_entry_edge
             .map(|&id| CellId::Projected(id, key)),
         graph.holder_coverage(),
     );
-    state.capture_holder_views(&mut address, &graph.views);
+    state.capture_holder_views(&mut address, &graph.views, graph.occurrences());
     if matches!(address.cells(), [CellId::Projected(holder, _)] if state.alloc_singular(*holder)) {
         address = address.with_singleton_proof();
     }
@@ -553,11 +553,23 @@ pub(super) struct CallerMatch<'a, 'hir> {
     pub(super) congruence: &'a typed::guard::ProjectionCongruence,
     pub(super) local_mutable: &'a [bool],
     pub(super) reach: Option<ReachLayout>,
+    pub(super) authority: Option<MatchedAuthority<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) struct MatchedAuthority<'a> {
+    pub(super) declaration: &'a typed::declaration::AllocationDeclaration,
+    pub(super) error: bool,
+    pub(super) replay: Option<(&'a super::super::ReplayEntry<'a>, OrderKey)>,
 }
 
 impl MatchInput for CallerMatch<'_, '_> {
     fn state(&self) -> &BorrowState {
         self.state
+    }
+
+    fn boundary_authority(&self) -> Option<MatchedAuthority<'_>> {
+        self.authority
     }
 
     fn entry(&self, port: typed::PortId) -> Option<&EntryCapture> {
@@ -642,6 +654,7 @@ pub(super) fn with_call_match<R>(
     error: bool,
     selection: Option<&[typed::SupportId]>,
     sparse: bool,
+    authority: Option<MatchedAuthority<'_>>,
     run: impl FnOnce(&CallerMatch<'_, '_>) -> Result<R, InfrastructureFailure>,
 ) -> Result<R, BorrowCheckError> {
     let CallMatchSite {
@@ -768,6 +781,7 @@ pub(super) fn with_call_match<R>(
         result_types,
         local_mutable: operations.local_mutable,
         reach,
+        authority,
         congruence,
     })
     .map_err(Into::into)
@@ -1175,6 +1189,7 @@ pub(super) fn capture_graph_values(place: ResolvedPlace) -> CapturedValue {
             })
             .collect(),
         views: place.views,
+        occurrences: place.occurrences,
         alternatives: place.alternatives,
     }
 }

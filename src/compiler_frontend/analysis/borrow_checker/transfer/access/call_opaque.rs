@@ -4,23 +4,22 @@
 mod tests;
 
 use super::super::call_publication::{
-    BindingEdit, CapturedBinding, CapturedEdit, CapturedPost, CapturedResult,
+    BindingEdit, CapturedBinding, CapturedDerivation, CapturedEdit, CapturedPost, CapturedResult,
 };
 use super::super::call_semantics::CallReturns;
 use super::CallTransferContext;
 use super::call_capture::{
-    CallActuals, EntryCapture, ReachLayout, ReachTypes, allocation_alt, capture_graph_values,
-    heap_children, heap_type, step, step_graph,
+    CallActuals, EntryCapture, MatchedAuthority, ReachLayout, ReachTypes, allocation_alt,
+    capture_graph_values, heap_children, heap_type, step, step_graph,
 };
 use super::call_match::{
-    MatchInput, canonicalise_capture, capture_dependencies, merge_capture, required, resolve_cell,
+    MatchInput, canonicalise_capture, capture_dependencies, capture_dependencies_in,
+    capture_derivation, merge_capture, rebase_opaque_clause, required, resolve_cell,
     resolve_object,
 };
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
-#[cfg(test)]
-use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::WrapperId;
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::{
-    AllocId, CellId, FieldKey,
+    AllocId, CellId, FieldKey, WrapperId,
 };
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::places::{
     AddressSet, ResolvedPlace,
@@ -28,12 +27,14 @@ use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer:
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::publication::{
     FamilyMember, FamilyUpdate, PublicationCarriers, Replacement,
 };
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::retirement::AllocationRetirement;
 use crate::compiler_frontend::analysis::borrow_checker::state::layout::OrderKey;
 use crate::compiler_frontend::analysis::borrow_checker::state::roots::RootSet;
 use crate::compiler_frontend::analysis::borrow_checker::state::store::TypedStore;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    BorrowState, CapturedValue, Coverage, DependencySet, ReceiverDependency, SmallSet, StoredValue,
-    ValueAlt, ValueKind as PayloadKind,
+    AuthoredOccurrences, BorrowState, CapturedValue, Coverage, CutKey, DependencySet,
+    ReceiverDependency, SmallSet, StoredValue, ValueAlt, ValueKind as PayloadKind, ViewedValue,
+    remap_dependencies,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{InlineVec, InvokeLane};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -47,7 +48,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct CapturedUncertainty {
     pub bindings: Vec<CapturedBinding>,
     pub edits: Vec<CapturedEdit>,
-    pub results: Vec<(usize, CapturedValue)>,
+    pub results: Vec<CapturedResult>,
     pub reaches: Vec<CapturedReach>,
 }
 
@@ -57,9 +58,38 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct CapturedReach 
     layout: ReachLayout,
     pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) roots: Vec<EntryCapture>,
     pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) sources: CapturedSources,
-    pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) locations:
-        Vec<(TypeId, AddressSet)>,
-    results: Vec<(usize, TypeId)>,
+    output: CapturedOutput,
+    read_only: bool,
+    provenance: ReachProvenance,
+}
+
+// Ordinary uncertainty allocates these descriptors in batches. Keep the I2 row budget.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<CapturedReach>() <= 344);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CapturedOutput {
+    None,
+    // Only a direct cell or family has an address. This box replaces the former
+    // single-element Vec without allocating for results or writable reaches.
+    Cell(Box<(TypeId, AddressSet)>),
+    // The slot itself is already in OpaqueDestination.
+    Result(TypeId),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ReachProvenance {
+    Plain(Option<WrapperId>),
+    Authored(Box<AuthoredReach>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AuthoredReach {
+    key: CutKey,
+    routes: Box<[(TypeId, AllocId)]>,
+    dependencies: DependencySet,
+    binding: Option<(std::ops::Range<usize>, CutKey)>,
+    derivation: Option<WrapperId>,
 }
 
 /// A clause reads the matched predecessor, not stores made by its known
@@ -75,11 +105,17 @@ pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) struct Capt
 pub(super) fn capture_uncertainty(
     input: &impl MatchInput,
     clauses: &[typed::OpaqueClause],
+    authority: Option<MatchedAuthority<'_>>,
 ) -> Result<CapturedUncertainty, InfrastructureFailure> {
     use typed::OpaqueDestination;
     let mut captured = CapturedUncertainty::default();
+    let authoring = authority.and_then(|authority| {
+        let (replay, order) = authority.replay?;
+        Some((replay.cuts?, replay, order, authority.error))
+    });
     for clause in clauses {
-        let sources = capture_opaque_sources(input, &clause.sources)?;
+        let (sources, dependencies) =
+            capture_opaque_sources(input, &clause.sources, authoring.is_some())?;
         let links = clause
             .sources
             .links
@@ -113,6 +149,10 @@ pub(super) fn capture_uncertainty(
                 capture_writable_reach(input, bound, sources)?
             }
         };
+        reach.read_only = clause.access.restriction == Some(typed::Permission::ReadOnly);
+        let derivation = capture_derivation(input, clause.access.derived_from.as_ref())?;
+        reach.provenance = ReachProvenance::Plain(derivation);
+        let first_binding = captured.bindings.len();
         match &clause.destination {
             OpaqueDestination::Location(_) => {
                 capture_reach_bindings(
@@ -137,6 +177,68 @@ pub(super) fn capture_uncertainty(
             }
             OpaqueDestination::WritableReach(_) => {}
         }
+        if let Some((cuts, replay, order, error)) = authoring {
+            let mut scalar_output = false;
+            let mut outputs: Vec<_> = reach
+                .location()
+                .into_iter()
+                .map(|&(ty, _)| ty)
+                .chain(reach.result().map(|(_, ty)| ty))
+                .filter(|ty| {
+                    let allocation = reach.layout.types[ty].allocation;
+                    scalar_output |= !allocation;
+                    allocation
+                })
+                .collect();
+            if let OpaqueDestination::WritableReach(bound) = &clause.destination {
+                outputs.extend(reach.layout.types.iter().filter_map(|(&ty, shape)| {
+                    let included = shape
+                        .identity
+                        .as_ref()
+                        .is_some_and(|identity| bound.types.binary_search(identity).is_ok());
+                    scalar_output |= included && !shape.allocation;
+                    (included && shape.allocation).then_some(ty)
+                }));
+            }
+            let bindings = first_binding..captured.bindings.len();
+            if scalar_output || !outputs.is_empty() || !bindings.is_empty() {
+                let clause = rebase_opaque_clause(input, replay, clause)?;
+                let mut cuts = cuts.borrow_mut();
+                let key = cuts.opaque(order, error, clause);
+                let binding = (!bindings.is_empty()).then_some((bindings, key));
+                // The initialiser follows all allocation children, not only
+                // destinations named at the call boundary. Reserve those
+                // same finite routes before publication so recursive shapes
+                // and different clauses cannot share an unkeyed child.
+                let mut types = FxHashSet::default();
+                while let Some(ty) = outputs.pop() {
+                    if types.insert(ty) {
+                        outputs.extend(reach.layout.types[&ty].children.iter().filter_map(
+                            |&(_, child)| reach.layout.types[&child].allocation.then_some(child),
+                        ));
+                    }
+                }
+                outputs.extend(types);
+                outputs.sort_unstable();
+                let routes: Box<[_]> = outputs
+                    .into_iter()
+                    .map(|ty| {
+                        let id = input
+                            .state()
+                            .authored_opaque_route_id(order, error, key, ty.0);
+                        cuts.record_opaque_backing(id, key);
+                        (ty, id)
+                    })
+                    .collect();
+                reach.provenance = ReachProvenance::Authored(Box::new(AuthoredReach {
+                    key,
+                    routes,
+                    dependencies,
+                    binding,
+                    derivation,
+                }));
+            }
+        }
         captured.reaches.push(reach);
     }
     Ok(captured)
@@ -145,7 +247,8 @@ pub(super) fn capture_uncertainty(
 fn capture_opaque_sources(
     input: &impl MatchInput,
     sources: &typed::OpaqueSources,
-) -> Result<CapturedSources, InfrastructureFailure> {
+    authored: bool,
+) -> Result<(CapturedSources, DependencySet), InfrastructureFailure> {
     fn visit(
         input: &impl MatchInput,
         source: &typed::OpaqueSource,
@@ -163,6 +266,11 @@ fn capture_opaque_sources(
     let mut captured = CapturedSources {
         dependencies: capture_dependencies(input, &sources.loans)?,
         ..Default::default()
+    };
+    let mut authored_dependencies = if authored {
+        capture_dependencies_in(input, &sources.loans, true)?
+    } else {
+        Vec::new()
     };
     for source in &sources.values {
         visit(input, source, |ty, value| {
@@ -183,11 +291,27 @@ fn capture_opaque_sources(
                     .iter()
                     .flat_map(|alt| alt.deps.iter().cloned()),
             );
+            if authored {
+                let rows = value.occurrences();
+                if rows.is_empty() {
+                    authored_dependencies.extend(
+                        value
+                            .alternatives
+                            .iter()
+                            .flat_map(|alt| alt.deps.iter().cloned()),
+                    );
+                } else {
+                    authored_dependencies
+                        .extend(rows.iter().flat_map(|row| row.value.deps.iter().cloned()));
+                }
+            }
         })?;
     }
     captured.dependencies.sort_unstable();
     captured.dependencies.dedup();
-    Ok(captured)
+    authored_dependencies.sort_unstable();
+    authored_dependencies.dedup();
+    Ok((captured, authored_dependencies))
 }
 
 fn unresolved_footprint_error() -> InfrastructureFailure {
@@ -312,10 +436,10 @@ impl UncertainLocations {
         if !edits_match {
             return false;
         }
-        capture.results.iter().all(|(slot, value)| {
+        capture.results.iter().all(|result| {
             self.results
-                .remove(slot)
-                .is_some_and(|ty| suffix_value_matches(input, sources, ty, value))
+                .remove(&result.slot)
+                .is_some_and(|ty| suffix_value_matches(input, sources, ty, &result.value))
         }) && self.bindings.is_empty()
             && self.cells.is_empty()
             && self.families.is_empty()
@@ -376,7 +500,7 @@ fn suffix_value_matches(
                     || own.clone().any(|source| source.deps.contains(dep))
             }) && match alt.kind {
                 PayloadKind::Allocation(value) => permitted(&value),
-                PayloadKind::Scalar => allocation != Some(true),
+                PayloadKind::Scalar | PayloadKind::ScalarCut(_) => allocation != Some(true),
                 PayloadKind::Unknown => own.next().is_some(),
                 PayloadKind::Absent => true,
             }
@@ -431,7 +555,7 @@ pub(super) fn writable_projection<'a>(
                     .into_iter()
                     .filter_map(|value| value.writable.then_some(value.id)),
             );
-            holders.extend(captured.views);
+            holders.extend_from_slice(&captured.views);
         }
         if holders.is_empty() && coverage == Coverage::Partial {
             return Err(unresolved_footprint_error());
@@ -536,8 +660,9 @@ fn capture_opaque_location(
         sources,
         layout,
         roots: Vec::new(),
-        locations: Vec::new(),
-        results: Vec::new(),
+        output: CapturedOutput::None,
+        read_only: false,
+        provenance: ReachProvenance::Plain(None),
     };
     use typed::{CellPort, OutputPort};
     match location {
@@ -556,7 +681,7 @@ fn capture_opaque_location(
             let ty = required(cell_value_type(input, cell)?)?;
             required(reach.layout.types.get(&ty))?;
             let address = resolve_writable_cell(input, cell)?;
-            reach.locations.push((ty, address));
+            reach.output = CapturedOutput::Cell(Box::new((ty, address)));
         }
         OutputPort::Family(family) => {
             let cell = CellPort::Edge(family.receiver.clone(), family.selector);
@@ -566,14 +691,13 @@ fn capture_opaque_location(
             let receiver = resolve_object(input, &family.receiver)?;
             let ty = required(input.field_value_type(required(receiver.ty)?, family.selector))?;
             required(reach.layout.types.get(&ty))?;
-            reach
-                .locations
-                .push((ty, resolve_writable_cell(input, &cell)?));
+            let address = resolve_writable_cell(input, &cell)?;
+            reach.output = CapturedOutput::Cell(Box::new((ty, address)));
         }
         OutputPort::Result(slot) => {
             let ty = required(input.result_type(*slot))?;
             required(reach.layout.types.get(&ty))?;
-            reach.results.push((*slot, ty));
+            reach.output = CapturedOutput::Result(ty);
         }
     }
     Ok(reach)
@@ -636,8 +760,9 @@ fn capture_writable_reach(
         layout,
         roots,
         sources,
-        locations: Vec::new(),
-        results: Vec::new(),
+        output: CapturedOutput::None,
+        read_only: false,
+        provenance: ReachProvenance::Plain(None),
     })
 }
 
@@ -865,6 +990,35 @@ pub(super) fn visit_bound_values(
 }
 
 impl CapturedReach {
+    pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn location(
+        &self,
+    ) -> Option<&(TypeId, AddressSet)> {
+        match &self.output {
+            CapturedOutput::Cell(location) => Some(location),
+            CapturedOutput::None | CapturedOutput::Result(_) => None,
+        }
+    }
+
+    pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn location_mut(
+        &mut self,
+    ) -> Option<&mut (TypeId, AddressSet)> {
+        match &mut self.output {
+            CapturedOutput::Cell(location) => Some(location),
+            CapturedOutput::None | CapturedOutput::Result(_) => None,
+        }
+    }
+
+    fn result(&self) -> Option<(usize, TypeId)> {
+        let CapturedOutput::Result(ty) = self.output else {
+            return None;
+        };
+        let typed::OpaqueDestination::Location(typed::OutputPort::Result(slot)) = self.destination
+        else {
+            unreachable!("only a result destination captures a result type")
+        };
+        Some((slot, ty))
+    }
+
     fn bound(&self) -> Option<&typed::ReachBound> {
         match &self.destination {
             typed::OpaqueDestination::WritableReach(bound) => Some(bound),
@@ -894,7 +1048,7 @@ impl CapturedReach {
                 })
         };
         let mut targets = FxHashMap::<TypeId, Vec<CellId>>::default();
-        for (ty, address) in &self.locations {
+        if let Some((ty, address)) = self.location() {
             targets
                 .entry(*ty)
                 .or_default()
@@ -983,11 +1137,11 @@ impl CapturedReach {
     }
 
     pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn apply(
-        self,
+        &self,
         targets: FxHashMap<TypeId, Vec<CellId>>,
         state: &mut BorrowState,
         order: OrderKey,
-    ) -> (PublicationCarriers, Vec<(usize, CapturedValue)>) {
+    ) -> (PublicationCarriers, Option<CapturedResult>) {
         let mut built = FxHashSet::default();
 
         let mut receipt = PublicationCarriers::default();
@@ -1017,6 +1171,11 @@ impl CapturedReach {
                     member
                         .alternatives
                         .push(ValueAlt::plain(PayloadKind::Absent));
+                    if !member.occurrences().is_empty() {
+                        member.extend_occurrences(std::iter::once(
+                            ValueAlt::plain(PayloadKind::Absent).into(),
+                        ));
+                    }
                     if self.initialises_retained_family() {
                         receipt.append(state.publish_route_family_initialisation(
                             &holders,
@@ -1066,24 +1225,26 @@ impl CapturedReach {
                 );
             }
         }
-        let results = self
-            .results
-            .iter()
-            .map(|&(slot, ty)| {
-                let mut value = self.opaque_value(&mut built, state, order, ty, &mut receipt);
-                if self.layout.types[&ty].allocation && value.values.len() > 1 {
-                    // A loaded opaque result is one occurrence even when its
-                    // predecessor may supply any of several allocations.
-                    let view = state.call_view_id(order, self.layout.error, slot as u32);
-                    for member in &value.values {
-                        state.add_view_member(view, member.id);
-                    }
-                    value.views.push(view);
+        let result = self.result().map(|(slot, ty)| {
+            let mut value = self.opaque_value(&mut built, state, order, ty, &mut receipt);
+            if self.layout.types[&ty].allocation && value.values.len() > 1 {
+                // A loaded opaque result is one occurrence even when its
+                // predecessor may supply any of several allocations.
+                let view = state.call_view_id(order, self.layout.error, slot as u32);
+                for member in &value.values {
+                    state.add_view_member(view, member.id);
                 }
-                (slot, value)
-            })
-            .collect();
-        (receipt, results)
+                value.views.push(view);
+            }
+            CapturedResult {
+                slot,
+                value,
+                roots: None,
+                explicit_slot_payload: true,
+                derivation: self.derivation().map(CapturedDerivation::Wrapper),
+            }
+        });
+        (receipt, result)
     }
 
     pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn initialises_retained_family(
@@ -1131,16 +1292,26 @@ impl CapturedReach {
         receipt: &mut PublicationCarriers,
     ) -> CapturedValue {
         let descriptor = &self.layout.types[&ty];
+        let authored = self.authored();
         let mut value = self.sources.values.get(&ty).cloned().unwrap_or_default();
         if descriptor.allocation {
-            let fresh = state.opaque_route_id(order, self.layout.error, &self.destination, ty.0);
+            let fresh = if let Some(authored) = authored {
+                let position = authored
+                    .routes
+                    .binary_search_by_key(&ty, |&(ty, _)| ty)
+                    .expect("every allocation materialised by the clause has a reserved route");
+                authored.routes[position].1
+            } else {
+                state.opaque_route_id(order, self.layout.error, &self.destination, ty.0)
+            };
             let fresh = StoredValue {
                 id: fresh,
-                writable: true,
+                writable: !self.read_only,
             };
             value
                 .alternatives
                 .retain(|alt| alt.kind != PayloadKind::Absent);
+            value.retain_occurrences(|row| row.value.kind != PayloadKind::Absent);
             merge_capture(&mut value, CapturedValue::new(vec![fresh], Vec::new()));
             if built.insert(ty) {
                 for &(key, child) in &descriptor.children {
@@ -1161,14 +1332,34 @@ impl CapturedReach {
                 }
             }
         } else {
-            // A certified opaque scalar may be independently computed. Its
-            // captured alternatives already name the possible predecessor
-            // values; an unqualified Unknown would reopen that source bound
-            // when the caller publishes its own summary.
-            value
-                .alternatives
-                .push(ValueAlt::plain(PayloadKind::Scalar));
+            // An independently computed scalar is possible at runtime, but
+            // it is not a separate exact boundary alternative of an opaque
+            // clause. All of the clause's present scalar rows share its key.
+            if let Some(authored) = authored {
+                let kind = PayloadKind::ScalarCut(authored.key);
+                let mark_opaque = |alt: &mut ValueAlt| {
+                    if alt.kind != PayloadKind::Absent {
+                        alt.kind = kind;
+                    }
+                };
+                value.alternatives.iter_mut().for_each(mark_opaque);
+                value.alternatives.push(ValueAlt::plain(kind));
+                if !value.occurrences().is_empty() {
+                    value.for_occurrences(|row| mark_opaque(&mut row.value));
+                    value.extend_occurrences(std::iter::once(ValueAlt::plain(kind).into()));
+                } else if authored.derivation.is_some() || !authored.dependencies.is_empty() {
+                    AuthoredOccurrences::extend(
+                        &mut value.occurrences,
+                        value.alternatives.iter().cloned().map(ViewedValue::from),
+                    );
+                }
+            } else {
+                value
+                    .alternatives
+                    .push(ValueAlt::plain(PayloadKind::Scalar));
+            }
         }
+        value.restrict_permission(self.read_only);
         if !self.sources.dependencies.is_empty() {
             for alternative in &mut value.alternatives {
                 alternative
@@ -1178,8 +1369,78 @@ impl CapturedReach {
                 alternative.deps.dedup();
             }
         }
+        if let Some(authored) = authored {
+            if descriptor.allocation && value.occurrences().is_empty() {
+                AuthoredOccurrences::extend(
+                    &mut value.occurrences,
+                    value
+                        .values
+                        .iter()
+                        .copied()
+                        .map(allocation_alt)
+                        .map(ViewedValue::from),
+                );
+            }
+            if authored.derivation.is_some() || !authored.dependencies.is_empty() {
+                value.for_occurrences(|row| {
+                    if row.value.kind == PayloadKind::Absent {
+                        return;
+                    }
+                    row.value.deps.extend_from_slice(&authored.dependencies);
+                    row.value.deps.sort_unstable();
+                    row.value.deps.dedup();
+                    row.derivation = authored.derivation.or(row.derivation);
+                });
+            }
+        }
         canonicalise_capture(&mut value);
         value
+    }
+
+    fn authored(&self) -> Option<&AuthoredReach> {
+        match &self.provenance {
+            ReachProvenance::Plain(_) => None,
+            ReachProvenance::Authored(authored) => Some(authored),
+        }
+    }
+
+    pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn derivation(
+        &self,
+    ) -> Option<WrapperId> {
+        match &self.provenance {
+            ReachProvenance::Plain(derivation) => *derivation,
+            ReachProvenance::Authored(authored) => authored.derivation,
+        }
+    }
+
+    pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn remap_provenance(
+        &mut self,
+        state: &BorrowState,
+        retirement: AllocationRetirement,
+    ) {
+        // A plain derivation cannot keep a retiring wrapper, but authored
+        // evidence still names that wrapper's prior occurrence.
+        match &mut self.provenance {
+            ReachProvenance::Plain(derivation) => {
+                *derivation =
+                    derivation.filter(|&wrapper| retirement.remap_wrapper(wrapper) == wrapper);
+            }
+            ReachProvenance::Authored(authored) => {
+                authored.derivation = authored
+                    .derivation
+                    .map(|wrapper| retirement.remap_wrapper(wrapper));
+                remap_dependencies(&mut authored.dependencies, |mut id| {
+                    retirement.remap_id(state, &mut id);
+                    id
+                });
+            }
+        }
+    }
+
+    pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn binding_cut(
+        &self,
+    ) -> Option<&(std::ops::Range<usize>, CutKey)> {
+        self.authored()?.binding.as_ref()
     }
 }
 

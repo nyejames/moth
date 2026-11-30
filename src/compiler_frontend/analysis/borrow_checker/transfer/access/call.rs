@@ -40,11 +40,13 @@ use crate::compiler_frontend::hir::ids::{HirValueId, LocalId};
 use crate::compiler_frontend::hir::statements::{CallOperandSiteId, HirLocalDestination};
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 use crate::compiler_frontend::public_call_summary::typed::TypedCallAllocationFacts;
+use crate::compiler_frontend::public_call_summary::typed::declaration::AllocationDeclaration;
 use crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence;
 use crate::compiler_frontend::public_call_summary::typed::lane::Lane;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// Evaluate operation inputs before the outgoing edge retires the previous destinations.
 pub(super) fn transfer_invoke(
@@ -173,10 +175,7 @@ fn transfer_target_call(
             &arguments,
             results,
             summary.return_alias.facts(),
-            summary
-                .allocation_declaration
-                .as_ref()
-                .map(|seal| &seal.executed_retention),
+            summary.allocation_declaration.as_ref(),
             result_transfer,
             site,
         );
@@ -534,6 +533,7 @@ fn account_typed_call_arguments(
                             local_mutable: input.view.local_mutable,
                             reach: None,
                             congruence: &congruence,
+                            authority: None,
                         };
                         project_call_reach(&matched, replay, condition, false)?
                     } else {
@@ -569,7 +569,7 @@ fn transfer_typed_user_call(
     args: &[CallArgumentTransfer],
     results: impl Iterator<Item = HirLocalDestination> + Clone,
     facts: Option<&TypedCallAllocationFacts>,
-    retention: Option<&BTreeMap<usize, Lane>>,
+    declaration: Option<&Arc<AllocationDeclaration>>,
     transfer: CallResultTransfer,
     site: Option<CallOperandSiteId>,
 ) -> Result<(), BorrowCheckError> {
@@ -638,10 +638,14 @@ fn transfer_typed_user_call(
             })?;
         }
     }
-    let captured =
-        account_typed_call_arguments(input, &mut actuals, facts, retention, site, |index| {
-            retained.as_ref().is_some_and(|slots| slots[index])
-        })?;
+    let captured = account_typed_call_arguments(
+        input,
+        &mut actuals,
+        facts,
+        declaration.map(|seal| &seal.executed_retention),
+        site,
+        |index| retained.as_ref().is_some_and(|slots| slots[index]),
+    )?;
     let Some(facts) = facts else {
         input.consume_site(site);
         input.stats.deferred = true;
@@ -740,7 +744,9 @@ fn transfer_typed_user_call(
         }
     }
     if input.stats.sparse {
-        let actuals = prepare_sparse_actuals(input, entries, parameters, facts);
+        let declaration =
+            declaration.filter(|_| input.event_entry.is_some_and(|entry| entry.cuts.is_some()));
+        let actuals = prepare_sparse_actuals(input, entries, parameters, facts, declaration);
         let success =
             capture_sparse_user_lane(input, Rc::clone(&actuals), success_lane, results, false)?;
         if let Some(error) = error {

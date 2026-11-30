@@ -35,7 +35,7 @@ use super::super::public_call_summary::typed::{
     PortId, Post, ReachBound, ReachKind, ReceiverDependency, RetainedRoute, ScalarSource,
     ScalarSourceBound, SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
     declaration::{AllocationDeclaration, BoundaryComponent, BoundaryWitness, EntryObservations},
-    guard::{Guard, IdentityKind, Predicate, ProjectionCongruence, Role},
+    guard::{Guard, GuardFacts, IdentityKind, Predicate, ProjectionCongruence, Role},
     lane::{Component, Lane, Product},
     validation::Shape,
 };
@@ -697,6 +697,7 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
     let mut post = Post {
         results: vec![(0, scalar(ScalarSource::EntryValue(PortId(1))))],
         coverage: Coverage::Unresolved(vec![OpaqueClause {
+            access: Default::default(),
             destination: OpaqueDestination::WritableReach(ReachBound {
                 roots: vec![PortId(0)],
                 region: ReachKind::EntryStructure,
@@ -719,6 +720,7 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
     layout.1.set(0);
     facts(Post {
         coverage: Coverage::Unresolved(vec![OpaqueClause {
+            access: Default::default(),
             destination: OpaqueDestination::Location(OutputPort::Result(0)),
             sources: OpaqueSources {
                 values: vec![OpaqueSource::Reach(ReachBound {
@@ -772,6 +774,7 @@ fn typed_layout_checks_scalar_selectors_occurrence_and_reach_bounds() {
         facts(Post {
             results: vec![(0, scalar(ScalarSource::Independent))],
             coverage: Coverage::Unresolved(vec![OpaqueClause {
+                access: Default::default(),
                 destination,
                 sources,
             }]),
@@ -953,6 +956,7 @@ fn typed_unknown_and_preserve_rows_do_not_absorb_each_other() {
     let prefix = binary_effect(0);
     let mut unknown = prefix.clone();
     unknown.coverage = Coverage::Unresolved(vec![OpaqueClause {
+        access: Default::default(),
         destination: OpaqueDestination::Location(OutputPort::Cell(CellPort::Terminal(PortId(1)))),
         sources: OpaqueSources::default(),
     }]);
@@ -1002,6 +1006,7 @@ fn typed_exact_transition_preserves_each_opaque_source_certificate() {
         error_slot: false,
     };
     let clause = |port| OpaqueClause {
+        access: Default::default(),
         destination: OpaqueDestination::Location(OutputPort::Cell(CellPort::Terminal(PortId(0)))),
         sources: OpaqueSources {
             values: vec![OpaqueSource::Value(port)],
@@ -1055,6 +1060,7 @@ fn typed_exact_transition_preserves_each_opaque_source_certificate() {
 
     // Even an equivalent remapping cannot replace a row within its structural epoch.
     let remapped_clause = |port| OpaqueClause {
+        access: Default::default(),
         destination: OpaqueDestination::Location(OutputPort::Cell(CellPort::Terminal(PortId(1)))),
         ..clause(port)
     };
@@ -1859,6 +1865,7 @@ fn typed_support_ownership_includes_own_slots_and_bounded_reaches() {
     slot.cells[0].0 = CellPort::Slot(ObjectRef::Entry(PortId(0)));
     let reach = |root, region| Post {
         coverage: Coverage::Unresolved(vec![OpaqueClause {
+            access: Default::default(),
             destination: OpaqueDestination::WritableReach(ReachBound {
                 roots: vec![PortId(root)],
                 region,
@@ -1945,6 +1952,7 @@ fn typed_reach_uses_guarded_equality_of_a_holder_ancestor() {
             support: SupportId(0),
             alternatives: vec![Post {
                 coverage: Coverage::Unresolved(vec![OpaqueClause {
+                    access: Default::default(),
                     destination: OpaqueDestination::WritableReach(ReachBound {
                         roots: vec![PortId(0)],
                         region: ReachKind::Referent,
@@ -2068,7 +2076,7 @@ fn typed_projected_routes_keep_their_own_loans_and_retained_derivation() {
             RetainedRoute {
                 access: PathAccess {
                     restriction: Some(Permission::ReadOnly),
-                    derived_from: Some(Derivation::Retained(anchor.clone())),
+                    derived_from: Some(Derivation::Retained(anchor.clone().into())),
                 },
                 dependencies: vec![ReceiverDependency::Known(vec![ObjectRef::Entry(PortId(
                     receiver,
@@ -2941,6 +2949,10 @@ fn sealed_admission_checks_opaque_tags_and_root_type_pairs() {
     let terminal = OpaqueDestination::Location(OutputPort::Cell(CellPort::Terminal(PortId(0))));
     let unresolved = |destination, values, dependencies| Post {
         coverage: Coverage::Unresolved(vec![OpaqueClause {
+            access: PathAccess {
+                restriction: Some(Permission::ReadOnly),
+                derived_from: None,
+            },
             destination,
             sources: OpaqueSources {
                 values,
@@ -2977,6 +2989,16 @@ fn sealed_admission_checks_opaque_tags_and_root_type_pairs() {
     });
     let crossed = bound(vec![PortId(1), PortId(2)], vec![bool_type, string_type]);
     let missing = Some("lacks a compatible declared boundary witness");
+    let mut widened = unresolved(terminal.clone(), vec![first.clone()], vec![]);
+    let Coverage::Unresolved(clauses) = &mut widened.coverage else {
+        unreachable!("the terminal edit is opaque");
+    };
+    clauses[0].access.restriction = Some(Permission::Writable);
+    assert_ne!(
+        widened,
+        unresolved(terminal.clone(), vec![first.clone()], vec![]),
+        "permission participates in the canonical boundary post identity"
+    );
     for (post, rejection) in [
         (unresolved(terminal.clone(), vec![second], vec![]), None),
         (
@@ -2985,6 +3007,7 @@ fn sealed_admission_checks_opaque_tags_and_root_type_pairs() {
         ),
         (unresolved(terminal.clone(), vec![crossed], vec![]), missing),
         (unresolved(terminal, vec![], vec![first]), missing),
+        (widened, missing),
     ] {
         let facts = sealed_facts(&seal, Lane::Returning(sealed_product([(0, post)])));
         require_sealed_receipts(
@@ -3100,6 +3123,78 @@ fn sealed_permission_prefixes_and_retention_admit_before_bottom() {
     }
 }
 
+#[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+#[test]
+fn sealed_congruent_cell_limit_requires_covering_permission_under_the_prefix() {
+    use crate::compiler_frontend::instrumentation::{
+        FrontendCounter, capture_counters_for_test, frontend_counter_test_values,
+        lock_counter_test, reset_frontend_counters,
+    };
+
+    let field = CallField::Field(0);
+    let requested = PortId(2);
+    let alternate = PortId(3);
+    let holders_equal = Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1));
+    let writable = Predicate::Writable(alternate);
+    let equal_prefix = reach_arm(holders_equal, true);
+    let writable_prefix = reach_arm(writable, true);
+    let permission = |port, prefix| PermissionRequirement {
+        target: PermissionTarget::Cell(port),
+        guard: Guard::default(),
+        prefix,
+    };
+
+    let (_lock, _capture) = (lock_counter_test(), capture_counters_for_test());
+    for (prefix, witness_prefix, expected) in [
+        (equal_prefix.clone(), None, 1),
+        (equal_prefix.union(&writable_prefix), None, 0),
+        (equal_prefix, Some(writable_prefix), 0),
+    ] {
+        let mut ports = value_ports(2).into_vec();
+        ports.extend([
+            EntryPort::Edge(PortId(0), field),
+            EntryPort::Edge(PortId(1), field),
+        ]);
+        let seal = Arc::new(AllocationDeclaration {
+            ports: ports.into_boxed_slice(),
+            port_supports: [SupportId(0); 4].into(),
+            support_count: 1,
+            observations: [(
+                SupportId(0),
+                EntryObservations {
+                    identities: vec![holders_equal, writable],
+                    ..EntryObservations::default()
+                },
+            )]
+            .into(),
+            permissions: vec![permission(alternate, witness_prefix)],
+            ..AllocationDeclaration::default()
+        });
+        let mut facts = sealed_facts(&seal, Lane::Bottom);
+        facts.permissions.push(permission(requested, Some(prefix)));
+        let row = sealed_row(&seal, 2, Some(facts));
+        reset_frontend_counters();
+        let error = CallAllocationAdmission::new(
+            &row.parameters,
+            row.allocation_declaration.as_ref(),
+            row.return_alias.facts(),
+            Some((None, false)),
+            None,
+        )
+        .err()
+        .expect("permission for a different route cannot admit the write");
+        assert!(
+            error
+                .message
+                .contains("undeclared executed permission or prefix")
+        );
+        assert_eq!(
+            frontend_counter_test_values(&[FrontendCounter::BorrowAuthoredPermissionCongruentCell]),
+            [expected]
+        );
+    }
+}
+
 #[test]
 fn sealed_boundary_requires_one_witness_across_independent_post_groups() {
     let test = |slot| Predicate::Writable(PortId(slot as u32));
@@ -3173,6 +3268,157 @@ fn sealed_boundary_requires_one_witness_across_independent_post_groups() {
             rejection,
         );
     }
+}
+
+#[test]
+fn sealed_witness_matching_keeps_cut_and_receiver_loan_choices_joint() {
+    let cut = |source| Post {
+        coverage: Coverage::Unresolved(vec![OpaqueClause {
+            access: Default::default(),
+            destination: OpaqueDestination::Location(OutputPort::Cell(CellPort::Terminal(PortId(
+                0,
+            )))),
+            sources: OpaqueSources {
+                values: vec![OpaqueSource::Value(PortId(source))],
+                ..Default::default()
+            },
+        }]),
+        ..Default::default()
+    };
+    let loan = |receiver| {
+        let mut value = scalar(ScalarSource::Independent);
+        value.dependencies = vec![ReceiverDependency::Known(vec![ObjectRef::Entry(PortId(
+            receiver,
+        ))])];
+        Post {
+            cells: vec![(
+                CellPort::Terminal(PortId(3)),
+                CellPost::Replace(vec![Some(value)]),
+            )],
+            ..Default::default()
+        }
+    };
+    let joint = |mut cut: Post, loan: Post| {
+        cut.cells = loan.cells;
+        cut
+    };
+    let cut_test = Predicate::Writable(PortId(1));
+    let loan_test = Predicate::Writable(PortId(4));
+    let cut_reach = reach_arm(cut_test, true);
+    let loan_reach = reach_arm(loan_test, true);
+    let (selected_cut, selected_loan) = (cut(1), loan(4));
+    let mut ports = value_ports(6);
+    ports[0] = EntryPort::Terminal(0);
+    ports[3] = EntryPort::Terminal(3);
+    let coupled = Arc::new(AllocationDeclaration {
+        ports,
+        port_supports: [
+            SupportId(0),
+            SupportId(0),
+            SupportId(0),
+            SupportId(1),
+            SupportId(1),
+            SupportId(1),
+        ]
+        .into(),
+        support_count: 2,
+        observations: [(SupportId(0), cut_test), (SupportId(1), loan_test)]
+            .into_iter()
+            .map(|(support, test)| {
+                (
+                    support,
+                    EntryObservations {
+                        identities: vec![test],
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect(),
+        outcome_reach: [returning_reach(), Lane::Bottom],
+        boundary: [
+            vec![sealed_component(
+                &[0, 1],
+                [
+                    (cut_reach.clone(), joint(selected_cut.clone(), loan(5))),
+                    (loan_reach.clone(), joint(cut(2), selected_loan.clone())),
+                ],
+            )],
+            vec![],
+        ],
+        ..Default::default()
+    });
+    let factored = Arc::new(AllocationDeclaration {
+        boundary: [
+            vec![
+                sealed_component(&[0], [(cut_reach.clone(), selected_cut.clone())]),
+                sealed_component(&[1], [(loan_reach.clone(), selected_loan.clone())]),
+            ],
+            vec![],
+        ],
+        ..coupled.as_ref().clone()
+    });
+
+    let diamond = |test, support, post| {
+        Lane::guarded(
+            Guard::new([(test, true)]).unwrap(),
+            sealed_product([(support, post)]),
+        )
+        .union(&reach_arm(test, false))
+    };
+    let cut_row = diamond(cut_test, 0, selected_cut.clone());
+    let loan_row = diamond(loan_test, 1, selected_loan.clone());
+    let both = Lane::compose_supports(vec![cut_row.clone(), loan_row.clone()]);
+    assert_eq!(both.factors().len(), 2);
+    for (seal, lane, rejection) in [
+        (&coupled, cut_row, None),
+        (&coupled, loan_row, None),
+        (
+            &coupled,
+            both.clone(),
+            Some("lacks a compatible declared boundary witness"),
+        ),
+        (&factored, both, None),
+    ] {
+        require_sealed_receipts(
+            &sealed_row(seal, 6, Some(sealed_facts(seal, lane))),
+            Some(0),
+            false,
+            rejection,
+        );
+    }
+
+    let rows = [
+        (SupportId(1), &selected_loan),
+        (SupportId(0), &selected_cut),
+    ];
+    let facts = GuardFacts::default();
+    assert!(
+        !coupled.visit_matched_witnesses(false, &rows, &facts, |_, _| {
+            panic!("neither witness covers both selected columns");
+        })
+    );
+    let mut conditions = Vec::new();
+    assert!(
+        factored.visit_matched_witnesses(false, &rows, &facts, |group, witness| {
+            conditions.push((group.supports.as_ref(), &witness.condition));
+        })
+    );
+    assert_eq!(
+        conditions,
+        vec![
+            (&[SupportId(0)][..], &cut_reach),
+            (&[SupportId(1)][..], &loan_reach),
+        ],
+    );
+
+    let cut_disproved = ProjectionCongruence::new(&coupled.ports)
+        .close(&[(cut_test, false)])
+        .unwrap();
+    assert!(
+        !coupled.visit_matched_witnesses(false, &rows[1..], &cut_disproved, |_, _| panic!(
+            "the only witness covering the selected cut has a disproved condition"
+        ),)
+    );
 }
 
 #[cfg(all(feature = "benchmark_counters", feature = "timers"))]

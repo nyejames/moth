@@ -6,7 +6,8 @@
 mod operations;
 
 use super::super::{
-    PublicCallParameterAccess, TerminalTypeMatch, allocation_error, strictly_sorted,
+    PublicCallParameterAccess, PublicCallParameterSummary, TerminalTypeMatch, allocation_error,
+    strictly_sorted, with_parameter_access,
 };
 use super::guard::{GuardFacts, Literal, Predicate, ProjectionCongruence};
 use super::lane::{
@@ -20,6 +21,7 @@ use super::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -36,6 +38,91 @@ pub(crate) struct AllocationDeclaration {
     /// Execution authority does not depend on a later exit.
     pub permissions: Vec<PermissionRequirement>,
     pub executed_retention: BTreeMap<usize, Lane>,
+}
+
+impl AllocationDeclaration {
+    pub(crate) fn has_shared_guard_paths(&self) -> bool {
+        self.conditions().any(Lane::has_shared_authored_paths)
+    }
+
+    fn conditions(&self) -> impl Iterator<Item = &Lane> {
+        self.outcome_reach
+            .iter()
+            .chain(self.executed_retention.values())
+            .chain(
+                self.permissions
+                    .iter()
+                    .filter_map(|item| item.prefix.as_ref()),
+            )
+            .chain(
+                self.boundary
+                    .iter()
+                    .flatten()
+                    .flat_map(|component| &component.alternatives)
+                    .map(|witness| &witness.condition),
+            )
+    }
+
+    pub(crate) fn covers_executed(
+        &self,
+        old: &Self,
+        congruence: &ProjectionCongruence,
+        explicit: bool,
+    ) -> bool {
+        if explicit || old.permissions.is_empty() {
+            return self.covers_executed_with(old, congruence, explicit, self.permissions.iter());
+        }
+        // Keep each explicit conjunct of a shared prefix. Failure even in
+        // this relaxed reach is a definite loss of executed authority.
+        let relaxed: Vec<_> = self
+            .permissions
+            .iter()
+            .map(
+                |permission| match permission.prefix.as_ref().map(Lane::explicit_reach_upper) {
+                    Some(Cow::Owned(prefix)) => Cow::Owned(PermissionRequirement {
+                        target: permission.target.clone(),
+                        guard: permission.guard.clone(),
+                        prefix: Some(prefix),
+                    }),
+                    _ => Cow::Borrowed(permission),
+                },
+            )
+            .collect();
+        self.covers_executed_with(old, congruence, explicit, relaxed.iter().map(Cow::as_ref))
+    }
+
+    fn covers_executed_with<'a>(
+        &self,
+        old: &'a Self,
+        congruence: &ProjectionCongruence,
+        explicit: bool,
+        permissions: impl Iterator<Item = &'a PermissionRequirement> + Clone,
+    ) -> bool {
+        old.permissions.iter().all(|requirement| {
+            permission_covers(
+                requirement,
+                permissions.clone().filter(|witness| {
+                    operations::permission_target_covers(&witness.target, &requirement.target)
+                }),
+                &self.ports,
+                congruence,
+                true,
+            )
+        }) && old.executed_retention.iter().all(|(formal, condition)| {
+            self.executed_retention.get(formal).is_some_and(|upper| {
+                if explicit {
+                    reach_covers(upper, condition, &self.ports, congruence)
+                } else {
+                    reach_covers(
+                        &upper.explicit_reach_upper(),
+                        condition,
+                        &self.ports,
+                        congruence,
+                    )
+                }
+            })
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -75,6 +162,101 @@ pub(crate) fn opaque_destination(
 }
 
 impl AllocationDeclaration {
+    /// Match one shape-checked donor tuple, keeping a whole witness per
+    /// boundary component. The caller must project each witness's original
+    /// condition; the presentation facts are only used to rule it out.
+    /// Visits are provisional until every obligation is matched (`true`).
+    pub(crate) fn visit_matched_witnesses<'seal>(
+        &'seal self,
+        error: bool,
+        rows: &[(SupportId, &Post)],
+        facts: &GuardFacts,
+        mut visit: impl FnMut(&'seal BoundaryComponent, &'seal BoundaryWitness),
+    ) -> bool {
+        let preserve = Post::default();
+        let mut remaining = rows.iter().filter(|(_, post)| *post != &preserve).count();
+        if remaining == 0 {
+            return true;
+        }
+
+        // Products are ordered by support, but independently selected factors
+        // need not arrive in that order. Borrow the tuple when already sorted.
+        let ordered;
+        let rows = if rows.is_sorted_by_key(|&(support, _)| support) {
+            rows
+        } else {
+            ordered = {
+                let mut ordered = rows.to_vec();
+                ordered.sort_unstable_by_key(|&(support, _)| support);
+                ordered
+            };
+            &ordered
+        };
+        let matching = operations::WitnessMatch::new(&self.ports, facts);
+        for component in &self.boundary[usize::from(error)] {
+            let obligations = component
+                .supports
+                .iter()
+                .filter_map(|support| {
+                    rows.binary_search_by_key(support, |&(owner, _)| owner)
+                        .ok()
+                        .map(|index| rows[index].1)
+                })
+                .filter(|&post| post != &preserve);
+            let count = obligations.clone().count();
+            if count == 0 {
+                continue;
+            }
+
+            let mut covered = false;
+            for witness in &component.alternatives {
+                if condition_may_hold(&witness.condition, facts)
+                    && obligations
+                        .clone()
+                        .all(|post| matching.covers_post(&witness.post, post))
+                {
+                    covered = true;
+                    visit(component, witness);
+                }
+            }
+            if !covered {
+                return false;
+            }
+            remaining -= count;
+            if remaining == 0 {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Check graph-authored authority before publishing it. An otherwise
+    /// shape-valid shared guard representation is unsupported, not a seal.
+    pub(crate) fn admit_authored(
+        &self,
+        parameters: &[PublicCallParameterSummary],
+        success_slots: Option<usize>,
+        error_slot: bool,
+        terminal_type_matches: &TerminalTypeMatch<'_>,
+    ) -> Result<bool, InfrastructureFailure> {
+        with_parameter_access(parameters, |access| {
+            let admission = Admission::new(
+                self,
+                access,
+                success_slots,
+                error_slot,
+                Some(terminal_type_matches),
+            )?;
+            if self.has_shared_guard_paths() {
+                admission.validate_mixed_proof()?;
+                return Ok(false);
+            }
+            increment_frontend_counter(FrontendCounter::BorrowAllocationSeals);
+            admission.validate_proof()?;
+            Ok(true)
+        })
+    }
+
     /// Check both candidate shape and authority, even on a pending receipt.
     /// Return whether the admitted candidate has any executable transfer.
     pub(in crate::compiler_frontend::public_call_summary) fn validate_candidate(
@@ -90,14 +272,36 @@ impl AllocationDeclaration {
             facts.validate_sealed(&facts.shape(parameters, success_slots, error_slot))?;
         }
         increment_frontend_counter(FrontendCounter::BorrowAllocationSeals);
-        Admission::new(
+        let admission = Admission::new(
             self,
             parameters,
             success_slots,
             error_slot,
             terminal_type_matches,
-        )?
-        .admit(facts)
+        )?;
+        admission.validate_proof()?;
+        admission.admit(facts)
+    }
+}
+
+// A known path to bottom disproves the condition. An open decision remains
+// for the caller to project; do not enumerate assignments to unknown tests.
+fn condition_may_hold(condition: &Lane, facts: &GuardFacts) -> bool {
+    match condition {
+        Lane::Bottom => false,
+        Lane::Returning(_) => true,
+        Lane::Decision(decision) => match facts.meaning(decision.predicate) {
+            Some(false) => condition_may_hold(&decision.no, facts),
+            Some(true) => condition_may_hold(&decision.yes, facts),
+            None => true,
+        },
+        Lane::Conjunction(_) | Lane::ReachPrefix(_) => {
+            let mut possible = true;
+            condition.visit_factors(|factor| {
+                possible = possible && condition_may_hold(factor, facts);
+            });
+            possible
+        }
     }
 }
 
@@ -113,6 +317,7 @@ struct Admission<'a> {
 }
 
 impl<'a> Admission<'a> {
+    /// Validate authority that does not depend on a guard presentation.
     fn new(
         seal: &'a AllocationDeclaration,
         parameters: &'a [PublicCallParameterAccess],
@@ -204,90 +409,158 @@ impl<'a> Admission<'a> {
                 admission.predicates.insert(predicate);
             }
         }
-        for prefix in seal
+        if seal
             .permissions
             .iter()
-            .filter_map(|item| item.prefix.as_ref())
-        {
-            prefix.check_explicit_proof()?;
-        }
-        if !strictly_sorted(&seal.permissions)
-            || seal
-                .permissions
-                .iter()
-                .any(|requirement| !admission.shape.permission(requirement))
+            .any(|requirement| !admission.shape.permission(requirement))
         {
             return Err(allocation_error("invalid declared executed permission set"));
         }
-        for requirement in &seal.permissions {
-            if let Some(prefix) = &requirement.prefix {
-                admission.validate_condition(prefix)?;
-            }
-            admission.check_permission_guards(requirement)?;
-        }
-        for (&formal, condition) in &seal.executed_retention {
+        for &formal in seal.executed_retention.keys() {
             if formal >= parameters.len() {
                 return Err(allocation_error(
                     "invalid declared executed retention formal",
                 ));
             }
-            admission.validate_condition(condition)?;
-            admission.check_guards(&condition.flat_factors())?;
         }
         for error in [false, true] {
-            admission.validate_boundary(error, slots(error))?;
+            admission.validate_boundary_shape(error, slots(error))?;
         }
         Ok(admission)
     }
 
+    fn outcome_slots(&self, error: bool) -> Option<usize> {
+        if error {
+            self.shape.error_slot.then_some(1)
+        } else {
+            self.shape.success_slots
+        }
+    }
+
+    fn validate_proof(&self) -> Result<(), InfrastructureFailure> {
+        // Check before expanding reach conditions or comparing permission
+        // prefixes with their derived structural ordering.
+        for condition in self.seal.conditions() {
+            condition.check_explicit_proof()?;
+        }
+        if !strictly_sorted(&self.seal.permissions) {
+            return Err(allocation_error("invalid declared executed permission set"));
+        }
+        for requirement in &self.seal.permissions {
+            if let Some(prefix) = &requirement.prefix {
+                self.validate_condition(prefix)?;
+            }
+            self.check_permission_guards(requirement)?;
+        }
+        for condition in self.seal.executed_retention.values() {
+            self.validate_condition(condition)?;
+            self.check_guards(&condition.flat_factors())?;
+        }
+        for error in [false, true] {
+            self.validate_boundary_proof(error)?;
+        }
+        Ok(())
+    }
+
+    fn validate_mixed_proof(&self) -> Result<(), InfrastructureFailure> {
+        let mut shared = BTreeSet::new();
+        let mut path = Vec::new();
+        for condition in self.seal.conditions() {
+            if !condition.validate_authored_proof_shape(
+                |predicate| self.shape.guard_predicate(predicate),
+                |factor| self.validate_condition_factor(factor, &mut path),
+            )? {
+                shared.insert(std::ptr::from_ref(condition));
+            }
+        }
+        for pair in self.seal.permissions.windows(2) {
+            let (left, right) = (&pair[0], &pair[1]);
+            let order = (&left.target, &left.guard, left.prefix.is_some())
+                .cmp(&(&right.target, &right.guard, right.prefix.is_some()))
+                .then_with(|| match (&left.prefix, &right.prefix) {
+                    (Some(left), Some(right)) => left.compare_proof_prefixes(right),
+                    _ => std::cmp::Ordering::Equal,
+                });
+            if !order.is_lt() {
+                return Err(allocation_error("invalid declared executed permission set"));
+            }
+        }
+        let explicit = |condition: &Lane| !shared.contains(&std::ptr::from_ref(condition));
+        for requirement in &self.seal.permissions {
+            if requirement.prefix.as_ref().is_none_or(explicit) {
+                self.check_permission_guards(requirement)?;
+            }
+        }
+        for condition in self.seal.executed_retention.values() {
+            if explicit(condition) {
+                self.check_guards(&condition.flat_factors())?;
+            }
+        }
+        for error in [false, true] {
+            let index = usize::from(error);
+            let slots = self.outcome_slots(error);
+            let reach = &self.seal.outcome_reach[index];
+            let explicit_reach = explicit(reach);
+            let upper = if explicit_reach {
+                self.check_outcome_reach(error, reach)?;
+                Cow::Borrowed(reach)
+            } else {
+                reach.explicit_reach_upper()
+            };
+            let mut explicit_witness_returns = false;
+            for component in &self.seal.boundary[index] {
+                for witness in &component.alternatives {
+                    if explicit(&witness.condition) {
+                        explicit_witness_returns |=
+                            self.check_witness_proof(witness, slots, &upper)?;
+                    }
+                }
+            }
+            // Even if containment needs the shared circuit, a feasible
+            // witness requires an outcome with all its ABI slots owned.
+            if !explicit_reach && explicit_witness_returns {
+                self.check_result_ownership(error, slots)?;
+            }
+        }
+        Ok(())
+    }
+
     fn validate_condition(&self, condition: &Lane) -> Result<(), InfrastructureFailure> {
-        condition.check_explicit_proof()?;
         let mut result = Ok(());
         let mut path = Vec::new();
         condition.visit_factors(|factor| {
             if result.is_ok() {
-                increment_frontend_counter(FrontendCounter::BorrowAllocationFactorVisits);
-                result = self.shape.validate_flat_lane(
-                    factor,
-                    &self.congruence,
-                    None,
-                    &mut path,
-                    &mut |product, _| {
-                        if product.components().is_empty() {
-                            Ok(())
-                        } else {
-                            Err(allocation_error("declared reach condition contains posts"))
-                        }
-                    },
-                );
+                result = self.validate_condition_factor(factor, &mut path);
             }
         });
         result
     }
 
-    fn validate_boundary(
+    fn validate_condition_factor(
+        &self,
+        factor: &Lane,
+        path: &mut Vec<Literal>,
+    ) -> Result<(), InfrastructureFailure> {
+        increment_frontend_counter(FrontendCounter::BorrowAllocationFactorVisits);
+        self.shape
+            .validate_flat_lane(factor, &self.congruence, None, path, &mut |product, _| {
+                validate_reach_product(product)
+            })
+    }
+
+    fn validate_boundary_shape(
         &mut self,
         error: bool,
         slots: Option<usize>,
     ) -> Result<(), InfrastructureFailure> {
         let index = usize::from(error);
         let reach = &self.seal.outcome_reach[index];
-        self.validate_condition(reach)?;
-        let reachable = self.check_guards(&reach.flat_factors())?;
         let boundary = &self.seal.boundary[index];
-        if slots.is_none() && (reachable || !boundary.is_empty()) {
+        if slots.is_none() && !boundary.is_empty() {
             return Err(allocation_error("undeclared allocation outcome in seal"));
         }
-        let results = || {
-            self.seal
-                .result_supports
-                .iter()
-                .filter(|((outcome, _), _)| *outcome == error)
-        };
-        if reachable && results().count() != slots.unwrap_or(0) {
-            return Err(allocation_error("missing declared result ownership"));
-        }
         let mut origins = BTreeMap::new();
+        let facts = GuardFacts::default();
         for (index_in_boundary, component) in boundary.iter().enumerate() {
             if component.supports.is_empty()
                 || !strictly_sorted(component.supports.iter())
@@ -308,23 +581,9 @@ impl<'a> Admission<'a> {
             }
             let owns = |support| component.supports.binary_search(&support).is_ok();
             for witness in &component.alternatives {
-                let facts = GuardFacts::default();
                 self.shape
                     .validate_witness(&witness.post, slots.unwrap_or(0), &facts)?;
                 self.check_scope(&witness.post, error, owns)?;
-                self.validate_condition(&witness.condition)?;
-                let factors = witness.condition.flat_factors();
-                if self.check_guards(&factors)? {
-                    if !reach_covers(
-                        reach,
-                        &witness.condition,
-                        self.shape.ports,
-                        &self.congruence,
-                    ) {
-                        return Err(allocation_error("declared witness exceeds outcome reach"));
-                    }
-                    self.check_witness_shape(witness, slots.unwrap_or(0), &factors)?;
-                }
                 for (object, _) in &witness.post.retained {
                     let (anchor, exact) = match object {
                         ObjectRef::Exact(anchor) => (anchor, true),
@@ -355,12 +614,81 @@ impl<'a> Admission<'a> {
                 }
             }
         }
-        if reachable && results().any(|(_, support)| !self.owners[index].contains_key(support)) {
+        if matches!(reach, Lane::Returning(_)) {
+            self.check_result_ownership(error, slots)?;
+        }
+        Ok(())
+    }
+
+    fn check_result_ownership(
+        &self,
+        error: bool,
+        slots: Option<usize>,
+    ) -> Result<(), InfrastructureFailure> {
+        let slots =
+            slots.ok_or_else(|| allocation_error("undeclared allocation outcome in seal"))?;
+        let owners = &self.owners[usize::from(error)];
+        let mut count = 0;
+        let mut missing_owner = false;
+        for (&(outcome, _), support) in &self.seal.result_supports {
+            if outcome == error {
+                count += 1;
+                missing_owner |= !owners.contains_key(support);
+            }
+        }
+        if count != slots {
+            return Err(allocation_error("missing declared result ownership"));
+        }
+        if missing_owner {
             return Err(allocation_error(
                 "declared result has no boundary component",
             ));
         }
         Ok(())
+    }
+
+    fn validate_boundary_proof(&self, error: bool) -> Result<(), InfrastructureFailure> {
+        let index = usize::from(error);
+        let reach = &self.seal.outcome_reach[index];
+        let slots = self.outcome_slots(error);
+        self.validate_condition(reach)?;
+        self.check_outcome_reach(error, reach)?;
+        for component in &self.seal.boundary[index] {
+            for witness in &component.alternatives {
+                self.validate_condition(&witness.condition)?;
+                self.check_witness_proof(witness, slots, reach)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_outcome_reach(&self, error: bool, reach: &Lane) -> Result<(), InfrastructureFailure> {
+        if self.check_guards(&reach.flat_factors())? && !matches!(reach, Lane::Returning(_)) {
+            self.check_result_ownership(error, self.outcome_slots(error))?;
+        }
+        Ok(())
+    }
+
+    fn check_witness_proof(
+        &self,
+        witness: &BoundaryWitness,
+        slots: Option<usize>,
+        upper_reach: &Lane,
+    ) -> Result<bool, InfrastructureFailure> {
+        let factors = witness.condition.flat_factors();
+        if !self.check_guards(&factors)? {
+            return Ok(false);
+        }
+        if !reach_covers(
+            upper_reach,
+            &witness.condition,
+            self.shape.ports,
+            &self.congruence,
+        ) {
+            return Err(allocation_error("declared witness exceeds outcome reach"));
+        }
+        self.check_witness_shape(witness, slots.unwrap_or(0), &factors)?;
+        Ok(true)
     }
 
     fn check_witness_shape(
@@ -576,6 +904,8 @@ impl<'a> Admission<'a> {
                     &self.congruence,
                     true,
                 ) {
+                    #[cfg(feature = "benchmark_counters")]
+                    self.count_congruent_permission_limit(requirement);
                     return Err(allocation_error("undeclared executed permission or prefix"));
                 }
                 executed_permission = true;
@@ -584,6 +914,65 @@ impl<'a> Admission<'a> {
         let success = self.outcome(&facts.success, false)?;
         let error = self.outcome(&facts.error, true)?;
         Ok(success || error || executed_permission || !facts.may_retain.is_empty())
+    }
+
+    #[cfg(feature = "benchmark_counters")]
+    #[cold]
+    fn count_congruent_permission_limit(&self, requirement: &PermissionRequirement) {
+        use super::PermissionTarget;
+        use super::guard::{Guard, IdentityKind};
+
+        let PermissionTarget::Cell(target) = requirement.target else {
+            return;
+        };
+        if !matches!(self.shape.ports[target.0 as usize], EntryPort::Edge(..)) {
+            return;
+        }
+        // An alternate cell's permission only covers presentations in which
+        // it denotes the same location. Prove that alongside both prefixes.
+        let congruent: Vec<_> = self
+            .seal
+            .permissions
+            .iter()
+            .filter_map(|witness| {
+                let PermissionTarget::Cell(port) = witness.target else {
+                    return None;
+                };
+                if port == target
+                    || !matches!(self.shape.ports[port.0 as usize], EntryPort::Edge(..))
+                {
+                    return None;
+                }
+                let equal = Predicate::Equal(IdentityKind::Cell, target, port);
+                let guard = Guard::new(
+                    witness
+                        .guard
+                        .literals()
+                        .iter()
+                        .copied()
+                        .chain([(equal, true)]),
+                )?;
+                Some(PermissionRequirement {
+                    target: PermissionTarget::Cell(port),
+                    guard,
+                    prefix: witness.prefix.clone(),
+                })
+            })
+            .collect();
+        let exact = self.seal.permissions.iter().filter(|witness| {
+            operations::permission_target_covers(&witness.target, &requirement.target)
+        });
+        if !congruent.is_empty()
+            && permission_covers(
+                requirement,
+                exact.chain(&congruent),
+                self.shape.ports,
+                &self.congruence,
+                true,
+            )
+        {
+            increment_frontend_counter(FrontendCounter::BorrowAuthoredPermissionCongruentCell);
+        }
     }
 
     fn outcome(&self, lane: &Lane, error: bool) -> Result<bool, InfrastructureFailure> {
@@ -724,7 +1113,7 @@ impl<'a> Admission<'a> {
                 let mut failed = failed.into_iter().peekable();
                 live.clear();
                 live.extend((0..=preserve).filter(|&clause| failed.next_if_eq(&clause).is_none()));
-                let matching = operations::WitnessMatch::new(&self.shape, facts);
+                let matching = operations::WitnessMatch::new(self.shape.ports, facts);
                 matching.visit_obligations(
                     &posts,
                     &component.alternatives,
@@ -742,4 +1131,191 @@ impl<'a> Admission<'a> {
         })?;
         Ok(masks)
     }
+}
+
+fn validate_reach_product(product: &Product) -> Result<(), InfrastructureFailure> {
+    if product.components().is_empty() {
+        Ok(())
+    } else {
+        Err(allocation_error("declared reach condition contains posts"))
+    }
+}
+
+#[test]
+fn authored_shared_reach_does_not_hide_invalid_coordinates() {
+    use super::super::PublicCallMutationEffect;
+    use super::lane::Decision;
+
+    let parameters: [_; 3] = std::array::from_fn(|_| PublicCallParameterSummary {
+        access: PublicCallParameterAccess::Mutable,
+        mutation: PublicCallMutationEffect::NoWrite,
+    });
+    let choose = |port, no, yes| {
+        Lane::Decision(Arc::new(Decision {
+            predicate: Predicate::Writable(PortId(port)),
+            no,
+            yes,
+        }))
+    };
+    let suffix = choose(2, Lane::Bottom, Lane::Returning(Product::default()));
+    let mut declaration = AllocationDeclaration {
+        ports: Box::new([
+            EntryPort::Terminal(0),
+            EntryPort::Terminal(1),
+            EntryPort::Terminal(2),
+        ]),
+        port_supports: Arc::new([SupportId(0); 3]),
+        support_count: 1,
+        observations: BTreeMap::from([(
+            SupportId(0),
+            EntryObservations {
+                wrappers: Vec::new(),
+                identities: (0..3)
+                    .map(|port| Predicate::Writable(PortId(port)))
+                    .collect(),
+            },
+        )]),
+        outcome_reach: [
+            choose(
+                0,
+                choose(1, suffix.clone(), Lane::Bottom),
+                choose(1, Lane::Bottom, suffix),
+            ),
+            Lane::Bottom,
+        ],
+        ..Default::default()
+    };
+    let terminal_matches = |_, _: &_| true;
+    assert!(
+        !declaration
+            .admit_authored(&parameters, Some(0), false, &terminal_matches)
+            .unwrap()
+    );
+    let rejection = declaration
+        .validate_candidate(
+            None,
+            &[PublicCallParameterAccess::Mutable; 3],
+            Some(0),
+            false,
+            Some(&terminal_matches),
+        )
+        .unwrap_err();
+    assert!(
+        rejection
+            .message
+            .ends_with("sealed proof requires explicit local guard paths")
+    );
+
+    // The same shared suffix under a later predicate is malformed even
+    // though its other incoming edge is well ordered.
+    let reach = declaration.outcome_reach[0].clone();
+    declaration.outcome_reach[0] = choose(2, Lane::Bottom, reach.clone());
+    let malformed = declaration
+        .admit_authored(&parameters, Some(0), false, &terminal_matches)
+        .unwrap_err();
+    assert!(malformed.message.ends_with("invalid typed guard decision"));
+    declaration.outcome_reach[0] = reach;
+
+    let repeated = PermissionRequirement {
+        target: super::PermissionTarget::Cell(PortId(0)),
+        guard: Default::default(),
+        prefix: Some(declaration.outcome_reach[0].clone()),
+    };
+    declaration.permissions = vec![repeated.clone(), repeated];
+    let unordered = declaration
+        .admit_authored(&parameters, Some(0), false, &terminal_matches)
+        .unwrap_err();
+    assert!(
+        unordered
+            .message
+            .ends_with("invalid declared executed permission set")
+    );
+    declaration.permissions.clear();
+
+    let guarded = |truth| {
+        let returning = Lane::Returning(Product::default());
+        if truth {
+            choose(0, Lane::Bottom, returning)
+        } else {
+            choose(0, returning, Lane::Bottom)
+        }
+    };
+    declaration.outcome_reach[1] = guarded(true);
+    let undeclared_error = declaration
+        .admit_authored(&parameters, Some(0), false, &terminal_matches)
+        .unwrap_err();
+    assert!(
+        undeclared_error
+            .message
+            .ends_with("undeclared allocation outcome in seal")
+    );
+    declaration.outcome_reach[1] = Lane::Bottom;
+
+    let shared = std::mem::replace(&mut declaration.outcome_reach[0], guarded(true));
+    declaration.executed_retention.insert(0, shared);
+    assert!(
+        !declaration
+            .admit_authored(&parameters, Some(0), false, &terminal_matches)
+            .unwrap()
+    );
+    let missing_owner = declaration
+        .admit_authored(&parameters, Some(1), false, &terminal_matches)
+        .unwrap_err();
+    assert!(
+        missing_owner
+            .message
+            .ends_with("missing declared result ownership")
+    );
+
+    let identities = &mut declaration
+        .observations
+        .get_mut(&SupportId(0))
+        .unwrap()
+        .identities;
+    let omitted = identities.pop().unwrap();
+    declaration.executed_retention.insert(
+        1,
+        choose(2, Lane::Bottom, Lane::Returning(Product::default())),
+    );
+    let undeclared_condition = declaration
+        .admit_authored(&parameters, Some(0), false, &terminal_matches)
+        .unwrap_err();
+    assert!(
+        undeclared_condition
+            .message
+            .ends_with("undeclared typed guard comparison")
+    );
+    declaration.executed_retention.remove(&1);
+    declaration
+        .observations
+        .get_mut(&SupportId(0))
+        .unwrap()
+        .identities
+        .push(omitted);
+
+    declaration.boundary[0].push(BoundaryComponent {
+        supports: Box::new([SupportId(0)]),
+        alternatives: vec![BoundaryWitness {
+            condition: guarded(false),
+            post: Post::default(),
+        }],
+    });
+    let uncovered_witness = declaration
+        .admit_authored(&parameters, Some(0), false, &terminal_matches)
+        .unwrap_err();
+    assert!(
+        uncovered_witness
+            .message
+            .ends_with("declared witness exceeds outcome reach")
+    );
+
+    declaration.port_supports = Arc::new([SupportId(0); 2]);
+    let failure = declaration
+        .admit_authored(&parameters, Some(0), false, &terminal_matches)
+        .unwrap_err();
+    assert!(
+        failure
+            .message
+            .ends_with("invalid declared allocation coordinates")
+    );
 }

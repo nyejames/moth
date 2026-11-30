@@ -80,8 +80,8 @@ pub(super) struct ForwardEdgeSource<'a> {
     pub(super) order: OrderKey,
 }
 
-pub(super) struct SparseEvaluation {
-    pub exits: FxHashMap<BlockId, ReplayStates<()>>,
+pub(super) struct SparseEvaluation<R: ReplayCondition = ()> {
+    pub exits: FxHashMap<BlockId, ReplayStates<R>>,
     pub retained: BTreeSet<usize>,
     pub permissions: SparsePermissions,
 }
@@ -1261,7 +1261,7 @@ impl<'a> BorrowChecker<'a> {
         replay: Option<super::transfer::SparseReplayOverrides<'_>>,
     ) -> Result<SparseEvaluation, BorrowCheckError> {
         if let Some(entry_projection) = execution.entry {
-            self.evaluate_sparse_replay::<ReplayReach>(
+            self.evaluate_sparse_replay::<ReplayReach, ()>(
                 context,
                 function,
                 entry,
@@ -1269,9 +1269,11 @@ impl<'a> BorrowChecker<'a> {
                 entry_projection,
                 execution.permissions,
                 replay,
+                (),
+                |_| (),
             )
         } else {
-            self.evaluate_sparse_replay::<()>(
+            self.evaluate_sparse_replay::<(), ()>(
                 context,
                 function,
                 entry,
@@ -1279,12 +1281,41 @@ impl<'a> BorrowChecker<'a> {
                 (),
                 execution.permissions,
                 replay,
+                (),
+                |()| (),
             )
         }
     }
 
+    /// Authoring needs the same physical return states and the full residual
+    /// that selected them. The ordinary exit sink never carries that reach.
+    pub(super) fn evaluate_authored_sparse_support(
+        &self,
+        context: &BorrowTransferContext<'_>,
+        function: &HirFunction,
+        entry: BorrowState,
+        support: &ProjectedSupport<'_>,
+        execution: SparseExecution<'_>,
+        replay: Option<super::transfer::SparseReplayOverrides<'_>>,
+    ) -> Result<SparseEvaluation<ReplayReach>, BorrowCheckError> {
+        let projection = execution
+            .entry
+            .expect("authored exits require entry coordinates");
+        self.evaluate_sparse_replay::<ReplayReach, ReplayReach>(
+            context,
+            function,
+            entry,
+            support,
+            projection,
+            execution.permissions,
+            replay,
+            projection,
+            |reach: ReplayReach| reach,
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn evaluate_sparse_replay<R: ReplayCondition>(
+    fn evaluate_sparse_replay<R: ReplayCondition, X: ReplayCondition>(
         &self,
         context: &BorrowTransferContext<'_>,
         function: &HirFunction,
@@ -1293,7 +1324,9 @@ impl<'a> BorrowChecker<'a> {
         entry_projection: R::Entry<'_>,
         permission_entries: Option<&PermissionEntries>,
         replay: Option<super::transfer::SparseReplayOverrides<'_>>,
-    ) -> Result<SparseEvaluation, BorrowCheckError> {
+        exit_projection: X::Entry<'_>,
+        exit_reach: impl Fn(R) -> X,
+    ) -> Result<SparseEvaluation<X>, BorrowCheckError> {
         use super::transfer::transfer_sparse_block;
 
         let recurring = support.recurring_blocks();
@@ -1362,17 +1395,23 @@ impl<'a> BorrowChecker<'a> {
                         HirTerminator::Return(_) | HirTerminator::ReturnError(_)
                     ) {
                         result.exits.entry(block_id).or_default().insert(
-                            state.state.into(),
+                            ReplayState {
+                                state: state.state,
+                                reach: exit_reach(state.reach),
+                            },
                             false,
-                            (),
+                            exit_projection,
                         );
                         continue;
                     }
                     #[cfg(test)]
                     result.exits.entry(block_id).or_default().insert(
-                        Rc::clone(&state.state).into(),
+                        ReplayState {
+                            state: Rc::clone(&state.state),
+                            reach: exit_reach(state.reach.clone()),
+                        },
                         false,
-                        (),
+                        exit_projection,
                     );
                     self.transfer_sparse_successors(
                         context,

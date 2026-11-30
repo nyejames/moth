@@ -3,7 +3,7 @@ use super::super::super::store::TypedStore;
 use super::super::super::{
     BorrowState, CapturedValue, Coverage, ReceiverDependency, SmallSet, ValueAlt, ValueKind,
 };
-use super::super::bindings::{BindingSpec, OWN_SLOT};
+use super::super::bindings::{BindingReplacement, BindingSpec, OWN_SLOT};
 use super::super::identity::{CellId, FieldKey, WrapperId};
 use super::super::places::AddressSet;
 use super::super::publication::{Observation, Replacement};
@@ -25,8 +25,8 @@ fn recurring_call_retains_prior_wrapper_and_allocation_separately() {
         wrapper,
         SmallSet::One(OWN_SLOT),
         Coverage::Complete,
-        Vec::new(),
-        Replacement::Must,
+        Default::default(),
+        BindingReplacement::Known(Replacement::Must),
         None,
     );
     let cell = CellId::Slot(wrapper);
@@ -95,19 +95,22 @@ fn retirement_moves_only_rows_incident_on_the_old_base() {
     state.link_view(view, FieldKey::Field(1), other);
     state.bind_detached_holders(2, [old, survivor]);
     state.bind_alloc_ids(1, &[old, other], false);
-    state.record_observation(Observation {
-        local: 2,
-        values: Vec::new(),
-        views: Vec::new(),
-        alternatives: vec![ValueAlt {
-            kind: ValueKind::Scalar,
-            deps: vec![ReceiverDependency {
-                entries: SmallSet::from_iter([old]),
-                coverage: Coverage::Complete,
+    state.record_observation(
+        Observation {
+            local: 2,
+            values: Vec::new(),
+            views: Default::default(),
+            alternatives: vec![ValueAlt {
+                kind: ValueKind::Scalar,
+                deps: vec![ReceiverDependency {
+                    entries: SmallSet::from_iter([old]),
+                    coverage: Coverage::Complete,
+                }],
             }],
-        }],
-        readonly: true,
-    });
+            readonly: true,
+        },
+        &[],
+    );
     state.assert_allocation_incidence();
 
     state.retire_slot_value(0, 2);

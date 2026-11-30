@@ -108,6 +108,7 @@ fn typed_store_refusal_is_limited_to_selected_guard_and_outcome() {
     let opaque = |destination| Post {
         coverage: Coverage::Unresolved(vec![OpaqueClause {
             destination,
+            access: Default::default(),
             sources: OpaqueSources::default(),
         }]),
         ..Default::default()

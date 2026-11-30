@@ -239,20 +239,24 @@ fn capture_builtin_element(
             let mut value = if heap_result {
                 input
                     .state
-                    .step_collection_member(&mut elements, input.view.local_mutable);
+                    .step_collection_member(&mut elements, input.view.local_mutable, lookup);
                 capture_graph_values(elements)
             } else {
                 input
                     .state
                     .capture_scalar_projection(&elements, FieldKey::Elem)
             };
-            let readonly = value.readonly() || lookup;
-            value.restrict_permission(readonly);
+            if lookup {
+                value.restrict_permission(true);
+            } else if value.readonly() {
+                value.restrict_physical_permission();
+            }
             if let Some(dependency) = dependency {
                 // The selected value may inherit dependencies from both its holder and its payload.
                 value
                     .alternatives
                     .retain(|alt| !matches!(alt.kind, PayloadKind::Absent));
+                value.retain_occurrences(|row| row.value.kind != PayloadKind::Absent);
                 if value.alternatives.is_empty() {
                     if heap_result {
                         value.alternatives.extend(

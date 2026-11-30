@@ -7,7 +7,7 @@ use super::super::guard::{GuardFacts, IdentityKind};
 use super::super::lane::Component;
 use super::super::validation::Shape;
 use super::super::{
-    BindingPost, CellPort, CellPost, FamilyPort, FamilyPost, ObjectRef, OpaqueClause,
+    BindingPost, CellPort, CellPost, EntryPort, FamilyPort, FamilyPost, ObjectRef, OpaqueClause,
     OpaqueDestination, OpaqueSource, OutputPort, PermissionTarget, Post, ReceiverDependency,
     RetainedRoute, ScalarSource, ScalarSourceBound, ValueRef, ValueSource,
 };
@@ -25,16 +25,16 @@ pub(super) fn permission_target_covers(upper: &PermissionTarget, lower: &Permiss
     }
 }
 
-pub(super) struct WitnessMatch<'a, 'schema> {
-    shape: &'a Shape<'schema>,
+pub(super) struct WitnessMatch<'a> {
+    ports: &'a [EntryPort],
     facts: &'a GuardFacts,
     cells: OnceCell<BTreeMap<CellPort, CellPort>>,
 }
 
-impl<'a, 'schema> WitnessMatch<'a, 'schema> {
-    pub(super) fn new(shape: &'a Shape<'schema>, facts: &'a GuardFacts) -> Self {
+impl<'a> WitnessMatch<'a> {
+    pub(super) fn new(ports: &'a [EntryPort], facts: &'a GuardFacts) -> Self {
         Self {
-            shape,
+            ports,
             facts,
             cells: OnceCell::new(),
         }
@@ -88,7 +88,7 @@ impl<'a, 'schema> WitnessMatch<'a, 'schema> {
         }
     }
 
-    fn covers_post(&self, upper: &Post, lower: &Post) -> bool {
+    pub(super) fn covers_post(&self, upper: &Post, lower: &Post) -> bool {
         increment_frontend_counter(FrontendCounter::BorrowAllocationWitnessAttempts);
         upper == lower
             || (sorted_subset(&lower.retained, &upper.retained)
@@ -155,7 +155,7 @@ impl<'a, 'schema> WitnessMatch<'a, 'schema> {
         }
         let equivalents = self
             .cells
-            .get_or_init(|| self.shape.cell_equivalences(self.facts));
+            .get_or_init(|| Shape::cell_equivalences(self.ports, self.facts));
         Shape::canonical_cell_location(left.clone(), self.facts, equivalents)
             == Shape::canonical_cell_location(right.clone(), self.facts, equivalents)
     }
@@ -283,6 +283,7 @@ impl<'a, 'schema> WitnessMatch<'a, 'schema> {
             _ => false,
         };
         destination
+            && upper.access == lower.access
             && Self::opaque_sources(&upper.sources.values, &lower.sources.values)
             && Self::opaque_sources(&upper.sources.dependencies, &lower.sources.dependencies)
             && sorted_subset(&lower.sources.links, &upper.sources.links)

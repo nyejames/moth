@@ -110,6 +110,7 @@ fn pending_arguments_execute_without_settling_optional_transfer_or_a_lane() {
                 support: SupportId(0),
                 alternatives: vec![Post {
                     coverage: TypedCoverage::Unresolved(vec![OpaqueClause {
+                        access: Default::default(),
                         destination: OpaqueDestination::Location(OutputPort::Result(0)),
                         sources: Default::default(),
                     }]),

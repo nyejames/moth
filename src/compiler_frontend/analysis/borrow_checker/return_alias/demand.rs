@@ -10,9 +10,9 @@ use super::super::metadata::{
 #[cfg(any(test, feature = "benchmark_counters"))]
 use super::index::IndexCounts;
 use super::index::{
-    AuthoredEvidence, CallContinuation, CallRoute, DefinitionSite, EntryObservations, IndexedCall,
-    IndexedSite, Input, LinearReplay, ReachingDefinition, ReachingWriters, Snapshot, SparseCfg,
-    SparseFunction, SparseTransferIndex,
+    AuthoredEvidence, CallContinuation, CallRoute, DefinitionSite, IndexedCall, IndexedSite, Input,
+    LinearReplay, ReachingDefinition, ReachingWriters, Snapshot, SparseCfg, SparseFunction,
+    SparseTransferIndex,
 };
 use super::is_heap;
 use crate::compiler_frontend::analysis::borrow_checker::state::SmallSet;
@@ -44,6 +44,7 @@ use crate::compiler_frontend::hir::statements::{
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 use crate::compiler_frontend::public_call_summary::typed::{
     EntryPort, PortId, ReachKind, SupportId,
+    declaration::EntryObservations,
     guard::{IdentityKind, Predicate, ProjectionCongruence},
 };
 use crate::compiler_frontend::public_call_summary::{CallField, PublicCallParameterAccess};
@@ -364,6 +365,11 @@ struct LocalDemand {
     node: usize,
     id: usize,
     first: IndexedSite,
+}
+
+struct AuthoredWave<'a> {
+    pending: Option<&'a FxHashSet<FunctionId>>,
+    previous: &'a SparseFunction,
 }
 
 pub(super) struct DemandBuilder<'a, 'module> {
@@ -3047,7 +3053,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         transfer: Rc<SparseTransferIndex>,
         dependencies_acyclic: bool,
         author: bool,
-    ) -> SparseFunction {
+    ) -> Result<SparseFunction, BorrowCheckError> {
         let boundary_sources = self.collect_result_sources();
         self.drain_demands();
         #[cfg(test)]
@@ -3440,7 +3446,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 &port_supports,
                 &result_supports,
                 &observations,
-            )
+                &validation,
+                None,
+            )?
         } else {
             AuthoredEvidence::Pending
         };
@@ -3466,7 +3474,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             .collect();
         #[cfg(feature = "benchmark_counters")]
         self.counts.record(self.ports.len());
-        SparseFunction {
+        Ok(SparseFunction {
             congruence,
             ports: self.ports,
             port_supports,
@@ -3498,14 +3506,15 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             structural_call_reach,
             total,
             dependencies_acyclic,
-        }
+        })
     }
 
     pub(super) fn author_frozen(
         mut self,
         index: &SparseFunction,
         #[cfg(test)] counts: &mut IndexCounts,
-    ) -> AuthoredEvidence {
+        pending_authored: Option<&FxHashSet<FunctionId>>,
+    ) -> Result<AuthoredEvidence, BorrowCheckError> {
         #[cfg(test)]
         {
             self.counts.index_builds = 0;
@@ -3516,7 +3525,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             &index.port_supports,
             &index.result_supports,
             &index.observations,
-        );
+            &index.validation,
+            Some(AuthoredWave {
+                pending: pending_authored,
+                previous: index,
+            }),
+        )?;
         #[cfg(any(test, feature = "benchmark_counters"))]
         self.record_authored_coverage(&evidence, Some(index));
         #[cfg(feature = "benchmark_counters")]
@@ -3525,7 +3539,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         {
             *counts = self.counts;
         }
-        evidence
+        Ok(evidence)
     }
 
     fn author(
@@ -3534,13 +3548,32 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         owners: &[SupportId],
         results: &BTreeMap<(bool, usize), SupportId>,
         observations: &BTreeMap<SupportId, EntryObservations>,
-    ) -> AuthoredEvidence {
+        validation: &[EntryObservations],
+        wave: Option<AuthoredWave<'_>>,
+    ) -> Result<AuthoredEvidence, BorrowCheckError> {
+        if self.ports.is_empty() {
+            return Ok(AuthoredEvidence::NotApplicable);
+        }
         #[cfg(test)]
         {
             self.counts.authored_builds += 1;
         }
-        self.exact_entry_authority(support_count, owners, results, observations)
-            .map_or(AuthoredEvidence::Unsupported, AuthoredEvidence::Supported)
+        let Some(declaration) = self.exact_entry_authority(
+            support_count,
+            owners,
+            results,
+            observations,
+            validation,
+            wave.as_ref().and_then(|wave| wave.pending),
+        ) else {
+            return Ok(AuthoredEvidence::Unsupported);
+        };
+        SparseFunction::admit_produced_authored_declaration(
+            self.checker,
+            self.snapshot.function,
+            declaration,
+            wave.map(|wave| wave.previous),
+        )
     }
 
     #[cfg(any(test, feature = "benchmark_counters"))]
@@ -3552,9 +3585,11 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         let AuthoredEvidence::Supported(new) = evidence else {
             return;
         };
-        let previous = prior.and_then(|index| match &index.authored {
-            AuthoredEvidence::Supported(declaration) => Some((index, declaration)),
-            AuthoredEvidence::Pending | AuthoredEvidence::Unsupported => None,
+        let previous = prior.and_then(|index| {
+            index
+                .authored
+                .declaration()
+                .map(|declaration| (index, declaration))
         });
         for (outcome, components) in new.boundary.iter().enumerate() {
             for component in components {

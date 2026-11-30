@@ -782,6 +782,7 @@ fn fixed_schema_preserves_unresolved_coverage_as_a_whole_row() {
     };
     let unresolved = Post {
         coverage: Coverage::Unresolved(vec![OpaqueClause {
+            access: Default::default(),
             destination: OpaqueDestination::Location(OutputPort::Result(0)),
             sources: Default::default(),
         }]),
@@ -1958,6 +1959,7 @@ forwarded |{parameters}| -> String, String:
         }
         let clauses = (0..2)
             .map(|slot| OpaqueClause {
+                access: Default::default(),
                 destination: OpaqueDestination::Location(OutputPort::Result(slot)),
                 sources: OpaqueSources {
                     values: vec![OpaqueSource::Value(PortId(slot as u32))],
@@ -2955,6 +2957,7 @@ relay |dest ~I32, origin ~I32, spare ~I32, value_only I32|:
                             ),
                         )],
                         coverage: Coverage::Unresolved(vec![OpaqueClause {
+                            access: Default::default(),
                             destination: OpaqueDestination::Location(OutputPort::Binding(
                                 ObjectRef::Entry(PortId(0)),
                             )),

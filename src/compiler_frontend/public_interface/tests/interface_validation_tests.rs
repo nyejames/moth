@@ -1108,6 +1108,7 @@ fn sealed_terminal_cut_spelling_checks_the_known_endpoint_in_both_directions() {
             destinations
                 .into_iter()
                 .map(|destination| OpaqueClause {
+                    access: Default::default(),
                     destination,
                     sources: OpaqueSources::default(),
                 })
@@ -1192,6 +1193,7 @@ fn sealed_opaque_capture_cannot_substitute_an_equal_allocation_route() {
             }
             Post {
                 coverage: Coverage::Unresolved(vec![OpaqueClause {
+                    access: Default::default(),
                     destination: OpaqueDestination::Location(OutputPort::Result(0)),
                     sources,
                 }]),
@@ -1288,6 +1290,7 @@ fn sealed_writable_reach_cannot_substitute_an_equal_projected_allocation() {
     };
     let post = |root, types| Post {
         coverage: Coverage::Unresolved(vec![OpaqueClause {
+            access: Default::default(),
             destination: OpaqueDestination::WritableReach(ReachBound {
                 roots: vec![root],
                 region: ReachKind::EntryStructure,
@@ -1553,6 +1556,7 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
             support_count: 1,
             success: returning_post(Post {
                 coverage: Coverage::Unresolved(vec![OpaqueClause {
+                    access: Default::default(),
                     destination: OpaqueDestination::Location(OutputPort::Result(0)),
                     sources: OpaqueSources::default(),
                 }]),

@@ -827,7 +827,7 @@ impl Shape<'_> {
         facts: &GuardFacts,
     ) -> Result<(), InfrastructureFailure> {
         self.validate_post(post, slots, facts)?;
-        let equivalents = self.cell_equivalences(facts);
+        let equivalents = Self::cell_equivalences(self.ports, facts);
         let mut locations = BTreeSet::new();
         self.visit_locations(post, facts, &equivalents, |location| {
             locations.insert(location)
@@ -864,7 +864,7 @@ impl Shape<'_> {
         let mut results = BTreeSet::new();
         let mut supports = BTreeSet::new();
         let mut owners = BTreeMap::new();
-        let equivalents = self.cell_equivalences(facts);
+        let equivalents = Self::cell_equivalences(self.ports, facts);
         let mut reaches: Vec<(SupportId, &ReachBound)> = Vec::new();
         for component in components {
             if component.support.0 as usize >= self.support_count
@@ -987,7 +987,7 @@ impl Shape<'_> {
                 OutputPort::Binding(ObjectRef::Entry(root))
             }
             (ReachKind::Cell, EntryPort::Wrapper(_) | EntryPort::Immediate(_)) => {
-                OutputPort::Cell(CellPort::Slot(self.own_slot(root, facts)?))
+                OutputPort::Cell(CellPort::Slot(Self::own_slot(self.ports, root, facts)?))
             }
             _ => return None,
         };
@@ -1083,12 +1083,11 @@ impl Shape<'_> {
         }
     }
 
-    fn own_slot(&self, port: PortId, facts: &GuardFacts) -> Option<ObjectRef> {
-        let wrapper = match self.port(port)? {
+    fn own_slot(ports: &[EntryPort], port: PortId, facts: &GuardFacts) -> Option<ObjectRef> {
+        let wrapper = match ports.get(port.0 as usize)? {
             EntryPort::Wrapper(_) => port,
             EntryPort::Immediate(parameter) | EntryPort::Terminal(parameter) => {
-                let wrapper = self
-                    .ports
+                let wrapper = ports
                     .iter()
                     .position(|port| port == &EntryPort::Wrapper(*parameter))?;
                 PortId(wrapper as u32)
@@ -1125,23 +1124,26 @@ impl Shape<'_> {
         }
     }
 
-    pub(super) fn cell_equivalences(&self, facts: &GuardFacts) -> BTreeMap<CellPort, CellPort> {
+    pub(super) fn cell_equivalences(
+        ports: &[EntryPort],
+        facts: &GuardFacts,
+    ) -> BTreeMap<CellPort, CellPort> {
         let mut equivalents = BTreeMap::new();
-        let at_entry = |id| {
-            let cell = match self.port(id)? {
-                EntryPort::Terminal(_) => self
-                    .own_slot(id, facts)
-                    .map_or(CellPort::Terminal(id), CellPort::Slot),
+        let at_entry = |id: PortId| {
+            let cell = match ports.get(id.0 as usize)? {
+                EntryPort::Terminal(_) => {
+                    Self::own_slot(ports, id, facts).map_or(CellPort::Terminal(id), CellPort::Slot)
+                }
                 EntryPort::Edge(holder, selector) if !selector.is_collapsed() => {
                     CellPort::Edge(ObjectRef::Entry(*holder), *selector)
                 }
-                EntryPort::Immediate(_) => CellPort::Slot(self.own_slot(id, facts)?),
+                EntryPort::Immediate(_) => CellPort::Slot(Self::own_slot(ports, id, facts)?),
                 _ => return None,
             };
             Some(Self::canonical_cell(cell, facts))
         };
         if !facts.roles.is_empty() {
-            for (index, port) in self.ports.iter().enumerate() {
+            for (index, port) in ports.iter().enumerate() {
                 if matches!(port, EntryPort::Terminal(_)) {
                     let id = PortId(index as u32);
                     if let Some(slot @ CellPort::Slot(_)) = at_entry(id) {
@@ -1331,7 +1333,8 @@ impl Shape<'_> {
             None => true,
             Some(Derivation::Entry(port)) => self.port(*port).is_some(),
             Some(Derivation::Retained(reference)) => {
-                matches!(reference, ObjectRef::Exact(_)) && object(reference, StorageKind::Wrapper)
+                matches!(reference.as_ref(), ObjectRef::Exact(_))
+                    && object(reference, StorageKind::Wrapper)
             }
         };
         let reach = |bound: &ReachBound, write: bool| {
@@ -1440,7 +1443,9 @@ impl Shape<'_> {
                                 OutputPort::Family(port) => family(port),
                             },
                         };
-                        valid_destination && opaque_sources(&clause.sources)
+                        valid_destination
+                            && access(&clause.access)
+                            && opaque_sources(&clause.sources)
                     })
             }
         };

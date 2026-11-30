@@ -2392,6 +2392,7 @@ probe |populate Bool| -> Pair, Error!:
                     support: SupportId(0),
                     alternatives: vec![Post {
                         coverage: Coverage::Unresolved(vec![OpaqueClause {
+                            access: Default::default(),
                             destination: OpaqueDestination::WritableReach(reach),
                             sources: Default::default(),
                         }]),

@@ -19,6 +19,57 @@ use rustc_hash::FxHashMap;
 use std::convert::Infallible;
 use std::ops::RangeInclusive;
 
+#[test]
+fn unsealed_import_keeps_validated_replay_without_an_authored_declaration() {
+    use super::super::index::AuthoredEvidence;
+    use super::super::test_support::build_sparse_index_for_test;
+    use crate::compiler_frontend::public_call_summary::CallAllocationAdmission;
+    use crate::compiler_frontend::tests::hir_fixture_support::AuthoredImportFixture;
+
+    let fixture = AuthoredImportFixture::new(
+        "$export\npass |value String| -> String:\n    return value\n;\n",
+    );
+    let mut donor = ResultFixture::checker_for(&fixture.donor);
+    let indexes = build_sparse_index_for_test(&mut donor).unwrap();
+    let function = named_function(&donor, "pass");
+    let index = &indexes[&function.id];
+    let mut summary = donor.public_call_summaries[&function.id].clone();
+    let delivered = index.evaluate_canonical(&donor, function).unwrap();
+    summary.return_alias = FunctionReturnAliasSummary::Known(Box::new(delivered));
+    let seal = index.authored.declaration().unwrap();
+    let source = "@donor pass\nrelay |value String| -> String:\n    return pass(value)\n;\n";
+
+    let fallback = ResultFixture(fixture.lower_relay(function.id, summary.clone(), source));
+    summary.allocation_declaration = Some(seal.clone());
+    let sealed = ResultFixture(fixture.lower_relay(function.id, summary, source));
+    let replay = |relay: &ResultFixture, eligible| {
+        let (checker, indexes) = relay.indexed();
+        let function = named_function(&checker, "relay");
+        let index = &indexes[&function.id];
+        if eligible {
+            assert!(index.authored.declaration().is_some());
+        } else {
+            assert!(matches!(index.authored, AuthoredEvidence::Unsupported));
+            assert!(index.authored.declaration().is_none());
+        }
+        let facts = index.evaluate_canonical(&checker, function).unwrap();
+        let summary = &checker.public_call_summaries[&function.id];
+        assert!(
+            CallAllocationAdmission::new(
+                &summary.parameters,
+                index.authored.declaration(),
+                Some(&facts),
+                Some((Some(1), false)),
+                None,
+            )
+            .unwrap()
+            .has_transfer()
+        );
+        facts
+    };
+    assert_eq!(replay(&fallback, false), replay(&sealed, true));
+}
+
 fn guarded_generated_gate(
     fixture: &mut ResultFixture,
     name: &str,

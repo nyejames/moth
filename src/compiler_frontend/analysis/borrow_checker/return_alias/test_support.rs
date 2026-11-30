@@ -18,7 +18,7 @@ use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
 use rustc_hash::FxHashMap;
 use std::convert::Infallible;
 
-fn build_sparse_index_for_test(
+pub(super) fn build_sparse_index_for_test(
     checker: &mut BorrowChecker<'_>,
 ) -> Result<FxHashMap<FunctionId, SparseFunction>, BorrowCheckError> {
     checker.public_call_summaries =
@@ -34,14 +34,18 @@ impl ResultFixture {
     }
 
     pub(super) fn checker(&self) -> BorrowChecker<'_> {
+        Self::checker_for(&self.0)
+    }
+
+    pub(super) fn checker_for(fixture: &PreparedHirFixture) -> BorrowChecker<'_> {
         BorrowChecker::new(
-            &self.0.hir,
-            &self.0.hir.type_environment,
-            &self.0.packages,
-            &self.0.paths,
-            &self.0.strings,
+            &fixture.hir,
+            &fixture.hir.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
         )
-        .with_type_projection(&self.0.type_projection())
+        .with_type_projection(&fixture.type_projection())
     }
 
     pub(super) fn indexed(&self) -> (BorrowChecker<'_>, FxHashMap<FunctionId, SparseFunction>) {

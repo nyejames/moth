@@ -1,7 +1,7 @@
 //! Backing identity and live counterpart lookup for routed call families.
 
-use super::super::BorrowState;
 use super::super::layout::OrderKey;
+use super::super::{BorrowState, CutKey};
 use super::identity::{AllocBase, AllocId, AllocKey, AllocTable, CellId};
 use crate::compiler_frontend::public_call_summary::{CallResultPath, typed};
 use std::collections::BTreeMap;
@@ -20,6 +20,19 @@ pub(super) struct CallRoutes {
     locations: BTreeMap<typed::OutputPort, AllocId>,
     reaches: Vec<(typed::ReachKind, Box<[typed::PortId]>, AllocId)>,
 }
+
+const _: () = assert!(
+    size_of::<CallRoutes>()
+        == size_of::<BTreeMap<typed::ExportPort, AllocId>>()
+            + size_of::<BTreeMap<typed::OutputPort, AllocId>>()
+            + size_of::<Vec<(typed::ReachKind, Box<[typed::PortId]>, AllocId)>>()
+);
+
+/// Keyed roots use the same physical overlap relation without enlarging
+/// the buckets that ordinary call routes use.
+#[derive(Debug, Default)]
+#[cfg_attr(test, derive(Clone))]
+pub(super) struct AuthoredCallRoutes(BTreeMap<(AllocId, CutKey), AllocId>);
 
 impl CallRoutes {
     fn get(&self, route: &CallRoute<'_>) -> Option<AllocId> {
@@ -85,6 +98,45 @@ impl AllocTable {
         let root = AllocId(self.infos.len() as u32);
         routes.insert(route, root);
         self.base_id(AllocBase::RoutedCall(backing, root), false)
+    }
+
+    fn authored_opaque_route_id(
+        &mut self,
+        order: OrderKey,
+        error: bool,
+        key: CutKey,
+        ty: u32,
+    ) -> AllocId {
+        let backing = self.base_id(AllocBase::TypedCallFamily(order, error, ty), false);
+        // An empty plain bucket still marks live call-family incidence. Its
+        // layout, root ordering and absence tests remain unchanged.
+        self.call_routes.entry(backing).or_default();
+        let routes = &mut self.authored_call_routes.get_or_insert_default().0;
+        if let Some(&root) = routes.get(&(backing, key)) {
+            return root;
+        }
+        let root = AllocId(self.infos.len() as u32);
+        routes.insert((backing, key), root);
+        self.base_id(AllocBase::RoutedCall(backing, root), false)
+    }
+
+    fn authored_call_roots(&self, backing: AllocId) -> impl Iterator<Item = AllocId> + '_ {
+        self.authored_call_routes.iter().flat_map(move |routes| {
+            routes
+                .0
+                .range((backing, CutKey(0))..=(backing, CutKey(u32::MAX)))
+                .map(|(_, &root)| root)
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_call_route_name(&self, backing: AllocId, root: AllocId) -> String {
+        if let Some(routes) = &self.authored_call_routes
+            && let Some(((.., key), _)) = routes.0.iter().find(|(_, id)| **id == root)
+        {
+            return format!("authored-opaque({key:?})");
+        }
+        self.call_routes[&backing].test_name(root)
     }
 
     pub(super) fn call_family_backing(&self, id: AllocId) -> Option<AllocId> {
@@ -181,6 +233,19 @@ impl BorrowState {
             .routed_call_id(order, error, ty, anchor)
     }
 
+    pub(in super::super::super) fn authored_opaque_route_id(
+        &self,
+        order: OrderKey,
+        error: bool,
+        key: CutKey,
+        ty: u32,
+    ) -> AllocId {
+        self.layer
+            .table
+            .borrow_mut()
+            .authored_opaque_route_id(order, error, key, ty)
+    }
+
     pub(in super::super::super) fn routed_call_family_id(
         &self,
         order: OrderKey,
@@ -248,6 +313,7 @@ impl BorrowState {
             .get(&backing)
             .into_iter()
             .flat_map(CallRoutes::roots)
+            .chain(table.authored_call_roots(backing))
             .chain(std::iter::once(backing));
         for root in candidates {
             let base = table.base(root);
@@ -293,5 +359,53 @@ impl BorrowState {
         overlaps.dedup();
         overlaps.retain(|cell| cells.binary_search(cell).is_err());
         overlaps
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sealed_routes_distinguish_cuts_without_changing_plain_route_interning() {
+        let result = typed::OpaqueDestination::Location(typed::OutputPort::Result(0));
+        let anchor = typed::ExportPort::Result(CallResultPath {
+            slot: 0,
+            path: Vec::new(),
+        });
+        let plain = BorrowState::new_uninitialized(0);
+        let plain_id = plain.opaque_route_id(6, false, &result, 9);
+        let backing = plain.typed_call_family_id(6, false, 9);
+        let table = plain.layer.table.borrow();
+        let routes = &table.call_routes[&backing];
+        assert_eq!(
+            routes.exports.iter().collect::<Vec<_>>(),
+            [(&anchor, &plain_id)]
+        );
+        assert!(routes.locations.is_empty() && routes.reaches.is_empty());
+        assert!(table.authored_call_routes.is_none());
+        assert_eq!(table.call_routes.len(), 1);
+        assert_eq!(table.infos.len(), 2);
+
+        let authored = BorrowState::new_uninitialized(0);
+        let left = authored.authored_opaque_route_id(6, false, CutKey(0), 9);
+        let right = authored.authored_opaque_route_id(6, false, CutKey(1), 9);
+        assert_eq!(left, plain_id);
+        assert_ne!(left, right);
+        assert_eq!(
+            authored.authored_opaque_route_id(6, false, CutKey(0), 9),
+            left
+        );
+        assert!(authored.alloc_paths_may_share(&[left], &[], &[right], &[]));
+        assert!(!authored.alloc_paths_share_view(&[left], &[], &[right], &[]));
+        assert_eq!(
+            authored
+                .layer
+                .table
+                .borrow()
+                .authored_call_roots(backing)
+                .collect::<Vec<_>>(),
+            [left, right]
+        );
     }
 }

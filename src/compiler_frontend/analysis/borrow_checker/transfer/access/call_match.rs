@@ -14,8 +14,9 @@ use super::super::{
 };
 use super::CallTransferContext;
 use super::call_capture::{
-    CallMatchSite, CallerMatch, EntryCapture, ReachLayout, ReachTypes, allocation_alt,
-    capture_entry_edge, capture_graph_values, reachable_call_types, step_graph, with_call_match,
+    CallMatchSite, CallerMatch, EntryCapture, MatchedAuthority, ReachLayout, ReachTypes,
+    allocation_alt, capture_entry_edge, capture_graph_values, reachable_call_types, step_graph,
+    with_call_match,
 };
 #[cfg(test)]
 use super::call_opaque::CapturedUncertainty;
@@ -88,6 +89,7 @@ pub(super) fn match_call_actuals(
         error,
         input.call_components,
         false,
+        None,
         |matched| {
             match_selected_lane(
                 matched,
@@ -127,87 +129,8 @@ pub(super) fn project_matched_path(
             .and_then(|id| replay.wrappers.get(&id).copied())
             .or_else(|| wrapper(port))
     };
-    let cell = |port| {
-        let address = input.entry(port)?.address.as_ref()?;
-        let cell = address.definite()?;
-        if let CellId::Projected(_, key) = cell
-            && let [view] = address.holder_views()
-            && let Some(holder) = replay.views.get(view)
-        {
-            return replay.edges.get(&(*holder, key)).copied();
-        }
-        replay.cells.get(&cell).copied().flatten()
-    };
-    let allocation = |port| {
-        let actual = input.entry(port)?;
-        if actual.allocation_coverage != Some(Coverage::Complete) || actual.value.values.is_empty()
-        {
-            return None;
-        }
-        let entry_value = |port| {
-            replay
-                .entry_values
-                .binary_search_by_key(&port, |(id, _)| *id)
-                .ok()
-                .map(|index| &replay.entry_values[index].1)
-        };
-        let matches_members = |entry: &EntryCapture| {
-            entry.allocation_coverage == Some(Coverage::Complete)
-                && actual.value.values.iter().map(|value| value.id).eq(entry
-                    .value
-                    .values
-                    .iter()
-                    .map(|value| value.id))
-        };
-        let matches_occurrence = |entry: &EntryCapture| {
-            actual.value.views == entry.value.views && matches_members(entry)
-        };
-        let matches_address = |entry: &EntryCapture| {
-            let Some((actual, entry)) = actual.address.as_ref().zip(entry.address.as_ref()) else {
-                return false;
-            };
-            !actual.cells().is_empty()
-                && actual.may_coverage() == Coverage::Complete
-                && entry.may_coverage() == Coverage::Complete
-                && actual.cells() == entry.cells()
-                && actual.holder_views() == entry.holder_views()
-        };
-        if let Some(scope) = actual.scoped_entry_value {
-            // An unchanged whole shared load names the formal and selector
-            // directly. It needs no reverse lookup, even when another formal
-            // shares its physical address, but must still match that occurrence.
-            let entry = entry_value(scope)?;
-            return (matches_address(entry) && matches_occurrence(entry)).then_some(scope);
-        }
-        let direct = match (
-            actual.value.views.as_slice(),
-            actual.value.values.as_slice(),
-        ) {
-            ([view], _) => replay
-                .views
-                .get(view)
-                .copied()
-                .filter(|&port| entry_value(port).is_some_and(matches_occurrence)),
-            ([], [value]) if input.state().alloc_singular(value.id) => replay
-                .allocations
-                .get(&value.id)
-                .copied()
-                .flatten()
-                .filter(|&port| entry_value(port).is_some_and(matches_members)),
-            _ => None,
-        };
-        direct.or_else(|| {
-            // A collapsed cell can name the whole entry occurrence, not a
-            // member or an arbitrary coordinate sharing the same address.
-            let [cell] = actual.address.as_ref()?.cells() else {
-                return None;
-            };
-            let (port, entry) = replay
-                .entry_values
-                .get(replay.value_cells.get(cell).copied().flatten()?)?;
-            (matches_address(entry) && matches_occurrence(entry)).then_some(*port)
-        })
-    };
+    let cell = |port| project_entry_cell(input, replay, port);
+    let allocation = |port| project_entry_value(input, replay, port, false);
     let project = |predicate| {
         Some(match predicate {
             Equal(kind, left, right) => {
@@ -271,6 +194,133 @@ pub(super) fn project_matched_path(
     Ok(replay.extend(&ReplayReach::Any, unresolved))
 }
 
+fn project_entry_cell(
+    input: &impl MatchInput,
+    replay: &ReplayEntry<'_>,
+    port: typed::PortId,
+) -> Option<typed::PortId> {
+    let address = input.entry(port)?.address.as_ref()?;
+    let cell = address.definite()?;
+    if let CellId::Projected(_, key) = cell
+        && let [view] = address.holder_views()
+        && let Some(holder) = replay.views.get(view)
+    {
+        return replay.edges.get(&(*holder, key)).copied();
+    }
+    replay.cells.get(&cell).copied().flatten()
+}
+
+/// Project a formal-relative occurrence, not the quotient's physical
+/// representative. Scalar identity comes from its seeded payload marker.
+fn project_entry_value(
+    input: &impl MatchInput,
+    replay: &ReplayEntry<'_>,
+    port: typed::PortId,
+    scalar: bool,
+) -> Option<typed::PortId> {
+    let actual = input.entry(port)?;
+    if !scalar
+        && (actual.allocation_coverage != Some(Coverage::Complete)
+            || actual.value.values.is_empty())
+    {
+        return None;
+    }
+    let entry_value = |port| {
+        replay
+            .entry_values
+            .binary_search_by_key(&port, |(id, _)| *id)
+            .ok()
+            .map(|index| &replay.entry_values[index].1)
+    };
+    let matches_members = |entry: &EntryCapture| {
+        if scalar {
+            return !actual.value.alternatives.is_empty()
+                && actual.value.alternatives == entry.value.alternatives;
+        }
+        entry.allocation_coverage == Some(Coverage::Complete)
+            && actual.value.values.iter().map(|value| value.id).eq(entry
+                .value
+                .values
+                .iter()
+                .map(|value| value.id))
+    };
+    let matches_occurrence = |entry: &EntryCapture| {
+        let left = actual.value.occurrences();
+        let right = entry.value.occurrences();
+        actual.value.views.as_slice() == entry.value.views.as_slice()
+            && left.len() == right.len()
+            && left
+                .iter()
+                .zip(right)
+                .all(|(left, right)| left.same_route(right))
+            && matches_members(entry)
+    };
+    let matches_address = |entry: &EntryCapture| {
+        let Some((actual, entry)) = actual.address.as_ref().zip(entry.address.as_ref()) else {
+            return false;
+        };
+        !actual.cells().is_empty()
+            && actual.may_coverage() == Coverage::Complete
+            && entry.may_coverage() == Coverage::Complete
+            && actual.cells() == entry.cells()
+            && actual.holder_views() == entry.holder_views()
+    };
+    if let Some(scope) = actual.scoped_entry_value {
+        let entry = entry_value(scope)?;
+        return (matches_address(entry) && matches_occurrence(entry)).then_some(scope);
+    }
+    if scalar {
+        let mut ports = actual
+            .value
+            .alternatives
+            .iter()
+            .flat_map(|alt| &alt.deps)
+            .flat_map(|dep| dep.entries.as_slice())
+            .filter_map(|&id| input.state().entry_scalar_source(id).map(typed::PortId));
+        let first = ports.next()?;
+        return (ports.all(|port| port == first)
+            && entry_value(first).is_some_and(matches_occurrence))
+        .then_some(first);
+    }
+    if !actual.value.occurrences().is_empty() {
+        let [row] = actual.value.occurrences() else {
+            return None;
+        };
+        let view = row.view?;
+        return replay
+            .views
+            .get(&view)
+            .copied()
+            .filter(|&port| entry_value(port).is_some_and(matches_members));
+    }
+    let direct = match (
+        actual.value.views.as_slice(),
+        actual.value.values.as_slice(),
+    ) {
+        ([view], _) => replay
+            .views
+            .get(view)
+            .copied()
+            .filter(|&port| entry_value(port).is_some_and(matches_occurrence)),
+        ([], [value]) if input.state().alloc_singular(value.id) => replay
+            .allocations
+            .get(&value.id)
+            .copied()
+            .flatten()
+            .filter(|&port| entry_value(port).is_some_and(matches_members)),
+        _ => None,
+    };
+    direct.or_else(|| {
+        let [cell] = actual.address.as_ref()?.cells() else {
+            return None;
+        };
+        let (port, entry) = replay
+            .entry_values
+            .get(replay.value_cells.get(cell).copied().flatten()?)?;
+        (matches_address(entry) && matches_occurrence(entry)).then_some(*port)
+    })
+}
+
 pub(super) fn account_permissions(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     facts: &typed::TypedCallAllocationFacts,
@@ -289,6 +339,7 @@ pub(super) fn account_permissions(
         result_types: &[],
         local_mutable: mutable,
         reach: None,
+        authority: None,
         congruence: &congruence,
     };
     let authored = site
@@ -428,6 +479,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn entry_contract_adm
         result_types: &[],
         local_mutable,
         reach: None,
+        authority: None,
         congruence,
     };
     let mut layout = None;
@@ -581,7 +633,7 @@ fn visit_permission_presentations<I: MatchInput, E: From<InfrastructureFailure>>
         typed::lane::Lane::guarded(requirement.guard.clone(), typed::lane::Product::default());
     let mut factors = vec![&local];
     prefix.visit_factors(|factor| factors.push(factor));
-    let groups = substituted_guard_groups(input, &factors, requirement.target.roots())?;
+    let groups = substituted_guard_groups(input, &factors, requirement.target.roots(), None)?;
     let mut foreign = ReplayReach::Any;
     for group in &groups[1..] {
         if let Some(replay) = replay {
@@ -690,7 +742,7 @@ pub(super) fn project_call_reach(
     let mut factors = Vec::new();
     lane.visit_factors(|factor| factors.push(factor));
     let mut reach = ReplayReach::Any;
-    for group in substituted_guard_groups(input, &factors, &[])? {
+    for group in substituted_guard_groups(input, &factors, &[], None)? {
         let Some(next) = project_matching_reach(input, replay, &group, sparse, None)? else {
             return Ok(ReplayReach::Condition(Lane::Bottom));
         };
@@ -764,8 +816,34 @@ fn substituted_guard_groups<'a>(
     input: &impl MatchInput,
     factors: &[&'a typed::lane::Lane],
     first_roots: &[typed::PortId],
+    authority: Option<MatchedAuthority<'_>>,
 ) -> Result<Vec<Vec<&'a typed::lane::Lane>>, InfrastructureFailure> {
     let mut parents: Vec<_> = (0..factors.len()).collect();
+    if let Some(authority) = authority {
+        let mut owners = vec![None; authority.declaration.support_count];
+        let boundary = &authority.declaration.boundary[usize::from(authority.error)];
+        for (group, component) in boundary.iter().enumerate() {
+            for support in &component.supports {
+                owners[support.0 as usize] = Some(group);
+            }
+        }
+        let mut first = vec![None; boundary.len()];
+        for (index, factor) in factors.iter().enumerate() {
+            factor.visit_products(|_, product| {
+                for component in product.components() {
+                    if let Some(group) = owners.get(component.support.0 as usize).copied().flatten()
+                    {
+                        if let Some(prior) = first[group] {
+                            couple_identity_groups(&mut parents, index, prior);
+                        } else {
+                            first[group] = Some(index);
+                        }
+                    }
+                }
+                Ok::<_, InfrastructureFailure>(())
+            })?;
+        }
+    }
     let mut by_type = FxHashMap::<_, Vec<_>>::default();
     let mut by_port = FxHashMap::default();
     let mut by_allocation = FxHashMap::default();
@@ -911,7 +989,7 @@ pub(super) fn relevant_caller_groups<'l>(
     }
     let factors: Vec<_> = factors.iter().collect();
     let mut selected = InlineVec::Empty;
-    for group in substituted_guard_groups(input, &factors, &[])? {
+    for group in substituted_guard_groups(input, &factors, &[], input.boundary_authority())? {
         let mut observed = false;
         for factor in &group {
             factor.visit_products(|_, product| {
@@ -1112,7 +1190,7 @@ fn visit_permission_reach(
                 {
                     let mut graph = ResolvedPlace::from_values(
                         std::slice::from_ref(&value),
-                        values.views.clone(),
+                        values.views.to_vec(),
                     );
                     if let Some(readonly) = readonly {
                         graph.readonly = true;
@@ -1138,6 +1216,9 @@ fn visit_permission_reach(
 
 pub(in crate::compiler_frontend::analysis::borrow_checker) trait MatchInput {
     fn state(&self) -> &BorrowState;
+    fn boundary_authority(&self) -> Option<MatchedAuthority<'_>> {
+        None
+    }
     fn entry(&self, port: typed::PortId) -> Option<&EntryCapture>;
     fn congruence(&self) -> &ProjectionCongruence {
         ProjectionCongruence::empty()
@@ -1250,7 +1331,7 @@ fn capture_row(
 ) -> Result<CapturedPost, InfrastructureFailure> {
     #[cfg(feature = "benchmark_counters")]
     add_frontend_counter(FrontendCounter::BorrowCapturePostVisits, 1);
-    let mut captured = capture_typed_post(input, post)?;
+    let mut captured = capture_typed_post(input, post, None)?;
     if isolate_results
         && post.coverage == typed::Coverage::Complete
         && let Some(layout) = input.reach_layout()
@@ -1616,7 +1697,7 @@ impl<I: MatchInput> GuardPresentation<'_, I> {
                 }
             }
             if let [observed] = selected.value.alternatives.as_slice()
-                && observed.kind == PayloadKind::Scalar
+                && observed.kind.is_scalar()
                 && original.value.alternatives.len() > 1
                 && let Some(address) = &original.address
                 && let Some(cell) = address.definite()
@@ -1669,6 +1750,9 @@ impl<I: MatchInput> GuardPresentation<'_, I> {
 impl<I: MatchInput> MatchInput for GuardPresentation<'_, I> {
     fn state(&self) -> &BorrowState {
         self.input.state()
+    }
+    fn boundary_authority(&self) -> Option<MatchedAuthority<'_>> {
+        self.input.boundary_authority()
     }
     fn entry(&self, port: typed::PortId) -> Option<&EntryCapture> {
         self.entries.get(&port).or_else(|| self.input.entry(port))
@@ -2153,6 +2237,11 @@ pub(super) fn guard_presentation<'a, I: MatchInput>(
                             PayloadKind::Unknown => !complete,
                             _ => false,
                         });
+                    entry.value.retain_occurrences(|row| match row.value.kind {
+                        PayloadKind::Allocation(value) => ids.contains(&value.id),
+                        PayloadKind::Unknown => !complete,
+                        _ => false,
+                    });
                     for id in ids {
                         if !entry.value.values.iter().any(|value| value.id == id) {
                             entry.value.values.push(StoredValue {
@@ -2274,6 +2363,9 @@ pub(super) fn guard_presentation<'a, I: MatchInput>(
                     entry.value.values.retain(|value| value.writable);
                     entry.value.alternatives.retain(|alt| {
                         !matches!(alt.kind, PayloadKind::Allocation(value) if !value.writable)
+                    });
+                    entry.value.retain_occurrences(|row| {
+                        !matches!(row.value.kind, PayloadKind::Allocation(value) if !value.writable)
                     });
                 }
             }
@@ -2409,6 +2501,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn observe_typed_guar
 pub(super) fn capture_typed_post(
     input: &impl MatchInput,
     post: &typed::Post,
+    authority: Option<MatchedAuthority<'_>>,
 ) -> Result<CapturedPost, InfrastructureFailure> {
     use typed::{BindingPost, CellPost, FamilyPost};
     let mut capture = CapturedPost::default();
@@ -2456,6 +2549,18 @@ pub(super) fn capture_typed_post(
             }
             BindingPost::Projected(cell, route) => {
                 let (mut addresses, writable) = resolve_cell(input, cell)?;
+                if input.state().has_authored_occurrences()
+                    && let typed::CellPort::Edge(holder, _) = cell
+                {
+                    // The physical address may name several equal entry
+                    // holders. The donor pinned this holder occurrence.
+                    let holder = resolve_object(input, holder)?;
+                    input.state().capture_holder_views(
+                        &mut addresses,
+                        &holder.value.views,
+                        holder.value.occurrences(),
+                    );
+                }
                 let projected: Vec<_> = addresses
                     .cells()
                     .iter()
@@ -2514,7 +2619,9 @@ pub(super) fn capture_typed_post(
         let mut roots = None;
         for alternative in values {
             if let Some(alternative) = alternative {
-                let source = capture_typed_value(input, alternative)?;
+                let source = capture_typed_value(input, alternative, authority, || {
+                    typed::OutputPort::Cell(cell.clone())
+                })?;
                 if matches!(destination, CellDestination::Write(_)) {
                     union_optional_roots(&mut roots, source.roots);
                 }
@@ -2535,7 +2642,7 @@ pub(super) fn capture_typed_post(
             for alternative in value
                 .alternatives
                 .iter_mut()
-                .filter(|alternative| alternative.kind == PayloadKind::Scalar)
+                .filter(|alternative| alternative.kind.is_scalar())
             {
                 alternative.deps.extend(
                     address
@@ -2561,9 +2668,10 @@ pub(super) fn capture_typed_post(
         canonicalise_capture(&mut value);
         capture.edits.push(match destination {
             CellDestination::Write(address) => {
-                let store = match edit {
-                    CellPost::Replace(_) => TypedStore::replace_cells(address, value),
-                    CellPost::WeakJoin(_) => TypedStore::write_cells(address, value),
+                let store = if edit.replaces_predecessor() {
+                    TypedStore::replace_cells(address, value)
+                } else {
+                    TypedStore::write_cells(address, value)
                 }
                 .with_explicit_slot_payload();
                 CapturedEdit::Cell(if let Some(roots) = roots {
@@ -2576,7 +2684,7 @@ pub(super) fn capture_typed_post(
                 holders,
                 key,
                 value,
-                distinct_occurrence: matches!(edit, CellPost::Replace(_)),
+                distinct_occurrence: edit.replaces_predecessor(),
             },
         });
     }
@@ -2584,14 +2692,18 @@ pub(super) fn capture_typed_post(
         let (receivers, key, coverage, _) =
             writable_projection(input, &family.receiver, family.selector)?;
         let (FamilyPost::Extend(members) | FamilyPost::ReplaceAll(members)) = edit;
-        let replace = match edit {
-            FamilyPost::Extend(_) => Replacement::May,
-            FamilyPost::ReplaceAll(_) => Replacement::Must,
+        let replace = if edit.replaces_predecessor() {
+            Replacement::Must
+        } else {
+            Replacement::May
         };
         let mut captured = Vec::with_capacity(members.len());
         for (member, occurrence) in members {
             captured.push(FamilyMember {
-                value: capture_typed_value(input, member)?.value,
+                value: capture_typed_value(input, member, authority, || {
+                    typed::OutputPort::Family(family.clone())
+                })?
+                .value,
                 at_most_once: *occurrence == typed::Occurrence::AtMostOnce,
             });
         }
@@ -2613,12 +2725,14 @@ pub(super) fn capture_typed_post(
         capture.edits.push(edit);
     }
     for (slot, descriptor) in &post.results {
-        let mut result = capture_typed_value(input, descriptor)?;
+        let mut result = capture_typed_value(input, descriptor, authority, || {
+            typed::OutputPort::Result(*slot)
+        })?;
         result.slot = *slot;
         capture.results.push(result);
     }
     if let typed::Coverage::Unresolved(clauses) = &post.coverage {
-        capture.uncertainty = Some(Box::new(capture_uncertainty(input, clauses)?));
+        capture.uncertainty = Some(Box::new(capture_uncertainty(input, clauses, authority)?));
     }
     Ok(capture)
 }
@@ -2690,7 +2804,7 @@ pub(super) fn resolve_cell(
     }
 }
 
-fn capture_derivation(
+pub(super) fn capture_derivation(
     input: &impl MatchInput,
     derivation: Option<&typed::Derivation>,
 ) -> Result<Option<WrapperId>, InfrastructureFailure> {
@@ -2733,6 +2847,14 @@ pub(super) fn capture_dependencies(
     input: &impl MatchInput,
     dependencies: &[typed::ReceiverDependency],
 ) -> Result<DependencySet, InfrastructureFailure> {
+    capture_dependencies_in(input, dependencies, false)
+}
+
+pub(super) fn capture_dependencies_in(
+    input: &impl MatchInput,
+    dependencies: &[typed::ReceiverDependency],
+    authored: bool,
+) -> Result<DependencySet, InfrastructureFailure> {
     let mut lowered = Vec::with_capacity(dependencies.len());
     for dependency in dependencies {
         let mut coverage = Coverage::Complete;
@@ -2744,7 +2866,16 @@ pub(super) fn capture_dependencies(
                     if entry.allocation_coverage != Some(Coverage::Complete) {
                         coverage = Coverage::Partial;
                     }
-                    receivers.extend(entry.value.values.iter().map(|value| value.id));
+                    if authored && !entry.value.occurrences().is_empty() {
+                        receivers.extend(entry.value.occurrences().iter().filter_map(|row| {
+                            let PayloadKind::Allocation(value) = row.value.kind else {
+                                return None;
+                            };
+                            Some(row.view.unwrap_or(value.id))
+                        }));
+                    } else {
+                        receivers.extend(entry.value.values.iter().map(|value| value.id));
+                    }
                 }
             }
             typed::ReceiverDependency::Unresolved(bound) => {
@@ -2767,6 +2898,8 @@ pub(super) fn capture_dependencies(
 fn capture_typed_value(
     input: &impl MatchInput,
     descriptor: &typed::ValueRef,
+    authority: Option<MatchedAuthority<'_>>,
+    endpoint: impl FnOnce() -> typed::OutputPort,
 ) -> Result<CapturedResult, InfrastructureFailure> {
     use typed::{ScalarSource, ScalarSourceBound, ValueSource};
     let mut transported = None;
@@ -2807,7 +2940,18 @@ fn capture_typed_value(
             }
             dependencies.sort_unstable();
             dependencies.dedup();
-            captured_scalar(dependencies)
+            let mut result = captured_scalar(dependencies);
+            if let Some(authority) = authority
+                && let Some((replay, order)) = authority.replay
+                && let Some(cuts) = replay.cuts
+            {
+                let rebased = rebase_scalar_cut(input, replay, descriptor)?;
+                let key = cuts
+                    .borrow_mut()
+                    .scalar(order, authority.error, endpoint(), rebased);
+                result.alternatives[0].kind = PayloadKind::ScalarCut(key);
+            }
+            result
         }
     };
     if matches!(descriptor.source, ValueSource::Scalar(_)) && value.alternatives.is_empty() {
@@ -2816,6 +2960,23 @@ fn capture_typed_value(
             .push(ValueAlt::plain(PayloadKind::Scalar));
     }
     let dependencies = capture_dependencies(input, &descriptor.dependencies)?;
+    if input.state().has_authored_occurrences() {
+        let derivation = capture_derivation(input, descriptor.access.derived_from.as_ref())?;
+        if derivation.is_some() || !dependencies.is_empty() {
+            if value.occurrences.is_none() {
+                value.seed_occurrences();
+            }
+            let loans = capture_dependencies_in(input, &descriptor.dependencies, true)?;
+            value.for_occurrences(|row| {
+                if row.value.kind != PayloadKind::Absent {
+                    row.value.deps.extend_from_slice(&loans);
+                    row.value.deps.sort_unstable();
+                    row.value.deps.dedup();
+                    row.derivation = derivation.or(row.derivation);
+                }
+            });
+        }
+    }
     if !dependencies.is_empty() {
         if value.alternatives.is_empty() {
             value
@@ -2858,10 +3019,165 @@ fn capture_typed_value(
     })
 }
 
+fn rebase_scalar_cut(
+    input: &impl MatchInput,
+    replay: &ReplayEntry<'_>,
+    value: &typed::ValueRef,
+) -> Result<typed::ValueRef, InfrastructureFailure> {
+    use typed::{ScalarSource, ScalarSourceBound, ValueSource};
+    #[cfg(feature = "benchmark_counters")]
+    add_frontend_counter(FrontendCounter::BorrowAuthoredCutRebases, 1);
+    let rebase = CutRebase { input, replay };
+    let mut value = value.clone();
+    let ValueSource::Scalar(ScalarSource::Unresolved(source)) = &mut value.source else {
+        unreachable!("only an unresolved scalar carries a scalar cut");
+    };
+    match source {
+        ScalarSourceBound::Values(ports) => {
+            for root in &mut *ports {
+                *root = rebase.value_port(*root, true)?;
+            }
+            ports.sort_unstable();
+            ports.dedup();
+        }
+        ScalarSourceBound::Reach(reach) => rebase.bound(reach)?,
+    }
+    rebase.access(&mut value.access)?;
+    rebase.loans(&mut value.dependencies)?;
+    Ok(value)
+}
+
+fn unproved_cut() -> InfrastructureFailure {
+    allocation_error("authored cut has no exact caller route")
+}
+
+struct CutRebase<'a, 'entry, I> {
+    input: &'a I,
+    replay: &'a ReplayEntry<'entry>,
+}
+
+impl<I: MatchInput> CutRebase<'_, '_, I> {
+    fn value_port(
+        &self,
+        port: typed::PortId,
+        scalar: bool,
+    ) -> Result<typed::PortId, InfrastructureFailure> {
+        project_entry_value(self.input, self.replay, port, scalar).ok_or_else(unproved_cut)
+    }
+
+    fn value(&self, port: typed::PortId) -> Result<typed::PortId, InfrastructureFailure> {
+        let entry = required(self.input.entry(port))?;
+        self.value_port(port, entry.allocation_coverage.is_none())
+    }
+    fn access(&self, access: &mut typed::PathAccess) -> Result<(), InfrastructureFailure> {
+        if let Some(derivation) = &mut access.derived_from {
+            let wrapper =
+                capture_derivation(self.input, Some(derivation))?.ok_or_else(unproved_cut)?;
+            *derivation = typed::Derivation::Entry(
+                self.replay
+                    .wrappers
+                    .get(&wrapper)
+                    .copied()
+                    .ok_or_else(unproved_cut)?,
+            );
+        }
+        Ok(())
+    }
+
+    fn bound(&self, bound: &mut typed::ReachBound) -> Result<(), InfrastructureFailure> {
+        for root in &mut bound.roots {
+            *root = if bound.region == typed::ReachKind::Cell {
+                project_entry_cell(self.input, self.replay, *root).ok_or_else(unproved_cut)?
+            } else {
+                self.value(*root)?
+            };
+        }
+        bound.roots.sort_unstable();
+        bound.roots.dedup();
+        Ok(())
+    }
+
+    fn loans(
+        &self,
+        dependencies: &mut Vec<typed::ReceiverDependency>,
+    ) -> Result<(), InfrastructureFailure> {
+        use typed::{ObjectRef, ReceiverDependency};
+        for dependency in &mut *dependencies {
+            match dependency {
+                ReceiverDependency::Known(objects) => {
+                    for object in &mut *objects {
+                        let ObjectRef::Entry(root) = object else {
+                            return Err(unproved_cut());
+                        };
+                        *root = self.value_port(*root, false)?;
+                    }
+                    objects.sort_unstable();
+                    objects.dedup();
+                }
+                ReceiverDependency::Unresolved(bound) => self.bound(bound)?,
+            }
+        }
+        dependencies.sort_unstable();
+        dependencies.dedup();
+        Ok(())
+    }
+}
+
+/// Sparse replay captures each distinct predecessor state and its reach before
+/// rebasing. Keep that presentation intact: independently splitting joined
+/// operands here could pair one route with another route's access or loans.
+pub(super) fn rebase_opaque_clause(
+    input: &impl MatchInput,
+    replay: &ReplayEntry<'_>,
+    clause: &typed::OpaqueClause,
+) -> Result<typed::OpaqueClause, InfrastructureFailure> {
+    #[cfg(feature = "benchmark_counters")]
+    add_frontend_counter(FrontendCounter::BorrowAuthoredCutRebases, 1);
+    let rebase = CutRebase { input, replay };
+    let mut clause = clause.clone();
+    rebase.access(&mut clause.access)?;
+    let sources = &mut clause.sources;
+    for group in [&mut sources.values, &mut sources.dependencies] {
+        for source in &mut *group {
+            match source {
+                typed::OpaqueSource::Value(port) => *port = rebase.value(*port)?,
+                typed::OpaqueSource::Reach(bound) => rebase.bound(bound)?,
+            }
+        }
+        group.sort_unstable();
+        group.dedup();
+    }
+    for port in &mut sources.links {
+        let entry = required(input.entry(*port))?;
+        if entry.cell_only {
+            *port = project_entry_cell(input, replay, *port).ok_or_else(unproved_cut)?;
+            continue;
+        }
+        let [wrapper] = entry.wrappers.as_slice() else {
+            return Err(unproved_cut());
+        };
+        if entry.wrapper_coverage != Some(Coverage::Complete) {
+            return Err(unproved_cut());
+        }
+        *port = replay
+            .wrappers
+            .get(wrapper)
+            .copied()
+            .ok_or_else(unproved_cut)?;
+    }
+    sources.links.sort_unstable();
+    sources.links.dedup();
+    rebase.loans(&mut sources.loans)?;
+    Ok(clause)
+}
+
 pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn merge_capture(
     target: &mut CapturedValue,
     mut source: CapturedValue,
 ) {
+    if target.occurrences.is_some() || source.occurrences.is_some() {
+        target.merge_occurrences(&mut source);
+    }
     if target.views.is_empty() && !source.views.is_empty() {
         target
             .views
@@ -2879,7 +3195,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn merge_ca
         target.alternatives.extend(source.alternatives);
     }
     target.values.extend(source.values);
-    target.views.extend(source.views);
+    target.views.append(&mut source.views);
 }
 
 pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn canonicalise_capture(

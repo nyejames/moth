@@ -3,11 +3,15 @@
 #[cfg(test)]
 mod tests;
 
-use super::super::state::allocation_layer::bindings::{BindingAlt, BindingTarget, Origin};
+use super::super::state::allocation_layer::bindings::{
+    BindingAlt, BindingReplacement, BindingTarget, Origin,
+};
 use super::super::state::allocation_layer::identity::{
     AllocId, CellId, FieldKey, WrapperAge, WrapperId,
 };
-use super::super::state::allocation_layer::places::{AddressSet, ResolvedPlace};
+use super::super::state::allocation_layer::places::{
+    AddressSet, CapturedBindingRoutes, ResolvedPlace,
+};
 use super::super::state::allocation_layer::publication::{
     FamilyMember, PublicationCarriers, Replacement,
 };
@@ -438,7 +442,7 @@ impl CorrelatedResultViews {
                 let mut child_graph = ResolvedPlace::from_values(&values, Vec::new());
                 step_graph(state, mutable, &mut child_graph, key);
                 if !child_graph.views.is_empty() {
-                    for child_view in child_graph.views {
+                    for &child_view in &child_graph.views {
                         state.link_view(view, key, child_view);
                     }
                     continue;
@@ -974,7 +978,12 @@ impl CapturedBinding {
         }
     }
 
-    fn apply(self, state: &mut BorrowState, possible: bool) -> PublicationCarriers {
+    fn apply(
+        self,
+        state: &mut BorrowState,
+        replacement: BindingReplacement,
+    ) -> PublicationCarriers {
+        let authored = state.has_authored_occurrences();
         let (alts, coverage, routes) = match self.update {
             BindingEdit::Slot => (
                 SmallSet::One(BindingAlt {
@@ -983,7 +992,7 @@ impl CapturedBinding {
                     writable: true,
                 }),
                 Coverage::Complete,
-                Vec::new(),
+                CapturedBindingRoutes::default(),
             ),
             BindingEdit::Link {
                 targets,
@@ -1005,7 +1014,9 @@ impl CapturedBinding {
                 } else {
                     coverage
                 },
-                routes.map_or_else(Vec::new, AddressSet::into_retained_routes),
+                routes.map_or_else(CapturedBindingRoutes::default, |address| {
+                    address.into_retained_routes(authored)
+                }),
             ),
             BindingEdit::Projected {
                 addresses,
@@ -1023,21 +1034,10 @@ impl CapturedBinding {
                     writable,
                 })),
                 addresses.coverage,
-                addresses.into_retained_routes(),
+                addresses.into_retained_routes(authored),
             ),
         };
-        state.publish_captured_binding(
-            self.target,
-            alts,
-            coverage,
-            routes,
-            if possible {
-                Replacement::May
-            } else {
-                self.replace
-            },
-            self.roots,
-        )
+        state.publish_captured_binding(self.target, alts, coverage, routes, replacement, self.roots)
     }
 }
 
@@ -1255,8 +1255,7 @@ impl CapturedPost {
             .filter(|reach| !reach.initialises_retained_family())
             .flat_map(|reach| {
                 reach
-                    .locations
-                    .iter()
+                    .location()
                     .map(|(_, address)| AccessFootprint::cells(address.clone(), PlaceUse::Replace))
             });
         let prefix_reachable = suffix
@@ -1376,15 +1375,16 @@ impl CapturedPost {
                     .any(|binding| binding.names_wrapper(wrapper))
                     || unknown.edits.iter().any(|edit| edit.names_wrapper(wrapper))
                     || unknown.reaches.iter().any(|reach| {
-                        reach.roots.iter().any(|root| {
-                            root.wrappers.as_slice().contains(&wrapper)
-                                || root.address.as_ref().is_some_and(|address| {
-                                    address.cells().contains(&CellId::Slot(wrapper))
-                                })
-                        }) || reach
-                            .locations
-                            .iter()
-                            .any(|(_, address)| address.cells().contains(&CellId::Slot(wrapper)))
+                        reach.derivation() == Some(wrapper)
+                            || reach.roots.iter().any(|root| {
+                                root.wrappers.as_slice().contains(&wrapper)
+                                    || root.address.as_ref().is_some_and(|address| {
+                                        address.cells().contains(&CellId::Slot(wrapper))
+                                    })
+                            })
+                            || reach.location().is_some_and(|(_, address)| {
+                                address.cells().contains(&CellId::Slot(wrapper))
+                            })
                     })
             })
     }
@@ -1410,8 +1410,8 @@ impl CapturedPost {
             for edit in &mut unknown.edits {
                 edit.remap(state, retirement);
             }
-            for (_, value) in &mut unknown.results {
-                value.remap(state, retirement);
+            for result in &mut unknown.results {
+                result.remap(state, retirement);
             }
             for reach in &mut unknown.reaches {
                 for root in &mut reach.roots {
@@ -1427,7 +1427,8 @@ impl CapturedPost {
                     retirement.remap_id(state, &mut id);
                     id
                 });
-                for (_, address) in &mut reach.locations {
+                reach.remap_provenance(state, retirement);
+                if let Some((_, address)) = reach.location_mut() {
                     address.remap_allocations(state, retirement);
                 }
             }
@@ -1490,7 +1491,8 @@ impl CapturedPost {
             .then_some(binding.target)
         }));
         for edit in capture_rows(bindings) {
-            receipt.append(edit.into_owned().apply(state, false));
+            let replacement = BindingReplacement::Known(edit.replace);
+            receipt.append(edit.into_owned().apply(state, replacement));
         }
         for &wrapper in links.as_slice() {
             state.refresh_captured_link_derivation(wrapper);
@@ -1559,31 +1561,50 @@ impl PostPrefix<'_> {
                     Cow::Borrowed(unknown.reaches.as_slice()),
                 ),
             };
-            for edit in capture_rows(bindings) {
-                receipt.append(edit.into_owned().apply(state, true));
+            if !state.has_authored_occurrences() {
+                for edit in capture_rows(bindings) {
+                    receipt.append(
+                        edit.into_owned()
+                            .apply(state, BindingReplacement::Known(Replacement::May)),
+                    );
+                }
+            } else {
+                let mut cuts = reaches
+                    .iter()
+                    .filter_map(|reach| reach.binding_cut())
+                    .peekable();
+                for (index, edit) in capture_rows(bindings).enumerate() {
+                    let replacement = if let Some((range, key)) = cuts.peek()
+                        && range.contains(&index)
+                    {
+                        let replacement = BindingReplacement::Opaque(*key);
+                        if index + 1 == range.end {
+                            cuts.next();
+                        }
+                        replacement
+                    } else {
+                        BindingReplacement::Known(Replacement::May)
+                    };
+                    receipt.append(edit.into_owned().apply(state, replacement));
+                }
             }
             for edit in capture_rows(edits) {
                 receipt.append(CapturedEdit::apply(edit, state, true));
             }
-            for (reach, targets) in capture_rows(reaches).zip(targets) {
-                let (suffix_receipt, bounded_results) =
-                    reach.into_owned().apply(targets, state, order);
+            for (reach, targets) in reaches.iter().zip(targets) {
+                let (suffix_receipt, bounded_result) = reach.apply(targets, state, order);
                 receipt.append(suffix_receipt);
-                suffix_results.extend(bounded_results);
+                suffix_results.extend(bounded_result);
             }
-            for (slot, value) in suffix_results {
-                if let Some(result) = results.iter_mut().find(|result| result.slot == slot) {
-                    merge_capture(&mut result.value, value);
+            for suffix in suffix_results {
+                if let Some(result) = results.iter_mut().find(|result| result.slot == suffix.slot) {
+                    merge_capture(&mut result.value, suffix.value);
                     canonicalise_capture(&mut result.value);
-                    result.derivation = None;
+                    if result.derivation != suffix.derivation {
+                        result.derivation = None;
+                    }
                 } else {
-                    results.push(CapturedResult {
-                        slot,
-                        value,
-                        roots: None,
-                        explicit_slot_payload: true,
-                        derivation: None,
-                    });
+                    results.push(suffix);
                 }
             }
             results.sort_unstable_by_key(|result| result.slot);

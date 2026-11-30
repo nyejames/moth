@@ -12,6 +12,7 @@ use self::lane::Lane;
 use self::validation::Shape;
 use super::{CallField, CallParameterPath, CallResultPath, PublicCallParameterAccess};
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct PortId(pub u32);
@@ -137,7 +138,7 @@ impl ReachBound {
             && super::sorted_subset(&lower.roots, &self.roots)
     }
 
-    fn terminal_cell(&self) -> Option<(PortId, &CanonicalTypeIdentity)> {
+    pub(crate) fn terminal_cell(&self) -> Option<(PortId, &CanonicalTypeIdentity)> {
         match (&self.roots[..], &self.types[..], self.region) {
             ([port], [ty], ReachKind::Cell) => Some((*port, ty)),
             _ => None,
@@ -216,8 +217,14 @@ pub(crate) struct OpaqueSources {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct OpaqueClause {
     pub destination: OpaqueDestination,
+    pub access: PathAccess,
     pub sources: OpaqueSources,
 }
+
+const _: () = assert!(
+    size_of::<OpaqueClause>()
+        <= size_of::<OpaqueDestination>() + size_of::<OpaqueSources>() + 3 * size_of::<usize>()
+);
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ScalarSourceBound {
@@ -234,7 +241,7 @@ pub(crate) enum ScalarSource {
 
 /// A retained access restriction is independent of the value's source. `None`
 /// in a raw value transfer leaves the actual snapshot's permission unchanged.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct PathAccess {
     pub restriction: Option<Permission>,
     pub derived_from: Option<Derivation>,
@@ -243,7 +250,9 @@ pub(crate) struct PathAccess {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Derivation {
     Entry(PortId),
-    Retained(ObjectRef),
+    // Retained derivations are uncommon. Do not put a whole routed object
+    // inline in every value route and opaque clause.
+    Retained(Arc<ObjectRef>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -287,6 +296,21 @@ pub(crate) enum CellPost {
     WeakJoin(Vec<Option<ValueRef>>),
 }
 
+impl CellPost {
+    /// Whether this edit masks the captured predecessor at its target.
+    pub(crate) fn replaces_predecessor(&self) -> bool {
+        matches!(self, Self::Replace(_))
+    }
+
+    pub(crate) fn retained_contents(holder: &ObjectRef, values: Vec<Option<ValueRef>>) -> Self {
+        if holder.is_family() {
+            Self::WeakJoin(values)
+        } else {
+            Self::Replace(values)
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Occurrence {
     AtMostOnce,
@@ -297,6 +321,13 @@ pub(crate) enum Occurrence {
 pub(crate) enum FamilyPost {
     Extend(Vec<(ValueRef, Occurrence)>),
     ReplaceAll(Vec<(ValueRef, Occurrence)>),
+}
+
+impl FamilyPost {
+    /// Whether this edit masks the captured predecessor at its target.
+    pub(crate) fn replaces_predecessor(&self) -> bool {
+        matches!(self, Self::ReplaceAll(_))
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -505,7 +536,7 @@ impl Post {
                 walk.opaque_source(source);
             }
             walk.ports(&clause.sources.links);
-            walk.dependencies(&clause.sources.loans);
+            walk.route(&clause.access, &clause.sources.loans);
             if include_destinations {
                 match &clause.destination {
                     OpaqueDestination::WritableReach(bound) => walk.ports(&bound.roots),
