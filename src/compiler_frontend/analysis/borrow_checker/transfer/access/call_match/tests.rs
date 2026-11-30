@@ -386,7 +386,6 @@ fn substituted_guard_factors_share_partial_actuals_for_reach_and_permissions() {
         let congruence = ProjectionCongruence::empty();
         let facts = congruence.close(&[]).unwrap();
         let replay = ReplayEntry {
-            cuts: None,
             facts: &facts,
             congruence,
             ports: &[],
@@ -457,12 +456,10 @@ fn executed_matcher_permission_waits_for_the_complete_incoming_prerequisite() {
         result_types: &[],
         local_mutable: &[true; 2],
         reach: None,
-        authority: None,
         congruence: &congruence,
     };
     let facts = congruence.close(&[]).unwrap();
     let replay = ReplayEntry {
-        cuts: None,
         facts: &facts,
         congruence: &congruence,
         ports: &ports,
@@ -671,7 +668,6 @@ fn family_guard_projection_requires_the_whole_entry_occurrence() {
     let congruence = ProjectionCongruence::empty();
     let facts = congruence.close(&[]).unwrap();
     let mut replay = ReplayEntry {
-        cuts: None,
         facts: &facts,
         congruence,
         ports: &caller_ports,
@@ -1168,14 +1164,10 @@ fn absorbed_permission_guard_does_not_restrict_a_writable_heap_copy() {
 }
 
 #[test]
-fn authored_scalar_cut_rebases_only_its_delivered_sources() {
-    use super::{MatchedAuthority, ReplayEntry, capture_typed_value};
+fn bounded_scalar_transport_uses_only_delivered_sources() {
+    use super::capture_typed_value;
     use crate::compiler_frontend::analysis::borrow_checker::state::ValueKind;
-    use crate::compiler_frontend::analysis::borrow_checker::transfer::AuthoredCuts;
-    use std::cell::RefCell;
-    use typed::declaration::AllocationDeclaration;
-    use typed::guard::ProjectionCongruence;
-    use typed::{EntryPort, OutputPort, PortId, ScalarSource, ScalarSourceBound, ValueSource};
+    use typed::{PortId, ScalarSource, ScalarSourceBound, ValueSource};
 
     let (mut state, _) = parameter_allocations::<3>();
     let captures = [0, 1, 2].map(|local| {
@@ -1190,73 +1182,22 @@ fn authored_scalar_cut_rebases_only_its_delivered_sources() {
             ..Default::default()
         }
     });
-    let entries = captures
-        .clone()
-        .into_iter()
-        .enumerate()
-        .map(|(index, entry)| (PortId(index as u32), entry))
-        .collect::<Vec<_>>();
-    let ports = [0, 1, 2].map(|parameter| EntryPort::Value {
-        parameter,
-        path: Box::new([]),
-    });
-    let congruence = ProjectionCongruence::empty();
-    let facts = congruence.close(&[]).unwrap();
-    let cuts = RefCell::new(AuthoredCuts::default());
-    let replay = ReplayEntry {
-        cuts: Some(&cuts),
-        facts: &facts,
-        congruence,
-        ports: &ports,
-        seeded: Lane::Returning(Product::default()),
-        wrappers: Default::default(),
-        cells: Default::default(),
-        edges: Default::default(),
-        allocations: Default::default(),
-        views: Default::default(),
-        scoped_values: None,
-        entry_values: &entries,
-        value_cells: Default::default(),
-    };
     let [left, unrelated, right] = captures;
     let actuals = [right, left, unrelated];
     let input = typed_test_input(&state, &actuals);
-    let descriptor = |roots| {
-        typed_test_value(ValueSource::Scalar(ScalarSource::Unresolved(
-            ScalarSourceBound::Values(roots),
-        )))
-    };
-    let delivered = descriptor(vec![PortId(0), PortId(1)]);
-    let declaration = AllocationDeclaration::default();
-    let selected = capture_typed_value(
-        &input,
-        &delivered,
-        Some(MatchedAuthority {
-            declaration: &declaration,
-            error: false,
-            replay: Some((&replay, 9)),
-        }),
-        || OutputPort::Result(0),
-    )
-    .unwrap();
+    let delivered = typed_test_value(ValueSource::Scalar(ScalarSource::Unresolved(
+        ScalarSourceBound::Values(vec![PortId(0), PortId(1)]),
+    )));
+    let selected = capture_typed_value(&input, &delivered).unwrap();
     let [value] = selected.value.alternatives.as_slice() else {
-        panic!("one scalar cut")
+        panic!("one bounded scalar alternative")
     };
-    let ValueKind::ScalarCut(key) = value.kind else {
-        panic!("the cut must survive scalar transport")
-    };
-    assert_eq!(
-        cuts.borrow().value(key),
-        &descriptor(vec![PortId(0), PortId(2)])
-    );
-    assert!(
-        value
-            .deps
-            .iter()
-            .flat_map(|dep| dep.entries.as_slice())
-            .all(|&id| state.entry_scalar_source(id) != Some(1))
-    );
-    let plain = capture_typed_value(&input, &delivered, None, || unreachable!()).unwrap();
-    assert_eq!(plain.value.alternatives[0].kind, ValueKind::Scalar);
-    assert_eq!(plain.value.alternatives[0].deps, value.deps);
+    assert_eq!(value.kind, ValueKind::Scalar);
+    let sources: std::collections::BTreeSet<_> = value
+        .deps
+        .iter()
+        .flat_map(|dep| dep.entries.as_slice())
+        .map(|&id| state.entry_scalar_source(id).unwrap())
+        .collect();
+    assert_eq!(sources, [0, 2].into());
 }

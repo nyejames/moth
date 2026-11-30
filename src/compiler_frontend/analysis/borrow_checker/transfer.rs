@@ -25,7 +25,7 @@ use super::diagnostics::BorrowDiagnostics;
 use super::state::allocation_layer::identity::{AllocId, CellId, FieldKey, WrapperId};
 use super::state::layout::{FunctionLayout, OrderKey};
 use super::state::roots::RootSet;
-use super::state::{BorrowState, CutKey, SmallSet};
+use super::state::{BorrowState, SmallSet};
 #[cfg(any(test, feature = "show_borrow_checker"))]
 use super::types::BorrowStateSnapshot;
 use super::types::{StatementBorrowFact, TerminatorBorrowFact};
@@ -48,8 +48,7 @@ use crate::compiler_frontend::public_call_summary::typed::guard::{
 };
 use crate::compiler_frontend::public_call_summary::typed::lane::Lane;
 use crate::compiler_frontend::public_call_summary::typed::{
-    EntryPort, OpaqueClause, OpaqueDestination, OutputPort, PermissionTarget, PortId, SupportId,
-    ValueRef,
+    EntryPort, PermissionTarget, PortId, SupportId,
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
@@ -355,107 +354,10 @@ impl<R: Default> From<Rc<BorrowState>> for ReplayState<R> {
 
 pub(super) type ScopedValuePorts = BTreeMap<(OrderKey, PortId), PortId>;
 
-/// Per-presentation interning. Keys refer only to the caller's authored
-/// coordinates, never a donor key or a physical invocation's allocation.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum AuthoredCut {
-    Scalar(Rc<ValueRef>),
-    Opaque(Rc<OpaqueClause>),
-}
-
-#[derive(Default)]
-pub(super) struct AuthoredCuts {
-    keys: BTreeMap<(OrderKey, bool, OpaqueDestination, AuthoredCut), CutKey>,
-    values: Vec<AuthoredCut>,
-    opaque_backings: FxHashMap<AllocId, CutKey>,
-}
-
-impl AuthoredCuts {
-    pub(super) fn scalar(
-        &mut self,
-        order: OrderKey,
-        error: bool,
-        endpoint: OutputPort,
-        value: ValueRef,
-    ) -> CutKey {
-        self.intern(
-            order,
-            error,
-            OpaqueDestination::Location(endpoint),
-            AuthoredCut::Scalar(Rc::new(value)),
-        )
-    }
-
-    pub(super) fn opaque(&mut self, order: OrderKey, error: bool, clause: OpaqueClause) -> CutKey {
-        self.intern(
-            order,
-            error,
-            clause.destination.clone(),
-            AuthoredCut::Opaque(Rc::new(clause)),
-        )
-    }
-
-    fn intern(
-        &mut self,
-        order: OrderKey,
-        error: bool,
-        endpoint: OpaqueDestination,
-        value: AuthoredCut,
-    ) -> CutKey {
-        #[cfg(feature = "benchmark_counters")]
-        crate::compiler_frontend::instrumentation::increment_frontend_counter(
-            crate::compiler_frontend::instrumentation::FrontendCounter::BorrowAuthoredCutAlternatives,
-        );
-        *self
-            .keys
-            .entry((order, error, endpoint, value.clone()))
-            .or_insert_with(|| {
-                let key = CutKey(
-                    u32::try_from(self.values.len()).expect("bound by authored coordinates"),
-                );
-                self.values.push(value);
-                key
-            })
-    }
-
-    pub(super) fn cut(&self, key: CutKey) -> &AuthoredCut {
-        &self.values[key.0 as usize]
-    }
-
-    #[cfg(test)]
-    pub(super) fn value(&self, key: CutKey) -> &ValueRef {
-        let AuthoredCut::Scalar(value) = self.cut(key) else {
-            unreachable!("a scalar carrier names scalar evidence");
-        };
-        value
-    }
-
-    pub(super) fn record_opaque_backing(&mut self, id: AllocId, key: CutKey) {
-        let previous = self.opaque_backings.insert(id, key);
-        assert!(
-            previous.is_none_or(|previous| previous == key),
-            "backing identifies one cut"
-        );
-    }
-
-    pub(super) fn opaque_clause(&self, id: AllocId) -> Option<&OpaqueClause> {
-        let key = *self.opaque_backings.get(&id)?;
-        Some(self.clause(key))
-    }
-
-    pub(super) fn clause(&self, key: CutKey) -> &OpaqueClause {
-        let AuthoredCut::Opaque(clause) = self.cut(key) else {
-            unreachable!("an opaque backing names opaque evidence");
-        };
-        clause
-    }
-}
-
 const _: () =
     assert!(std::mem::size_of::<ReplayState<()>>() == std::mem::size_of::<Rc<BorrowState>>());
 
 pub(super) struct ReplayEntry<'a> {
-    pub cuts: Option<&'a RefCell<AuthoredCuts>>,
     pub facts: &'a GuardFacts,
     pub congruence: &'a ProjectionCongruence,
     pub ports: &'a [EntryPort],
@@ -471,23 +373,6 @@ pub(super) struct ReplayEntry<'a> {
 }
 
 impl ReplayEntry<'_> {
-    /// A receipt must not reach any caller presentation that lacks an
-    /// authored witness. Incomplete matching contributes only proved reach
-    /// to authority, but all possible reach to the delivery obligation.
-    fn covers_delivery(&self, authority: ReplayReach, delivery: &ReplayReach) -> bool {
-        if authority == ReplayReach::Any {
-            return true;
-        }
-        let (proven, _) = authority.into_bounds();
-        let possible = delivery.possible_lane().map_or_else(
-            || self.seeded.clone(),
-            |lane| self.seeded.append_reach(lane.clone()),
-        );
-        possible
-            .subtract_reach(&proven, self.ports, self.congruence)
-            .is_empty()
-    }
-
     fn admits(&self, condition: &Lane) -> bool {
         self.seeded
             .append_reach(condition.clone())
@@ -1159,7 +1044,6 @@ fn record_sparse_events(
     if local.is_empty()
         && stats.conditioned_permissions.is_empty()
         && stats.executed_retention.is_empty()
-        && stats.conditioned_retention.is_empty()
     {
         return Ok(());
     }
@@ -1225,13 +1109,11 @@ fn record_nonempty_sparse_events(
     for (key, targets) in std::mem::take(&mut stats.conditioned_permissions) {
         record(key, targets)?;
     }
-    let mut record_retention = |condition, roots: BTreeSet<_>| {
-        if roots.is_empty() {
-            return;
-        }
+    let roots = std::mem::take(&mut stats.executed_retention);
+    if !roots.is_empty() {
         // The public retention bit is a may-effect. An unspelled
         // prerequisite cannot disprove it, nor can it prove a permission.
-        let reach = compose(condition);
+        let reach = compose(ReplayReach::Any);
         if !reach.impossible() {
             retain(
                 reach
@@ -1241,13 +1123,6 @@ fn record_nonempty_sparse_events(
                 roots,
             );
         }
-    };
-    record_retention(
-        ReplayReach::Any,
-        std::mem::take(&mut stats.executed_retention),
-    );
-    for (condition, roots) in std::mem::take(&mut stats.conditioned_retention) {
-        record_retention(ReplayReach::from_lane(condition), roots);
     }
     Ok(())
 }
@@ -1583,7 +1458,6 @@ pub(super) struct BlockTransferStats {
     pub sparse_call: Option<SparseCall>,
     pub executed_retention: BTreeSet<usize>,
     pub conditioned_permissions: SparsePermissions,
-    pub conditioned_retention: BTreeMap<Lane, BTreeSet<usize>>,
     pub returning_conditions: BTreeMap<Lane, ReplayReach>,
 }
 

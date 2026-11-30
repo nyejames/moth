@@ -784,15 +784,6 @@ impl BorrowState {
             .filter(|(value, _)| value.kind != ValueKind::Absent)
     }
 
-    pub(in super::super::super) fn retained_family_value_is_single(
-        &self,
-        holder: AllocId,
-        key: FieldKey,
-        value: &ValueAlt,
-    ) -> bool {
-        family_value_is_single(self.retained_edge_group(holder, key), value)
-    }
-
     /// Raw explicit edge groups preserve the distinction between an absent
     /// group and the empty sentinel. They never intern a lazy child.
     pub(in super::super::super) fn retained_edge_groups(

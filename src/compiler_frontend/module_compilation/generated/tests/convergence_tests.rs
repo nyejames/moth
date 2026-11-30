@@ -117,7 +117,6 @@ fn origin(name: &str) -> OriginFunctionId {
 fn empty_summary(error_reachable: bool) -> PublicCallSummary {
     PublicCallSummary {
         parameters: Vec::new(),
-        allocation_declaration: None,
         return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
             success: Lane::Returning(Product::default()),
             error: if error_reachable {

@@ -240,21 +240,21 @@ fn fixture_module_origin(path: &str, role: ModuleRootRole) -> StableModuleOrigin
     )
 }
 
-/// One authored donor facade whose summary will be closed and bound into a separately lowered relay.
-pub(crate) struct AuthoredImportFixture {
+/// Publish a donor summary and bind it into a separately lowered relay.
+pub(crate) struct ImportedCallFixture {
     pub(crate) donor: PreparedHirFixture,
     draft: PublicInterfaceDraft,
 }
 
-impl AuthoredImportFixture {
-    /// Parse an `@mod.moth` donor with one authored `$export` callable.
+impl ImportedCallFixture {
+    /// Parse an `@mod.moth` donor with one `$export` callable.
     pub(crate) fn new(donor_source: &str) -> Self {
         let origin = fixture_module_origin("donor/@mod.moth", ModuleRootRole::Normal);
         let parsed =
             parse_single_file_with_interface(donor_source, SingleFileInterface::Donor(&origin))
                 .unwrap_or_else(|failure| {
                     panic!(
-                        "authored donor should parse: {}",
+                        "donor should parse: {}",
                         ast_first_error_rendered_message(&freeze_ast_diagnostic_failure(failure)),
                     )
                 });
@@ -265,16 +265,16 @@ impl AuthoredImportFixture {
             Some(FixtureInterface::Donor(
                 parsed
                     .export_seed
-                    .expect("authored donor should have an export seed"),
+                    .expect("donor should have an export seed"),
             )),
         );
         Self {
             donor,
-            draft: draft.expect("authored donor should have a public interface draft"),
+            draft: draft.expect("donor should have a public interface draft"),
         }
     }
 
-    /// Publish the supplied HIR-derived summary, then bind the relay's authored donor dependency.
+    /// Publish the supplied HIR-derived summary, then bind the relay's donor dependency.
     pub(crate) fn lower_relay(
         &self,
         donor_function: FunctionId,
@@ -299,12 +299,12 @@ impl AuthoredImportFixture {
             &SourceProviderDependencySet::default(),
             &self.donor.packages,
         )
-        .expect("authored donor summary should pass public interface admission");
+        .expect("donor summary should pass public interface admission");
         let parsed =
             parse_single_file_with_interface(relay_source, SingleFileInterface::Relay(&interface))
                 .unwrap_or_else(|failure| {
                     panic!(
-                        "authored relay should bind the closed interface: {}",
+                        "relay should bind the closed interface: {}",
                         ast_first_error_rendered_message(&freeze_ast_diagnostic_failure(failure)),
                     )
                 });
@@ -328,7 +328,7 @@ impl AuthoredImportFixture {
                         .iter()
                         .any(|statement| statement_call_target(&statement.kind) == Some(&target))
             }),
-            "relay should lower an authored call to the donor's cross-module target"
+            "relay should lower a call to the donor's cross-module target"
         );
         relay
     }

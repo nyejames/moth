@@ -172,58 +172,19 @@ fn generated_row_preflights_the_transaction_and_all_mirrors_before_notifying() {
 
 #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
 #[test]
-fn sealed_publication_checks_one_candidate_and_every_receiver() {
+fn publication_checks_one_candidate_and_every_receiver() {
     use super::installed_allocation_input;
     use crate::compiler_frontend::instrumentation::{
         FrontendCounter, capture_counters_for_test, frontend_counter_test_values,
         lock_counter_test, reset_frontend_counters,
     };
-    use crate::compiler_frontend::public_call_summary::typed::{
-        SupportId,
-        declaration::{AllocationDeclaration, BoundaryComponent, BoundaryWitness},
-    };
 
     let _lock = lock_counter_test();
     let _capture = capture_counters_for_test();
-    let mut candidate = publication_store_summary(&[1, 2]);
-    let facts = candidate.return_alias.facts().unwrap();
-    let returning = Lane::Returning(Product::default());
-    let Lane::Returning(product) = &facts.success else {
-        panic!("the store fixture has one returning product");
-    };
-    let alternatives = product.components()[0]
-        .alternatives
-        .iter()
-        .cloned()
-        .map(|post| BoundaryWitness {
-            condition: returning.clone(),
-            post,
-        })
-        .collect();
-    candidate.allocation_declaration = Some(Arc::new(AllocationDeclaration {
-        ports: facts.ports.clone().into_boxed_slice(),
-        port_supports: Arc::from([SupportId(0); 4]),
-        support_count: 1,
-        outcome_reach: [returning, Lane::Bottom],
-        boundary: [
-            vec![BoundaryComponent {
-                supports: Box::new([SupportId(0)]),
-                alternatives,
-            }],
-            Vec::new(),
-        ],
-        ..Default::default()
-    }));
+    let candidate = publication_store_summary(&[1, 2]);
     let mut pending = candidate.clone();
     pending.return_alias = FunctionReturnAliasSummary::Pending;
-    let sealed_store = |sources| {
-        let mut row = publication_store_summary(sources);
-        row.allocation_declaration
-            .clone_from(&candidate.allocation_declaration);
-        row
-    };
-    let narrowed = sealed_store(&[1]);
-    let unauthorised = sealed_store(&[3]);
+    let narrowed = publication_store_summary(&[1]);
     let mut malformed = candidate.clone();
     let FunctionReturnAliasSummary::Known(facts) = &mut malformed.return_alias else {
         panic!("the store fixture has known allocation facts");
@@ -292,36 +253,17 @@ fn sealed_publication_checks_one_candidate_and_every_receiver() {
                 &malformed,
                 &pending,
                 Some("invalid executed retention set"),
-                [1, 0, 1, 0, 0, 0],
-            ),
-            (
-                "unauthorised",
-                &unauthorised,
-                &pending,
-                Some("typed post lacks a compatible declared boundary witness"),
-                [1, 1, 1, 2, 4, 25],
+                [1, 1],
             ),
             (
                 "stale last mirror",
                 &narrowed,
                 &candidate,
                 Some("typed call postconditions narrowed"),
-                [1, 1, receivers, 2, 2, 25],
+                [1, receivers],
             ),
-            (
-                "first",
-                &candidate,
-                &pending,
-                None,
-                [1, 1, receivers, 4, 15, 25],
-            ),
-            (
-                "unchanged",
-                &candidate,
-                &candidate,
-                None,
-                [1, 1, receivers, 4, 15, 25],
-            ),
+            ("first", &candidate, &pending, None, [1, receivers]),
+            ("unchanged", &candidate, &candidate, None, [1, receivers]),
         ] {
             *transaction
                 .sidecar_mut(&provider)
@@ -363,11 +305,7 @@ fn sealed_publication_checks_one_candidate_and_every_receiver() {
             assert_eq!(
                 frontend_counter_test_values(&[
                     FrontendCounter::BorrowAllocationAdmissions,
-                    FrontendCounter::BorrowAllocationSeals,
                     FrontendCounter::BorrowAllocationPreflights,
-                    FrontendCounter::BorrowAllocationWitnessAttempts,
-                    FrontendCounter::BorrowAllocationJointBranches,
-                    FrontendCounter::BorrowAllocationFactorVisits,
                 ]),
                 work,
                 "{count} mirrors, {label}",
@@ -408,7 +346,7 @@ fn sealed_publication_checks_one_candidate_and_every_receiver() {
 
 #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
 #[test]
-fn sealed_guarded_bottom_publication_installs_without_notifying_mirrors() {
+fn guarded_bottom_publication_installs_without_notifying_mirrors() {
     use super::installed_allocation_input;
     use crate::compiler_frontend::hir::functions::HirFunctionReturnContract;
     use crate::compiler_frontend::instrumentation::{
@@ -416,9 +354,7 @@ fn sealed_guarded_bottom_publication_installs_without_notifying_mirrors() {
         lock_counter_test, reset_frontend_counters,
     };
     use crate::compiler_frontend::public_call_summary::typed::{
-        PortId, SupportId, TypedCallAllocationFacts,
-        declaration::{AllocationDeclaration, EntryObservations},
-        guard::Predicate,
+        PortId, TypedCallAllocationFacts, guard::Predicate,
     };
     use crate::compiler_frontend::public_call_summary::{
         PublicCallMutationEffect, PublicCallParameterAccess, PublicCallParameterSummary,
@@ -434,12 +370,12 @@ fn sealed_guarded_bottom_publication_installs_without_notifying_mirrors() {
     assert!(settled.metadata.pending().is_empty());
     let caller = fixture.hir.start_function.unwrap();
 
-    for width in [4, 8, 16] {
+    for width in [2, 4] {
         let writable = |index| Predicate::Writable(PortId(index as u32));
         let guarded =
             |test, truth| Lane::guarded(Guard::new([(test, truth)]).unwrap(), Product::default());
-        // p is ordered after every q_i. An exact joint walk would branch on
-        // each q_i before finding the contradictory required p factors.
+        // The contradictory p factors make the conjunction unreachable,
+        // although each individual factor can return.
         let p = writable(width);
         let requires_p = guarded(p, true);
         let mut factors: Vec<_> = (0..width)
@@ -450,16 +386,6 @@ fn sealed_guarded_bottom_publication_installs_without_notifying_mirrors() {
         assert_eq!(success.factors().len(), width + 2);
 
         let ports: Vec<_> = (0..=width).map(EntryPort::Terminal).collect();
-        let seal = AllocationDeclaration {
-            ports: ports.clone().into_boxed_slice(),
-            port_supports: Arc::from(vec![SupportId(0); ports.len()]),
-            support_count: 1,
-            validation: Box::new([EntryObservations {
-                identities: (0..=width).map(writable).collect(),
-                ..Default::default()
-            }]),
-            ..Default::default()
-        };
         let mut candidate = summary();
         candidate.parameters = vec![
             PublicCallParameterSummary {
@@ -468,7 +394,6 @@ fn sealed_guarded_bottom_publication_installs_without_notifying_mirrors() {
             };
             ports.len()
         ];
-        candidate.allocation_declaration = Some(Arc::new(seal));
         candidate.return_alias =
             FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
                 ports,
@@ -545,20 +470,13 @@ fn sealed_guarded_bottom_publication_installs_without_notifying_mirrors() {
             .unwrap_or_else(|error| panic!("{label}: {}", error.message));
 
             let abi_views = 2;
-            // Per view: four visits per candidate factor and three per
-            // bottom seal outcome. No joint witness or exact bottom walk.
-            let factor_visits = abi_views * (4 * (width + 2) + 6);
             assert_eq!(
                 frontend_counter_test_values(&[
                     FrontendCounter::BorrowAllocationAdmissions,
-                    FrontendCounter::BorrowAllocationSeals,
                     FrontendCounter::BorrowAllocationPreflights,
-                    FrontendCounter::BorrowAllocationWitnessAttempts,
-                    FrontendCounter::BorrowAllocationJointBranches,
                     FrontendCounter::BorrowAllocationExactBottomChecks,
-                    FrontendCounter::BorrowAllocationFactorVisits,
                 ]),
-                [abi_views, abi_views, count + 1, 0, 0, 0, factor_visits],
+                [abi_views, count + 1, 1],
                 "{label}",
             );
             assert_eq!(transaction.summary(&provider), Some(&candidate), "{label}");
@@ -580,128 +498,6 @@ fn sealed_guarded_bottom_publication_installs_without_notifying_mirrors() {
             }
         }
     }
-}
-
-#[test]
-fn generated_publication_rejects_a_sealed_terminal_cut_without_abi_evidence() {
-    use crate::compiler_frontend::public_call_summary::PublicCallParameterAccess;
-    use crate::compiler_frontend::public_call_summary::typed::{
-        Coverage, OpaqueClause, OpaqueDestination, OpaqueSources, OutputPort, PortId, Post,
-        ReachBound, ReachKind, SupportId, TypedCallAllocationFacts,
-        declaration::{AllocationDeclaration, BoundaryComponent, BoundaryWitness},
-        lane::Component,
-    };
-
-    let fixture = PreparedHirFixture::new("writer |value ~Bool|:\n    ~value = false\n;\n");
-    let root = fixture_function(&fixture, "writer");
-    let provider = generated_identity("writer");
-    let mut module = test_module();
-    module.executable.hir = fixture.hir.hir_module.clone();
-    module
-        .executable
-        .hir
-        .function_ids_by_generated
-        .insert(provider.clone(), root);
-    let mut report =
-        seed_call_summaries(&module.executable.hir, &fixture.paths, &fixture.strings).unwrap();
-    let candidate = report
-        .analysis
-        .public_call_summaries
-        .get_mut(&root)
-        .unwrap();
-    assert_eq!(
-        candidate.parameters[0].access,
-        PublicCallParameterAccess::Mutable
-    );
-    let post = |destination| Post {
-        coverage: Coverage::Unresolved(vec![OpaqueClause {
-            access: Default::default(),
-            destination,
-            sources: OpaqueSources::default(),
-        }]),
-        ..Default::default()
-    };
-    let cut = OpaqueDestination::WritableReach(ReachBound {
-        roots: vec![PortId(0)],
-        region: ReachKind::Cell,
-        types: vec![CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)],
-    });
-    let returning = Lane::Returning(Product::default());
-    candidate.allocation_declaration = Some(Arc::new(AllocationDeclaration {
-        ports: Box::new([EntryPort::Terminal(0)]),
-        port_supports: [SupportId(0)].into(),
-        support_count: 1,
-        outcome_reach: [returning.clone(), Lane::Bottom],
-        boundary: [
-            vec![BoundaryComponent {
-                supports: Box::new([SupportId(0)]),
-                alternatives: vec![BoundaryWitness {
-                    condition: returning,
-                    post: post(cut),
-                }],
-            }],
-            vec![],
-        ],
-        ..Default::default()
-    }));
-    let pending = candidate.clone();
-    candidate.return_alias =
-        FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
-            ports: vec![EntryPort::Terminal(0)],
-            support_count: 1,
-            success: Lane::Returning(
-                Product::new(vec![Component {
-                    support: SupportId(0),
-                    alternatives: vec![post(OpaqueDestination::Location(OutputPort::Cell(
-                        CellPort::Terminal(PortId(0)),
-                    )))],
-                }])
-                .unwrap(),
-            ),
-            ..Default::default()
-        }));
-    module.executable.borrow_analysis = report;
-
-    let published = PublishedBoundary::empty();
-    let mut transaction = GeneratedFunctionTransaction::new(published.view());
-    let request = transaction.register_requests([GeneratedRequestFacts {
-        identity: provider.clone(),
-        display_name: "writer".to_owned(),
-        call_span: None,
-    }])[0];
-    transaction.enter(request);
-    transaction.complete(
-        request,
-        pending.clone(),
-        crate::compiler_frontend::module_compilation::GeneratedFunctionSidecar::new(
-            provider.clone(),
-            module,
-        ),
-        DiagnosticBag::new(),
-    );
-    let mut base = HirModule::new();
-    let links = collect_module_function_link_facts(&base).unwrap();
-    let model = ConvergenceModel::from_link_facts(&links, transaction.completed_link_facts());
-    let graph = AllocationGraph::new(&base, &links, &transaction, &model);
-    let owner = model
-        .node_id(&ConvergenceNode::Generated(Box::new(provider.clone())))
-        .unwrap();
-    let error = publish_allocation_row(
-        &mut base,
-        &mut BorrowCheckReport::default(),
-        &mut transaction,
-        &model,
-        &graph,
-        AllocationFunction(owner, root),
-    )
-    .unwrap_err();
-    assert!(
-        error
-            .message
-            .contains("sealed terminal cut requires ABI endpoint evidence"),
-        "{error:?}"
-    );
-    assert_eq!(transaction.summary(&provider), Some(&pending));
 }
 
 fn solve_fixture_metadata(
@@ -1205,7 +1001,6 @@ fn assert_generated_writer_delivery(base_first: bool, delivery: WriterDelivery) 
             .unwrap();
         let source = AllocationFunction(owner, root);
         assert_eq!(graph.inputs(source).count(), 2);
-        assert!(candidate.allocation_declaration.is_none());
         publish_allocation_row(
             &mut base,
             &mut base_report,

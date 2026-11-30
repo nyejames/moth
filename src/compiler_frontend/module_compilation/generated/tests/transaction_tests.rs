@@ -203,7 +203,6 @@ fn graph_epoch_reset_clears_only_dirty_unpublished_root_payloads() {
             access: PublicCallParameterAccess::Mutable,
             mutation: PublicCallMutationEffect::NoWrite,
         }],
-        allocation_declaration: None,
         return_alias: FunctionReturnAliasSummary::Pending,
         escapes_builtin_failure: true,
         uses_fast_semantics: true,

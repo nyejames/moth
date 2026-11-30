@@ -5,7 +5,6 @@
 //! WHY: both stages consume the same semantic contract. Keeping the vocabulary at the frontend
 //! boundary prevents either stage from becoming the source of a second interpretation.
 
-use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::definitions::ChoiceVariantPayloadDefinition;
@@ -16,9 +15,8 @@ use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
 use crate::compiler_frontend::hir::module::HirChoice;
 use crate::compiler_frontend::hir::structs::HirStruct;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
-use std::sync::Arc;
 
-use self::typed::{TypedCallAllocationFacts, declaration::AllocationDeclaration};
+use self::typed::TypedCallAllocationFacts;
 pub(crate) mod typed;
 
 /// The source-level access contract for one function parameter.
@@ -247,11 +245,6 @@ pub(crate) struct PublicCallSummary {
     pub parameters: Vec<PublicCallParameterSummary>,
     /// Executed retention and permissions, plus guarded postconditions for each continuation.
     pub return_alias: FunctionReturnAliasSummary,
-    /// Provider-owned structural authority, independent of the delivered transfer.
-    ///
-    /// `None` is temporary while graph-owned producers are rolled out. It does not mean
-    /// the body or its allocation evidence is unavailable.
-    pub allocation_declaration: Option<Arc<AllocationDeclaration>>,
     /// Whether unhandled implicit builtin failure escapes the function boundary.
     /// Signature-only `false` is the initial convergence value, not proof of infallibility.
     pub escapes_builtin_failure: bool,
@@ -277,7 +270,6 @@ impl PublicCallSummary {
         // A different graph needs a new solve. A solved summary with bottom lanes would
         // instead claim that neither continuation is reachable.
         self.return_alias = FunctionReturnAliasSummary::Pending;
-        self.allocation_declaration = None;
         for parameter in &mut self.parameters {
             parameter.mutation = PublicCallMutationEffect::NoWrite;
         }
@@ -459,7 +451,6 @@ pub(crate) fn validate_call_allocation_transition(
     increment_frontend_counter(FrontendCounter::BorrowAllocationPreflights);
     let facts = next.return_alias.facts();
     let declared_outcomes = if declared_outcomes.is_none()
-        && next.allocation_declaration.is_none()
         && let (Some(before), Some(after)) =
             (previous.and_then(|row| row.return_alias.facts()), facts)
     {
@@ -477,17 +468,8 @@ pub(crate) fn validate_call_allocation_transition(
     } else {
         declared_outcomes
     };
-    CallAllocationAdmission::new(
-        &next.parameters,
-        next.allocation_declaration.as_ref(),
-        facts,
-        declared_outcomes,
-        None,
-    )?
-    .transition(previous)
+    CallAllocationAdmission::new(&next.parameters, facts, declared_outcomes)?.transition(previous)
 }
-
-pub(crate) type TerminalTypeMatch<'a> = dyn Fn(usize, &CanonicalTypeIdentity) -> bool + 'a;
 
 #[inline]
 fn with_parameter_access<R>(
@@ -514,71 +496,32 @@ fn with_parameter_access<R>(
 /// Each receiver counts its preflight before candidate admission or cache lookup.
 pub(crate) struct CallAllocationAdmission<'a> {
     parameters: &'a [PublicCallParameterSummary],
-    declaration: Option<&'a Arc<AllocationDeclaration>>,
     facts: Option<&'a TypedCallAllocationFacts>,
-    sealed_has_transfer: Option<bool>,
 }
 
 impl<'a> CallAllocationAdmission<'a> {
     pub(crate) fn new(
         parameters: &'a [PublicCallParameterSummary],
-        declaration: Option<&'a Arc<AllocationDeclaration>>,
         facts: Option<&'a TypedCallAllocationFacts>,
         declared_outcomes: Option<(Option<usize>, bool)>,
-        terminal_type_matches: Option<&TerminalTypeMatch<'_>>,
     ) -> Result<Self, InfrastructureFailure> {
-        let mut admitted = Self {
-            parameters,
-            declaration,
-            facts,
-            sealed_has_transfer: None,
-        };
-        if declaration.is_none() && facts.is_none() {
-            return Ok(admitted);
+        if let Some(facts) = facts {
+            let (success_slots, error_slot) = declared_outcomes.unwrap_or_else(|| {
+                (
+                    Some(facts.success.result_extent()),
+                    facts.error.can_return(),
+                )
+            });
+            increment_frontend_counter(FrontendCounter::BorrowAllocationAdmissions);
+            with_parameter_access(parameters, |access| {
+                facts.validate(&facts.shape(access, success_slots, error_slot))
+            })?;
         }
-        let (success_slots, error_slot) = declared_outcomes.unwrap_or_else(|| {
-            let Some(seal) = declaration else {
-                return (
-                    facts.map(|row| row.success.result_extent()),
-                    facts.is_some_and(|row| row.error.can_return()),
-                );
-            };
-            let sealed_success = seal
-                .result_supports
-                .keys()
-                .filter_map(|&(error, slot)| (!error).then_some(slot.saturating_add(1)))
-                .max()
-                .or_else(|| {
-                    (!matches!(seal.outcome_reach[0], typed::lane::Lane::Bottom)).then_some(0)
-                });
-            (
-                sealed_success,
-                !matches!(seal.outcome_reach[1], typed::lane::Lane::Bottom),
-            )
-        });
-        with_parameter_access(parameters, |access| -> Result<(), InfrastructureFailure> {
-            if let Some(declaration) = declaration {
-                admitted.sealed_has_transfer = Some(declaration.validate_candidate(
-                    facts,
-                    access,
-                    success_slots,
-                    error_slot,
-                    terminal_type_matches,
-                )?);
-            } else if let Some(facts) = facts {
-                increment_frontend_counter(FrontendCounter::BorrowAllocationAdmissions);
-                facts.validate(&facts.shape(access, success_slots, error_slot))?;
-            }
-            Ok(())
-        })?;
-        Ok(admitted)
+        Ok(Self { parameters, facts })
     }
 
-    /// Reuse the completed sealed proof for first notification. The unsealed
-    /// rollout path still uses exact transfer reach when a delivery needs it.
     pub(crate) fn has_transfer(&self) -> bool {
-        self.sealed_has_transfer
-            .unwrap_or_else(|| self.facts.is_some_and(|facts| !facts.is_transfer_bottom()))
+        self.facts.is_some_and(|facts| !facts.is_transfer_bottom())
     }
 
     pub(crate) fn transition(
@@ -597,11 +540,6 @@ impl<'a> CallAllocationAdmission<'a> {
                     "typed call input changed its parameter declaration",
                 ));
             }
-            if previous.allocation_declaration.as_ref() != self.declaration {
-                return Err(allocation_error(
-                    "typed call allocation declaration changed within its structural epoch",
-                ));
-            }
             previous.return_alias.facts()
         } else {
             None
@@ -613,8 +551,7 @@ impl<'a> CallAllocationAdmission<'a> {
             let Some(next) = self.facts else {
                 return Err(allocation_error("solved typed call became pending"));
             };
-            // The retained row was admitted at installation. Compare the
-            // whole transfer, not just the parts authorised by the seal.
+            // Admission checks the incoming row; containment compares the whole transfer.
             if !next.contains_transfer(before) {
                 return Err(allocation_error("typed call postconditions narrowed"));
             }

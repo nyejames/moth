@@ -1040,6 +1040,55 @@ passed. Logs are in `tmp/bc06-review/b2/gates/caller-cell-focused.log` and
 independent reviews, Boracle, the release guard and integrated validation.
 The draft is not a B2 checkpoint.
 
+### Structural sealing investigated and rejected
+
+**What we tried.** The B2 closeout explored an optional structural seal per
+function. The producer read the function's frozen sparse index and
+authored an exact allocation declaration: which entry ports a call
+touches, its edits, retention, permissions and result ownership.
+Callers would then admit that declaration and consume its incidence
+instead of replaying the full typed basis. Functions the producer
+couldn't prove kept the validated unsealed path. M2.3 (`c14b8bc96`)
+landed an exact producer after nine audit rounds. Production never
+enabled it, and checkpoint M2.D deletes it. Git history keeps the
+implementation.
+
+**Coverage by cost.** With authoring forced on across the corpus, 742 of
+2,195 applicable function builds got a declaration (33.8%), and all
+3,580 verdicts held. On the compile-time cliff workloads, the declared
+functions own 0.003–0.027% of analysis time. Every hot receiver stayed
+unsupported, and the snapshot donors have no allocation ports.
+
+**Benefit bound.** Deleting all direct call-boundary work would save at
+most 3.51% on `perf_relay_7` and 7.81% on `n_relay_c_5`. A sound probe
+that drops only the operands a seal omits from callee transport cut
+`perf_relay_7` from 15,695 ms to 15,557 ms (0.75%) and `n_relay_c_5`
+from 9,347 ms to 9,262 ms (0.28%). Presentation and matcher counts
+didn't move. Swapping the unused argument to a fresh type reached
+1.93 ms, but only by deleting caller checks the access rule needs.
+
+**Lessons.**
+
+- A callee's declaration proves the callee doesn't touch an operand. It
+  doesn't prove the caller's operands are disjoint. Optional transfer of
+  shared final-use operands and staged whole reservations still need the
+  caller's same-type comparisons.
+- Count coverage misleads. The producer proved the cheap functions and
+  failed on the expensive ones, so weight coverage by analysis cost.
+- A second interpreter of transfer semantics drifts from replay. Each
+  audit round found a new location relation or regrouping where the
+  producer and replay disagreed. A future summary must reuse replay's
+  effect classification and address resolution, not re-derive them.
+- Measure a sound benefit bound before building activation machinery.
+- The cliff lives in caller-side presentation enumeration and repeated
+  lane assembly. M3 owns it.
+
+Evidence: `tmp/bc06-review/b2x/closeout/cliff/i5-benefit-bound.md`,
+`tmp/bc06-review/b2x/closeout/cliff/seal-coverage-r5.md`,
+`tmp/bc06-review/b2x/closeout/consolidation-proposal.md` and the audits
+`tmp/bc06-review/b2x/reviews/closeout-M2-i3-round1..9.md` and
+`closeout-M2-i45-design-audit.md`.
+
 ### B2 resume stop
 
 **Correctness gate failed.** `tmp/bc06-review/b2/whole_param_replacement/@entry.moth`
@@ -1901,6 +1950,7 @@ The baseline passes every guard. The candidate fails five of the 18. Its counter
 | Factored per-exit alternatives in the caller's state | The cutover's representation. It changed about 274 verdicts and reached about 3× check time on two inputs. Alternatives grow exponentially and need a refusal diagnostic for a budget. |
 | Retiring state at the last use of a name | Breaks fact publication ([Section 3](#fact-lifetime-ledger)) |
 | Boracle as the acceptance arbiter | Disagrees with the approved W3 contract ([Section 4](#boracle)) |
+| Optional structural seals with declared call incidence | Callee non-incidence can't replace caller comparisons. The sound probe saved 0.28–0.75% on the cliff ([details](#structural-sealing-investigated-and-rejected)) |
 
 ### The two designs compared
 

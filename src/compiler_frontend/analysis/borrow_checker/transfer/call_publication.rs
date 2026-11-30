@@ -3,15 +3,11 @@
 #[cfg(test)]
 mod tests;
 
-use super::super::state::allocation_layer::bindings::{
-    BindingAlt, BindingReplacement, BindingTarget, Origin,
-};
+use super::super::state::allocation_layer::bindings::{BindingAlt, BindingTarget, Origin};
 use super::super::state::allocation_layer::identity::{
     AllocId, CellId, FieldKey, WrapperAge, WrapperId,
 };
-use super::super::state::allocation_layer::places::{
-    AddressSet, CapturedBindingRoutes, ResolvedPlace,
-};
+use super::super::state::allocation_layer::places::{AddressSet, ResolvedPlace};
 use super::super::state::allocation_layer::publication::{
     FamilyMember, PublicationCarriers, Replacement,
 };
@@ -978,12 +974,7 @@ impl CapturedBinding {
         }
     }
 
-    fn apply(
-        self,
-        state: &mut BorrowState,
-        replacement: BindingReplacement,
-    ) -> PublicationCarriers {
-        let authored = state.has_authored_occurrences();
+    fn apply(self, state: &mut BorrowState, replacement: Replacement) -> PublicationCarriers {
         let (alts, coverage, routes) = match self.update {
             BindingEdit::Slot => (
                 SmallSet::One(BindingAlt {
@@ -992,7 +983,7 @@ impl CapturedBinding {
                     writable: true,
                 }),
                 Coverage::Complete,
-                CapturedBindingRoutes::default(),
+                Vec::new(),
             ),
             BindingEdit::Link {
                 targets,
@@ -1014,9 +1005,7 @@ impl CapturedBinding {
                 } else {
                     coverage
                 },
-                routes.map_or_else(CapturedBindingRoutes::default, |address| {
-                    address.into_retained_routes(authored)
-                }),
+                routes.map_or_else(Vec::new, AddressSet::into_retained_routes),
             ),
             BindingEdit::Projected {
                 addresses,
@@ -1034,7 +1023,7 @@ impl CapturedBinding {
                     writable,
                 })),
                 addresses.coverage,
-                addresses.into_retained_routes(authored),
+                addresses.into_retained_routes(),
             ),
         };
         state.publish_captured_binding(self.target, alts, coverage, routes, replacement, self.roots)
@@ -1427,7 +1416,7 @@ impl CapturedPost {
                     retirement.remap_id(state, &mut id);
                     id
                 });
-                reach.remap_provenance(state, retirement);
+                reach.remap_derivation(retirement);
                 if let Some((_, address)) = reach.location_mut() {
                     address.remap_allocations(state, retirement);
                 }
@@ -1491,7 +1480,7 @@ impl CapturedPost {
             .then_some(binding.target)
         }));
         for edit in capture_rows(bindings) {
-            let replacement = BindingReplacement::Known(edit.replace);
+            let replacement = edit.replace;
             receipt.append(edit.into_owned().apply(state, replacement));
         }
         for &wrapper in links.as_slice() {
@@ -1561,32 +1550,8 @@ impl PostPrefix<'_> {
                     Cow::Borrowed(unknown.reaches.as_slice()),
                 ),
             };
-            if !state.has_authored_occurrences() {
-                for edit in capture_rows(bindings) {
-                    receipt.append(
-                        edit.into_owned()
-                            .apply(state, BindingReplacement::Known(Replacement::May)),
-                    );
-                }
-            } else {
-                let mut cuts = reaches
-                    .iter()
-                    .filter_map(|reach| reach.binding_cut())
-                    .peekable();
-                for (index, edit) in capture_rows(bindings).enumerate() {
-                    let replacement = if let Some((range, key)) = cuts.peek()
-                        && range.contains(&index)
-                    {
-                        let replacement = BindingReplacement::Opaque(*key);
-                        if index + 1 == range.end {
-                            cuts.next();
-                        }
-                        replacement
-                    } else {
-                        BindingReplacement::Known(Replacement::May)
-                    };
-                    receipt.append(edit.into_owned().apply(state, replacement));
-                }
+            for edit in capture_rows(bindings) {
+                receipt.append(edit.into_owned().apply(state, Replacement::May));
             }
             for edit in capture_rows(edits) {
                 receipt.append(CapturedEdit::apply(edit, state, true));

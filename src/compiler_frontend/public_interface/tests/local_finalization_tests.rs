@@ -41,7 +41,6 @@ use moth_lexical::numeric::fixed_scalar::FixedScalar;
 fn empty_public_call_summary() -> PublicCallSummary {
     PublicCallSummary {
         parameters: vec![],
-        allocation_declaration: None,
         return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
             success: Lane::Returning(Product::default()),
             ..Default::default()

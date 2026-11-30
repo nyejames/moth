@@ -239,7 +239,7 @@ fn capture_builtin_element(
             let mut value = if heap_result {
                 input
                     .state
-                    .step_collection_member(&mut elements, input.view.local_mutable, lookup);
+                    .step_collection_member(&mut elements, input.view.local_mutable);
                 capture_graph_values(elements)
             } else {
                 input
@@ -256,7 +256,6 @@ fn capture_builtin_element(
                 value
                     .alternatives
                     .retain(|alt| !matches!(alt.kind, PayloadKind::Absent));
-                value.retain_occurrences(|row| row.value.kind != PayloadKind::Absent);
                 if value.alternatives.is_empty() {
                     if heap_result {
                         value.alternatives.extend(

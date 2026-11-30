@@ -10,8 +10,8 @@ use super::super::metadata::{
 #[cfg(any(test, feature = "benchmark_counters"))]
 use super::index::IndexCounts;
 use super::index::{
-    AuthoredEvidence, CallContinuation, CallRoute, DefinitionSite, IndexedCall, IndexedSite, Input,
-    LinearReplay, ReachingDefinition, ReachingWriters, Snapshot, SparseCfg, SparseFunction,
+    CallContinuation, CallRoute, DefinitionSite, EntryObservations, IndexedCall, IndexedSite,
+    Input, LinearReplay, ReachingDefinition, ReachingWriters, Snapshot, SparseCfg, SparseFunction,
     SparseTransferIndex,
 };
 use super::is_heap;
@@ -44,7 +44,6 @@ use crate::compiler_frontend::hir::statements::{
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 use crate::compiler_frontend::public_call_summary::typed::{
     EntryPort, PortId, ReachKind, SupportId,
-    declaration::EntryObservations,
     guard::{IdentityKind, Predicate, ProjectionCongruence},
 };
 use crate::compiler_frontend::public_call_summary::{CallField, PublicCallParameterAccess};
@@ -130,8 +129,6 @@ macro_rules! count_index_work {
         }
     }};
 }
-
-mod frontier;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum ValidationAccess {
@@ -367,11 +364,6 @@ struct LocalDemand {
     first: IndexedSite,
 }
 
-struct AuthoredWave<'a> {
-    pending: Option<&'a FxHashSet<FunctionId>>,
-    previous: &'a SparseFunction,
-}
-
 pub(super) struct DemandBuilder<'a, 'module> {
     checker: &'a BorrowChecker<'module>,
     call_contracts: Vec<BorrowedCall<'a>>,
@@ -538,6 +530,19 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             local: place.root,
             path,
         }
+    }
+
+    fn unchanged_entry_pin(&self, source: HirPlace) -> bool {
+        AssignmentRoute::for_source(source) == AssignmentRoute::Pin
+            && self.parameter_indices.contains_key(&source.root)
+            && !self.snapshot.definitions.contains_key(&source.root)
+            && matches!(
+                self.checker
+                    .module
+                    .expressions
+                    .projections(source.projections),
+                [HirProjection::Field(_)]
+            )
     }
 
     fn demand_place(
@@ -3048,12 +3053,11 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         validation_guards.sort_unstable();
     }
 
-    pub(super) fn seal(
+    pub(super) fn finish(
         mut self,
         transfer: Rc<SparseTransferIndex>,
         dependencies_acyclic: bool,
-        author: bool,
-    ) -> Result<SparseFunction, BorrowCheckError> {
+    ) -> SparseFunction {
         let boundary_sources = self.collect_result_sources();
         self.drain_demands();
         #[cfg(test)]
@@ -3440,20 +3444,6 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 .identities
                 .push(predicate);
         }
-        let authored = if author {
-            self.author(
-                support_count,
-                &port_supports,
-                &result_supports,
-                &observations,
-                &validation,
-                None,
-            )?
-        } else {
-            AuthoredEvidence::Pending
-        };
-        #[cfg(any(test, feature = "benchmark_counters"))]
-        self.record_authored_coverage(&authored, None);
         let call_routes = self
             .snapshot
             .calls
@@ -3474,7 +3464,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             .collect();
         #[cfg(feature = "benchmark_counters")]
         self.counts.record(self.ports.len());
-        Ok(SparseFunction {
+        SparseFunction {
             congruence,
             ports: self.ports,
             port_supports,
@@ -3501,124 +3491,10 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             transfer,
             envelope,
             boundary_sources,
-            authored,
             call_routes,
             structural_call_reach,
             total,
             dependencies_acyclic,
-        })
-    }
-
-    pub(super) fn author_frozen(
-        mut self,
-        index: &SparseFunction,
-        #[cfg(test)] counts: &mut IndexCounts,
-        pending_authored: Option<&FxHashSet<FunctionId>>,
-    ) -> Result<AuthoredEvidence, BorrowCheckError> {
-        #[cfg(test)]
-        {
-            self.counts.index_builds = 0;
-        }
-        self.ports.clone_from(&index.ports);
-        let evidence = self.author(
-            index.support_count,
-            &index.port_supports,
-            &index.result_supports,
-            &index.observations,
-            &index.validation,
-            Some(AuthoredWave {
-                pending: pending_authored,
-                previous: index,
-            }),
-        )?;
-        #[cfg(any(test, feature = "benchmark_counters"))]
-        self.record_authored_coverage(&evidence, Some(index));
-        #[cfg(feature = "benchmark_counters")]
-        self.counts.record(0);
-        #[cfg(test)]
-        {
-            *counts = self.counts;
-        }
-        Ok(evidence)
-    }
-
-    fn author(
-        &mut self,
-        support_count: usize,
-        owners: &[SupportId],
-        results: &BTreeMap<(bool, usize), SupportId>,
-        observations: &BTreeMap<SupportId, EntryObservations>,
-        validation: &[EntryObservations],
-        wave: Option<AuthoredWave<'_>>,
-    ) -> Result<AuthoredEvidence, BorrowCheckError> {
-        if self.ports.is_empty() {
-            return Ok(AuthoredEvidence::NotApplicable);
-        }
-        #[cfg(test)]
-        {
-            self.counts.authored_builds += 1;
-        }
-        let Some(declaration) = self.exact_entry_authority(
-            support_count,
-            owners,
-            results,
-            observations,
-            validation,
-            wave.as_ref().and_then(|wave| wave.pending),
-        ) else {
-            return Ok(AuthoredEvidence::Unsupported);
-        };
-        SparseFunction::admit_produced_authored_declaration(
-            self.checker,
-            self.snapshot.function,
-            declaration,
-            wave.map(|wave| wave.previous),
-        )
-    }
-
-    #[cfg(any(test, feature = "benchmark_counters"))]
-    fn record_authored_coverage(
-        &mut self,
-        evidence: &AuthoredEvidence,
-        prior: Option<&SparseFunction>,
-    ) {
-        let AuthoredEvidence::Supported(new) = evidence else {
-            return;
-        };
-        let previous = prior.and_then(|index| {
-            index
-                .authored
-                .declaration()
-                .map(|declaration| (index, declaration))
-        });
-        for (outcome, components) in new.boundary.iter().enumerate() {
-            for component in components {
-                let earlier = previous.and_then(|(index, declaration)| {
-                    declaration.boundary[outcome]
-                        .binary_search_by(|earlier| earlier.supports.cmp(&component.supports))
-                        .ok()
-                        .map(|i| (index, &declaration.boundary[outcome][i]))
-                });
-                for witness in &component.alternatives {
-                    let known = earlier.and_then(|(index, earlier)| {
-                        earlier
-                            .alternatives
-                            .binary_search_by(|candidate| candidate.post.cmp(&witness.post))
-                            .ok()
-                            .map(|i| (index, &earlier.alternatives[i].condition))
-                    });
-                    // Count newly covered symbolic regions for this complete
-                    // post, not work-list keys or its individual predicates.
-                    self.counts.joint_coverage += match known {
-                        Some((index, known)) if *known != witness.condition => witness
-                            .condition
-                            .subtract_reach(known, &index.ports, &index.congruence)
-                            .len(),
-                        Some(_) => 0,
-                        None => 1,
-                    };
-                }
-            }
         }
     }
 

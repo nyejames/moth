@@ -818,7 +818,6 @@ fn fixed_schema_preserves_unresolved_coverage_as_a_whole_row() {
     let declaration = PublicCallSummary {
         parameters: vec![],
         return_alias: FunctionReturnAliasSummary::Pending,
-        allocation_declaration: None,
         escapes_builtin_failure: false,
         uses_fast_semantics: false,
         may_trap: false,
@@ -3194,141 +3193,188 @@ local_write |src Source, initial {item}| -> Saved:
                     equal.map(|predicate| (predicate, holds)),
                 );
             }
-            if allocation && name == "relay" {
-                assert_equal_store_authority(
-                    &report.analysis.public_call_summaries[&function(&fixture, name)],
-                    equal.expect("generated dispatch compares the old and authored routes"),
-                    cell,
-                    stored,
-                    result.expect("the relay also returns its holder"),
-                );
-            }
         }
     }
 }
 
-fn assert_equal_store_authority(
-    summary: &PublicCallSummary,
-    equal: Predicate,
-    cell: CellPort,
-    authored: ValueRef,
-    returned: ValueSource,
-) {
-    use crate::compiler_frontend::public_call_summary::CallAllocationAdmission;
-    use crate::compiler_frontend::public_call_summary::typed::{
-        declaration::{
-            AllocationDeclaration, BoundaryComponent, BoundaryWitness, EntryObservations,
-        },
-        guard::ProjectionCongruence,
+#[test]
+fn imported_writable_reach_updates_both_descendants() {
+    use crate::compiler_frontend::canonical_type_identity::{
+        CanonicalBuiltinType, CanonicalTypeIdentity,
     };
-    use std::sync::Arc;
+    use crate::compiler_frontend::public_call_summary::typed::{
+        OpaqueClause, OpaqueDestination, OpaqueSources, PermissionRequirement, PermissionTarget,
+        ReachBound, ReachKind,
+    };
+    use crate::compiler_frontend::tests::hir_fixture_support::ImportedCallFixture;
+    use std::collections::BTreeSet;
+    use std::convert::Infallible;
 
-    let facts = summary.return_alias.facts().unwrap();
-    let guard = Guard::new([(equal, true)]).unwrap();
-    let reach = Lane::guarded(guard.clone(), Product::default());
-    // Borrow the fixture's coordinates, not the extracted descriptors.
-    // The only permitted row stores the authored RHS and returns the holder.
-    let store_support = facts
+    let fixture = ImportedCallFixture::new(
+        "$export\nPair = |left Bool, right Bool|\n$export\neffect |pair ~Pair|:\n    return\n;\n",
+    );
+    let effect = function(&fixture.donor, "effect");
+    let mut summary = seed(&fixture.donor).analysis.public_call_summaries[&effect].clone();
+    summary.parameters[0].mutation = PublicCallMutationEffect::Writes;
+    let bound = ReachBound {
+        roots: vec![PortId(0)],
+        region: ReachKind::EntryStructure,
+        types: vec![CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool)],
+    };
+    summary.return_alias = FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+        ports: vec![EntryPort::Value {
+            parameter: 0,
+            path: Box::default(),
+        }],
+        support_count: 1,
+        success: Lane::Returning(
+            Product::new(vec![Component {
+                support: SupportId(0),
+                alternatives: vec![Post {
+                    coverage: Coverage::Unresolved(vec![OpaqueClause {
+                        destination: OpaqueDestination::WritableReach(bound.clone()),
+                        access: PathAccess::default(),
+                        sources: OpaqueSources::default(),
+                    }]),
+                    ..Default::default()
+                }],
+            }])
+            .unwrap(),
+        ),
+        permissions: vec![PermissionRequirement {
+            target: PermissionTarget::Reach(bound),
+            guard: Guard::default(),
+            prefix: None,
+        }],
+        ..Default::default()
+    }));
+    let relay = fixture.lower_relay(
+        effect,
+        summary,
+        "@donor Pair, effect\nrelay |pair ~Pair| -> Bool, Bool:\n    effect(~pair)\n    return pair.left, pair.right\n;\n",
+    );
+    let report = cold(&relay);
+    let replay = report.analysis.public_call_summaries[&function(&relay, "relay")]
+        .return_alias
+        .facts()
+        .expect("known relay transfer");
+    let mut touched = BTreeSet::new();
+    replay
         .success
-        .factors()
-        .iter()
-        .find_map(|factor| {
-            let mut support = None;
-            let _: Result<(), std::convert::Infallible> = factor.visit_products(|_, product| {
-                for component in product.components() {
-                    if component
-                        .alternatives
-                        .iter()
-                        .any(|post| post.cells.iter().any(|(target, _)| target == &cell))
-                    {
-                        support = Some(component.support);
+        .visit_products(|_, product| {
+            for post in product
+                .components()
+                .iter()
+                .flat_map(|row| &row.alternatives)
+            {
+                for (slot, value) in &post.results {
+                    if value.source == ValueSource::Scalar(ScalarSource::Independent) {
+                        touched.insert(*slot);
                     }
                 }
-                Ok(())
-            });
-            support
+            }
+            Ok::<_, Infallible>(())
         })
-        .expect("the relay must export the store before admission");
-    let seal = Arc::new(AllocationDeclaration {
-        ports: facts.ports.clone().into_boxed_slice(),
-        port_supports: vec![store_support; facts.ports.len()].into(),
-        support_count: facts.support_count,
-        observations: [(
-            store_support,
-            EntryObservations {
-                identities: vec![equal],
-                ..Default::default()
-            },
-        )]
-        .into(),
-        result_supports: [((false, 0), store_support)].into(),
-        outcome_reach: [reach.clone(), Lane::Bottom],
-        boundary: [
-            vec![BoundaryComponent {
-                supports: (0..facts.support_count as u32).map(SupportId).collect(),
-                alternatives: vec![BoundaryWitness {
-                    condition: reach,
-                    post: Post {
-                        cells: vec![(cell, CellPost::Replace(vec![Some(authored)]))],
-                        results: vec![(
-                            0,
-                            ValueRef {
-                                source: returned,
-                                access: PathAccess {
-                                    restriction: None,
-                                    derived_from: None,
-                                },
-                                dependencies: Vec::new(),
-                            },
-                        )],
-                        ..Default::default()
-                    },
-                }],
-            }],
-            vec![],
-        ],
-        ..Default::default()
+        .unwrap();
+    assert_eq!(touched, BTreeSet::from([0, 1]), "{replay:#?}");
+}
+
+#[test]
+fn imported_call_keeps_permission_on_the_written_equal_sibling() {
+    use crate::compiler_frontend::public_call_summary::CallAllocationAdmission;
+    use crate::compiler_frontend::public_call_summary::typed::{
+        PermissionTarget,
+        guard::{IdentityKind, ProjectionCongruence},
+    };
+    use crate::compiler_frontend::tests::hir_fixture_support::ImportedCallFixture;
+    use std::convert::Infallible;
+
+    let fixture = ImportedCallFixture::new(
+        "$export\nItem = |text String|\n$export\nHolder = |item Item, other Item|\n\
+         $export\neffect |holder ~Holder, incoming Item|:\n    ~holder.item = incoming\n;\n",
+    );
+    let effect = function(&fixture.donor, "effect");
+    let donor = cold(&fixture.donor);
+    let relay = fixture.lower_relay(
+        effect,
+        donor.analysis.public_call_summaries[&effect].clone(),
+        r#"
+@donor Item, Holder, effect
+Outer = |inner Holder|
+write_below |holder ~Holder, incoming Item, left Item, outer ~Outer, marker String, watch ~Item|:
+    ~holder.item.text = marker
+    effect(~holder, incoming)
+;
+"#,
+    );
+    let report = cold(&relay);
+    let summary = &report.analysis.public_call_summaries[&function(&relay, "write_below")];
+    let facts = summary.return_alias.facts().expect("known relay transfer");
+    let port =
+        |coordinate| PortId(facts.ports.iter().position(|p| *p == coordinate).unwrap() as u32);
+    let [first, second] = [CallField::Field(0), CallField::Field(1)];
+    let [left, right] = [first, second].map(|field| {
+        port(EntryPort::Value {
+            parameter: 0,
+            path: Box::new([field]),
+        })
     });
+    let written = PermissionTarget::Cell(port(EntryPort::Edge(left, first)));
+    let sibling = PermissionTarget::Cell(port(EntryPort::Edge(right, first)));
     let congruence = ProjectionCongruence::new(&facts.ports);
-    let mut admitted = 0;
+    let equal = Predicate::Equal(IdentityKind::Allocation, left, right);
+    let basis = facts
+        .permissions
+        .iter()
+        .filter(|requirement| requirement.target == written)
+        .filter_map(|requirement| congruence.close(requirement.guard.literals()))
+        .find(|basis| basis.meaning(equal) == Some(true))
+        .expect("the written edge is an exact permission target even when the siblings are equal");
+
+    let mut checked = false;
     facts
         .success
         .visit_compatible(
             &congruence,
-            |test| Ok::<_, std::convert::Infallible>((test == equal).then_some(true)),
+            |test| Ok::<_, Infallible>(basis.meaning(test)),
             |path, product| {
-                if congruence
-                    .close(
-                        &path
-                            .iter()
-                            .copied()
-                            .chain([(equal, true)])
-                            .collect::<Vec<_>>(),
+                let mut presented = facts.clone();
+                presented.success =
+                    Lane::guarded(Guard::new(path.iter().copied()).unwrap(), product.clone());
+                presented.permissions.retain(|requirement| {
+                    requirement
+                        .guard
+                        .literals()
+                        .iter()
+                        .all(|&(test, truth)| basis.meaning(test) == Some(truth))
+                });
+                assert!(
+                    presented
+                        .permissions
+                        .iter()
+                        .any(|req| req.target == written)
+                );
+                assert!(
+                    presented
+                        .permissions
+                        .iter()
+                        .all(|req| req.target != sibling)
+                );
+                assert!(
+                    CallAllocationAdmission::new(
+                        &summary.parameters,
+                        Some(&presented),
+                        Some((Some(0), false)),
                     )
-                    .is_none()
-                {
-                    return Ok(());
-                }
-                let candidate = TypedCallAllocationFacts {
-                    ports: facts.ports.clone(),
-                    support_count: facts.support_count,
-                    success: Lane::guarded(guard.clone(), product.clone()),
-                    ..Default::default()
-                };
-                CallAllocationAdmission::new(
-                    &summary.parameters,
-                    Some(&seal),
-                    Some(&candidate),
-                    Some((Some(1), false)),
-                    None,
-                )
-                .expect("the extracted equal-arm store should match the authored source");
-                admitted += 1;
+                    .unwrap()
+                    .has_transfer()
+                );
+                checked = true;
                 Ok(())
             },
         )
         .unwrap();
-    assert_ne!(admitted, 0);
+    assert!(checked, "the equal sibling presentation can return");
 }
 
 fn retarget_generated_calls(

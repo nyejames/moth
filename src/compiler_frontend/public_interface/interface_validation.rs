@@ -1102,13 +1102,10 @@ impl CallSignature<'_> {
             unavailable: &unavailable,
         };
         increment_frontend_counter(FrontendCounter::BorrowAllocationPreflights);
-        let terminal = |parameter, ty: &_| layout.terminal_type_matches(parameter, ty);
         CallAllocationAdmission::new(
             &summary.parameters,
-            summary.allocation_declaration.as_ref(),
             summary.return_alias.facts(),
             Some((success, error)),
-            Some(&terminal),
         )?
         .transition(None)?;
         let facts = summary

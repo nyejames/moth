@@ -4,7 +4,7 @@
 //! supports. Independent local decisions compose by conjunction, not by
 //! widening their posts or by enumerating the product of their guard paths.
 
-use super::super::{allocation_error, sorted_subset, strictly_sorted};
+use super::super::{sorted_subset, strictly_sorted};
 use super::guard::{
     Guard, GuardFacts, IdentityKind, Literal, Predicate, ProjectionCongruence, Role,
 };
@@ -15,10 +15,7 @@ use super::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 #[cfg(feature = "benchmark_counters")]
-use crate::compiler_frontend::instrumentation::AuthoredCounter;
-use crate::compiler_frontend::instrumentation::{
-    FrontendCounter, add_frontend_counter, increment_frontend_counter,
-};
+use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -539,7 +536,7 @@ impl Lane {
         ports: &[EntryPort],
         congruence: &ProjectionCongruence,
     ) -> Vec<Self> {
-        if self == seen || reach_covers_with(seen, self, ports, congruence, false) {
+        if self == seen || reach_covers(seen, self, ports, congruence) {
             return Vec::new();
         }
         if matches!(seen, Self::Bottom) {
@@ -550,7 +547,7 @@ impl Lane {
         seen.visit_factors(|factor| {
             // A covered factor is already guaranteed by the prefix. A
             // refuted factor makes the entire remaining prefix new.
-            if reach_covers_with(factor, &prefix, ports, congruence, false) {
+            if reach_covers(factor, &prefix, ports, congruence) {
                 return;
             }
             let failed = factor.invert_reach();
@@ -561,7 +558,7 @@ impl Lane {
             } else {
                 prefix.append_reach(failed)
             };
-            if !reach_covers_with(&Self::Bottom, &fresh, ports, congruence, false) {
+            if !reach_covers(&Self::Bottom, &fresh, ports, congruence) {
                 difference.push(fresh);
             }
             prefix = prefix.append_reach(factor.clone());
@@ -577,7 +574,7 @@ impl Lane {
         if let Some(returns) = self.structural_reach() {
             return returns;
         }
-        !reach_covers_with(&Self::Bottom, self, ports, congruence, false)
+        !reach_covers(&Self::Bottom, self, ports, congruence)
     }
 
     fn invert_reach(&self) -> Self {
@@ -731,310 +728,6 @@ impl Lane {
         factors
     }
 
-    fn authored_factor_is_explicit(&self, decision: &mut impl FnMut()) -> bool {
-        fn tree(
-            lane: &Lane,
-            nodes: &mut BTreeSet<(Predicate, usize, usize)>,
-            decision: &mut impl FnMut(),
-        ) -> Option<usize> {
-            match lane {
-                Lane::Bottom => Some(0),
-                Lane::Returning(_) => Some(1),
-                Lane::Decision(test) => {
-                    decision();
-                    let key = (
-                        test.predicate,
-                        tree(&test.no, nodes, decision)?,
-                        tree(&test.yes, nodes, decision)?,
-                    );
-                    nodes.insert(key).then(|| nodes.len() + 1)
-                }
-                // The gateway rejects factors nested inside a decision.
-                Lane::Conjunction(_) | Lane::ReachPrefix(_) => Some(1),
-            }
-        }
-        tree(self, &mut BTreeSet::new(), decision).is_some()
-    }
-
-    /// Detect shared suffixes in an authored reach factor without expanding
-    /// them. Shape keys make eligibility independent of interner history.
-    pub(crate) fn has_shared_authored_paths(&self) -> bool {
-        fn shared(
-            lane: &Lane,
-            prefixes: &mut BTreeSet<*const ReachPrefix>,
-            decision: &mut impl FnMut(),
-        ) -> bool {
-            match lane {
-                Lane::Conjunction(factors) => factors
-                    .0
-                    .iter()
-                    .any(|factor| !factor.authored_factor_is_explicit(decision)),
-                Lane::ReachPrefix(prefix) => {
-                    !prefixes.insert(Arc::as_ptr(prefix))
-                        || shared(&prefix.earlier, prefixes, decision)
-                        || shared(&prefix.next, prefixes, decision)
-                }
-                lane => !lane.authored_factor_is_explicit(decision),
-            }
-        }
-
-        #[cfg(feature = "benchmark_counters")]
-        let mut decisions = 0;
-        let shared = shared(self, &mut BTreeSet::new(), &mut || {
-            #[cfg(feature = "benchmark_counters")]
-            {
-                decisions += 1;
-            }
-        });
-        #[cfg(feature = "benchmark_counters")]
-        add_frontend_counter(
-            FrontendCounter::BorrowAuthored(AuthoredCounter::GuardPathDecisions),
-            decisions,
-        );
-        shared
-    }
-
-    /// Widen a shared reach circuit without expanding it. Each explicit
-    /// conjunct stays a necessary condition; duplicate prefixes are
-    /// idempotent and a shared local decision is conservatively omitted.
-    pub(crate) fn explicit_reach_upper(&self) -> std::borrow::Cow<'_, Self> {
-        #[derive(Default)]
-        struct Factors {
-            prefixes: BTreeSet<*const ReachPrefix>,
-            conjunctions: BTreeSet<*const Lane>,
-            explicit: Vec<Lane>,
-            shared: bool,
-        }
-        impl Factors {
-            fn visit(&mut self, lane: &Lane) {
-                match lane {
-                    Lane::ReachPrefix(prefix) => {
-                        if self.prefixes.insert(Arc::as_ptr(prefix)) {
-                            self.visit(&prefix.earlier);
-                            self.visit(&prefix.next);
-                        } else {
-                            self.shared = true;
-                        }
-                    }
-                    Lane::Conjunction(factors) => {
-                        if self.conjunctions.insert(factors.0.as_ptr()) {
-                            for factor in factors.0.iter() {
-                                self.visit(factor);
-                            }
-                        }
-                    }
-                    Lane::Returning(_) => {}
-                    lane if lane.authored_factor_is_explicit(&mut || {}) => {
-                        self.explicit.push(lane.clone());
-                    }
-                    _ => self.shared = true,
-                }
-            }
-        }
-        if !self.is_conjunction() {
-            return if self.authored_factor_is_explicit(&mut || {}) {
-                std::borrow::Cow::Borrowed(self)
-            } else {
-                std::borrow::Cow::Owned(Self::Returning(Product::default()))
-            };
-        }
-        let mut factors = Factors::default();
-        factors.visit(self);
-        if factors.shared {
-            std::borrow::Cow::Owned(Self::compose_supports(factors.explicit))
-        } else {
-            std::borrow::Cow::Borrowed(self)
-        }
-    }
-
-    /// Check every incoming order edge before consulting its memoized shape.
-    /// Also check explicit factors, even when another factor is shared, and
-    /// return whether the entire condition has explicit proof paths.
-    pub(super) fn validate_authored_proof_shape(
-        &self,
-        valid_predicate: impl Fn(Predicate) -> bool,
-        mut check_explicit: impl FnMut(&Lane) -> Result<(), InfrastructureFailure>,
-    ) -> Result<bool, InfrastructureFailure> {
-        #[derive(Default)]
-        struct Shapes {
-            decisions: BTreeMap<*const Decision, usize>,
-            keys: BTreeMap<(Predicate, usize, usize), usize>,
-            factors: BTreeSet<*const Lane>,
-            prefixes: BTreeSet<*const ReachPrefix>,
-        }
-        impl Shapes {
-            fn factor(
-                &mut self,
-                lane: &Lane,
-                earlier: Option<Predicate>,
-                valid: &impl Fn(Predicate) -> bool,
-            ) -> Result<usize, InfrastructureFailure> {
-                match lane {
-                    Lane::Bottom => Ok(0),
-                    Lane::Returning(product) if product.components().is_empty() => Ok(1),
-                    Lane::Returning(_) => {
-                        Err(allocation_error("declared reach condition contains posts"))
-                    }
-                    Lane::Decision(test) => {
-                        let predicate = test.predicate;
-                        let invalid = || allocation_error("invalid typed guard decision");
-                        if earlier.is_some_and(|earlier| earlier >= predicate) {
-                            return Err(invalid());
-                        }
-                        let ptr = Arc::as_ptr(test);
-                        if let Some(&id) = self.decisions.get(&ptr) {
-                            return Ok(id);
-                        }
-                        if !valid(predicate) {
-                            return Err(invalid());
-                        }
-                        let no = self.factor(&test.no, Some(predicate), valid)?;
-                        let yes = self.factor(&test.yes, Some(predicate), valid)?;
-                        if no == yes {
-                            return Err(invalid());
-                        }
-                        let next = self.keys.len() + 2;
-                        let id = *self.keys.entry((predicate, no, yes)).or_insert(next);
-                        self.decisions.insert(ptr, id);
-                        Ok(id)
-                    }
-                    Lane::Conjunction(_) | Lane::ReachPrefix(_) => Err(allocation_error(
-                        "sealed proof requires explicit local guard paths",
-                    )),
-                }
-            }
-
-            fn check_factor(
-                &mut self,
-                lane: &Lane,
-                valid: &impl Fn(Predicate) -> bool,
-                check_explicit: &mut impl FnMut(&Lane) -> Result<(), InfrastructureFailure>,
-                explicit: &mut bool,
-            ) -> Result<(), InfrastructureFailure> {
-                self.factor(lane, None, valid)?;
-                if lane.authored_factor_is_explicit(&mut || {}) {
-                    check_explicit(lane)?;
-                } else {
-                    *explicit = false;
-                }
-                Ok(())
-            }
-
-            fn reach(
-                &mut self,
-                lane: &Lane,
-                valid: &impl Fn(Predicate) -> bool,
-                check_explicit: &mut impl FnMut(&Lane) -> Result<(), InfrastructureFailure>,
-                explicit: &mut bool,
-            ) -> Result<(), InfrastructureFailure> {
-                match lane {
-                    Lane::Conjunction(factors) => {
-                        if self.factors.insert(factors.0.as_ptr()) {
-                            for factor in factors.0.iter() {
-                                self.check_factor(factor, valid, check_explicit, explicit)?;
-                            }
-                        }
-                    }
-                    Lane::ReachPrefix(prefix) => {
-                        if self.prefixes.insert(Arc::as_ptr(prefix)) {
-                            self.reach(&prefix.earlier, valid, check_explicit, explicit)?;
-                            self.reach(&prefix.next, valid, check_explicit, explicit)?;
-                        } else {
-                            *explicit = false;
-                        }
-                    }
-                    lane => self.check_factor(lane, valid, check_explicit, explicit)?,
-                }
-                Ok(())
-            }
-        }
-        let mut explicit = true;
-        Shapes::default().reach(self, &valid_predicate, &mut check_explicit, &mut explicit)?;
-        Ok(explicit)
-    }
-
-    /// Preserve `Lane`'s structural order for proof prefixes without
-    /// comparing the subtrees of an already compared pair twice.
-    pub(super) fn compare_proof_prefixes(&self, other: &Self) -> Ordering {
-        fn variant(lane: &Lane) -> u8 {
-            match lane {
-                Lane::Bottom => 0,
-                Lane::Returning(_) => 1,
-                Lane::Decision(_) => 2,
-                Lane::Conjunction(_) => 3,
-                Lane::ReachPrefix(_) => 4,
-            }
-        }
-        fn compare(
-            left: &Lane,
-            right: &Lane,
-            seen: &mut BTreeSet<(*const Lane, *const Lane)>,
-        ) -> Ordering {
-            if std::ptr::eq(left, right) || !seen.insert((left, right)) {
-                // A non-equal pair would already have ended the comparison.
-                return Ordering::Equal;
-            }
-            match (left, right) {
-                (Lane::Decision(left), Lane::Decision(right)) => left
-                    .predicate
-                    .cmp(&right.predicate)
-                    .then_with(|| compare(&left.no, &right.no, seen))
-                    .then_with(|| compare(&left.yes, &right.yes, seen)),
-                (Lane::Conjunction(left), Lane::Conjunction(right)) => left
-                    .0
-                    .iter()
-                    .zip(right.0.iter())
-                    .map(|(left, right)| compare(left, right, seen))
-                    .find(|order| !order.is_eq())
-                    .unwrap_or_else(|| left.0.len().cmp(&right.0.len())),
-                (Lane::ReachPrefix(left), Lane::ReachPrefix(right)) => {
-                    compare(&left.next, &right.next, seen)
-                        .then_with(|| compare(&left.earlier, &right.earlier, seen))
-                }
-                (Lane::Returning(left), Lane::Returning(right)) => left.cmp(right),
-                _ => variant(left).cmp(&variant(right)),
-            }
-        }
-        compare(self, other, &mut BTreeSet::new())
-    }
-
-    /// A seal supplies explicit proof paths, not a circuit whose expansion
-    /// can be exponential. Sharing between separate factors is harmless.
-    pub(super) fn check_explicit_proof(&self) -> Result<(), InfrastructureFailure> {
-        fn factor(lane: &Lane, seen: &mut BTreeSet<*const Decision>) -> bool {
-            match lane {
-                Lane::Bottom | Lane::Returning(_) => true,
-                Lane::Decision(test) => {
-                    seen.insert(Arc::as_ptr(test))
-                        && factor(&test.no, seen)
-                        && factor(&test.yes, seen)
-                }
-                Lane::Conjunction(_) | Lane::ReachPrefix(_) => false,
-            }
-        }
-        fn walk(lane: &Lane, prefixes: &mut BTreeSet<*const ReachPrefix>) -> bool {
-            match lane {
-                Lane::Conjunction(factors) => factors
-                    .0
-                    .iter()
-                    .all(|arm| factor(arm, &mut BTreeSet::new())),
-                Lane::ReachPrefix(prefix) => {
-                    prefixes.insert(Arc::as_ptr(prefix))
-                        && walk(&prefix.earlier, prefixes)
-                        && walk(&prefix.next, prefixes)
-                }
-                lane => factor(lane, &mut BTreeSet::new()),
-            }
-        }
-        if walk(self, &mut BTreeSet::new()) {
-            Ok(())
-        } else {
-            Err(allocation_error(
-                "sealed proof requires explicit local guard paths",
-            ))
-        }
-    }
-
     pub(super) fn product(&self) -> Option<&Product> {
         match self {
             Self::Returning(product) => Some(product),
@@ -1176,38 +869,6 @@ fn structural_reach_requires_both_guard_arms_to_agree() {
     assert_eq!(Lane::Bottom.structural_reach(), Some(false));
 }
 
-#[cfg(test)]
-pub(crate) fn stacked_guard_diamonds(width: u32) -> Lane {
-    let choose = |port, no, yes| {
-        Lane::Decision(Arc::new(Decision {
-            predicate: Predicate::Writable(PortId(port)),
-            no,
-            yes,
-        }))
-    };
-    let mut suffix = Lane::Returning(Product::default());
-    for level in (0..width).rev() {
-        suffix = choose(
-            2 * level,
-            choose(2 * level + 1, suffix.clone(), Lane::Bottom),
-            choose(2 * level + 1, Lane::Bottom, suffix),
-        );
-    }
-    suffix
-}
-
-#[test]
-fn authored_shared_suffixes_are_classified_without_guard_expansion() {
-    for width in [4, 8, 12, 16] {
-        let suffix = stacked_guard_diamonds(width);
-        assert!(
-            suffix.has_shared_authored_paths(),
-            "{width} stacked diamonds"
-        );
-        assert!(suffix.check_explicit_proof().is_err());
-    }
-}
-
 fn join_lanes(
     left: &Lane,
     right: &Lane,
@@ -1223,7 +884,7 @@ fn join_lanes(
     };
     if let Predicate::Role(port, _) = predicate {
         // All role tests for this wrapper precede the remaining predicates.
-        // Seal its three feasible arms in one fixed two-test basis.
+        // Encode its three feasible arms in one fixed two-test basis.
         let arm = |role| (left.role_arm(port, role), right.role_arm(port, role));
         let same = |(a, b): (&Lane, &Lane), (c, d): (&Lane, &Lane)| {
             std::ptr::eq(a, c) && std::ptr::eq(b, d)
@@ -1431,99 +1092,6 @@ impl<'lane> DecisionCursor<'lane> {
         Ok(())
     }
 
-    /// Required cubes are premises; at most one explicitly authored factor
-    /// supplies the remaining paths. A free test in a required factor makes
-    /// the certificate incomplete. Optional conditions can only lose
-    /// authority at such a test. Never expand the product of factor paths.
-    pub(super) fn walk_sealed(
-        &self,
-        congruence: &ProjectionCongruence,
-        required: usize,
-        visit: &mut impl FnMut(
-            &[Literal],
-            &[&'lane Lane],
-            &GuardFacts,
-        ) -> Result<(), InfrastructureFailure>,
-    ) -> Result<(), InfrastructureFailure> {
-        fn cube(mut lane: &Lane, path: &mut Vec<Literal>) -> bool {
-            let start = path.len();
-            while let Lane::Decision(test) = lane {
-                let (truth, next) = match (&test.no, &test.yes) {
-                    (Lane::Bottom, yes) => (true, yes),
-                    (no, Lane::Bottom) => (false, no),
-                    _ => {
-                        path.truncate(start);
-                        return false;
-                    }
-                };
-                path.push((test.predicate, truth));
-                lane = next;
-            }
-            true
-        }
-
-        fn project<'lane>(mut lane: &'lane Lane, facts: &GuardFacts) -> Option<&'lane Lane> {
-            while let Lane::Decision(test) = lane {
-                let truth = facts.meaning(test.predicate)?;
-                lane = if truth { &test.yes } else { &test.no };
-            }
-            Some(lane)
-        }
-
-        if self.bottom(required) {
-            return Ok(());
-        }
-        let mut path = Vec::new();
-        let mut pivot = None;
-        for (index, &lane) in self.lanes.iter().enumerate() {
-            if index < required && cube(lane, &mut path) {
-                continue;
-            }
-            if lane.head().is_none() {
-                continue;
-            }
-            let mut nodes = 0;
-            let _: Result<(), std::convert::Infallible> = lane.visit_nodes(
-                &mut nodes,
-                |nodes, _| {
-                    *nodes += 1;
-                    Ok(())
-                },
-                |_, _, _| Ok(()),
-            );
-            let rank = (index < required, nodes);
-            if pivot.is_none_or(|(best, _)| rank > best) {
-                pivot = Some((rank, lane));
-            }
-        }
-        let mut leaves = Vec::with_capacity(self.lanes.len());
-        let mut at_leaf = |path: &[Literal], _: &[&Lane], facts: &GuardFacts| {
-            leaves.clear();
-            let mut incomplete = false;
-            for (index, &lane) in self.lanes.iter().enumerate() {
-                increment_frontend_counter(FrontendCounter::BorrowAllocationFactorVisits);
-                let leaf = project(lane, facts);
-                if index < required {
-                    if matches!(leaf, Some(Lane::Bottom)) {
-                        return Ok(());
-                    }
-                    incomplete |= leaf.is_none();
-                }
-                leaves.push(leaf.unwrap_or(&Lane::Bottom));
-            }
-            if incomplete {
-                return Err(allocation_error("sealed proof needs a joint guard factor"));
-            }
-            visit(path, &leaves, facts)
-        };
-        DecisionCursor::new(pivot.into_iter().map(|(_, lane)| lane)).walk(
-            congruence,
-            0,
-            &mut path,
-            &mut |_| Ok(None),
-            &mut at_leaf,
-        )
-    }
     pub(super) fn can_return(&mut self, congruence: &ProjectionCongruence) -> bool {
         self.walk(
             congruence,
@@ -1584,35 +1152,6 @@ pub(super) fn align_factors(
     factors: &[&Lane],
     schema: Option<(&[EntryPort], &ProjectionCongruence)>,
 ) -> Vec<Vec<usize>> {
-    align_observations(factors, schema, None, false)
-}
-
-pub(super) fn align_sealed_factors(
-    factors: &[&Lane],
-    schema: (&[EntryPort], &ProjectionCongruence),
-) -> Vec<Vec<usize>> {
-    align_observations(factors, Some(schema), None, true)
-}
-
-/// The trailing group member is a borrowed post observation, not a factor
-/// that must be combined with the guard groups during shape validation.
-pub(super) fn post_incidence(
-    factors: &[&Lane],
-    schema: (&[EntryPort], &ProjectionCongruence),
-    post: &Post,
-) -> Vec<usize> {
-    align_observations(factors, Some(schema), Some(post), true)
-        .into_iter()
-        .find(|group| group.last() == Some(&factors.len()))
-        .expect("the post has an incidence group")
-}
-
-fn align_observations(
-    factors: &[&Lane],
-    schema: Option<(&[EntryPort], &ProjectionCongruence)>,
-    observed_post: Option<&Post>,
-    sealed: bool,
-) -> Vec<Vec<usize>> {
     let ports = schema.map(|(ports, _)| ports);
     fn root(parents: &mut [usize], mut index: usize) -> usize {
         while parents[index] != index {
@@ -1628,15 +1167,12 @@ fn align_observations(
         parents[a.max(b)] = a.min(b);
     }
 
-    let count = factors.len() + usize::from(observed_post.is_some());
-    if sealed {
-        add_frontend_counter(FrontendCounter::BorrowAllocationFactorVisits, count);
-    }
+    let count = factors.len();
     let mut parents: Vec<_> = (0..count).collect();
     let mut owners = BTreeMap::new();
     let mut equality_owners = BTreeMap::new();
     let mut routes = Vec::new();
-    for index in 0..count {
+    for (index, lane) in factors.iter().enumerate() {
         let own = |key| {
             if let Some(other) = owners.insert(key, index) {
                 connect(&mut parents, index, other);
@@ -1699,44 +1235,40 @@ fn align_observations(
             }
         };
         let mut state = (own, FactorRoutes::default());
-        if let Some(lane) = factors.get(index) {
-            let _: Result<(), std::convert::Infallible> = lane.visit_nodes(
-                &mut state,
-                |(own, routes), test| {
-                    test.visit_ports(&mut |port| visit_port(port, own));
-                    if ports.is_some()
-                        && let Predicate::Equal(
-                            kind @ (IdentityKind::Allocation | IdentityKind::Cell),
-                            a,
-                            b,
-                        ) = test
-                    {
-                        for port in [a, b] {
-                            // Endpoint ownership already connects all tests
-                            // of this endpoint; one owner represents them all.
-                            equality_owners.insert((kind, port), index);
-                        }
-                        if kind == IdentityKind::Allocation {
-                            routes.equalities.extend([a, b]);
+        let _: Result<(), std::convert::Infallible> = lane.visit_nodes(
+            &mut state,
+            |(own, routes), test| {
+                test.visit_ports(&mut |port| visit_port(port, own));
+                if ports.is_some()
+                    && let Predicate::Equal(
+                        kind @ (IdentityKind::Allocation | IdentityKind::Cell),
+                        a,
+                        b,
+                    ) = test
+                {
+                    for port in [a, b] {
+                        // Endpoint ownership already connects all tests
+                        // of this endpoint; one owner represents them all.
+                        equality_owners.insert((kind, port), index);
+                    }
+                    if kind == IdentityKind::Allocation {
+                        routes.equalities.extend([a, b]);
+                    }
+                }
+                Ok(())
+            },
+            |(own, routes), _, product| {
+                if ports.is_some() {
+                    for component in product.components() {
+                        own(FactorKey::Support(component.support));
+                        for post in &component.alternatives {
+                            visit_post(own, routes, post);
                         }
                     }
-                    Ok(())
-                },
-                |(own, routes), _, product| {
-                    if ports.is_some() {
-                        for component in product.components() {
-                            own(FactorKey::Support(component.support));
-                            for post in &component.alternatives {
-                                visit_post(own, routes, post);
-                            }
-                        }
-                    }
-                    Ok(())
-                },
-            );
-        } else if let Some(post) = observed_post {
-            visit_post(&mut state.0, &mut state.1, post);
-        }
+                }
+                Ok(())
+            },
+        );
         if ports.is_some() {
             routes.push(state.1);
         }
@@ -1836,12 +1368,11 @@ fn contains_factored(
     })
 }
 
-pub(super) fn permission_covers<'a>(
+fn permission_covers<'a>(
     lower: &'a PermissionRequirement,
     upper: impl Iterator<Item = &'a PermissionRequirement> + Clone,
     ports: &[EntryPort],
     congruence: &ProjectionCongruence,
-    sealed: bool,
 ) -> bool {
     if upper.clone().next().is_none() && lower.prefix.is_none() {
         return congruence.close(lower.guard.literals()).is_none();
@@ -1871,31 +1402,14 @@ pub(super) fn permission_covers<'a>(
         }
     }
 
-    condition_clauses_cover(
-        &factors,
-        &clauses,
-        guards.len() - 1,
-        ports,
-        congruence,
-        sealed,
-    )
+    condition_clauses_cover(&factors, &clauses, guards.len() - 1, ports, congruence)
 }
 
-pub(super) fn reach_covers(
+fn reach_covers(
     upper: &Lane,
     lower: &Lane,
     ports: &[EntryPort],
     congruence: &ProjectionCongruence,
-) -> bool {
-    reach_covers_with(upper, lower, ports, congruence, true)
-}
-
-fn reach_covers_with(
-    upper: &Lane,
-    lower: &Lane,
-    ports: &[EntryPort],
-    congruence: &ProjectionCongruence,
-    sealed: bool,
 ) -> bool {
     if upper.structural_reach() == Some(true) || matches!(lower, Lane::Bottom) {
         return true;
@@ -1905,7 +1419,7 @@ fn reach_covers_with(
     upper.visit_factors(|factor| factors.push(factor));
     let mut clauses = vec![0; factors.len()];
     clauses[lower_count..].fill(1);
-    condition_clauses_cover(&factors, &clauses, 1, ports, congruence, sealed)
+    condition_clauses_cover(&factors, &clauses, 1, ports, congruence)
 }
 
 fn condition_clauses_cover(
@@ -1914,10 +1428,9 @@ fn condition_clauses_cover(
     upper_count: usize,
     ports: &[EntryPort],
     congruence: &ProjectionCongruence,
-    sealed: bool,
 ) -> bool {
     let mut coverage = ClauseCoverage::new(upper_count);
-    for group in align_observations(factors, Some((ports, congruence)), None, sealed) {
+    for group in align_factors(factors, Some((ports, congruence))) {
         let lower_count = group.partition_point(|&index| clauses[index] == 0);
         let mut cursor = DecisionCursor::new(group.iter().map(|&index| factors[index]));
         let mut masks: Vec<Vec<usize>> = Vec::new();
@@ -1929,63 +1442,45 @@ fn condition_clauses_cover(
                 .map(|(&index, _)| clauses[index] - 1)
                 .collect();
             failed.dedup(); // The factors of each clause are contiguous.
-            record_failure(&mut masks, failed, sealed);
+            // A larger failure set subsumes a smaller one.
+            if !masks.iter().any(|mask| sorted_subset(&failed, mask)) {
+                masks.retain(|mask| !sorted_subset(mask, &failed));
+                masks.push(failed);
+            }
             Ok(())
         };
-        let walked = if sealed {
-            cursor.walk_sealed(congruence, lower_count, &mut visit)
-        } else {
-            cursor.walk(
-                congruence,
-                lower_count,
-                &mut Vec::new(),
-                &mut |_| Ok(None),
-                &mut visit,
-            )
-        };
-        if walked.is_err() {
-            return false;
-        }
+        let _: Result<(), std::convert::Infallible> = cursor.walk(
+            congruence,
+            lower_count,
+            &mut Vec::new(),
+            &mut |_| Ok(None),
+            &mut visit,
+        );
         if masks.is_empty() {
             return true; // This group makes the lower permission unreachable.
         }
         coverage.add_group(masks);
     }
-    if sealed {
-        coverage.covers_certificate()
-    } else {
-        coverage.covers_exact_transfer()
-    }
-}
-
-/// In exact coverage a larger failure set subsumes a smaller one. The sealed
-/// certificate needs no pairwise mask search; its worst case is a linear scan.
-fn record_failure(masks: &mut Vec<Vec<usize>>, failed: Vec<usize>, sealed: bool) {
-    if sealed {
-        masks.push(failed);
-    } else if !masks.iter().any(|mask| sorted_subset(&failed, mask)) {
-        masks.retain(|mask| !sorted_subset(mask, &failed));
-        masks.push(failed);
-    }
+    coverage.covers_exact_transfer()
 }
 
 /// Every feasible presentation must leave at least one common clause.
 /// Independent groups with just one maximal failure set only mark the clauses
 /// they can disprove, without copying the entire survivor set for each group.
-pub(super) struct ClauseCoverage {
+struct ClauseCoverage {
     failed: Vec<bool>,
     choices: Vec<Vec<Vec<usize>>>,
 }
 
 impl ClauseCoverage {
-    pub(super) fn new(clauses: usize) -> Self {
+    fn new(clauses: usize) -> Self {
         Self {
             failed: vec![false; clauses],
             choices: Vec::new(),
         }
     }
 
-    pub(super) fn add_group(&mut self, mut masks: Vec<Vec<usize>>) {
+    fn add_group(&mut self, mut masks: Vec<Vec<usize>>) {
         debug_assert!(!masks.is_empty());
         if masks.len() == 1 {
             for clause in masks.pop().expect("one maximal failure mask") {
@@ -1996,68 +1491,6 @@ impl ClauseCoverage {
         }
     }
 
-    /// Coverage by an arbitrary union of conjunctive witnesses is DNF
-    /// tautology. A seal instead proves coverage in one obligation group:
-    /// each of its cases keeps a *complete* witness that every other group
-    /// always keeps. A universally surviving witness also suffices. This
-    /// scans each represented failed-ID entry at most twice, never forming
-    /// a new survivor state for a combination of cases.
-    pub(super) fn covers_certificate(self) -> bool {
-        const EXCLUDED: usize = usize::MAX;
-        if self.choices.is_empty() {
-            let survivor = self.failed.iter().position(|&failed| !failed);
-            add_frontend_counter(
-                FrontendCounter::BorrowAllocationJointBranches,
-                survivor.map_or(self.failed.len(), |index| index + 1),
-            );
-            return survivor.is_some();
-        }
-        let mut threat: Vec<_> = self
-            .failed
-            .into_iter()
-            .map(|failed| failed.then_some(EXCLUDED))
-            .collect();
-        add_frontend_counter(FrontendCounter::BorrowAllocationJointBranches, threat.len());
-        for (group, masks) in self.choices.iter().enumerate() {
-            for mask in masks {
-                add_frontend_counter(FrontendCounter::BorrowAllocationJointBranches, mask.len());
-                for &clause in mask {
-                    let owner = &mut threat[clause];
-                    *owner = Some(if owner.is_none_or(|earlier| earlier == group) {
-                        group
-                    } else {
-                        EXCLUDED
-                    });
-                }
-            }
-        }
-        let mut exclusive = vec![0; self.choices.len()];
-        for group in threat.iter() {
-            let Some(group) = *group else { return true };
-            if group != EXCLUDED {
-                exclusive[group] += 1;
-            }
-        }
-        self.choices
-            .into_iter()
-            .zip(exclusive)
-            .enumerate()
-            .any(|(group, (masks, count))| {
-                count != 0
-                    && masks.iter().all(|mask| {
-                        add_frontend_counter(
-                            FrontendCounter::BorrowAllocationJointBranches,
-                            mask.len() + 1,
-                        );
-                        mask.iter()
-                            .filter(|&&clause| threat[clause] == Some(group))
-                            .count()
-                            < count
-                    })
-            })
-    }
-
-    // Retained transfer containment is still exact and is not seal admission.
     fn covers_exact_transfer(self) -> bool {
         if self.choices.is_empty() {
             return self.failed.iter().any(|&failed| !failed);
@@ -2138,7 +1571,6 @@ impl TypedCallAllocationFacts {
                 candidates[..count].iter(),
                 &self.ports,
                 congruence,
-                false,
             )
         })
     }
@@ -2152,13 +1584,7 @@ impl TypedCallAllocationFacts {
         let congruence = ProjectionCongruence::new(&self.ports);
         let schema = Some((&self.ports[..], &congruence));
         self.permissions.iter().all(|requirement| {
-            permission_covers(
-                requirement,
-                std::iter::empty(),
-                &self.ports,
-                &congruence,
-                false,
-            )
+            permission_covers(requirement, std::iter::empty(), &self.ports, &congruence)
         }) && !self.success.can_return_in(schema)
             && !self.error.can_return_in(schema)
     }

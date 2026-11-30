@@ -6,13 +6,13 @@ mod tests;
 
 use super::super::roots::RootSet;
 use super::super::{
-    BorrowState, CapturedRoutes, Coverage, CutKey, DependencySet, Init, LocalState, SmallSet,
-    StoredValue, ValueKind, index_roots, normalize_stored_values, stored_value_kind,
+    BorrowState, CapturedRoutes, Coverage, DependencySet, Init, LocalState, SmallSet, StoredValue,
+    ValueKind, index_roots, normalize_stored_values, stored_value_kind,
 };
 use super::identity::{AllocBase, AllocId, AllocTable, CellId, FieldKey, WrapperAge, WrapperId};
-use super::places::{AddressSet, CapturedBindingRoutes, HolderViews};
+use super::places::{AddressSet, HolderViews};
 use super::publication::{PublicationCarriers, Replacement, StoreReceipt};
-use super::{AllocationLayer, BindingAlternative, BindingCuts, index_base_rows};
+use super::{AllocationLayer, index_base_rows};
 use crate::compiler_frontend::analysis::borrow_checker::types::LocalMode;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use rustc_hash::FxHashSet;
@@ -148,11 +148,6 @@ pub(in super::super::super) struct BoundaryBinding<'a> {
     pub alternatives: &'a [BindingAlt],
     pub coverage: Coverage,
     pub routes: &'a [(CellId, DependencySet)],
-}
-
-pub(in super::super::super) enum BindingReplacement {
-    Known(Replacement),
-    Opaque(CutKey),
 }
 
 /// Read-only access to binding role, route evidence and projected addresses.
@@ -597,11 +592,6 @@ impl BorrowState {
     }
 
     pub(super) fn remove_wrapper_row(&mut self, wrapper: WrapperId) {
-        if let Some(authored) = self.layer.extras.authored_mut() {
-            authored.binding_cuts.remove(&wrapper);
-            authored.cells.remove(&CellId::Slot(wrapper));
-            authored.cell_writers.remove(&CellId::Slot(wrapper));
-        }
         if let Ok(index) = self
             .layer
             .wrappers
@@ -713,42 +703,19 @@ impl BorrowState {
         wrapper: WrapperId,
         alts: SmallSet<BindingAlt>,
         coverage: Coverage,
-        captured: CapturedBindingRoutes,
-        replacement: BindingReplacement,
+        routes: CapturedRoutes,
+        replacement: Replacement,
         route_roots: Option<RootSet>,
     ) -> PublicationCarriers {
-        let CapturedBindingRoutes {
-            loans: routes,
-            holder_views,
-        } = captured;
         let mut receipt = PublicationCarriers::default();
         let cell = CellId::Slot(wrapper);
-        let exact = matches!(replacement, BindingReplacement::Known(Replacement::Must))
-            && wrapper.is_singleton();
-        if let Some(authored) = self.layer.extras.authored_mut() {
-            match replacement {
-                BindingReplacement::Opaque(key) => self.record_binding_cut(wrapper, key),
-                BindingReplacement::Known(_) if exact => {
-                    authored.binding_cuts.remove(&wrapper);
-                }
-                BindingReplacement::Known(_) => {
-                    let incoming = BoundaryBinding {
-                        alternatives: alts.as_slice(),
-                        coverage,
-                        routes: &routes,
-                    };
-                    self.record_weak_binding(wrapper, incoming);
-                }
-            }
-        }
+        let exact = replacement == Replacement::Must && wrapper.is_singleton();
         receipt.record_routes(wrapper, self.retained_value_routes(wrapper), &routes, exact);
-        let holder_views = holder_views.unwrap_or_else(|| {
-            HolderViews::for_projection(
-                alts.as_slice()
-                    .iter()
-                    .any(|alt| matches!(alt.target, BindingTarget::Projected(..))),
-            )
-        });
+        let holder_views = HolderViews::for_projection(
+            alts.as_slice()
+                .iter()
+                .any(|alt| matches!(alt.target, BindingTarget::Projected(..))),
+        );
         let mut row = BindingRow {
             wrapper,
             alts,
@@ -786,26 +753,6 @@ impl BorrowState {
         }
         self.put_binding_row(row);
         receipt
-    }
-
-    fn record_weak_binding(&mut self, wrapper: WrapperId, incoming: BoundaryBinding<'_>) {
-        let old = self
-            .binding_alternatives(wrapper)
-            .is_empty()
-            .then(|| self.boundary_binding(wrapper));
-        if old.as_ref() == Some(&incoming) {
-            return;
-        }
-        let old = old.map(BindingAlternative::exact);
-        let rows = self
-            .layer
-            .extras
-            .authored_mut()
-            .unwrap()
-            .binding_cuts
-            .entry(wrapper)
-            .or_insert_with(|| BindingCuts(vec![old.expect("existing binding snapshot")]));
-        rows.insert(BindingAlternative::exact(incoming));
     }
 
     /// Rebuild the must derivation through actual wrappers after the whole prefix
@@ -855,49 +802,6 @@ impl BorrowState {
             return receipt;
         };
         let wrapper = row.wrapper;
-        if let Some(cuts) = self
-            .layer
-            .extras
-            .authored_mut()
-            .and_then(|authored| authored.binding_cuts.get_mut(&wrapper))
-        {
-            let prefix = BindingAlternative::exact(BoundaryBinding {
-                alternatives: row.alts.as_slice(),
-                coverage: row.coverage,
-                routes: &row.routes,
-            })
-            .prefix;
-            let mut changed = false;
-            for index in 0..cuts.0.len() {
-                let alternative = &mut cuts.0[index];
-                let alts = alternative.prefix.alternatives.as_slice();
-                let has_slot = alts.contains(&OWN_SLOT);
-                if !preserve_slot && alts == [OWN_SLOT] {
-                    alternative.prefix = prefix.clone();
-                } else if has_slot || !alternative.keys.as_slice().is_empty() {
-                    // A cut can introduce a slot even when its exact prefix
-                    // is an alias. The alias writes through; its slot peer
-                    // acquires this route without losing the cut.
-                    if has_slot && !preserve_slot {
-                        alternative.prefix.alternatives = SmallSet::from_iter(
-                            alts.iter().copied().filter(|alt| *alt != OWN_SLOT),
-                        );
-                    }
-                    let keys = alternative.keys.clone();
-                    cuts.0.push(BindingAlternative {
-                        prefix: prefix.clone(),
-                        keys,
-                    });
-                } else {
-                    continue;
-                }
-                changed = true;
-            }
-            if changed && cuts.0.len() > 1 {
-                cuts.0.sort_unstable();
-                cuts.0.dedup();
-            }
-        }
         receipt.record_routes(
             wrapper,
             self.retained_value_routes(wrapper),
@@ -932,11 +836,6 @@ impl BorrowState {
             let cell = CellId::Slot(wrapper);
             receipt.record(cell, self.layer.contents(cell), cell, &[], true);
             self.clear_slot_payload(wrapper);
-            if let Some(authored) = self.layer.extras.authored_mut() {
-                authored
-                    .cell_writers
-                    .insert(cell, super::CellWriter::Replace);
-            }
             self.set_local_value_roots(local, roots);
         }
         self.put_binding_row(row);
@@ -1025,10 +924,6 @@ impl BorrowState {
 
     pub(super) fn clear_slot_payload(&mut self, slot: WrapperId) {
         self.clear_slot_allocation(slot);
-        if let Some(authored) = self.layer.extras.authored_mut() {
-            authored.cells.remove(&CellId::Slot(slot));
-            authored.cell_writers.remove(&CellId::Slot(slot));
-        }
         if !self.layer.contents.is_empty() {
             self.layer.set_contents(CellId::Slot(slot), Vec::new());
         }

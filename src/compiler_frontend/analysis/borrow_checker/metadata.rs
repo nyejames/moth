@@ -34,7 +34,6 @@ use crate::compiler_frontend::hir::utils::{for_each_terminator_target, terminato
 use crate::compiler_frontend::instrumentation::{
     FrontendCounter, add_frontend_counter, frontend_counters_active,
 };
-use crate::compiler_frontend::public_call_summary::typed::validation::Layout;
 use crate::compiler_frontend::public_call_summary::{
     CallAllocationAdmission, FunctionReturnAliasSummary, PublicCallMutationEffect,
     PublicCallParameterAccess, PublicCallParameterSummary, PublicCallSummary,
@@ -335,9 +334,6 @@ impl BorrowMetadataCache {
             checker,
             rebuilding.iter().copied(),
             &mut self.indices,
-            // No production consumer requests authored evidence until the
-            // graph installs seals. Build only the structural descriptor.
-            false,
         )
         .and_then(|()| {
             for &position in rebuilding {
@@ -563,7 +559,6 @@ impl<'a> BorrowChecker<'a> {
                 PublicCallSummary {
                     parameters,
                     return_alias: FunctionReturnAliasSummary::Pending,
-                    allocation_declaration: None,
                     escapes_builtin_failure: false,
                     uses_fast_semantics: false,
                     may_trap: false,
@@ -681,18 +676,15 @@ impl<'a> BorrowChecker<'a> {
             let prior = previous.return_alias.facts();
             let returns = function.return_contract.ordinary();
             let layout = self.local_allocation_layout(function);
-            let terminal = |parameter, ty: &_| layout.terminal_type_matches(parameter, ty);
             #[cfg(feature = "benchmark_counters")]
             add_frontend_counter(FrontendCounter::BorrowAllocationPreflights, 1);
             let admission = CallAllocationAdmission::new(
                 &previous.parameters,
-                previous.allocation_declaration.as_ref(),
                 Some(&facts),
                 Some((
                     returns.map(|returns| returns.success().len()),
                     returns.and_then(|returns| returns.error()).is_some(),
                 )),
-                Some(&terminal),
             )?;
             if admission.transition(Some(previous))? == PublicCallSummaryTransition::Unchanged {
                 continue;
@@ -1029,7 +1021,7 @@ impl<'a> BorrowChecker<'a> {
                 max_use_order.len(),
             );
             let mut liveness = BlockLiveness::new(local_ids.len());
-            let mut indexed_loads = index.map(|index| index.authored_loads(*block_id));
+            let mut indexed_loads = index.map(|index| index.indexed_loads(*block_id));
 
             for statement in &block.statements {
                 // WHAT: assign a deterministic ordinal key for this statement.

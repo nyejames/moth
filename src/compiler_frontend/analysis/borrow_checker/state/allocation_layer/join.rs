@@ -5,24 +5,20 @@
 mod tests;
 
 use super::super::{
-    BorrowState, Coverage, HeldOperandRow, ValueAlternatives, ViewedValue, compact_alternatives,
+    BorrowState, Coverage, HeldOperandRow, ValueAlternatives, compact_alternatives,
     merge_alternatives,
 };
+use super::AllocationLayer;
 use super::bindings::{BindingRow, OWN_SLOT};
 use super::graph::Edge;
-use super::identity::{CellId, WrapperAge, WrapperId, is_call_view_base};
-use super::publication::{Observation, capture_occurrences, normalize_observation};
+use super::identity::{CellId, WrapperAge, is_call_view_base};
+use super::publication::{Observation, normalize_observation};
 use super::sharing::SharingLayer;
-use super::{AllocationLayer, BindingAlternative, BindingCuts};
 use crate::compiler_frontend::analysis::borrow_checker::transfer::access::overlap::AccessFootprint;
 use std::collections::BTreeSet;
 
 impl AllocationLayer {
-    fn join_observations(
-        &mut self,
-        other: &Self,
-        mut merge: impl FnMut(&mut Observation, &Observation) -> bool,
-    ) -> bool {
+    fn join_observations(&mut self, other: &Self) -> bool {
         let table = self.table.borrow();
         let mut removed = Vec::new();
         let mut changed = false;
@@ -35,67 +31,8 @@ impl AllocationLayer {
             };
             if row != incoming {
                 Self::index_observation(&table, by_base, row, false);
-                changed |= merge(row, incoming);
+                changed |= merge_observation(row, incoming);
                 Self::index_observation(&table, by_base, row, true);
-            }
-            true
-        });
-        drop(table);
-        changed |= !removed.is_empty();
-        for local in removed {
-            self.remove_observation_routes(local);
-        }
-        changed
-    }
-    #[inline(never)]
-    fn join_authored_observations(&mut self, other: &Self) -> bool {
-        let mine = &mut self
-            .extras
-            .authored_mut()
-            .expect("authored replay")
-            .observations;
-        let theirs = &other.extras.authored().expect("same replay").observations;
-        if mine.is_empty() && theirs.is_empty() {
-            return self.join_observations(other, merge_observation);
-        }
-        let table = self.table.borrow();
-        let by_base = &mut self.observations_by_base;
-        let mut removed = Vec::new();
-        let mut changed = false;
-        self.observations.retain(|&local, row| {
-            let left = mine.get(&local).map_or(&[][..], Vec::as_slice);
-            let Some(incoming) = other.observation(local) else {
-                Self::index_observation(&table, by_base, row, false);
-                Self::index_observation_occurrences(&table, by_base, local, left, false);
-                mine.remove(&local);
-                removed.push(local);
-                return false;
-            };
-            let right = theirs.get(&local).map_or(&[][..], Vec::as_slice);
-            if row != incoming || left != right {
-                Self::index_observation(&table, by_base, row, false);
-                Self::index_observation_occurrences(&table, by_base, local, left, false);
-                if left != right {
-                    let mut merged: Vec<_> =
-                        capture_occurrences(&row.values, &row.alternatives, left)
-                            .chain(capture_occurrences(
-                                &incoming.values,
-                                &incoming.alternatives,
-                                right,
-                            ))
-                            .collect();
-                    merged.sort_unstable();
-                    merged.dedup();
-                    changed |= merged != left;
-                    mine.insert(local, merged);
-                }
-                if row != incoming {
-                    changed |= merge_observation(row, incoming);
-                }
-                Self::index_observation(&table, by_base, row, true);
-                if let Some(rows) = mine.get(&local) {
-                    Self::index_observation_occurrences(&table, by_base, local, rows, true);
-                }
             }
             true
         });
@@ -277,11 +214,6 @@ impl BorrowState {
             return false;
         }
         let mut changed = false;
-        if self.has_authored_occurrences() {
-            changed |= self.join_occurrence_cells(other);
-            changed |= self.join_binding_evidence(other);
-            changed |= self.join_cell_writers(other);
-        }
         changed |= self.join_sharing(other);
         if self.layer.contents != other.layer.contents {
             let mut cells: Vec<_> = self
@@ -389,140 +321,8 @@ impl BorrowState {
             }
         }
 
-        changed |= if self.has_authored_occurrences() {
-            self.layer.join_authored_observations(&other.layer)
-        } else {
-            self.layer
-                .join_observations(&other.layer, merge_observation)
-        };
+        changed |= self.layer.join_observations(&other.layer);
         changed
-    }
-
-    fn join_binding_evidence(&mut self, other: &Self) -> bool {
-        let mine = &self.layer.extras.authored().unwrap().binding_cuts;
-        let theirs = &other
-            .layer
-            .extras
-            .authored()
-            .expect("same replay")
-            .binding_cuts;
-        let mut wrappers: BTreeSet<_> = mine.keys().chain(theirs.keys()).copied().collect();
-        // Record divergent exact predecessors too: a later arrival can bring
-        // a cut after those predecessors have already joined.
-        if self.layer.wrappers != other.layer.wrappers {
-            wrappers.extend(
-                self.layer
-                    .wrappers
-                    .iter()
-                    .chain(&other.layer.wrappers)
-                    .map(|row| row.wrapper),
-            );
-        }
-        let mut changed = false;
-        for wrapper in wrappers {
-            changed |= self.join_binding_rows(wrapper, other);
-        }
-        changed
-    }
-
-    fn join_binding_rows(&mut self, wrapper: WrapperId, other: &Self) -> bool {
-        let left = self.binding_alternatives(wrapper);
-        let right = other.binding_alternatives(wrapper);
-        let left_prefix = left.is_empty().then(|| self.boundary_binding(wrapper));
-        let right_prefix = right.is_empty().then(|| other.boundary_binding(wrapper));
-        if left == right && left_prefix == right_prefix {
-            return false;
-        }
-        let left_prefix = left_prefix.map(BindingAlternative::exact);
-        let added_snapshot = left_prefix.is_some();
-        let rows = self
-            .layer
-            .extras
-            .authored_mut()
-            .unwrap()
-            .binding_cuts
-            .entry(wrapper)
-            .or_insert_with(|| BindingCuts(vec![left_prefix.expect("left binding snapshot")]));
-        let added_rows = if let Some(right_prefix) = right_prefix {
-            rows.insert(BindingAlternative::exact(right_prefix))
-        } else {
-            rows.join(right)
-        };
-        added_rows || added_snapshot
-    }
-
-    fn join_occurrence_cells(&mut self, other: &Self) -> bool {
-        let left = &self.layer.extras.authored().unwrap().cells;
-        let right = &other.layer.extras.authored().expect("same replay").cells;
-        if left == right {
-            return false;
-        }
-        let cells: BTreeSet<_> = left.keys().chain(right.keys()).copied().collect();
-        let joined = cells
-            .into_iter()
-            .filter_map(|cell| {
-                Self::join_viewed_payload((self, cell), (other, cell)).map(|rows| (cell, rows))
-            })
-            .collect();
-        let changed = *left != joined;
-        self.layer.extras.authored_mut().unwrap().cells = joined;
-        changed
-    }
-
-    fn join_cell_writers(&mut self, other: &Self) -> bool {
-        let left = &mut self.layer.extras.authored_mut().unwrap().cell_writers;
-        let right = &other
-            .layer
-            .extras
-            .authored()
-            .expect("same replay")
-            .cell_writers;
-        let mut changed = false;
-        for (cell, writer) in left.iter_mut() {
-            let merged = writer.join(right.get(cell).copied().unwrap_or(super::CellWriter::Weak));
-            changed |= merged != *writer;
-            *writer = merged;
-        }
-        for &cell in right.keys() {
-            if let std::collections::btree_map::Entry::Vacant(entry) = left.entry(cell) {
-                entry.insert(super::CellWriter::Weak);
-                changed = true;
-            }
-        }
-        changed
-    }
-
-    pub(super) fn join_viewed_payload(
-        (left, left_cell): (&Self, CellId),
-        (right, right_cell): (&Self, CellId),
-    ) -> Option<Vec<ViewedValue>> {
-        let left_rows = left.boundary_cell_occurrences(left_cell);
-        let right_rows = right.boundary_cell_occurrences(right_cell);
-        let hint = &left_rows.first().or_else(|| right_rows.first())?.value;
-        let mut rows = Vec::new();
-        for (state, cell, own) in [
-            (left, left_cell, left_rows),
-            (right, right_cell, right_rows),
-        ] {
-            if !own.is_empty() {
-                rows.extend_from_slice(own);
-                continue;
-            }
-            let plain = state.layer.contents(cell);
-            if plain.is_empty() {
-                rows.extend(
-                    state
-                        .implicit_cell_alternatives(cell, std::slice::from_ref(hint), false)
-                        .into_iter()
-                        .map(ViewedValue::from),
-                );
-            } else {
-                rows.extend(plain.iter().cloned().map(ViewedValue::from));
-            }
-        }
-        rows.sort_unstable();
-        rows.dedup();
-        Some(rows)
     }
 
     fn merged_wrappers(&self, other: &Self) -> Option<Vec<BindingRow>> {

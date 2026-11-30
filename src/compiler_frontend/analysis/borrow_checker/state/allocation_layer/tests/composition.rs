@@ -77,18 +77,6 @@ impl BorrowState {
             remap_value_alternatives(&mut entry.alternatives, &map);
             normalize_observation(&mut entry);
             rows.push(format!("observation {entry:?}"));
-            if let Some(occurrences) = layer.observation_occurrences(entry.local) {
-                let mut occurrences = occurrences.to_vec();
-                for row in &mut occurrences {
-                    row.remap(&mut &map);
-                }
-                occurrences.sort_unstable();
-                occurrences.dedup();
-                rows.push(format!(
-                    "observation occurrences {} {occurrences:?}",
-                    entry.local
-                ));
-            }
         }
         for &(local, id) in &layer.detached {
             rows.push(format!("detached {local} {:?}", map(id)));
@@ -247,20 +235,7 @@ impl BorrowState {
             for &id in &row.views {
                 add(id);
             }
-            let occurrences = self
-                .layer
-                .observation_occurrences(local)
-                .unwrap_or_default();
-            for occurrence in occurrences {
-                if let Some(view) = occurrence.view {
-                    add(view);
-                }
-            }
-            for alternative in row
-                .alternatives
-                .iter()
-                .chain(occurrences.iter().map(|row| &row.value))
-            {
+            for alternative in &row.alternatives {
                 if let ValueKind::Allocation(value) = alternative.kind {
                     add(value.id);
                 }

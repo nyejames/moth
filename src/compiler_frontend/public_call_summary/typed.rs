@@ -1,6 +1,5 @@
 //! Portable call-boundary vocabulary and typed allocation-summary composition.
 
-pub(crate) mod declaration;
 pub(crate) mod guard;
 pub(crate) mod lane;
 pub(crate) mod validation;
@@ -129,25 +128,6 @@ pub(crate) struct ReachBound {
     pub roots: Vec<PortId>,
     pub region: ReachKind,
     pub types: Vec<CanonicalTypeIdentity>,
-}
-
-impl ReachBound {
-    fn covers_exact_routes(&self, lower: &Self) -> bool {
-        self.region == lower.region
-            && super::sorted_subset(&lower.types, &self.types)
-            && super::sorted_subset(&lower.roots, &self.roots)
-    }
-
-    pub(crate) fn terminal_cell(&self) -> Option<(PortId, &CanonicalTypeIdentity)> {
-        match (&self.roots[..], &self.types[..], self.region) {
-            ([port], [ty], ReachKind::Cell) => Some((*port, ty)),
-            _ => None,
-        }
-    }
-
-    fn includes_pair(&self, root: PortId, ty: &CanonicalTypeIdentity) -> bool {
-        self.types.binary_search(ty).is_ok() && self.roots.binary_search(&root).is_ok()
-    }
 }
 
 /// Authority needed by an executed write, independent of the call's outcomes.
@@ -401,27 +381,11 @@ impl Post {
         include_destinations: bool,
         visit: &mut impl FnMut(PortId),
     ) {
-        self.visit_entry_uses(include_destinations, |port, _| visit(port));
-    }
-
-    /// A projected write is owned by its edge coordinate, while a projected
-    /// link reads the source holder and retains that holder's provenance.
-    pub(crate) fn visit_entry_uses(
-        &self,
-        include_destinations: bool,
-        visit: impl FnMut(PortId, Option<CallField>),
-    ) {
         struct Visitor<'a, F>(&'a mut F);
 
-        impl<F: FnMut(PortId, Option<CallField>)> Visitor<'_, F> {
+        impl<F: FnMut(PortId)> Visitor<'_, F> {
             fn port(&mut self, port: PortId) {
-                (self.0)(port, None);
-            }
-
-            fn projected(&mut self, object: &ObjectRef, field: CallField) {
-                if let ObjectRef::Entry(port) = object {
-                    (self.0)(*port, Some(field));
-                }
+                (self.0)(port);
             }
 
             fn object(&mut self, object: &ObjectRef) {
@@ -430,10 +394,9 @@ impl Post {
                 }
             }
 
-            fn cell(&mut self, cell: &CellPort, destination: bool) {
+            fn cell(&mut self, cell: &CellPort) {
                 match cell {
                     CellPort::Terminal(port) => self.port(*port),
-                    CellPort::Edge(object, field) if destination => self.projected(object, *field),
                     CellPort::Slot(object) | CellPort::Edge(object, _) => self.object(object),
                 }
             }
@@ -500,14 +463,14 @@ impl Post {
                     walk.route(&route.access, &route.dependencies);
                 }
                 BindingPost::Projected(source, route) => {
-                    walk.cell(source, false);
+                    walk.cell(source);
                     walk.route(&route.access, &route.dependencies);
                 }
             }
         }
         for (cell, edit) in &self.cells {
             if include_destinations {
-                walk.cell(cell, true);
+                walk.cell(cell);
             }
             let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
             for value in values.iter().flatten() {
@@ -516,7 +479,7 @@ impl Post {
         }
         for (family, edit) in &self.families {
             if include_destinations {
-                walk.projected(&family.receiver, family.selector);
+                walk.object(&family.receiver);
             }
             let (FamilyPost::Extend(members) | FamilyPost::ReplaceAll(members)) = edit;
             for (member, _) in members {
@@ -543,10 +506,8 @@ impl Post {
                     OpaqueDestination::Location(output) => match output {
                         OutputPort::Result(_) => {}
                         OutputPort::Binding(object) => walk.object(object),
-                        OutputPort::Cell(cell) => walk.cell(cell, true),
-                        OutputPort::Family(family) => {
-                            walk.projected(&family.receiver, family.selector)
-                        }
+                        OutputPort::Cell(cell) => walk.cell(cell),
+                        OutputPort::Family(family) => walk.object(&family.receiver),
                     },
                 }
             }

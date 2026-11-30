@@ -33,22 +33,17 @@ use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTermin
 use crate::compiler_frontend::hir::utils::for_each_terminator_target;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::frontend_counters::{
-    AuthoredCounter, FrontendCounter, add_frontend_counter, frontend_counters_active,
+    FrontendCounter, add_frontend_counter,
 };
-use crate::compiler_frontend::public_call_summary::typed::declaration::{
-    AllocationDeclaration, EntryObservations,
-};
-use crate::compiler_frontend::public_call_summary::typed::lane::Lane;
-use crate::compiler_frontend::public_call_summary::typed::validation::Layout;
+use crate::compiler_frontend::public_call_summary::CallField;
 use crate::compiler_frontend::public_call_summary::typed::{
-    EntryPort, PortId, SupportId, guard::ProjectionCongruence,
+    EntryPort, PortId, SupportId,
+    guard::{Predicate, ProjectionCongruence},
 };
-use crate::compiler_frontend::public_call_summary::{CallAllocationAdmission, CallField};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
-use std::sync::Arc;
 
 /// A HIR revision owns these coordinates. Published contracts use the typed
 /// ports, not the local, operation or block IDs of the producer.
@@ -77,105 +72,16 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseFunction
     pub(super) transfer: Rc<SparseTransferIndex>,
     pub(super) envelope: BTreeMap<(usize, Box<[CallField]>, DemandKind), SupportId>,
     pub(super) boundary_sources: BTreeMap<StructuralOutput, ResultSources>,
-    pub(super) authored: AuthoredEvidence,
     pub(super) call_routes: Box<[CallRoute]>,
     pub(super) structural_call_reach: bool,
     pub(super) total: bool,
     pub(super) dependencies_acyclic: bool,
 }
 
-/// Within a frozen structural epoch, pending < a growing set of supported
-/// witnesses and presentations < unsupported. The latter is absorbing: a
-/// reachable unrepresentable operation cannot become unreachable when more
-/// positive evidence arrives. Height is finite: posts refer only to the
-/// frozen ports, supports and bounded caller-side writer coordinates.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) enum AuthoredEvidence {
-    #[default]
-    Pending,
-    Supported(Arc<AllocationDeclaration>),
-    Unsupported,
-    NotApplicable,
-}
-
-impl AuthoredEvidence {
-    pub(super) fn declaration(&self) -> Option<&Arc<AllocationDeclaration>> {
-        match self {
-            Self::Supported(declaration) => Some(declaration),
-            Self::Pending | Self::Unsupported | Self::NotApplicable => None,
-        }
-    }
-
-    fn advance(&mut self, next: Self) -> Result<bool, &'static str> {
-        if *self == next {
-            return Ok(false);
-        }
-        match (&*self, &next) {
-            (Self::Pending | Self::Supported(_), Self::Supported(_) | Self::Unsupported)
-            | (Self::Pending, Self::NotApplicable) => {}
-            _ => return Err("authored allocation convergence changed settled eligibility"),
-        }
-        *self = next;
-        Ok(true)
-    }
-}
-
-pub(super) fn check_authored_growth(
-    old: &AllocationDeclaration,
-    new: &AllocationDeclaration,
-    congruence: &ProjectionCongruence,
-    explicit: bool,
-) -> Result<(), &'static str> {
-    if old.ports != new.ports
-        || old.port_supports != new.port_supports
-        || old.support_count != new.support_count
-        || old.result_supports != new.result_supports
-        || old.observations != new.observations
-        || old.validation != new.validation
-    {
-        return Err("authored allocation convergence changed frozen coordinates");
-    }
-    let covers = |upper: &Lane, lower: &Lane| {
-        let widened;
-        let upper = if explicit {
-            upper
-        } else {
-            widened = upper.explicit_reach_upper();
-            widened.as_ref()
-        };
-        upper == lower
-            || lower
-                .subtract_reach(upper, &new.ports, congruence)
-                .is_empty()
-    };
-    // The post key must survive even if its new reach cannot be checked
-    // without expanding a circuit that is ineligible for publication.
-    let covers_boundary = old.boundary.iter().zip(&new.boundary).all(|(old, new)| {
-        old.iter().all(|component| {
-            let Ok(at) =
-                new.binary_search_by(|candidate| candidate.supports.cmp(&component.supports))
-            else {
-                return false;
-            };
-            let alternatives = &new[at].alternatives;
-            component.alternatives.iter().all(|witness| {
-                alternatives
-                    .binary_search_by(|candidate| candidate.post.cmp(&witness.post))
-                    .is_ok_and(|at| covers(&alternatives[at].condition, &witness.condition))
-            })
-        })
-    });
-    if !covers_boundary
-        || !old
-            .outcome_reach
-            .iter()
-            .zip(&new.outcome_reach)
-            .all(|(old, new)| covers(new, old))
-        || !new.covers_executed(old, congruence, explicit)
-    {
-        return Err("authored allocation convergence narrowed evidence");
-    }
-    Ok(())
+pub(super) struct EntryObservations {
+    pub(super) wrappers: Vec<(PortId, usize)>,
+    pub(super) identities: Vec<Predicate>,
 }
 
 /// Data routes share a predecessor only within each component. Sequential
@@ -567,10 +473,6 @@ pub(super) struct IndexCounts {
     #[cfg(test)]
     pub(super) index_builds: usize,
     #[cfg(test)]
-    pub(super) authored_builds: usize,
-    #[cfg(test)]
-    pub(super) authored_waves: usize,
-    #[cfg(test)]
     pub(super) statements: usize,
     /// HIR operands counted once per snapshot, not probes on every build.
     #[cfg(test)]
@@ -586,9 +488,6 @@ pub(super) struct IndexCounts {
     pub(super) writer_identities: usize,
     pub(super) binding_attempts: usize,
     pub(super) binding_evidence: usize,
-    pub(super) joint_attempts: usize,
-    pub(super) joint_evidence: usize,
-    pub(super) joint_coverage: usize,
 }
 
 #[cfg(test)]
@@ -596,8 +495,6 @@ impl std::ops::AddAssign for IndexCounts {
     fn add_assign(&mut self, other: Self) {
         self.blocks += other.blocks;
         self.index_builds += other.index_builds;
-        self.authored_builds += other.authored_builds;
-        self.authored_waves = self.authored_waves.max(other.authored_waves);
         self.statements += other.statements;
         self.arguments += other.arguments;
         self.access_incidences += other.access_incidences;
@@ -611,9 +508,6 @@ impl std::ops::AddAssign for IndexCounts {
         self.writer_identities += other.writer_identities;
         self.binding_attempts += other.binding_attempts;
         self.binding_evidence += other.binding_evidence;
-        self.joint_attempts += other.joint_attempts;
-        self.joint_evidence += other.joint_evidence;
-        self.joint_coverage += other.joint_coverage;
     }
 }
 
@@ -637,9 +531,6 @@ impl IndexCounts {
             (BorrowIndexWriterIdentities, self.writer_identities),
             (BorrowIndexBindingAttempts, self.binding_attempts),
             (BorrowIndexBindingEvidence, self.binding_evidence),
-            (BorrowIndexJointAttempts, self.joint_attempts),
-            (BorrowIndexJointEvidence, self.joint_evidence),
-            (BorrowIndexJointCoverage, self.joint_coverage),
         ] {
             add_frontend_counter(counter, count);
         }
@@ -793,29 +684,6 @@ impl<'a> Snapshot<'a> {
         let &(site, input) = definitions[..end].last()?;
         (site.operation.0 == before.0 && site.successor.is_none())
             .then_some(ReachingDefinition::Input(site, input))
-    }
-
-    pub(super) fn writer_before(
-        &self,
-        local: LocalId,
-        at: IndexedSite,
-    ) -> Option<(DefinitionSite, Input)> {
-        match Self::statement_writer(self.definitions.get(&local)?, at)? {
-            ReachingDefinition::Input(site, input) => Some((site, input)),
-            _ => unreachable!("a statement writer has an input"),
-        }
-    }
-
-    pub(super) fn edge_writer(
-        &self,
-        local: LocalId,
-        source: BlockId,
-        edge: usize,
-    ) -> Option<ReachingDefinition> {
-        let definitions = self.definitions.get(&local)?;
-        ReachingDefinition::on_edge(definitions, source, edge).filter(|writer| {
-            !matches!(writer, ReachingDefinition::Input(site, _) if site.successor.is_none())
-        })
     }
 
     /// A local continues backwards only through block entries not masked by a
@@ -1420,10 +1288,7 @@ impl SparseCfg {
 }
 
 impl SparseFunction {
-    pub(in super::super) fn authored_loads(
-        &self,
-        block: BlockId,
-    ) -> impl Iterator<Item = &[usize]> {
+    pub(in super::super) fn indexed_loads(&self, block: BlockId) -> impl Iterator<Item = &[usize]> {
         self.transfer.blocks[&block]
             .operands
             .iter()
@@ -1487,12 +1352,7 @@ impl SparseFunction {
         checker: &BorrowChecker<'_>,
     ) -> Result<FxHashMap<FunctionId, SparseFunction>, BorrowCheckError> {
         let mut indices = FxHashMap::default();
-        Self::build_sparse_for(
-            checker,
-            0..checker.module.functions.len(),
-            &mut indices,
-            true,
-        )?;
+        Self::build_sparse_for(checker, 0..checker.module.functions.len(), &mut indices)?;
         Ok(indices)
     }
 
@@ -1500,105 +1360,6 @@ impl SparseFunction {
         checker: &BorrowChecker<'_>,
         positions: impl IntoIterator<Item = usize>,
         indices: &mut FxHashMap<FunctionId, Self>,
-        author: bool,
-    ) -> Result<(), BorrowCheckError> {
-        if !author {
-            return Self::build_sparse_epoch(checker, positions, indices, false);
-        }
-
-        // Start selected rows in a fresh epoch. A failed authoring/admission
-        // must not leave provisional evidence visible to later callers.
-        let selected: Vec<_> = positions.into_iter().collect();
-        let mut previous = Vec::new();
-        for &position in &selected {
-            let id = checker.module.functions[position].id;
-            if let Some(index) = indices.remove(&id) {
-                previous.push((id, index));
-            }
-        }
-        let result = Self::build_sparse_epoch(checker, selected.iter().copied(), indices, true);
-        if result.is_err() {
-            for position in selected {
-                indices.remove(&checker.module.functions[position].id);
-            }
-            indices.extend(previous);
-        }
-        result
-    }
-
-    pub(super) fn validate_authored_declaration(
-        checker: &BorrowChecker<'_>,
-        function: &HirFunction,
-        declaration: &Arc<AllocationDeclaration>,
-    ) -> Result<(), BorrowCheckError> {
-        if declaration.ports.is_empty() {
-            return Err(checker
-                .diagnostics
-                .internal_error("authored allocation declaration has no ports"));
-        }
-        let returns = function.return_contract.ordinary();
-        let layout = checker.local_allocation_layout(function);
-        let terminal = |parameter, ty: &_| layout.terminal_type_matches(parameter, ty);
-        // Admit the authority even before any executable replay is delivered.
-        CallAllocationAdmission::new(
-            &checker.public_call_summaries[&function.id].parameters,
-            Some(declaration),
-            None,
-            Some((
-                returns.map(|returns| returns.success().len()),
-                returns.and_then(|returns| returns.error()).is_some(),
-            )),
-            Some(&terminal),
-        )?;
-        Ok(())
-    }
-
-    pub(super) fn admit_produced_authored_declaration(
-        checker: &BorrowChecker<'_>,
-        function: &HirFunction,
-        declaration: Arc<AllocationDeclaration>,
-        previous: Option<&SparseFunction>,
-    ) -> Result<AuthoredEvidence, BorrowCheckError> {
-        let returns = function.return_contract.ordinary();
-        let layout = checker.local_allocation_layout(function);
-        let terminal = |parameter, ty: &_| layout.terminal_type_matches(parameter, ty);
-        let explicit = declaration.admit_authored(
-            &checker.public_call_summaries[&function.id].parameters,
-            returns.map(|returns| returns.success().len()),
-            returns.and_then(|returns| returns.error()).is_some(),
-            &terminal,
-        )?;
-        if let Some(previous) = previous
-            && let Some(old) = previous.authored.declaration()
-        {
-            check_authored_growth(old, &declaration, &previous.congruence, explicit).map_err(
-                |reason| {
-                    checker.diagnostics.internal_error(format!(
-                        "{reason} for function '{}'",
-                        checker.diagnostics.function_name(function.id)
-                    ))
-                },
-            )?;
-        }
-        if explicit {
-            Ok(AuthoredEvidence::Supported(declaration))
-        } else {
-            // A shared circuit is an absorbing structural limit. Never let a
-            // caller expand it, even if a later wave could have simplified it.
-            #[cfg(feature = "benchmark_counters")]
-            add_frontend_counter(
-                FrontendCounter::BorrowAuthored(AuthoredCounter::SharedGuardPaths),
-                1,
-            );
-            Ok(AuthoredEvidence::Unsupported)
-        }
-    }
-
-    fn build_sparse_epoch(
-        checker: &BorrowChecker<'_>,
-        positions: impl IntoIterator<Item = usize>,
-        indices: &mut FxHashMap<FunctionId, Self>,
-        author: bool,
     ) -> Result<(), BorrowCheckError> {
         let mut fields = FxHashMap::default();
         let mut declaration_routes = FxHashMap::default();
@@ -1619,27 +1380,6 @@ impl SparseFunction {
         for (caller, transfer) in transfer_indices.iter().enumerate() {
             for &target in &transfer.callees {
                 callers.entry(target).or_default().push(caller);
-            }
-        }
-        if author && !indices.is_empty() {
-            for function in &checker.module.functions {
-                if callers.contains_key(&function.id)
-                    && let Some(index) = indices.get(&function.id)
-                    && let Some(declaration) = index.authored.declaration()
-                {
-                    Self::validate_authored_declaration(checker, function, declaration)?;
-                    if *declaration.ports != *index.ports
-                        || *declaration.port_supports != *index.port_supports
-                        || declaration.support_count != index.support_count
-                        || declaration.result_supports != index.result_supports
-                        || declaration.observations != index.observations
-                        || declaration.validation != index.validation
-                    {
-                        return Err(checker.diagnostics.internal_error(
-                            "supplied allocation declaration contradicts its frozen sparse index",
-                        ));
-                    }
-                }
             }
         }
         // Acyclic callees supply their structural envelope before any caller
@@ -1731,11 +1471,7 @@ impl SparseFunction {
             }
             builder.collect_roots();
             builder.collect_stores();
-            let index = builder.seal(
-                Rc::clone(transfer),
-                dependencies_acyclic,
-                author && unscheduled_dependencies[position] == 0,
-            )?;
+            let index = builder.finish(Rc::clone(transfer), dependencies_acyclic);
             let id = snapshot.function.id;
             let entry = indices.entry(id);
             let previous = match &entry {
@@ -1773,116 +1509,6 @@ impl SparseFunction {
                         work.push_back(caller);
                     }
                 }
-            }
-        }
-        if !author {
-            return Ok(());
-        }
-        // Build authored proofs for the cyclic suffix only after the structural
-        // fixed point. Acyclic providers in the ready prefix already authored
-        // against their final inputs and do not need a second build.
-        let mut pending_authored = FxHashSet::default();
-        for (position, &unresolved) in unscheduled_dependencies.iter().enumerate() {
-            if unresolved != 0 {
-                work.push_back(position);
-                pending_authored.insert(snapshots[position].function.id);
-                pending[position] = true;
-            }
-        }
-        struct AuthoredArrival {
-            position: usize,
-            evidence: AuthoredEvidence,
-            #[cfg(test)]
-            counts: IndexCounts,
-        }
-        let mut arrivals = Vec::new();
-        #[cfg(test)]
-        let mut wave = 0;
-        while !work.is_empty() {
-            #[cfg(test)]
-            {
-                wave += 1;
-            }
-            // A wave sees one frozen predecessor relation. Immediate
-            // publication could make a transient shared-circuit rejection
-            // depend on the permutation of the same worklist.
-            for position in work.drain(..) {
-                pending[position] = false;
-                let snapshot = &snapshots[position];
-                let index = &indices[&snapshot.function.id];
-                if matches!(
-                    index.authored,
-                    AuthoredEvidence::Unsupported | AuthoredEvidence::NotApplicable
-                ) {
-                    continue;
-                }
-                let mut builder = DemandBuilder::new(
-                    checker,
-                    snapshot,
-                    &index.transfer.parameters,
-                    &fields,
-                    indices,
-                    &mut declaration_routes,
-                    &index.transfer,
-                );
-                builder.collect_call_contracts()?;
-                #[cfg(test)]
-                let mut counts = IndexCounts::default();
-                let evidence = builder.author_frozen(
-                    index,
-                    #[cfg(test)]
-                    &mut counts,
-                    Some(&pending_authored),
-                )?;
-                arrivals.push(AuthoredArrival {
-                    position,
-                    evidence,
-                    #[cfg(test)]
-                    counts,
-                });
-            }
-            for arrival in arrivals.drain(..) {
-                let id = snapshots[arrival.position].function.id;
-                let index = indices.get_mut(&id).expect("frozen sparse index");
-                #[cfg(test)]
-                {
-                    index.counts += arrival.counts;
-                    index.counts.authored_waves = wave;
-                }
-                let changed = index.authored.advance(arrival.evidence).map_err(|reason| {
-                    checker.diagnostics.internal_error(format!(
-                        "{reason} for function '{}'",
-                        checker.diagnostics.function_name(id)
-                    ))
-                })?;
-                if changed && let Some(callers) = callers.get(&id) {
-                    for &caller in callers {
-                        if !std::mem::replace(&mut pending[caller], true) {
-                            work.push_back(caller);
-                        }
-                    }
-                }
-            }
-        }
-        #[cfg(feature = "benchmark_counters")]
-        if frontend_counters_active() {
-            // Count each final lattice row once, not each provisional build.
-            let (mut declared, mut pending, mut unsupported, mut not_applicable) = (0, 0, 0, 0);
-            for snapshot in &snapshots {
-                match &indices[&snapshot.function.id].authored {
-                    AuthoredEvidence::Supported(_) => declared += 1,
-                    AuthoredEvidence::Pending => pending += 1,
-                    AuthoredEvidence::Unsupported => unsupported += 1,
-                    AuthoredEvidence::NotApplicable => not_applicable += 1,
-                }
-            }
-            for (site, count) in [
-                (AuthoredCounter::Declaration, declared),
-                (AuthoredCounter::LatticePending, pending),
-                (AuthoredCounter::LatticeUnsupported, unsupported),
-                (AuthoredCounter::LatticeNotApplicable, not_applicable),
-            ] {
-                add_frontend_counter(FrontendCounter::BorrowAuthored(site), count);
             }
         }
         Ok(())

@@ -20,15 +20,13 @@ use std::convert::Infallible;
 use std::ops::RangeInclusive;
 
 #[test]
-fn unsealed_import_keeps_validated_replay_without_an_authored_declaration() {
-    use super::super::index::AuthoredEvidence;
+fn imported_passthrough_keeps_validated_replay() {
     use super::super::test_support::build_sparse_index_for_test;
     use crate::compiler_frontend::public_call_summary::CallAllocationAdmission;
-    use crate::compiler_frontend::tests::hir_fixture_support::AuthoredImportFixture;
+    use crate::compiler_frontend::tests::hir_fixture_support::ImportedCallFixture;
 
-    let fixture = AuthoredImportFixture::new(
-        "$export\npass |value String| -> String:\n    return value\n;\n",
-    );
+    let fixture =
+        ImportedCallFixture::new("$export\npass |value String| -> String:\n    return value\n;\n");
     let mut donor = ResultFixture::checker_for(&fixture.donor);
     let indexes = build_sparse_index_for_test(&mut donor).unwrap();
     let function = named_function(&donor, "pass");
@@ -36,38 +34,22 @@ fn unsealed_import_keeps_validated_replay_without_an_authored_declaration() {
     let mut summary = donor.public_call_summaries[&function.id].clone();
     let delivered = index.evaluate_canonical(&donor, function).unwrap();
     summary.return_alias = FunctionReturnAliasSummary::Known(Box::new(delivered));
-    let seal = index.authored.declaration().unwrap();
     let source = "@donor pass\nrelay |value String| -> String:\n    return pass(value)\n;\n";
 
-    let fallback = ResultFixture(fixture.lower_relay(function.id, summary.clone(), source));
-    summary.allocation_declaration = Some(seal.clone());
-    let sealed = ResultFixture(fixture.lower_relay(function.id, summary, source));
-    let replay = |relay: &ResultFixture, eligible| {
-        let (checker, indexes) = relay.indexed();
-        let function = named_function(&checker, "relay");
-        let index = &indexes[&function.id];
-        if eligible {
-            assert!(index.authored.declaration().is_some());
-        } else {
-            assert!(matches!(index.authored, AuthoredEvidence::Unsupported));
-            assert!(index.authored.declaration().is_none());
-        }
-        let facts = index.evaluate_canonical(&checker, function).unwrap();
-        let summary = &checker.public_call_summaries[&function.id];
-        assert!(
-            CallAllocationAdmission::new(
-                &summary.parameters,
-                index.authored.declaration(),
-                Some(&facts),
-                Some((Some(1), false)),
-                None,
-            )
+    let relay = ResultFixture(fixture.lower_relay(function.id, summary, source));
+    let (checker, indexes) = relay.indexed();
+    let function = named_function(&checker, "relay");
+    let facts = indexes[&function.id]
+        .evaluate_canonical(&checker, function)
+        .unwrap();
+    let summary = &checker.public_call_summaries[&function.id];
+    assert!(
+        CallAllocationAdmission::new(&summary.parameters, Some(&facts), Some((Some(1), false)))
             .unwrap()
             .has_transfer()
-        );
-        facts
-    };
-    assert_eq!(replay(&fallback, false), replay(&sealed, true));
+    );
+    assert!(has_result_entry(&facts, 0, &[], 0, &[]));
+    assert_eq!(facts.error, Lane::Bottom);
 }
 
 fn guarded_generated_gate(
@@ -874,7 +856,7 @@ fn staged_collection_relay_entry_work() {
         source.push_str("|:\n    gate(left, right)\n");
         if retarget {
             // Stage the destination across evaluation of the middle operand.
-            // An authored, distinct mutable slot supplies the retarget source.
+            // A distinct mutable slot supplies the retarget source.
             source.push_str("    kept ~= {7}\n    put(~items_0, next(), ~kept)\n");
         } else {
             for i in 0..width {
@@ -1865,11 +1847,11 @@ choose |target ~Holder, take Bool, step Bool, hidden I32, entry_only I32, incomi
         .drive_sparse_support(function, entry.clone(), &projected)
         .expect("compressed transfer");
     projected.compress = false;
-    let authored = checker
+    let uncompressed = checker
         .drive_sparse_support(function, entry, &projected)
-        .expect("authored transfer");
+        .expect("uncompressed transfer");
     for (&block, state) in &compressed {
-        assert_eq!(state, &authored[&block], "different facts at {block:?}");
+        assert_eq!(state, &uncompressed[&block], "different facts at {block:?}");
     }
     let hidden = projected.local_indices[&function.params[3]];
     let entry_only = projected.local_indices[&function.params[4]];

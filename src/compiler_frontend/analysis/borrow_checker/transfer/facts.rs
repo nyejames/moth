@@ -70,7 +70,7 @@ impl Carrier {
 impl CarrierValue {
     pub(super) fn of(value: &ValueAlt) -> Self {
         match value.kind {
-            ValueKind::Scalar | ValueKind::ScalarCut(_) => Self::Scalar,
+            ValueKind::Scalar => Self::Scalar,
             ValueKind::Allocation(value) => Self::Allocation(value.id),
             ValueKind::Unknown => Self::Unknown,
             ValueKind::Absent => Self::Absent,

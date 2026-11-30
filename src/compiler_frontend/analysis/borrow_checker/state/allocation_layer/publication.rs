@@ -8,16 +8,14 @@ use super::super::roots::RootSet;
 use super::super::store::{TypedStore, TypedWrite};
 use super::super::{
     BorrowState, CapturedValue, Coverage, DependencySet, ReceiverDependency, SmallSet, StoredValue,
-    ValueAlt, ValueAlternatives, ValueKind, ViewedValue, compact_alternatives,
-    inherit_dependencies, merge_alternatives, normalize_stored_values,
+    ValueAlt, ValueAlternatives, ValueKind, compact_alternatives, inherit_dependencies,
+    merge_alternatives, normalize_stored_values,
 };
 use super::bindings::BindingTarget;
 use super::graph::Edge;
 use super::identity::{AllocBase, AllocId, AllocTable, CellId, FieldKey, WrapperAge, WrapperId};
 use super::places::AddressSet;
-use super::{
-    AllocationExtras, AllocationLayer, CellWriter, index_base_rows, remove_hash_bucket_member,
-};
+use super::{AllocationExtras, AllocationLayer, index_base_rows, remove_hash_bucket_member};
 use crate::compiler_frontend::analysis::borrow_checker::types::LocalMode;
 use crate::compiler_frontend::instrumentation::{
     FrontendCounter, add_frontend_counter, increment_frontend_counter,
@@ -224,28 +222,6 @@ fn value_allocations(value: &ValueAlt) -> impl Iterator<Item = AllocId> + '_ {
     )
 }
 
-pub(super) fn capture_occurrences<'a>(
-    values: &'a [StoredValue],
-    alternatives: &'a [ValueAlt],
-    rows: &'a [ViewedValue],
-) -> impl Iterator<Item = ViewedValue> + 'a {
-    rows.iter()
-        .cloned()
-        .chain(
-            alternatives
-                .iter()
-                .filter(|_| rows.is_empty())
-                .cloned()
-                .map(ViewedValue::from),
-        )
-        .chain(
-            values
-                .iter()
-                .filter(|_| rows.is_empty() && alternatives.is_empty())
-                .map(|&value| ViewedValue::from(ValueAlt::plain(ValueKind::Allocation(value)))),
-        )
-}
-
 fn observation_routes(address: &AddressSet) -> BTreeSet<ObservationRoute> {
     if address.coverage != Coverage::Complete {
         return [ObservationRoute::Incomplete].into_iter().collect();
@@ -339,10 +315,6 @@ impl AllocationLayer {
             }
             keeps
         });
-        if let Some(authored) = self.extras.authored_mut() {
-            authored.cells.retain(|&cell, _| keep(cell, &table));
-            authored.cell_writers.retain(|&cell, _| keep(cell, &table));
-        }
     }
 
     pub(super) fn set_contents(&mut self, cell: CellId, mut alternatives: ValueAlternatives) {
@@ -366,14 +338,6 @@ impl AllocationLayer {
         self.observations.get(&local)
     }
 
-    pub(super) fn observation_occurrences(&self, local: usize) -> Option<&[ViewedValue]> {
-        self.extras
-            .authored()?
-            .observations
-            .get(&local)
-            .map(Vec::as_slice)
-    }
-
     pub(super) fn index_observation(
         table: &AllocTable,
         by_base: &mut BTreeSet<(AllocBase, usize)>,
@@ -389,19 +353,6 @@ impl AllocationLayer {
         index_base_rows(table, by_base, entry.local, ids, insert);
     }
 
-    pub(super) fn index_observation_occurrences(
-        table: &AllocTable,
-        by_base: &mut BTreeSet<(AllocBase, usize)>,
-        local: usize,
-        rows: &[ViewedValue],
-        insert: bool,
-    ) {
-        let ids = rows
-            .iter()
-            .flat_map(|row| row.view.into_iter().chain(value_allocations(&row.value)));
-        index_base_rows(table, by_base, local, ids, insert);
-    }
-
     pub(super) fn set_observation(&mut self, local: usize, entry: Option<Observation>) {
         let old = self.observations.remove(&local);
         if old.is_none() && entry.is_none() {
@@ -409,17 +360,6 @@ impl AllocationLayer {
         }
         self.remove_observation_routes(local);
         let table = self.table.borrow();
-        if let Some(authored) = self.extras.authored_mut()
-            && let Some(rows) = authored.observations.remove(&local)
-        {
-            Self::index_observation_occurrences(
-                &table,
-                &mut self.observations_by_base,
-                local,
-                &rows,
-                false,
-            );
-        }
         if let Some(old) = old {
             Self::index_observation(&table, &mut self.observations_by_base, &old, false);
         }
@@ -445,9 +385,6 @@ impl AllocationLayer {
     }
 
     pub(super) fn clear_observations(&mut self) {
-        if let Some(authored) = self.extras.authored_mut() {
-            authored.observations.clear();
-        }
         self.observations.clear();
         self.observations_by_base.clear();
         self.observation_routes.clear();
@@ -626,9 +563,6 @@ impl BorrowState {
             AllocationExtras::Holding(held) => {
                 held.resets.get_or_insert_default();
             }
-            AllocationExtras::Authored(evidence) => {
-                evidence.held.resets.get_or_insert_default();
-            }
         }
     }
 
@@ -637,11 +571,6 @@ impl BorrowState {
             AllocationExtras::None => false,
             AllocationExtras::Resets(resets) => resets.contains(&(holder, key)),
             AllocationExtras::Holding(held) => held
-                .resets
-                .as_ref()
-                .is_some_and(|resets| resets.contains(&(holder, key))),
-            AllocationExtras::Authored(evidence) => evidence
-                .held
                 .resets
                 .as_ref()
                 .is_some_and(|resets| resets.contains(&(holder, key))),
@@ -781,43 +710,8 @@ impl BorrowState {
         } else {
             CellPublication::Join
         };
-        let authored = self.has_authored_occurrences();
-        let mut occurrences = Vec::new();
-        if authored {
-            for member in members {
-                let value = &member.value;
-                let start = occurrences.len();
-                for mut row in
-                    capture_occurrences(&value.values, &value.alternatives, value.occurrences())
-                {
-                    row.read_from = None;
-                    row.family_once = Some(
-                        definite_receiver
-                            && member.at_most_once
-                            && matches!(row.value.kind, ValueKind::Allocation(_)),
-                    );
-                    if !occurrences[start..].contains(&row) {
-                        occurrences.push(row);
-                    }
-                }
-                if start == occurrences.len() {
-                    let mut scalar = ViewedValue::from(ValueAlt::plain(ValueKind::Scalar));
-                    scalar.family_once = Some(false);
-                    occurrences.push(scalar);
-                }
-            }
-        }
-        let empty_family = [ValueAlt::plain(ValueKind::Absent)];
         for &holder in receivers {
             let cell = CellId::Projected(holder, key);
-            if authored {
-                let incoming = if !constructing && !exact && members.is_empty() {
-                    &empty_family
-                } else {
-                    alternatives
-                };
-                self.publish_occurrences(cell, values, incoming, &occurrences, publication, true);
-            }
             if !constructing && !exact && members.is_empty() {
                 // The edge sentinel is enough unless there is an explicit payload row.
                 if !self.layer.contents(cell).is_empty() {
@@ -915,16 +809,6 @@ impl BorrowState {
         value: &CapturedValue,
         distinct_occurrence: bool,
     ) -> StoreReceipt {
-        if self.has_authored_occurrences() {
-            self.publish_occurrences(
-                CellId::Projected(holder, key),
-                &value.values,
-                &value.alternatives,
-                value.occurrences(),
-                CellPublication::Construct,
-                false,
-            );
-        }
         self.record_constructed_contents(
             holder,
             key,
@@ -941,16 +825,6 @@ impl BorrowState {
         key: FieldKey,
     ) -> StoreReceipt {
         let alternatives = [ValueAlt::plain(ValueKind::Absent)];
-        if self.has_authored_occurrences() {
-            self.publish_occurrences(
-                CellId::Projected(holder, key),
-                &[],
-                &alternatives,
-                &[],
-                CellPublication::Construct,
-                false,
-            );
-        }
         self.record_constructed_contents(holder, key, &[], &[], &alternatives, true)
     }
 
@@ -996,46 +870,11 @@ impl BorrowState {
                     std::slice::from_ref(member),
                 ),
             },
-            TypedStore::Write(write) => self.publish_write(write, true),
+            TypedStore::Write(write) => self.publish_write(write),
         }
     }
 
-    /// Seed an entry payload without reporting it as a writer in the body.
-    pub(in super::super::super) fn seed_entry_cell(&mut self, operation: &TypedStore) {
-        let TypedStore::Write(write) = operation else {
-            unreachable!("an entry cell seed must be a cell write");
-        };
-        self.publish_write(write, false);
-    }
-
-    /// Initialize a symbolic predecessor below a family selector. This is
-    /// not a body update and does not prove a concrete member singular.
-    pub(in super::super::super) fn seed_authored_family_path(
-        &mut self,
-        holder: AllocId,
-        key: FieldKey,
-        value: &CapturedValue,
-    ) {
-        let cell = CellId::Projected(holder, key);
-        self.publish_occurrences(
-            cell,
-            &value.values,
-            &value.alternatives,
-            value.occurrences(),
-            CellPublication::Replace,
-            key.is_family(),
-        );
-        self.publish_cell_contents(
-            cell,
-            &value.values,
-            &value.alternatives,
-            CellPublication::Replace,
-            None,
-        );
-        self.store_projected_payload(holder, key, &value.values, &value.views, true, false);
-    }
-
-    fn publish_write(&mut self, write: &TypedWrite, track_writer: bool) -> StoreReceipt {
+    fn publish_write(&mut self, write: &TypedWrite) -> StoreReceipt {
         let TypedWrite {
             addresses,
             value,
@@ -1061,38 +900,6 @@ impl BorrowState {
         let alternatives = value.alternatives.as_slice();
         let mut receipt = StoreReceipt::default();
         let overlaps = self.overlapping_projected_cells(cells);
-        if let Some(authored) = self.layer.extras.authored_mut() {
-            if track_writer {
-                for &cell in cells.iter().chain(&overlaps) {
-                    if definite == Some(cell) {
-                        authored.cell_writers.insert(cell, CellWriter::Replace);
-                    } else {
-                        let writer = authored
-                            .cell_writers
-                            .entry(cell)
-                            .or_insert(CellWriter::Weak);
-                        if *writer == CellWriter::Replace {
-                            *writer = CellWriter::ReplaceThenWeak;
-                        }
-                    }
-                }
-            }
-            for &cell in cells.iter().chain(&overlaps) {
-                let publication = if definite == Some(cell) {
-                    CellPublication::Replace
-                } else {
-                    CellPublication::Join
-                };
-                self.publish_occurrences(
-                    cell,
-                    values,
-                    alternatives,
-                    value.occurrences(),
-                    publication,
-                    false,
-                );
-            }
-        }
         if !alternatives.is_empty() || !self.layer.contents.is_empty() {
             for &cell in cells.iter().chain(&overlaps) {
                 self.publish_cell_contents(
@@ -1163,106 +970,10 @@ impl BorrowState {
                     readonly,
                 };
                 normalize_observation(&mut entry);
-                self.record_observation(entry, value.occurrences());
+                self.record_observation(entry);
             }
         }
         receipt
-    }
-
-    fn publish_occurrences(
-        &mut self,
-        cell: CellId,
-        values: &[StoredValue],
-        incoming: &[ValueAlt],
-        occurrences: &[ViewedValue],
-        publication: CellPublication,
-        family: bool,
-    ) {
-        let old = self.boundary_cell_occurrences(cell);
-        if occurrences.is_empty() && old.is_empty() {
-            return;
-        }
-        if occurrences.is_empty() && matches!(publication, CellPublication::Replace) {
-            self.layer
-                .extras
-                .authored_mut()
-                .unwrap()
-                .cells
-                .remove(&cell);
-            return;
-        }
-        let mut next = if matches!(publication, CellPublication::Replace) {
-            Vec::new()
-        } else if old.is_empty() {
-            let explicit = self.layer.contents(cell);
-            if explicit.is_empty() {
-                self.implicit_cell_alternatives(
-                    cell,
-                    incoming,
-                    matches!(publication, CellPublication::Construct),
-                )
-                .into_iter()
-                .map(ViewedValue::from)
-                .collect()
-            } else {
-                explicit.iter().cloned().map(ViewedValue::from).collect()
-            }
-        } else {
-            old.to_vec()
-        };
-        if matches!(publication, CellPublication::Append) {
-            next.retain(|row| row.value.kind != ValueKind::Absent);
-        }
-        if family && let CellId::Projected(holder, key) = cell {
-            // The same physical edge may also represent a newly inserted
-            // occurrence. Freeze predecessor counts before updating the edge.
-            for row in &mut next {
-                if row.family_once.is_none() {
-                    row.family_once =
-                        Some(self.retained_family_value_is_single(holder, key, &row.value));
-                }
-            }
-        }
-        if occurrences.is_empty() {
-            if incoming.is_empty() {
-                next.extend(
-                    values.iter().copied().map(|value| {
-                        ViewedValue::from(ValueAlt::plain(ValueKind::Allocation(value)))
-                    }),
-                );
-            } else {
-                next.extend(incoming.iter().cloned().map(ViewedValue::from));
-            }
-        } else {
-            next.extend(occurrences.iter().cloned().map(|mut row| {
-                row.read_from = None;
-                if !family {
-                    row.family_once = None;
-                }
-                row
-            }));
-        }
-        next.sort_unstable();
-        next.dedup_by(|incoming, prior| {
-            if family
-                && incoming.seeded == prior.seeded
-                && incoming.read_from == prior.read_from
-                && incoming.same_route(prior)
-                && incoming.family_once.is_some()
-                && prior.family_once.is_some()
-            {
-                prior.family_once = Some(false);
-                true
-            } else {
-                *incoming == *prior
-            }
-        });
-        self.layer
-            .extras
-            .authored_mut()
-            .unwrap()
-            .cells
-            .insert(cell, next);
     }
 
     fn publish_cell_contents(
@@ -1354,32 +1065,10 @@ impl BorrowState {
         }
     }
 
-    pub(super) fn record_observation(
-        &mut self,
-        observation: Observation,
-        occurrences: &[ViewedValue],
-    ) {
+    pub(super) fn record_observation(&mut self, observation: Observation) {
         let local = observation.local;
         let routes = observation_routes(&self.resolve_cells(local));
         self.layer.set_observation(local, Some(observation));
-        if let Some(authored) = self.layer.extras.authored_mut()
-            && !occurrences.is_empty()
-        {
-            let mut rows = occurrences.to_vec();
-            for row in &mut rows {
-                row.read_from = None;
-            }
-            rows.sort_unstable();
-            rows.dedup();
-            AllocationLayer::index_observation_occurrences(
-                &self.layer.table.borrow(),
-                &mut self.layer.observations_by_base,
-                local,
-                &rows,
-                true,
-            );
-            authored.observations.insert(local, rows);
-        }
         self.layer.set_observation_routes(local, routes);
     }
 

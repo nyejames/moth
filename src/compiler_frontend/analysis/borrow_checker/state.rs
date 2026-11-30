@@ -141,26 +141,17 @@ pub(super) struct ReceiverDependency {
 
 pub(super) type DependencySet = Vec<ReceiverDependency>;
 
-/// Interned only by an authored replay. This is a proof route, not an
-/// allocation identity, and does not age with the storage carrying it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) struct CutKey(pub u32);
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum ValueKind {
     Scalar,
     Allocation(StoredValue),
     Unknown,
     Absent,
-    ScalarCut(CutKey),
 }
-
-// The scalar evidence key occupies the existing payload space.
-const _: () = assert!(std::mem::size_of::<ValueKind>() == std::mem::size_of::<StoredValue>());
 
 impl ValueKind {
     pub(super) fn is_scalar(self) -> bool {
-        matches!(self, Self::Scalar | Self::ScalarCut(_))
+        matches!(self, Self::Scalar)
     }
 
     pub(super) fn scalar(self) -> Self {
@@ -259,104 +250,15 @@ fn stored_value_kind(id: AllocId, writable: bool) -> ValueKind {
     }
 }
 
-/// A physical value and the occurrence that authorised its formal-relative route.
-/// In these side rows, a receiver entry may itself be an entry view.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) struct ViewedValue {
-    pub value: ValueAlt,
-    pub view: Option<AllocId>,
-    pub derivation: Option<WrapperId>,
-    pub seeded: bool,
-    /// A transient read points back to the stored row before access and loans
-    /// are inherited from the load. Stores always clear this evidence.
-    pub read_from: Option<(CellId, usize)>,
-    /// Cardinality of this stored family occurrence, before merging physical edges.
-    pub family_once: Option<bool>,
-}
-
-impl ViewedValue {
-    fn remap(&mut self, remap: &mut impl FnMut(AllocId) -> AllocId) {
-        self.value.remap(remap);
-        self.view = self.view.map(remap);
-        self.read_from = None;
-    }
-
-    pub(super) fn same_route(&self, other: &Self) -> bool {
-        self.value == other.value && self.view == other.view && self.derivation == other.derivation
-    }
-
-    pub(super) fn restrict_permission(&mut self) {
-        if let ValueKind::Allocation(value) = &mut self.value.kind {
-            value.writable = false;
-        }
-    }
-}
-
-impl From<ValueAlt> for ViewedValue {
-    fn from(value: ValueAlt) -> Self {
-        Self {
-            value,
-            view: None,
-            derivation: None,
-            seeded: false,
-            read_from: None,
-            family_once: None,
-        }
-    }
-}
-
-/// Exact authored rows stay out of graph views. Box the header to keep the
-/// optional side storage to one word in transient values and places.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct AuthoredOccurrences(Vec<ViewedValue>);
-
-pub(super) type OccurrenceRows = Option<Box<AuthoredOccurrences>>;
-
-impl AuthoredOccurrences {
-    pub(super) fn as_slice(rows: &OccurrenceRows) -> &[ViewedValue] {
-        rows.as_ref().map_or(&[], |rows| rows.0.as_slice())
-    }
-
-    pub(super) fn extend(rows: &mut OccurrenceRows, incoming: impl Iterator<Item = ViewedValue>) {
-        if let Some(rows) = rows {
-            rows.0.extend(incoming);
-            rows.0.sort_unstable();
-            rows.0.dedup();
-        } else {
-            let mut incoming: Vec<_> = incoming.collect();
-            if !incoming.is_empty() {
-                incoming.sort_unstable();
-                incoming.dedup();
-                *rows = Some(Box::new(Self(incoming)));
-            }
-        }
-    }
-
-    fn update(rows: &mut OccurrenceRows, update: impl FnMut(&mut ViewedValue)) {
-        if let Some(rows) = rows {
-            rows.0.iter_mut().for_each(update);
-            rows.0.sort_unstable();
-            rows.0.dedup();
-        }
-    }
-}
-
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct CapturedValue {
     pub values: Vec<StoredValue>,
     pub views: Vec<AllocId>,
     pub alternatives: ValueAlternatives,
-    pub occurrences: OccurrenceRows,
 }
 
-// I2's three vectors (72 bytes on 64-bit) plus one nullable authored pointer.
-const _: () = assert!(
-    std::mem::size_of::<CapturedValue>()
-        == size_of::<Vec<StoredValue>>()
-            + size_of::<Vec<AllocId>>()
-            + size_of::<ValueAlternatives>()
-            + size_of::<usize>()
-);
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<CapturedValue>() == 72);
 
 impl CapturedValue {
     pub(super) fn fresh(id: AllocId) -> Self {
@@ -368,63 +270,7 @@ impl CapturedValue {
             values,
             views,
             alternatives: Vec::new(),
-            occurrences: None,
         }
-    }
-
-    pub(super) fn occurrences(&self) -> &[ViewedValue] {
-        AuthoredOccurrences::as_slice(&self.occurrences)
-    }
-
-    pub(super) fn for_occurrences(&mut self, update: impl FnMut(&mut ViewedValue)) {
-        AuthoredOccurrences::update(&mut self.occurrences, update);
-    }
-
-    pub(super) fn extend_occurrences(&mut self, incoming: impl Iterator<Item = ViewedValue>) {
-        AuthoredOccurrences::extend(&mut self.occurrences, incoming);
-    }
-
-    pub(super) fn seed_occurrences(&mut self) {
-        AuthoredOccurrences::extend(
-            &mut self.occurrences,
-            implicit_occurrences(&self.values, &self.alternatives),
-        );
-    }
-
-    #[inline(never)]
-    pub(super) fn merge_occurrences(&mut self, incoming: &mut Self) {
-        if self.occurrences.is_none() {
-            self.seed_occurrences();
-        }
-        if let Some(rows) = incoming.occurrences.take() {
-            if self.occurrences.is_none() {
-                self.occurrences = Some(rows);
-            } else {
-                self.extend_occurrences(rows.0.into_iter());
-            }
-        } else {
-            self.extend_occurrences(implicit_occurrences(
-                &incoming.values,
-                &incoming.alternatives,
-            ));
-        }
-    }
-
-    pub(super) fn retain_occurrences(&mut self, keep: impl FnMut(&ViewedValue) -> bool) {
-        if let Some(rows) = &mut self.occurrences {
-            rows.0.retain(keep);
-            if rows.0.is_empty() {
-                self.occurrences = None;
-            }
-        }
-    }
-
-    pub(super) fn select_occurrence(&mut self, index: usize) -> &ViewedValue {
-        let rows = &mut self.occurrences.as_mut().expect("authored alternative").0;
-        let row = rows.swap_remove(index);
-        rows.clear();
-        rows.push(row);
-        &rows[0]
     }
 
     pub(super) fn names_allocation(&self, names: &impl Fn(AllocId) -> bool) -> bool {
@@ -443,7 +289,6 @@ impl CapturedValue {
     pub(super) fn into_scalar(mut self) -> Self {
         self.values.clear();
         self.views.clear();
-        self.occurrences = None;
         for alt in &mut self.alternatives {
             alt.kind = alt.kind.scalar();
         }
@@ -459,7 +304,6 @@ impl CapturedValue {
     pub(super) fn restrict_permission(&mut self, readonly: bool) {
         if readonly {
             self.restrict_physical_permission();
-            self.for_occurrences(ViewedValue::restrict_permission);
         }
     }
 
@@ -479,11 +323,6 @@ impl CapturedValue {
             retirement.remap_id(state, &mut id);
             id
         });
-        self.for_occurrences(|row| {
-            row.derivation = row
-                .derivation
-                .map(|wrapper| retirement.remap_wrapper(wrapper));
-        });
     }
 
     pub(super) fn remap_allocations(&mut self, mut remap: impl FnMut(AllocId) -> AllocId) {
@@ -493,21 +332,8 @@ impl CapturedValue {
         for view in &mut self.views {
             *view = remap(*view);
         }
-        self.for_occurrences(|row| row.remap(&mut remap));
         remap_value_alternatives(&mut self.alternatives, remap);
     }
-}
-
-fn implicit_occurrences<'a>(
-    values: &'a [StoredValue],
-    alternatives: &'a [ValueAlt],
-) -> impl Iterator<Item = ViewedValue> + 'a {
-    alternatives.iter().cloned().map(ViewedValue::from).chain(
-        values
-            .iter()
-            .filter(|_| alternatives.is_empty())
-            .map(|&value| ViewedValue::from(ValueAlt::plain(ValueKind::Allocation(value)))),
-    )
 }
 
 fn remap_value_alternatives(

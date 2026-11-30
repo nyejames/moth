@@ -11,9 +11,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
 
 mod demand;
-#[cfg(test)]
-#[path = "return_alias/tests/effect_matrix.rs"]
-mod effect_matrix;
 pub(super) mod export;
 pub(super) mod index;
 pub(super) mod support;

@@ -180,7 +180,6 @@ pub(super) struct AllocTable {
     call_exports: BTreeMap<crate::compiler_frontend::public_call_summary::typed::ObjectRef, u32>,
     call_view_rows: BTreeMap<crate::compiler_frontend::public_call_summary::typed::Post, u32>,
     pub(super) call_routes: BTreeMap<AllocId, CallRoutes>,
-    pub(super) authored_call_routes: Option<Box<super::routed_families::AuthoredCallRoutes>>,
     pub(super) recent_call_bases: FxHashMap<OrderKey, Vec<AllocBase>>,
 }
 
@@ -512,17 +511,6 @@ impl BorrowState {
     /// The local that supplied this allocation, even after its binding was retired.
     pub(in super::super::super) fn alloc_origin_local(&self, id: AllocId) -> Option<usize> {
         base_local(self.layer.table.borrow().base(id))
-    }
-
-    pub(in super::super::super) fn is_native_allocation(&self, id: AllocId) -> bool {
-        let table = self.layer.table.borrow();
-        match table.base(id) {
-            AllocBase::Site(_) => true,
-            AllocBase::Root(local) | AllocBase::Old(local, _) | AllocBase::Departed(local) => {
-                !table.entry_roots.contains(local as usize)
-            }
-            _ => false,
-        }
     }
 
     pub(in super::super::super) fn is_current_allocation_of(

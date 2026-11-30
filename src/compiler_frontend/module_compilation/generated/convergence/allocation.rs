@@ -331,7 +331,7 @@ pub(super) fn preflight_allocation_input<'a>(
     next: &PublicCallSummary,
     contract: impl FnOnce() -> Option<&'a HirFunctionReturnContract>,
 ) -> Result<bool, InfrastructureFailure> {
-    let outcomes = if next.return_alias.facts().is_some() || next.allocation_declaration.is_some() {
+    let outcomes = if next.return_alias.facts().is_some() {
         contract().map(allocation_outcomes)
     } else {
         None
@@ -387,7 +387,7 @@ fn publish_allocation_row(
             )
         })
     };
-    // A batch checks candidate shape/authority once per ABI view, but always
+    // A batch checks candidate shape once per ABI view, but always
     // compares every retained row before changing the root or a mirror.
     let mut admitted = Vec::new();
     let mut first_admitted = None;
@@ -399,10 +399,8 @@ fn publish_allocation_row(
         let admit = || {
             CallAllocationAdmission::new(
                 &summary.parameters,
-                summary.allocation_declaration.as_ref(),
                 summary.return_alias.facts(),
                 Some(outcomes),
-                None,
             )
         };
         let (first_outcomes, first) = match &first_admitted {

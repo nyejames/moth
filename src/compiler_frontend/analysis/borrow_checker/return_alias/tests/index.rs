@@ -1,32 +1,35 @@
 use super::super::test_support::{
-    ResultFixture, has_entry_cell_write, has_result_entry, named_function, use_generated_call,
-    with_results,
+    ResultFixture, build_sparse_index_for_test, entry_value_port, for_each_post,
+    has_entry_cell_write, has_result_entry, named_function, use_generated_call, with_results,
 };
 use super::{
     CallContinuation, DefinitionSite, IndexCounts, IndexedSite, Input, ReachingDefinition,
     ReachingWriters, Snapshot, SparseFunction, SparseTransferIndex,
 };
+use crate::compiler_frontend::analysis::borrow_checker::BorrowChecker;
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirMapOp};
+use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::ids::{BlockId, LocalId};
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::hir::utils::for_each_terminator_target;
-#[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-use crate::compiler_frontend::instrumentation::{
-    FrontendCounter, capture_counters_for_test, frontend_counter_test_values, lock_counter_test,
-    reset_frontend_counters,
-};
 use crate::compiler_frontend::public_call_summary::typed::{
-    EntryPort, PortId,
+    CellPort, CellPost, EntryPort, ExportPort, FamilyPost, ObjectRef, OpaqueDestination,
+    OpaqueSource, OutputPort, PortId, Post, ScalarSource, SupportId, TypedCallAllocationFacts,
+    ValueRef, ValueSource,
+    guard::{Guard, IdentityKind, Predicate, ProjectionCongruence, Role},
     lane::{Component, Lane, Product},
 };
-use crate::compiler_frontend::public_call_summary::{CallAllocationAdmission, CallField};
+use crate::compiler_frontend::public_call_summary::{
+    CallAllocationAdmission, CallField, CallParameterPath, FunctionReturnAliasSummary,
+    PublicCallMutationEffect, PublicCallSummary,
+};
+use crate::compiler_frontend::tests::hir_fixture_support::ImportedCallFixture;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeSet;
+use std::convert::Infallible;
 use std::fmt::Write as _;
-
-#[path = "unsupported.rs"]
-mod unsupported;
 
 #[test]
 fn operation_locals_keep_the_load_prefix_and_deduplicate_writes() {
@@ -302,15 +305,8 @@ relay |scores {String = I32}| -> I32:
     }
 }
 
-/// Admission is independent of the number of local-only diamonds: 19 factor
-/// visits = 7 for the two outcome conditions (4 returning + 3 bottom), 4 for
-/// the sole witness condition, 4 for the delivered success factor, and 4 to
-/// align and project the delivered factor and its witness together. Bottom
-/// skips the cursor's projection; every other condition is one flat factor.
 #[test]
 fn demanded_writer_frontier_ignores_independent_diamonds() {
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    let (_lock, _capture) = (lock_counter_test(), capture_counters_for_test());
     for width in [1, 2, 4, 8, 12, 16] {
         let mut source = String::from("relay |seed I32");
         for i in 0..width {
@@ -362,60 +358,27 @@ fn demanded_writer_frontier_ignores_independent_diamonds() {
             "{width}: {work:?}"
         );
         assert_eq!(work.binding_attempts, 0, "{width}: {work:?}");
-        assert_eq!(work.joint_evidence, 1, "{width}: {work:?}");
-        assert!(
-            (edges..=2 * edges + 2).contains(&work.joint_attempts),
-            "{width}: {work:?}"
-        );
-        assert!(
-            work.joint_coverage <= work.joint_attempts,
-            "{width}: {work:?}"
-        );
-        let index = &indexes[&relay.id];
-        let proof = index
-            .authored
-            .declaration()
-            .expect("authored relay certificate");
-        let candidate = index.evaluate_canonical(&checker, relay).unwrap();
-        // This relay has no dispatch conditioning. Every authored row must
-        // agree with the ordinary extractor, including all post fibres.
-        let mut plain = Default::default();
-        let position = checker
-            .module
-            .functions
-            .iter()
-            .position(|function| function.id == relay.id)
-            .unwrap();
-        SparseFunction::build_sparse_for(&checker, [position], &mut plain, false).unwrap();
-        assert_eq!(
-            candidate,
-            plain[&relay.id]
-                .evaluate_canonical(&checker, relay)
-                .unwrap()
-        );
-        let summary = &checker.public_call_summaries[&relay.id];
-        #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-        reset_frontend_counters();
-        assert!(summary.allocation_declaration.is_none());
-        assert!(
-            CallAllocationAdmission::new(
-                &summary.parameters,
-                Some(proof),
-                Some(&candidate),
-                Some((Some(1), false)),
-                None,
-            )
-            .unwrap()
-            .has_transfer()
-        );
-        #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-        {
-            let visits =
-                frontend_counter_test_values(&[FrontendCounter::BorrowAllocationFactorVisits])[0];
-            assert_eq!(visits, 19, "{width} unrelated diamonds");
-        }
+        let facts = replay(&checker, relay, &indexes[&relay.id], 1, false);
+        assert!(facts.success.can_return());
+        assert_eq!(facts.error, Lane::Bottom);
+        let seed = entry_value_port(&facts.ports, 0, &[]).unwrap();
+        let mut returned = false;
+        for_each_post(&facts.success, |post| {
+            for (slot, value) in &post.results {
+                assert_eq!(*slot, 0);
+                assert_eq!(
+                    value.source,
+                    ValueSource::Scalar(ScalarSource::EntryValue(seed))
+                );
+                returned = true;
+            }
+        });
+        assert!(returned, "{width}: {facts:#?}");
     }
+}
 
+#[test]
+fn branch_writers_feed_the_result_and_projected_store() {
     let fixture = ResultFixture::new(
         r#"
 Cell = |item I32|
@@ -461,77 +424,34 @@ relay |take Bool, left I32, right I32, holder ~Cell| -> I32:
 
     let (checker, indexes) = fixture.indexed();
     let index = &indexes[&relay.id];
-    let position = checker
-        .module
-        .functions
-        .iter()
-        .position(|function| function.id == relay.id)
-        .unwrap();
-    let mut production = FxHashMap::default();
-    SparseFunction::build_sparse_for(&checker, [position], &mut production, false).unwrap();
-    let structural = &production[&relay.id];
-    assert_eq!(structural.counts.authored_builds, 0);
-    assert!(structural.counts.writer_lookups > 0);
-    assert!(structural.counts.writer_edges > 0);
-    assert!(structural.same_canonical_schema(index));
-    let proof = index.authored.declaration().unwrap_or_else(|| {
-        panic!(
-            "missing authored result/store certificate: ports={:?}, observations={:?}, work={:?}",
-            index.ports, index.observations, index.counts,
-        )
+    assert!(index.counts.writer_lookups > 0);
+    assert!(index.counts.writer_edges > 0);
+    let facts = replay(&checker, relay, index, 1, false);
+    let expected = [1, 2].map(|formal| entry_value_port(&facts.ports, formal, &[]).unwrap());
+    let mut returned = BTreeSet::new();
+    for_each_post(&facts.success, |post| {
+        for (slot, value) in &post.results {
+            assert_eq!(*slot, 0);
+            for &source in scalar_entry_sources(&value.source) {
+                assert!(
+                    post.cells.iter().any(|(_, edit)| {
+                        let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
+                        values
+                            .iter()
+                            .flatten()
+                            .any(|value| scalar_entry_sources(&value.source).contains(&source))
+                    }),
+                    "the projected store must include the returned source: {post:#?}"
+                );
+                returned.insert(source);
+            }
+        }
     });
-    let candidate = index.evaluate_canonical(&checker, relay).unwrap();
-    let summary = &checker.public_call_summaries[&relay.id];
-    let admit = |facts| {
-        CallAllocationAdmission::new(
-            &summary.parameters,
-            Some(proof),
-            Some(facts),
-            Some((Some(1), false)),
-            None,
-        )
-    };
-    let edges: usize = transfer.successors.values().map(Vec::len).sum();
-    let work = index.counts;
-    assert_eq!(work.joint_coverage, 2, "{work:?}");
-    assert!(work.joint_attempts <= 6 * edges + 16, "{work:?}");
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    reset_frontend_counters();
-    assert!(admit(&candidate).unwrap().has_transfer());
-    let [component] = proof.boundary[0].as_slice() else {
-        panic!("{proof:?}")
-    };
-    let [left, right] = component.alternatives.as_slice() else {
-        panic!("{component:?}")
-    };
-    assert_ne!(left.post.results, right.post.results);
-    assert_ne!(left.post.cells, right.post.cells);
-    let mut mixed = left.post.clone();
-    mixed.cells.clone_from(&right.post.cells);
-    let mut swapped = candidate.clone();
-    swapped.success = Lane::Returning(
-        Product::new(vec![Component {
-            support: component.supports[0],
-            alternatives: vec![mixed],
-        }])
-        .unwrap(),
-    );
-    assert!(
-        admit(&swapped).is_err(),
-        "a result and a store cannot select rival writers"
-    );
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    assert_eq!(
-        frontend_counter_test_values(&[FrontendCounter::BorrowAllocationFactorVisits])[0],
-        138,
-        "both admissions walk the fixed coupled fixture"
-    );
+    assert_eq!(returned, BTreeSet::from(expected), "{facts:#?}");
 }
 
 #[test]
-fn independently_varying_stores_keep_one_binary_witness_group_per_diamond() {
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    let (_lock, _capture) = (lock_counter_test(), capture_counters_for_test());
+fn independently_varying_stores_keep_one_transfer_support_per_diamond() {
     for width in [1, 2, 4, 8, 12, 16] {
         let mut source = String::new();
         let mut params = Vec::with_capacity(width);
@@ -553,48 +473,32 @@ fn independently_varying_stores_keep_one_binary_witness_group_per_diamond() {
         let relay = named_function(&checker, "relay");
         let index = &indices[&relay.id];
         let work = index.counts;
-        let proof = index
-            .authored
-            .declaration()
-            .expect("independent store certificates");
-        let candidate = index.evaluate_canonical(&checker, relay).unwrap();
-        let summary = &checker.public_call_summaries[&relay.id];
-        assert!(summary.allocation_declaration.is_none());
-        assert_eq!(proof.boundary[0].len(), width);
-        assert!(proof.boundary[0].iter().all(|component| {
-            matches!(&component.alternatives[..], [left, right]
-                if left.post.cells.len() == 1
-                    && right.post.cells.len() == 1
-                    && left.post.cells[0].0 == right.post.cells[0].0
-                    && left.post.cells[0].1 != right.post.cells[0].1)
-        }));
-        assert_eq!(work.joint_coverage, 2 * width, "{width}: {work:?}");
-        assert_eq!(work.joint_evidence, 4 * width, "{width}: {work:?}");
         let edges: usize = index.transfer.successors.values().map(Vec::len).sum();
-        assert!(
-            work.joint_attempts <= 6 * width * edges,
-            "{width}: {work:?}"
-        );
         assert!(work.writer_edges <= 6 * width * edges, "{width}: {work:?}");
-        #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-        reset_frontend_counters();
-        assert!(
-            CallAllocationAdmission::new(
-                &summary.parameters,
-                Some(proof),
-                Some(&candidate),
-                Some((Some(0), false)),
-                None,
-            )
-            .unwrap()
-            .has_transfer()
-        );
-        #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-        assert_eq!(
-            frontend_counter_test_values(&[FrontendCounter::BorrowAllocationFactorVisits])[0],
-            33 * width + 12,
-            "each independent store adds a fixed number of factor visits"
-        );
+        let facts = replay(&checker, relay, index, 0, false);
+        let product = facts
+            .success
+            .for_presentation(distinct_slot)
+            .expect("slot presentation");
+        assert_eq!(product.components().len(), width, "{width}: {product:#?}");
+        for component in product.components() {
+            let mut target = None;
+            let mut sources = BTreeSet::new();
+            for post in &component.alternatives {
+                let [(cell, edit)] = post.cells.as_slice() else {
+                    panic!("exactly one cell changes per support: {post:#?}");
+                };
+                assert_eq!(*target.get_or_insert(cell), cell);
+                let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
+                sources.extend(
+                    values
+                        .iter()
+                        .flatten()
+                        .flat_map(|value| scalar_entry_sources(&value.source).iter().copied()),
+                );
+            }
+            assert_eq!(sources.len(), 2, "{width}: {component:#?}");
+        }
     }
 }
 
@@ -639,25 +543,110 @@ relay |take Bool, value ~I32| -> I32:
     let work = index.counts;
     assert!((2..=8 * edges).contains(&work.writer_edges), "{work:?}");
     assert!(work.writer_identities <= work.writer_lookups, "{work:?}");
-    assert_eq!(work.joint_evidence, 2, "{work:?}"); // entry and loop-carried exit tuples
-    assert!(work.joint_attempts <= 4 * edges + 4, "{work:?}");
-    assert_eq!(work.joint_coverage, 2, "{work:?}");
-    let proof = index
-        .authored
-        .declaration()
-        .expect("authored loop certificate");
-    let candidate = index.evaluate_canonical(&checker, relay).unwrap();
-    let summary = &checker.public_call_summaries[&relay.id];
+    let facts = replay(&checker, relay, index, 1, false);
+    assert!(facts.success.can_return());
+    assert_eq!(facts.error, Lane::Bottom);
+}
+
+#[test]
+fn nested_store_reaches_both_branch_installed_holders() {
+    let fixture = ResultFixture::new(
+        r#"
+Item = |text String|
+Holder = |item Item|
+relay |take Bool, holder ~Holder, left ~Item, right ~Item, marker String|:
+    if take:
+        ~holder.item = left
+    else
+        ~holder.item = right
+    ;
+    ~holder.item.text = marker
+;
+"#,
+    );
+    let (checker, indexes) = fixture.indexed();
+    let function = named_function(&checker, "relay");
+    let facts = replay(&checker, function, &indexes[&function.id], 0, false);
+    for holder in [2, 3] {
+        assert!(
+            has_entry_cell_write(&facts, (holder, &[CallField::Field(0)]), Some((4, &[]))),
+            "{facts:#?}"
+        );
+    }
+}
+
+#[test]
+fn loop_projected_store_reaches_the_relocated_holder() {
+    let fixture = ResultFixture::new(
+        r#"
+Item = |text String|
+Holder = |item Item|
+relay |holder ~Holder, incoming ~Item, marker String|:
+    again ~= 0
+    loop again < 1:
+        ~holder.item = incoming
+        ~holder.item.text = marker
+        ~again = 1
+    ;
+;
+"#,
+    );
+    let (checker, indexes) = fixture.indexed();
+    let function = named_function(&checker, "relay");
+    let facts = replay(&checker, function, &indexes[&function.id], 0, false);
     assert!(
-        CallAllocationAdmission::new(
-            &summary.parameters,
-            Some(proof),
-            Some(&candidate),
-            Some((Some(1), false)),
-            None,
-        )
-        .unwrap()
-        .has_transfer()
+        has_entry_cell_write(&facts, (1, &[CallField::Field(0)]), Some((2, &[]))),
+        "{facts:#?}"
+    );
+}
+
+#[test]
+fn load_through_the_installed_readonly_holder_sees_the_nested_store() {
+    let fixture = ResultFixture::new(
+        r#"
+Item = |text String|
+Holder = |item Item|
+relay |holder ~Holder, incoming Item, marker String| -> String, String:
+    ~holder.item = incoming
+    ~holder.item.text = marker
+    return incoming.text, holder.item.text
+;
+"#,
+    );
+    let (checker, indexes) = fixture.indexed();
+    let function = named_function(&checker, "relay");
+    let facts = replay(&checker, function, &indexes[&function.id], 2, false);
+    // The installed holder reads the replacement even if the read-only
+    // formal itself is not exported as an exact writable entry cell.
+    assert!(has_result_entry(&facts, 1, &[], 2, &[]), "{facts:#?}");
+}
+
+#[test]
+fn pending_projected_replacement_reaches_across_the_backedge() {
+    let fixture = ResultFixture::new(
+        r#"
+Item = |text String|
+Holder = |item Item|
+Outer = |inner Holder|
+relay |outer ~Outer, incoming ~Item, marker String|:
+    again ~= 0
+    loop again < 1:
+        ~outer.inner.item.text = marker
+        ~outer.inner.item = incoming
+        ~again = 1
+    ;
+;
+"#,
+    );
+    let (checker, indexes) = fixture.indexed();
+    let function = named_function(&checker, "relay");
+    // The first store's holder demand reaches the second, still-pending
+    // projected writer through the backedge.
+    let facts = replay(&checker, function, &indexes[&function.id], 0, false);
+    let field = CallField::Field(0);
+    assert!(
+        has_entry_cell_write(&facts, (0, &[field, field]), Some((1, &[]))),
+        "{facts:#?}"
     );
 }
 
@@ -767,12 +756,7 @@ caller |left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs {I32}, ys {Bool
             .unwrap();
         let new = indices.remove(&caller.id).unwrap();
         let mut scoped = FxHashMap::default();
-        SparseFunction::build_sparse_for(&checker, [position], &mut scoped, false).unwrap();
-        assert_eq!(scoped[&caller.id].counts.authored_builds, 0);
-        assert!(matches!(
-            scoped[&caller.id].authored,
-            super::AuthoredEvidence::Pending
-        ));
+        SparseFunction::build_sparse_for(&checker, [position], &mut scoped).unwrap();
         assert!(new.same_canonical_schema(&scoped[&caller.id]));
 
         let snapshot = super::Snapshot::collect(&checker, caller).unwrap();
@@ -947,14 +931,55 @@ forward |take Bool| -> !:
     );
 }
 
-fn lower_authored_relay(donor_source: &str, donor_name: &str, relay_source: &str) -> ResultFixture {
-    use super::super::test_support::build_sparse_index_for_test;
-    use crate::compiler_frontend::analysis::borrow_checker::BorrowChecker;
-    use crate::compiler_frontend::public_call_summary::FunctionReturnAliasSummary;
-    use crate::compiler_frontend::tests::hir_fixture_support::AuthoredImportFixture;
+fn replay(
+    checker: &BorrowChecker<'_>,
+    function: &HirFunction,
+    index: &SparseFunction,
+    success_slots: usize,
+    error_slot: bool,
+) -> TypedCallAllocationFacts {
+    let facts = index.evaluate_canonical(checker, function).unwrap();
+    let summary = &checker.public_call_summaries[&function.id];
+    let admission = CallAllocationAdmission::new(
+        &summary.parameters,
+        Some(&facts),
+        Some((Some(success_slots), error_slot)),
+    )
+    .unwrap_or_else(|error| panic!("{error:?}\n{facts:#?}"));
+    assert!(admission.has_transfer(), "{facts:#?}");
+    facts
+        .validate_layout_after_shape(&checker.local_allocation_layout(function))
+        .expect("replay uses the caller's typed layout");
+    facts
+}
 
-    let fixture = AuthoredImportFixture::new(donor_source);
+fn scalar_entry_sources(source: &ValueSource) -> &[PortId] {
+    use crate::compiler_frontend::public_call_summary::typed::ScalarSourceBound;
+
+    match source {
+        ValueSource::Scalar(ScalarSource::EntryValue(port)) => std::slice::from_ref(port),
+        ValueSource::Scalar(ScalarSource::Unresolved(ScalarSourceBound::Values(ports))) => ports,
+        _ => panic!("expected an entry scalar source: {source:?}"),
+    }
+}
+
+fn distinct_slot(test: Predicate) -> bool {
+    match test {
+        Predicate::Role(_, role) => role == Role::Slot,
+        Predicate::Writable(_) => true,
+        Predicate::Equal(..) | Predicate::DerivedFrom(..) => false,
+    }
+}
+
+fn imported_donor_summary(
+    fixture: &ImportedCallFixture,
+    name: &str,
+) -> (
+    crate::compiler_frontend::hir::ids::FunctionId,
+    PublicCallSummary,
+) {
     let donor = &fixture.donor;
+    // Replay without exact export identities so fresh records use routed families.
     let mut checker = BorrowChecker::new(
         &donor.hir,
         &donor.hir.type_environment,
@@ -962,35 +987,89 @@ fn lower_authored_relay(donor_source: &str, donor_name: &str, relay_source: &str
         &donor.paths,
         &donor.strings,
     );
-    let indexes = build_sparse_index_for_test(&mut checker).expect("authored provider index");
-    let function = named_function(&checker, donor_name);
-    let index = &indexes[&function.id];
+    let indexes = build_sparse_index_for_test(&mut checker).unwrap();
+    let function = named_function(&checker, name);
     let mut summary = checker.public_call_summaries[&function.id].clone();
-    summary.allocation_declaration = Some(
-        index
-            .authored
-            .declaration()
-            .expect("HIR-authored provider")
-            .clone(),
-    );
     summary.return_alias = FunctionReturnAliasSummary::Known(Box::new(
-        index
+        indexes[&function.id]
             .evaluate_canonical(&checker, function)
-            .expect("provider replay"),
+            .unwrap(),
     ));
-    ResultFixture(fixture.lower_relay(function.id, summary, relay_source))
+    (function.id, summary)
+}
+
+fn lower_imported_relay(donor_source: &str, donor_name: &str, relay_source: &str) -> ResultFixture {
+    let fixture = ImportedCallFixture::new(donor_source);
+    let (donor, summary) = imported_donor_summary(&fixture, donor_name);
+    ResultFixture(fixture.lower_relay(donor, summary, relay_source))
+}
+
+fn lower_typed_relay(
+    donor_source: &str,
+    relay_source: &str,
+    facts: TypedCallAllocationFacts,
+    writes: bool,
+) -> ResultFixture {
+    lower_typed_relay_with(donor_source, relay_source, |_, _| facts, writes)
+}
+
+fn lower_typed_relay_with(
+    donor_source: &str,
+    relay_source: &str,
+    facts: impl FnOnce(&BorrowChecker<'_>, &HirFunction) -> TypedCallAllocationFacts,
+    writes: bool,
+) -> ResultFixture {
+    let fixture = ImportedCallFixture::new(donor_source);
+    let checker = ResultFixture::checker_for(&fixture.donor);
+    let effect = named_function(&checker, "effect");
+    let mut summary =
+        BorrowChecker::seed_public_call_summaries(checker.module, &checker.diagnostics)
+            .unwrap()
+            .remove(&effect.id)
+            .unwrap();
+    if writes {
+        summary.parameters[0].mutation = PublicCallMutationEffect::Writes;
+    }
+    summary.return_alias = FunctionReturnAliasSummary::Known(Box::new(facts(&checker, effect)));
+    ResultFixture(fixture.lower_relay(effect.id, summary, relay_source))
+}
+
+fn single_post(post: Post) -> Product {
+    Product::new(vec![Component {
+        support: SupportId(0),
+        alternatives: vec![post],
+    }])
+    .unwrap()
+}
+
+fn result_object(post: &Post, slot: usize) -> Option<&ObjectRef> {
+    post.results
+        .iter()
+        .find_map(|(result, value)| match &value.source {
+            ValueSource::Allocation(object) if *result == slot => Some(object),
+            _ => None,
+        })
+}
+
+fn result_field_entries(post: &Post, slot: usize) -> impl Iterator<Item = PortId> + '_ {
+    let result = result_object(post, slot);
+    post.cells
+        .iter()
+        .filter(move |(target, _)| {
+            matches!(target, CellPort::Edge(holder, CallField::Field(0)) if Some(holder) == result)
+        })
+        .flat_map(|(_, edit)| {
+            let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
+            values.iter().flatten().filter_map(|value| match &value.source {
+                ValueSource::Allocation(ObjectRef::Entry(port)) => Some(*port),
+                _ => None,
+            })
+        })
 }
 
 #[test]
-fn authored_import_cut_uses_the_preceding_dispatch_store() {
-    use super::super::test_support::for_each_post;
-    use crate::compiler_frontend::public_call_summary::typed::{
-        Coverage, OpaqueDestination, OpaqueSource, OutputPort, TypedCallAllocationFacts,
-        declaration::AllocationDeclaration,
-    };
-    use std::sync::Arc;
-
-    let relay = lower_authored_relay(
+fn imported_result_uses_the_value_from_the_preceding_dispatch_store() {
+    let relay = lower_imported_relay(
         r#"
 $export
 Pack = |item String|
@@ -1015,121 +1094,24 @@ relay |holder ~Holder, right String| -> Pack:
 "#,
     );
     let mut checker = relay.checker();
-    let indexes = checker
-        .build_public_call_summaries()
-        .expect("sealed cut and preceding local store summaries");
+    let indexes = checker.build_public_call_summaries().unwrap();
     let function = named_function(&checker, "relay");
-    let index = &indexes[&function.id];
-    let proof = index
-        .authored
-        .declaration()
-        .expect("dispatch-aware cut witness");
-    let candidate = index
-        .evaluate_canonical(&checker, function)
-        .expect("sealed cut replay");
-    let parameters = &checker.public_call_summaries[&function.id].parameters;
-    let admit = |declaration: Option<&Arc<AllocationDeclaration>>,
-                 row: &TypedCallAllocationFacts| {
-        CallAllocationAdmission::new(
-            parameters,
-            declaration,
-            Some(row),
-            Some((Some(1), false)),
-            None,
-        )
-        .map(|admission| admission.has_transfer())
-    };
-    assert!(
-        admit(Some(proof), &candidate).unwrap(),
-        "{proof:#?}\n{candidate:#?}"
-    );
+    let candidate = replay(&checker, function, &indexes[&function.id], 1, false);
 
-    let port = |parameter, path: &[CallField]| {
-        PortId(
-            candidate
-                .ports
-                .iter()
-                .position(|entry| {
-                    matches!(
-                        entry, EntryPort::Value { parameter: formal, path: selectors }
-                            if *formal == parameter && selectors.as_ref() == path
-                    )
-                })
-                .expect("caller entry port") as u32,
-        )
-    };
-    let right = OpaqueSource::Value(port(1, &[]));
-    let destination = OpaqueDestination::Location(OutputPort::Result(0));
-    let mut cuts = 0;
+    let port = entry_value_port(&candidate.ports, 1, &[]).unwrap();
+    let mut found = false;
     for_each_post(&candidate.success, |post| {
-        for cut in post
-            .coverage
-            .clauses()
-            .iter()
-            .filter(|cut| cut.destination == destination)
-        {
-            assert_eq!(cut.sources.values.as_slice(), std::slice::from_ref(&right));
-            cuts += 1;
+        if result_object(post, 0).is_some() {
+            assert!(result_field_entries(post, 0).eq([port]), "{post:#?}");
+            found = true;
         }
     });
-    assert!(cuts > 0, "{candidate:#?}");
-
-    let support = proof.result_supports[&(false, 0)];
-    let witness = proof.boundary[0]
-        .iter()
-        .filter(|component| component.supports.contains(&support))
-        .flat_map(|component| &component.alternatives)
-        .find(|witness| {
-            witness
-                .post
-                .coverage
-                .clauses()
-                .iter()
-                .any(|cut| cut.destination == destination)
-        })
-        .expect("cut result is structurally witnessed");
-    let under_witness = |post| {
-        Lane::compose_supports(vec![
-            proof.outcome_reach[0].clone(),
-            witness.condition.clone(),
-            Lane::Returning(
-                Product::new(vec![Component {
-                    support,
-                    alternatives: vec![post],
-                }])
-                .unwrap(),
-            ),
-        ])
-    };
-    let mut wrong = candidate.clone();
-    wrong.success = under_witness(witness.post.clone());
-    assert!(admit(Some(proof), &wrong).unwrap());
-    let mut post = witness.post.clone();
-    let Coverage::Unresolved(clauses) = &mut post.coverage else {
-        unreachable!();
-    };
-    let cut = clauses
-        .iter_mut()
-        .find(|cut| cut.destination == destination)
-        .unwrap();
-    cut.sources.values = vec![OpaqueSource::Value(port(0, &[CallField::Field(0)]))];
-    wrong.success = under_witness(post);
-    assert!(admit(None, &wrong).is_ok());
-    assert!(
-        admit(Some(proof), &wrong).is_err(),
-        "the overwritten entry value is not a cut root"
-    );
+    assert!(found, "{candidate:#?}");
 }
 
 #[test]
-fn authored_import_loads_the_dispatched_store_through_an_equal_sibling() {
-    use super::super::test_support::entry_value_port;
-    use crate::compiler_frontend::public_call_summary::typed::{
-        ObjectRef, ValueSource,
-        guard::{Guard, IdentityKind, Predicate, ProjectionCongruence, Role},
-    };
-
-    let relay = lower_authored_relay(
+fn imported_store_through_one_sibling_only_updates_equal_holders() {
+    let relay = lower_imported_relay(
         r#"
 $export
 Item = |text String|
@@ -1145,80 +1127,54 @@ store |holder ~Holder, marker String|:
     );
     let (checker, indexes) = relay.indexed();
     let function = named_function(&checker, "relay");
-    let index = &indexes[&function.id];
-    let replay = index
-        .evaluate_canonical(&checker, function)
-        .expect("sealed store replay");
+    let facts = replay(&checker, function, &indexes[&function.id], 1, false);
     let first = CallField::Field(0);
     let second = CallField::Field(1);
-    let port = |formal, path: &[CallField]| entry_value_port(&replay.ports, formal, path).unwrap();
+    let port = |formal, path: &[CallField]| entry_value_port(&facts.ports, formal, path).unwrap();
     let left = port(0, &[first]);
     let right = port(0, &[second]);
     let stale = port(0, &[second, first]);
     let marker = port(1, &[]);
-    let same = Predicate::Equal(IdentityKind::Allocation, left.min(right), left.max(right));
-    let present = |test| match test {
-        Predicate::Role(_, role) => role == Role::Slot,
-        Predicate::Writable(_) => true,
-        test => test == same,
-    };
-    let proof = index
-        .authored
-        .declaration()
-        .expect("the frozen sibling guard names the address");
-    let abi = &checker.public_call_summaries[&function.id].parameters;
-    let admit = |seal, candidate: &_| {
-        CallAllocationAdmission::new(abi, seal, Some(candidate), Some((Some(1), false)), None)
-            .map(|admission| admission.has_transfer())
-    };
-    let mut visited = false;
-    let _: Result<(), std::convert::Infallible> = replay.success.visit_compatible(
-        &ProjectionCongruence::new(&replay.ports),
-        |test| Ok(Some(present(test))),
-        |path, product| {
-            assert!(path.contains(&(same, true)), "{path:?}");
-            let guard = Guard::new(path.iter().copied()).unwrap();
-            let mut candidate = replay.clone();
-            candidate.success = Lane::guarded(guard.clone(), product.clone());
-            candidate.permissions.retain(|requirement| {
-                requirement
-                    .guard
-                    .literals()
-                    .iter()
-                    .all(|&(test, truth)| present(test) == truth)
-            });
-            assert!(admit(Some(proof), &candidate).unwrap());
-            let mut components = product.components().to_vec();
-            for (_, result) in components
-                .iter_mut()
-                .flat_map(|group| &mut group.alternatives)
-                .flat_map(|post| &mut post.results)
-            {
-                assert_eq!(
-                    result.source,
-                    ValueSource::Allocation(ObjectRef::Entry(marker))
-                );
-                result.source = ValueSource::Allocation(ObjectRef::Entry(stale));
-                visited = true;
-            }
-            candidate.success = Lane::guarded(guard, Product::new(components).unwrap());
-            assert!(admit(None, &candidate).is_ok());
-            assert!(admit(Some(proof), &candidate).is_err());
-            Ok(())
-        },
-    );
-    assert!(visited);
+    let equal = Predicate::Equal(IdentityKind::Allocation, left.min(right), left.max(right));
+    let congruence = ProjectionCongruence::new(&facts.ports);
+    for (same, expected) in [(true, marker), (false, stale)] {
+        let basis = congruence.close(&[(equal, same)]).unwrap();
+        let mut seen = false;
+        facts
+            .success
+            .visit_compatible(
+                &congruence,
+                |test| {
+                    Ok::<_, Infallible>(Some(
+                        basis.meaning(test).unwrap_or_else(|| distinct_slot(test)),
+                    ))
+                },
+                |path, product| {
+                    assert!(path.contains(&(equal, same)), "{path:?}");
+                    for (slot, value) in product
+                        .components()
+                        .iter()
+                        .flat_map(|group| &group.alternatives)
+                        .flat_map(|post| &post.results)
+                    {
+                        assert_eq!(*slot, 0);
+                        assert_eq!(
+                            value.source,
+                            ValueSource::Allocation(ObjectRef::Entry(expected))
+                        );
+                        seen = true;
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert!(seen, "equal={same}: {facts:#?}");
+    }
 }
 
 #[test]
-fn authored_import_loads_a_descendant_of_the_dispatched_replacement() {
-    use super::super::test_support::entry_value_port;
-    use crate::compiler_frontend::public_call_summary::typed::{
-        Coverage, OpaqueDestination, OpaqueSource, OutputPort,
-        guard::{Guard, ProjectionCongruence},
-    };
-
-    let relay = lower_authored_relay(
+fn imported_result_loads_a_descendant_of_the_dispatched_replacement() {
+    let relay = lower_imported_relay(
         r#"
 $export
 Pack = |item String|
@@ -1244,70 +1200,130 @@ relay |holder ~Holder, replacement Item| -> Pack:
     let mut checker = relay.checker();
     let indexes = checker.build_public_call_summaries().unwrap();
     let function = named_function(&checker, "relay");
-    let index = &indexes[&function.id];
-    let proof = index
-        .authored
-        .declaration()
-        .expect("the replacement's descendant is a reaching source");
-    let replay = index
-        .evaluate_canonical(&checker, function)
-        .expect("replay of the projected dispatch read");
-    let abi = &checker.public_call_summaries[&function.id].parameters;
-    let admit = |seal: Option<&std::sync::Arc<_>>, candidate: &_| {
-        CallAllocationAdmission::new(abi, seal, Some(candidate), Some((Some(1), false)), None)
-            .map(|admission| admission.has_transfer())
-    };
-    assert!(admit(Some(proof), &replay).unwrap());
-    let old = entry_value_port(
-        &replay.ports,
-        0,
-        &[CallField::Field(0), CallField::Field(0)],
-    )
-    .unwrap();
-    let new = entry_value_port(&replay.ports, 1, &[CallField::Field(0)]).unwrap();
+    let facts = replay(&checker, function, &indexes[&function.id], 1, false);
+    let new = entry_value_port(&facts.ports, 1, &[CallField::Field(0)]).unwrap();
     let mut checked = false;
-    let _: Result<(), std::convert::Infallible> = replay.success.visit_compatible(
-        &ProjectionCongruence::new(&replay.ports),
-        |_| Ok(None),
-        |path, row| {
-            let mut groups = row.components().to_vec();
-            for post in groups.iter_mut().flat_map(|group| &mut group.alternatives) {
-                let Coverage::Unresolved(clauses) = &mut post.coverage else {
-                    continue;
-                };
-                for cut in clauses.iter_mut().filter(|cut| {
-                    cut.destination == OpaqueDestination::Location(OutputPort::Result(0))
-                }) {
-                    assert_eq!(cut.sources.values, [OpaqueSource::Value(new)]);
-                    cut.sources.values = vec![OpaqueSource::Value(old)];
-                    checked = true;
-                }
-            }
-            if groups.as_slice() != row.components() {
-                let mut crossed = replay.clone();
-                crossed.success = Lane::guarded(
-                    Guard::new(path.iter().copied()).unwrap(),
-                    Product::new(groups).unwrap(),
-                );
-                assert!(admit(None, &crossed).is_ok());
-                assert!(admit(Some(proof), &crossed).is_err());
-            }
-            Ok(())
-        },
-    );
-    assert!(checked);
+    for_each_post(&facts.success, |post| {
+        if result_object(post, 0).is_some() {
+            assert!(result_field_entries(post, 0).eq([new]), "{post:#?}");
+            checked = true;
+        }
+    });
+    assert!(checked, "{facts:#?}");
+}
+
+fn assert_independent_scalar_result(facts: &TypedCallAllocationFacts) {
+    let mut found = false;
+    for_each_post(&facts.success, |post| {
+        found |= post.results.iter().any(|(slot, value)| {
+            *slot == 0 && value.source == ValueSource::Scalar(ScalarSource::Independent)
+        });
+    });
+    assert!(found, "{facts:#?}");
 }
 
 #[test]
-fn authored_native_projected_store_captures_the_dispatched_replacement() {
-    use super::super::test_support::entry_value_port;
-    use crate::compiler_frontend::public_call_summary::typed::{
-        CellPort, CellPost, ObjectRef, PermissionTarget, ValueSource,
-        guard::{Guard, Predicate, ProjectionCongruence, Role},
-    };
-    use std::convert::Infallible;
+fn imported_retained_descendant_weak_join_reaches_the_result() {
+    let field = CallField::Field(0);
+    let fixture = lower_typed_relay_with(
+        "$export\nItem = |text I32|\n$export\nHolder = |item Item|\n$export\neffect |holder ~Holder, marker I32|:\n    return\n;\n",
+        "@donor Holder, effect\nrelay |holder ~Holder, marker I32| -> I32:\n    effect(~holder, marker)\n    return holder.item.text\n;\n",
+        |checker, effect| {
+            let holder = checker.local_types[&effect.params[0]];
+            let item = field.type_child(holder, checker.type_environment).unwrap();
+            let object = ObjectRef::Exact(ExportPort::Cell(CallParameterPath {
+                index: 0,
+                path: vec![field],
+            }));
+            TypedCallAllocationFacts {
+                ports: vec![
+                    EntryPort::Value {
+                        parameter: 0,
+                        path: Box::default(),
+                    },
+                    EntryPort::Edge(PortId(0), field),
+                    EntryPort::Value {
+                        parameter: 1,
+                        path: Box::default(),
+                    },
+                ],
+                support_count: 1,
+                success: Lane::Returning(single_post(Post {
+                    cells: vec![
+                        (
+                            CellPort::Edge(ObjectRef::Entry(PortId(0)), field),
+                            CellPost::Replace(vec![Some(ValueRef {
+                                source: ValueSource::Allocation(object.clone()),
+                                access: Default::default(),
+                                dependencies: Vec::new(),
+                            })]),
+                        ),
+                        (
+                            CellPort::Edge(object.clone(), field),
+                            CellPost::WeakJoin(vec![Some(ValueRef {
+                                source: ValueSource::Scalar(ScalarSource::EntryValue(PortId(2))),
+                                access: Default::default(),
+                                dependencies: Vec::new(),
+                            })]),
+                        ),
+                    ],
+                    retained: vec![(object, Some(checker.project_type(item).unwrap()))],
+                    ..Default::default()
+                })),
+                ..Default::default()
+            }
+        },
+        true,
+    );
+    let (checker, indexes) = fixture.indexed();
+    let function = named_function(&checker, "relay");
+    let facts = replay(&checker, function, &indexes[&function.id], 1, false);
+    let marker = entry_value_port(&facts.ports, 1, &[]).expect("the supplied marker");
+    let mut found = false;
+    for_each_post(&facts.success, |post| {
+        found |= post.results.iter().any(|(slot, value)| {
+            *slot == 0 && value.source == ValueSource::Scalar(ScalarSource::EntryValue(marker))
+        });
+    });
+    assert!(
+        found,
+        "the result must include the weakly written marker: {facts:#?}"
+    );
+}
 
-    let relay = lower_authored_relay(
+#[test]
+fn imported_store_with_a_fresh_replacement_operand_reaches_the_result() {
+    let fixture = lower_imported_relay(
+        r#"
+$export
+Item = |text I32|
+$export
+Holder = |item Item|
+$export
+replace |holder ~Holder, incoming Item|:
+    ~holder.item = incoming
+;
+"#,
+        "replace",
+        r#"
+@donor Item, Holder, replace
+relay |holder ~Holder| -> I32:
+    replace(~holder, Item(7))
+    return holder.item.text
+;
+"#,
+    );
+    let (checker, indexes) = fixture.indexed();
+    let function = named_function(&checker, "relay");
+    let facts = replay(&checker, function, &indexes[&function.id], 1, false);
+    assert_independent_scalar_result(&facts);
+}
+
+#[test]
+fn native_projected_store_targets_the_dispatched_replacement() {
+    use crate::compiler_frontend::public_call_summary::typed::PermissionTarget;
+
+    let relay = lower_imported_relay(
         r#"
 $export
 Item = |text String|
@@ -1329,19 +1345,9 @@ relay |holder ~Holder, incoming ~Item, marker String|:
     );
     let (checker, indexes) = relay.indexed();
     let function = named_function(&checker, "relay");
-    let index = &indexes[&function.id];
-    let proof = index
-        .authored
-        .declaration()
-        .expect("authored projected store");
-    let replay = index.evaluate_canonical(&checker, function).unwrap();
-    let abi = &checker.public_call_summaries[&function.id].parameters;
-    let admit = |seal: Option<&std::sync::Arc<_>>, facts: &_| {
-        CallAllocationAdmission::new(abi, seal, Some(facts), Some((Some(0), false)), None)
-            .map(|receipt| receipt.has_transfer())
-    };
+    let facts = replay(&checker, function, &indexes[&function.id], 0, false);
     let field = CallField::Field(0);
-    let value = |formal, path: &[CallField]| entry_value_port(&replay.ports, formal, path).unwrap();
+    let value = |formal, path: &[CallField]| entry_value_port(&facts.ports, formal, path).unwrap();
     let incoming = value(1, &[]);
     let detached = value(0, &[field]);
     let marker = ValueSource::Allocation(ObjectRef::Entry(value(2, &[])));
@@ -1349,7 +1355,7 @@ relay |holder ~Holder, incoming ~Item, marker String|:
     let stale = CellPort::Edge(ObjectRef::Entry(detached), field);
     let permission = |holder| {
         PermissionTarget::Cell(PortId(
-            replay
+            facts
                 .ports
                 .iter()
                 .position(|port| *port == EntryPort::Edge(holder, field))
@@ -1358,69 +1364,38 @@ relay |holder ~Holder, incoming ~Item, marker String|:
     };
     let exact = permission(incoming);
     let stale_permission = permission(detached);
-    assert!(proof.permissions.iter().any(|row| row.target == exact));
-    assert!(
-        proof
-            .permissions
+    let congruence = ProjectionCongruence::new(&facts.ports);
+    let mut selected = facts.permissions.iter().filter(|requirement| {
+        requirement
+            .guard
+            .literals()
             .iter()
-            .all(|row| row.target != stale_permission)
+            .all(|&(test, truth)| distinct_slot(test) == truth)
+            && requirement
+                .prefix
+                .as_ref()
+                .is_none_or(|prefix| prefix.for_presentation(distinct_slot).is_some())
+    });
+    assert!(
+        selected
+            .clone()
+            .any(|requirement| requirement.target == exact)
     );
+    assert!(selected.all(|requirement| requirement.target != stale_permission));
 
-    let present = |test| match test {
-        Predicate::Role(_, role) => role == Role::Slot,
-        Predicate::Writable(_) => true,
-        Predicate::Equal(..) | Predicate::DerivedFrom(..) => false,
-    };
-    let congruence = ProjectionCongruence::new(&replay.ports);
     let mut checked = false;
-    let _: Result<(), Infallible> = replay.success.visit_compatible(
-        &congruence,
-        |test| Ok(Some(present(test))),
-        |path, product| {
-            let guard = Guard::new(path.iter().copied()).unwrap();
-            let mut candidate = replay.clone();
-            candidate.success = Lane::guarded(guard.clone(), product.clone());
-            candidate.permissions.retain_mut(|permission| {
-                if !permission
-                    .guard
-                    .literals()
+    facts
+        .success
+        .visit_compatible(
+            &congruence,
+            |test| Ok::<_, Infallible>(Some(distinct_slot(test))),
+            |_, product| {
+                for (cell, edit) in product
+                    .components()
                     .iter()
-                    .all(|&(test, truth)| present(test) == truth)
+                    .flat_map(|group| &group.alternatives)
+                    .flat_map(|post| &post.cells)
                 {
-                    return false;
-                }
-                let Some(prefix) = &permission.prefix else {
-                    return true;
-                };
-                let mut selected = None;
-                let _: Result<(), Infallible> = prefix.visit_compatible(
-                    &congruence,
-                    |test| Ok(Some(present(test))),
-                    |path, product| {
-                        selected = Some(Lane::guarded(
-                            Guard::new(path.iter().copied()).unwrap(),
-                            product.clone(),
-                        ));
-                        Ok(())
-                    },
-                );
-                permission.prefix = selected;
-                permission.prefix.is_some()
-            });
-            candidate.permissions.sort_unstable();
-            candidate.permissions.dedup();
-            assert!(candidate.permissions.iter().any(|row| row.target == exact));
-            assert!(
-                candidate
-                    .permissions
-                    .iter()
-                    .all(|row| row.target != stale_permission)
-            );
-            assert!(admit(Some(proof), &candidate).unwrap(), "{candidate:#?}");
-
-            let mut groups = product.components().to_vec();
-            for post in groups.iter_mut().flat_map(|group| &mut group.alternatives) {
-                for (cell, edit) in &mut post.cells {
                     assert_ne!(*cell, stale);
                     if *cell == installed {
                         let CellPost::Replace(values) = edit else {
@@ -1429,53 +1404,19 @@ relay |holder ~Holder, incoming ~Item, marker String|:
                         assert!(
                             matches!(values.as_slice(), [Some(value)] if value.source == marker)
                         );
-                        *cell = stale.clone();
                         checked = true;
                     }
                 }
-                post.cells.sort_unstable();
-            }
-            assert!(checked, "the native edit must target the installed item");
-
-            let mut wrong = candidate.clone();
-            wrong.success = Lane::guarded(guard, Product::new(groups).unwrap());
-            assert!(
-                admit(None, &wrong).is_ok(),
-                "stale edit must be well formed"
-            );
-            assert!(admit(Some(proof), &wrong).is_err(), "admitted a stale edit");
-
-            for requirement in &mut candidate.permissions {
-                if requirement.target == exact {
-                    requirement.target = stale_permission.clone();
-                }
-            }
-            candidate.permissions.sort_unstable();
-            candidate.permissions.dedup();
-            assert!(
-                admit(None, &candidate).is_ok(),
-                "stale permission must be well formed"
-            );
-            assert!(
-                admit(Some(proof), &candidate).is_err(),
-                "admitted stale permission"
-            );
-            Ok(())
-        },
-    );
-    assert!(checked);
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert!(checked, "{facts:#?}");
 }
 
 #[test]
-fn authored_import_cut_keeps_branch_stores_paired_with_their_sources() {
-    use super::super::test_support::entry_value_port;
-    use crate::compiler_frontend::public_call_summary::typed::{
-        CellPost, Coverage, ObjectRef, OpaqueDestination, OpaqueSource, OutputPort,
-        TypedCallAllocationFacts, ValueSource,
-        guard::{Guard, ProjectionCongruence},
-    };
-
-    let relay = lower_authored_relay(
+fn imported_result_keeps_branch_stores_paired_with_their_sources() {
+    let relay = lower_imported_relay(
         r#"
 $export
 Pack = |item String|
@@ -1504,110 +1445,53 @@ relay |holder ~Holder, left String, right String, choose Bool| -> Pack:
 "#,
     );
     let mut checker = relay.checker();
-    let indexes = checker
-        .build_public_call_summaries()
-        .expect("sealed cut and branch store summaries");
+    let indexes = checker.build_public_call_summaries().unwrap();
     let function = named_function(&checker, "relay");
-    let index = &indexes[&function.id];
-    let proof = index
-        .authored
-        .declaration()
-        .expect("a structural cut witness for each incoming store");
-    let candidate = index
-        .evaluate_canonical(&checker, function)
-        .expect("a sealed cut from each replay predecessor");
-    let parameters = &checker.public_call_summaries[&function.id].parameters;
-    let admit = |declaration, row: &TypedCallAllocationFacts| {
-        CallAllocationAdmission::new(
-            parameters,
-            declaration,
-            Some(row),
-            Some((Some(1), false)),
-            None,
-        )
-        .map(|admission| admission.has_transfer())
-    };
-    assert!(
-        admit(Some(proof), &candidate)
-            .unwrap_or_else(|error| panic!("{error:?}\n{proof:#?}\n{candidate:#?}"))
-    );
+    let candidate = replay(&checker, function, &indexes[&function.id], 1, false);
 
     let roots = [1, 2].map(|parameter| {
         entry_value_port(&candidate.ports, parameter, &[]).expect("each stored entry value")
     });
-    let destination = OpaqueDestination::Location(OutputPort::Result(0));
+    let holder = entry_value_port(&candidate.ports, 0, &[]).unwrap();
+    let written = CellPort::Edge(ObjectRef::Entry(holder), CallField::Field(0));
     let mut seen = [false; 2];
-    let matched: Result<(), std::convert::Infallible> = candidate.success.visit_compatible(
-        &ProjectionCongruence::new(&candidate.ports),
-        |_| Ok(None),
-        |path, product| {
-            let guard = Guard::new(path.iter().copied()).unwrap();
-            for (group, component) in product.components().iter().enumerate() {
-                for post in &component.alternatives {
-                    let Some(cut) = post
-                        .coverage
-                        .clauses()
-                        .iter()
-                        .find(|cut| cut.destination == destination)
-                    else {
-                        continue;
-                    };
-                    let [OpaqueSource::Value(root)] = cut.sources.values.as_slice() else {
-                        panic!("the cut must keep a single source: {cut:?}");
-                    };
-                    let branch = roots.iter().position(|expected| root == expected).unwrap();
-                    seen[branch] = true;
-                    assert!(
-                        post.cells.iter().any(|(_, edit)| {
-                            let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
-                            values.iter().flatten().any(|value| {
-                                value.source == ValueSource::Allocation(ObjectRef::Entry(*root))
-                            })
-                        }),
-                        "the cut must follow its matching store: {post:?}"
-                    );
-
-                    let mut row = candidate.clone();
-                    let mut groups = product.components().to_vec();
-                    groups[group].alternatives = vec![post.clone()];
-                    row.success =
-                        Lane::guarded(guard.clone(), Product::new(groups.clone()).unwrap());
-                    assert!(admit(Some(proof), &row).unwrap());
-
-                    let Coverage::Unresolved(clauses) = &mut groups[group].alternatives[0].coverage
-                    else {
-                        unreachable!();
-                    };
-                    clauses
-                        .iter_mut()
-                        .find(|cut| cut.destination == destination)
-                        .unwrap()
-                        .sources
-                        .values[0] = OpaqueSource::Value(roots[1 - branch]);
-                    row.success = Lane::guarded(guard.clone(), Product::new(groups).unwrap());
-                    assert!(admit(None, &row).is_ok());
-                    assert!(
-                        admit(Some(proof), &row).is_err(),
-                        "a cut cannot borrow the other branch's source"
-                    );
+    for_each_post(&candidate.success, |post| {
+        if result_object(post, 0).is_none() {
+            return;
+        }
+        let mut sources = result_field_entries(post, 0);
+        let root = sources
+            .next()
+            .expect("a routed result carries its field value");
+        assert_eq!(
+            sources.next(),
+            None,
+            "branch field sources cannot cross: {post:#?}"
+        );
+        let branch = roots.iter().position(|&expected| root == expected).unwrap();
+        seen[branch] = true;
+        assert!(
+            post.cells.iter().any(|(target, edit)| {
+                if *target != written {
+                    return false;
                 }
-            }
-            Ok(())
-        },
-    );
-    matched.unwrap();
+                let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
+                values
+                    .iter()
+                    .flatten()
+                    .any(|value| value.source == ValueSource::Allocation(ObjectRef::Entry(root)))
+            }),
+            "the result field must follow its matching store: {post:?}"
+        );
+    });
     assert_eq!(seen, [true, true], "{candidate:#?}");
 }
 
 #[test]
-fn authored_import_composes_dispatched_and_native_appends() {
-    use crate::compiler_frontend::public_call_summary::typed::{
-        FamilyPost, ObjectRef, Occurrence, TypedCallAllocationFacts, ValueSource,
-        declaration::AllocationDeclaration,
-        guard::{Guard, ProjectionCongruence},
-    };
+fn imported_and_native_appends_compose() {
+    use crate::compiler_frontend::public_call_summary::typed::FamilyPost;
 
-    let relay = lower_authored_relay(
+    let relay = lower_imported_relay(
         r#"
 $export
 append |rows ~{{I32}}, child {I32}|:
@@ -1637,94 +1521,41 @@ native_last |rows ~{{I32}}, first {I32}, second {I32}|:
     let (checker, indexes) = relay.indexed();
     for name in ["both_dispatched", "native_first", "native_last"] {
         let function = named_function(&checker, name);
-        let index = &indexes[&function.id];
-        let proof = index
-            .authored
-            .declaration()
-            .unwrap_or_else(|| panic!("{name}: append witness"));
-        let candidate = index
-            .evaluate_canonical(&checker, function)
-            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
-        let parameters = &checker.public_call_summaries[&function.id].parameters;
-        let admit = |declaration: Option<&std::sync::Arc<AllocationDeclaration>>,
-                     row: &TypedCallAllocationFacts| {
-            CallAllocationAdmission::new(
-                parameters,
-                declaration,
-                Some(row),
-                Some((Some(0), false)),
-                None,
-            )
-            .map(|admission| admission.has_transfer())
+        let facts = replay(&checker, function, &indexes[&function.id], 0, false);
+        assert_eq!(facts.success.structural_reach(), Some(true), "{name}");
+        let product = facts
+            .success
+            .for_presentation(distinct_slot)
+            .expect("slot presentation");
+        let mut edits = product
+            .components()
+            .iter()
+            .flat_map(|group| &group.alternatives)
+            .flat_map(|post| &post.families);
+        let Some((family, FamilyPost::Extend(members))) = edits.next() else {
+            panic!("{name}: one additive edit for the entry family");
         };
-        assert!(
-            admit(Some(proof), &candidate)
-                .unwrap_or_else(|error| panic!("{name}: {error:?}\n{proof:#?}\n{candidate:#?}"))
+        assert!(edits.next().is_none(), "{name}: duplicate family edit");
+        assert_eq!(family.selector, CallField::Elem);
+        assert_eq!(
+            family.receiver,
+            ObjectRef::Entry(entry_value_port(&facts.ports, 0, &[]).unwrap())
         );
-        assert_eq!(candidate.success.structural_reach(), Some(true), "{name}");
-        let member_formal = |source: &ValueSource| match source {
-            ValueSource::Allocation(ObjectRef::Entry(port)) => {
-                Some(port.parameter(&candidate.ports))
-            }
-            _ => None,
-        };
-        let congruence = ProjectionCongruence::new(&candidate.ports);
-        let _: Result<(), std::convert::Infallible> = candidate.success.visit_compatible(
-            &congruence,
-            |_| Ok(None),
-            |path, product| {
-                let mut groups = product.components().to_vec();
-                let mut edits = groups
-                    .iter_mut()
-                    .flat_map(|group| &mut group.alternatives)
-                    .flat_map(|post| &mut post.families);
-                let Some((_, FamilyPost::Extend(members))) = edits.next() else {
-                    panic!("{name}: one additive edit for the entry family under {path:?}");
-                };
-                assert!(edits.next().is_none(), "{name}: duplicate family edit");
-                for expected in [1, 2] {
-                    assert!(
-                        members.iter().any(|(value, occurrence)| {
-                            member_formal(&value.source) == Some(expected)
-                                && *occurrence == Occurrence::AtMostOnce
-                        }),
-                        "{name}: lost member from formal {expected} under {path:?}"
-                    );
-                }
-                let (_, occurrence) = members
-                    .iter_mut()
-                    .find(|(value, _)| member_formal(&value.source) == Some(1))
-                    .expect("the first inserted member is witnessed");
-                *occurrence = Occurrence::MaybeMany;
-                let mut wrong = candidate.clone();
-                wrong.success = Lane::guarded(
-                    Guard::new(path.iter().copied()).unwrap(),
-                    Product::new(groups).unwrap(),
-                );
-                assert!(admit(None, &wrong).is_ok());
-                assert!(
-                    admit(Some(proof), &wrong).is_err(),
-                    "{name}: one earlier append cannot certify repeated insertion"
-                );
-                Ok(())
-            },
-        );
+        for formal in [1, 2] {
+            let member = ObjectRef::Entry(entry_value_port(&facts.ports, formal, &[]).unwrap());
+            assert!(
+                members
+                    .iter()
+                    .any(|(value, _)| value.source == ValueSource::Allocation(member.clone())),
+                "{name}: lost member from formal {formal}"
+            );
+        }
     }
 }
 
 #[test]
-fn authored_import_rebases_opaque_results_and_effects_before_bottom() {
-    use super::super::test_support::{build_sparse_index_for_test, for_each_post};
-    use crate::compiler_frontend::analysis::borrow_checker::BorrowChecker;
-    use crate::compiler_frontend::public_call_summary::FunctionReturnAliasSummary;
-    use crate::compiler_frontend::public_call_summary::typed::{
-        Coverage, OpaqueDestination, OpaqueSource, OutputPort, Post, ScalarSource, SupportId,
-        TypedCallAllocationFacts, ValueRef, ValueSource,
-    };
-    use crate::compiler_frontend::tests::hir_fixture_support::AuthoredImportFixture;
-    use std::collections::BTreeSet;
-
-    let fixture = AuthoredImportFixture::new(
+fn imported_routed_results_preserve_custody_and_bottom_error() {
+    let relay = lower_imported_relay(
         r#"
 $export
 Pack = |item String, items {String}|
@@ -1737,41 +1568,7 @@ provide |branch Bool, dst ~I32, left String, right String, spare String| -> Pack
     return Pack(right, {right}), Pack(left, {left}), spare
 ;
 "#,
-    );
-    let donor = &fixture.donor;
-    // The stable ABI carries Pack's layout without requiring the borrow
-    // exporter's local allocation strategy to name its nominal identity.
-    let mut checker = BorrowChecker::new(
-        &donor.hir,
-        &donor.hir.type_environment,
-        &donor.packages,
-        &donor.paths,
-        &donor.strings,
-    );
-    let indexes = build_sparse_index_for_test(&mut checker).expect("authored provider index");
-    let provider = named_function(&checker, "provide");
-    let index = &indexes[&provider.id];
-    let mut summary = checker.public_call_summaries[&provider.id].clone();
-    let proof = index
-        .authored
-        .declaration()
-        .expect("HIR-authored provider declaration");
-    let candidate = index
-        .evaluate_canonical(&checker, provider)
-        .expect("exact provider extraction");
-    assert_eq!(candidate.error, Lane::Bottom);
-    assert!(!candidate.permissions.is_empty());
-    let mut opaque = 0;
-    for_each_post(&candidate.success, |post| {
-        opaque += post.coverage.clauses().len()
-    });
-    assert_eq!(opaque, 4, "{candidate:#?}");
-    summary.allocation_declaration = Some(proof.clone());
-    summary.return_alias = FunctionReturnAliasSummary::Known(Box::new(candidate));
-
-    let relay = ResultFixture(fixture.lower_relay(
-        provider.id,
-        summary,
+        "provide",
         r#"
 @donor Pack, provide
 relay |branch Bool, prefix ~Bool, dst ~I32, spare String, right String, left String| -> Pack, Pack, String, I32!:
@@ -1801,362 +1598,164 @@ loop_carried |branch Bool, holder ~Pack, dst ~I32, left String, right String, sp
     return holder.item
 ;
 "#,
-    ));
+    );
     let (checker, indexes) = relay.indexed();
     let function = named_function(&checker, "relay");
-    let index = &indexes[&function.id];
-    let proof = index
-        .authored
-        .declaration()
-        .expect("HIR-authored import relay");
-    let parameters = &checker.public_call_summaries[&function.id].parameters;
-    let candidate = index
-        .evaluate_canonical(&checker, function)
-        .expect("exact imported relay extraction");
-    let admit = |row: &TypedCallAllocationFacts| {
-        CallAllocationAdmission::new(
-            parameters,
-            Some(proof),
-            Some(row),
-            Some((Some(3), true)),
-            None,
-        )
-        .map(|admission| admission.has_transfer())
-    };
-    let can_deliver_unsealed = |row: &TypedCallAllocationFacts| {
-        CallAllocationAdmission::new(parameters, None, Some(row), Some((Some(3), true)), None)
-            .is_ok()
-    };
-    assert!(
-        admit(&candidate).unwrap_or_else(|error| panic!("{error:?}\n{proof:#?}\n{candidate:#?}"))
-    );
-    assert_eq!(candidate.error, Lane::Bottom);
+    let facts = replay(&checker, function, &indexes[&function.id], 3, true);
+    assert_eq!(facts.error, Lane::Bottom);
     for formal in [1, 2] {
         assert!(
-            candidate.permissions.iter().any(|required| {
-                required
+            facts.permissions.iter().any(|requirement| {
+                requirement
                     .target
                     .roots()
                     .iter()
-                    .any(|root| root.parameter(&candidate.ports) == formal)
+                    .any(|root| root.parameter(&facts.ports) == formal)
             }),
             "lost executed authority for formal {formal}"
         );
     }
+    assert!(has_result_entry(&facts, 2, &[], 3, &[]));
 
-    let (support, alternatives) = proof.boundary[0]
-        .iter()
-        .filter_map(|component| {
-            let witnesses: Vec<_> = component
-                .alternatives
-                .iter()
-                .filter(|witness| {
-                    witness.post.coverage.clauses().len() == 2
-                        && witness
-                            .post
-                            .results
-                            .iter()
-                            .all(|(_, value)| value.access.restriction.is_none())
-                })
-                .collect();
-            (!witnesses.is_empty()).then_some((component.supports[0], witnesses))
-        })
-        .next()
-        .expect("one coupled result component");
-    let [first, second] = alternatives.as_slice() else {
-        panic!("{alternatives:#?}");
-    };
-    let spare = PortId(
-        candidate
-            .ports
-            .iter()
-            .position(
-                |port| matches!(port, EntryPort::Value { parameter: 3, path } if path.is_empty()),
-            )
-            .expect("unrelated same-typed reachable entry") as u32,
-    );
-    let replace = |support: SupportId, post: Post| {
-        Lane::Returning(
-            Product::new(vec![Component {
-                support,
-                alternatives: vec![post],
-            }])
-            .unwrap(),
-        )
-    };
-    let under_selected_condition =
-        |post| Lane::compose_supports(vec![first.condition.clone(), replace(support, post)]);
-    let mut wrong = candidate.clone();
-    wrong.success = under_selected_condition(first.post.clone());
-    assert!(
-        admit(&wrong).unwrap(),
-        "the selected legal witness is independently deliverable"
-    );
-    let mut sibling = first.post.clone();
-    let Coverage::Unresolved(clauses) = &mut sibling.coverage else {
-        unreachable!();
-    };
-    assert_eq!(
-        clauses[0].destination,
-        OpaqueDestination::Location(OutputPort::Result(0))
-    );
-    clauses[0].sources.values = vec![OpaqueSource::Value(spare)];
-    wrong.success = under_selected_condition(sibling);
-    assert!(can_deliver_unsealed(&wrong));
-    assert!(
-        admit(&wrong).is_err(),
-        "unrelated same-typed source must not become a cut root"
-    );
-
-    let mut mixed = first.post.clone();
-    let Coverage::Unresolved(clauses) = &mut mixed.coverage else {
-        unreachable!();
-    };
-    clauses[1] = second.post.coverage.clauses()[1].clone();
-    wrong.success = under_selected_condition(mixed);
-    assert!(can_deliver_unsealed(&wrong));
-    assert!(
-        admit(&wrong).is_err(),
-        "the two opaque results must select the same witness"
-    );
-
-    wrong.success = candidate.success.clone();
-    wrong.error = replace(
-        proof.result_supports[&(true, 0)],
-        Post {
-            results: vec![(
-                0,
-                ValueRef {
-                    source: ValueSource::Scalar(ScalarSource::Independent),
-                    access: Default::default(),
-                    dependencies: Vec::new(),
-                },
-            )],
-            ..Default::default()
-        },
-    );
-    assert!(can_deliver_unsealed(&wrong));
-    assert!(
-        admit(&wrong).is_err(),
-        "the provider's bottom edge cannot reach the relay catch"
-    );
+    let mut paired = BTreeSet::new();
+    for_each_post(&facts.success, |post| {
+        if result_object(post, 0).is_none() && result_object(post, 1).is_none() {
+            return;
+        }
+        let source = |slot| {
+            let mut entries = result_field_entries(post, slot);
+            let port = entries
+                .next()
+                .expect("the returned record retains its entry payload");
+            assert_eq!(
+                entries.next(),
+                None,
+                "a branch must not take both inputs: {post:#?}"
+            );
+            port.parameter(&facts.ports)
+        };
+        paired.insert((source(0), source(1)));
+    });
+    assert_eq!(paired, BTreeSet::from([(4, 5), (5, 4)]), "{facts:#?}");
 
     let function = named_function(&checker, "projected");
-    let index = &indexes[&function.id];
-    let proof = index
-        .authored
-        .declaration()
-        .expect("projected authored cut");
-    let candidate = index
-        .evaluate_canonical(&checker, function)
-        .expect("projected imported row");
-    let parameters = &checker.public_call_summaries[&function.id].parameters;
-    assert!(
-        CallAllocationAdmission::new(
-            parameters,
-            Some(proof),
-            Some(&candidate),
-            Some((Some(3), true)),
-            None,
-        )
-        .unwrap_or_else(|error| panic!("{error:?}\n{proof:#?}\n{candidate:#?}"))
-        .has_transfer()
-    );
-    let mut roots = [
-        std::collections::BTreeSet::new(),
-        std::collections::BTreeSet::new(),
-    ];
+    let candidate = replay(&checker, function, &indexes[&function.id], 3, true);
+    assert_eq!(candidate.error, Lane::Bottom);
+    let mut roots = [BTreeSet::new(), BTreeSet::new()];
     for_each_post(&candidate.success, |post| {
-        for clause in post.coverage.clauses() {
-            let OpaqueDestination::Location(OutputPort::Result(slot @ (0 | 1))) =
-                clause.destination
-            else {
+        if let Some(ObjectRef::Entry(port)) = result_object(post, 0) {
+            roots[0].insert(port.parameter(&candidate.ports));
+        }
+        for (target, edit) in &post.families {
+            if target.selector != CallField::Elem
+                || Some(&target.receiver) != result_object(post, 1)
+            {
                 continue;
-            };
-            let [OpaqueSource::Value(port)] = clause.sources.values.as_slice() else {
-                panic!("one exact source survives the projected cut: {clause:#?}");
-            };
-            roots[slot].insert(port.parameter(&candidate.ports));
+            }
+            let (FamilyPost::Extend(members) | FamilyPost::ReplaceAll(members)) = edit;
+            for (value, _) in members {
+                if let ValueSource::Allocation(ObjectRef::Entry(port)) = value.source {
+                    roots[1].insert(port.parameter(&candidate.ports));
+                }
+            }
         }
     });
-    assert_eq!(
-        roots,
-        [
-            std::collections::BTreeSet::from([3, 4]),
-            std::collections::BTreeSet::from([3, 4])
-        ]
-    );
+    assert_eq!(roots, [BTreeSet::from([3, 4]), BTreeSet::from([3, 4])]);
 
     let function = named_function(&checker, "loop_carried");
     let index = &indexes[&function.id];
     assert!(!index.transfer.recurring.is_empty());
-    let proof = index
-        .authored
-        .declaration()
-        .expect("loop-carried authored cuts");
-    let candidate = index
-        .evaluate_canonical(&checker, function)
-        .expect("loop-carried imported row");
-    let parameters = &checker.public_call_summaries[&function.id].parameters;
-    assert!(
-        CallAllocationAdmission::new(
-            parameters,
-            Some(proof),
-            Some(&candidate),
-            Some((Some(1), true)),
-            None,
-        )
-        .unwrap_or_else(|error| panic!("{error:?}\n{proof:#?}\n{candidate:#?}"))
-        .has_transfer()
-    );
+    let candidate = replay(&checker, function, index, 1, true);
+    assert_eq!(candidate.error, Lane::Bottom);
     let mut roots = BTreeSet::new();
     for_each_post(&candidate.success, |post| {
-        for clause in post.coverage.clauses() {
-            if clause.destination == OpaqueDestination::Location(OutputPort::Result(0)) {
-                let [OpaqueSource::Value(port)] = clause.sources.values.as_slice() else {
-                    panic!("the reaching store must keep one source per cut: {clause:#?}");
-                };
-                roots.insert(port.parameter(&candidate.ports));
-            }
+        if let Some(ObjectRef::Entry(port)) = result_object(post, 0) {
+            roots.insert(*port);
         }
     });
-    assert_eq!(roots, BTreeSet::from([3, 4]));
-}
-
-#[test]
-fn authored_opaque_scalar_result_does_not_admit_an_exact_entry_value() {
-    use super::super::test_support::build_sparse_index_for_test;
-    use crate::compiler_frontend::public_call_summary::FunctionReturnAliasSummary;
-    use crate::compiler_frontend::public_call_summary::typed::{
-        Coverage, OpaqueClause, OpaqueDestination, OpaqueSource, OpaqueSources, OutputPort, Post,
-        ScalarSource, SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
-        declaration::{AllocationDeclaration, BoundaryComponent, BoundaryWitness},
-    };
-    use crate::compiler_frontend::tests::hir_fixture_support::AuthoredImportFixture;
-    use std::sync::Arc;
-
-    let fixture =
-        AuthoredImportFixture::new("$export\nopaque |input I32| -> I32:\n    return input\n;\n");
-    let mut donor_checker = ResultFixture::checker_for(&fixture.donor);
-    build_sparse_index_for_test(&mut donor_checker).unwrap();
-    let donor = named_function(&donor_checker, "opaque");
-    let mut summary = donor_checker.public_call_summaries[&donor.id].clone();
-    let support = SupportId(0);
-    let reach = Lane::Returning(Product::default());
-    let lane = |post| {
-        Lane::Returning(
-            Product::new(vec![Component {
-                support,
-                alternatives: vec![post],
-            }])
-            .unwrap(),
-        )
-    };
-    let ports = vec![EntryPort::Value {
-        parameter: 0,
-        path: Box::default(),
-    }];
-    let delivered = Post {
-        coverage: Coverage::Unresolved(vec![OpaqueClause {
-            destination: OpaqueDestination::Location(OutputPort::Result(0)),
-            access: Default::default(),
-            sources: OpaqueSources {
-                values: vec![OpaqueSource::Value(PortId(0))],
-                ..Default::default()
-            },
-        }]),
-        ..Default::default()
-    };
-    summary.allocation_declaration = Some(Arc::new(AllocationDeclaration {
-        ports: ports.clone().into(),
-        port_supports: [support].into(),
-        support_count: 1,
-        result_supports: [((false, 0), support)].into(),
-        outcome_reach: [reach.clone(), Lane::Bottom],
-        boundary: [
-            vec![BoundaryComponent {
-                supports: Box::new([support]),
-                alternatives: vec![BoundaryWitness {
-                    condition: reach,
-                    post: delivered.clone(),
-                }],
-            }],
-            Vec::new(),
-        ],
-        ..Default::default()
-    }));
-    summary.return_alias = FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
-        ports,
-        support_count: 1,
-        success: lane(delivered),
-        ..Default::default()
-    }));
-    let relay = ResultFixture(fixture.lower_relay(
-        donor.id,
-        summary,
-        "@donor opaque\nrelay |input I32| -> I32:\n    return opaque(input)\n;\n",
-    ));
-    let (checker, indexes) = relay.indexed();
-    let function = named_function(&checker, "relay");
-    let index = &indexes[&function.id];
-    let proof = index
-        .authored
-        .declaration()
-        .expect("authored scalar clause");
-    let mut replay = index
-        .evaluate_canonical(&checker, function)
-        .expect("sealed scalar replay");
-    let parameters = &checker.public_call_summaries[&function.id].parameters;
-    let admit = |declaration: Option<&Arc<AllocationDeclaration>>,
-                 row: &TypedCallAllocationFacts| {
-        CallAllocationAdmission::new(
-            parameters,
-            declaration,
-            Some(row),
-            Some((Some(1), false)),
-            None,
-        )
-        .map(|admission| admission.has_transfer())
-    };
-    assert!(admit(Some(proof), &replay).unwrap());
-    let support = proof.result_supports[&(false, 0)];
-    let source = replay
-        .ports
-        .iter()
-        .position(|port| matches!(port, EntryPort::Value { parameter: 0, path } if path.is_empty()))
-        .unwrap();
-    replay.success = Lane::Returning(
-        Product::new(vec![Component {
-            support,
-            alternatives: vec![Post {
-                results: vec![(
-                    0,
-                    ValueRef {
-                        source: ValueSource::Scalar(ScalarSource::EntryValue(PortId(
-                            source as u32,
-                        ))),
-                        access: Default::default(),
-                        dependencies: Vec::new(),
-                    },
-                )],
-                ..Default::default()
-            }],
-        }])
-        .unwrap(),
+    // The loop may be skipped, in which case the original projected field survives.
+    let value =
+        |formal, path: &[CallField]| entry_value_port(&candidate.ports, formal, path).unwrap();
+    assert_eq!(
+        roots,
+        BTreeSet::from([
+            value(1, &[CallField::Field(0)]),
+            value(3, &[]),
+            value(4, &[])
+        ])
     );
-    assert!(admit(None, &replay).is_ok());
-    assert!(admit(Some(proof), &replay).is_err());
 }
 
 #[test]
-fn authored_import_declines_a_result_tail_mutated_by_its_own_dispatch() {
-    use super::super::index::AuthoredEvidence;
-    use super::super::test_support::{entry_value_port, for_each_post};
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    use crate::compiler_frontend::instrumentation::AuthoredCounter;
-    use crate::compiler_frontend::public_call_summary::typed::{ObjectRef, ValueSource};
+fn imported_opaque_scalar_keeps_its_source_bound() {
+    use crate::compiler_frontend::public_call_summary::typed::{
+        Coverage, OpaqueClause, OpaqueSources, ScalarSourceBound,
+    };
 
-    let relay = lower_authored_relay(
+    let fixture = lower_typed_relay(
+        "$export\neffect |input I32| -> I32:\n    return input\n;\n",
+        "@donor effect\nrelay |input I32| -> I32:\n    return effect(input)\n;\n",
+        TypedCallAllocationFacts {
+            ports: vec![EntryPort::Value {
+                parameter: 0,
+                path: Box::default(),
+            }],
+            support_count: 1,
+            success: Lane::Returning(single_post(Post {
+                coverage: Coverage::Unresolved(vec![OpaqueClause {
+                    destination: OpaqueDestination::Location(OutputPort::Result(0)),
+                    access: Default::default(),
+                    sources: OpaqueSources {
+                        values: vec![OpaqueSource::Value(PortId(0))],
+                        ..Default::default()
+                    },
+                }]),
+                ..Default::default()
+            })),
+            ..Default::default()
+        },
+        false,
+    );
+    let (checker, indexes) = fixture.indexed();
+    let function = named_function(&checker, "relay");
+    let facts = replay(&checker, function, &indexes[&function.id], 1, false);
+    let source = entry_value_port(&facts.ports, 0, &[]).unwrap();
+    let mut inputs = BTreeSet::new();
+    let mut independent = false;
+    for_each_post(&facts.success, |post| {
+        for (slot, value) in &post.results {
+            assert_eq!(*slot, 0);
+            match &value.source {
+                ValueSource::Scalar(ScalarSource::Independent) => independent = true,
+                ValueSource::Scalar(ScalarSource::EntryValue(port)) => {
+                    inputs.insert(*port);
+                }
+                ValueSource::Scalar(ScalarSource::Unresolved(ScalarSourceBound::Values(ports))) => {
+                    inputs.extend(ports.iter().copied());
+                }
+                _ => panic!("unbounded scalar alternative: {value:#?}"),
+            }
+        }
+        for clause in post.coverage.clauses() {
+            assert_eq!(
+                clause.destination,
+                OpaqueDestination::Location(OutputPort::Result(0))
+            );
+            assert_eq!(clause.sources.values, [OpaqueSource::Value(source)]);
+            inputs.insert(source);
+            independent = true;
+        }
+    });
+    assert_eq!(inputs, BTreeSet::from([source]), "{facts:#?}");
+    assert!(
+        independent,
+        "the result must not become identical to its input: {facts:#?}"
+    );
+}
+
+#[test]
+fn imported_result_tail_observes_its_dispatch_store() {
+    let relay = lower_imported_relay(
         r#"
 $export
 Item = |text String|
@@ -2177,29 +1776,9 @@ relay |holder ~Holder, marker String| -> String:
 ;
 "#,
     );
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    let (_lock, _capture) = (lock_counter_test(), capture_counters_for_test());
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    reset_frontend_counters();
     let (checker, indexes) = relay.indexed();
     let function = named_function(&checker, "relay");
-    let index = &indexes[&function.id];
-    assert_eq!(index.authored, AuthoredEvidence::Unsupported);
-    assert!(index.authored.declaration().is_none());
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    assert!(
-        frontend_counter_test_values(&[FrontendCounter::BorrowAuthored(
-            AuthoredCounter::DispatchResultMutatedTail,
-        )])[0]
-            > 0
-    );
-    let facts = index.evaluate_canonical(&checker, function).unwrap();
-    let abi = &checker.public_call_summaries[&function.id].parameters;
-    assert!(
-        CallAllocationAdmission::new(abi, None, Some(&facts), Some((Some(1), false)), None)
-            .unwrap()
-            .has_transfer()
-    );
+    let facts = replay(&checker, function, &indexes[&function.id], 1, false);
     let marker = entry_value_port(&facts.ports, 1, &[]).unwrap();
     let mut returned = false;
     for_each_post(&facts.success, |post| {
@@ -2216,44 +1795,24 @@ relay |holder ~Holder, marker String| -> String:
 }
 
 #[test]
-fn authored_import_declines_a_result_tail_mutated_by_a_peer_support() {
-    check_imported_result_tail_with_edit(true, false, false);
-}
-
-#[test]
-fn authored_import_keeps_a_result_tail_disjoint_from_a_peer_support() {
-    for same_witness in [false, true] {
-        check_imported_result_tail_with_edit(false, true, same_witness);
+fn imported_result_tail_observes_overlapping_but_not_disjoint_edits() {
+    for (overlaps, scalar_result, same_support) in [
+        (true, false, false),
+        (false, true, false),
+        (false, true, true),
+        (false, false, false),
+        (false, false, true),
+    ] {
+        check_imported_result_tail_with_edit(overlaps, scalar_result, same_support);
     }
 }
 
-#[test]
-fn authored_import_declines_unproved_access_of_a_disjoint_result_tail() {
-    for same_witness in [false, true] {
-        check_imported_result_tail_with_edit(false, false, same_witness);
-    }
-}
-
-fn check_imported_result_tail_with_edit(overlaps: bool, scalar_result: bool, same_witness: bool) {
-    use super::super::index::AuthoredEvidence;
-    use super::super::test_support::{
-        build_sparse_index_for_test, entry_value_port, for_each_post,
-    };
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    use crate::compiler_frontend::instrumentation::AuthoredCounter;
-    use crate::compiler_frontend::public_call_summary::FunctionReturnAliasSummary;
-    use crate::compiler_frontend::public_call_summary::typed::{
-        CellPort, CellPost, ObjectRef, Permission, Post, ScalarSource, SupportId,
-        TypedCallAllocationFacts, ValueRef, ValueSource,
-        declaration::{AllocationDeclaration, BoundaryComponent, BoundaryWitness},
-    };
-    use crate::compiler_frontend::tests::hir_fixture_support::AuthoredImportFixture;
-    use std::sync::Arc;
+fn check_imported_result_tail_with_edit(overlaps: bool, scalar_result: bool, same_support: bool) {
+    use crate::compiler_frontend::public_call_summary::typed::ValueRef;
 
     let edited = if overlaps { "text" } else { "spare" };
     let result_type = if scalar_result { "I32" } else { "String" };
-    let aliasing_access = !overlaps && !scalar_result;
-    let fixture = AuthoredImportFixture::new(&format!(
+    let fixture = ImportedCallFixture::new(&format!(
         r#"
 $export
 Item = |text {result_type}, spare String|
@@ -2271,8 +1830,8 @@ effect |holder ~Holder, marker String| -> Item:
     let donor = named_function(&donor_checker, "effect");
     let mut summary = donor_checker.public_call_summaries[&donor.id].clone();
     let result = SupportId(0);
-    let edit = if same_witness { result } else { SupportId(1) };
-    let support_count = if same_witness { 1 } else { 2 };
+    let edit = if same_support { result } else { SupportId(1) };
+    let support_count = if same_support { 1 } else { 2 };
     let item_field = CallField::Field(0);
     let text_field = CallField::Field(0);
     let edited_field = if overlaps {
@@ -2309,34 +1868,12 @@ effect |holder ~Holder, marker String| -> Item:
         )],
         ..Default::default()
     };
-    let reach = Lane::Returning(Product::default());
-    let posts = if same_witness {
+    let posts = if same_support {
         result_post.cells = edit_post.cells;
         vec![(result, result_post)]
     } else {
         vec![(result, result_post), (edit, edit_post)]
     };
-    summary.allocation_declaration = Some(Arc::new(AllocationDeclaration {
-        ports: ports.clone().into(),
-        port_supports: [result, edit, edit].into(),
-        support_count,
-        result_supports: [((false, 0), result)].into(),
-        outcome_reach: [reach.clone(), Lane::Bottom],
-        boundary: [
-            posts
-                .iter()
-                .map(|(support, post)| BoundaryComponent {
-                    supports: Box::new([*support]),
-                    alternatives: vec![BoundaryWitness {
-                        condition: reach.clone(),
-                        post: post.clone(),
-                    }],
-                })
-                .collect(),
-            Vec::new(),
-        ],
-        ..Default::default()
-    }));
     summary.return_alias = FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
         ports,
         support_count,
@@ -2367,37 +1904,9 @@ relay |holder ~Holder, marker String| -> {result_type}:
 "#,
         ),
     ));
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    let (_lock, _capture) = (lock_counter_test(), capture_counters_for_test());
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    reset_frontend_counters();
     let (checker, indexes) = relay.indexed();
     let function = named_function(&checker, "relay");
-    let index = &indexes[&function.id];
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    {
-        let counts = frontend_counter_test_values(&[
-            FrontendCounter::BorrowAuthored(AuthoredCounter::DispatchResultMutatedTail),
-            FrontendCounter::BorrowAuthored(AuthoredCounter::DispatchResultTailAccess),
-        ]);
-        assert_eq!([counts[0] > 0, counts[1] > 0], [overlaps, aliasing_access]);
-    }
-    let declaration = index.authored.declaration();
-    if overlaps || aliasing_access {
-        assert_eq!(index.authored, AuthoredEvidence::Unsupported);
-        assert!(declaration.is_none());
-    } else {
-        assert!(declaration.is_some(), "{:#?}", index.authored);
-    }
-    let facts = index.evaluate_canonical(&checker, function).unwrap();
-    let abi = &checker.public_call_summaries[&function.id].parameters;
-    assert!(
-        CallAllocationAdmission::new(abi, declaration, Some(&facts), Some((Some(1), false)), None)
-            .unwrap_or_else(|error| panic!(
-                "{error:?}\nproof: {declaration:#?}\nreplay: {facts:#?}"
-            ))
-            .has_transfer()
-    );
+    let facts = replay(&checker, function, &indexes[&function.id], 1, false);
     let source = if overlaps {
         entry_value_port(&facts.ports, 1, &[])
     } else {
@@ -2418,55 +1927,21 @@ relay |holder ~Holder, marker String| -> {result_type}:
         }
     });
     assert!(returned);
-    if aliasing_access {
-        // The fallback above uses ordinary replay intentionally. Exercise
-        // occurrence-aware export too: valid bottom authority enables that
-        // mode without authorising any of the actual result witnesses.
-        let declaration = Arc::new(AllocationDeclaration {
-            ports: index.ports.clone().into_boxed_slice(),
-            port_supports: index.port_supports.as_ref().into(),
-            support_count: index.support_count,
-            observations: index.observations.clone(),
-            validation: index.validation.clone(),
-            result_supports: index.result_supports.clone(),
-            ..Default::default()
-        });
-        let mut authored = index.clone();
-        authored.authored = SparseFunction::admit_produced_authored_declaration(
-            &checker,
-            function,
-            declaration,
-            None,
-        )
-        .unwrap();
-        assert!(authored.authored.declaration().is_some());
-        let replay = authored.evaluate_canonical(&checker, function).unwrap();
-        let mut read_only = false;
-        for_each_post(&replay.success, |post| {
-            read_only |= post.results.iter().any(|(_, result)| {
-                result.source == expected && result.access.restriction == Some(Permission::ReadOnly)
-            });
-        });
-        assert!(
-            read_only,
-            "authored replay retains the restricted presentation"
-        );
-    }
 }
 
 fn weak_cell_import(
-    fixture: &crate::compiler_frontend::tests::hir_fixture_support::AuthoredImportFixture,
+    fixture: &ImportedCallFixture,
 ) -> (
     crate::compiler_frontend::hir::ids::FunctionId,
-    crate::compiler_frontend::public_call_summary::PublicCallSummary,
+    PublicCallSummary,
 ) {
-    use super::super::test_support::build_sparse_index_for_test;
-    use crate::compiler_frontend::public_call_summary::FunctionReturnAliasSummary;
-    use crate::compiler_frontend::public_call_summary::typed::{
-        CellPost, Post,
-        guard::{Guard, ProjectionCongruence},
-    };
-    use std::sync::Arc;
+    let mut checker = ResultFixture::checker_for(&fixture.donor);
+    let indexes = build_sparse_index_for_test(&mut checker).unwrap();
+    let donor = named_function(&checker, "weak_cell");
+    let mut summary = checker.public_call_summaries[&donor.id].clone();
+    let mut delivered = indexes[&donor.id]
+        .evaluate_canonical(&checker, donor)
+        .unwrap();
 
     fn weaken(post: &mut Post) {
         for (_, edit) in &mut post.cells {
@@ -2476,22 +1951,9 @@ fn weak_cell_import(
         }
     }
 
-    let mut checker = ResultFixture::checker_for(&fixture.donor);
-    let indexes = build_sparse_index_for_test(&mut checker).unwrap();
-    let donor = named_function(&checker, "weak_cell");
-    let index = &indexes[&donor.id];
-    let mut summary = checker.public_call_summaries[&donor.id].clone();
-    let mut seal = (**index.authored.declaration().unwrap()).clone();
-    for witness in seal.boundary[0]
-        .iter_mut()
-        .flat_map(|component| &mut component.alternatives)
-    {
-        weaken(&mut witness.post);
-    }
-    let mut delivered = index.evaluate_canonical(&checker, donor).unwrap();
     let congruence = ProjectionCongruence::new(&delivered.ports);
     let mut weak = Lane::Bottom;
-    let _: Result<(), std::convert::Infallible> = delivered.success.visit_compatible(
+    let _: Result<(), Infallible> = delivered.success.visit_compatible(
         &congruence,
         |_| Ok(None),
         |path, product| {
@@ -2510,23 +1972,13 @@ fn weak_cell_import(
         },
     );
     delivered.success = weak;
-    summary.allocation_declaration = Some(Arc::new(seal));
     summary.return_alias = FunctionReturnAliasSummary::Known(Box::new(delivered));
     (donor.id, summary)
 }
 
 #[test]
-fn authored_import_weak_cell_join_keeps_the_earlier_dispatch_replacement() {
-    use super::super::test_support::for_each_post;
-    use crate::compiler_frontend::public_call_summary::typed::{
-        CellPort, CellPost, ObjectRef, ValueSource,
-        guard::{Guard, ProjectionCongruence},
-    };
-    use crate::compiler_frontend::tests::hir_fixture_support::AuthoredImportFixture;
-    use std::collections::BTreeSet;
-    use std::sync::Arc;
-
-    let fixture = AuthoredImportFixture::new(
+fn imported_weak_cell_join_keeps_the_earlier_replacement() {
+    let fixture = ImportedCallFixture::new(
         r#"
 $export
 Holder = |item String|
@@ -2560,30 +2012,27 @@ weak_only |holder ~Holder, right String|:
     let indexes = checker.build_public_call_summaries().unwrap();
     for name in ["relay", "weak_only"] {
         let function = named_function(&checker, name);
-        let index = &indexes[&function.id];
-        let proof = index
-            .authored
-            .declaration()
-            .expect("weak edit with an exact predecessor");
-        let replay = index
-            .evaluate_canonical(&checker, function)
-            .expect("weak cell effects replayed");
         let success_arity = if name == "relay" { 2 } else { 0 };
-        let params = &checker.public_call_summaries[&function.id].parameters;
-        let admit = |seal: Option<&Arc<_>>, candidate: &_| {
-            CallAllocationAdmission::new(
-                params,
-                seal,
-                Some(candidate),
-                Some((Some(success_arity), false)),
-                None,
-            )
-            .map(|admission| admission.has_transfer())
+        let replay = replay(
+            &checker,
+            function,
+            &indexes[&function.id],
+            success_arity,
+            false,
+        );
+        let value =
+            |formal, path: &[CallField]| entry_value_port(&replay.ports, formal, path).unwrap();
+        let old = value(0, &[CallField::Field(0)]);
+        let is_relay = name == "relay";
+        let expected = if is_relay {
+            [value(1, &[]), value(2, &[])]
+        } else {
+            [old, value(1, &[])]
         };
         let mut loaded = BTreeSet::new();
-        let mut found = false;
+        let mut written = BTreeSet::new();
         for_each_post(&replay.success, |post| {
-            if name == "relay" && !post.results.is_empty() {
+            if is_relay && !post.results.is_empty() {
                 let [(0, left), (1, right)] = post.results.as_slice() else {
                     panic!("both loads belong to the same post: {post:?}");
                 };
@@ -2593,7 +2042,7 @@ weak_only |holder ~Holder, right String|:
                 let ValueSource::Allocation(ObjectRef::Entry(port)) = value.source else {
                     panic!("unexpected loaded value on result {slot}: {value:?}");
                 };
-                loaded.insert(port.parameter(&replay.ports));
+                loaded.insert(port);
             }
             for (cell, edit) in &post.cells {
                 let CellPort::Edge(ObjectRef::Entry(holder), CallField::Field(0)) = cell else {
@@ -2602,121 +2051,54 @@ weak_only |holder ~Holder, right String|:
                 if holder.parameter(&replay.ports) != 0 {
                     continue;
                 }
-                let (values, expected) = match edit {
-                    CellPost::Replace(values) if name == "relay" => (values, &[1, 2][..]),
-                    CellPost::WeakJoin(values) if name == "weak_only" => (values, &[1][..]),
-                    _ => panic!("wrong edit strength for {name}: {edit:?}"),
+                let (values, preserves_old) = match edit {
+                    CellPost::Replace(values) => (values, false),
+                    CellPost::WeakJoin(values) if !is_relay => (values, true),
+                    _ => panic!(
+                        "the later weak write must not undo the relay's definite replacement: {edit:?}"
+                    ),
                 };
-                let formals: BTreeSet<_> = values
+                let mut options: BTreeSet<_> = values
                     .iter()
                     .flatten()
                     .map(|value| {
                         let ValueSource::Allocation(ObjectRef::Entry(port)) = value.source else {
                             panic!("expected an exact reaching cell value");
                         };
-                        port.parameter(&replay.ports)
+                        port
                     })
                     .collect();
-                assert_eq!(formals, expected.iter().copied().collect());
-                found = true;
+                // A complete replacement may encode the old cell as an explicit alternative.
+                if preserves_old {
+                    options.insert(old);
+                }
+                assert!(!options.is_empty(), "{post:#?}");
+                if !is_relay {
+                    assert_eq!(options, BTreeSet::from(expected), "{post:#?}");
+                }
+                if let Some((_, result)) = post.results.first() {
+                    let ValueSource::Allocation(ObjectRef::Entry(port)) = result.source else {
+                        unreachable!("the load is checked above");
+                    };
+                    assert!(options.contains(&port), "{post:#?}");
+                }
+                written.extend(options);
             }
         });
-        assert!(found, "{name}: {replay:#?}");
-        assert!(
-            admit(Some(proof), &replay)
-                .unwrap_or_else(|error| { panic!("{name}: {error:?}\n{proof:#?}\n{replay:#?}") })
-        );
-        if name == "relay" {
-            assert_eq!(loaded, BTreeSet::from([1, 2]));
-            let opposite = [1, 2].map(|formal| {
-                super::super::test_support::entry_value_port(&replay.ports, formal, &[]).unwrap()
-            });
-            let mut checked = false;
-            let _: Result<(), std::convert::Infallible> = replay.success.visit_compatible(
-                &ProjectionCongruence::new(&replay.ports),
-                |_| Ok(None),
-                |path, row| {
-                    let mut groups = row.components().to_vec();
-                    let Some(post) = groups
-                        .iter_mut()
-                        .flat_map(|group| &mut group.alternatives)
-                        .find(|post| !post.results.is_empty())
-                    else {
-                        return Ok(());
-                    };
-                    let [(0, left), (1, right)] = post.results.as_mut_slice() else {
-                        unreachable!()
-                    };
-                    let ValueSource::Allocation(ObjectRef::Entry(port)) = left.source else {
-                        unreachable!()
-                    };
-                    let other = if port == opposite[0] {
-                        opposite[1]
-                    } else {
-                        opposite[0]
-                    };
-                    assert!(
-                        post.cells
-                            .iter()
-                            .any(|(_, edit)| matches!(edit, CellPost::Replace(_)))
-                    );
-                    right.source = ValueSource::Allocation(ObjectRef::Entry(other));
-                    let mut crossed = replay.clone();
-                    crossed.success = Lane::guarded(
-                        Guard::new(path.iter().copied()).unwrap(),
-                        Product::new(groups).unwrap(),
-                    );
-                    assert!(admit(None, &crossed).is_ok());
-                    assert!(
-                        admit(Some(proof), &crossed).is_err(),
-                        "mixed repeated loads are not a stored row"
-                    );
-                    checked = true;
-                    Ok(())
-                },
+        assert_eq!(written, BTreeSet::from(expected), "{name}: {replay:#?}");
+        if is_relay {
+            // Conservative presentations with no published edit can preserve the old field.
+            assert_eq!(
+                loaded,
+                BTreeSet::from([old, expected[0], expected[1]]),
+                "{replay:#?}"
             );
-            assert!(checked);
-            continue;
         }
-        let mut strengthened = 0;
-        let _: Result<(), std::convert::Infallible> = replay.success.visit_compatible(
-            &ProjectionCongruence::new(&replay.ports),
-            |_| Ok(None),
-            |path, row| {
-                let mut groups = row.components().to_vec();
-                let mut changed = false;
-                for post in groups.iter_mut().flat_map(|group| &mut group.alternatives) {
-                    for (_, edit) in &mut post.cells {
-                        if let CellPost::WeakJoin(values) = edit {
-                            *edit = CellPost::Replace(std::mem::take(values));
-                            changed = true;
-                        }
-                    }
-                }
-                if changed {
-                    let mut replaced = replay.clone();
-                    replaced.success = Lane::guarded(
-                        Guard::new(path.iter().copied()).unwrap(),
-                        Product::new(groups).unwrap(),
-                    );
-                    assert!(admit(None, &replaced).is_ok());
-                    assert!(
-                        admit(Some(proof), &replaced).is_err(),
-                        "an entry weak edit cannot erase the predecessor"
-                    );
-                    strengthened += 1;
-                }
-                Ok(())
-            },
-        );
-        assert!(strengthened > 0);
     }
 }
 
 fn weak_sibling_relay(ty: &str, callers: &str) -> ResultFixture {
-    use crate::compiler_frontend::tests::hir_fixture_support::AuthoredImportFixture;
-
-    let fixture = AuthoredImportFixture::new(&format!(
+    let fixture = ImportedCallFixture::new(&format!(
         r#"
 $export
 Holder = |item {ty}|
@@ -2750,104 +2132,77 @@ relay |outer ~Outer, left {ty}, right {ty}| -> {ty}, {ty}:
 }
 
 #[test]
-fn authored_weak_cell_loads_share_the_selected_equal_sibling() {
-    use super::super::test_support::entry_value_port;
-    use crate::compiler_frontend::public_call_summary::typed::{
-        CellPost, ScalarSource, ValueSource,
-        guard::{Guard, IdentityKind, Predicate, ProjectionCongruence, Role},
-    };
-    use std::collections::BTreeSet;
-    use std::convert::Infallible;
-
+fn imported_weak_cell_loads_share_only_equal_siblings() {
     let relay = weak_sibling_relay("I32", "");
     let mut checker = relay.checker();
     let indexes = checker.build_public_call_summaries().unwrap();
     let function = named_function(&checker, "relay");
-    let index = &indexes[&function.id];
-    let proof = index
-        .authored
-        .declaration()
-        .expect("selected sibling storage is frozen");
-    let replay = index.evaluate_canonical(&checker, function).unwrap();
-    let port = |formal, path: &[CallField]| entry_value_port(&replay.ports, formal, path).unwrap();
+    let facts = replay(&checker, function, &indexes[&function.id], 2, false);
+    let port = |formal, path: &[CallField]| entry_value_port(&facts.ports, formal, path).unwrap();
     let a = port(0, &[CallField::Field(0)]);
     let b = port(0, &[CallField::Field(1)]);
+    let stale = port(0, &[CallField::Field(1), CallField::Field(0)]);
     let equal = Predicate::Equal(IdentityKind::Allocation, a.min(b), a.max(b));
-    let congruence = ProjectionCongruence::new(&replay.ports);
-    let shared = congruence.close(&[(equal, true)]).unwrap();
-    let present = |test| match test {
-        Predicate::Writable(_) => true,
-        Predicate::Role(_, role) => role == Role::Slot,
-        test => shared.meaning(test).unwrap_or(false),
-    };
-    let abi = &checker.public_call_summaries[&function.id].parameters;
-    let admit = |declaration, candidate: &_| {
-        CallAllocationAdmission::new(
-            abi,
-            declaration,
-            Some(candidate),
-            Some((Some(2), false)),
-            None,
-        )
-        .map(|admission| admission.has_transfer())
-    };
-    let mut sources = BTreeSet::new();
-    let _: Result<(), Infallible> = replay.success.visit_compatible(
-        &congruence,
-        |test| Ok(Some(present(test))),
-        |path, product| {
-            assert!(path.contains(&(equal, true)), "{path:?}");
-            let guard = Guard::new(path.iter().copied()).unwrap();
-            let mut candidate = replay.clone();
-            candidate.permissions.retain(|requirement| {
-                requirement
-                    .guard
-                    .literals()
-                    .iter()
-                    .all(|&(test, truth)| present(test) == truth)
-            });
-            candidate.success = Lane::guarded(guard.clone(), product.clone());
-            assert!(admit(Some(proof), &candidate).unwrap());
-            let mut groups = product.components().to_vec();
-            for post in groups.iter_mut().flat_map(|group| &mut group.alternatives) {
-                if post.results.is_empty() {
-                    continue;
-                }
-                let [(0, left), (1, right)] = post.results.as_mut_slice() else {
-                    panic!("loads from the equal sibling holders must be joint: {post:?}");
-                };
-                assert_eq!(left, right);
-                assert!(
-                    post.cells
+    let congruence = ProjectionCongruence::new(&facts.ports);
+    for same in [true, false] {
+        let basis = congruence.close(&[(equal, same)]).unwrap();
+        let mut sources = BTreeSet::new();
+        facts
+            .success
+            .visit_compatible(
+                &congruence,
+                |test| {
+                    Ok::<_, Infallible>(Some(
+                        basis.meaning(test).unwrap_or_else(|| distinct_slot(test)),
+                    ))
+                },
+                |path, product| {
+                    assert!(path.contains(&(equal, same)), "{path:?}");
+                    let mut returned_right = false;
+                    for post in product
+                        .components()
                         .iter()
-                        .any(|(_, edit)| matches!(edit, CellPost::Replace(_)))
-                );
-                let ValueSource::Scalar(ScalarSource::EntryValue(selected)) = left.source else {
-                    panic!("expected a stored entry value: {left:?}");
-                };
-                let formal = selected.parameter(&replay.ports);
-                sources.insert(formal);
-                let other = if formal == 1 { 2 } else { 1 };
-                right.source = ValueSource::Scalar(ScalarSource::EntryValue(port(other, &[])));
-            }
-            candidate.success = Lane::guarded(guard, Product::new(groups).unwrap());
-            assert!(admit(None, &candidate).unwrap());
-            assert!(
-                admit(Some(proof), &candidate).is_err(),
-                "one definite cell cannot cross its selections"
-            );
-            Ok(())
-        },
-    );
-    assert_eq!(sources, BTreeSet::from([1, 2]), "{replay:#?}");
+                        .flat_map(|group| &group.alternatives)
+                    {
+                        if same && !post.results.is_empty() {
+                            let [(0, left), (1, right)] = post.results.as_slice() else {
+                                panic!("equal sibling loads must be joint: {post:?}");
+                            };
+                            assert_eq!(left, right);
+                            assert!(
+                                post.cells
+                                    .iter()
+                                    .any(|(_, edit)| matches!(edit, CellPost::Replace(_)))
+                            );
+                        }
+                        for (slot, value) in &post.results {
+                            let ValueSource::Scalar(ScalarSource::EntryValue(selected)) =
+                                value.source
+                            else {
+                                panic!("expected a reaching scalar: {value:?}");
+                            };
+                            if *slot == 0 {
+                                sources.insert(selected.parameter(&facts.ports));
+                            } else {
+                                assert_eq!(*slot, 1);
+                                if !same {
+                                    assert_eq!(selected, stale);
+                                }
+                                returned_right = true;
+                            }
+                        }
+                    }
+                    assert!(returned_right, "{product:#?}");
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(sources, BTreeSet::from([1, 2]), "equal={same}: {facts:#?}");
+    }
 }
 
 #[test]
-fn authored_shared_guard_paths_clear_their_callers_in_both_orders() {
-    use super::super::index::AuthoredEvidence;
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    use crate::compiler_frontend::instrumentation::AuthoredCounter;
-
+fn shared_guard_transfers_are_independent_of_index_order() {
     let fixture = weak_sibling_relay(
         "String",
         r#"
@@ -2871,34 +2226,313 @@ outermost |outer ~Outer, left String, right String|:
             .position(|body| body.id == function.id)
             .unwrap()
     });
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    let (_lock, _capture) = (lock_counter_test(), capture_counters_for_test());
     for schedule in [
         positions,
         [positions[3], positions[2], positions[1], positions[0]],
     ] {
-        #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-        reset_frontend_counters();
         let mut indexes = FxHashMap::default();
-        SparseFunction::build_sparse_for(&checker, schedule, &mut indexes, true).unwrap();
-        assert!(indexes[&functions[0].id].authored.declaration().is_some());
-        for function in &functions[1..] {
-            let index = &indexes[&function.id];
-            assert_eq!(index.authored, AuthoredEvidence::Unsupported);
-            assert!(index.authored.declaration().is_none());
-            let summary = &checker.public_call_summaries[&function.id];
-            assert!(summary.allocation_declaration.is_none());
-            let replay = index.evaluate_canonical(&checker, function).unwrap();
-            assert!(replay.success.can_return());
-            assert_eq!(Some(&replay), summary.return_alias.facts());
+        SparseFunction::build_sparse_for(&checker, schedule, &mut indexes).unwrap();
+        for (function, slots) in functions.iter().zip([0, 2, 0, 0]) {
+            let facts = replay(&checker, function, &indexes[&function.id], slots, false);
+            assert!(facts.success.can_return());
+            assert_eq!(
+                Some(&facts),
+                checker.public_call_summaries[&function.id]
+                    .return_alias
+                    .facts()
+            );
         }
-        #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-        assert_eq!(
-            frontend_counter_test_values(&[
-                FrontendCounter::BorrowAuthored(AuthoredCounter::SharedGuardPaths),
-                FrontendCounter::BorrowAuthored(AuthoredCounter::DispatchUnsupportedLocal),
-            ]),
-            [1, 2],
-        );
     }
+}
+
+#[test]
+fn imported_opaque_binding_keeps_its_incoming_wrapper_custody() {
+    use crate::compiler_frontend::public_call_summary::typed::{
+        Coverage, OpaqueClause, OpaqueSources,
+    };
+
+    let fixture = lower_typed_relay(
+        "$export\neffect |dest ~I32, incoming ~I32|:\n    return\n;\n",
+        "@donor effect\nrelay |dest ~I32, incoming ~I32| -> I32:\n    effect(~dest, ~incoming)\n    return dest\n;\n",
+        TypedCallAllocationFacts {
+            ports: vec![EntryPort::Wrapper(0), EntryPort::Wrapper(1)],
+            support_count: 1,
+            success: Lane::Returning(single_post(Post {
+                coverage: Coverage::Unresolved(vec![OpaqueClause {
+                    destination: OpaqueDestination::Location(OutputPort::Binding(
+                        ObjectRef::Entry(PortId(0)),
+                    )),
+                    access: Default::default(),
+                    sources: OpaqueSources {
+                        links: vec![PortId(1)],
+                        ..Default::default()
+                    },
+                }]),
+                ..Default::default()
+            })),
+            ..Default::default()
+        },
+        true,
+    );
+    let (checker, indexes) = fixture.indexed();
+    let function = named_function(&checker, "relay");
+    let facts = replay(&checker, function, &indexes[&function.id], 1, false);
+    let mut seen = false;
+    for_each_post(&facts.success, |post| {
+        for cut in post.coverage.clauses() {
+            let OpaqueDestination::Location(OutputPort::Binding(ObjectRef::Entry(dest))) =
+                cut.destination
+            else {
+                continue;
+            };
+            assert_eq!(facts.ports[dest.0 as usize], EntryPort::Wrapper(0));
+            for &source in &cut.sources.links {
+                match facts.ports[source.0 as usize] {
+                    EntryPort::Wrapper(1) => seen = true,
+                    EntryPort::Immediate(0 | 1) | EntryPort::Terminal(0 | 1) => {}
+                    _ => panic!(
+                        "the rebind may only preserve the destination or link the incoming wrapper: {cut:#?}"
+                    ),
+                }
+            }
+        }
+    });
+    assert!(seen, "{facts:#?}");
+}
+
+#[test]
+fn imported_named_opaque_edits_keep_their_cell_and_family_targets() {
+    use crate::compiler_frontend::public_call_summary::typed::{
+        Coverage, FamilyPort, OpaqueClause, PathAccess, Permission, PermissionRequirement,
+        PermissionTarget,
+    };
+
+    for (ty, definition, imports, selector) in [
+        (
+            "Holder",
+            "$export
+Holder = |field String|
+",
+            "Holder, effect",
+            CallField::Field(0),
+        ),
+        ("{String}", "", "effect", CallField::Elem),
+    ] {
+        let clause_at = |port| {
+            let receiver = ObjectRef::Entry(port);
+            let output = if selector == CallField::Elem {
+                OutputPort::Family(FamilyPort { receiver, selector })
+            } else {
+                OutputPort::Cell(CellPort::Edge(receiver, selector))
+            };
+            OpaqueClause {
+                destination: OpaqueDestination::Location(output),
+                access: PathAccess {
+                    restriction: Some(Permission::ReadOnly),
+                    ..Default::default()
+                },
+                sources: Default::default(),
+            }
+        };
+        let fixture = lower_typed_relay(
+            &format!(
+                "{definition}$export
+effect |holder ~{ty}|:
+    return
+;
+"
+            ),
+            &format!(
+                "@donor {imports}
+relay |holder ~{ty}|:
+    effect(~holder)
+;
+"
+            ),
+            TypedCallAllocationFacts {
+                ports: vec![
+                    EntryPort::Value {
+                        parameter: 0,
+                        path: Box::default(),
+                    },
+                    EntryPort::Edge(PortId(0), selector),
+                ],
+                support_count: 1,
+                success: Lane::Returning(single_post(Post {
+                    coverage: Coverage::Unresolved(vec![clause_at(PortId(0))]),
+                    ..Default::default()
+                })),
+                permissions: vec![PermissionRequirement {
+                    target: PermissionTarget::Cell(PortId(1)),
+                    guard: Guard::default(),
+                    prefix: None,
+                }],
+                ..Default::default()
+            },
+            true,
+        );
+        let (checker, indexes) = fixture.indexed();
+        let function = named_function(&checker, "relay");
+        let facts = replay(&checker, function, &indexes[&function.id], 0, false);
+        let holder = entry_value_port(&facts.ports, 0, &[]).unwrap();
+        let receiver = ObjectRef::Entry(holder);
+        let is_readonly_backing = |value: &ValueRef| {
+            value.access.restriction == Some(Permission::ReadOnly)
+                && matches!(&value.source,
+                    ValueSource::Allocation(ObjectRef::RoutedFamily(
+                        ExportPort::Cell(CallParameterPath { index: 0, path }), _
+                    )) if path.as_slice() == [selector])
+        };
+        let slot = facts
+            .success
+            .for_presentation(distinct_slot)
+            .expect("slot presentation");
+        let mut seen = false;
+        for post in slot
+            .components()
+            .iter()
+            .flat_map(|group| &group.alternatives)
+        {
+            if selector == CallField::Elem {
+                assert!(post.cells.is_empty(), "{post:#?}");
+                for (target, edit) in &post.families {
+                    assert_eq!((&target.receiver, target.selector), (&receiver, selector));
+                    let FamilyPost::Extend(members) = edit else {
+                        panic!("the unknown suffix must not replace the entire family");
+                    };
+                    seen |= members.iter().any(|(value, _)| is_readonly_backing(value));
+                }
+            } else {
+                assert!(post.families.is_empty(), "{post:#?}");
+                for (target, edit) in &post.cells {
+                    assert_eq!(*target, CellPort::Edge(receiver.clone(), selector));
+                    let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
+                    seen |= values.iter().flatten().any(is_readonly_backing);
+                }
+            }
+        }
+        assert!(seen, "{ty}: {facts:#?}");
+        let mut selected = facts
+            .permissions
+            .iter()
+            .filter(|requirement| requirement.for_presentation(distinct_slot))
+            .peekable();
+        assert!(selected.peek().is_some());
+        assert!(selected.all(
+            |requirement| matches!(requirement.target, PermissionTarget::Cell(port)
+            if facts.ports[port.0 as usize] == EntryPort::Edge(holder, selector))
+        ));
+    }
+}
+
+#[test]
+fn imported_slot_write_supplies_the_live_wrapper_load() {
+    use crate::compiler_frontend::public_call_summary::typed::ValueRef;
+
+    let slot = Guard::new([(Predicate::Role(PortId(0), Role::Slot), true)]).unwrap();
+    let fixture = lower_typed_relay(
+        "$export
+effect |dest ~String, incoming String|:
+    return
+;
+",
+        "@donor effect
+relay |dest ~String, incoming String| -> String:
+    effect(~dest, incoming)
+    return dest
+;
+",
+        TypedCallAllocationFacts {
+            ports: vec![
+                EntryPort::Wrapper(0),
+                EntryPort::Value {
+                    parameter: 1,
+                    path: Box::default(),
+                },
+            ],
+            support_count: 1,
+            success: Lane::guarded(
+                slot,
+                single_post(Post {
+                    cells: vec![(
+                        CellPort::Slot(ObjectRef::Entry(PortId(0))),
+                        CellPost::Replace(vec![Some(ValueRef {
+                            source: ValueSource::Allocation(ObjectRef::Entry(PortId(1))),
+                            access: Default::default(),
+                            dependencies: Vec::new(),
+                        })]),
+                    )],
+                    ..Default::default()
+                }),
+            ),
+            ..Default::default()
+        },
+        true,
+    );
+    let (checker, indexes) = fixture.indexed();
+    let function = named_function(&checker, "relay");
+    let facts = replay(&checker, function, &indexes[&function.id], 1, false);
+    let incoming = entry_value_port(&facts.ports, 1, &[]).unwrap();
+    let product = facts
+        .success
+        .for_presentation(distinct_slot)
+        .expect("slot presentation");
+    let mut seen = false;
+    for (slot, value) in product
+        .components()
+        .iter()
+        .flat_map(|group| &group.alternatives)
+        .flat_map(|post| &post.results)
+    {
+        assert_eq!(*slot, 0);
+        assert_eq!(
+            value.source,
+            ValueSource::Allocation(ObjectRef::Entry(incoming))
+        );
+        seen = true;
+    }
+    assert!(seen, "{facts:#?}");
+}
+
+#[test]
+fn imported_bottom_keeps_executed_permissions_but_stops_later_writes() {
+    use crate::compiler_frontend::public_call_summary::typed::{
+        PermissionRequirement, PermissionTarget,
+    };
+
+    let fixture = lower_typed_relay(
+        "$export\neffect |during ~I32|:\n    return\n;\n",
+        r#"
+@donor effect
+relay |before ~I32, during ~I32, after ~I32|:
+    ~before = 7
+    effect(~during)
+    ~after = 9
+;
+"#,
+        TypedCallAllocationFacts {
+            ports: vec![EntryPort::Terminal(0)],
+            support_count: 1,
+            permissions: vec![PermissionRequirement {
+                target: PermissionTarget::Cell(PortId(0)),
+                guard: Guard::default(),
+                prefix: None,
+            }],
+            ..Default::default()
+        },
+        true,
+    );
+    let (checker, indexes) = fixture.indexed();
+    let function = named_function(&checker, "relay");
+    let facts = replay(&checker, function, &indexes[&function.id], 0, false);
+    assert_eq!(facts.success, Lane::Bottom);
+    assert_eq!(facts.error, Lane::Bottom);
+    let executed: BTreeSet<_> = facts
+        .permissions
+        .iter()
+        .filter(|requirement| requirement.for_presentation(distinct_slot))
+        .flat_map(|requirement| requirement.target.roots())
+        .map(|port| port.parameter(&facts.ports))
+        .collect();
+    assert_eq!(executed, BTreeSet::from([0, 1]), "{facts:#?}");
 }

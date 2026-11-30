@@ -8,18 +8,14 @@ use super::super::call_publication::{
     weaken_product_collisions,
 };
 use super::super::facts::Demand;
-use super::super::{
-    BorrowTransferContext, InlineVec, OperationView, ReplayCondition, ReplayEntry, ReplayReach,
-};
+use super::super::{BorrowTransferContext, InlineVec, OperationView, ReplayCondition};
 use super::CallTransferContext;
-use super::call_capture::{
-    CallMatchSite, CallSite, EntryCapture, MatchedAuthority, with_call_match,
-};
+use super::call_capture::{CallMatchSite, CallSite, EntryCapture, with_call_match};
 use super::call_match::{
     GuardCondition, GuardPresentation, MatchInput, capture_joint_post, capture_typed_post,
     guard_presentation, has_identity_choices, has_sparse_identity_choices, observe_typed_guard,
-    observed_candidates, project_call_reach, project_matched_path, project_matching_reach,
-    relevant_caller_groups, required, returns_in_presentation, selected_components,
+    observed_candidates, project_matched_path, project_matching_reach, relevant_caller_groups,
+    required, returns_in_presentation, selected_components,
 };
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::AllocId;
@@ -38,7 +34,6 @@ use crate::compiler_frontend::public_call_summary::{allocation_error, typed};
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::rc::Rc;
-use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseCall {
@@ -58,7 +53,6 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseActuals 
     basis: Option<Rc<[typed::guard::Predicate]>>,
     congruence: typed::guard::ProjectionCongruence,
     selection: Option<Box<[typed::SupportId]>>,
-    declaration: Option<Arc<typed::declaration::AllocationDeclaration>>,
 }
 
 pub(super) fn prepare_sparse_actuals(
@@ -66,7 +60,6 @@ pub(super) fn prepare_sparse_actuals(
     entries: InlineVec<EntryCapture>,
     parameters: InlineVec<TypeId>,
     facts: &typed::TypedCallAllocationFacts,
-    declaration: Option<&Arc<typed::declaration::AllocationDeclaration>>,
 ) -> Rc<SparseActuals> {
     let projection = input.projected_call.zip(input.call_components);
     let success = projection.map_or(&facts.success, |(projected, _)| &projected.success);
@@ -80,7 +73,7 @@ pub(super) fn prepare_sparse_actuals(
         || entries.len() >= 2 && entries.iter().any(has_sparse_identity_choices))
     .then(|| {
         // The context borrows one immutable set of installed summaries. Its site
-        // key names a fixed declaration and port table, not a delivered lane.
+        // key names a fixed port table, not a delivered lane.
         let selected = projection.map_or(InlineVec::Empty, |(_, supports)| {
             supports.iter().copied().collect()
         });
@@ -103,7 +96,6 @@ pub(super) fn prepare_sparse_actuals(
         parameters,
         basis,
         congruence: typed::guard::ProjectionCongruence::new(&facts.ports),
-        declaration: declaration.cloned(),
         selection: if input.stats.schedule_only {
             Some(Box::new([]))
         } else {
@@ -209,7 +201,6 @@ fn visit_sparse_call<R: ReplayCondition>(
 ) -> Result<(), BorrowCheckError> {
     let actuals = &call.actuals;
     let selection = actuals.selection.as_deref();
-    let order = site.order;
     with_call_match(
         site,
         &actuals.entries,
@@ -220,14 +211,6 @@ fn visit_sparse_call<R: ReplayCondition>(
         call.error,
         selection,
         true,
-        actuals
-            .declaration
-            .as_deref()
-            .map(|declaration| MatchedAuthority {
-                declaration,
-                error: call.error,
-                replay: R::projection(entry).map(|replay| (replay, order)),
-            }),
         |matched| {
             visit_sparse_tuples::<R>(
                 matched,
@@ -351,7 +334,6 @@ pub(super) fn visit_sparse_tuples<R: ReplayCondition>(
         basis,
         &active,
         selection,
-        &ReplayReach::Any,
         &mut |presentation, path, lane_path, _, posts| match presentation.exact_conditions() {
             Some(conditions) => emit(
                 conditions,
@@ -416,7 +398,6 @@ fn visit_sparse_groups<R: ReplayCondition>(
             basis,
             &[],
             selection,
-            omitted.event_reach(),
             &mut |presentation, path, lane_path, _, posts| match presentation.exact_conditions() {
                 Some(conditions) => visit(
                     conditions,
@@ -427,23 +408,6 @@ fn visit_sparse_groups<R: ReplayCondition>(
             },
         ),
         InlineVec::Many(groups) => {
-            if let Some(replay) = R::projection(entry)
-                && let Some(authority) = input.boundary_authority()
-            {
-                return visit_authored_sparse_groups::<R>(
-                    input,
-                    &groups,
-                    basis,
-                    selection,
-                    entry,
-                    AuthoredGroupReach {
-                        replay,
-                        authority,
-                        omitted: omitted.event_reach(),
-                    },
-                    &mut visit,
-                );
-            }
             let mut tables = Vec::with_capacity(groups.len());
             for group in groups {
                 let mut classes: Vec<SparseGroupRow<R>> = Vec::new();
@@ -453,7 +417,6 @@ fn visit_sparse_groups<R: ReplayCondition>(
                     basis,
                     &[],
                     selection,
-                    omitted.event_reach(),
                     &mut |presentation, path, lane_path, components, posts| {
                         let Some(conditions) = presentation.exact_conditions() else {
                             return Ok(());
@@ -472,123 +435,6 @@ fn visit_sparse_groups<R: ReplayCondition>(
             visit_sparse_group_product::<R>(tables, entry, &mut visit)
         }
     }
-}
-
-struct AuthoredGroupReach<'a> {
-    replay: &'a ReplayEntry<'a>,
-    authority: MatchedAuthority<'a>,
-    omitted: &'a ReplayReach,
-}
-
-fn visit_authored_sparse_groups<R: ReplayCondition>(
-    input: &impl MatchInput,
-    groups: &[Cow<'_, typed::lane::Lane>],
-    basis: &[typed::guard::Predicate],
-    selection: Option<&[typed::SupportId]>,
-    entry: R::Entry<'_>,
-    AuthoredGroupReach {
-        replay,
-        authority,
-        omitted,
-    }: AuthoredGroupReach<'_>,
-    visit: &mut impl FnMut(
-        InlineVec<GuardCondition>,
-        InlineVec<CapturedPost>,
-        R,
-    ) -> Result<(), InfrastructureFailure>,
-) -> Result<(), InfrastructureFailure> {
-    struct PendingRow<'a, I> {
-        conditions: InlineVec<GuardCondition>,
-        presentation: GuardPresentation<'a, I>,
-        path: InlineVec<typed::guard::Literal>,
-        posts: InlineVec<(typed::SupportId, typed::Post)>,
-        reach: ReplayReach,
-    }
-
-    let mut pending = Vec::with_capacity(groups.len());
-    for group in groups {
-        let mut rows = Vec::new();
-        let mut reach = ReplayReach::Condition(typed::lane::Lane::Bottom);
-        visit_sparse_lane(
-            input,
-            group,
-            basis,
-            &[],
-            selection,
-            &mut |presentation, path, lane_path, components, posts| {
-                let Some(conditions) = presentation.exact_conditions() else {
-                    return Ok(());
-                };
-                let path: InlineVec<_> = path.iter().chain(lane_path).copied().collect();
-                let local = project_matched_path(input, replay, path.iter().copied())?;
-                if reach != ReplayReach::Any && reach != local {
-                    reach = reach.union(local.clone());
-                }
-                rows.push(PendingRow {
-                    conditions,
-                    presentation: GuardPresentation {
-                        input,
-                        entries: presentation.entries.clone(),
-                    },
-                    path,
-                    posts: components
-                        .iter()
-                        .zip(posts)
-                        .map(|(component, &post)| (component.support, post.clone()))
-                        .collect(),
-                    reach: local,
-                });
-                Ok(())
-            },
-        )?;
-        if rows.is_empty() {
-            return Ok(());
-        }
-        pending.push((rows, reach));
-    }
-
-    // A whole boundary component is local to one group, but the possible
-    // delivery of each of its rows is constrained by every other group.
-    // Conjoin the peers' unions, not a product of their individual paths.
-    let mut prefixes = Vec::with_capacity(pending.len());
-    let mut prefix = omitted.clone();
-    for (_, reach) in &pending {
-        let next = prefix.append_reach(reach.clone());
-        prefixes.push(prefix);
-        prefix = next;
-    }
-    let mut suffix = ReplayReach::Any;
-    for ((rows, reach), prefix) in pending.iter().zip(prefixes).rev() {
-        let peers = prefix.append_reach(suffix.clone());
-        for row in rows {
-            let selected: InlineVec<_> = row.posts.iter().map(|(id, post)| (*id, post)).collect();
-            authorize_sparse_tuple(&row.presentation, authority, &selected, &row.path, &peers)?;
-        }
-        suffix = reach.append_reach(suffix);
-    }
-
-    // Lower only after admission, then keep the same physical coalescing
-    // and streamed product as the plain replay.
-    let mut tables = Vec::with_capacity(pending.len());
-    for (rows, _) in pending {
-        let mut classes = Vec::new();
-        for row in rows {
-            let posts = capture_sparse_posts(
-                &row.presentation,
-                row.posts.iter().map(|(_, post)| post),
-                Some(authority),
-            )?;
-            record_sparse_group_row(
-                &mut classes,
-                row.conditions,
-                row.posts.iter().map(|(support, _)| *support),
-                posts,
-                R::from_projected(row.reach),
-            );
-        }
-        tables.push((0, classes));
-    }
-    visit_sparse_group_product::<R>(tables, entry, visit)
 }
 
 fn record_sparse_group_row<R: ReplayCondition>(
@@ -704,7 +550,6 @@ fn visit_captured_sparse_lane<I: MatchInput>(
     basis: &[typed::guard::Predicate],
     active: &[typed::guard::Predicate],
     selection: Option<&[typed::SupportId]>,
-    omitted_reach: &ReplayReach,
     visit: &mut impl FnMut(
         &GuardPresentation<'_, I>,
         &[typed::guard::Literal],
@@ -720,23 +565,7 @@ fn visit_captured_sparse_lane<I: MatchInput>(
         active,
         selection,
         &mut |presentation, path, lane_path, components, rows| {
-            let authority = presentation.boundary_authority();
-            if let Some(authority) = authority {
-                let literals: InlineVec<_> = path.iter().chain(lane_path).copied().collect();
-                let selected: InlineVec<_> = components
-                    .iter()
-                    .map(|component| component.support)
-                    .zip(rows.iter().copied())
-                    .collect();
-                authorize_sparse_tuple(
-                    presentation,
-                    authority,
-                    &selected,
-                    &literals,
-                    omitted_reach,
-                )?;
-            }
-            let posts = capture_sparse_posts(presentation, rows.iter().copied(), authority)?;
+            let posts = capture_sparse_posts(presentation, rows.iter().copied())?;
             visit(presentation, path, lane_path, components, posts)
         },
     )
@@ -970,13 +799,12 @@ fn visit_sparse_product<'rows, I: MatchInput>(
             if !ports.contains(&(port, kind))
                 && input.entry(port).is_some_and(|entry| match kind {
                     TransportKind::Allocation => {
-                        has_viewed_transport_choices(entry)
-                            || has_identity_choices(entry, typed::guard::IdentityKind::Allocation)
-                                && entry
-                                    .value
-                                    .alternatives
-                                    .iter()
-                                    .all(|alt| matches!(alt.kind, PayloadKind::Allocation(_)))
+                        has_identity_choices(entry, typed::guard::IdentityKind::Allocation)
+                            && entry
+                                .value
+                                .alternatives
+                                .iter()
+                                .all(|alt| matches!(alt.kind, PayloadKind::Allocation(_)))
                     }
                     TransportKind::Scalar => {
                         entry.value.alternatives.len() > 1
@@ -1013,19 +841,9 @@ enum TransportKind {
     Scalar,
 }
 
-fn has_viewed_transport_choices(entry: &EntryCapture) -> bool {
-    let rows = entry.value.occurrences();
-    rows.len() > 1
-        && entry.allocation_coverage == Some(Coverage::Complete)
-        && rows
-            .iter()
-            .all(|row| matches!(row.value.kind, PayloadKind::Allocation(_)))
-}
-
 #[derive(Clone, Copy)]
 enum TransportChoice {
     Allocation(AllocId),
-    Viewed(usize, AllocId),
     Scalar(usize),
 }
 
@@ -1049,23 +867,6 @@ fn visit_sparse_values<I: MatchInput>(
                     );
                     // A view may still stand for multiple pre-choice allocations.
                     entry.value.views.retain(|&view| view == id);
-                    entry.value.retain_occurrences(|row| {
-                        matches!(row.value.kind, PayloadKind::Allocation(value) if value.id == id)
-                    });
-                }
-                TransportChoice::Viewed(index, id) => {
-                    let row = entry.value.select_occurrence(index);
-                    let PayloadKind::Allocation(stored) = row.value.kind else {
-                        unreachable!("viewed transports are allocations");
-                    };
-                    let view = row.view;
-                    entry.value.values.clear();
-                    entry.value.values.push(stored);
-                    entry.value.alternatives.retain(
-                        |alt| matches!(alt.kind, PayloadKind::Allocation(value) if value.id == id),
-                    );
-                    entry.value.views.clear();
-                    entry.value.views.extend(view);
                 }
                 TransportChoice::Scalar(index) => {
                     let alternative = entry.value.alternatives.swap_remove(index);
@@ -1090,7 +891,7 @@ fn visit_sparse_values<I: MatchInput>(
     }
     let shared = chosen.iter().find_map(|&(prior, choice)| {
         let id = match choice {
-            TransportChoice::Allocation(id) | TransportChoice::Viewed(_, id) => id,
+            TransportChoice::Allocation(id) => id,
             TransportChoice::Scalar(_) => return None,
         };
         let prior = input.entry(prior)?;
@@ -1101,43 +902,11 @@ fn visit_sparse_values<I: MatchInput>(
         {
             return None;
         }
-        let (mut same_row, mut same_read) = (None, None);
-        if let TransportChoice::Viewed(index, _) = choice {
-            let prior_rows = prior.value.occurrences();
-            let rows = entry.value.occurrences();
-            if same_cell && let Some(read) = prior_rows[index].read_from
-                && Some(read.0) == cell && rows.iter().any(|row| row.read_from == Some(read))
-            {
-                same_read = Some(read);
-            } else if rows.len() == prior_rows.len()
-                && rows.iter().zip(prior_rows).all(|(row, prior)| row.same_route(prior))
-            {
-                same_row = Some(index);
-            }
-        }
-        Some((id, same_row, same_read))
+        Some(id)
     });
-    if has_viewed_transport_choices(entry) {
-        for (index, row) in entry.value.occurrences().iter().enumerate() {
-            let PayloadKind::Allocation(value) = row.value.kind else {
-                unreachable!()
-            };
-            if shared.is_some_and(|(id, source, read)| {
-                value.id != id
-                    || source.is_some_and(|source| index != source)
-                    || read.is_some_and(|read| row.read_from != Some(read))
-            }) {
-                continue;
-            }
-            chosen.push((port, TransportChoice::Viewed(index, value.id)));
-            visit_sparse_values(input, rest, chosen, visit)?;
-            chosen.pop();
-        }
-        return Ok(());
-    }
     let mut previous = None;
     for value in &entry.value.values {
-        if previous == Some(value.id) || shared.is_some_and(|(id, ..)| value.id != id) {
+        if previous == Some(value.id) || shared.is_some_and(|id| value.id != id) {
             continue;
         }
         previous = Some(value.id);
@@ -1148,85 +917,15 @@ fn visit_sparse_values<I: MatchInput>(
     Ok(())
 }
 
-fn authorize_sparse_tuple(
-    input: &impl MatchInput,
-    authority: MatchedAuthority<'_>,
-    selected: &[(typed::SupportId, &typed::Post)],
-    literals: &[typed::guard::Literal],
-    peer_reach: &ReplayReach,
-) -> Result<(), InfrastructureFailure> {
-    let facts = input
-        .congruence()
-        .close(literals)
-        .ok_or_else(|| allocation_error("inconsistent authored sparse presentation"))?;
-    // The exact delivered posts are the only footprint. Match them
-    // together before lowering anything that can lose its outward route.
-    let replay = authority.replay.map(|(replay, _)| replay);
-    let mut projected: InlineVec<(_, ReplayReach)> = InlineVec::Empty;
-    let mut error = None;
-    if !authority.declaration.visit_matched_witnesses(
-        authority.error,
-        selected,
-        &facts,
-        |component, witness| {
-            let Some(replay) = replay.filter(|_| error.is_none()) else {
-                return;
-            };
-            let owner = component.supports[0];
-            if projected
-                .last()
-                .is_some_and(|(key, coverage)| *key == owner && *coverage == ReplayReach::Any)
-            {
-                return;
-            }
-            let witness = match project_call_reach(input, replay, &witness.condition, true) {
-                Ok(witness) => witness,
-                Err(failure) => {
-                    error = Some(failure);
-                    return;
-                }
-            };
-            // The matcher visits each component's witnesses contiguously.
-            if let Some((key, coverage)) = projected.last_mut()
-                && *key == owner
-            {
-                *coverage = coverage.union(witness);
-            } else {
-                projected.push((owner, witness));
-            }
-        },
-    ) {
-        return Err(unproved_receipt());
-    }
-    if let Some(error) = error {
-        return Err(error);
-    }
-    if let Some(replay) = replay {
-        let local = project_matched_path(input, replay, literals.iter().copied())?;
-        let delivery = peer_reach.append_reach(local);
-        for (_, coverage) in projected {
-            if !replay.covers_delivery(coverage, &delivery) {
-                return Err(unproved_receipt());
-            }
-        }
-    }
-    Ok(())
-}
-
 fn capture_sparse_posts<'post>(
     input: &impl MatchInput,
     rows: impl IntoIterator<Item = &'post typed::Post>,
-    authority: Option<MatchedAuthority<'_>>,
 ) -> Result<InlineVec<CapturedPost>, InfrastructureFailure> {
     let mut tuple = InlineVec::Empty;
     for post in rows {
         #[cfg(feature = "benchmark_counters")]
         add_frontend_counter(FrontendCounter::BorrowCapturePostVisits, 1);
-        tuple.push(capture_typed_post(input, post, authority)?);
+        tuple.push(capture_typed_post(input, post)?);
     }
     Ok(tuple)
-}
-
-fn unproved_receipt() -> InfrastructureFailure {
-    allocation_error("delivered sparse tuple has no compatible declared boundary witness")
 }

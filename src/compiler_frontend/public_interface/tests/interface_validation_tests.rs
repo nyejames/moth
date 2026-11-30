@@ -34,11 +34,8 @@ use crate::compiler_frontend::external_packages::{
 };
 use crate::compiler_frontend::public_call_summary::typed::{
     CellPort, CellPost, Coverage, EntryPort, ExportPort, ObjectRef, OpaqueClause,
-    OpaqueDestination, OpaqueSource, OpaqueSources, OutputPort, PathAccess, PortId, Post,
-    ReachBound, ReachKind, ReceiverDependency, ScalarSource, SupportId, TypedCallAllocationFacts,
-    ValueRef, ValueSource,
-    declaration::{AllocationDeclaration, BoundaryComponent, BoundaryWitness, EntryObservations},
-    guard::{Guard, IdentityKind, Predicate},
+    OpaqueDestination, OpaqueSources, OutputPort, PathAccess, PortId, Post, ScalarSource,
+    SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
     lane::{Component, Lane, Product},
 };
 use crate::compiler_frontend::public_call_summary::{
@@ -53,12 +50,10 @@ use crate::compiler_frontend::semantic_identity::{
 use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::identity::DependencyShellId;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
-use std::sync::Arc;
 
 fn empty_summary() -> PublicCallSummary {
     PublicCallSummary {
         parameters: Vec::new(),
-        allocation_declaration: None,
         return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
             success: Lane::Returning(Product::default()),
             ..Default::default()
@@ -881,7 +876,7 @@ fn validates_nested_generic_call_path_ordinals_against_the_closed_layout() {
 }
 
 #[test]
-fn sealed_import_admits_its_provider_row_before_hir_install() {
+fn import_checks_allocation_shape_before_deferring_a_hidden_layout() {
     let provider_module = provider_module_origin();
     let hidden = OriginTypeId::new(
         provider_module.clone(),
@@ -956,26 +951,7 @@ fn sealed_import_admits_its_provider_row_before_hir_install() {
             ..Default::default()
         }))
     };
-    let reach = Lane::Returning(Product::default());
     let summary = PublicCallSummary {
-        allocation_declaration: Some(Arc::new(AllocationDeclaration {
-            ports: ports.clone().into_boxed_slice(),
-            port_supports: [SupportId(0); 3].into(),
-            support_count: 1,
-            result_supports: [((false, 0), SupportId(0))].into(),
-            outcome_reach: [reach.clone(), Lane::Bottom],
-            boundary: [
-                vec![BoundaryComponent {
-                    supports: Box::new([SupportId(0)]),
-                    alternatives: vec![BoundaryWitness {
-                        condition: reach,
-                        post: returned(PortId(1)),
-                    }],
-                }],
-                Vec::new(),
-            ],
-            ..Default::default()
-        })),
         return_alias: row(PortId(1)),
         ..shared_summary(3)
     };
@@ -1015,366 +991,28 @@ fn sealed_import_admits_its_provider_row_before_hir_install() {
         )
     };
 
-    let imported = close_import(&provider).expect("the provider row satisfies its seal");
+    let imported = close_import(&provider).expect("closure supplies the hidden layout");
     assert_eq!(
         imported.concrete_call_summaries,
         provider.concrete_call_summaries
     );
 
     provider.concrete_call_summaries[0].summary.return_alias = row(PortId(2));
-    let rejected = close_import(&provider).expect_err("the seal authorizes only the first source");
-
-    // Without a supplied seal, switching to the other String source is layout-valid.
-    let seal = provider.concrete_call_summaries[0]
-        .summary
-        .allocation_declaration
-        .take();
-    close_import(&provider).expect("a legitimately unsealed provider row is layout-valid");
+    close_import(&provider).expect("either String source is layout-valid");
     provider.declarations.pop();
     provider
         .validate_closure_input()
         .expect("the missing hidden layout can be deferred");
-    provider.concrete_call_summaries[0]
-        .summary
-        .allocation_declaration = seal;
+    let FunctionReturnAliasSummary::Known(facts) =
+        &mut provider.concrete_call_summaries[0].summary.return_alias
+    else {
+        unreachable!("the provider row was constructed with allocation facts");
+    };
+    facts.may_retain.push(3);
     let deferred = provider
         .validate_closure_input()
-        .expect_err("deferring layout must not defer admission against the seal");
-    assert_eq!(deferred.message, rejected.message);
-}
-
-fn sealed_interface(
-    parameters: Vec<(PublicCallParameterAccess, CanonicalTypeIdentity)>,
-    result: Option<CanonicalTypeIdentity>,
-    seal: AllocationDeclaration,
-    success: Lane,
-) -> PublicSemanticInterface {
-    let origin = OriginFunctionId::new_free(module_origin(), "sealed".to_owned());
-    let mut declaration = function_record(origin.clone(), PublicFunctionCategory::ConcreteLocal);
-    let PublicDeclarationSemantics::Function(function) = &mut declaration.semantics else {
-        unreachable!("function declaration fixture");
-    };
-    let mut summary = empty_summary();
-    for (access, type_identity) in parameters {
-        function.parameters.push(PublicParameterTypeSlot {
-            name: None,
-            type_identity,
-            access,
-            folded_default: None,
-            contract: super::super::model::PublicParameterContract::Value,
-        });
-        summary.parameters.push(PublicCallParameterSummary {
-            access,
-            mutation: PublicCallMutationEffect::NoWrite,
-        });
-    }
-    function.return_contract = PublicCallableReturnContract::Returns {
-        success: result
-            .into_iter()
-            .map(|type_identity| PublicReturnTypeSlot { type_identity })
-            .collect(),
-        error: None,
-    };
-    summary.return_alias = FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
-        ports: seal.ports.to_vec(),
-        support_count: seal.support_count,
-        success,
-        ..Default::default()
-    }));
-    summary.allocation_declaration = Some(Arc::new(seal));
-    let mut interface = evidence_interface(&[]);
-    interface.declarations.push(declaration);
-    interface
-        .concrete_call_summaries
-        .push(ConcreteCallSummaryRecord { origin, summary });
-    interface
-}
-
-#[test]
-fn sealed_terminal_cut_spelling_checks_the_known_endpoint_in_both_directions() {
-    let boolean = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool);
-    let string = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String);
-    let named =
-        |formal| OpaqueDestination::Location(OutputPort::Cell(CellPort::Terminal(PortId(formal))));
-    let cut = |ty| {
-        OpaqueDestination::WritableReach(ReachBound {
-            roots: vec![PortId(0)],
-            types: vec![ty],
-            region: ReachKind::Cell,
-        })
-    };
-    let post = |destinations: Vec<_>| Post {
-        coverage: Coverage::Unresolved(
-            destinations
-                .into_iter()
-                .map(|destination| OpaqueClause {
-                    access: Default::default(),
-                    destination,
-                    sources: OpaqueSources::default(),
-                })
-                .collect(),
-        ),
-        ..Default::default()
-    };
-    for bound_in_declaration in [false, true] {
-        for ty in [&boolean, &string] {
-            let (declared, delivered) = if bound_in_declaration {
-                (post(vec![cut(ty.clone())]), post(vec![named(0)]))
-            } else {
-                // Two authored clauses are named. Omitting the optional
-                // sibling legitimately gives the remaining row a lone cut.
-                (post(vec![named(0), named(1)]), post(vec![cut(ty.clone())]))
-            };
-            let returning = Lane::Returning(Product::default());
-            let interface = sealed_interface(
-                vec![(PublicCallParameterAccess::Mutable, boolean.clone()); 2],
-                None,
-                AllocationDeclaration {
-                    ports: Box::new([EntryPort::Terminal(0), EntryPort::Terminal(1)]),
-                    port_supports: [SupportId(0); 2].into(),
-                    support_count: 1,
-                    outcome_reach: [returning.clone(), Lane::Bottom],
-                    boundary: [
-                        vec![BoundaryComponent {
-                            supports: Box::new([SupportId(0)]),
-                            alternatives: vec![BoundaryWitness {
-                                condition: returning,
-                                post: declared,
-                            }],
-                        }],
-                        vec![],
-                    ],
-                    ..Default::default()
-                },
-                returning_post(delivered),
-            );
-            for result in [
-                interface.validate_for_publication(),
-                interface.validate_closure_input(),
-            ] {
-                if ty == &boolean {
-                    result.expect("the same typed terminal permits either spelling");
-                } else {
-                    let error = result.expect_err("a String cut cannot name a Bool terminal");
-                    assert!(
-                        error
-                            .message
-                            .contains("incompatible typed terminal cut endpoint"),
-                        "{error:?}"
-                    );
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn sealed_opaque_capture_cannot_substitute_an_equal_allocation_route() {
-    let string = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String);
-    let equal = Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1));
-    let guard = Guard::new([(equal, true)]).unwrap();
-    let bound = |port| ReachBound {
-        roots: vec![PortId(port)],
-        types: vec![string.clone()],
-        region: ReachKind::Referent,
-    };
-    for kind in 0..5 {
-        let post = |port| {
-            let mut sources = OpaqueSources::default();
-            match kind {
-                0 => sources.values.push(OpaqueSource::Value(PortId(port))),
-                1 => sources.dependencies.push(OpaqueSource::Value(PortId(port))),
-                2 => sources.values.push(OpaqueSource::Reach(bound(port))),
-                3 => sources.dependencies.push(OpaqueSource::Reach(bound(port))),
-                4 => sources
-                    .loans
-                    .push(ReceiverDependency::Unresolved(bound(port))),
-                _ => unreachable!(),
-            }
-            Post {
-                coverage: Coverage::Unresolved(vec![OpaqueClause {
-                    access: Default::default(),
-                    destination: OpaqueDestination::Location(OutputPort::Result(0)),
-                    sources,
-                }]),
-                ..Default::default()
-            }
-        };
-        let reach = Lane::guarded(guard.clone(), Product::default());
-        let seal = AllocationDeclaration {
-            ports: [0, 1]
-                .map(|parameter| EntryPort::Value {
-                    parameter,
-                    path: Box::new([]),
-                })
-                .into(),
-            port_supports: [SupportId(0); 2].into(),
-            support_count: 1,
-            observations: [(
-                SupportId(0),
-                EntryObservations {
-                    identities: vec![equal],
-                    ..Default::default()
-                },
-            )]
-            .into(),
-            result_supports: [((false, 0), SupportId(0))].into(),
-            outcome_reach: [reach.clone(), Lane::Bottom],
-            boundary: [
-                vec![BoundaryComponent {
-                    supports: Box::new([SupportId(0)]),
-                    alternatives: vec![BoundaryWitness {
-                        condition: reach,
-                        post: post(0),
-                    }],
-                }],
-                vec![],
-            ],
-            ..Default::default()
-        };
-        for port in [0, 1] {
-            let Lane::Returning(product) = returning_post(post(port)) else {
-                unreachable!()
-            };
-            let success = Lane::guarded(guard.clone(), product);
-            let mut interface = sealed_interface(
-                vec![(PublicCallParameterAccess::Shared, string.clone()); 2],
-                Some(string.clone()),
-                seal.clone(),
-                success,
-            );
-            let result = interface.validate_for_publication();
-            if port == 0 {
-                result.expect("the authored capture route remains valid");
-            } else {
-                let error = result.expect_err("identity equality is not route evidence");
-                assert!(
-                    error
-                        .message
-                        .contains("lacks a compatible declared boundary witness"),
-                    "{error:?}"
-                );
-                interface.concrete_call_summaries[0]
-                    .summary
-                    .allocation_declaration = None;
-                interface
-                    .validate_for_publication()
-                    .expect("the sibling route is itself well typed");
-            }
-        }
-    }
-}
-
-#[test]
-fn sealed_writable_reach_cannot_substitute_an_equal_projected_allocation() {
-    let string = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String);
-    let collection = CanonicalTypeIdentity::Collection {
-        element: Box::new(string.clone()),
-        fixed_capacity: None,
-    };
-    let pair = struct_origin("CollectionPair");
-    let layout = PublicDeclarationRecord {
-        origin: OriginDeclarationId::Type(pair.clone()),
-        synthetic_interface_provenance: Default::default(),
-        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
-            generic_parameters: Vec::new(),
-            fields: ["left", "right"]
-                .map(|name| PublicFieldTypeSlot {
-                    name: name.to_owned(),
-                    type_identity: collection.clone(),
-                    folded_default: None,
-                })
-                .into(),
-            receiver_methods: Vec::new(),
-        }),
-    };
-    let post = |root, types| Post {
-        coverage: Coverage::Unresolved(vec![OpaqueClause {
-            access: Default::default(),
-            destination: OpaqueDestination::WritableReach(ReachBound {
-                roots: vec![root],
-                region: ReachKind::EntryStructure,
-                types,
-            }),
-            sources: OpaqueSources::default(),
-        }]),
-        ..Default::default()
-    };
-    let left = PortId(0);
-    let right = PortId(1);
-    let equal = Predicate::Equal(IdentityKind::Allocation, left, right);
-    let guard = Guard::new([(equal, true)]).unwrap();
-    let reach = Lane::guarded(guard.clone(), Product::default());
-    let mut authored_types = vec![collection.clone(), string];
-    authored_types.sort_unstable();
-    let seal = AllocationDeclaration {
-        ports: [0, 1]
-            .map(|field| EntryPort::Value {
-                parameter: 0,
-                path: Box::new([CallField::Field(field)]),
-            })
-            .into(),
-        port_supports: [SupportId(0); 2].into(),
-        support_count: 1,
-        observations: [(
-            SupportId(0),
-            EntryObservations {
-                identities: vec![equal],
-                ..Default::default()
-            },
-        )]
-        .into(),
-        outcome_reach: [reach.clone(), Lane::Bottom],
-        boundary: [
-            vec![BoundaryComponent {
-                supports: Box::new([SupportId(0)]),
-                alternatives: vec![BoundaryWitness {
-                    condition: reach,
-                    post: post(left, authored_types),
-                }],
-            }],
-            vec![],
-        ],
-        ..Default::default()
-    };
-    let make_interface = |root| {
-        // A narrower type set exercises bound matching rather than exact post
-        // equality. The root cell is included by EntryStructure in both rows.
-        let Lane::Returning(product) = returning_post(post(root, vec![collection.clone()])) else {
-            unreachable!()
-        };
-        let mut interface = sealed_interface(
-            vec![(
-                PublicCallParameterAccess::Mutable,
-                CanonicalTypeIdentity::SourceNominal(pair.clone()),
-            )],
-            None,
-            seal.clone(),
-            Lane::guarded(guard.clone(), product),
-        );
-        interface.declarations.push(layout.clone());
-        interface
-    };
-    make_interface(left)
-        .validate_for_publication()
-        .expect("the authored left route covers a narrower cut");
-
-    let mut interface = make_interface(right);
-    let error = interface
-        .validate_for_publication()
-        .expect_err("equal field allocations do not make their cells interchangeable");
-    assert!(
-        error
-            .message
-            .contains("lacks a compatible declared boundary witness"),
-        "{error:?}"
-    );
-    interface.concrete_call_summaries[0]
-        .summary
-        .allocation_declaration = None;
-    interface
-        .validate_for_publication()
-        .expect("the right field cut is independently layout-valid");
+        .expect_err("deferring layout must not defer allocation shape validation");
+    assert!(deferred.message.contains("invalid executed retention set"));
 }
 
 #[test]
