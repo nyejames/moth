@@ -8,7 +8,9 @@ infrastructure, has its own [roadmap](../../crates/lappet/roadmap.md),
 [package-manager design](../../crates/lappet/docs/package-manager.md). Its work
 happens in a separate isolated worktree and is not sequenced by this roadmap.
 Compiler integration consumes delivered capabilities without resuming paused
-compiler work. All user-facing tooling remains under `moth`.
+compiler work. The compiler's exact package build selection and local library
+foundations are a prerequisite before Lappet resumes its package work or native
+readiness milestones. All user-facing tooling remains under `moth`.
 
 The next major plans are kept inside [plans](./plans) and linked here in top to bottom order under the `Plans` heading.
 
@@ -35,6 +37,8 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 - [Const-function profile-independent semantic foundation and evaluation](./plans/const-functions-evaluation-foundation-and-semantics-plan.md) - **ACTIVE.** Foundation gates complete: release-only ordinary-call speculation is deleted, the frontend takes no build profile and a permanent debug/release parity test guards the backend handoff. Match and multi-result phases and independent corrections are complete. The owner-approved corrective checkpoint replaces live alias refresh with bounded interpreter storage and projection-aware generational access validation. Runtime static borrow checking is not applied to const bodies. Close the checkpoint before immutable const-method support, stepped-loop investigation and final integration.
 
 - [Moth syntax migration](./plans/moth-new-syntax-implementation-plan.md) - Requires the completed Wiring removal and the existing profile-independent const publication and access contracts. Coordinate bracket construction, blocks, choices and MON in one source cutover.
+
+- [Project package libraries and exact build selection](./plans/project-package-libraries-and-build-selection-plan.md) - Queued after namespaced public export paths and before Lappet resumes. Add exact ObVer-qualified config declarations, project-local package libraries, deterministic catalogue resolution and isolated package graphs. This delivers compiler foundations without a global package manager or native runtime work.
 
 - [Constrained closures](./plans/constrained-closures.md) - Queued after the syntax migration. Add call-bounded callbacks and owner-retained handlers against the verified retirement baseline. Exposing either form requires validated call effects and borrow evidence. Retention also requires verified lifetime and cleanup across module boundaries.
 
