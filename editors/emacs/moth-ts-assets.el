@@ -23,6 +23,8 @@
 (defconst moth-ts--root-ids '((moth-ts-moth . moth) (moth-ts-mtf . mtf) (moth-ts-mon . mon)))
 (defvar moth-ts--registries (make-hash-table :test #'equal))
 (defvar moth-ts--compiled-settings (make-hash-table :test #'equal))
+;; Each installation has a new directory, so a failed asset can be retried there.
+(defvar moth-ts--failed-settings (make-hash-table :test #'equal))
 (defvar moth-ts--asset-warnings (make-hash-table :test #'equal))
 (defvar-local moth-ts--loaded-settings nil)
 
@@ -30,6 +32,10 @@
   (unless (gethash key moth-ts--asset-warnings)
     (puthash key t moth-ts--asset-warnings)
     (display-warning 'moth-ts message :warning)))
+
+(defun moth-ts--asset-directory ()
+  "Return a consistent cache key for the configured asset directory."
+  (file-name-as-directory (expand-file-name moth-ts-asset-directory)))
 
 (defun moth-ts--registry (directory)
   (or (gethash directory moth-ts--registries)
@@ -40,7 +46,7 @@
 
 (defun moth-ts--listing-language (spelling)
   "Return a private guest language for a supported literal SPELLING, or nil."
-  (cl-loop for (id . entry) in (moth-ts--registry (expand-file-name moth-ts-asset-directory))
+  (cl-loop for (id . entry) in (moth-ts--registry (moth-ts--asset-directory))
            when (and (alist-get 'symbol entry) (member spelling (alist-get 'aliases entry)))
            return (intern (format "moth-guest-%s" id))))
 
@@ -99,25 +105,31 @@ Do not reuse a parser if SEPARATE is non-nil."
      "Moth left this buffer editable without Tree-sitter because it exceeds treesit-max-buffer-size.")
     nil)
    (t
-    (let ((directory (expand-file-name moth-ts-asset-directory)))
-      (condition-case cause
-          (progn
-            (unless (assq language moth-ts--loaded-settings)
-              (let ((settings (moth-ts--load-settings language directory)))
-                (push (cons language settings) moth-ts--loaded-settings)
-                (unless (assq language moth-ts--root-ids)
-                  (setq treesit-font-lock-settings
-                        (append treesit-font-lock-settings (copy-tree settings)))
-                  (treesit-font-lock-recompute-features nil nil language))))
-            (treesit-parser-create language nil separate tag))
-        (error
-         (moth-ts--asset-warning
-          (list directory language)
-          (format (concat "Cannot load the Moth %s parser: %s. "
-                          "Run node editors/emacs/scripts/install.cjs <new-absolute-directory> "
-                          "and set moth-ts-asset-directory to that directory.")
-                  language (error-message-string cause)))
-         nil))))))
+    (let* ((directory (moth-ts--asset-directory))
+           (key (list directory language))
+           (loaded (assq language moth-ts--loaded-settings)))
+      (when (or loaded (not (gethash key moth-ts--failed-settings)))
+        (condition-case cause
+            (progn
+              (unless loaded
+                (let ((settings (moth-ts--load-settings language directory)))
+                  (push (cons language settings) moth-ts--loaded-settings)
+                  (unless (assq language moth-ts--root-ids)
+                    (setq treesit-font-lock-settings
+                          (append treesit-font-lock-settings (copy-tree settings)))
+                    (treesit-font-lock-recompute-features nil nil language))))
+              (treesit-parser-create language nil separate tag))
+          (error
+           ;; An error after loading settings may be specific to this buffer.
+           (unless (assq language moth-ts--loaded-settings)
+             (puthash key t moth-ts--failed-settings))
+           (moth-ts--asset-warning
+            key
+            (format (concat "Cannot load the Moth %s parser: %s. "
+                            "Run node editors/emacs/scripts/install.cjs <new-absolute-directory> "
+                            "and set moth-ts-asset-directory to that directory.")
+                    language (error-message-string cause)))
+           nil)))))))
 
 (defun moth-ts--configure-font-lock (root-language)
   "Set up native, buffer-local Font Lock for ROOT-LANGUAGE."

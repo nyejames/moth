@@ -418,47 +418,77 @@
       (should (memq article moth-test--reparsed-guests))
       (should-not (cl-intersection remote (append seen moth-test--reparsed-guests))))))
 
-(defun moth-test--missing-case (kind)
+(defun moth-test--missing-case (kind installed)
   (with-temp-buffer
-    (let (warnings)
+    (let ((load-settings (symbol-function 'moth-ts--load-settings))
+          (html-loads 0)
+          (moth-ts-asset-directory moth-ts-asset-directory)
+          warnings)
       (cl-letf (((symbol-function 'display-warning)
                  (lambda (category text &rest _)
-                   (when (eq category 'moth-ts) (push text warnings)))))
+                   (when (eq category 'moth-ts) (push text warnings))))
+                ((symbol-function 'moth-ts--load-settings)
+                 (lambda (language directory)
+                   (when (eq language 'moth-guest-html) (cl-incf html-loads))
+                   (funcall load-settings language directory))))
         (moth-test--open "mixed-templates.mtf")
         (pcase kind
           ('root (should-not treesit-primary-parser))
           ('guest
            (should (eq (treesit-parser-language treesit-primary-parser) 'moth-ts-mtf))
            (should-not (moth-test--parsers 'moth-guest-html))
-           (should (moth-test--parsers 'moth-guest-css))
-           (should (moth-test--face-p (+ (moth-test--point "pré[theme]fix") 4) 'font-lock-variable-name-face))))
+           (should (moth-test--face-p (+ (moth-test--point "pré[theme]fix") 4) 'font-lock-variable-name-face))
+           (should (= 1 html-loads))
+           ;; Changing only the spelling must not retry the failed load.
+           (setq moth-ts-asset-directory (directory-file-name moth-ts-asset-directory))
+           (goto-char (point-max))
+           (insert "\nMore plain text.")
+           (font-lock-flush)
+           (font-lock-ensure)
+           (should (= 1 html-loads))
+           (should-not (moth-test--parsers 'moth-guest-html))
+           (should (moth-test--face-p (moth-test--point "solid") 'font-lock-constant-face))
+           (setq moth-ts-asset-directory installed)
+           (insert " Still plain.")
+           (font-lock-flush)
+           (font-lock-ensure)
+           (should (= 2 html-loads))
+           (should (= 6 (length (moth-test--parsers 'moth-guest-html))))
+           (should (moth-test--face-p (moth-test--point "Independent") 'font-lock-string-face))
+           (should (moth-test--face-p (moth-test--point "solid") 'font-lock-constant-face))))
         (should (= 1 (length warnings)))
         (should (string-match-p (if (eq kind 'root) "moth-ts-mtf" "moth-guest-html") (car warnings)))
         (should (string-match-p "install" (car warnings)))))))
 
-(ert-deftest moth-ts-missing-native-parser-messages ()
+(defun moth-test--run-missing-native (kind prefix)
   ;; Loaded native languages outlive a buffer. Omit one binary in a fresh
   ;; Emacs for each lane rather than hiding a parser that's already cached.
-  (dolist (lane '((root . "tree-sitter-mtf.") (guest . "tree-sitter-html.")))
-    (let* ((degraded (make-temp-file "moth-ts-missing-" t))
-           (native (expand-file-name "native/" moth-ts-asset-directory))
-           (degraded-native (expand-file-name "native/" degraded)))
-      (unwind-protect
-          (progn
-            (make-directory degraded-native)
-            (dolist (name '("registry.json" "queries" "licenses"))
-              (make-symbolic-link (expand-file-name name moth-ts-asset-directory)
-                                  (expand-file-name name degraded)))
-            (dolist (name (directory-files native nil directory-files-no-dot-files-regexp))
-              (unless (string-prefix-p (cdr lane) name)
-                (make-symbolic-link (expand-file-name name native)
-                                    (expand-file-name name degraded-native))))
-            (let ((process-environment (copy-sequence process-environment)))
-              (setenv "MOTH_TS_ASSETS" degraded)
-              (with-temp-buffer
-                (let ((status (call-process (expand-file-name invocation-name invocation-directory)
-                                            nil '(t t) nil "-Q" "--batch"
-                                            "-L" moth-test--adapter "-l" moth-test--test-file
-                                            "--eval" (format "(moth-test--missing-case '%S)" (car lane)))))
-                  (unless (eql status 0) (ert-fail (buffer-string)))))))
-        (delete-directory degraded t)))))
+  (let* ((degraded (make-temp-file "moth-ts-missing-" t))
+         (native (expand-file-name "native/" moth-ts-asset-directory))
+         (degraded-native (expand-file-name "native/" degraded)))
+    (unwind-protect
+        (progn
+          (make-directory degraded-native)
+          (dolist (name '("registry.json" "queries" "licenses"))
+            (make-symbolic-link (expand-file-name name moth-ts-asset-directory)
+                                (expand-file-name name degraded)))
+          (dolist (name (directory-files native nil directory-files-no-dot-files-regexp))
+            (unless (string-prefix-p prefix name)
+              (make-symbolic-link (expand-file-name name native)
+                                  (expand-file-name name degraded-native))))
+          (let ((process-environment (copy-sequence process-environment)))
+            (setenv "MOTH_TS_ASSETS" degraded)
+            (with-temp-buffer
+              (let ((status (call-process (expand-file-name invocation-name invocation-directory)
+                                          nil '(t t) nil "-Q" "--batch"
+                                          "-L" moth-test--adapter "-l" moth-test--test-file
+                                          "--eval" (format "(moth-test--missing-case '%S %S)"
+                                                           kind moth-ts-asset-directory))))
+                (unless (eql status 0) (ert-fail (buffer-string)))))))
+      (delete-directory degraded t))))
+
+(ert-deftest moth-ts-missing-native-parser-message ()
+  (moth-test--run-missing-native 'root "tree-sitter-mtf."))
+
+(ert-deftest moth-ts-missing-guest-load-is-cached-until-asset-directory-changes ()
+  (moth-test--run-missing-native 'guest "tree-sitter-html."))

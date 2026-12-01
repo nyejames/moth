@@ -201,6 +201,26 @@ Phase 5B `ad398334c2` is the first equivalent Wasm guest baseline. On eight copi
 - **Matched native replay:** On the same inputs and 12/36/96 sampling protocol, the last Moth parser was 2,494,745 bytes of C (466,216-byte dylib). Final median first/full/edit/fresh-on-edit times were 4.218/3.918/0.922/3.883 ms against Phase 0's 1.952/1.865/0.219/1.794 ms. MTF medians were 2.145/1.985/0.321/1.930 ms against 1.516/1.463/0.292/1.393 ms. Incremental CSTs matched fresh and cleanup released every measured tree. These results preserve the Phase 9 Moth regression finding.
 - **Review:** Three independent final lanes covered syntax and range ownership, host lifecycle and user settings, and package and migration evidence. Focused rechecks and the final cross-scope review accepted the corrected editor-only change. The activation gates below remain open.
 
+## Resume baseline
+
+Work resumed from [the handover](resume-handover.md) at `699d2c04f6576c53ead6c3fc9f11b53f492a4f38`. A clean clone passed the shared, native, Code and Zed lanes. The first native run failed only because the Neovim terminal harness expects `tmp/` in the checkout. Measured under concurrent load, Moth incremental parsing went from 0.243 ms at Phase 0 to 1.022 ms against 4.150 ms fresh. MTF went from 0.320 ms to 0.348 ms. The absolute times ran 7–10% above the paired baseline, but the ratios matched. Handwritten sources were 5,911 lines for VS Code, 1,663 for Emacs, 1,474 for Neovim and 782 for Zed. Generated `parser.c` sizes were 2,494,745 bytes for Moth, 451,397 for MTF, 119,939 for MON and 130,286 for Moth Markdown.
+
+## Resume R2 - Consolidation
+
+- **R01 accepted:** `build.cjs` owns native suffix selection and whole-inventory verification. Neovim and Emacs consume one reader, which rejects missing, corrupt, stale and empty-notice assets before writing. Installs before and after matched under `diff -r`.
+- **R02 accepted:** Zed projection rejects a selected revision whose projector, query mapper or shared builder differs from the live bytes, including through a relocated symlink. Scanner dependencies come from `tree-sitter.json`, must stay canonical inside the package and must be regular files. Query assembly and quote- and comment-aware capture mapping each have one owner. A comparison of base and candidate across all 18 parsers found identical queries and host mappings.
+- **R06 accepted:** Code releases guest captures after publication. Published tokens or pending captures keep a single-step edit eligible for guest-tree transfer after cancellation.
+- **R07 first part accepted:** Emacs remembers a failed settings load per normalised directory and language for the session. A new directory or a restart retries. Populating a directory that was missing at first use still needs a restart, as the README says.
+- **R10 bullets 1, 2 and 4 accepted:** The Tree-sitter manifest and lockfile require Node `>=24.21.0 <25`, and the README explains why v24.21.0 stays pinned. Code keeps `>=22` for its adapter build and documents a TypeScript-only rebuild. The declarations factory moves to R4 so the R01 native stamps stay valid until the grammar regenerates.
+- **Size:** The handwritten diff is +391/−146 lines across 17 files. Of that, +213/−39 is tests, including the new `tree-sitter-moth/tests/queries.test.cjs` in `validate`. Generated grammar files are unchanged.
+- **Validation:** Tree `737da86eb1f1fe484a75d7e77049c70438e01316`, which is this checkpoint without its ledger entry, passed all four lanes in a clean clone with the change committed:
+  - **Shared:** clean `npm ci`, `validate`, a second generation, `validate:wasm`, native assets, native-install tests and Code `test:runtime` (7/7)
+  - **Native:** the Neovim integration and 16/16 Emacs ERT cases
+  - **Code:** the installed VSIX, with profile sentinels unchanged
+  - **Zed:** two matching projections with live query sources absent, and stock Zed 1.30.2 witnessing three roots and 16 guest roles
+
+  Focused worker and QA checks also covered strict Emacs byte compilation and rejection of escaping descriptor paths and symlinked helpers. Fresh audits for each item and a phase QA pass found no open issue.
+
 ## Activation handoff
 
 Preparation targets the exact [syntax authority `feb4779b83abfac2173f4e7b453bd47e2590f3d0`](https://github.com/nyejames/moth/tree/feb4779b83abfac2173f4e7b453bd47e2590f3d0). Once the migration lands, rebase only with approval, read the delivered references and run differential fixtures before extending ordinary grammar coverage.

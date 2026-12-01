@@ -184,6 +184,7 @@ test('UTF-16 CRLF batches reuse the root and rebuild guests; single edits reuse 
     const first = await documents.tokens(document, neverCancelled);
     assert.ok(first.length);
     assert.strictEqual(await documents.tokens(document, neverCancelled), first);
+    assert.equal(documents.snapshots.get(document).guests.captures, undefined);
     assert.deepEqual(trace.loads.slice(roots.length).sort(), ['css', 'html', 'moth-markdown']);
     checkIntervals(document, first);
     capture(document, first, '<article data-theme', 'article', 'type');
@@ -235,16 +236,21 @@ test('UTF-16 CRLF batches reuse the root and rebuild guests; single edits reuse 
     checkIntervals(document, incremental);
     capture(document, incremental, 'pré[theme]tail', 'tail', 'string');
     assert.deepEqual(await documents.tokens(new Document('mtf', nextSource), neverCancelled), incremental);
+    const batchSession = documents.snapshots.get(document).guests.session;
+    assert.equal(documents.snapshots.get(document).guests.captures, undefined);
     const beforeSingle = trace.parsed.length;
     const finalSource = nextSource.replace('tail', 'finish');
     const finalOffset = nextSource.indexOf('tail');
     apply(documents, document, finalSource, [{ rangeOffset: finalOffset, rangeLength: 4, text: 'finish' }]);
+    assert.strictEqual(documents.snapshots.get(document).guests.session, batchSession);
+    assert.equal(documents.snapshots.get(document).guests.captures, undefined);
     const pending = trace.parsed.slice(beforeSingle);
     assert.equal(pending.length, 1, 'only the root reparses before a token request');
     assert.ok(pending[0].previous, 'root still uses the previous tree');
     assert.equal(trace.edited.has(batchHtml.tree), false);
     assert.equal(trace.deletedTrees.includes(batchHtml.tree), false, 'one replayable guest snapshot is retained');
     const current = await documents.tokens(document, neverCancelled);
+    assert.equal(documents.snapshots.get(document).guests.captures, undefined);
     assert.ok(trace.parsed.slice(beforeSingle).some(call => call.parser === html.parser && call.previous === batchHtml.tree));
     assert.equal(trace.edited.get(batchHtml.tree).length, 1);
     assert.ok(trace.deletedTrees.includes(batchHtml.tree));
@@ -263,12 +269,14 @@ test('UTF-16 CRLF batches reuse the root and rebuild guests; single edits reuse 
     const retained = documents.root(document, neverCancelled).tree;
     document.isClosed = true;
     documents.close(document);
+    assert.equal(documents.snapshots.has(document), false);
     assert.ok(trace.deletedTrees.includes(retained));
     assert.equal(await documents.tokens(document, neverCancelled), undefined);
     assert.deepEqual(await documents.tokens(other, neverCancelled), current);
     assert.equal(trace.loads.length, roots.length + 3, 'multiple documents share the selected assets');
 
     documents.dispose();
+    assert.equal(documents.snapshots.size, 0);
     checkDeleted(trace.parsed.map(call => call.tree), trace.deletedTrees);
     checkDeleted(trace.parsers, trace.deletedParsers);
     assert.equal(new Set(trace.deletedQueries).size, trace.loads.length);
@@ -330,6 +338,54 @@ test('cancelled and superseded results are not published or cached', async t => 
     assert.ok(trace.deletedTrees.includes(trace.parsed[0].tree));
 });
 
+test('cancellation before guest token publication preserves retry and single-edit reuse', async t => {
+    const trace = traceWasm(t);
+    const documents = await createDocuments(assets, message => assert.fail(message));
+    t.after(() => documents.dispose());
+    const source = '[$html: <p class="plain">Text</p>]';
+    const document = new Document('mtf', source);
+    const token = { isCancellationRequested: false };
+    const build = SemanticTokensBuilder.prototype.build;
+    let unpublished;
+    const cancellation = t.mock.method(SemanticTokensBuilder.prototype, 'build', function () {
+        token.isCancellationRequested = true;
+        unpublished = build.call(this);
+        return unpublished;
+    });
+    assert.equal(await documents.tokens(document, token), undefined);
+    const cancelledTokens = unpublished;
+    const editing = new Document('mtf', source);
+    const beforeSecondRequest = trace.parsed.length;
+    token.isCancellationRequested = false;
+    assert.equal(await documents.tokens(editing, token), undefined);
+    const previousHtml = trace.parsed.slice(beforeSecondRequest).find(({ ranges }) => ranges &&
+        source.slice(ranges[0].startIndex, ranges[0].endIndex).includes('<p class'));
+    assert.ok(previousHtml);
+    cancellation.mock.restore();
+    const snapshot = documents.snapshots.get(document);
+    assert.equal(snapshot.tokens, undefined);
+    assert.ok(snapshot.guests.captures.length, 'retry needs the guest captures');
+    assert.equal(snapshot.selection, undefined, 'discovery is finished even though publication was cancelled');
+
+    const parsed = trace.parsed.length;
+    const retried = await documents.tokens(document, neverCancelled);
+    assert.equal(trace.parsed.length, parsed, 'retry must not reparse the root or guests');
+    assert.notStrictEqual(retried, cancelledTokens, 'the cancelled result was not cached');
+    assert.deepEqual(retried, cancelledTokens);
+    assert.deepEqual(retried, await documents.tokens(new Document('mtf', source), neverCancelled));
+    capture(document, retried, '<p class', 'class', 'property');
+    assert.equal(snapshot.guests.captures, undefined);
+
+    const nextSource = source.replace('plain', 'bright');
+    const beforeEdit = trace.parsed.length;
+    apply(documents, editing, nextSource, [{ rangeOffset: source.indexOf('plain'), rangeLength: 5, text: 'bright' }]);
+    const editedTokens = await documents.tokens(editing, neverCancelled);
+    assert.ok(trace.parsed.slice(beforeEdit).some(call =>
+        call.parser === previousHtml.parser && call.previous === previousHtml.tree),
+        'a guest tree from the cancelled render is still reusable after one edit');
+    assert.deepEqual(editedTokens, await documents.tokens(new Document('mtf', nextSource), neverCancelled));
+});
+
 test('missing root and guest Wasm and an invalid query report once while healthy syntax still works', async t => {
     const trace = traceWasm(t);
     const scratch = await mkdtemp(join(tmpdir(), 'moth-vscode-assets-'));
@@ -355,6 +411,12 @@ test('missing root and guest Wasm and an invalid query report once while healthy
     assert.equal(trace.deletedParsers.length, 0);
     assert.equal(documents.root(new Document('mon', '(value = 1)'), neverCancelled), undefined);
     assert.ok(documents.root(new Document('moth', 'value = 1'), neverCancelled));
+    const empty = new Document('moth', 'value = 1');
+    const rootOnly = await documents.tokens(empty, neverCancelled);
+    capture(empty, rootOnly, '= 1', '1', 'number');
+    assert.strictEqual(await documents.tokens(empty, neverCancelled), rootOnly);
+    assert.equal(documents.snapshots.get(empty).guests, undefined);
+    assert.deepEqual(trace.loads, roots, 'empty guest selection must not load guest assets');
     const document = new Document('mtf', '[$html: <p>Text</p>] [$css: p { margin: 2rem; }] [$code "json": {"n": 7}]');
     const [tokens, duplicate] = await Promise.all([
         documents.tokens(document, neverCancelled), documents.tokens(document, neverCancelled),
@@ -368,6 +430,16 @@ test('missing root and guest Wasm and an invalid query report once while healthy
     capture(document, tokens, '"n": 7', '"n"', 'property');
     capture(document, tokens, ' <p>Text</p>', ' <p>Text</p>', 'string');
     capture(document, tokens, ' p { margin: 2rem; }', ' p { margin: 2rem; }', 'string');
+    assert.equal(documents.snapshots.get(document).guests.captures, undefined);
+
+    const missing = new Document('moth', 'value = [$html: <p>Text</p>]');
+    const beforeMissing = trace.parsed.length;
+    const missingTokens = await documents.tokens(missing, neverCancelled);
+    capture(missing, missingTokens, ' <p>Text</p>', ' <p>Text</p>', 'string');
+    assert.strictEqual(await documents.tokens(missing, neverCancelled), missingTokens);
+    assert.equal(trace.parsed.length, beforeMissing + 1, 'only the root can parse without the guest asset');
+    assert.equal(documents.snapshots.get(missing).guests.captures, undefined);
+
     document.replace(document.source + ' tail');
     await documents.tokens(document, neverCancelled);
     assert.deepEqual(trace.loads.slice(roots.length).sort(), ['css', 'html', 'json', 'moth-markdown']);
@@ -407,6 +479,7 @@ test('awaiting guest requests reject stale ownership and share the one valid res
     const staleResult = documents.tokens(changing, neverCancelled);
     const cancelledResult = documents.tokens(cancelling, token);
     await gates.get('html').started.promise;
+    const staleSnapshot = documents.snapshots.get(changing);
     const closingTree = documents.root(closing, neverCancelled).tree;
     closing.isClosed = true;
     documents.close(closing);
@@ -423,8 +496,14 @@ test('awaiting guest requests reject stale ownership and share the one valid res
         closedResult, staleResult, cancelledResult, currentResult, duplicateResult,
     ]);
     assert.deepEqual([closed, stale, cancelled], [undefined, undefined, undefined]);
+    assert.equal(staleSnapshot.tokens, undefined);
+    assert.equal(staleSnapshot.guests, undefined);
     assert.strictEqual(current, duplicate);
     assert.strictEqual(await documents.tokens(changing, neverCancelled), current);
+    const currentSnapshot = documents.snapshots.get(changing);
+    assert.strictEqual(currentSnapshot.tokens, current);
+    assert.equal(currentSnapshot.guests.captures, undefined);
+    assert.equal(currentSnapshot.selection, undefined);
     capture(changing, current, 'data-value="[current]"', 'current', 'variable');
     capture(changing, current, '<p data-value', 'data-value', 'property');
     assert.deepEqual(trace.loads.slice(roots.length).sort(), ['html', 'moth-markdown']);

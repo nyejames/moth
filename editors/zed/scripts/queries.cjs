@@ -1,5 +1,6 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { mapQueryCaptures } = require("../../tree-sitter-moth/scripts/build.cjs");
 
 // Zed already falls back to the leading components of dotted capture names.
 // Translate only portable roles whose leading component has a different meaning
@@ -37,8 +38,7 @@ const zedRoles = new Map(Object.entries({
 }));
 
 function projectHighlightRoles(source) {
-    return source.replace(/;[^\r\n]*|"(?:[^"\\]|\\[\s\S])*"|@([\w.-]+)/g,
-        (token, role) => zedRoles.has(role) ? `@${zedRoles.get(role)}` : token);
+    return mapQueryCaptures(source, role => zedRoles.get(role));
 }
 
 function guestName(id) {

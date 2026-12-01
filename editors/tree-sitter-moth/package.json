@@ -4,7 +4,7 @@
   "private": true,
   "description": "Moth editor grammar development (unpublished)",
   "engines": {
-    "node": ">=22"
+    "node": ">=24.21.0 <25"
   },
   "scripts": {
     "generate": "node scripts/grammar.cjs generate",
@@ -15,7 +15,7 @@
     "test:scanner": "node --test tests/scanner-parity.test.cjs",
     "test:markdown": "node --test tests/markdown.test.cjs",
     "test:runtime": "node --test tests/guest-runtime.test.cjs",
-    "validate": "npm run test:lexical && npm run generate && npm test && node --test tests/runner.test.cjs tests/captures.test.cjs",
+    "validate": "npm run test:lexical && npm run generate && npm test && node --test tests/runner.test.cjs tests/captures.test.cjs tests/queries.test.cjs",
     "validate:wasm": "npm run test:scanner && npm run test:markdown"
   },
   "devDependencies": {

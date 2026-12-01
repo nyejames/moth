@@ -1,3 +1,5 @@
+const { mapQueryCaptures } = require("../../tree-sitter-moth/scripts/build.cjs");
+
 const roles = {
     conditional: "keyword.conditional",
     delimiter: "punctuation.delimiter",
@@ -23,10 +25,9 @@ function guestKey(id) {
 }
 
 function highlights(id, source) {
-    // Match query tokens rather than strings (CSS at-rules) or comments.
-    let result = source.replace(/"(?:[^"\\]|\\.)*"|;[^\n]*|@([\w.-]+)/g, (token, role) => {
-        if (id === "html" && role === "attribute") return "@tag.attribute";
-        return Object.hasOwn(roles, role) ? `@${roles[role]}` : token;
+    let result = mapQueryCaptures(source, role => {
+        if (id === "html" && role === "attribute") return "tag.attribute";
+        return Object.hasOwn(roles, role) ? roles[role] : undefined;
     });
     // Neovim's native highlighter has no locals query pass. Keep these as
     // syntactic captures, not claims about resolved JavaScript bindings.

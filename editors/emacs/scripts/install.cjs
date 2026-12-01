@@ -1,13 +1,10 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { nativeAssetStamp } = require("../../tree-sitter-moth/scripts/build.cjs");
+const { readNativeAssets } = require("../../tree-sitter-moth/scripts/build.cjs");
 
 const shared = path.resolve(__dirname, "../../tree-sitter-moth");
-const build = path.join(shared, "build");
 const registryBytes = fs.readFileSync(path.join(shared, "runtime/registry.json"));
 const registry = JSON.parse(registryBytes);
-const suffix = { darwin: "dylib", win32: "dll" }[process.platform] ?? "so";
-const buildHint = "Run npm --prefix editors/tree-sitter-moth run build:native first.";
 
 function requireAbsent(destination) {
     // lstat also rejects dangling symlinks.
@@ -18,25 +15,7 @@ function requireAbsent(destination) {
 
 function install(destination) {
     requireAbsent(destination);
-    const assets = new Map();
-    for (const [id, { symbol }] of Object.entries(registry)) {
-        if (!symbol) continue;
-        const files = [`native/tree-sitter-${id}.${suffix}`, `queries/${id}.scm`, `licenses/${id}.txt`];
-        const stamp = `${files[0]}.sha256`;
-        for (const file of [...files, stamp]) {
-            if (!fs.statSync(path.join(build, file), { throwIfNoEntry: false })?.isFile()) {
-                throw new Error(`Missing shared parser asset: ${path.join(build, file)}. ${buildHint}`);
-            }
-        }
-        const [library, query, notice] = files.map(file => fs.readFileSync(path.join(build, file)));
-        if (!library.length || !query.length || !notice.length ||
-            nativeAssetStamp(registry, id, library, query, notice) !== fs.readFileSync(path.join(build, stamp), "utf8")) {
-            throw new Error(`Stale or incomplete shared parser assets for ${id}. ${buildHint}`);
-        }
-        assets.set(files[0], library);
-        assets.set(files[1], query);
-        assets.set(files[2], notice);
-    }
+    const assets = readNativeAssets(registry);
 
     // The Moth source and listing keys are two Emacs languages backed by one file.
     // Publish only a complete projection. Stage beside the destination so
@@ -44,7 +23,11 @@ function install(destination) {
     const staging = fs.mkdtempSync(path.join(path.dirname(destination), ".moth-ts-"));
     try {
         for (const dir of ["native", "queries", "licenses"]) fs.mkdirSync(path.join(staging, dir));
-        for (const [file, bytes] of assets) fs.writeFileSync(path.join(staging, file), bytes);
+        for (const { id, filename, library, query, notice } of assets) {
+            fs.writeFileSync(path.join(staging, "native", filename), library);
+            fs.writeFileSync(path.join(staging, "queries", `${id}.scm`), query);
+            fs.writeFileSync(path.join(staging, "licenses", `${id}.txt`), notice);
+        }
         fs.writeFileSync(path.join(staging, "registry.json"), registryBytes);
         requireAbsent(destination);
         fs.renameSync(staging, destination);

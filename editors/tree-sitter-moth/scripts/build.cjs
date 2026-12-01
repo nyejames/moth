@@ -7,11 +7,16 @@ const root = path.resolve(__dirname, "..");
 const build = path.join(root, "build");
 const cache = path.join(build, "cache");
 const windows = process.platform === "win32";
+const nativeSuffix = windows ? "dll" : process.platform === "darwin" ? "dylib" : "so";
 const cli = path.join(root, "node_modules", "tree-sitter-cli", windows ? "tree-sitter.exe" : "tree-sitter");
-const cliVersion = require("../package.json").devDependencies["tree-sitter-cli"];
 const projectLicense = "../../LICENSE";
 // The unmodified upstream LICENSE from Tree-sitter v0.25.10 (da6fe9beb4f7f67beb75914ca8e0d48ae48d6406).
 const treeSitterNotice = "licenses/tree-sitter.txt";
+
+// Zed uses projection helpers without reading the live package manifest.
+function treeSitterCliVersion() {
+    return require("../package.json").devDependencies["tree-sitter-cli"];
+}
 
 function nativeAssetInputs(registry, id, staging) {
     const entry = registry[id];
@@ -52,11 +57,37 @@ function nativeAssetStamp(registry, id, library, query, notice, inputs = nativeA
     const entry = registry[id];
     const base = registry[entry.queryBase];
     // Checked archives already identify the complete guest source, including its dependencies.
-    const identity = [cliVersion, id, entry, registry[entry.source], base, registry[base?.source]];
+    const identity = [treeSitterCliVersion(), id, entry, registry[entry.source], base, registry[base?.source]];
     const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
     const local = [...inputs.keys()].sort().map(file => [file.split(path.sep).join("/"), hash(inputs.get(file))]);
     const hashes = [library, query, notice].map(hash);
     return `${hash(JSON.stringify([identity, local, hashes]))}\n`;
+}
+
+// Verify the whole inventory before either installer can publish any files.
+function readNativeAssets(registry) {
+    const hint = "Run npm --prefix editors/tree-sitter-moth run build:native first.";
+    const assets = [];
+    for (const [id, entry] of Object.entries(registry)) {
+        if (!entry.symbol) continue;
+        const filename = `tree-sitter-${id}.${nativeSuffix}`;
+        const [libraryPath, queryPath, noticePath, stampPath] = [`native/${filename}`, `queries/${id}.scm`, `licenses/${id}.txt`, `native/${filename}.sha256`]
+            .map(file => path.join(build, file));
+        for (const file of [libraryPath, queryPath, noticePath, stampPath]) {
+            if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
+                throw new Error(`Missing shared parser asset: ${file}. ${hint}`);
+            }
+        }
+        const library = fs.readFileSync(libraryPath);
+        const query = fs.readFileSync(queryPath);
+        const notice = fs.readFileSync(noticePath);
+        if (!library.length || !query.length || !notice.length ||
+            nativeAssetStamp(registry, id, library, query, notice) !== fs.readFileSync(stampPath, "utf8")) {
+            throw new Error(`Stale or incomplete shared parser assets for ${id}. ${hint}`);
+        }
+        assets.push({ id, entry, filename, suffix: nativeSuffix, library, query, notice });
+    }
+    return assets;
 }
 
 function run(command, args, options, hint) {
@@ -150,11 +181,28 @@ function sourceRoots(registry, localRoot, archiveCache, work) {
     };
 }
 
+async function assembleQuery(registry, id, readQuery) {
+    const entry = registry[id];
+    const query = [await readQuery(entry.queryPath, id)];
+    if (entry.queryBase) query.push(await readQuery(registry[entry.queryBase].queryPath, entry.queryBase));
+    // Extensions come from the first-party snapshot, not a parser package.
+    if (entry.queryExtension) query.push(await readQuery(entry.queryExtension));
+    return query.join("\n");
+}
+
+function mapQueryCaptures(source, mapRole) {
+    // Query comments end at LF and a string escape can consume an LF.
+    return source.replace(/;[^\n]*|"(?:[^"\\]|\\[\s\S])*"|@([\w.-]+)/g, (token, role) => {
+        const mapped = role === undefined ? undefined : mapRole(role);
+        return mapped === undefined ? token : `@${mapped}`;
+    });
+}
+
 async function buildAssets(mode, ids, registry, work) {
     const sourceRoot = sourceRoots(registry, root, cache, work);
 
-    const suffix = mode === "wasm" ? "wasm" : windows ? "dll" : process.platform === "darwin" ? "dylib" : "so";
-    // Don't use installed parsers, user configuration, or the global rebuild locks.
+    const suffix = mode === "wasm" ? "wasm" : nativeSuffix;
+    // Don't use installed parsers, user configuration or the global rebuild locks.
     const parserDirectory = path.join(work, "parser-directories");
     fs.mkdirSync(parserDirectory);
     fs.writeFileSync(path.join(work, "config.json"), JSON.stringify({ "parser-directories": [parserDirectory] }));
@@ -186,15 +234,14 @@ async function buildAssets(mode, ids, registry, work) {
                 metadata: { version: owner.version },
             }));
         }
-        const query = [readAsset(source, entry.queryPath)];
+        const queryText = await assembleQuery(registry, id, async (file, parser) =>
+            readAsset(parser ? await sourceRoot(parser) : root, file));
         const notices = new Set([readAsset(source, local ? projectLicense : "LICENSE")]);
         if (entry.queryBase) {
             const base = await sourceRoot(entry.queryBase);
-            query.push(readAsset(base, registry[entry.queryBase].queryPath));
             notices.add(readAsset(base, base === root ? projectLicense : "LICENSE"));
         }
         if (entry.queryExtension) {
-            query.push(readAsset(root, entry.queryExtension));
             notices.add(readAsset(root, projectLicense));
         }
         if (local || fs.existsSync(path.join(grammar, "src/tree_sitter/parser.h"))) {
@@ -205,7 +252,6 @@ async function buildAssets(mode, ids, registry, work) {
         const output = path.join(work, filename);
         const queryName = `${id}.scm`;
         const notice = `${id}.txt`;
-        const queryText = query.join("\n");
         const noticeText = [...notices].join("\n");
         fs.writeFileSync(path.join(work, queryName), queryText);
         fs.writeFileSync(path.join(work, notice), noticeText);
@@ -226,6 +272,7 @@ async function buildAssets(mode, ids, registry, work) {
 
 async function main() {
     const registry = require("../runtime/registry.json");
+    const cliVersion = treeSitterCliVersion();
     const npmSetup = `Run npm ci in editors/tree-sitter-moth with the tree-sitter-cli@${cliVersion} install script enabled.`;
     const [mode, ...requested] = process.argv.slice(2);
     if (mode !== "native" && mode !== "wasm") {
@@ -267,7 +314,7 @@ async function main() {
     }
 }
 
-module.exports = { sourceRoots, checkAbi, nativeAssetStamp, treeSitterNotice };
+module.exports = { assembleQuery, mapQueryCaptures, sourceRoots, checkAbi, nativeAssetStamp, readNativeAssets, treeSitterNotice };
 
 if (require.main === module) {
     main().catch((error) => {

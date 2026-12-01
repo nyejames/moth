@@ -13,7 +13,11 @@ mkdir -p "$PWD/tmp"
 node editors/zed/scripts/project.cjs "$grammar" "$out"
 ```
 
-The first projection can fetch the shared, checksum-verified npm guest archives. It reads first-party sources from the committed grammar revision, not your uncommitted edits. It writes one local Git source with separate grammar paths and an installable `extension/` directory. Zed loads it over a local `file://` URL. Keep the generated directory in place while the extension's installed. No mirror or registry publication is needed. A new grammar revision requires a new projection.
+The first projection can fetch the shared, checksum-verified npm guest archives. The projector reads first-party grammar and query sources from the selected commit, not your uncommitted edits. It also checks that the running projector and its local helper scripts match that commit byte for byte. If they differ, commit the tool changes and project that commit or run the projector from a checkout with matching scripts.
+
+Repeating a projection of the same commit produces byte-identical grammar trees and extension queries, but `extension.toml` contains absolute `file://` URLs for the chosen output directory.
+
+The projector writes one local Git source with separate grammar paths and an installable `extension/` directory. Zed loads it over a local `file://` URL. Keep the generated directory in place while the extension's installed. A new grammar revision requires a new projection.
 
 On macOS, start the pinned app with a valid local `WASI_SDK_PATH` and a separate `--user-data-dir`. In the Command Palette, choose **zed: install dev extension** and select `$out/extension`. Zed builds the pinned Wasms during install, not when a Moth file opens. Without a local SDK, the pinned builder can try to fetch one.
 

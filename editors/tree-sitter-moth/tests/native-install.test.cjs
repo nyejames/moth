@@ -8,7 +8,7 @@ const test = require("node:test");
 const shared = path.resolve(__dirname, "..");
 const repository = path.resolve(shared, "../..");
 
-test("native install preserves distinct notices and rejects intact assets after a scanner change", (t) => {
+test("native installers preserve distinct notices and reject invalid assets before publishing", (t) => {
     const scratch = fs.mkdtempSync(path.join(tmpdir(), "moth-native-install-"));
     t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
     const copy = (file) => fs.cpSync(path.join(repository, file), path.join(scratch, file), { recursive: true });
@@ -42,13 +42,50 @@ test("native install preserves distinct notices and rejects intact assets after 
         assert.ok(html.endsWith(`\n${apache}\n${treeSitter}`), host);
     }
 
-    fs.appendFileSync(path.join(scratch, "editors/tree-sitter-moth/common/scanner.h"), "\n/* Changed scanner dependency. */\n");
-    for (const host of hosts) {
-        const rejected = path.join(scratch, `${host}-rejected`);
-        const stale = install(host, rejected);
-        assert.ifError(stale.error);
-        assert.equal(stale.status, 1, host);
-        assert.match(stale.stderr, /Stale or incomplete shared parser assets for moth\..*build:native/, host);
-        assert.equal(fs.existsSync(rejected), false, host);
-    }
+    const rejectInstall = (scenario, message) => {
+        for (const host of hosts) {
+            const destination = path.join(scratch, `${host}-${scenario}`);
+            const result = install(host, destination);
+            const context = `${host}: ${scenario}`;
+            assert.ifError(result.error);
+            assert.equal(result.status, 1, `${context}\n${result.stderr}`);
+            assert.match(result.stderr, message, context);
+            assert.match(result.stderr, /Run npm --prefix editors\/tree-sitter-moth run build:native first\./, context);
+            assert.equal(fs.existsSync(destination), false, context);
+        }
+    };
+
+    const scratchShared = path.join(scratch, "editors/tree-sitter-moth");
+    const build = path.join(scratchShared, "build");
+    const noticePath = path.join(build, "licenses/sql.txt");
+    const queryPath = path.join(build, "queries/sql.scm");
+    const notice = fs.readFileSync(noticePath);
+    const query = fs.readFileSync(queryPath);
+    const invalidSql = /Stale or incomplete shared parser assets for sql\./;
+
+    fs.unlinkSync(noticePath);
+    rejectInstall("missing-notice", /Missing shared parser asset: .*sql\.txt\./);
+    fs.writeFileSync(noticePath, notice);
+
+    fs.appendFileSync(queryPath, "\n; Corrupted query.\n");
+    rejectInstall("corrupt-query", invalidSql);
+    fs.writeFileSync(queryPath, query);
+
+    // A matching stamp isolates the non-empty notice requirement.
+    const { nativeAssetStamp } = require(path.join(scratchShared, "scripts/build.cjs"));
+    const registry = require(path.join(scratchShared, "runtime/registry.json"));
+    const suffix = process.platform === "win32" ? "dll" : process.platform === "darwin" ? "dylib" : "so";
+    const libraryPath = path.join(build, "native", `tree-sitter-sql.${suffix}`);
+    const stampPath = `${libraryPath}.sha256`;
+    const library = fs.readFileSync(libraryPath);
+    const stamp = fs.readFileSync(stampPath);
+    const empty = Buffer.alloc(0);
+    fs.writeFileSync(noticePath, empty);
+    fs.writeFileSync(stampPath, nativeAssetStamp(registry, "sql", library, query, empty));
+    rejectInstall("empty-notice", invalidSql);
+    fs.writeFileSync(noticePath, notice);
+    fs.writeFileSync(stampPath, stamp);
+
+    fs.appendFileSync(path.join(scratchShared, "common/scanner.h"), "\n/* Changed scanner dependency. */\n");
+    rejectInstall("stale-scanner", /Stale or incomplete shared parser assets for moth\./);
 });

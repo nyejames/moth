@@ -1,34 +1,16 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const registry = require("../../tree-sitter-moth/runtime/registry.json");
-const { nativeAssetStamp } = require("../../tree-sitter-moth/scripts/build.cjs");
+const { readNativeAssets } = require("../../tree-sitter-moth/scripts/build.cjs");
 const { guestKey, highlights, injections } = require("./queries.cjs");
 
 const plugin = path.resolve(__dirname, "..");
-const shared = path.join(plugin, "..", "tree-sitter-moth");
 const roots = { moth: "moth", mtf: "moth_template", mon: "mon" };
-const suffix = { darwin: "dylib", win32: "dll" }[process.platform] ?? "so";
-const buildHint = "Run npm --prefix editors/tree-sitter-moth run build:native first.";
 
 function install(destination) {
     const parsers = [];
     const assets = [];
-    for (const [id, { symbol, abi }] of Object.entries(registry)) {
-        if (!symbol) continue;
-        const libraryPath = path.join(shared, "build/native", `tree-sitter-${id}.${suffix}`);
-        const queryPath = path.join(shared, "build/queries", `${id}.scm`);
-        const noticePath = path.join(shared, "build/licenses", `${id}.txt`);
-        const stampPath = `${libraryPath}.sha256`;
-        for (const file of [libraryPath, queryPath, noticePath, stampPath]) {
-            if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
-                throw new Error(`Missing shared parser asset: ${file}. ${buildHint}`);
-            }
-        }
-        const [library, query, notice] = [libraryPath, queryPath, noticePath].map(file => fs.readFileSync(file));
-        if (!library.length || !query.length || !notice.length ||
-            nativeAssetStamp(registry, id, library, query, notice) !== fs.readFileSync(stampPath, "utf8")) {
-            throw new Error(`Stale or incomplete shared parser assets for ${id}. ${buildHint}`);
-        }
+    for (const { id, entry: { symbol, abi }, suffix, library, query, notice } of readNativeAssets(registry)) {
         const lang = roots[id] ?? guestKey(id);
         const filename = `${lang}.${suffix}`;
         // The Moth listing key loads the same file and symbol but has its own queries.

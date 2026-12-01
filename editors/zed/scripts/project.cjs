@@ -3,11 +3,8 @@ const fs = require("node:fs");
 const { devNull } = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { sourceRoots, checkAbi, treeSitterNotice } = require("../../tree-sitter-moth/scripts/build.cjs");
-const { materializeQueries, projectHighlightRoles } = require("./queries.cjs");
 
-const zedRoot = path.resolve(__dirname, "..");
-const repositoryRoot = path.resolve(zedRoot, "../..");
+const repositoryRoot = fs.realpathSync(path.resolve(__dirname, "../../.."));
 const sharedPath = "editors/tree-sitter-moth";
 const zedPath = "editors/zed";
 const roots = new Set(["moth", "mtf", "mon"]);
@@ -27,6 +24,24 @@ function run(command, args, cwd, env) {
         throw new Error(`${command} ${args[0]} failed: ${result.stderr.trim() || result.signal || result.status}`);
     }
     return result.stdout.replace(/\r?\n$/, "");
+}
+
+function checkProjectionTools(commit) {
+    // These are the local modules that run against the archived inputs.
+    for (const file of [`${zedPath}/scripts/project.cjs`, `${zedPath}/scripts/queries.cjs`, `${sharedPath}/scripts/build.cjs`]) {
+        const mismatch = `Projection tool ${file} does not match ${commit}. Commit the tool change or select a matching revision.`;
+        let expected;
+        try {
+            expected = run("git", ["rev-parse", "--verify", "--quiet", `${commit}:${file}`], repositoryRoot, gitEnv);
+        } catch (error) {
+            throw new Error(mismatch, { cause: error });
+        }
+        const liveFile = path.join(repositoryRoot, file);
+        if (!fs.existsSync(liveFile) || fs.realpathSync(liveFile) !== liveFile ||
+            run("git", ["hash-object", "--no-filters", "--", file], repositoryRoot, gitEnv) !== expected) {
+            throw new Error(mismatch);
+        }
+    }
 }
 
 function copyAsset(source, destination) {
@@ -51,7 +66,8 @@ function commitProjection(directory, sourceCommit) {
     return revision;
 }
 
-async function projectParsers(registry, grammarPath, archiveCache, work, grammarRepo, extensionPath) {
+async function projectParsers(registry, grammarPath, archiveCache, work, grammarRepo, extensionPath, build, projectHighlightRoles) {
+    const { assembleQuery, sourceRoots, checkAbi } = build;
     const sourceRoot = sourceRoots(registry, grammarPath, archiveCache, work);
     const registrations = [];
     for (const [id, entry] of Object.entries(registry)) {
@@ -71,7 +87,7 @@ async function projectParsers(registry, grammarPath, archiveCache, work, grammar
         copyAsset(path.join(source, entry.queryPath), path.join(grammarRepo, packagePath, entry.queryPath));
 
         // Zed rejects a Wasm registration that uses a stock native parser's name.
-        // Change only the exported function name; keep the pinned parser bytes and scanner intact.
+        // Change only the exported function name to preserve the pinned parser and scanner.
         const grammar = external ? `moth_guest_${entry.symbol}` : entry.symbol;
         if (external) {
             const parser = path.join(destination, "parser.c");
@@ -96,13 +112,9 @@ async function projectParsers(registry, grammarPath, archiveCache, work, grammar
             fs.writeFileSync(path.join(language, "config.toml"),
                 `name = "Moth Guest ${id}"\ngrammar = "${grammar}"\nhidden = true\n`);
             if (external) {
-                const readQuery = (root, file) => fs.readFileSync(path.join(root, file), "utf8");
-                const queries = [readQuery(source, entry.queryPath)];
-                if (entry.queryBase) {
-                    queries.push(readQuery(await sourceRoot(entry.queryBase), registry[entry.queryBase].queryPath));
-                }
-                if (entry.queryExtension) queries.push(readQuery(grammarPath, entry.queryExtension));
-                fs.writeFileSync(path.join(language, "highlights.scm"), projectHighlightRoles(queries.join("\n")));
+                const query = await assembleQuery(registry, id, async (file, parser) =>
+                    fs.readFileSync(path.join(parser ? await sourceRoot(parser) : grammarPath, file), "utf8"));
+                fs.writeFileSync(path.join(language, "highlights.scm"), projectHighlightRoles(query));
             }
         }
     }
@@ -117,6 +129,10 @@ async function main() {
     if (run("git", ["cat-file", "-t", commit], repositoryRoot, gitEnv) !== "commit") {
         throw new Error(`${commit} is not a commit in this repository.`);
     }
+    checkProjectionTools(commit);
+    const build = require("../../tree-sitter-moth/scripts/build.cjs");
+    const { treeSitterNotice } = build;
+    const { materializeQueries, projectHighlightRoles } = require("./queries.cjs");
 
     const objects = run("git", ["rev-parse", "--path-format=absolute", "--git-path", "objects"], repositoryRoot, gitEnv);
 
@@ -132,17 +148,36 @@ async function main() {
         run("git", ["init", "--quiet", "--bare", "--object-format=sha1", "--template=", archiveRepo], work, gitEnv);
         fs.writeFileSync(path.join(archiveRepo, "objects/info/alternates"), `${objects}\n`);
         fs.mkdirSync(snapshot);
-        run("git", [...gitAttributes, "archive", "--format=tar", "--output", archive, commit, "--", "LICENSE",
-            ...["grammars", "common/scanner.h", "query-src", "runtime/registry.json", treeSitterNotice].map(file => `${sharedPath}/${file}`),
+        const extract = files => {
+            run("git", [...gitAttributes, "--literal-pathspecs", "archive", "--format=tar", "--output", archive, commit, "--", ...files], archiveRepo, gitEnv);
+            run("tar", ["-xf", archive, "-C", snapshot]);
+        };
+        extract(["LICENSE",
+            ...["grammars", "tree-sitter.json", "query-src", "runtime/registry.json", treeSitterNotice].map(file => `${sharedPath}/${file}`),
             `${zedPath}/extension.toml`, `${zedPath}/languages`, `${zedPath}/queries`,
-        ], archiveRepo, gitEnv);
-        run("tar", ["-xf", archive, "-C", snapshot]);
+        ]);
+        const descriptorPath = `${sharedPath}/tree-sitter.json`;
+        const descriptor = JSON.parse(fs.readFileSync(path.join(snapshot, descriptorPath), "utf8"));
+        // The descriptor names scanner files outside each src directory. Keep them inside the package.
+        const externalFiles = new Set(descriptor.grammars.flatMap(grammar => grammar["external-files"] ?? []));
+        for (const file of externalFiles) {
+            if (typeof file !== "string" || file.includes("\\") || path.posix.isAbsolute(file) ||
+                path.posix.normalize(file) !== file || file === ".." || file.startsWith("../")) {
+                throw new Error(`${descriptorPath} at ${commit}: invalid scanner dependency path ${JSON.stringify(file)}.`);
+            }
+        }
+        if (externalFiles.size) extract([...externalFiles].map(file => `${sharedPath}/${file}`));
+        for (const file of externalFiles) {
+            if (!fs.lstatSync(path.join(grammarPath, file), { throwIfNoEntry: false })?.isFile()) {
+                throw new Error(`${descriptorPath} at ${commit}: scanner dependency ${file} is not a regular file.`);
+            }
+        }
 
         const grammarRepo = path.join(output, "grammars");
         const extensionPath = path.join(output, "extension");
         fs.mkdirSync(grammarRepo);
         fs.mkdirSync(extensionPath);
-        for (const file of ["common/scanner.h", "runtime/registry.json", treeSitterNotice]) {
+        for (const file of [...externalFiles, "runtime/registry.json", treeSitterNotice]) {
             copyAsset(path.join(grammarPath, file), path.join(grammarRepo, file));
         }
         fs.cpSync(path.join(grammarPath, "query-src"), path.join(grammarRepo, "query-src"), { recursive: true });
@@ -152,7 +187,8 @@ async function main() {
         fs.cpSync(path.join(zedSource, "languages"), path.join(extensionPath, "languages"), { recursive: true });
         const registry = JSON.parse(fs.readFileSync(path.join(grammarPath, "runtime/registry.json"), "utf8"));
         const archiveCache = path.join(repositoryRoot, sharedPath, "build/cache");
-        const registrations = await projectParsers(registry, grammarPath, archiveCache, work, grammarRepo, extensionPath);
+        const registrations = await projectParsers(registry, grammarPath, archiveCache, work, grammarRepo, extensionPath,
+            build, projectHighlightRoles);
         await materializeQueries(extensionPath, grammarPath, path.join(zedSource, "queries"), registry);
 
         const revision = commitProjection(grammarRepo, commit);

@@ -1,6 +1,6 @@
 # Moth Tree-sitter grammars
 
-The workspace builds the Moth, MTF and MON parsers, the internal Moth Markdown guest, and the pinned code-listing guests. The parser and capture checks do not establish compiler or codec conformance or full editor support.
+The workspace builds the Moth, MTF and MON parsers, the internal Moth Markdown guest and the pinned code-listing guests. The parser and capture checks do not establish compiler or codec conformance or full editor support.
 
 The [design](../design.md), [highlighting vocabulary](../highlighting.md) and [roadmap](../roadmap.md) own scope. The three root languages share ordinary JavaScript rule definitions. Tree-sitter generates the parser sources and node metadata per grammar.
 
@@ -15,7 +15,7 @@ The [design](../design.md), [highlighting vocabulary](../highlighting.md) and [r
 - `scripts/grammar.cjs`: native CLI generation and corpus execution per root.
 - Each grammar's `test/corpus/`: exact-tree expectations, including intentional recovery.
 
-From a clean checkout, run these commands in `editors/tree-sitter-moth` with Node.js v24.21.0 LTS, npm 11.19.0, a native C compiler and network access:
+From a clean checkout, run these commands in `editors/tree-sitter-moth` with Node.js v24.21.0 LTS, npm 11.19.0, a native C compiler and network access. The manifest's `>=24.21.0 <25` range doesn't replace the pinned version: the Moth Markdown grammar requires Unicode 17.0 tables.
 
 ```sh
 npm ci
@@ -41,7 +41,7 @@ npm run test:runtime
 
 Use the same local CLI and a native C toolchain for `build:native`, and activate Emscripten SDK 4.0.21 for `build:wasm`. Both build the same generated sources. The first-party parsers use ABI 14. The registry records exact third-party ABIs and licences. Libraries and modules land in ignored `build/native/` and `build/wasm/`. Queries and licence notices are in `build/queries/` and `build/licenses/`. The first build needs `tar` and network access to the npm registry for the verified source archives. The parity harness runs on macOS or Linux and needs access to `codeload.github.com` the first time to fetch the pinned C runtime. It tests actual guest syntax, source ranges and edit replay.
 
-The native install test checks that Neovim and Emacs preserve the project and dependency notices and reject intact assets built against different scanner sources.
+The native install test checks that Neovim and Emacs preserve project and dependency notices. Both installers must leave no installation if a notice is missing or empty, a query is corrupt or the parser stamp is stale.
 
 Track generated first-party C, metadata and portable queries, not binaries. Edit the grammar and query fragments, then regenerate. An individual build command accepts parser IDs after `--`, for example `npm run build:wasm -- html css`.
 

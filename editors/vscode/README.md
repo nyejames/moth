@@ -18,6 +18,8 @@ npm run test:host
 
 `npm run build` compiles the adapter and stages the shared Wasm parsers, queries and notices in `dist/`. `package:dev` runs that build and writes `moth-development.vsix`. After building, `npx --no-install vsce ls --tree` lists the proposed package contents. The VSIX also includes the locked Web Tree-sitter runtime and its MIT licence.
 
+After a successful `npm run build`, run `npx --no-install tsc -p tsconfig.json` from `editors/vscode` for TypeScript-only changes. Packaging and qualification still need a fresh `npm run build`.
+
 A cold build needs `tar` and network access for the pinned grammar sources. The installed VSIX reads local assets. From `editors/vscode`, open a copy of the mixed-template sample in a disposable desktop profile:
 
 ```sh

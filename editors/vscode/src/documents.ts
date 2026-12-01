@@ -206,6 +206,7 @@ class DocumentCache implements Documents {
         const result = builder.build();
         if (!this.canServe(document, snapshot, token)) return;
         snapshot.tokens = result;
+        if (snapshot.guests) snapshot.guests.captures = undefined;
         return result;
     }
 
@@ -278,8 +279,11 @@ class DocumentCache implements Documents {
             // Guests run only when tokens are requested. Retain trees only when
             // one observed edit (or no text change) can take them to this version.
             if (this.disposed || document.isClosed || document.version !== version || document.languageId !== languageId) return;
-            if (previous?.guests?.captures && edits && edits.length <= 1 && version === previous.version + 1) {
-                snapshot.guests = { session: previous.guests.session, edits };
+            // Transfer only after this snapshot has run the guest update. Captures
+            // survive a cancelled render, but published tokens replace them.
+            if (previous && previousGuests && (previous.tokens || previousGuests.captures) &&
+                edits && edits.length <= 1 && version === previous.version + 1) {
+                snapshot.guests = { session: previousGuests.session, edits };
                 transferredGuests = true;
             }
             this.snapshots.set(document, snapshot);
