@@ -1089,6 +1089,127 @@ Evidence: `tmp/bc06-review/b2x/closeout/cliff/i5-benefit-bound.md`,
 `tmp/bc06-review/b2x/reviews/closeout-M2-i3-round1..9.md` and
 `closeout-M2-i45-design-audit.md`.
 
+### Generated-relay performance limitation
+
+**What landed.** G2 (`491bc67c2`) speeds up mandatory entry admission. Once
+the matcher finds a known contradiction, it skips consecutive rows for the
+same target that share the exact guard prefix through that test. An unknown
+test doesn't justify a skip. Rows that can get past the test keep their
+original order and matcher behaviour. G1 (`b03d856b9`) replays one physical
+entry per proved class for eligible direct, unstaged, resultless dispatches.
+It still emits the exact legacy symbolic leaf guards and whole posts. Neither
+change removes published permission rows or mandatory entry alternatives.
+Design evidence: `tmp/bc06-review/b2x/closeout/m3/g2-entry-prefix-rejection.md`
+and `tmp/bc06-review/b2x/closeout/m3/g1-over-g2-report.md`.
+
+**Measured check time and peak RSS.** The release record
+`tmp/bc06-review/b2x/closeout/cliff/generated-relays-g1g2.md` uses the default
+Cargo release profile (optimisation level 3, fat LTO, one codegen unit) with
+timers and counters. The check and RSS columns show G2 → G1 from the same
+five-pair batch. Extraction and mandatory validation show G1 only. Each
+column has its own median, so the phase medians needn't sum to check time.
+
+| Relay | Check (ms), G2 → G1 | G1 extraction (ms) | G1 mandatory validation (ms) | Peak RSS (MiB), G2 → G1 |
+| --- | ---: | ---: | ---: | ---: |
+| Single K4 | 21.70 → 17.53 | 4.96 | 7.37 | 19.83 → 19.72 |
+| Single K5 | 91.94 → 73.27 | 29.52 | 38.41 | 20.84 → 20.63 |
+| Single K6 | 549.93 → 457.11 | 199.68 | 251.34 | 24.81 → 24.84 |
+| Single K7 | 4,162.90 → 3,689.95 | 1,484.34 | 2,197.78 | 45.27 → 46.91 |
+| Single K8 | 40,179.61 → 38,410.95 | 11,999.15 | 26,404.69 | 162.23 → 132.94 |
+| Nested K4 | 572.43 → 426.98 | 168.70 | 251.33 | 26.38 → 26.33 |
+| Nested K5 | 3,540.83 → 2,819.83 | 1,072.01 | 1,735.08 | 48.92 → 49.11 |
+| Nested K6 | 30,119.13 → 27,027.49 | 8,258.01 | 19,002.13 | 108.53 → 106.67 |
+
+The M3.2 release binary (R4) hit the 60 s cap at single K8 and nested K6, so
+those launches supply no timing, RSS or diagnostic result. G2 completed both
+widths in all five runs in the R4 comparison, and both G2 and G1 completed
+every width in the table. No timeout remains on this measured grid. Neither
+batch tested single widths above K8 or nested widths above K6, so the next
+timeout remains unknown. All 50 G2/G1 pairs match ordered terse diagnostics
+and exit status. Neither widest relay establishes a direction of RSS change:
+both paired RSS ranges span zero.
+
+**Measured permission rows and entry admission.** The same release record
+uses isolated observers built with the default release profile. Entry admission
+includes capture and guard matching for nonempty permission lists but excludes
+entry seeding. It runs *within* mandatory validation, not alongside it.
+Installed totals sum successful replacements by site. The largest list
+counts one installation, not the root and its mirror copies together.
+
+| Relay | G1 entry admission (ms) | Nonempty admissions | Largest installed list | Rows installed: local / generated root / mirror |
+| --- | ---: | ---: | ---: | ---: |
+| Single K4 | 2.39 | 153 | 156 | 157 / 1 / 1 |
+| Single K5 | 14.99 | 606 | 609 | 610 / 1 / 1 |
+| Single K6 | 132.43 | 2,628 | 2,631 | 2,632 / 1 / 1 |
+| Single K7 | 1,616.02 | 12,417 | 12,420 | 12,421 / 1 / 1 |
+| Single K8 | 21,918.84 | 63,438 | 63,441 | 63,442 / 1 / 1 |
+| Nested K4 | 125.72 | 1,818 | 4,590 | 4,594 / 4 / 4 |
+| Nested K5 | 1,089.23 | 7,884 | 19,440 | 19,444 / 4 / 4 |
+| Nested K6 | 13,780.26 | 37,251 | 90,306 | 90,310 / 4 / 4 |
+
+Counts match across every observed revision. The largest lists grow roughly
+four- to fivefold per added width on this grid. At the widest G1 cells,
+guard-contract checks alone take 21.45 s at single K8 and 13.44 s at nested
+K6. The rest of mandatory validation takes 5.03 s and 4.43 s respectively
+in those same observer runs. These are observer medians, not differences from
+the shipped-binary timings. G2 already skips 98.61% of the otherwise scanned
+clauses at single K7 and 99.17% at nested K5. G1 doesn't change those scans.
+
+G1 cuts physical extraction presentations from 63,445 to 7 at single K8
+and from 45,157 to 22 at nested K6. Both revisions still offer 126,888
+and 164,837 posts respectively. G1 still spends 12.00 s and 8.26 s in
+extraction at those widths. Symbolic enumeration, export and other work
+share the time outside the measured assembly phases. The release timers
+don't isolate symbolic emission.
+
+**Why compact permission rows didn't land.** The three K4 groups can each
+fold to `Guard([]), prefix: None` with the same Boolean coverage, but the
+matcher uses guards to refine captures as well as filter them. With unknown
+writability on a writable heap copy, both `Writable(v)` and `!Writable(v)`
+can match. The negative arm makes the capture read-only and recaptures a
+projected referent, which rejects. Folding both arms to `true` removes that
+restriction. This counterexample runs at the matcher boundary, not in a
+source call. The design also traces the same failure through a nested
+named cell.
+
+Investigation 1 isolated two more failures: holder equality adds a peer's
+named cell to a partial capture and records it only on the legacy arm.
+A partial payload test leaves the target address unchanged but produces
+`ReplayReach::Unknown` rather than the unconditional row's `Any`. An
+accepted source caller also has unsettled tests and two feasible legacy
+clauses. Its verdict didn't change, but it disproves the proposed universal
+rule that the deleted tests always settle and select one clause. A per-capture
+proof doesn't justify publishing a different row to all ordinary, sparse and
+entry-admission consumers. Evidence:
+`tmp/bc06-review/b2x/closeout/m3/inv1-compact-permissions.md`,
+`tmp/bc06-review/b2x/closeout/m3/m3.3-merged-permissions.md` (Verdict
+counterexample) and `tmp/bc06-review/b2x/reviews/closeout-M3.3-merged-permissions-audit.md`.
+
+**Why the mandatory key stays research.** Investigation 2 preserves holder
+roles and geometry and records whether each relevant shared collection has
+an alias that vetoes optional transfer. Its one-dispatch proof cuts full
+mandatory replays from 156 to 12 at single K4, 609 to 24 at single K5 and
+1,827 to 9 at nested K4, with identical semantic reports within each class
+and identical merged reports. Those are scratch results on the archived
+shapes, not G1 results. Existing demand and index facts locate the work but
+don't establish equivalence of what arbitrary bodies and deliveries can
+observe. The remaining cost per representative also grows with the old
+permission rows. Evidence:
+`tmp/bc06-review/b2x/closeout/m3/inv2-mandatory-equivalence.md`.
+
+**Projections, not measurements.** Investigation 2's fixture model counts
+192 representatives at single K8 and 36 at nested K6. It doesn't measure
+either reduction at those widths or predict a whole-check time. The release
+record makes no projection beyond its measured grid.
+
+**B2 acceptance.** The generated-relay targets are **UNMET**:
+`perf_relay_k8` targets about 20 ms and `n_relay_c` about 10 ms
+(`tmp/bc06-closeout-handover.md`, §§2a and 4.1). Present them separately at
+B2 acceptance with this evidence and a proposed deferral. The owner decides
+there. Neither the targets nor the formal release guard change. The
+[proposed future milestone](./production-borrow-checker.md#proposed-milestone-generated-relay-performance)
+doesn't commission work during B2.
+
 ### B2 resume stop
 
 **Correctness gate failed.** `tmp/bc06-review/b2/whole_param_replacement/@entry.moth`
@@ -1951,6 +2072,7 @@ The baseline passes every guard. The candidate fails five of the 18. Its counter
 | Retiring state at the last use of a name | Breaks fact publication ([Section 3](#fact-lifetime-ledger)) |
 | Boracle as the acceptance arbiter | Disagrees with the approved W3 contract ([Section 4](#boracle)) |
 | Optional structural seals with declared call incidence | Callee non-incidence can't replace caller comparisons. The sound probe saved 0.28–0.75% on the cliff ([details](#structural-sealing-investigated-and-rejected)) |
+| Compact permission rows based on Boolean guard coverage alone | Unsafe. Folding complementary guards can remove a restriction and can also change recaptured cells or symbolic reach ([details](#generated-relay-performance-limitation)). |
 
 ### The two designs compared
 

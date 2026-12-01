@@ -709,6 +709,59 @@ The follow-up would stop a function at its first final user-facing borrow confli
 
 Revisit the current writes into the shared borrow report and summary convergence before changing its `?` boundaries. No success report, effect summary, generated completion or lifetime validation may consume partial failed facts. Reuse the delivered module limits and stop metadata, measure valid-path costs and test repeated or converging analyses without duplicate diagnostics. Conflict-directed precision work improves acceptance evidence rather than within-function error enumeration. Boracle keeps its independent reference and oracle roles and activation gates.
 
+### Proposed milestone: generated-relay performance
+
+**Status:** Proposed only. B2 doesn't commission it. The owner decides
+whether to defer the unmet relay targets separately at B2 acceptance. Any
+later work needs its own approval and a fresh baseline. See the
+[BC-06 release measurements and limitation](./production-borrow-checker-bc06-redesign.md#generated-relay-performance-limitation).
+
+**Scope.** Prove two reductions together. First, find a compact
+representation of guard-dependent capture refinement that preserves what
+each consumer sees without expanding back to the same symbolic leaves.
+Second, derive a general equivalence of mandatory access obligations, not
+whole entry states or a key specific to the archived relays. Start with
+single- and two-holder generated relays. Reuse existing demanded supports,
+access footprints, liveness and dependency facts at their owners. Retain the
+current ordered validation when the proof can't establish an equivalent
+obligation or a jointly feasible representative.
+
+**Entry evidence.** Both investigations in
+`tmp/bc06-review/b2x/closeout/m3/` are partial. Use
+`inv1-compact-permissions.md` for the K4 coverage result and the
+`Writable`/`!Writable`, partial-holder and partial-payload negatives. Keep
+the accepted caller with two feasible clauses as a control against
+overstating eligibility. Use `inv2-mandatory-equivalence.md` for the
+one-dispatch proof, measured replay reductions and two negative controls:
+`a3=a4` vetoes optional transfer even though named effects and retention
+match, and an aliased second holder changes the first diagnostic.
+Neither investigation alone provides a credible route to the targets.
+
+**Exit criteria.**
+
+- Prove equivalent coverage, capture refinement, reach and restriction
+  order at all permission consumers. Compare the compact and current
+  paths beyond the archived relays, including ordinary and sparse calls,
+  grouped and staged generated delivery and the negative controls.
+- Prove that each reused mandatory report preserves admission, mandatory
+  access checks, executed effects, retention, optional-transfer facts,
+  dependency and drop facts and the first diagnostic. Compare exact reports
+  and ordered diagnostics against the current path. Include a case with
+  no jointly feasible witness and cases with a fallible prefix or a live
+  continuation. Check published transfer meaning, outcome distinctions
+  and whole-transfer containment across deliveries.
+- Measure whole-check time, extraction, entry admission within mandatory
+  validation, replay and installed row counts and peak RSS with paired
+  default-release checks. Include narrow controls and charge the proof's
+  own cost. Require evidence that the combined path reaches the unchanged
+  targets (`perf_relay_k8` about 20 ms and `n_relay_c` about 10 ms) without
+  weakening the formal release guard. If proof or measurements fall short,
+  record the residual and don't promote the candidate.
+
+**Non-goals.** No matcher-contract or runtime borrowing semantics change,
+second solver or structural interpreter. This proposal doesn't activate
+broader Boracle research.
+
 ## Open work - Boracle and the production handoff
 
 Keep reference-solver findings and downstream production relevance separate. Boracle's accepted research results belong in its permanent reference/oracle authorities. This tracker owns the decision to investigate, promote or reject their **production** implications and the practical tooling/issues that must be resolved.

@@ -123,6 +123,17 @@ into this broader inquiry. The BC-06 closeout doesn't implement projected
 reservation. Broader Boracle implementation stays inactive and waits for
 BC-06, const publication and the necessary representation improvements.
 
+### Inactive research evidence: generated-relay access obligations
+
+`tmp/bc06-review/b2x/closeout/m3/inv2-mandatory-equivalence.md` records the
+bounded one-dispatch proof, the optional-transfer veto and aliased-holder
+negative controls and measured replay reductions. The proof doesn't extend
+to arbitrary bodies or deliveries. The
+[proposed production milestone](../production-borrow-checker.md#proposed-milestone-generated-relay-performance)
+owns any future work on general access-obligation equivalence. This entry
+records evidence only: it opens no package, activates no Boracle research
+and changes no reference or oracle verdict.
+
 ### Package 1 result
 
 `OriginRelations` is the only origin-overlap owner. Loan conflicts consume `OriginOverlapDecision`. Empty `AliasParams` is malformed input. Missing argument, copy, projection, and aggregate provenance cannot become a fresh generation. Rule selection is `boracle-reference-v1` plus a sorted experiment set; `dead-exclusive-loan` remains the only named experiment. Canonical Boracle docs describe that model.
