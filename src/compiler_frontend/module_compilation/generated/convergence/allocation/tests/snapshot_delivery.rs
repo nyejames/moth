@@ -18,6 +18,7 @@ use crate::compiler_frontend::analysis::borrow_checker::{
     check_borrows_attributed, final_hir_void_helper, snapshot_quotient_for_test,
     summarize_call_allocations_with_projection, with_snapshot_terms_for_test,
 };
+use crate::compiler_frontend::compiler_errors::InfrastructureErrors;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
     InvalidMutableAccessView, ReadOnlyAccess,
 };
@@ -1095,7 +1096,7 @@ struct QuotientDeliveryStep {
     notifications: [Vec<FunctionId>; 2],
     visits: [[usize; 2]; 2],
     caller_rows: [FxHashMap<FunctionId, PublicCallSummary>; 2],
-    sparse_error: Option<String>,
+    sparse_error: Option<Box<InfrastructureErrors>>,
 }
 
 struct QuotientDeliveryRun {
@@ -1371,12 +1372,11 @@ fn run_quotient_delivery(
             }
             Err(PreparedFailure::Infrastructure(errors)) => {
                 assert_eq!(delivery, QuotientDelivery::SparseError);
-                let failure = format!("{errors:?}");
-                assert!(
-                    failure.contains("a projected binding has only owned slots"),
-                    "{failure}"
+                let expected = crate::compiler_frontend::public_call_summary::allocation_error(
+                    "a projected binding has only owned slots",
                 );
-                Some(failure)
+                assert!(errors.iter().any(|cause| cause == &expected), "{errors:?}");
+                Some(errors)
             }
             Err(error) => panic!("unexpected generated extraction diagnostic: {error:?}"),
         };

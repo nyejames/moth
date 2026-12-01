@@ -397,10 +397,11 @@ impl ModuleMaterialisationPreparedBuilder {
                     .any(|published: &crate::compiler_frontend::public_interface::ConcreteCallSummaryRecord| published.origin == summary.origin)
                 {
                     published_summaries.push(summary.clone());
-                    let target = super::stable_types::StableFunctionTarget::Imported(summary.origin.clone());
                     if let Some(descriptor) = public_interface.ordered_call_descriptor(&summary.origin) {
+                        let target = StableFunctionTarget::Imported(summary.origin.clone());
                         context.ordered_call_descriptors.insert(target, descriptor.clone());
-                    } else {
+                    } else if !context.ordered_call_descriptors.is_empty() {
+                        let target = StableFunctionTarget::Imported(summary.origin.clone());
                         context.ordered_call_descriptors.remove(&target);
                     }
                 }

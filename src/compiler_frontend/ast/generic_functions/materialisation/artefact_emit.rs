@@ -717,9 +717,10 @@ impl GenericTemplateArtefact {
             environment
                 .imported_call_summaries_by_origin
                 .insert(record.origin.clone(), record.summary.clone());
-            if let Some(descriptor) = context
-                .ordered_call_descriptors
-                .get(&StableFunctionTarget::Imported(record.origin.clone()))
+            if !context.ordered_call_descriptors.is_empty()
+                && let Some(descriptor) = context
+                    .ordered_call_descriptors
+                    .get(&StableFunctionTarget::Imported(record.origin.clone()))
             {
                 environment
                     .imported_ordered_descriptors

@@ -804,8 +804,7 @@ impl<'a> HirBuilder<'a> {
                             || contract.summary.escapes_builtin_failure,
                     )),
                     expected,
-                )?
-                .transition(None)?;
+                )?;
             }
             let Some(returns) = ordinary else {
                 // A Never imported callable owns no success or error channel; its call is a
