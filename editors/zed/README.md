@@ -34,12 +34,12 @@ The test fetches the committed local projection, builds with the pinned stock WA
 
 - Open `source-structure.moth`, `mixed-templates.mtf`, `moth-markdown.mtf` and `code-listings.mtf` from the [shared fixtures](../tests/fixtures/). Open a `.mon` document with a nested record and a multiline sequence.
 - In the Moth outline, check `display` and `show_card`. Fold `display` in the gutter and confirm the closing brace remains visible. Press Enter after a source opening brace and check that the body indents. In Vim mode, `%` matches authored braces and `vif` inside `display` selects the body without the outer braces.
-- Inspect the HTML article, the `pré` and `fix` fragments around `[theme]`, its Markdown child and the inline CSS declaration with **dev: open highlights tree view**. The separate `aside` and literal HTML listing must remain separate guest bodies. See the clipping blocker below.
+- Inspect the HTML article, the `pré` and `fix` fragments around `[theme]`, its Markdown child and the inline CSS declaration with **dev: open highlights tree view**. The separate `aside` and literal HTML listing must remain separate guest bodies. See the clipping limitation below.
 - In MTF, match the balanced brackets inside the literal `[42]` listing without treating the number as a live Moth expression. Check that a raw `{` does not start a Moth brace pair and that selecting code through raw text and toggling comments does not insert `--`. Moth and MTF disable native line-comment toggling to protect mixed selections. In MON, toggling a normal record-field line adds and removes `-- `.
 
-## Activation blockers
+## Known limitations
 
-Stock Zed paints a guest node's full range, even when it crosses an excluded Moth interpolation. In the shared article, the HTML string covers zero-based byte columns `[49,63)` on row 1 while the Moth hole covers `[53,60)`. Dropping that capture would also drop the two valid string fragments. Native grouping does not fix rendering. The graphical checks above still need a desktop session with inspection access.
+Stock Zed paints a guest node's full range, even when it crosses an excluded Moth interpolation. In the shared article, the HTML string covers zero-based byte columns `[49,63)` on row 1 while the Moth hole covers `[53,60)`. Dropping that capture would also drop the two valid string fragments. Native grouping does not fix rendering. The fix belongs in Zed itself and is pursued separately, so the lead accepts this limitation for preparation. The graphical checks above still need a desktop session with inspection access.
 
 Zed's declarative query API also can't reject every nested error before a formatter's colon, truncate a guest precisely before every malformed child, project a guest for a lone unterminated `[` or clip Standard Markdown's inline block-continuation prefixes. The [pre-activation evidence](../pre-activation-progress.md) records the verified subset and exact known limits. See Zed's [language extension guide](https://zed.dev/docs/extensions/languages) for the host contract.
 

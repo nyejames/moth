@@ -1,6 +1,13 @@
 # Editor support roadmap
 
-Status: editor-only preparation has local installations for all four editors. Syntax migration, host blockers and compiler/codec parity still gate activation. The programme has no main-project roadmap entry yet.
+Status: editor-only preparation is complete. Activation waits for the syntax migration, compiler/codec parity and the project lead's approval. The programme has no main-project roadmap entry yet.
+
+These states are separate and each needs its own evidence:
+
+- **Preparation complete:** the editor-only work on this branch has local macOS evidence in all four editors. Accepted host limitations stay recorded with exact witnesses. Linux, Windows, Code web and remote hosts are deferred, not passed.
+- **Activation-ready:** the syntax migration has landed and the branch is rebased with approval. The activation handoff's syntax and codec differential witnesses, `$css` mode parity, named recovery witnesses and final lexical alignment pass against the delivered compiler.
+- **Integrated merge-ready:** the normal repository gates pass on the integrated tree and the lead approves the merge.
+- **Release-qualified:** the M5 tooling and the M6 platform, packaging and publication gates pass.
 
 Read [design.md](design.md) first. Its accepted goals and ownership constrain every slice. Each milestone ends in a coherent commit and a review of correctness, redundancy, test ownership and scope. Record the actual commands, editor/runtime versions and results. Do not claim unexecuted checks or mark a package complete from a generated grammar alone.
 
@@ -32,7 +39,7 @@ Verify and extend the initial M0 multi-root Tree-sitter prototype. Include neste
 
 Use [shared integration fixtures](tests/README.md) to prototype embedded HTML, CSS including inline mode, Moth Markdown and nested Moth code listings. Exercise all four editors at this checkpoint, especially VS Code with semantic highlighting on and off. Verify how each host loads guest parsers and how ranges, query predicates and nested captures behave. Establish supported versions and installation paths. Resolve the release packaging question for multi-root grammars and guest dependencies.
 
-Preparation proved one-body native and Wasm range grouping, authored Moth Markdown markers and an inline CSS entry through the shared grammar. Reconcile formatter selection and destination syntax with the delivered compiler. Zed's renderer and the VS Code native editing language still have exact boundary blockers.
+Preparation proved one-body native and Wasm range grouping, authored Moth Markdown markers and an inline CSS entry through the shared grammar. Reconcile formatter selection and destination syntax with the delivered compiler. The lead accepted stock Zed's guest paint clipping and the named VS Code TextMate limits as non-blocking host limitations. The [evidence ledger](pre-activation-progress.md) keeps their exact witnesses.
 
 Exit: demonstrated architecture in every required editor, with a documented choice for external scanner, Moth Markdown, injection grouping, CSS declaration parsing and VS Code fallback. Any unsatisfied required feature blocks the design choice. Do not expand production grammar until the bottleneck is understood.
 
@@ -63,7 +70,7 @@ Use Zed as the first complete reference integration. Neovim and Emacs can procee
 
 Each integration must cover all three file formats, the same formatter inventory and editor-native editing features. Test clean installation, missing parser behaviour, themes, file association, opening incomplete files, nesting and commands. Keep adapters small and avoid global configuration side effects.
 
-Preparation proved stock Zed's local projection and native range traces, plus native editing in pinned Neovim and Emacs terminal sessions and an Emacs GUI frame on macOS. Zed's renderer clipping and graphical editing remain open. Recheck the version-specific Neovim and Emacs limitations before expanding the supported matrix.
+Preparation proved stock Zed's local projection and native range traces, plus native editing in pinned Neovim and Emacs terminal sessions and an Emacs GUI frame on macOS. Stock Zed's guest paint clipping is an accepted upstream limitation, pursued outside this branch. Zed's graphical install, editing and theme checks haven't been run. Snippets and richer context-aware editing remain unimplemented, with conservative native rules in their place. Recheck the version-specific Neovim and Emacs limitations before expanding the supported matrix.
 
 Exit: all three native integrations pass the common release fixtures and their own host-specific tests on their declared supported versions.
 
@@ -73,7 +80,7 @@ Build from the successful prototype. Ship parser assets, document lifecycle, hig
 
 Test native extension host and remote-workspace cases that the declared installation supports. Verify disposal and re-opening, unsaved edits, Unicode token positions, missing parser assets and theme behaviour. Verify how semantic-token preferences affect the promised highlighting experience. Do not claim browser-host support unless it is tested and packaged.
 
-Preparation installed a local VSIX under `Nye.moth-highligher` and verified its providers and bounded TextMate/Wasm split in pinned desktop Code. The four native editing witnesses and semantic-off TOML pass, and the lead accepted the remaining named TextMate limits. Recheck them on the release target before replacing the published extension.
+Preparation installed a local VSIX under `Nye.moth-highligher` and verified its providers and bounded TextMate/Wasm split in pinned desktop Code. The four native editing witnesses and semantic-off TOML pass, and the lead accepted the remaining named TextMate limits. Recheck them on the release target before replacing the published extension. Snippets aren't implemented yet.
 
 Exit: VS Code satisfies the same three-format and embedded-language contract as the native editors. Retire the old rough extension only when the replacement is verified and its publication identity is agreed.
 
