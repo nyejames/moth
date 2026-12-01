@@ -14,24 +14,54 @@ function debugPort() {
     });
 }
 
-function runHost(bin, args, env, logPath) {
+function runHost(bin, args, env, logPath, label = "the isolated VS Code host",
+    timeoutMs = 60_000, graceMs = 3_000) {
     return new Promise((resolve, reject) => {
         const log = fs.openSync(logPath, "w");
-        const child = spawn(bin, args, { env, stdio: ["ignore", log, log] });
-        fs.closeSync(log);
-        let timedOut = false;
-        const timeout = setTimeout(() => {
-            timedOut = true;
-            child.kill();
-        }, 60_000);
-        child.once("error", error => { clearTimeout(timeout); reject(error); });
-        child.once("exit", (code, signal) => {
-            clearTimeout(timeout);
-            if (timedOut) reject(new Error("Timed out waiting for the isolated VS Code host"));
-            else if (code === 0) resolve();
-            else reject(new Error(`VS Code host failed (${signal ?? code})`));
+        let child;
+        try {
+            child = spawn(bin, args, { env, stdio: ["ignore", log, log] });
+        } finally {
+            fs.closeSync(log);
+        }
+
+        let timeoutError;
+        function sendSignal(name) {
+            try {
+                child.kill(name);
+            } catch {
+                // A vanished child must not stop escalation or the final bound.
+            }
+        }
+        function finish(error) {
+            clearTimeout(timer);
+            if (error) reject(error);
+            else resolve();
+        }
+        let timer = setTimeout(() => {
+            timeoutError = new Error(`Timed out waiting for ${label}`);
+            timer = setTimeout(() => {
+                timer = setTimeout(() => {
+                    // A missing exit event must not keep this launcher alive.
+                    child.unref();
+                    finish(timeoutError);
+                }, graceMs);
+                sendSignal("SIGKILL");
+            }, graceMs);
+            sendSignal("SIGTERM");
+        }, timeoutMs);
+        child.on("error", error => {
+            if (!timeoutError) finish(error);
+        });
+        child.once("exit", (code, exitSignal) => {
+            finish(timeoutError ?? (code === 0 ? null : new Error(`${label} failed (${exitSignal ?? code})`)));
         });
     });
+}
+
+function reportFailureLog(logPath) {
+    if (!fs.existsSync(logPath)) return;
+    console.error(fs.readFileSync(logPath, "utf8").trimEnd().split("\n").slice(-100).join("\n"));
 }
 
 async function main() {
@@ -79,9 +109,18 @@ async function main() {
             "editor.wordWrap": "off",
         }));
         // Enter the pinned app's CLI directly in Electron's Node mode, not a
-        // shell launcher that can forward to an existing Code session.
-        execFileSync(desktop, [path.join(app, "out", "cli.js"), ...isolate, "--install-extension", vsix],
-            { env: { ...env, ELECTRON_RUN_AS_NODE: "1" }, stdio: "inherit" });
+        // shell launcher that can forward to an existing Code session. The
+        // install shares the host's bounded termination so a stuck CLI cannot
+        // hang qualification after the deadline.
+        const installLog = path.join(profile, "install.log");
+        try {
+            await runHost(desktop, [path.join(app, "out", "cli.js"), ...isolate, "--install-extension", vsix],
+                { ...env, ELECTRON_RUN_AS_NODE: "1" }, installLog,
+                "the isolated VS Code extension install");
+        } catch (error) {
+            reportFailureLog(installLog);
+            throw error;
+        }
         if (manual) {
             const sample = path.join(profile, "mixed-templates.mtf");
             fs.copyFileSync(path.join(root, "..", "tests", "fixtures", "mixed-templates.mtf"), sample);
@@ -114,7 +153,7 @@ async function main() {
             if (!result.startsWith("Installed VSIX:")) throw new Error("VS Code did not complete the installed extension tests.");
             process.stdout.write(result);
         } catch (error) {
-            if (fs.existsSync(log)) console.error(fs.readFileSync(log, "utf8").trimEnd().split("\n").slice(-100).join("\n"));
+            reportFailureLog(log);
             throw error;
         }
     } finally {
@@ -122,4 +161,7 @@ async function main() {
     }
 }
 
-main().catch(error => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module) {
+    main().catch(error => { console.error(error.message); process.exitCode = 1; });
+}
+module.exports = { runHost };

@@ -47,3 +47,18 @@ MOTH_TS_ASSETS="$runtime" emacs -Q -nw -L editors/emacs \
 If the pinned macOS build reports errors from its native Lisp compiler during this smoke check, start `emacs -nw --no-site-file --no-site-lisp --init-directory <private-directory>` instead of `emacs -Q -nw`. Put `(setq native-comp-jit-compilation nil native-comp-enable-subr-trampolines nil)` in that directory's `early-init.el` and keep the adapter flags above. This doesn't change the Tree-sitter grammar libraries or your normal Emacs profile.
 
 In the terminal editor, compare `pré`, `[theme]` and `fix` under an installed theme. Use Imenu and `M-x moth-ts-mark-node` in `source-structure.moth`, and try indenting a source statement with `TAB`. A buffer narrowed to the attribute still uses the original HTML intervals on both sides of the Moth interpolation.
+
+For a macOS GUI check, start Emacs 31.1 from the repository root with the same installed runtime. `--init-directory` doesn't stop Emacs reading `~/.emacs`, so give the check a disposable `HOME` as well. If the build needs the native Lisp workaround above, put those settings in the private directory's `early-init.el` before starting Emacs.
+
+```sh
+gui_profile=$(mktemp -d "$PWD/tmp/emacs-gui.XXXXXX")
+HOME="$gui_profile" MOTH_TS_ASSETS="$runtime" emacs --no-site-file --no-site-lisp \
+  --init-directory "$gui_profile" -L editors/emacs \
+  --eval '(setq moth-ts-asset-directory (getenv "MOTH_TS_ASSETS"))' \
+  -l moth-ts-mode editors/tests/fixtures/mixed-templates.mtf
+```
+
+1. In the GUI frame, evaluate `M-: window-system` and confirm `ns`. Evaluate `M-: (list major-mode (mapcar #'treesit-parser-language (treesit-parser-list nil nil t)))`. Check for `moth-template-ts-mode`, the `moth-ts-mtf` parser and the `moth-guest-html`, `moth-guest-css` and `moth-guest-moth-markdown` parsers. Open `editors/tests/fixtures/source-structure.moth` with `C-x C-f` and use the same expression to check for `moth-ts-mode` and `moth-ts-moth`.
+2. Return to `mixed-templates.mtf`. Use `M-x describe-char` on `pré` and `fix` to confirm `font-lock-string-face`, on each bracket of `[theme]` to confirm `font-lock-bracket-face` and on `theme` to confirm `font-lock-variable-name-face` without the string face.
+3. Insert ` <b>Priya</b>` after `Sibling`. Use `M-x describe-char` on the `b` of each inserted tag to confirm `font-lock-function-name-face`. Use `M-x load-theme` to switch to `modus-vivendi` and repeat the checks.
+4. Check `*Messages*` for adapter errors and quit without saving the fixture.
