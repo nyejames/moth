@@ -109,11 +109,12 @@
               ("$html" 'moth-guest-html)
               ("$css" 'moth-guest-css)
               ("$md" 'moth-guest-moth-markdown)))
+           ;; Supplied guards and fresh children change composition, not formatting.
            ((and (not (and head
                            (cl-some (lambda (child)
                                       (let ((type (treesit-node-type child)))
                                         (and (string-suffix-p "_directive" type)
-                                             (not (equal type "supplied_directive")))))
+                                             (not (member type '("supplied_directive" "fresh_directive"))))))
                                     (treesit-node-children head t))))
                  (or implicit-markdown (moth-ts--plain-doc-operand-p construction)))
             'moth-guest-moth-markdown)))))))

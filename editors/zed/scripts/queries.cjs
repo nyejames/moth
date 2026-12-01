@@ -77,9 +77,13 @@ function templateInjections(nodes, registry, language) {
     const headTypes = nodes.find(node => node.type === "construction_head").children.types.map(({ type }) => type);
     const headItems = types => alternatives(types.filter(type => type !== "grouped_expression"), [grouped("(_)"), "(comment)"]);
     const formats = headItems(headTypes);
-    const defaultTypes = headTypes.filter(type => !type.endsWith("_directive") || type === "supplied_directive");
+    // Supplied guards and fresh children change composition, not formatting.
+    const compositionDirectives = ["supplied_directive", "fresh_directive"];
+    const defaultTypes = headTypes.filter(type => !type.endsWith("_directive") || compositionDirectives.includes(type));
     const implicitHead = `(construction_head !formatter . ${headItems(defaultTypes)}+ .)`;
-    const expressions = defaultTypes.filter(type => !["construction", "grouped_expression", "if_header", "loop_header", "supplied_directive"].includes(type));
+    // Composition directives preserve the body default but never mark expressions.
+    const expressions = defaultTypes.filter(type => !type.endsWith("_directive") &&
+        !["construction", "grouped_expression", "if_header", "loop_header"].includes(type));
     const text = "(template_text) @injection.content";
     const markdown = `[${text}
   (construction open: "[" @injection.content @_marker_open)

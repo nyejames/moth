@@ -32,28 +32,37 @@ function validHead(construction, boundary) {
     return head;
 }
 
-function expressionClose(construction, open = construction.childForFieldName("open")) {
-    if (!isDelimiter(open, "[") ||
-        construction.childForFieldName("separator") || construction.childForFieldName("body")) return null;
-    const close = construction.childForFieldName("close");
-    if (!isDelimiter(close, "]")) return null;
-    const head = validHead(construction, close);
-    if (!head) return null;
+function expressionClose(construction, open) {
+    // A head can nest as deeply as the root grammar accepts.
+    const pending = [];
+    let outerClose;
+    for (let current = construction; current; current = pending.pop()) {
+        const opening = current === construction ? open : current.childForFieldName("open");
+        if (!isDelimiter(opening, "[") ||
+            current.childForFieldName("separator") || current.childForFieldName("body")) return null;
+        const close = current.childForFieldName("close");
+        if (!isDelimiter(close, "]")) return null;
+        const head = validHead(current, close);
+        if (!head) return null;
+        outerClose ??= close;
 
-    let hasExpression = false;
-    for (const child of head.namedChildren) {
-        if (child.isExtra) continue;
-        const type = child.type;
-        if (type.endsWith("_directive") || type === "if_header" || type === "loop_header") return null;
+        let hasExpression = false;
+        for (const child of head.namedChildren) {
+            if (child.isExtra) continue;
+            const type = child.type;
+            if (type.endsWith("_directive") || type === "if_header" || type === "loop_header") return null;
 
-        // Grouping and a head-only construction can wrap another template value.
-        // A call, operator, or other expression is opaque without type information.
-        let value = child;
-        while (value?.type === "grouped_expression") value = value.childForFieldName("value");
-        if (!value || (value.type === "construction" && !expressionClose(value))) return null;
-        hasExpression = true;
+            // Grouping and a head-only construction can wrap another template value.
+            // Calls and other expressions are opaque without type information.
+            let value = child;
+            while (value?.type === "grouped_expression") value = value.childForFieldName("value");
+            if (!value) return null;
+            if (value.type === "construction") pending.push(value);
+            hasExpression = true;
+        }
+        if (!hasExpression) return null;
     }
-    return hasExpression ? close : null;
+    return outerClose;
 }
 
 function bodyLanguage(body, implicitMarkdown) {
@@ -81,9 +90,9 @@ function bodyLanguage(body, implicitMarkdown) {
             default: return;
         }
     }
-    // Other explicit template directives override the default; a supplied guard
-    // only chooses whether its body is used and does not choose its style.
-    if (head?.namedChildren.some(child => child.type.endsWith("_directive") && child.type !== "supplied_directive")) return;
+    // Supplied guards and fresh children change composition, not formatting.
+    if (head?.namedChildren.some(child => child.type.endsWith("_directive") &&
+        child.type !== "supplied_directive" && child.type !== "fresh_directive")) return;
     if (implicitMarkdown) return "moth-markdown";
 
     let operand = construction;
@@ -201,6 +210,27 @@ function appendCaptures(unit, tree, query, captures, contentRanges = unit.conten
     }
 }
 
+function sameRanges(previous, current) {
+    return previous === current || (previous.length === current.length && previous.every((range, index) => {
+        const next = current[index];
+        return range.startIndex === next.startIndex && range.endIndex === next.endIndex &&
+            range.startPosition.row === next.startPosition.row && range.startPosition.column === next.startPosition.column &&
+            range.endPosition.row === next.endPosition.row && range.endPosition.column === next.endPosition.column;
+    }));
+}
+
+// Edits outside the body leave its text intact. Even a same-width edit
+// before it can change row or column, so compare both absolute projections.
+function canRetainProjection(entry, unit, edits) {
+    const { start, end } = entry;
+    return start === unit.body.startIndex && end === unit.body.endIndex &&
+        edits.every(({ startIndex, oldEndIndex, newEndIndex }) =>
+            startIndex >= end || (oldEndIndex <= start && newEndIndex === oldEndIndex)) &&
+        sameRanges(entry.includedRanges, unit.includedRanges) &&
+        ((entry.contentRanges === entry.includedRanges && unit.contentRanges === unit.includedRanges) ||
+            sameRanges(entry.contentRanges, unit.contentRanges));
+}
+
 function keyOf(language, start, end) {
     return `${language}:${start}:${end}`;
 }
@@ -267,11 +297,12 @@ function inlineRanges(node) {
     return ranges;
 }
 
-function appendMarkdownInline(unit, language, asset, source, captures) {
+function appendMarkdownInline(unit, blockTree, language, asset, source, captures) {
+    if (!asset) return;
     // Follow only the Markdown block/inline split, never its fenced/HTML/YAML
     // injections. Each authored inline node has an independent parse.
     const { parser, query } = asset;
-    for (const inline of unit.tree.rootNode.descendantsOfType("inline")) {
+    for (const inline of blockTree.rootNode.descendantsOfType("inline")) {
         const ranges = inlineRanges(inline);
         if (!ranges.length) continue;
         const tree = parseUnit(parser, source, null, language, ranges);
@@ -288,6 +319,9 @@ class GuestSession {
     #assets;
     #entries = [];
     #source;
+    // Trees are borrowed only until update. Share one input callback so
+    // retained siblings cannot keep older source snapshots alive.
+    #read = (index) => this.#source.slice(index);
 
     constructor(assets) {
         this.#assets = assets;
@@ -299,8 +333,10 @@ class GuestSession {
         const previous = this.#entries;
         const previousSource = this.#source;
         const next = [];
+        const retained = new Set();
+        const selected = [];
         this.#entries = [];
-        this.#source = undefined;
+        this.#source = source;
         try {
             const captures = [];
             const missing = new Map();
@@ -331,30 +367,51 @@ class GuestSession {
 
                 const start = body.startIndex;
                 const end = body.endIndex;
+                const kind = body.type;
                 const old = reusable.get(keyOf(language, start, end));
                 const oldTree = old?.parser === parser ? old.tree : null;
-                if (oldTree) for (const edit of edits) oldTree.edit(edit);
-                // Parse even on a positional match: the new tree must read from the
-                // current source, and its included ranges may have changed.
-                const tree = parseUnit(parser, source, oldTree, language, unit.includedRanges);
-                next.push({ language, start, end, parser, tree });
-                unit.tree = tree;
-                appendCaptures(unit, tree, query, captures);
                 const companion = registry[language]?.companion;
-                if (companion) {
-                    const inlineAsset = guestAsset(this.#assets, companion, missing);
-                    if (inlineAsset) appendMarkdownInline(unit, companion, inlineAsset, source, captures);
+                const inlineAsset = companion ? guestAsset(this.#assets, companion, missing) : undefined;
+                let tree;
+                let cachedCaptures;
+                if (oldTree && old.kind === kind && old.query === query && old.inlineAsset === inlineAsset &&
+                    canRetainProjection(old, unit, edits)) {
+                    tree = oldTree;
+                    cachedCaptures = old.cachedCaptures;
+                    for (const [name, range] of cachedCaptures) captures.push({ body, language, name, range });
+                    retained.add(tree);
+                } else {
+                    if (oldTree) for (const edit of edits) oldTree.edit(edit);
+                    tree = parseUnit(parser, this.#read, oldTree, language, unit.includedRanges);
+                }
+                const entry = { language, kind, start, end, parser, query, tree, inlineAsset,
+                    includedRanges: unit.includedRanges, contentRanges, cachedCaptures };
+                next.push(entry);
+                selected.push(unit);
+                if (!cachedCaptures) {
+                    const first = captures.length;
+                    appendCaptures(unit, tree, query, captures);
+                    appendMarkdownInline(unit, tree, companion, inlineAsset, this.#read, captures);
+                    // Keep ranges and names, not Nodes from this root snapshot.
+                    entry.cachedCaptures = [];
+                    for (let index = first; index < captures.length; ++index) {
+                        const { name, range } = captures[index];
+                        entry.cachedCaptures.push([name, range]);
+                    }
                 }
             }
 
+            selected.forEach((unit, index) => { unit.tree = next[index].tree; });
             this.#entries = next;
-            this.#source = source;
+            if (!next.length) this.#source = undefined;
             return { units, captures, missing: [...missing.values()] };
         } catch (error) {
-            for (const { tree } of next) tree.delete();
+            for (const { tree } of next) if (!retained.has(tree)) tree.delete();
+            retained.clear();
+            this.#source = undefined;
             throw error;
         } finally {
-            for (const { tree } of previous) tree.delete();
+            for (const { tree } of previous) if (!retained.has(tree)) tree.delete();
         }
     }
 

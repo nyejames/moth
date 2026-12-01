@@ -362,12 +362,82 @@ local grouped_bodies = projected(grouped, grouped_parser:children()[markdown])
 assert(grouped_bodies['`a [ z`']:find('(opaque_child)', 1, true), 'grouped template must split inline code')
 assert(grouped_bodies['`b [] z`']:find('(expression_anchor)', 1, true), 'call with a template argument is still an expression')
 
-local malformed = scratch('.mtf', { '[$html !:<i>bad</i>] [$html:<aside>Independent</aside>]' })
-local malformed_parser, malformed_root = parse(malformed, 'moth_template')
-assert(malformed_root:root():has_error(), 'missing recovery witness before the formatter colon')
-eq({ ['<aside>Independent</aside>'] = true },
-  vim.tbl_map(function() return true end, projected(malformed, malformed_parser:children()[html])),
-  'malformed formatter head must not inject or suppress its independent sibling')
+-- JavaScript and Emacs check the same half-open UTF-8 intervals. Use the
+-- native highlighter's marker predicate to separate authored content from
+-- ranges included only to guide the guest parser.
+local injections = require('moth.injections')
+local policy_languages = {
+  moth_guest_html = 'html', moth_guest_css = 'css', moth_guest_moth_markdown = 'moth-markdown',
+}
+local function policy_sort(units)
+  table.sort(units, function(a, b)
+    local left, right = a.included[1], b.included[1]
+    if left[1] ~= right[1] then return left[1] < right[1] end
+    if left[2] ~= right[2] then return left[2] < right[2] end
+    return a.language < b.language
+  end)
+  return units
+end
+
+local function policy_units(parser, host_tree)
+  local units = {}
+  local function collect(child)
+    local language = policy_languages[child:lang()]
+    if language then
+      for _, tree in pairs(child:trees()) do
+        local included, content = {}, {}
+        for _, range in ipairs(tree:included_ranges(true)) do
+          included[#included + 1] = { range[3], range[6] }
+          if not injections.is_markdown_marker(child:lang(), host_tree, range) then
+            content[#content + 1] = { range[3], range[6] }
+          end
+        end
+        units[#units + 1] = { language = language, included = included, content = content }
+      end
+    end
+    for _, nested in pairs(child:children()) do
+      collect(nested)
+    end
+  end
+  collect(parser)
+  return policy_sort(units)
+end
+
+local policy = vim.json.decode(table.concat(
+  vim.fn.readfile(vim.fs.joinpath(fixtures, 'formatter-policy.json')), '\n'))
+for _, case in ipairs(policy) do
+  local lines = case.file and vim.fn.readfile(vim.fs.joinpath(fixtures, case.file))
+    or vim.split((case.source:gsub('\n$', '')), '\n', { plain = true })
+  local policy_buf = scratch('.' .. case.language, lines)
+  local policy_parser, policy_tree = parse(policy_buf, case.language == 'mtf' and 'moth_template' or 'moth')
+  eq(case.error, policy_tree:root():has_error(), case.name .. ' root error state')
+  eq(policy_sort(case.units), policy_units(policy_parser, policy_tree), case.name .. ' guest projection')
+end
+
+-- A head-only chain can nest far past the host call stack. The marker walk
+-- must stay iterative: the valid anchor keeps both original brackets and the
+-- malformed leaf stays opaque rather than joining the recovered suffix.
+for _, case in ipairs({
+  { 10000, 'title', false, { '`before ', '[', ']', ' after`' } },
+  { 2000, '[$html !:<i>Broken</i>]', true, { '`before ', '[', ' after`' } },
+}) do
+  local depth, leaf, has_error, expected = unpack(case)
+  local line = '[$md:`before [' .. ('['):rep(depth) .. leaf .. (']'):rep(depth) .. '] after`] [$html:<b>Sibling</b>]'
+  local buf = scratch('.mtf', { line })
+  local parser, tree = parse(buf, 'moth_template')
+  eq(has_error, tree:root():has_error(), 'deep nesting root error state')
+  local body
+  for _, guest in pairs(parser:children()[markdown]:trees()) do
+    local included = guest:included_ranges(true)
+    if included[1][3] == 5 then
+      body = vim.tbl_map(function(range) return line:sub(range[3] + 1, range[6]) end, included)
+    end
+  end
+  eq(expected, body, 'deep nesting Markdown projection')
+  eq({ ['<b>Sibling</b>'] = true },
+    vim.tbl_map(function() return true end, projected(buf, parser:children()[html])),
+    'deep nesting HTML projection')
+end
 
 local source = open(vim.fs.joinpath(fixtures, 'source-structure.moth'), 'moth')
 local source_parser = parse(source, 'moth')

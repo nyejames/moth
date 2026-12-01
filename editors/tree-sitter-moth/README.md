@@ -49,7 +49,7 @@ Moth and MTF share expressions, `if`/`loop` headers and one bracket construction
 
 The `construction` fields locate the original `open`, `head`, `separator`, `body` and `close`. A map has entries or `=` as its head; a formatting directive belongs to its own `construction_head` only. A live `template_body` contains ordered `template_text` and child constructions; a `listing_body` and a `note_body` contain literal balanced brackets, never live children. When a colon is present without a body node, the body is empty. A guest selector must reject errors anywhere before the colon, including recovery nodes outside the `head` field.
 
-MTF defaults unformatted bodies to Moth Markdown, including a `$supplied` guard without its own formatter. Explicit formatters override that default. A plain `$doc` template `operand` has the same editor-only Markdown default. Quoted operands remain strings.
+MTF defaults unformatted bodies to Moth Markdown, including a `$supplied` guard or `$fresh` body without its own formatter. Explicit formatters override that default. A plain `$doc` template `operand` has the same editor-only Markdown default. Quoted operands remain strings.
 
 Each current body owns one ordered range list. HTML and CSS receive only direct `template_text` intervals. CSS inline declarations use the same native grammar entry as a stylesheet. Moth Markdown also receives the authored `[]` bytes for a head-only expression anchor or `[` for an opaque child. Raw text alone cannot distinguish those kinds of gap. The runtime clips captures to content intervals, excluding every marker and Moth interpolation. Use native indices for each runtime: Web Tree-sitter uses UTF-16 indices and columns.
 

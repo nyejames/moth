@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
-const { writeFileSync } = require("node:fs");
+const { readFileSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
 const test = require("node:test");
 const { parserFixture, queriedByteRanges } = require("./tree-sitter.cjs");
 
@@ -37,11 +38,12 @@ test("numeric and quoted literal captures use original UTF-8 ranges", (t) => {
             ["string.escape", "\\n"],
             ["number.float", "-2.5e+3"],
         ]],
-        ["mon", 'value = -42,\r\ntext = "one\r\ntwo\rthree\\u{1F98B}\\t"', [
+        ["mon", 'value = -42,\r\ntext = "one\r\ntwo\rthree\\u{1F98B}\\t", missing = none', [
             ["number", "-42"],
             ["string", '"one\r\ntwo\rthree\\u{1F98B}\\t"'],
             ["string.escape", "\\u{1F98B}"],
             ["string.escape", "\\t"],
+            ["constant.builtin", "none"],
         ]],
     ];
     for (const [language, text, expected] of cases) {
@@ -104,6 +106,40 @@ test("Moth binding names and type annotations use original UTF-8 ranges", (t) =>
     ];
     const captures = captureRanges(parserFixture(t, "moth"), text);
     assert.deepEqual(captures.filter(([role]) => roles.has(role)), expected.map(([role, spelling, from]) => namedRange(source, role, spelling, from)));
+});
+
+test("mixed source gives declarations, parameters and methods distinct authored roles", (t) => {
+    const fixture = readFileSync(join(__dirname, "../../tests/fixtures/source-structure.moth"), "utf8");
+    const text = (fixture + "ContentCard as Card of String\nStatus = { Waiting, Ready }\n").replaceAll("\n", "\r\n");
+    const source = Buffer.from(text);
+    const roles = new Set([
+        "keyword.import", "keyword.type", "type.definition", "type.parameter",
+        "function.method", "function.method.call", "constant.builtin",
+    ]);
+    const expected = [
+        ["keyword.import", "as", "as drawing"],
+        ["keyword.import", "as", "as project_values"],
+        ["keyword.type", "must", "must {"],
+        ["function.method", "display", "display |This"],
+        ["type.definition", "Label", "Label ="],
+        ["constant.builtin", "none", "none |"],
+        ["type.definition", "Card", "Card type"],
+        ["keyword.type", "type", "type Content"],
+        ["type.parameter", "Content", "Content ="],
+        ["function.method", "display", "display |this"],
+        ["keyword.type", "must", "must DISPLAY_TEXT"],
+        ["keyword.type", "type", "type Item"],
+        ["type.parameter", "Item", "Item is"],
+        ["keyword.type", "is", "is DISPLAY_TEXT"],
+        ["function.method.call", "display", "display(fallback"],
+        ["constant.builtin", "none", "none\r\n"],
+        ["type.definition", "ContentCard", "ContentCard as"],
+        ["keyword.type", "as", "as Card"],
+        ["keyword.type", "of", "of String"],
+        ["type.definition", "Status", "Status ="],
+    ];
+    assert.deepEqual(captureRanges(parserFixture(t, "moth"), text).filter(([role]) => roles.has(role)),
+        expected.map(([role, spelling, context]) => namedRange(source, role, spelling, source.indexOf(context))));
 });
 
 test("Moth and MTF capture the whole note once and do not highlight its contents as live syntax", (t) => {
@@ -277,14 +313,14 @@ test("comparison operators capture the words and leave line comments separate", 
     ]);
 });
 
-test("bare producing equality does not capture a variant, but an explicit case does", (t) => {
+test("producing branches distinguish bare equality and explicit cases with arm colons", (t) => {
     const text = [
         "compare |left String?, right String?| -> String {",
         '    return if left is right then "yes" else "no"',
         "}",
         "describe |event WindowEvent| -> String {",
         "    return if event is {",
-        '        case Opened: then "open"',
+        '        case Opened if allowed([: 🦋]): then "open"',
         '        else: then "other"',
         "    }",
         "}",
@@ -294,12 +330,68 @@ test("bare producing equality does not capture a variant, but an explicit case d
     const condition = source.indexOf("if left is right");
     const branch = source.indexOf('then "yes"');
     const match = source.indexOf("if event is");
-    const captures = captureRanges(parserFixture(t, "moth"), text)
-        .filter(([role, start]) => roles.has(role) && ((start >= condition && start < branch) || start >= match));
-    assert.deepEqual(captures, [
+    const captures = captureRanges(parserFixture(t, "moth"), text);
+    assert.deepEqual(captures
+        .filter(([role, start]) => roles.has(role) && ((start >= condition && start < branch) || start >= match)), [
         namedRange(source, "operator", "is", condition),
         namedRange(source, "operator", "is", match),
         namedRange(source, "constant.enum", "Opened"),
+    ]);
+    const keywordsAndColons = new Set(["keyword.conditional", "keyword.return", "punctuation.delimiter", "punctuation.special"]);
+    assert.deepEqual(captures
+        .filter(([role]) => keywordsAndColons.has(role)), [
+        namedRange(source, "punctuation.delimiter", ","),
+        namedRange(source, "keyword.return", "return", source.indexOf("    return")),
+        namedRange(source, "keyword.conditional", "if", condition),
+        namedRange(source, "keyword.conditional", "then", branch),
+        namedRange(source, "keyword.conditional", "else", branch),
+        namedRange(source, "keyword.return", "return", source.indexOf("describe")),
+        namedRange(source, "keyword.conditional", "if", match),
+        namedRange(source, "keyword.conditional", "case", match),
+        namedRange(source, "keyword.conditional", "if", source.indexOf("if allowed")),
+        namedRange(source, "punctuation.delimiter", ":", source.indexOf("[: 🦋]")),
+        namedRange(source, "punctuation.special", ":", source.indexOf("): then")),
+        namedRange(source, "keyword.conditional", "then", match),
+        namedRange(source, "keyword.conditional", "else", match),
+        namedRange(source, "punctuation.special", ":", source.indexOf("else:")),
+        namedRange(source, "keyword.conditional", "then", source.indexOf("else:")),
+    ]);
+});
+
+test("region placement, loop control and recovery use contextual keyword ranges", (t) => {
+    const text = [
+        "prepare |caption String| -> I32, Error! {",
+        "    résumé {",
+        "        into_name String into résumé = copy caption",
+        "        count I32 = cast into_name catch then 0",
+        "        loop 0 to count by 2 |index| {",
+        "            if index is 0 { continue }",
+        "            break",
+        "        }",
+        "        return count",
+        "    }",
+        "    return! failure",
+        "}",
+    ].join("\r\n");
+    const source = Buffer.from(text);
+    const roles = new Set(["keyword", "keyword.conditional", "keyword.exception", "keyword.repeat", "keyword.return", "label"]);
+    const placement = source.indexOf("into résumé");
+    assert.deepEqual(captureRanges(parserFixture(t, "moth"), text).filter(([role]) => roles.has(role)), [
+        namedRange(source, "label", "résumé"),
+        namedRange(source, "keyword", "into", placement),
+        namedRange(source, "label", "résumé", placement),
+        namedRange(source, "keyword", "copy"),
+        namedRange(source, "keyword", "cast"),
+        namedRange(source, "keyword.exception", "catch"),
+        namedRange(source, "keyword.exception", "then"),
+        namedRange(source, "keyword.repeat", "loop"),
+        namedRange(source, "keyword.repeat", "to", source.indexOf("to count")),
+        namedRange(source, "keyword.repeat", "by"),
+        namedRange(source, "keyword.conditional", "if"),
+        namedRange(source, "keyword.repeat", "continue"),
+        namedRange(source, "keyword.repeat", "break"),
+        namedRange(source, "keyword.return", "return", source.indexOf("return count")),
+        namedRange(source, "keyword.return", "return!"),
     ]);
 });
 
@@ -372,6 +464,22 @@ test("an incomplete interpolation cannot colour a recovered HTML tag name", (t) 
     assert.deepEqual(variables(source, 0), [
         namedRange(Buffer.from(source), "variable", "still"),
         namedRange(Buffer.from(source), "variable", "keep"),
+    ]);
+});
+
+test("$escape_html captures its directive and leaves its text and interpolation separate", (t) => {
+    const fixture = readFileSync(join(__dirname, "../../tests/fixtures/mixed-templates.mtf"), "utf8").replaceAll("\n", "\r\n");
+    const body = '<b>"café" & [name]</b>';
+    const text = `${fixture}[$escape_html:${body}]`;
+    const source = Buffer.from(text);
+    const start = Buffer.byteLength(fixture);
+    const roles = new Set(["keyword.directive", "string", "variable"]);
+    assert.deepEqual(captureRanges(parserFixture(t, "mtf"), text)
+        .filter(([role, offset]) => offset >= start && roles.has(role)), [
+        namedRange(source, "keyword.directive", "$escape_html", start),
+        namedRange(source, "string", '<b>"café" & ', start),
+        namedRange(source, "variable", "name", start),
+        namedRange(source, "string", "</b>", start),
     ]);
 });
 

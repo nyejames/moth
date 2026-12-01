@@ -3,6 +3,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'moth-ts-mode)
+(require 'moth-ts-guests)
 
 (defconst moth-test--fixtures (expand-file-name "../../tests/fixtures/" (file-name-directory load-file-name)))
 (defconst moth-test--adapter (expand-file-name "../" (file-name-directory load-file-name)))
@@ -190,6 +191,90 @@
       (should (memq sibling (moth-test--parsers 'moth-guest-moth-markdown)))
       (should (equal (moth-test--texts sibling) '("**Sibling**")))
       (should-not (treesit-query-capture first '((code_span) @code))))))
+
+;;; Shared formatter policy
+;;
+;; JavaScript and Neovim check the same half-open UTF-8 intervals. Included
+;; ranges retain parser markers, while content alone can carry colour.
+
+(defconst moth-test--policy-languages
+  '((moth-guest-html . "html") (moth-guest-css . "css")
+    (moth-guest-moth-markdown . "moth-markdown")))
+
+(defconst moth-test--policy-cases
+  (json-parse-string
+   (with-temp-buffer
+     (insert-file-contents (expand-file-name "formatter-policy.json" moth-test--fixtures))
+     (buffer-string))
+   :array-type 'list :object-type 'hash-table :false-object nil :null-object nil))
+
+(defun moth-test--byte-span (range)
+  "Return RANGE as a zero-based UTF-8 byte interval."
+  (list (1- (position-bytes (car range))) (1- (position-bytes (cdr range)))))
+
+(defun moth-test--policy-sort (units)
+  "Order UNITS by first interval so hosts agree without a traversal order."
+  (sort units
+        (lambda (a b)
+          (let ((left (car (nth 1 a))) (right (car (nth 1 b))))
+            (cond ((/= (car left) (car right)) (< (car left) (car right)))
+                  ((/= (cadr left) (cadr right)) (< (cadr left) (cadr right)))
+                  (t (string< (car a) (car b))))))))
+
+(defun moth-test--policy-units ()
+  "Return the projected guest units in the fixture's canonical order."
+  (let (units)
+    (maphash
+     (lambda (parser entry)
+       (when-let* ((name (alist-get (treesit-parser-language parser) moth-test--policy-languages)))
+         (push (list name
+                     (mapcar #'moth-test--byte-span (moth-ts--guest-included entry))
+                     (mapcar #'moth-test--byte-span (append (moth-ts--guest-content entry) nil)))
+               units)))
+     moth-ts--guest-entries)
+    (moth-test--policy-sort units)))
+
+(ert-deftest moth-ts-formatter-policy-matches-shared-fixture ()
+  (dolist (case moth-test--policy-cases)
+    (with-temp-buffer
+      (if-let* ((file (gethash "file" case)))
+          (insert-file-contents (expand-file-name file moth-test--fixtures))
+        (insert (gethash "source" case)))
+      (pcase (gethash "language" case)
+        ("mtf" (moth-template-ts-mode))
+        ("moth" (moth-ts-mode)))
+      (moth-ts--update-guests)
+      (let ((name (gethash "name" case))
+            (expected (moth-test--policy-sort
+                       (mapcar (lambda (unit)
+                                 (list (gethash "language" unit)
+                                       (gethash "included" unit)
+                                       (gethash "content" unit)))
+                               (gethash "units" case))))
+            (error (treesit-node-check (treesit-parser-root-node treesit-primary-parser) 'has-error)))
+        ;; Include the case name so a failure names the divergent witness.
+        (should (equal (list name (gethash "error" case)) (list name (and error t))))
+        (should (equal (cons name expected) (cons name (moth-test--policy-units))))))))
+
+(ert-deftest moth-ts-deep-head-nesting-stays-iterative ()
+  ;; A head-only chain can nest far past the host call stack. Both marker walks
+  ;; must stay iterative: the valid anchor keeps both original brackets and the
+  ;; malformed leaf stays opaque rather than joining the recovered suffix.
+  (pcase-dolist (`(,depth ,leaf ,has-error ,expected)
+                 '((10000 "title" nil ("`before " "[" "]" " after`"))
+                   (2000 "[$html !:<i>Broken</i>]" t ("`before " "[" " after`"))))
+    (with-temp-buffer
+      (insert (format "[$md:`before [%s%s%s] after`] [$html:<b>Sibling</b>]"
+                      (make-string depth ?\[) leaf (make-string depth ?\])))
+      (moth-template-ts-mode)
+      (moth-ts--update-guests)
+      (should (eq has-error
+                  (treesit-node-check (treesit-parser-root-node treesit-primary-parser) 'has-error)))
+      (let ((body (moth-test--body 'moth-guest-moth-markdown "`before ")))
+        (should body)
+        (should (equal (moth-test--texts body) expected)))
+      (should (equal (mapcar #'moth-test--texts (moth-test--parsers 'moth-guest-html))
+                     '(("<b>Sibling</b>")))))))
 
 (ert-deftest moth-ts-native-ranges-after-visited-crlf-and-astral-text ()
   (let ((file (make-temp-file "moth-crlf-" nil ".mtf")) buffer)

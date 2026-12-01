@@ -74,7 +74,9 @@ async function runtimeSource(t) {
 function trackTrees(id, parser, counts) {
     const parse = parser.parse.bind(parser);
     parser.parse = (source, old, options) => {
-        counts.parses++;
+        if (id === registry.markdown.companion) counts.inlineParses++;
+        else if (options?.includedRanges) counts.guestParses++;
+        else counts.rootParses++;
         counts.observeParse?.(id, options?.includedRanges);
         if (old) counts.reused.set(id, (counts.reused.get(id) ?? 0) + 1);
         const tree = parse(source, old, options);
@@ -106,6 +108,11 @@ async function loadAssets(t, counts) {
         const parser = trackTrees(id, new Parser().setLanguage(language), counts);
         t.after(() => parser.delete());
         const query = new Query(language, readFileSync(queryPath, "utf8"));
+        const captures = query.captures.bind(query);
+        query.captures = (root, options) => {
+            counts.captureQueries++;
+            return captures(root, options);
+        };
         t.after(() => query.delete());
         assets.set(id, { parser, query, native, language });
     }
@@ -191,12 +198,47 @@ function oneEdit(source, spelling, replacement) {
     }];
 }
 
+function measureUpdate(counts, session, root, source, edits) {
+    const { guestParses, inlineParses, captureQueries } = counts;
+    const start = performance.now();
+    const units = [...guestUnits(root.rootNode)];
+    const discovered = performance.now();
+    const result = session.update(units, source, edits);
+    return {
+        result,
+        work: [counts.guestParses - guestParses, counts.captureQueries - captureQueries,
+            counts.inlineParses - inlineParses, units.filter(({ tree }) => tree).length],
+        discoveryMs: discovered - start,
+        updateMs: performance.now() - discovered,
+    };
+}
+
 test("pinned parser inventory and mixed-range edits agree on actual native and Wasm trees", async (t) => {
     assert.ok(["darwin", "linux"].includes(process.platform), "The native guest parity gate needs macOS or Linux.");
-    const counts = { live: new Set(), parses: 0, reused: new Map() };
+    const counts = { live: new Set(), rootParses: 0, guestParses: 0, inlineParses: 0, captureQueries: 0, reused: new Map() };
     const assets = await loadAssets(t, counts);
     const probe = nativeProbe(t, await runtimeSource(t));
     const host = assets.get("mtf");
+    await t.test("guest selection agrees with the shared formatter policy byte intervals", () => {
+        // Neovim and Emacs check the same half-open UTF-8 intervals. Included
+        // ranges retain parser markers, while content alone can carry colour.
+        const cases = JSON.parse(readFileSync(path.join(fixtures, "formatter-policy.json"), "utf8"));
+        for (const { name, language, file, source: authored, error, units } of cases) {
+            const source = file ? readFileSync(path.join(fixtures, file), "utf8") : authored;
+            const tree = assets.get(language).parser.parse(source);
+            try {
+                const root = tree.rootNode;
+                const span = ({ startIndex, endIndex }) => [bytesAt(source, startIndex), bytesAt(source, endIndex)];
+                assert.equal(root.hasError, error, name);
+                assert.deepEqual([...guestUnits(root)].map(({ language, includedRanges, contentRanges }) => ({
+                    language,
+                    included: includedRanges.map(span),
+                    content: contentRanges.map(span),
+                })), units, name);
+            } finally { tree.delete(); }
+        }
+    });
+
     await t.test("every literal alias selects a tested guest or explicit plain text", () => {
         const source = readFileSync(path.join(fixtures, "code-listings.mtf"), "utf8").replaceAll("\n", "\r\n");
         const root = host.parser.parse(source);
@@ -296,6 +338,9 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
             } finally { txtSession.delete(); txtRoot.delete(); }
             const generic = result.units.find(({ language }) => language === "generic");
             assert.deepEqual(relativeCaptures(result, generic), [["markup.raw", 0, "generic [42]".length]]);
+            const { result: repeated, work } = measureUpdate(counts, session, root, source, []);
+            assert.deepEqual(work, [0, 0, 0, result.units.filter(({ tree }) => tree).length]);
+            assert.deepEqual(concreteSnapshot(repeated), concreteSnapshot(result));
         } finally { session.delete(); root.delete(); }
     });
 
@@ -308,7 +353,8 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
         const root = host.parser.parse(source);
         const session = new GuestSession(partial);
         try {
-            const snapshot = session.update([...guestUnits(root.rootNode)], source);
+            const { result: snapshot, work } = measureUpdate(counts, session, root, source);
+            assert.deepEqual(work, [3, 3, 0, 3]);
             assert.deepEqual(snapshot.missing.map(({ language }) => language), ["html", registry.markdown.companion]);
             for (const { language, reason } of snapshot.missing) {
                 assert.ok(reason.includes(language));
@@ -319,6 +365,11 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
             assert.ok(snapshot.captures.some(({ language, name }) => language === "css" && name === "property"));
             assert.deepEqual(host.query.captures(root.rootNode).filter(({ name }) => name === "variable")
                 .map(({ node }) => node.text), ["still", "live"]);
+            partial.set(registry.markdown.companion, assets.get(registry.markdown.companion));
+            const { result: recovered, work: recoveryWork } = measureUpdate(counts, session, root, source, []);
+            assert.deepEqual(recoveryWork, [1, 3, 2, 3]);
+            assert.deepEqual(recovered.missing.map(({ language }) => language), ["html"]);
+            assert.ok(recovered.captures.some(({ name }) => name === "text.literal"));
         } finally { session.delete(); root.delete(); }
     });
 
@@ -461,13 +512,13 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
         const original = readFileSync(path.join(fixtures, "mixed-templates.mtf"), "utf8").replaceAll("\n", "\r\n");
         const child = '[$md:**Details** @#article-details @./details (Read details)]';
         const operations = [
-            [["[keep]", "[keep"]], [["[keep</footer>", "[keep]</footer>"]],
-            [["$html:<aside", "$raw:<aside"]], [["$raw:<aside", "$html:<aside"]],
-            [["Independent", "Indépendant 🦋"], ["class_name", "class_名"]],
-            [[child, ""], ["Before 🦋", "Before\r\n🦋"]],
-            [["</h2></article>", `</h2>${child}</article>`], ["Before\r\n🦋", "Before 🦋"]],
-            [["$html:<footer", "$ht:<footer"]], [["$ht:<footer", "$html:<footer"]],
-            [["Indépendant 🦋", "Independent"], ["class_名", "class_name"]],
+            [0, ["[keep]", "[keep"]], [0, ["[keep</footer>", "[keep]</footer>"]],
+            [4, ["$html:<aside", "$raw:<aside"]], [4, ["$raw:<aside", "$html:<aside"]],
+            [6, ["Independent", "Indépendant 🦋"], ["class_name", "class_名"]],
+            [6, [child, ""], ["Before 🦋", "Before\r\n🦋"]],
+            [5, ["</h2></article>", `</h2>${child}</article>`], ["Before\r\n🦋", "Before 🦋"]],
+            [0, ["$html:<footer", "$ht:<footer"]], [0, ["$ht:<footer", "$html:<footer"]],
+            [6, ["Indépendant 🦋", "Independent"], ["class_名", "class_name"]],
         ];
         const incremental = new GuestSession(assets);
         const fresh = new GuestSession(assets);
@@ -533,7 +584,7 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
                 assert.match(probe(html.native, registry.html.symbol, source, firstChunk).tree, /\(ERROR\b/);
                 assert.equal(article.tree.rootNode.hasError, false);
             } finally { abandoned.delete(); }
-            for (const operation of operations) {
+            for (const [expectedReuses, ...operation] of operations) {
                 const oldGuestTrees = current.units.flatMap(({ tree }) => tree ? [tree] : []);
                 const edits = [];
                 for (const [before, after] of operation) {
@@ -547,56 +598,135 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
                 oldRoot.delete();
                 const reused = counts.reused.get("html") ?? 0;
                 current = compare(edits);
-                assert.ok(counts.reused.get("html") > reused, "a surviving HTML body was not reparsed incrementally");
-                assert.ok(oldGuestTrees.every((tree) => !counts.live.has(tree)), "previous guest snapshot was retained after replay");
+                assert.equal((counts.reused.get("html") ?? 0) - reused, expectedReuses, JSON.stringify(operation));
+                const retained = new Set(current.units.flatMap(({ tree }) => tree ? [tree] : []));
+                for (const tree of oldGuestTrees) assert.equal(counts.live.has(tree), retained.has(tree));
+                assert.equal(counts.live.size, 1 + retained.size + current.units.filter(({ tree }) => tree).length);
             }
             assert.equal(source, original);
         } finally { incremental.delete(); fresh.delete(); root.delete(); }
     });
 
     await t.test("a failed guest query releases old and partial new trees", () => {
-        const source = '[$md:**heading**][$html:<b>guest</b>]';
+        const source = '[$md:**heading**][$css:color: red;][$html:<b>guest</b>]';
         const root = host.parser.parse(source);
+        const [next, edit] = oneEdit(source, "red", "tan");
+        const editedRoot = host.parser.parse(next);
         const baseline = counts.live.size;
         const partial = new Map(assets);
         const session = new GuestSession(partial);
         try {
-            // Each update owns its selected units and attaches only this update's trees.
-            const select = () => [...guestUnits(root.rootNode)];
-            assert.equal(session.update(select(), source).missing.length, 0);
+            const initial = session.update([...guestUnits(root.rootNode)], source);
+            assert.deepEqual(initial.missing, []);
+            const heading = initial.units.find(({ body }) => body.text === "**heading**");
+            assert.ok(heading?.tree);
             const html = partial.get("html");
             const expected = Error("injected guest query failure");
-            partial.set("html", { ...html, query: { captures() { throw expected; } } });
-            assert.throws(() => session.update(select(), source, []), (error) => error === expected);
+            partial.set("html", { ...html, query: { captures() {
+                counts.captureQueries++;
+                assert.ok(counts.live.has(heading.tree), "failure did not exercise a retained sibling");
+                throw expected;
+            } } });
+            const selected = [...guestUnits(editedRoot.rootNode)];
+            const { guestParses, captureQueries } = counts;
+            assert.throws(() => session.update(selected, next, [edit]), (error) => error === expected);
+            assert.equal(counts.guestParses - guestParses, 3, "the heading sibling should not be reparsed");
+            assert.equal(counts.captureQueries - captureQueries, 3, "the heading sibling should not be queried");
+            assert.ok(selected.every(({ tree }) => tree === undefined), "failed update published a partial selection");
             assert.equal(counts.live.size, baseline, "failed query retained stale or partial guest trees");
             partial.set("html", html);
-            const recovered = session.update(select(), source);
+            const recovered = session.update([...guestUnits(root.rootNode)], source);
             assert.deepEqual(recovered.captures.filter(({ name }) => name === "tag").map(({ range }) =>
                 source.slice(range.startIndex, range.endIndex)), ["b", "b"]);
-        } finally { session.delete(); root.delete(); }
+        } finally { session.delete(); root.delete(); editedRoot.delete(); }
     });
 
-    await t.test("reusing the actual parsers releases every tree after a scaled mixed input", (t) => {
-        const body = readFileSync(path.join(fixtures, "mixed-templates.mtf"), "utf8");
-        const source = body.repeat(8);
-        const parsers = assets.size;
-        const initialParses = counts.parses;
-        const start = performance.now();
-        const root = host.parser.parse(source);
-        const rootTime = performance.now() - start;
-        const session = new GuestSession(assets);
-        try {
-            const snapshot = session.update([...guestUnits(root.rootNode)], source);
-            const elapsed = performance.now() - start;
-            assert.equal(root.rootNode.hasError, false, root.rootNode.toString());
-            assert.deepEqual(snapshot.missing, []);
-            assert.equal(snapshot.captures.filter(({ name, range }) => name === "attribute" &&
-                source.slice(range.startIndex, range.endIndex) === "aria-label").length, 8);
-            t.diagnostic(`${Buffer.byteLength(source)} bytes; ${parsers} reusable parsers; ${counts.parses - initialParses} actual parses; ` +
-                `${snapshot.captures.length} clipped captures; root ${rootTime.toFixed(2)} ms, root+guests+queries ${elapsed.toFixed(2)} ms; ` +
-                `${counts.live.size} live trees before cleanup, ${[...counts.reused].filter(([id]) => id !== "mtf")
-                    .reduce((sum, [, count]) => sum + count, 0)} cumulative guest reuse calls`);
-        } finally { session.delete(); root.delete(); }
-        assert.equal(counts.live.size, 0, "guest and root trees leaked");
+    await t.test("deep grouped heads distinguish expression markers from opaque recovery", () => {
+        for (const [leaf, markerText] of [["title", "[]"], ["[$html !:<i>broken</i>]", "["]]) {
+            const source = '[$md:`before [' + '[('.repeat(10_000) + leaf + ')]'.repeat(10_000) +
+                '] after`] [$html:<b>Sibling</b>]';
+            const root = host.parser.parse(source);
+            try {
+                assert.equal(root.rootNode.hasError, markerText !== "[]");
+                const units = [...guestUnits(root.rootNode)];
+                const markdown = units.find(({ body }) => body.type === "template_body");
+                const html = units.filter(({ language }) => language === "html");
+                assert.deepEqual(html.map(({ body }) => body.text), ["<b>Sibling</b>"]);
+                const marker = markdown.includedRanges.filter((range) => !markdown.contentRanges.includes(range));
+                assert.equal(marker.map(({ startIndex, endIndex }) => source.slice(startIndex, endIndex)).join(""), markerText);
+            } finally { root.delete(); }
+        }
+    });
+
+    await t.test("only affected guests reparse or query across a scaled Moth document", (t) => {
+        const parser = assets.get("moth").parser;
+        const totalReuses = () => [...counts.reused.values()].reduce((total, count) => total + count, 0);
+        for (const size of [0, 1, 16, 64, 256]) {
+            const declarations = [];
+            for (let index = 0; index < (size || 256); ++index) {
+                const slot = index % 8;
+                const binding = `body_${index} = `;
+                if (!size) declarations.push(binding + index);
+                else if (slot === 4) {
+                    // The parent and nested Markdown child occupy two guest slots.
+                    declarations.push(binding + "[$md:**Details** [$md:*Read more*]]");
+                    ++index;
+                } else if (slot >= 6) declarations.push(binding + "[$css: b { margin: 0 }]");
+                else declarations.push(binding + '[$html:<b aria-label="Welcome">Contenu 🦋 [user]</b>]');
+            }
+            const source = ["-- start", ...declarations, "outside = true", ""].join("\r\n");
+            const session = new GuestSession(assets);
+            const fresh = new GuestSession(assets);
+            const rootParses = counts.rootParses;
+            const root = parser.parse(source);
+            try {
+                assert.equal(root.rootNode.hasError, false);
+                const initial = measureUpdate(counts, session, root, source);
+                assert.deepEqual(initial.work, [size, size, 0, size]);
+                assert.equal(counts.rootParses - rootParses, 1);
+                const authored = (role, text) => initial.result.captures.filter(({ name, range }) =>
+                    name === role && source.slice(range.startIndex, range.endIndex) === text).length;
+                assert.equal(authored("attribute", "aria-label"), size === 1 ? 1 : size / 2);
+                assert.equal(authored("markup.strong", "Details"), Math.floor(size / 8));
+                assert.equal(authored("markup.italic", "Read more"), Math.floor(size / 8));
+                assert.equal(authored("property", "margin"), Math.floor(size / 8) * 2);
+                const cases = [
+                    ["identical", "", "", 0, size],
+                    ["unrelated source", "outside = true", "outside = none", 0, size],
+                ];
+                if (size) cases.push(
+                    ["inside one body", "Contenu", "Heading", 1, size],
+                    ["inside an interpolation", "[user]", "[name]", 1, size],
+                    ["same-width edit before a range", "start", "     ", 0, size],
+                    ["edit before a range changes the row only", "start", "    \n", size, size],
+                    ["shift before all bodies", "start", "later start", size, size],
+                    ["formatter change", "$html:", "$raw :", 0, size - 1],
+                );
+                for (const [label, before, after, parsed, retained] of cases) {
+                    // Seed each replay from the original source. Build a new root
+                    // even for identical text to check capture ownership.
+                    const original = measureUpdate(counts, session, root, source);
+                    const [next, edit] = before ? oneEdit(source, before, after) : [source];
+                    const nextRoot = parser.parse(next);
+                    try {
+                        const reused = totalReuses();
+                        const current = measureUpdate(counts, session, nextRoot, next, edit ? [edit] : []);
+                        assert.deepEqual(current.work, [parsed, parsed, 0, retained], `${size}: ${label}`);
+                        assert.equal(totalReuses() - reused, parsed, label);
+                        assert.equal(counts.live.size, 2 + retained, `${size}: ${label} leaked trees`);
+                        assert.ok(current.result.captures.every(({ body }) => body.tree === nextRoot), label);
+                        const previous = new Set(original.result.units.map(({ tree }) => tree));
+                        assert.equal(current.result.units.filter(({ tree }) => tree && previous.has(tree)).length,
+                            retained - parsed, label);
+                        const reference = fresh.update([...guestUnits(nextRoot.rootNode)], next);
+                        assert.deepEqual(concreteSnapshot(current.result), concreteSnapshot(reference), `${size}: ${label}`);
+                        fresh.delete();
+                        t.diagnostic(`${size} bodies, ${label}: ${parsed} parses and queries, ${retained} live guest trees, ` +
+                            `discovery ${current.discoveryMs.toFixed(2)} ms, update ${current.updateMs.toFixed(2)} ms`);
+                    } finally { nextRoot.delete(); }
+                }
+            } finally { session.delete(); fresh.delete(); root.delete(); }
+            assert.equal(counts.live.size, 0, "guest and root trees leaked");
+        }
     });
 });

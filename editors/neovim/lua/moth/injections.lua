@@ -50,9 +50,10 @@ local function body_allowed(body, mode)
     if head:type() ~= 'construction_head' or field(head, 'formatter') then
       return false
     end
+    -- Supplied guards and fresh children change composition, not formatting.
     for child in head:iter_children() do
       local kind = child:type()
-      if kind:match('_directive$') and kind ~= 'supplied_directive' then
+      if kind:match('_directive$') and kind ~= 'supplied_directive' and kind ~= 'fresh_directive' then
         return false
       end
     end
@@ -61,31 +62,45 @@ local function body_allowed(body, mode)
 end
 
 local function expression_close(node)
-  if not delimiter(field(node, 'open'), '[') or field(node, 'separator') or field(node, 'body') then
-    return nil
-  end
-  local close = field(node, 'close')
-  local head = field(node, 'head')
-  if not delimiter(close, ']') or not head or head:type() ~= 'construction_head' or not clean_prefix(node, close) then
-    return nil
-  end
-  local has_expression = false
-  for child in head:iter_children() do
-    if child:named() and not child:extra() then
-      local kind = child:type()
-      if kind:match('_directive$') or kind == 'if_header' or kind == 'loop_header' then
-        return nil
+  local pending = { node }
+  local first_close
+  -- Authored head-only constructions can nest past the host call stack.
+  while #pending > 0 do
+    node = pending[#pending]
+    pending[#pending] = nil
+    local close = field(node, 'close')
+    local head = field(node, 'head')
+    if not delimiter(field(node, 'open'), '[') or not delimiter(close, ']')
+      or field(node, 'separator') or field(node, 'body')
+      or not head or head:type() ~= 'construction_head' or not clean_prefix(node, close)
+    then
+      return nil
+    end
+    first_close = first_close or close
+    local has_expression = false
+    for child in head:iter_children() do
+      if child:named() and not child:extra() then
+        local kind = child:type()
+        if kind:match('_directive$') or kind == 'if_header' or kind == 'loop_header' then
+          return nil
+        end
+        while child and child:type() == 'grouped_expression' do
+          child = field(child, 'value')
+        end
+        if not child then
+          return nil
+        end
+        if child:type() == 'construction' then
+          pending[#pending + 1] = child
+        end
+        has_expression = true
       end
-      while child and child:type() == 'grouped_expression' do
-        child = field(child, 'value')
-      end
-      if not child or (child:type() == 'construction' and not expression_close(child)) then
-        return nil
-      end
-      has_expression = true
+    end
+    if not has_expression then
+      return nil
     end
   end
-  return has_expression and close or nil
+  return first_close
 end
 
 local function projected_nodes(body, mode)
