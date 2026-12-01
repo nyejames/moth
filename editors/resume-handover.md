@@ -1,5 +1,59 @@
 # Editor support: resume handover
 
+## Current closeout review - 41da606857
+
+This section supersedes the work queue below. The original R01-R10 review is historical evidence, not a list to execute again. Read the Resume R2-R6 sections and final review in [pre-activation-progress.md](pre-activation-progress.md) first. The prior agent qualified the final implementation in a clean clone. This follow-up is a source review of that pushed tree, not a new executable qualification. No production changes were made in the review commit. Independent subagents and the pinned native/editor toolchains were unavailable to this reviewer.
+
+The lead accepts Zed's upstream paint clipping defect as non-blocking for preparation and intends to pursue its upstream patch separately. The named TextMate limitations are also accepted. Linux, Windows, Code web and remote qualification are deferred. Do not reopen those items, pursue publication, or change the support claim. Keep stock Zed's exact remaining limitations visible. Neither a completed preparation branch nor an accepted host limitation establishes full V1 or compiler parity.
+
+Perform one bounded closeout. Keep all changes in editors/. Use the current AGENTS.md routes, redundancy/performance and correctness checklists and the existing phase evidence ledger. Do not start another general refactor or change compiler, codec, root documentation, CI or main roadmap. The retained ABI 14 decision, scanner and conservative guest reuse have measured evidence. In particular, the incremental relexing regression is attributed to Tree-sitter's reuse rule rather than the scanner. Do not re-run failed ABI/scanner experiments without a changed upstream prerequisite. Retain the measured guest cache cost and SQL asset cost as known tradeoffs.
+
+### C01 - Close ordinary reference highlighting gaps
+
+**Observed capture gap.** `tree-sitter-moth/query-src/expression-highlights.scm` classifies calls, member names, choice forms and provider paths. `template-highlights.scm:2-8` gives a neutral variable capture only to a single, complete identifier interpolation. `moth-highlights.scm` covers declaration names and some contextual roles but not ordinary value reads. The actual shared expression grammar (`common/expressions.js:85-157`) uses identifier leaves for binary operands, grouped values, receivers and qualified selections. Thus a valid name in `[theme + 1]` or `[(theme)]` can have no Moth identifier capture while `[theme]` does. The previous Zed patch witness explicitly observed these gaps. A bare qualified value's selected identifier and ordinary source binding/return value references also lack a general authored role.
+
+Use a neutral syntactic reference capture for proven code positions, not inferred mutability, type or symbol resolution. Add compact shared patterns for expression contexts and the necessary root-only value contexts. Consider a small existing CST distinction only if it genuinely simplifies the queries without destabilising the grammar. Do not apply a blanket identifier capture that colours recovered HTML tag names or overrides declaration, trait, type, parameter, field, constructor and call roles. Preserve the existing malformed-interpolation regression in `tests/captures.test.cjs`. Check actual capture precedence in all four hosts. This fixes ordinary highlighting, not the upstream Zed clipping algorithm; the latter remains accepted and external.
+
+**Gate:** exact UTF-8 ranges for simple, grouped, arithmetic, member-receiver, qualified and argument expressions, and ordinary source reads, with corresponding declaration and malformed controls. Verify native/Wasm captures and installed editor rendering on the same mixed witness. Do not modify semantic meaning or add an LSP.
+
+### C02 - Make generated query freshness an explicit packaging invariant
+
+**Observed workflow gap.** `tree-sitter-moth/scripts/grammar.cjs:20-39` checks authored fragments against materialised queries when testing or regenerates them when generating. `scripts/build.cjs` builds and assembles the already-generated query files. `vscode/scripts/stage-assets.cjs:10-28` runs the Wasm builder and copies that output into dist; it does not run the grammar query freshness check. The native asset stamp likewise binds materialised query bytes, not the authored fragments. Consequently a change to query-src followed only by the VS Code build can package the old query even though its build and integrity checks pass. This is not evidence that the validated snapshot contained stale output.
+
+Reuse the existing materialisation check at the packaging/build boundary where appropriate, including native installation if the same check is cheap. Do not implement another query manifest or run a full parser generation for every TypeScript-only edit. Retain the deliberate rule that generated C and node metadata are compiled inputs. Document the exact regenerate-before-build requirement for grammar source changes. A selected-commit Zed projection must check its own inputs, not dirty working-tree queries. Prefer a simple non-mutating drift check; if extending that check to Zed would introduce unnecessary ownership, rely on the selected committed snapshot and its qualification evidence.
+
+**Gate:** mutate an authored highlight fragment in a scratch checkout without regenerating; the relevant full build must fail with the existing regeneration remedy, or explicitly require and enforce the existing generation step. Regenerate and demonstrate correct packaged query bytes. Keep the type-only Code build fast and unchanged. Preserve native stamps, deterministic source generation and installed package tests.
+
+### C03 - Remove production paths that only support inspection tests
+
+**Observed cleanup candidates.** `neovim/lua/moth/init.lua:191-229` defines a recursive `language_at` and exported `active_language`, which perform range inspection and a scoped parse. The inspected consumer is `neovim/tests/integration.lua`; the plugin's native highlighting/structure paths do not call it. `neovim/lua/moth/injections.lua` exports `is_markdown_marker` for this inspection path. `emacs/moth-ts-guests.el:456-462` exposes a private content-ranges wrapper that refreshes guests and converts the existing range vector to a list; its inspected caller is an ERT assertion. Search the entire current tree and documentation before removing either, including any supported public interface.
+
+If they have no real production consumer, move only the necessary inspection into the owning tests or use native range APIs directly. Keep the actual native language-at-point function in Emacs and the shared production projection/range logic. The test must still check real installed host trees and paint; do not replace it with a duplicate implementation which merely restates an expected result. Deletion or relocation is enough. Do not add an inspection API framework.
+
+A related small repeated-work cleanup: `emacs/moth-ts-font.el:150-162` invokes the generic-listing classifier for every listing body even though only an operand-less code directive can receive that face. The Neovim and Zed generic-listing queries already narrow to `code_directive !operand`. Narrow Emacs's query to the same structural candidate and keep the existing validity check if needed for recovered heads. Verify no changes to explicit, unknown, computed, generic or malformed listing colours. Reject this cleanup if it removes necessary recovery behaviour.
+
+**Gate:** no lost native render/range or lifecycle assertions, no new runtime helper solely for tests, and a smaller production surface. Use the documented native and shared gates.
+
+### C04 - Keep qualification failure handling bounded and reproducible
+
+**Observed harness gap.** `vscode/scripts/test-host.cjs:17-34` sets a 60-second timeout, sends one termination signal, then waits for exit indefinitely if the owned process does not respond. The installed test already experienced a host which completed assertions but did not quit. The install invocation at line 83 is also synchronous without a timeout. The correct result receipt must remain mandatory.
+
+Make the private automated host timeout actually bounded, using only the process it started and its private-profile lifecycle. Use a short bounded termination grace and force termination if necessary. Ensure timers and resources are cleaned up on all completion/error paths. Give the install command an explicit bounded failure too if applicable. Preserve useful failure logs, private-profile isolation and the manual launch's distinct lifetime. No process-wide kill, arbitrary increase of the timeout or acceptance of a receipt without host completion. A small controlled child-process witness can test the unresponsive case without launching an actual editor. Keep the solution local to the existing launcher.
+
+The new Emacs GUI evidence was produced with a temporary script. Ensure the persistent README/qualification ledger describes a repeatable manual GUI check with exact fixture and assertions. Reuse the existing batch/terminal tests. Do not commit scratch logs, benchmark data, private profiles, temporary clones or build artifacts, and do not reconstruct deleted scratch files merely to preserve them. Zed's ordinary graphical install, editing and theme checks can still be done locally if the host is available. Record only actual observations and leave the accepted upstream clipping failure open as non-blocking.
+
+### C05 - Resolve preparation status and stop
+
+The latest `roadmap.md` status, M1/M3 exit wording, `zed/README.md` heading and the ledger's activation handoff still treat a released Zed clipping fix as a blocking condition. Update the current status and gate interpretation to reflect the lead's explicit decision. Preserve the historical measurements, R09 upstream witness and accepted TextMate restrictions. Record deferred platforms and hosts without implying that they passed. The external upstream patch/submission material is separate from this branch. Do not reconstruct or submit it here.
+
+Distinguish preparation-complete, activation-ready, integrated merge-ready and release-qualified. The delivered syntax/codec differential checks, CSS compiler mode parity, named recovery witnesses, final compiler lexical alignment and M5 compiler tooling remain separate activation work. Snippets and more expressive context-aware editing remain unimplemented or conservative; retain them as later milestones rather than adding four speculative editor frameworks in closeout. A formal merge still needs the normal integrated repository gates and lead approval.
+
+Run the applicable targeted gates after each C item, then the clean-checkout macOS shared/native/Code/Zed qualification from the existing ledger. Recheck exact bytes, regenerated files, PR scope and isolated host behavior. Record dispositions and actual commands/results in the ledger. Use independent review where available. If a finding is disproved, close it with evidence rather than adding unnecessary code. Do not reopen measured rejected approaches, defer new feature work and stop once the bounded improvements and current gate wording are verified.
+
+---
+
+## Historical resume review (R01-R10)
+
 Review baseline: `5918cc7c87b0a68ae79cbb77e72e9ea14e4b5d4e` on `editor-support`, PR #57.
 
 ## Mandate
