@@ -236,7 +236,7 @@ Work resumed from [the handover](resume-handover.md) at `699d2c04f6576c53ead6c3f
   - Markdown list, blockquote or indented continuations, and fences that touch `]`
   - unclosed TOML triple strings
 
-  The same happens for single-line literal `$code "html"` and `$code "css"` listings, unquoted `class=pre[name]post`, and TOML `#` or JavaScript `//` comments before `]`. The README names them. The Code gate stays open until the lead accepts these limits.
+  The same happens for single-line literal `$code "html"` and `$code "css"` listings, unquoted `class=pre[name]post`, and TOML `#` or JavaScript `//` comments before `]`. The README names them. The lead accepted these limits, which closes the Code TextMate gate.
 - **R08 rules:** The direct `template-code-*` paths stay. Removing them dropped JavaScript styling for `[$code"javascript":…]` and the head and embedded scopes on spaced and wrapped heads, while cutting warm medians over 50 passes only from 203 to 179 ms for Moth and from 181 to 174 ms for MTF. A drift test ties registry aliases to the head alternatives, `template-body-code-*` content scopes and `embeddedLanguages` in both roots. Mutating an alias or content scope fails it.
 - **R08 size:** Moth's TextMate grammar went from 200 to 210 matching rules and from 80,080 to 84,391 bytes. Handwritten changes are +327/−75 lines, of which +154/−37 is tests. The vendored TOML grammar and licence add 9,217 and 1,355 bytes.
 - **R08 validation:** The tree without this ledger entry is `675b98960d62ec6b7797cda303cd6af0d450c56d`. It passed:
@@ -248,13 +248,30 @@ Work resumed from [the handover](resume-handover.md) at `699d2c04f6576c53ead6c3f
 - **R09 cause:** Zed v1.30.2 (`610ea4b8de1c6e887f03563f067278002f41256e`) is still the stable release, and the same code is on main. Paint uses `capture.node.byte_range()` in `flattened_highlight_regions` and `BufferChunks`, even though the syntax map records the layer's included ranges. Moth's own captures hide this whenever they cover every byte of the hole, as in `pré[theme]fix`.
 - **R09 witness:** `[$html:<p data-theme="pré[theme + 1]fix" title="a[(theme)]b">x</p>]`, where Moth doesn't capture `theme`. Stock 1.30.2 painted both `theme` words in the HTML string colour. A local patched build painted them in the default foreground and kept `pré`, `fix`, `a` and `b` green. The lead's screenshots of both private-profile windows confirm this.
 - **R09 patch, not submitted:** the patch is +154/−32. It gives each capture a paint range clipped to the included ranges, and the iterator, paint paths and highlight inspector consume it. The new ERB→HTML regression fails on stock (`3..25`) and passes with the patch (`3..9`, `19..25`). All 39 `syntax_map` tests pass. The local build used Zed's runtime-shader feature because the Xcode Metal toolchain is absent. It was not signed or packaged, and its 9.4 GiB target directory was deleted afterwards.
-- **R09 decision request:** submit the issue and patch upstream, or wait for an upstream fix. The Zed gate stays blocked.
+- **R09 decision:** the lead will submit upstream later, from a local submission guide containing the patch, evidence and suggested PR text. The Zed gate stays blocked until a fixed Zed is released.
 - **R09 remaining items:** These need a host change or a later grammar fact:
   - `@injection.host` grouping still has the 64-match limit within a body.
   - Zed offers only `has-parent?` predicates, so it can't reject invalid descendant heads.
   - Standard Markdown continuation prefixes need either a query or grammar node that excludes `block_continuation` [INFERENCE] or host range subtraction.
 
   Graphical install through Zed's command, theme switching and command checks were not run.
+
+## Resume R4 - Grammar efficiency
+
+- **R03 cause:** Tree-sitter's keyword-capture reuse rule causes the locality regression. The scanner is not the cause. At 964 rows, setup, incremental and fresh medians went from 2.072, 0.249 and 1.986 ms at Phase 0 to 4.739, 1.077 and 4.415 ms. A Unicode growth edit refused reuse of 802 `identifier` leaves whose old and new lexer modes matched. Pinned `ts_parser__can_reuse_first_leaf` reuses a word-token leaf only in the same parse state, or when there's no external lex state. Moth's externals are valid in every state, so that second condition never applies. A diagnostic runtime bypass of only that guard cut relexing to 1–2 rows and 0.301 ms.
+- **R03 rejected alternatives:**
+  - Suppressing all scanner lookahead left the row count unchanged and broke incremental/fresh parity at a dependency edit.
+  - A balanced root list cut incremental time from 1.308 to 0.401 ms but failed three recovery corpus cases.
+  - A left-recursive root list passed, but its hidden depth grew from 33 to 980 and indexed child traversal from 1.21 to 32.07 ms.
+  - Deleting `word` failed 50 corpus cases.
+- **R03 disposition:** keep the root grammar and scanner lookahead. On mixed CRLF and Unicode fixtures with comments, dependencies and annotations, changed ranges stayed local. The longest lookahead was 36 bytes. A Tree-sitter runtime change would be needed to recover Phase 0 locality.
+- **R03 change:** Five horizontal-space loops now call `advance_horizontal_whitespace`, and `next_line_starts_binding` uses `advance_line_ending`. The trait receiver trivia loop stays separate, because the shared traversal turns an embedded-NUL `ERROR` into a partial `trait_requirement`.
+- **R04 discarded:** ABI 15 alone passed. Replacing the exclusion regexes with `reserved` contexts failed 78 Moth corpus cases. A broader spike still failed 36 Moth and one MTF case. The CLI's pinned 0.25.10 Wasm store copies only one reserved set's width, but Moth generates eight sets. After the same edit, the CLI's Wasm parser accepted `casework = case` and its native parser rejected it. Moth incremental stayed at 1.072 against 1.066 ms. VS Code, Neovim and Emacs loaded ABI 15 roots headlessly, and Zed's WASI builds succeeded, but no runtime gain justifies the change. `exceptWord`, `identifierWithoutReceiver`, `scan_source_word` and the four external tokens the spike tried to remove all stay.
+- **R04 and R10 additions:**
+  - `tests/lexical.test.cjs` checks that each root's JavaScript `externals` order matches the C `TokenType` enum. Fifteen swap, insertion, deletion and renaming mutations all failed it.
+  - `parameterOrStructField` shares the identical parameter and field shape and keeps both public nodes. The generated C, grammar JSON and node types stayed byte-identical.
+- **Size:** handwritten +55/−29, including +37 test lines. The scanner went from 811 to 800 lines. Generated parsers are unchanged.
+- **Validation:** Tree `36e89c394ad51782411a1411b8dbee24806b70ff`, which is this checkpoint without its ledger entry, passed the shared, native, Code and Zed lanes in a clean clone. That includes regeneration with byte-identical sources, the corpus, captures, scanner replay, both native installs, the installed VSIX and the stock Zed projection. Three phase workers were running concurrently, so the matched replay ran under load. Moth incremental parsing was 0.269 ms at Phase 0 against 1.168 ms, a ratio of 4.35. The resume baseline ratio was 4.20. A fresh audit found no defects, and a QA pass only clarified naming and test messages.
 
 ## Activation handoff
 
@@ -271,6 +288,6 @@ Preparation targets the exact [syntax authority `feb4779b83abfac2173f4e7b453bd47
 Review the [role coverage](highlighting.md#pre-activation-coverage) and actual host gates before marking M1–M4 or M6 complete. Remaining activation gates:
 
 - **Zed:** stock paint clipping awaits the upstream decision recorded under R3, and only a locally patched build clips correctly. Arbitrary groups and descendant head recovery, malformed-child truncation, Standard Markdown inline prefix ranges and graphical install through Zed's command, commands and theme inspection also remain.
-- **VS Code:** the four boundary witnesses and semantic-off TOML pass on the installed host. The lead still has to accept the named TextMate limits in R3. Recheck semantic settings, native editing language and real colours independently on the release target.
+- **VS Code:** the four boundary witnesses and semantic-off TOML pass on the installed host, and the lead accepted the named TextMate limits in R3. Recheck semantic settings, native editing language and real colours independently on the release target.
 - **Platform qualification:** Linux and Windows shared parsers and desktop hosts, Code web/remote, Emacs GUI and untested host versions are not qualified. Recheck Neovim split-view duplicate trees and stock `=` trimming, and use the bounded Emacs command under narrowing.
 - **Compiler tooling and release:** M5 owns `moth check . --mon`, the diagnostics transport choice, saved-source and stale-result policy, and explicit builder/input commands. Full semantic LSP remains separate. Leave release identities, ObVer-to-registry mapping, publication, integrated compiler validation and approval to activate or merge to their owners. The VS Code publication identity and original source provenance stay unchanged.
