@@ -116,8 +116,12 @@ async function testInspection(document, source, mon, raw, guestList, probes, ins
         const editor = await vscode.window.showTextDocument(document, { preview: false });
         await inspect(editor, "article", "[$html:<", enabled ? "type" : undefined, "entity.name.tag.html", "html");
         await inspect(editor, "pré", 'data-theme="', enabled ? "string" : undefined, "string.quoted.double.html", "html");
-        await inspect(editor, "theme", 'data-theme="pré[', enabled ? "variable" : undefined, "meta.embedded.inline.moth", "moth");
-        await inspect(editor, "fix", 'data-theme="pré[theme]', enabled ? "string" : undefined, "string.quoted.double.html", "html");
+        await inspect(editor, "paint", 'data-theme="pré[@site ', enabled ? "function" : undefined,
+            "meta.embedded.inline.moth", "moth");
+        await inspect(editor, "theme", 'data-theme="pré[@site paint(', enabled ? "variable" : undefined,
+            "meta.embedded.inline.moth", "moth");
+        await inspect(editor, "fix", 'data-theme="pré[@site paint(theme)]', enabled ? "string" : undefined,
+            "string.quoted.double.html", "html");
         await inspect(editor, "color", '[$css "inline": ', enabled ? "property" : undefined, "support.type.property-name.css", "css");
         const listingEditor = await vscode.window.showTextDocument(guestList, { preview: false });
         await inspect(listingEditor, "enabled", '[$code "toml":', enabled ? "property" : undefined,
@@ -237,9 +241,11 @@ async function run() {
         expectToken(guestList, listings, "inline", "string", "continued `", ["documentation"]);
         const mixedEditor = await vscode.window.showTextDocument(mixed, { preview: false });
         const positions = [offsetOf(mixed, "[class_name]"), offsetOf(mixed, "[keep]")];
+        const theme = offsetOf(mixed, "theme", 'data-theme="pré[');
         assert.equal(await mixedEditor.edit(edit => {
             edit.replace(new vscode.Range(mixed.positionAt(positions[0] + 1), mixed.positionAt(positions[0] + 11)), "renamed");
             edit.insert(mixed.positionAt(positions[1] + 1), "moved_");
+            edit.replace(new vscode.Range(mixed.positionAt(theme), mixed.positionAt(theme + "theme".length)), "@site paint(theme)");
         }), true);
         const edited = await semantic(mixed);
         expectToken(mixed, edited, "renamed", "variable", 'class="[');
