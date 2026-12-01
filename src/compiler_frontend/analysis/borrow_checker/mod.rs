@@ -112,15 +112,44 @@ pub(crate) fn final_hir_void_helper(
     false
 }
 
+fn independent_fresh_literal(
+    expressions: &crate::compiler_frontend::hir::expression_store::HirExpressionStore,
+    value: crate::compiler_frontend::hir::ids::HirValueId,
+) -> bool {
+    use crate::compiler_frontend::hir::expressions::HirExpressionKind;
+
+    matches!(expressions.expression(value).kind, HirExpressionKind::StructConstruct { fields, .. }
+        if expressions.struct_fields(fields).iter().all(|&(_, child)|
+            return_alias::independent_scalar_literal(expressions, child)))
+}
+
+fn ordered_named_receiver(
+    projections: &[crate::compiler_frontend::hir::expression_store::HirProjection],
+) -> Option<(
+    crate::compiler_frontend::hir::ids::FieldId,
+    &[crate::compiler_frontend::hir::expression_store::HirProjection],
+)> {
+    use crate::compiler_frontend::hir::expression_store::HirProjection;
+
+    let (HirProjection::Field(field), receiver) = projections.split_last()? else {
+        return None;
+    };
+    receiver
+        .iter()
+        .all(|projection| matches!(projection, HirProjection::Field(_)))
+        .then_some((*field, receiver))
+}
+
 /// A no-allocation prefilter for staging. The structural index proves typed
 /// routes, support closure and exact authority before freezing a descriptor.
-pub(crate) fn may_order_scalar(
+pub(crate) fn may_order_stable_writes(
     module: &HirModule,
     function: &crate::compiler_frontend::hir::functions::HirFunction,
     entry: &crate::compiler_frontend::hir::blocks::HirBlock,
     mut helper_proved: impl FnMut(&GeneratedFunctionIdentity) -> bool,
 ) -> bool {
     use crate::compiler_frontend::external_packages::CallTarget;
+    use crate::compiler_frontend::hir::expressions::HirExpressionKind;
     use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
     use crate::compiler_frontend::hir::terminators::HirTerminator;
 
@@ -140,15 +169,34 @@ pub(crate) fn may_order_scalar(
         return false;
     }
     let mut writes = 0;
+    let mut first_fresh = None;
+    let mut has_fresh_collision = false;
+    let mut multiple_fresh_fields = false;
     for statement in &entry.statements {
         match &statement.kind {
             HirStatementKind::Write {
                 target: HirWriteTarget::AssignPlace(place),
                 value,
-            } if !place.projections.is_empty()
-                && function.params.contains(&place.root)
-                && return_alias::independent_scalar_literal(&module.expressions, *value) =>
-            {
+            } if !place.projections.is_empty() && function.params.contains(&place.root) => {
+                if !return_alias::independent_scalar_literal(&module.expressions, *value) {
+                    if !independent_fresh_literal(&module.expressions, *value) {
+                        return false;
+                    }
+                    let Some((field, receiver)) =
+                        ordered_named_receiver(module.expressions.projections(place.projections))
+                    else {
+                        return false;
+                    };
+                    // The globally unique field ID names its owning nominal layout too.
+                    let (first_field, first_root, first_receiver) =
+                        *first_fresh.get_or_insert((field, place.root, receiver));
+                    if field == first_field {
+                        has_fresh_collision |=
+                            place.root != first_root || receiver != first_receiver;
+                    } else {
+                        multiple_fresh_fields = true;
+                    }
+                }
                 writes += 1;
             }
             HirStatementKind::Call {
@@ -159,16 +207,52 @@ pub(crate) fn may_order_scalar(
             _ => return false,
         }
     }
-    writes >= 2
+    if writes < 2 || first_fresh.is_some() && !has_fresh_collision {
+        return false;
+    }
+    if !multiple_fresh_fields {
+        return true;
+    }
+    // Only mixed cohorts need the second pass. Check every fresh field
+    // against the borrowed HIR: no second index, no cutoff, and no scan here
+    // for a scalar body or a single fresh stream.
+    let first_field = first_fresh.expect("mixed cohorts have a first field").0;
+    let fresh_receivers = || {
+        entry.statements.iter().filter_map(|statement| {
+            let HirStatementKind::Write {
+                target: HirWriteTarget::AssignPlace(place),
+                value,
+            } = statement.kind
+            else {
+                return None;
+            };
+            if !matches!(
+                module.expressions.expression(value).kind,
+                HirExpressionKind::StructConstruct { .. }
+            ) {
+                return None;
+            }
+            let projections = module.expressions.projections(place.projections);
+            let (field, receiver) = ordered_named_receiver(projections)?;
+            (field != first_field).then_some((field, place.root, receiver))
+        })
+    };
+    fresh_receivers().all(|(field, root, receiver)| {
+        fresh_receivers().any(|(peer, peer_root, peer_receiver)| {
+            peer == field && (peer_root != root || peer_receiver != receiver)
+        })
+    })
 }
 
-/// The final HIR shape of a scalar forwarding candidate. The index still has
-/// to prove argument substitution and independent custody of its callee.
-fn scalar_forward_target<'a>(
+/// Syntactic call shape shared by staging and the forwarding proof.
+fn ordered_forward_call<'a>(
     module: &HirModule,
     function: &crate::compiler_frontend::hir::functions::HirFunction,
     entry: &'a crate::compiler_frontend::hir::blocks::HirBlock,
-) -> Option<&'a crate::compiler_frontend::external_packages::CallTarget> {
+) -> Option<(
+    &'a crate::compiler_frontend::external_packages::CallTarget,
+    crate::compiler_frontend::hir::expression_store::HirValueRange,
+)> {
     use crate::compiler_frontend::hir::statements::HirStatementKind;
     use crate::compiler_frontend::hir::terminators::HirTerminator;
 
@@ -176,7 +260,9 @@ fn scalar_forward_target<'a>(
         return None;
     };
     let HirStatementKind::Call {
-        target, results, ..
+        target,
+        args,
+        results,
     } = &statement.kind
     else {
         return None;
@@ -190,7 +276,36 @@ fn scalar_forward_target<'a>(
             .return_contract
             .ordinary()
             .is_some_and(|returns| returns.success().is_empty() && returns.error().is_none()))
-    .then_some(target)
+    .then_some((target, *args))
+}
+
+fn whole_forward_actual(
+    expressions: &crate::compiler_frontend::hir::expression_store::HirExpressionStore,
+    value: crate::compiler_frontend::hir::ids::HirValueId,
+) -> Option<crate::compiler_frontend::hir::ids::LocalId> {
+    use crate::compiler_frontend::hir::expressions::HirExpressionKind;
+
+    let HirExpressionKind::Load(place) = expressions.expression(value).kind else {
+        return None;
+    };
+    place.projections.is_empty().then_some(place.root)
+}
+
+fn may_order_stable_forward(
+    module: &HirModule,
+    function: &crate::compiler_frontend::hir::functions::HirFunction,
+    entry: &crate::compiler_frontend::hir::blocks::HirBlock,
+    has_ordered_target: impl FnOnce(&crate::compiler_frontend::external_packages::CallTarget) -> bool,
+) -> bool {
+    let Some((target, args)) = ordered_forward_call(module, function, entry) else {
+        return false;
+    };
+    has_ordered_target(target)
+        && args.len() <= function.params.len()
+        && module.expressions.values(args).iter().all(|&actual| {
+            whole_forward_actual(&module.expressions, actual)
+                .is_some_and(|root| function.params.contains(&root))
+        })
 }
 
 #[cfg(test)]

@@ -254,11 +254,17 @@ pub(crate) enum FrontendCounter {
     #[cfg(feature = "benchmark_counters")]
     BorrowOrderedRouteComparisons,
     #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedFreshRecipeVisits,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedFreshLayoutChecks,
+    #[cfg(feature = "benchmark_counters")]
     BorrowOrderedRemovedExtractionPairs,
     #[cfg(feature = "benchmark_counters")]
     BorrowOrderedRetainedExtractionPairs,
     #[cfg(feature = "benchmark_counters")]
     BorrowOrderedExtractionSteps,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedExtractionConstructors,
     #[cfg(feature = "benchmark_counters")]
     BorrowOrderedExtractionStages,
     #[cfg(feature = "benchmark_counters")]
@@ -277,6 +283,12 @@ pub(crate) enum FrontendCounter {
     BorrowOrderedMatcherSteps,
     #[cfg(feature = "benchmark_counters")]
     BorrowOrderedReceiverSteps,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedReceiverConstructors,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedReceiverSurvivingObjects,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedReceiverDeadObjects,
     #[cfg(feature = "benchmark_counters")]
     BorrowOrderedReceiverPreimages,
     #[cfg(feature = "benchmark_counters")]
@@ -666,9 +678,12 @@ mod detailed {
     static BORROW_ORDERED_REFUSED_ROUTE: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ORDERED_ACCEPTED_SUPPORTS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ORDERED_ROUTE_COMPARISONS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_FRESH_RECIPE_VISITS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_FRESH_LAYOUT_CHECKS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ORDERED_REMOVED_EXTRACTION_PAIRS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ORDERED_RETAINED_EXTRACTION_PAIRS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ORDERED_EXTRACTION_STEPS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_EXTRACTION_CONSTRUCTORS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ORDERED_EXTRACTION_STAGES: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ORDERED_EXTRACTION_SEEDS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ORDERED_EXTRACTION_BRANCHES: AtomicUsize = AtomicUsize::new(0);
@@ -678,6 +693,9 @@ mod detailed {
     static BORROW_ORDERED_MATCHER_BRANCHES: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ORDERED_MATCHER_STEPS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ORDERED_RECEIVER_STEPS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_RECEIVER_CONSTRUCTORS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_RECEIVER_SURVIVING_OBJECTS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_RECEIVER_DEAD_OBJECTS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ORDERED_RECEIVER_PREIMAGES: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ORDERED_RECEIVER_REKEYS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ORDERED_RECEIVER_RECEIPTS: AtomicUsize = AtomicUsize::new(0);
@@ -1039,9 +1057,12 @@ mod detailed {
             FrontendCounter::BorrowOrderedRefusedRoute,
             FrontendCounter::BorrowOrderedAcceptedSupports,
             FrontendCounter::BorrowOrderedRouteComparisons,
+            FrontendCounter::BorrowOrderedFreshRecipeVisits,
+            FrontendCounter::BorrowOrderedFreshLayoutChecks,
             FrontendCounter::BorrowOrderedRemovedExtractionPairs,
             FrontendCounter::BorrowOrderedRetainedExtractionPairs,
             FrontendCounter::BorrowOrderedExtractionSteps,
+            FrontendCounter::BorrowOrderedExtractionConstructors,
             FrontendCounter::BorrowOrderedExtractionStages,
             FrontendCounter::BorrowOrderedExtractionSeeds,
             FrontendCounter::BorrowOrderedExtractionBranches,
@@ -1051,6 +1072,9 @@ mod detailed {
             FrontendCounter::BorrowOrderedMatcherBranches,
             FrontendCounter::BorrowOrderedMatcherSteps,
             FrontendCounter::BorrowOrderedReceiverSteps,
+            FrontendCounter::BorrowOrderedReceiverConstructors,
+            FrontendCounter::BorrowOrderedReceiverSurvivingObjects,
+            FrontendCounter::BorrowOrderedReceiverDeadObjects,
             FrontendCounter::BorrowOrderedReceiverPreimages,
             FrontendCounter::BorrowOrderedReceiverRekeys,
             FrontendCounter::BorrowOrderedReceiverReceipts,
@@ -1460,6 +1484,8 @@ mod detailed {
             FrontendCounter::BorrowOrderedRefusedRoute => &BORROW_ORDERED_REFUSED_ROUTE,
             FrontendCounter::BorrowOrderedAcceptedSupports => &BORROW_ORDERED_ACCEPTED_SUPPORTS,
             FrontendCounter::BorrowOrderedRouteComparisons => &BORROW_ORDERED_ROUTE_COMPARISONS,
+            FrontendCounter::BorrowOrderedFreshRecipeVisits => &BORROW_ORDERED_FRESH_RECIPE_VISITS,
+            FrontendCounter::BorrowOrderedFreshLayoutChecks => &BORROW_ORDERED_FRESH_LAYOUT_CHECKS,
             FrontendCounter::BorrowOrderedRemovedExtractionPairs => {
                 &BORROW_ORDERED_REMOVED_EXTRACTION_PAIRS
             }
@@ -1467,6 +1493,9 @@ mod detailed {
                 &BORROW_ORDERED_RETAINED_EXTRACTION_PAIRS
             }
             FrontendCounter::BorrowOrderedExtractionSteps => &BORROW_ORDERED_EXTRACTION_STEPS,
+            FrontendCounter::BorrowOrderedExtractionConstructors => {
+                &BORROW_ORDERED_EXTRACTION_CONSTRUCTORS
+            }
             FrontendCounter::BorrowOrderedExtractionStages => &BORROW_ORDERED_EXTRACTION_STAGES,
             FrontendCounter::BorrowOrderedExtractionSeeds => &BORROW_ORDERED_EXTRACTION_SEEDS,
             FrontendCounter::BorrowOrderedExtractionBranches => &BORROW_ORDERED_EXTRACTION_BRANCHES,
@@ -1478,6 +1507,15 @@ mod detailed {
             FrontendCounter::BorrowOrderedMatcherBranches => &BORROW_ORDERED_MATCHER_BRANCHES,
             FrontendCounter::BorrowOrderedMatcherSteps => &BORROW_ORDERED_MATCHER_STEPS,
             FrontendCounter::BorrowOrderedReceiverSteps => &BORROW_ORDERED_RECEIVER_STEPS,
+            FrontendCounter::BorrowOrderedReceiverConstructors => {
+                &BORROW_ORDERED_RECEIVER_CONSTRUCTORS
+            }
+            FrontendCounter::BorrowOrderedReceiverSurvivingObjects => {
+                &BORROW_ORDERED_RECEIVER_SURVIVING_OBJECTS
+            }
+            FrontendCounter::BorrowOrderedReceiverDeadObjects => {
+                &BORROW_ORDERED_RECEIVER_DEAD_OBJECTS
+            }
             FrontendCounter::BorrowOrderedReceiverPreimages => &BORROW_ORDERED_RECEIVER_PREIMAGES,
             FrontendCounter::BorrowOrderedReceiverRekeys => &BORROW_ORDERED_RECEIVER_REKEYS,
             FrontendCounter::BorrowOrderedReceiverReceipts => &BORROW_ORDERED_RECEIVER_RECEIPTS,
@@ -2013,6 +2051,8 @@ mod detailed {
             FrontendCounter::BorrowOrderedRefusedRoute => "borrow_ordered_refused_route",
             FrontendCounter::BorrowOrderedAcceptedSupports => "borrow_ordered_accepted_supports",
             FrontendCounter::BorrowOrderedRouteComparisons => "borrow_ordered_route_comparisons",
+            FrontendCounter::BorrowOrderedFreshRecipeVisits => "borrow_ordered_fresh_recipe_visits",
+            FrontendCounter::BorrowOrderedFreshLayoutChecks => "borrow_ordered_fresh_layout_checks",
             FrontendCounter::BorrowOrderedRemovedExtractionPairs => {
                 "borrow_ordered_removed_extraction_pairs"
             }
@@ -2020,6 +2060,9 @@ mod detailed {
                 "borrow_ordered_retained_extraction_pairs"
             }
             FrontendCounter::BorrowOrderedExtractionSteps => "borrow_ordered_extraction_steps",
+            FrontendCounter::BorrowOrderedExtractionConstructors => {
+                "borrow_ordered_extraction_constructors"
+            }
             FrontendCounter::BorrowOrderedExtractionStages => "borrow_ordered_extraction_stages",
             FrontendCounter::BorrowOrderedExtractionSeeds => "borrow_ordered_extraction_seeds",
             FrontendCounter::BorrowOrderedExtractionBranches => {
@@ -2035,6 +2078,15 @@ mod detailed {
             FrontendCounter::BorrowOrderedMatcherBranches => "borrow_ordered_matcher_branches",
             FrontendCounter::BorrowOrderedMatcherSteps => "borrow_ordered_matcher_steps",
             FrontendCounter::BorrowOrderedReceiverSteps => "borrow_ordered_receiver_steps",
+            FrontendCounter::BorrowOrderedReceiverConstructors => {
+                "borrow_ordered_receiver_constructors"
+            }
+            FrontendCounter::BorrowOrderedReceiverSurvivingObjects => {
+                "borrow_ordered_receiver_surviving_objects"
+            }
+            FrontendCounter::BorrowOrderedReceiverDeadObjects => {
+                "borrow_ordered_receiver_dead_objects"
+            }
             FrontendCounter::BorrowOrderedReceiverPreimages => "borrow_ordered_receiver_preimages",
             FrontendCounter::BorrowOrderedReceiverRekeys => "borrow_ordered_receiver_rekeys",
             FrontendCounter::BorrowOrderedReceiverReceipts => "borrow_ordered_receiver_receipts",

@@ -31,13 +31,14 @@ use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_front
 use crate::compiler_frontend::public_call_summary::typed::lane::{
     OrderedDescriptor, OrderedProvider,
 };
-use crate::compiler_frontend::public_call_summary::typed::validation::Layout;
+use crate::compiler_frontend::public_call_summary::typed::validation::{Layout, OrderedLookup};
 use crate::compiler_frontend::public_call_summary::{
     CallAllocationAdmission, CallEndpoint, CallField, CallPathType, PublicCallParameterAccess,
     PublicCallSummary, allocation_error, validate_public_call_parameter_contract,
 };
 use crate::compiler_frontend::semantic_identity::{
     FunctionOriginKind, OriginDeclarationId, OriginFunctionId, OriginTypeCategory, OriginTypeId,
+    StableModuleOriginIdentity,
 };
 use crate::compiler_frontend::traits::environment::DISPLAYABLE_REQUIREMENT_NAME;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -65,7 +66,7 @@ impl PublicSemanticInterface {
             }
             validate_declaration_category(&declaration.origin, &declaration.semantics)?;
         }
-        self.validate_concrete_call_summaries(&declarations_by_origin, true)?;
+        self.validate_concrete_call_summaries(&declarations_by_origin, Some(&self.module_origin))?;
         self.validate_reusable_evidence(&declarations_by_origin, EvidenceJoinScope::LocalOnly)
     }
 
@@ -74,7 +75,7 @@ impl PublicSemanticInterface {
         self.validate_no_private_type_identities()?;
 
         let declarations_by_origin = self.validate_declarations_and_bindings()?;
-        self.validate_concrete_call_summaries(&declarations_by_origin, false)?;
+        self.validate_concrete_call_summaries(&declarations_by_origin, None)?;
         self.validate_reusable_evidence(&declarations_by_origin, EvidenceJoinScope::Closed)
     }
 
@@ -258,7 +259,7 @@ impl PublicSemanticInterface {
     fn validate_concrete_call_summaries(
         &self,
         declarations_by_origin: &FxHashMap<&OriginDeclarationId, &PublicDeclarationSemantics>,
-        allow_unavailable_layouts: bool,
+        defer_provider_layouts: Option<&StableModuleOriginIdentity>,
     ) -> Result<(), InfrastructureFailure> {
         let mut expected = FxHashMap::default();
         for (origin, semantics) in declarations_by_origin {
@@ -296,12 +297,7 @@ impl PublicSemanticInterface {
                 return Err(publication_error(format!("ordered call descriptor belongs to another provider: {:?}", record.origin)));
             }
             signature
-                .validate_summary(
-                    &layouts,
-                    &record.summary,
-                    ordered,
-                    allow_unavailable_layouts,
-                )
+                .validate_summary(&layouts, &record.summary, ordered, defer_provider_layouts)
                 .map_err(|error| {
                     publication_error(format!(
                         "invalid concrete call summary for {:?}: {}",
@@ -929,9 +925,21 @@ struct TypedSignatureLayout<'a, 'decl, F> {
     builtin_error: bool,
     private_layout: F,
     unavailable: &'a std::cell::Cell<bool>,
+    defer_provider_layouts: Option<&'a StableModuleOriginIdentity>,
 }
 
 type StableChildren<'a> = &'a [(CallField, CanonicalTypeIdentity)];
+
+fn unavailable_ordered_layout<T>(
+    origin: &OriginTypeId,
+    direct_module: Option<&StableModuleOriginIdentity>,
+) -> OrderedLookup<T> {
+    if direct_module.is_some_and(|module| module != origin.module_origin()) {
+        OrderedLookup::MissingProvider
+    } else {
+        OrderedLookup::Invalid
+    }
+}
 
 impl<'a, 'decl, F> Layout for TypedSignatureLayout<'a, 'decl, F>
 where
@@ -989,6 +997,70 @@ where
             (self.private_layout)(ty)?;
         }
         Some(known_endpoint(ty.clone()))
+    }
+
+    fn matches_identity(&self, ty: &Self::Type, identity: &CanonicalTypeIdentity) -> bool {
+        ty == identity
+    }
+
+    fn ordered_child(
+        &self,
+        ty: &Self::Type,
+        selector: CallField,
+    ) -> OrderedLookup<CallEndpoint<Self::Type>> {
+        match canonical_path_type(ty, &mut std::iter::once(&selector), self.layouts, None) {
+            Some(CallPathType::Known(child))
+                if !matches!(child.as_ref(), CanonicalTypeIdentity::AnonymousConstRecord) =>
+            {
+                OrderedLookup::Found(known_endpoint(child.into_owned()))
+            }
+            Some(CallPathType::Unavailable) => match ty {
+                CanonicalTypeIdentity::SourceNominal(origin)
+                | CanonicalTypeIdentity::GenericInstance { base: origin, .. } => {
+                    unavailable_ordered_layout(origin, self.defer_provider_layouts)
+                }
+                _ => OrderedLookup::Invalid,
+            },
+            _ => OrderedLookup::Invalid,
+        }
+    }
+
+    fn ordered_struct_field_count(&self, ty: &Self::Type) -> OrderedLookup<usize> {
+        let (origin, arity) = match ty {
+            CanonicalTypeIdentity::SourceNominal(origin) => (origin, 0),
+            CanonicalTypeIdentity::GenericInstance { base, arguments } => {
+                let mut concrete = true;
+                for argument in arguments.iter() {
+                    argument.visit(&mut |ty| {
+                        concrete &= !matches!(ty, CanonicalTypeIdentity::GenericParameter(_));
+                    });
+                }
+                if !concrete {
+                    return OrderedLookup::Invalid;
+                }
+                (base, arguments.len())
+            }
+            CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error) => {
+                return OrderedLookup::Found(
+                    (0..)
+                        .take_while(|&ordinal| builtin_error_field_type(ordinal).is_some())
+                        .count(),
+                );
+            }
+            _ => return OrderedLookup::Invalid,
+        };
+        if origin.category() != OriginTypeCategory::Struct {
+            return OrderedLookup::Invalid;
+        }
+        match self.layouts.get(origin) {
+            Some(PublicDeclarationSemantics::Struct(structure))
+                if structure.generic_parameters.len() == arity =>
+            {
+                OrderedLookup::Found(structure.fields.len())
+            }
+            None => unavailable_ordered_layout(origin, self.defer_provider_layouts),
+            _ => OrderedLookup::Invalid,
+        }
     }
 
     fn children(&self, ty: &Self::Type, visit: &mut dyn FnMut(CallEndpoint<Self::Type>)) {
@@ -1085,6 +1157,7 @@ fn typed_signature_resolves_a_private_field_only_with_its_stable_layout() {
         layouts: &layouts,
         builtin_error: false,
         unavailable: &unavailable,
+        defer_provider_layouts: None,
         private_layout: |identity: &CanonicalTypeIdentity| {
             (identity == &private).then_some(rows.as_slice())
         },
@@ -1094,6 +1167,7 @@ fn typed_signature_resolves_a_private_field_only_with_its_stable_layout() {
         layouts: &layouts,
         builtin_error: false,
         unavailable: &unavailable,
+        defer_provider_layouts: None,
         private_layout: |_: &CanonicalTypeIdentity| None,
     };
     assert!(
@@ -1113,7 +1187,7 @@ impl CallSignature<'_> {
         layouts: &CallPathLayouts<'_>,
         summary: &PublicCallSummary,
         expected: Option<&Arc<OrderedDescriptor>>,
-        allow_unavailable_layouts: bool,
+        defer_provider_layouts: Option<&StableModuleOriginIdentity>,
     ) -> Result<(), InfrastructureFailure> {
         validate_public_call_parameter_contract(
             self.parameters.iter().map(|parameter| parameter.access),
@@ -1145,8 +1219,11 @@ impl CallSignature<'_> {
             builtin_error: summary.escapes_builtin_failure,
             private_layout: |_: &CanonicalTypeIdentity| None,
             unavailable: &unavailable,
+            defer_provider_layouts,
         });
-        if allow_unavailable_layouts && unavailable.get() {
+        // The ordinary layout visitor retains its existing draft policy.
+        // Ordered admission defers only the individual unavailable lookups.
+        if expected.is_none() && defer_provider_layouts.is_some() && unavailable.get() {
             Ok(())
         } else {
             result

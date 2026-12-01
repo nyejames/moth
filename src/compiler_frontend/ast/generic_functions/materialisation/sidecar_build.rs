@@ -755,6 +755,7 @@ fn generated_requester_template_contract(
         target,
         summary: bootstrap_call_summary_from_signature(&template.signature),
         ordered_descriptor: None,
+        function_type_id: None,
         return_contract: template.signature.return_contract.clone(),
     })
 }

@@ -50,9 +50,9 @@ fn fixture() -> (Arc<OrderedDescriptor>, TypedCallAllocationFacts) {
             },
         ]),
         support_count: 2,
-        streams: Box::new([OrderedStream {
+        streams: Box::new([OrderedStream::Scalar {
             support: SupportId(0),
-            steps: Box::new([PortId(2), PortId(1)]),
+            ports: Box::new([PortId(2), PortId(1)]),
             permissions: Box::new([permission(1), permission(2)]),
         }]),
         snapshot_cells: Box::new([]),
@@ -63,7 +63,7 @@ fn fixture() -> (Arc<OrderedDescriptor>, TypedCallAllocationFacts) {
         ports: descriptor.ports.to_vec(),
         support_count: 2,
         success: ordered(&descriptor, 0),
-        permissions: descriptor.streams[0].permissions.to_vec(),
+        permissions: descriptor.streams[0].permissions().to_vec(),
         ..Default::default()
     };
     (descriptor, facts)
@@ -295,7 +295,10 @@ fn compatible_mixed_fronts_keep_authored_steps_and_whole_snapshot_rows() {
             else {
                 panic!("expected an ordered stream and its simultaneous snapshot");
             };
-            assert_eq!(&*factor.stream().steps, &[PortId(2), PortId(1)]);
+            assert_eq!(
+                factor.stream().scalar_ports(),
+                Some(&[PortId(2), PortId(1)][..])
+            );
             paths.push((path[0], !snapshot.components().is_empty()));
             Ok::<_, Infallible>(())
         },
@@ -428,7 +431,10 @@ fn descriptor_only_pending_preflights_its_frozen_shape() {
     malformed.support_count = 0;
     assert!(!pending(&Arc::new(malformed), OUTCOME));
     let mut malformed = (*descriptor).clone();
-    malformed.streams[0].permissions[0].target = PermissionTarget::Cell(PortId(3));
+    let OrderedStream::Scalar { permissions, .. } = &mut malformed.streams[0] else {
+        panic!("fixture certifies a scalar store");
+    };
+    permissions[0].target = PermissionTarget::Cell(PortId(3));
     assert!(!pending(&Arc::new(malformed), OUTCOME));
 }
 

@@ -456,12 +456,14 @@ impl SparseFunction {
         let mut lanes = [Vec::new(), Vec::new()];
         let mut permissions = BTreeSet::new();
         let mut roles = Vec::new();
+        let mut saw_scalar_stream = false;
+        let mut pack_qualified_first = false;
         for &support in &self.replay_supports {
             // Certified streams bypass snapshot accumulation and G1 replay.
             if let Some(ordered) = self.ordered_descriptor()
                 && let Ok(stream) = ordered
                     .streams
-                    .binary_search_by_key(&support, |stream| stream.support)
+                    .binary_search_by_key(&support, OrderedStream::support)
             {
                 self.evaluate_ordered(
                     checker,
@@ -469,6 +471,11 @@ impl SparseFunction {
                     &ordered.streams[stream],
                     &mut permissions,
                 )?;
+                if ordered.streams[stream].is_qualified() {
+                    pack_qualified_first |= saw_scalar_stream;
+                } else {
+                    saw_scalar_stream = true;
+                }
                 lanes[0].push(Lane::Ordered(Arc::new(OrderedFactor {
                     descriptor: Arc::clone(ordered),
                     stream,
@@ -890,6 +897,12 @@ impl SparseFunction {
             &mut may_retain,
             &mut permissions,
         )?;
+        if pack_qualified_first {
+            lanes[0].sort_unstable_by_key(|lane| match lane {
+                Lane::Ordered(factor) => factor.packing_key().expect("authored stream"),
+                _ => (true, usize::MAX),
+            });
+        }
         let [success, error] = lanes.map(typed::lane::Lane::compose_supports);
         Ok(typed::TypedCallAllocationFacts {
             ports: self.ports.clone(),
@@ -911,13 +924,13 @@ impl SparseFunction {
         let context = checker.transfer_context(function.id);
         let incompatible = || {
             context.diagnostics.internal_error(
-                "Certified scalar stream did not execute as a closed ordered support",
+                "Certified store stream did not execute as a closed ordered support",
             )
         };
         let forwarded = self.ordered_callee();
         if self
             .observations
-            .get(&stream.support)
+            .get(&stream.support())
             .is_some_and(|observations| {
                 !observations.wrappers.is_empty()
                     || forwarded.is_none() && !observations.identities.is_empty()
@@ -925,7 +938,7 @@ impl SparseFunction {
         {
             return Err(incompatible());
         }
-        let projection = self.project_entry(checker, function, stream.support, &[])?;
+        let projection = self.project_entry(checker, function, stream.support(), &[])?;
         let projected = &projection.layout;
         let view = projected.block_view(function.entry);
         let positions = view.statement_positions;
@@ -938,7 +951,7 @@ impl SparseFunction {
                 .validate_ordered_binding(expected)?;
             positions == [0] && view.structural_calls == [0]
         } else {
-            positions.len() == stream.steps.len() && view.structural_calls.is_empty()
+            positions.len() == stream.len() && view.structural_calls.is_empty()
         };
         if !shape_matches || !view.scheduled_positions.is_empty() {
             return Err(incompatible());
@@ -954,7 +967,7 @@ impl SparseFunction {
             self.event_entries(&context, function, projected, &entry, &entries, true, None)?;
         let capture = transfer::OrderedCapture {
             positions,
-            steps: &stream.steps,
+            stream,
             visited: std::cell::Cell::new(0),
             forwarded: forwarded.is_some(),
         };
@@ -981,7 +994,7 @@ impl SparseFunction {
             FrontendCounter::BorrowOrderedExtractionBranches,
             usize::from(first.is_some()) + remaining,
         );
-        if capture.visited.get() != stream.steps.len()
+        if capture.visited.get() != stream.len()
             || !result.retained.is_empty()
             || first != Some(function.entry)
             || remaining != 0
@@ -994,7 +1007,7 @@ impl SparseFunction {
             || key.foreign.is_some()
             || !matches!(key.local, ReplayReach::Any)
             || !targets.iter().eq(stream
-                .permissions
+                .permissions()
                 .iter()
                 .map(|requirement| &requirement.target))
         {

@@ -7,13 +7,14 @@ mod tests;
 use super::super::metadata::{
     collect_terminator_loaded_locals, for_each_statement_read, for_each_terminator_read,
 };
-use super::super::{may_order_scalar, scalar_forward_target};
 #[cfg(feature = "benchmark_counters")]
+use super::super::{independent_fresh_literal, ordered_named_receiver};
+use super::super::{may_order_stable_writes, ordered_forward_call, whole_forward_actual};
 use super::independent_scalar_literal;
 #[cfg(any(test, feature = "benchmark_counters"))]
 use super::index::IndexCounts;
 use super::index::{
-    CallContinuation, CallRoute, DefinitionSite, EntryObservations, ForwardedScalar, IndexedCall,
+    CallContinuation, CallRoute, DefinitionSite, EntryObservations, ForwardedOrdered, IndexedCall,
     IndexedSite, Input, LinearReplay, OrderedReplay, ReachingDefinition, ReachingWriters, Snapshot,
     SparseCfg, SparseFunction, SparseReplayPlan, SparseTransferIndex,
 };
@@ -31,6 +32,7 @@ use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics
     BorrowedCall, CallReturns,
 };
 use crate::compiler_frontend::analysis::borrow_checker::{BorrowCheckError, BorrowChecker};
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalReturnAlias};
 use crate::compiler_frontend::hir::expression_store::{HirExpressionStore, HirProjection};
@@ -50,7 +52,9 @@ use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_co
 use crate::compiler_frontend::public_call_summary::typed::{
     EntryPort, PermissionRequirement, PermissionTarget, PortId, ReachKind, SupportId,
     guard::{IdentityKind, Predicate, ProjectionCongruence},
-    lane::{OrderedDescriptor, OrderedProvider, OrderedStream},
+    lane::{
+        OrderedDescriptor, OrderedFreshRecipe, OrderedOperation, OrderedProvider, OrderedStream,
+    },
 };
 use crate::compiler_frontend::public_call_summary::{CallField, PublicCallParameterAccess};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -371,6 +375,69 @@ struct LocalDemand {
     first: IndexedSite,
 }
 
+struct OrderedWrite {
+    target: PortId,
+    fresh: Option<Arc<OrderedFreshRecipe>>,
+}
+
+enum OrderedWrites {
+    Scalar(Vec<PortId>),
+    Qualified(Vec<OrderedOperation>),
+}
+
+impl OrderedWrites {
+    fn push(&mut self, OrderedWrite { target, fresh }: OrderedWrite) {
+        match self {
+            Self::Scalar(ports) => {
+                if let Some(recipe) = fresh {
+                    let mut operations = Vec::with_capacity(ports.capacity().max(ports.len() + 1));
+                    operations.extend(ports.iter().copied().map(OrderedOperation::Scalar));
+                    operations.push(OrderedOperation::Fresh(target, recipe));
+                    *self = Self::Qualified(operations);
+                } else {
+                    ports.push(target);
+                }
+            }
+            Self::Qualified(operations) => operations.push(match fresh {
+                Some(recipe) => OrderedOperation::Fresh(target, recipe),
+                None => OrderedOperation::Scalar(target),
+            }),
+        }
+    }
+
+    fn freeze(self, support: SupportId) -> OrderedStream {
+        let (scalar, qualified) = match &self {
+            Self::Scalar(ports) => (&ports[..], &[][..]),
+            Self::Qualified(operations) => (&[][..], &operations[..]),
+        };
+        let mut permissions: Vec<_> = scalar
+            .iter()
+            .copied()
+            .chain(qualified.iter().map(|step| step.parts().0))
+            .map(|port| PermissionRequirement {
+                target: PermissionTarget::Cell(port),
+                guard: Default::default(),
+                prefix: None,
+            })
+            .collect();
+        permissions.sort_unstable();
+        permissions.dedup();
+        let permissions = permissions.into_boxed_slice();
+        match self {
+            Self::Scalar(ports) => OrderedStream::Scalar {
+                support,
+                ports: ports.into_boxed_slice(),
+                permissions,
+            },
+            Self::Qualified(operations) => OrderedStream::Qualified {
+                support,
+                operations: operations.into_boxed_slice(),
+                permissions,
+            },
+        }
+    }
+}
+
 pub(super) struct ForwardedCall<'a> {
     descriptor: &'a Arc<OrderedDescriptor>,
     formals: InlineVec<usize>,
@@ -379,7 +446,7 @@ pub(super) struct ForwardedCall<'a> {
 impl ForwardedCall<'_> {
     fn cells(&self) -> impl Iterator<Item = (PortId, usize, &[CallField], CallField)> {
         self.descriptor.streams.iter().flat_map(|stream| {
-            stream.permissions.iter().map(|permission| {
+            stream.permissions().iter().map(|permission| {
                 let PermissionTarget::Cell(port) = permission.target else {
                     unreachable!("certified ordered permission is a cell");
                 };
@@ -1621,7 +1688,10 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             if !place.projections.is_empty()
                 && self.parameter_indices.contains_key(&place.root)
                 && matches!(source, Some(Input::Value(value))
-                    if independent_scalar_literal(expressions, value))
+                    if independent_scalar_literal(expressions, value)
+                        || (independent_fresh_literal(expressions, value)
+                            && ordered_named_receiver(expressions.projections(place.projections))
+                                .is_some()))
             {
                 add_frontend_counter(FrontendCounter::BorrowOrderedCandidateOperations, 1);
             }
@@ -2561,7 +2631,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
         let module = self.checker.module;
         let entry = &module.blocks[self.checker.block_index_by_id[&function.entry]];
-        scalar_forward_target(module, function, entry)?;
+        ordered_forward_call(module, function, entry)?;
         if self
             .call_operand_schedule(call)
             .is_some_and(|site| site.stages().next().is_some())
@@ -2594,13 +2664,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         let mut seen = vec![false; parameters.len()];
         let mut formals = InlineVec::Empty;
         for (&actual, callee) in call.args.iter().zip(&summary.parameters) {
-            let expression = module.expressions.expression(actual);
-            let HirExpressionKind::Load(place) = expression.kind else {
-                return None;
-            };
-            let &formal = self.parameter_indices.get(&place.root)?;
-            if !place.projections.is_empty()
-                || parameters[formal].access != callee.access
+            let root = whole_forward_actual(&module.expressions, actual)?;
+            let &formal = self.parameter_indices.get(&root)?;
+            if parameters[formal].access != callee.access
                 || std::mem::replace(&mut seen[formal], true)
             {
                 return None;
@@ -2622,7 +2688,8 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         // write distinct cells across supports and share that one predecessor.
         let node = self.site(call.site);
         for stream in &*forwarded.descriptor.streams {
-            self.call_components.push((call.site, stream.support, node));
+            self.call_components
+                .push((call.site, stream.support(), node));
         }
         if let CallTarget::Local(target) = call.target {
             let callee = &self.callees[target];
@@ -2630,7 +2697,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 .descriptor
                 .streams
                 .iter()
-                .map(|stream| (stream.support, node))
+                .map(|stream| (stream.support(), node))
                 .collect();
             self.project_local_call_roots(call, callee, ordered_nodes)?;
         } else {
@@ -2649,11 +2716,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         Ok(())
     }
 
-    fn forwarded_scalar_candidates(
-        &self,
-        forwarded: &ForwardedCall<'_>,
-    ) -> Vec<(IndexedSite, PortId)> {
-        let site = self.snapshot.calls[0].site;
+    fn forwarded_ordered_candidates(&self, forwarded: &ForwardedCall<'_>) -> Vec<OrderedWrite> {
         let projected: FxHashMap<_, _> = forwarded
             .cells()
             .map(|(port, parameter, path, field)| {
@@ -2668,8 +2731,11 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             .descriptor
             .streams
             .iter()
-            .flat_map(|stream| &*stream.steps)
-            .map(|port| (site, projected[port]))
+            .flat_map(OrderedStream::operations)
+            .map(|(port, fresh)| OrderedWrite {
+                target: projected[&port],
+                fresh: fresh.cloned(),
+            })
             .collect()
     }
 
@@ -2685,10 +2751,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
     }
 
-    /// Prove a closed, straight-line scalar region before suppression of any
-    /// writer pairs. Named intermediate cells hold allocations; no scalar
-    /// edit changes those identities, and nothing reads the replaced cells.
-    fn ordered_scalar_candidates(&self) -> Option<Vec<(IndexedSite, PortId)>> {
+    /// Freeze operations and prove that writes cannot change a receiver prefix
+    /// before removing the writer pairs that ordinary snapshots require.
+    fn ordered_write_candidates(&self) -> Option<Vec<OrderedWrite>> {
         if !self
             .written_selectors
             .values()
@@ -2715,7 +2780,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             add_frontend_counter(FrontendCounter::BorrowOrderedRefusedHelper, 1);
             return None;
         }
-        if !may_order_scalar(module, function, block, |identity| {
+        if !may_order_stable_writes(module, function, block, |identity| {
             module.ordered_void_helpers.contains_key(identity)
         }) || self.snapshot.calls.iter().any(|call| {
             self.call_operand_schedule(call)
@@ -2749,9 +2814,8 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 }
             }
         }
-        // With only scalar stores, a written selector cannot be a receiver
-        // prefix. Nevertheless use the demand owner's full incidence, not
-        // path spelling alone, to exclude any non-writer observations.
+        // Reject non-writer observations and entry presentations that would
+        // change authority. Fresh stores also need a separate prefix check.
         for (key, writers) in &self.written_selectors {
             let holders = &self.selector_index[key];
             #[cfg(feature = "benchmark_counters")]
@@ -2773,6 +2837,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 return None;
             }
         }
+        let mut fresh_layouts = FxHashMap::default();
+        let mut fresh_values = FxHashSet::default();
+        let mut fresh_destinations = FxHashSet::default();
         let routes = self
             .snapshot
             .writes
@@ -2790,6 +2857,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 let place = self.place_path(place, &[]);
                 let (&field, prefix) = place.path.split_last()?;
                 let mut ty = self.checker.local_types[&place.local];
+                let mut holder_ty = ty;
                 for &selector in place.path.as_ref() {
                     #[cfg(feature = "benchmark_counters")]
                     add_frontend_counter(FrontendCounter::BorrowOrderedRouteComparisons, 1);
@@ -2798,24 +2866,125 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     {
                         return None;
                     }
+                    holder_ty = ty;
                     ty = selector.type_child(ty, self.checker.type_environment)?;
                 }
-                if ty != expressions.expression(value).ty || is_heap(self.checker, ty).ok()? {
+                let expression = expressions.expression(value);
+                if ty != expression.ty {
                     return None;
                 }
+                let fresh = if is_heap(self.checker, ty).ok()? {
+                    // A standalone fresh store would need a snapshot graph.
+                    // Don't remove any pairs unless every fresh edit has an ordered owner.
+                    let destination = (holder_ty, field);
+                    if self.written_selectors.get(&destination)?.len() < 2
+                        || !fresh_values.insert(value)
+                    {
+                        return None;
+                    }
+                    let recipe = self.ordered_fresh_recipe(value, ty, &mut fresh_layouts)?;
+                    fresh_destinations.insert(destination);
+                    Some(recipe)
+                } else {
+                    independent_scalar_literal(expressions, value).then_some(())?;
+                    None
+                };
                 let holder = *self.port_index.get(&EntryPort::Value {
                     parameter,
                     path: prefix.into(),
                 })?;
                 let edge = *self.port_index.get(&EntryPort::Edge(holder, field))?;
-                Some((site, edge))
+                Some(OrderedWrite {
+                    target: edge,
+                    fresh,
+                })
             })
             .collect::<Option<Vec<_>>>();
+        // No prefix may cross a fresh write, even through a differently
+        // spelled formal or a scalar snapshot sibling.
+        if !fresh_destinations.is_empty()
+            && self.snapshot.writes.iter().any(|&(_, place, _)| {
+                let place = self.place_path(place, &[]);
+                let mut ty = self.checker.local_types[&place.local];
+                let Some((_, prefix)) = place.path.split_last() else {
+                    return false;
+                };
+                for &selector in prefix {
+                    #[cfg(feature = "benchmark_counters")]
+                    add_frontend_counter(FrontendCounter::BorrowOrderedRouteComparisons, 1);
+                    if fresh_destinations.contains(&(ty, selector)) {
+                        return true;
+                    }
+                    let Some(child) = selector.type_child(ty, self.checker.type_environment) else {
+                        return true;
+                    };
+                    ty = child;
+                }
+                false
+            })
+        {
+            #[cfg(feature = "benchmark_counters")]
+            add_frontend_counter(FrontendCounter::BorrowOrderedRefusedIncidence, 1);
+            return None;
+        }
         #[cfg(feature = "benchmark_counters")]
         if routes.is_none() {
             add_frontend_counter(FrontendCounter::BorrowOrderedRefusedRoute, 1);
         }
         routes
+    }
+
+    fn ordered_fresh_recipe(
+        &self,
+        value: HirValueId,
+        ty: TypeId,
+        layouts: &mut FxHashMap<TypeId, Arc<OrderedFreshRecipe>>,
+    ) -> Option<Arc<OrderedFreshRecipe>> {
+        #[cfg(feature = "benchmark_counters")]
+        add_frontend_counter(FrontendCounter::BorrowOrderedFreshRecipeVisits, 1);
+        let module = self.checker.module;
+        let expressions = &module.expressions;
+        let HirExpressionKind::StructConstruct { struct_id, fields } =
+            expressions.expression(value).kind
+        else {
+            return None;
+        };
+        let constructor = module.structs.get(struct_id.0 as usize)?;
+        if constructor.id != struct_id || constructor.frontend_type_id != ty {
+            return None;
+        }
+        let declared = self.checker.type_environment.fields_for(ty)?;
+        let fields = expressions.struct_fields(fields);
+        if fields.len() != declared.len() {
+            return None;
+        }
+        let mut seen = SmallSet::Empty;
+        for &(field, value) in fields {
+            let CallField::Field(ordinal) = *self.field_ordinals.get(&field)? else {
+                return None;
+            };
+            let ty = declared.get(ordinal as usize)?.type_id;
+            if constructor.fields.get(ordinal as usize)?.id != field
+                || seen.as_slice().contains(&ordinal)
+                || expressions.expression(value).ty != ty
+                || is_heap(self.checker, ty).ok()?
+                || !independent_scalar_literal(expressions, value)
+            {
+                return None;
+            }
+            seen.insert(ordinal);
+        }
+        let recipe = match layouts.entry(ty) {
+            Entry::Occupied(recipe) => recipe.into_mut(),
+            Entry::Vacant(entry) => entry.insert(Arc::new(OrderedFreshRecipe {
+                allocation: self.checker.project_type(ty)?,
+                fields: declared
+                    .iter()
+                    .map(|field| self.checker.project_type(field.type_id))
+                    .collect::<Option<_>>()?,
+            })),
+        };
+        Some(Arc::clone(recipe))
     }
 
     fn ordered_provider(&self) -> OrderedProvider {
@@ -3149,6 +3318,114 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         guards.into_iter().collect()
     }
 
+    /// Omit equality of replaced input payloads, not equality of their cells.
+    /// The ordered ABI writes only the named cells and cannot retain or read
+    /// their old payloads. Across distinct mutable formals, entry seeding can
+    /// share those payloads only read-only, so no writable acquisition reaches
+    /// them. No other operand can name a member of this leaf cohort.
+    fn prune_forwarded_preimage_guards(
+        &mut self,
+        writes: &[OrderedWrite],
+        guards: &mut Vec<Predicate>,
+        acquisitions: std::ops::Range<usize>,
+    ) {
+        if acquisitions.is_empty() || writes.len() < 2 || writes[0].fresh.is_none() {
+            return;
+        }
+        let function = self.snapshot.function;
+        let parameters = &self.checker.public_call_summaries[&function.id].parameters;
+        if self.ports.iter().any(|port| {
+            matches!(*port, EntryPort::Wrapper(parameter)
+                if parameters[parameter].access == PublicCallParameterAccess::Mutable
+                    && !self.derivation_only_wrappers.contains(&parameter))
+        }) {
+            return;
+        }
+        let types = self.checker.type_environment;
+        let scalar = |ty| {
+            classify_hir_type(ty, types).is_ok_and(|shape| !shape.has_in_place_mutation_surface())
+        };
+        let mut destinations = vec![None; parameters.len()];
+        let mut payload = None;
+        for write in writes {
+            let EntryPort::Edge(holder, field @ CallField::Field(ordinal)) =
+                self.ports[write.target.0 as usize]
+            else {
+                return;
+            };
+            let EntryPort::Value { parameter, path } = &self.ports[holder.0 as usize] else {
+                return;
+            };
+            if write.fresh.is_none()
+                || !path.is_empty()
+                || parameters[*parameter].access != PublicCallParameterAccess::Mutable
+                || destinations[*parameter].replace(field).is_some()
+            {
+                return;
+            }
+            let holder = self.checker.local_types[&function.params[*parameter]];
+            let Some(fields) = types.fields_for(holder) else {
+                return;
+            };
+            let Some(leaf) = fields.get(ordinal as usize).map(|field| field.type_id) else {
+                return;
+            };
+            if payload.is_some_and(|payload| payload != leaf)
+                || fields
+                    .iter()
+                    .enumerate()
+                    .any(|(index, field)| index != ordinal as usize && !scalar(field.type_id))
+            {
+                return;
+            }
+            payload = Some(leaf);
+        }
+        let payload = payload.expect("nonempty fresh destinations");
+        if !matches!(types.get(payload), Some(TypeDefinition::Struct(structure))
+            if structure.generic_parameters.is_none()
+                && structure.fields.iter().all(|field| scalar(field.type_id)))
+        {
+            return;
+        }
+        for (&local, destination) in function.params.iter().zip(&destinations) {
+            if destination.is_none()
+                && self
+                    .typed_routes(self.checker.local_types[&local])
+                    .contains_key(&payload)
+            {
+                return;
+            }
+        }
+        let preimage = |port: PortId| {
+            matches!(&self.ports[port.0 as usize], EntryPort::Value { parameter, path }
+                if matches!(path.as_ref(), [field] if destinations[*parameter] == Some(*field)))
+        };
+        let mut position = 0;
+        // A competing observation or an acquisition crossing the cohort
+        // boundary keeps the entire basis. Preserve every unrelated guard.
+        if guards.iter().enumerate().any(|(position, &predicate)| {
+            let Predicate::Equal(kind, left, right) = predicate else {
+                unreachable!("validation guards observe equality");
+            };
+            let (left, right) = (preimage(left), preimage(right));
+            (left || right)
+                && (!acquisitions.contains(&position)
+                    || !left
+                    || !right
+                    || kind != IdentityKind::Allocation)
+        }) {
+            return;
+        }
+        guards.retain(|&predicate| {
+            let Predicate::Equal(_, left, _) = predicate else {
+                unreachable!("validation guards observe equality");
+            };
+            let keep = !acquisitions.contains(&position) || !preimage(left);
+            position += 1;
+            keep
+        });
+    }
+
     fn connect_local_accesses(&mut self) {
         // A local can carry a fresh component that has no entry port. A
         // whole-value observation must still be coupled to writes beneath it.
@@ -3400,7 +3677,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         &mut self,
         guards: &mut [Predicate],
         validation_guards: &mut [Predicate],
-        ordered_writes: &mut [(IndexedSite, PortId)],
+        ordered_writes: &mut [OrderedWrite],
         ordered_holders: &mut [PortId],
     ) {
         if self.ports.windows(2).all(|ports| ports[0] < ports[1]) {
@@ -3430,8 +3707,8 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         self.port_nodes = indexed.iter().map(|(old, _)| old_nodes[*old]).collect();
         self.ports = indexed.into_iter().map(|(_, port)| port).collect();
         let map = |port: PortId| ids[port.0 as usize];
-        for (_, port) in ordered_writes {
-            *port = map(*port);
+        for write in ordered_writes {
+            write.target = map(write.target);
         }
         for port in ordered_holders {
             *port = map(*port);
@@ -3456,9 +3733,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         let boundary_sources = self.collect_result_sources();
         self.drain_demands();
         let mut ordered_writes = if let Some(forwarded) = &forwarded {
-            Some(self.forwarded_scalar_candidates(forwarded))
+            Some(self.forwarded_ordered_candidates(forwarded))
         } else {
-            self.ordered_scalar_candidates()
+            self.ordered_write_candidates()
         };
         if forwarded.is_none() && ordered_writes.is_some() && !self.snapshot.calls.is_empty() {
             // Keep an independently owned reach/operand support for the
@@ -3498,7 +3775,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             let acquisitions = self.validation_acquisitions(&transfer);
             self.drain_demands();
             validation_guards = self.validation_access_guards();
+            let acquisition_start = validation_guards.len();
             validation_guards.extend(self.validation_acquisition_guards(acquisitions));
+            let acquisitions = acquisition_start..validation_guards.len();
             std::mem::swap(validation_supports, &mut self.supports);
             // The shared port table also names validation-only coordinates,
             // but those coordinates cannot select a sparse operation.
@@ -3517,6 +3796,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     &self.ports[right.0 as usize],
                 )
             }));
+            if forwarded.is_some()
+                && matches!(self.snapshot.calls[0].target, CallTarget::Local(_))
+                && let Some(writes) = &ordered_writes
+            {
+                self.prune_forwarded_preimage_guards(writes, &mut validation_guards, acquisitions);
+            }
         }
         self.canonicalize_ports(
             &mut guards,
@@ -3792,11 +4077,11 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
         let forwarded_support = forwarded.as_ref().map(|_| {
             let writes = ordered_writes.as_ref().expect("projected ordered steps");
-            let support = port_supports[writes[0].1.0 as usize];
+            let support = port_supports[writes[0].target.0 as usize];
             debug_assert!(
                 writes
                     .iter()
-                    .all(|&(_, port)| port_supports[port.0 as usize] == support)
+                    .all(|write| port_supports[write.target.0 as usize] == support)
             );
             // The real call replays once over a single predecessor. Seed
             // its untouched operands without coupling their owning supports.
@@ -3898,13 +4183,18 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             if selected.is_empty() {
                 return None;
             }
-            let mut by_support = BTreeMap::<_, Vec<_>>::new();
+            let mut by_support = BTreeMap::<_, OrderedWrites>::new();
             let mut snapshot_cells = Vec::new();
-            for (_, port) in writes {
+            for write in writes {
+                let port = write.target;
                 let support = port_supports[port.0 as usize];
                 if selected.contains(&support) {
-                    by_support.entry(support).or_default().push(port);
+                    by_support
+                        .entry(support)
+                        .or_insert_with(|| OrderedWrites::Scalar(Vec::new()))
+                        .push(write);
                 } else {
+                    debug_assert!(write.fresh.is_none(), "a fresh edit has an ordered owner");
                     snapshot_cells.push((support, port));
                 }
             }
@@ -3915,25 +4205,10 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 FrontendCounter::BorrowOrderedAcceptedSupports,
                 by_support.len(),
             );
-            let mut streams = Vec::with_capacity(by_support.len());
-            for (support, steps) in by_support {
-                let mut permissions: Vec<_> = steps
-                    .iter()
-                    .copied()
-                    .map(|port| PermissionRequirement {
-                        target: PermissionTarget::Cell(port),
-                        guard: Default::default(),
-                        prefix: None,
-                    })
-                    .collect();
-                permissions.sort_unstable();
-                permissions.dedup();
-                streams.push(OrderedStream {
-                    support,
-                    steps: steps.into_boxed_slice(),
-                    permissions: permissions.into_boxed_slice(),
-                });
-            }
+            let streams = by_support
+                .into_iter()
+                .map(|(support, writes)| writes.freeze(support))
+                .collect();
             let helpers = if forwarded.is_some() {
                 Box::<[Arc<()>]>::default()
             } else {
@@ -3952,7 +4227,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 provider: self.ordered_provider(),
                 ports: self.ports.clone().into_boxed_slice(),
                 support_count,
-                streams: streams.into_boxed_slice(),
+                streams,
                 snapshot_cells: snapshot_cells.into_boxed_slice(),
                 result_supports: result_supports.values().copied().collect(),
                 helpers,
@@ -4002,7 +4277,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     linear,
                     descriptor,
                     forwarded: forwarded
-                        .map(|forwarded| ForwardedScalar(Arc::clone(forwarded.descriptor))),
+                        .map(|forwarded| ForwardedOrdered(Arc::clone(forwarded.descriptor))),
                 })),
                 (None, Some(linear)) => SparseReplayPlan::Linear(linear),
                 (None, None) => SparseReplayPlan::Ordinary,

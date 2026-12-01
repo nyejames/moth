@@ -11,7 +11,7 @@ use super::{
     HirStatementKind, PreparedHirFixture, PublicCallSummaryTransition, PublishedBoundary,
     cold_fixture_metadata, collect_module_function_link_facts, drive_fixture_final_allocations,
     fixture_function, generated_identity, publish_allocation_row, seed_call_summaries,
-    solve_fixture_metadata, stabilize_call_metadata, test_module,
+    solve_fixture_metadata, stabilize_call_metadata, test_module, test_sidecar,
     validate_public_call_summary_transition,
 };
 use crate::compiler_frontend::analysis::borrow_checker::{
@@ -28,9 +28,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::test_support::comp
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticPlace, InvalidMutableAccessReason, PreparedFailure,
 };
-use crate::compiler_frontend::datatypes::CallableReturnShape;
+use crate::compiler_frontend::datatypes::FunctionReturnContract;
+use crate::compiler_frontend::datatypes::ids::{FunctionTypeKey, TypeId};
 use crate::compiler_frontend::external_packages::CallTarget;
-use crate::compiler_frontend::hir::functions::HirFunctionReturnContract;
 use crate::compiler_frontend::hir::private_failure_lane::PrivateFailureLaneReceipt;
 use crate::compiler_frontend::module_compilation::GeneratedFunctionSidecar;
 use crate::compiler_frontend::public_call_summary::typed::{
@@ -39,11 +39,14 @@ use crate::compiler_frontend::public_call_summary::typed::{
     ValueSource,
     guard::{Guard, IdentityKind, Predicate, Role},
     lane::{
-        Component, Lane, OrderedDescriptor, OrderedFactor, OrderedProvider, Product,
+        Component, Lane, OrderedDescriptor, OrderedFactor, OrderedProvider, OrderedStream, Product,
         with_reference_snapshot_fold,
     },
 };
-use crate::compiler_frontend::public_call_summary::{CallField, PublicCallSummary};
+use crate::compiler_frontend::public_call_summary::{
+    CallField, PublicCallSummary, allocation_outcomes,
+    validate_call_allocation_transition_with_ordered,
+};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::tests::hir_fixture_support::ImportedCallFixture;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -1616,6 +1619,37 @@ scheduled |pair ~Pair| -> I32:
 ;
 "#;
 
+fn fixture_function_abi(fixture: &mut PreparedHirFixture, id: FunctionId) -> TypeId {
+    let hir = &fixture.hir.hir_module;
+    let function = hir
+        .functions
+        .iter()
+        .find(|function| function.id == id)
+        .unwrap();
+    let entry = hir.block(function.entry).unwrap();
+    let parameters = function
+        .params
+        .iter()
+        .map(|parameter| {
+            entry
+                .locals
+                .iter()
+                .find(|local| local.id == *parameter)
+                .unwrap()
+                .ty
+        })
+        .collect();
+    let return_contract =
+        FunctionReturnContract::returns(function.return_contract.ordinary().unwrap().clone());
+    fixture
+        .hir
+        .type_environment
+        .intern_function(FunctionTypeKey {
+            parameters,
+            return_contract,
+        })
+}
+
 const ORDERED_FORWARDING_SOURCE: &str = r#"
 Leaf = |n I32|
 Pair = |left Leaf, right Leaf|
@@ -1657,7 +1691,7 @@ enum ForwardingDelivery {
 }
 
 fn run_ordered_forwarding_delivery(
-    fixture: &PreparedHirFixture,
+    fixture: &mut PreparedHirFixture,
     delivery: ForwardingDelivery,
 ) -> [BorrowCheckReport; 3] {
     use crate::compiler_frontend::semantic_identity::{
@@ -1674,6 +1708,7 @@ fn run_ordered_forwarding_delivery(
         "observe",
     ]
     .map(|name| fixture_function(fixture, name));
+    let abis = [writer, forward, outer].map(|id| (id, fixture_function_abi(fixture, id)));
     let start = fixture.hir.start_function.unwrap();
     let select = |functions: &[FunctionId]| {
         let mut hir = fixture.hir.hir_module.clone();
@@ -1710,6 +1745,9 @@ fn run_ordered_forwarding_delivery(
         *called = target.clone();
         hir.call_result_contracts
             .insert(target.clone(), function(callee).return_contract.clone());
+        if let Some((_, abi)) = abis.iter().find(|(id, _)| *id == callee) {
+            hir.ordered_formal_abis.insert(target.clone(), *abi);
+        }
     };
     let seed =
         |hir: &HirModule| seed_call_summaries(hir, &fixture.paths, &fixture.strings).unwrap();
@@ -2006,7 +2044,7 @@ fn assert_published_scalar_stream(
     assert!(Arc::ptr_eq(&factor.descriptor, descriptor));
     row.validate_ordered_binding(descriptor).unwrap();
     let stream = factor.stream();
-    let steps = stream.steps.iter().map(|port| {
+    let steps = stream.scalar_ports().unwrap().iter().map(|port| {
         let EntryPort::Edge(holder, field) = row.ports[port.0 as usize] else {
             panic!("the ordered replacement must target a cell");
         };
@@ -2019,8 +2057,8 @@ fn assert_published_scalar_stream(
         (parameter, &[CallField::Field(1)][..], CallField::Field(0)),
         (parameter, &[CallField::Field(0)][..], CallField::Field(0)),
     ]));
-    assert_eq!(row.permissions, stream.permissions.as_ref());
-    for &step in &*stream.steps {
+    assert_eq!(row.permissions, stream.permissions());
+    for &step in stream.scalar_ports().unwrap() {
         assert!(row.permissions.iter().any(|requirement| {
             requirement.target == PermissionTarget::Cell(step)
                 && requirement.guard == Guard::default()
@@ -2033,10 +2071,11 @@ fn assert_published_scalar_stream(
 fn ordered_forwarding_two_hop_delivery_matches_ordinary_replay() {
     use crate::compiler_frontend::public_call_summary::typed::{ScalarSource, ValueRef};
 
-    let fixture = PreparedHirFixture::new(ORDERED_FORWARDING_SOURCE);
+    let mut fixture = PreparedHirFixture::new(ORDERED_FORWARDING_SOURCE);
     let observer = fixture_function(&fixture, "observe");
-    let ordinary = run_ordered_forwarding_delivery(&fixture, ForwardingDelivery::Snapshot);
-    let published = run_ordered_forwarding_delivery(&fixture, ForwardingDelivery::AuthorityFirst);
+    let ordinary = run_ordered_forwarding_delivery(&mut fixture, ForwardingDelivery::Snapshot);
+    let published =
+        run_ordered_forwarding_delivery(&mut fixture, ForwardingDelivery::AuthorityFirst);
     for (ordinary, published) in ordinary.iter().zip(&published) {
         assert_same_runtime_borrows(published, ordinary);
     }
@@ -2092,15 +2131,15 @@ fn ordered_forwarding_two_hop_delivery_matches_ordinary_replay() {
 
 #[test]
 fn ordered_forwarding_delivery_uses_snapshot_when_input_is_unavailable() {
-    let fixture = PreparedHirFixture::new(ORDERED_FORWARDING_SOURCE);
-    run_ordered_forwarding_delivery(&fixture, ForwardingDelivery::Snapshot);
+    let mut fixture = PreparedHirFixture::new(ORDERED_FORWARDING_SOURCE);
+    run_ordered_forwarding_delivery(&mut fixture, ForwardingDelivery::Snapshot);
 }
 
 #[test]
 fn ordered_forwarding_delivery_rebuilds_provisional_indices_on_first_authority() {
-    let fixture = PreparedHirFixture::new(ORDERED_FORWARDING_SOURCE);
-    let ready = run_ordered_forwarding_delivery(&fixture, ForwardingDelivery::AuthorityFirst);
-    let late = run_ordered_forwarding_delivery(&fixture, ForwardingDelivery::IndexFirst);
+    let mut fixture = PreparedHirFixture::new(ORDERED_FORWARDING_SOURCE);
+    let ready = run_ordered_forwarding_delivery(&mut fixture, ForwardingDelivery::AuthorityFirst);
+    let late = run_ordered_forwarding_delivery(&mut fixture, ForwardingDelivery::IndexFirst);
     for (ready, late) in ready.iter().zip(&late) {
         assert_same_runtime_borrows(late, ready);
     }
@@ -2108,7 +2147,7 @@ fn ordered_forwarding_delivery_rebuilds_provisional_indices_on_first_authority()
 
 #[test]
 fn ordered_delivery_rolls_back_last_latent_mirror_and_reuses_generated_publication() {
-    let fixture = PreparedHirFixture::new(ORDERED_SOURCE);
+    let mut fixture = PreparedHirFixture::new(ORDERED_SOURCE);
     let writer = fixture_function(&fixture, "writer");
     let projected = fixture_function(&fixture, "projected");
     let scheduled = fixture_function(&fixture, "scheduled");
@@ -2139,12 +2178,14 @@ fn ordered_delivery_rolls_back_last_latent_mirror_and_reuses_generated_publicati
         .find(|local| local.id == function.params[0])
         .unwrap()
         .ty;
-    let allocation_result =
-        HirFunctionReturnContract::returns(CallableReturnShape::from_slots([pair], None));
-    assert_eq!(
-        returns.ordinary().unwrap().success().len(),
-        allocation_result.ordinary().unwrap().success().len(),
-    );
+    let matching_abi = fixture_function_abi(&mut fixture, writer);
+    let incompatible_abi = fixture
+        .hir
+        .type_environment
+        .intern_function(FunctionTypeKey {
+            parameters: Box::new([pair]),
+            return_contract: FunctionReturnContract::from_slots([pair], None),
+        });
     provider.link_facts.functions = collect_module_function_link_facts(&executable.hir).unwrap();
     executable.borrow_analysis =
         seed_call_summaries(&executable.hir, &fixture.paths, &fixture.strings).unwrap();
@@ -2173,6 +2214,8 @@ fn ordered_delivery_rolls_back_last_latent_mirror_and_reuses_generated_publicati
         }
     }
     base.call_result_contracts.insert(target.clone(), returns);
+    base.ordered_formal_abis
+        .insert(target.clone(), matching_abi);
     base.generated_call_summaries
         .insert(identity.clone(), declaration.clone());
     let base_links = collect_module_function_link_facts(&base).unwrap();
@@ -2215,94 +2258,181 @@ fn ordered_delivery_rolls_back_last_latent_mirror_and_reuses_generated_publicati
         .executable
         .borrow_analysis
         .clone();
-    for (latent, contract, incompatibility) in [
-        (bad_latent, None, "parameter declaration"),
-        (
-            declaration.clone(),
-            Some(allocation_result.clone()),
-            "result declaration layout",
-        ),
-    ] {
-        let provider = &mut transaction.sidecar_mut(&identity).module.executable;
-        provider
-            .hir
-            .generated_call_summaries
-            .insert(identity.clone(), latent.clone());
-        if let Some(contract) = &contract {
-            provider
-                .hir
-                .call_result_contracts
-                .insert(target.clone(), contract.clone());
-        }
-
-        let Err(super::PreparedFailure::Infrastructure(errors)) = drive_fixture_final_allocations(
-            &fixture,
-            &mut base,
-            &mut transaction,
-            &mut report,
-            &model,
-            &graph,
-        ) else {
-            panic!("the last latent {incompatibility} must reject the staged handoff");
-        };
-        assert!(
-            errors.primary.message.contains(incompatibility),
-            "{}",
-            errors.primary.message
-        );
-        assert_eq!(
-            report.analysis.public_call_summaries,
-            before.analysis.public_call_summaries
-        );
-        assert_eq!(pending(&report), pending(&before));
-        for function in &base.functions {
-            assert!(
-                report
-                    .metadata
-                    .has_same_canonical_schema(&before.metadata, function.id)
-            );
-            assert_eq!(
-                report.metadata.visit_count(function.id),
-                before.metadata.visit_count(function.id)
-            );
-        }
-        assert!(base.ordered_call_descriptors.is_empty());
-        assert_eq!(base.generated_call_summaries[&identity], declaration);
-        assert_eq!(transaction.summary(&identity), Some(&declaration));
-
-        let provider = &transaction.sidecar(&identity).module.executable;
-        let after = &provider.borrow_analysis;
-        assert_eq!(provider.hir.generated_call_summaries[&identity], latent);
-        assert_eq!(
-            provider.hir.call_result_contracts.get(&target),
-            contract.as_ref()
-        );
-        assert!(provider.hir.ordered_call_descriptors.is_empty());
-        assert_eq!(
-            after.analysis.public_call_summaries,
-            provider_before.analysis.public_call_summaries
-        );
-        assert!(after.metadata.ordered_descriptor(writer).is_none());
-        assert!(
-            !after
-                .metadata
-                .has_same_canonical_schema(&solved.metadata, writer)
-        );
-        assert_eq!(pending(after), pending(&provider_before));
-        assert_eq!(
-            after.metadata.visit_count(writer),
-            provider_before.metadata.visit_count(writer)
-        );
-    }
     transaction
         .sidecar_mut(&identity)
         .module
         .executable
         .hir
-        .call_result_contracts
-        .remove(&target);
+        .generated_call_summaries
+        .insert(identity.clone(), bad_latent.clone());
+
+    let Err(super::PreparedFailure::Infrastructure(errors)) = drive_fixture_final_allocations(
+        &fixture,
+        &mut base,
+        &mut transaction,
+        &mut report,
+        &model,
+        &graph,
+    ) else {
+        panic!("the last latent parameter declaration must reject the staged handoff");
+    };
+    assert!(
+        errors.primary.message.contains("parameter declaration"),
+        "{}",
+        errors.primary.message
+    );
+    assert_eq!(
+        report.analysis.public_call_summaries,
+        before.analysis.public_call_summaries
+    );
+    assert_eq!(pending(&report), pending(&before));
+    for function in &base.functions {
+        assert!(
+            report
+                .metadata
+                .has_same_canonical_schema(&before.metadata, function.id)
+        );
+        assert_eq!(
+            report.metadata.visit_count(function.id),
+            before.metadata.visit_count(function.id)
+        );
+    }
+    assert!(base.ordered_call_descriptors.is_empty());
+    assert_eq!(base.generated_call_summaries[&identity], declaration);
+    assert_eq!(transaction.summary(&identity), Some(&declaration));
+
+    let provider = &transaction.sidecar(&identity).module.executable;
+    let after = &provider.borrow_analysis;
+    assert_eq!(provider.hir.generated_call_summaries[&identity], bad_latent);
+    assert!(provider.hir.ordered_call_descriptors.is_empty());
+    assert_eq!(
+        after.analysis.public_call_summaries,
+        provider_before.analysis.public_call_summaries
+    );
+    assert!(after.metadata.ordered_descriptor(writer).is_none());
+    assert!(
+        !after
+            .metadata
+            .has_same_canonical_schema(&solved.metadata, writer)
+    );
+    assert_eq!(pending(after), pending(&provider_before));
+    assert_eq!(
+        after.metadata.visit_count(writer),
+        provider_before.metadata.visit_count(writer)
+    );
+
+    transaction
+        .sidecar_mut(&identity)
+        .module
+        .executable
+        .hir
+        .generated_call_summaries
+        .insert(identity.clone(), declaration.clone());
 
     let layouts = AllocationLayouts::fixture(&fixture);
+    // Its only reference to the writer is a retained, independently declared ABI. The
+    // projected result channel of an executable caller cannot stand in for this mirror.
+    let latent = generated_identity("zz_ordered_result_mirror");
+    let latent_request = transaction.register_requests([GeneratedRequestFacts {
+        identity: latent.clone(),
+        display_name: "last latent result mirror".to_owned(),
+        call_span: None,
+    }])[0];
+    assert_eq!(
+        transaction.enter(latent_request),
+        GeneratedRequestEntry::Materialise
+    );
+    let mut latent_sidecar = test_sidecar(latent.clone(), declaration.clone());
+    let executable = &mut latent_sidecar.module.executable;
+    executable.type_environment = fixture.hir.type_environment.clone();
+    executable.hir.expressions.freeze();
+    executable
+        .hir
+        .generated_call_summaries
+        .insert(identity.clone(), declaration.clone());
+    executable
+        .hir
+        .ordered_formal_abis
+        .insert(target.clone(), incompatible_abi);
+    transaction.complete(
+        latent_request,
+        declaration.clone(),
+        latent_sidecar,
+        DiagnosticBag::new(),
+    );
+    let model = ConvergenceModel::from_link_facts(&base_links, transaction.completed_link_facts());
+    let graph = AllocationGraph::new(&base, &base_links, &transaction, &model);
+    assert_eq!(
+        model.node(model.all_node_ids().last().unwrap()),
+        Some(&ConvergenceNode::Generated(Box::new(latent.clone()))),
+    );
+    assert_eq!(
+        graph.inputs(source).count(),
+        1,
+        "the added mirror is latent"
+    );
+    let error = commit_staged_allocation(
+        &mut base,
+        &mut report,
+        &mut transaction,
+        &model,
+        &graph,
+        &layouts,
+        owner,
+        solved.clone(),
+        &[(writer, true)],
+    )
+    .expect_err("the last latent result declaration is incompatible");
+    assert!(
+        error.message.contains("result declaration layout"),
+        "{error:?}"
+    );
+    assert_eq!(transaction.summary(&identity), Some(&declaration));
+    assert!(transaction.ordered_descriptor(&identity).is_none());
+    assert_eq!(base.generated_call_summaries[&identity], declaration);
+    assert!(base.ordered_call_descriptors.is_empty());
+    assert_eq!(
+        report.analysis.public_call_summaries,
+        before.analysis.public_call_summaries
+    );
+    assert_eq!(pending(&report), pending(&before));
+    let provider = &transaction.sidecar(&identity).module.executable;
+    assert_eq!(
+        provider.hir.generated_call_summaries[&identity],
+        declaration
+    );
+    assert!(provider.hir.ordered_call_descriptors.is_empty());
+    assert_eq!(
+        provider.borrow_analysis.analysis.public_call_summaries,
+        provider_before.analysis.public_call_summaries,
+    );
+    assert!(
+        provider
+            .borrow_analysis
+            .metadata
+            .ordered_descriptor(writer)
+            .is_none()
+    );
+    assert_eq!(
+        pending(&provider.borrow_analysis),
+        pending(&provider_before)
+    );
+
+    let late_receiver = &mut transaction.sidecar_mut(&latent).module.executable;
+    assert_eq!(
+        late_receiver.hir.generated_call_summaries[&identity],
+        declaration
+    );
+    assert!(late_receiver.hir.ordered_call_descriptors.is_empty());
+    assert!(pending(&late_receiver.borrow_analysis).is_empty());
+    assert_eq!(
+        late_receiver
+            .hir
+            .ordered_formal_abis
+            .insert(target.clone(), matching_abi),
+        Some(incompatible_abi),
+    );
+
     let mut staged_descriptor_only = solved.clone();
     staged_descriptor_only
         .analysis
@@ -2386,8 +2516,11 @@ fn ordered_delivery_rolls_back_last_latent_mirror_and_reuses_generated_publicati
         .expressions
         .freeze();
     let (delta, _) = transaction.finish();
-    let mut records = delta.into_records();
-    let completed = records.pop().unwrap();
+    let completed = delta
+        .into_records()
+        .into_iter()
+        .find(|record| record.identity == identity)
+        .expect("the staged provider is published");
     let known =
         PublishedBoundary::with_sidecar(completed.identity, completed.summary, completed.sidecar);
     let later = GeneratedFunctionTransaction::new(known.view());
@@ -2405,15 +2538,15 @@ fn ordered_delivery_rolls_back_last_latent_mirror_and_reuses_generated_publicati
     let projection = fixture.type_projection();
     let committed_layouts = || CommittedInputLayouts {
         known: later.known_functions(),
-        links: &base_links,
         types: &fixture.hir.type_environment,
         base_projection: Some(&projection),
         registry: &fixture.packages,
     };
-    let matching_result = base
-        .call_result_contracts
-        .insert(target.clone(), allocation_result)
-        .expect("generated receiver result declaration");
+    assert_eq!(
+        base.ordered_formal_abis
+            .insert(target.clone(), incompatible_abi),
+        Some(matching_abi),
+    );
     let generated_before = base.generated_call_summaries.clone();
     let imported_before = base.imported_call_summaries.clone();
     let private_before = base.module_private_call_summaries.clone();
@@ -2435,8 +2568,8 @@ fn ordered_delivery_rolls_back_last_latent_mirror_and_reuses_generated_publicati
     assert_eq!(base.module_private_call_summaries, private_before);
     assert!(base.ordered_call_descriptors.is_empty());
     assert_eq!(later.summary(&identity), Some(&row));
-    base.call_result_contracts
-        .insert(target.clone(), matching_result);
+    base.ordered_formal_abis
+        .insert(target.clone(), matching_abi);
 
     install_convergence_summaries_with_ordered(
         &mut base,
@@ -2533,14 +2666,21 @@ relay |pair ~Pair| -> I32:
 
     let previous = &relay.hir.imported_call_summaries[origin];
     let admits = |candidate: &PublicCallSummary, descriptor: Option<&Arc<OrderedDescriptor>>| {
-        super::super::preflight_allocation_input_with_ordered(
+        validate_call_allocation_transition_with_ordered(
             Some(previous),
             candidate,
+            relay
+                .hir
+                .call_result_contracts
+                .get(&target)
+                .map(allocation_outcomes),
             descriptor,
-            || relay.hir.call_result_contracts.get(&target),
         )
     };
-    assert!(!admits(row, Some(expected)).unwrap());
+    assert_eq!(
+        admits(row, Some(expected)).unwrap(),
+        PublicCallSummaryTransition::Unchanged
+    );
     assert!(admits(row, None).is_err(), "a row is not its own authority");
     let stale = Arc::new((**expected).clone());
     let stale_row = rebind_ordered_row(row, &stale, None);
@@ -2643,7 +2783,10 @@ relay |pair ~Pair| -> I32:
     let wrong_position = rebind_ordered_row(row, expected, Some(expected.streams.len()));
     assert!(admits(&wrong_position, Some(expected)).is_err());
     let mut invalid_routes = (**expected).clone();
-    invalid_routes.streams[0].steps[0] = PortId(u32::MAX);
+    let OrderedStream::Scalar { ports, .. } = &mut invalid_routes.streams[0] else {
+        panic!("fixture certifies scalar stores");
+    };
+    ports[0] = PortId(u32::MAX);
     let invalid_routes = Arc::new(invalid_routes);
     let invalid_row = rebind_ordered_row(row, &invalid_routes, None);
     assert!(
@@ -2968,8 +3111,7 @@ fn ordered_ingress_rejects_a_joint_diagonal_replacement() {
     let mut diagonal = original.clone();
     let mut off_diagonal = diagonal.clone();
 
-    let steps = descriptor.streams[0].steps.as_ref();
-    let [first, second] = steps else {
+    let Some([first, second]) = descriptor.streams[0].scalar_ports() else {
         panic!("the authored writer has two scalar stores");
     };
     let holder = |step: PortId| match descriptor.ports[step.0 as usize] {
@@ -2979,7 +3121,7 @@ fn ordered_ingress_rejects_a_joint_diagonal_replacement() {
     let (left, right) = (holder(*first), holder(*second));
     assert_ne!(left, right);
     let collide = Predicate::Equal(IdentityKind::Allocation, left.min(right), left.max(right));
-    let writable = Predicate::Writable(descriptor.streams[0].steps[0]);
+    let writable = Predicate::Writable(*first);
     for (row, agree) in [(&mut diagonal, true), (&mut off_diagonal, false)] {
         let FunctionReturnAliasSummary::Known(facts) = &mut row.return_alias else {
             unreachable!()

@@ -106,20 +106,20 @@ pub(super) enum SparseReplayPlan {
 pub(super) struct OrderedReplay {
     pub(super) linear: Option<LinearReplay>,
     pub(super) descriptor: Arc<OrderedDescriptor>,
-    pub(super) forwarded: Option<ForwardedScalar>,
+    pub(super) forwarded: Option<ForwardedOrdered>,
 }
 
 /// Keep the exact callee revision, not a structurally equal replacement.
 #[derive(Debug)]
-pub(super) struct ForwardedScalar(pub(super) Arc<OrderedDescriptor>);
+pub(super) struct ForwardedOrdered(pub(super) Arc<OrderedDescriptor>);
 
-impl PartialEq for ForwardedScalar {
+impl PartialEq for ForwardedOrdered {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
-impl Eq for ForwardedScalar {}
+impl Eq for ForwardedOrdered {}
 
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<SparseReplayPlan>() == size_of::<Option<LinearReplay>>());
@@ -1578,6 +1578,11 @@ impl SparseFunction {
                 builder.collect_stores();
             }
             let mut index = builder.finish(Rc::clone(transfer), dependencies_acyclic, forwarded);
+            if let Some(descriptor) = index.ordered_descriptor() {
+                // The descriptor can be delivered while its row is still Pending.
+                descriptor
+                    .validate_ordered_layout(&checker.local_allocation_layout(snapshot.function))?;
+            }
             let id = snapshot.function.id;
             let entry = indices.entry(id);
             let previous = match &entry {

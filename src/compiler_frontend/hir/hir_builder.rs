@@ -15,18 +15,20 @@
 //! source failures are emitted by AST or earlier stages.
 
 use crate::compiler_frontend::arena::FrontendArenaCapacityEstimate;
-use crate::compiler_frontend::ast::Ast;
-use crate::compiler_frontend::ast::AstImportedFunctionContract;
 use crate::compiler_frontend::ast::ast_nodes::AstNode;
 use crate::compiler_frontend::ast::const_values::store::{ConstValueId, ConstValueStore};
 use crate::compiler_frontend::ast::expressions::expression_store::{ExprId, ExpressionStore};
+use crate::compiler_frontend::ast::generic_functions::registered_type_projection;
+use crate::compiler_frontend::ast::{Ast, AstImportedFunctionContract, can_root_ordered_formal};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, PreparedFailure};
 use crate::compiler_frontend::datatypes::CallableReturnShape;
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalPackageRegistry};
+use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::hir::blocks::HirBlock;
 #[cfg(test)]
 use crate::compiler_frontend::hir::expression_store::HirExpressionStoreTestLimits;
@@ -43,7 +45,7 @@ use crate::compiler_frontend::hir::hir_side_table::{
 use crate::compiler_frontend::hir::ids::{
     BlockId, ChoiceId, FieldId, FunctionId, HirNodeId, LocalId, RegionId, StructId,
 };
-use crate::compiler_frontend::hir::module::HirModule;
+use crate::compiler_frontend::hir::module::{HirModule, OrderedFormalAbi};
 use crate::compiler_frontend::hir::regions::HirRegion;
 use crate::compiler_frontend::hir::statements::{CallOperandSiteId, HirStatement};
 use crate::compiler_frontend::hir::terminators::HirTerminator;
@@ -56,6 +58,10 @@ use crate::compiler_frontend::instrumentation::{
 use crate::compiler_frontend::module_metadata::{HirLoweringMetadata, HirLoweringResult};
 use crate::compiler_frontend::paths::module_resources::{ModuleResourceTable, ResourceId};
 use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
+use crate::compiler_frontend::public_call_summary::{
+    CallAllocationAdmission, FunctionReturnAliasSummary, PublicCallParameterAccess,
+    allocation_error,
+};
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
 };
@@ -755,60 +761,11 @@ impl<'a> HirBuilder<'a> {
     ) -> Result<HirLoweringResult, PreparedFailure> {
         self.module_const_values = std::mem::take(&mut ast.const_values);
 
-        self.imported_functions_by_name = ast.imported_functions_by_local_path.clone();
-        use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
-        use crate::compiler_frontend::public_call_summary::typed::lane::OrderedProvider;
-        use crate::compiler_frontend::public_call_summary::{
-            CallAllocationAdmission, allocation_error,
-        };
+        self.imported_functions_by_name = std::mem::take(&mut ast.imported_functions_by_local_path);
         for contract in self.imported_functions_by_name.values() {
             let ordinary = contract.return_contract.ordinary();
-            let expected = contract.ordered_descriptor.as_ref();
-            if let Some(descriptor) = expected {
-                let bound = match (&contract.target, &descriptor.provider) {
-                    (
-                        SourceFunctionTarget::Imported { origin, .. },
-                        OrderedProvider::Public(provider),
-                    ) => origin == provider,
-                    (
-                        SourceFunctionTarget::ModulePrivate { identity, .. },
-                        OrderedProvider::Private(provider),
-                    ) => identity == provider,
-                    (
-                        SourceFunctionTarget::Generated { identity, .. },
-                        OrderedProvider::Generated(provider),
-                    ) => identity == provider,
-                    _ => false,
-                };
-                if !bound {
-                    return Err(allocation_error(
-                        "ordered AST input belongs to a different stable provider",
-                    )
-                    .into());
-                }
-            }
-            // These rows came from completed interface/structural admission or a Pending seed.
-            // Recheck ordered custody at the stable install, without redoing plain shape work.
-            let facts = contract.summary.return_alias.facts();
-            if expected.is_some()
-                || facts.is_some_and(|facts| {
-                    facts.success.contains_ordered() || facts.error.contains_ordered()
-                })
-            {
-                CallAllocationAdmission::new_with_ordered(
-                    &contract.summary.parameters,
-                    facts,
-                    Some((
-                        ordinary.map(|returns| returns.success().len()),
-                        ordinary.is_some_and(|returns| returns.is_fallible())
-                            || contract.summary.escapes_builtin_failure,
-                    )),
-                    expected,
-                )?;
-            }
+            // A Never imported callable owns no success or error channel.
             let Some(returns) = ordinary else {
-                // A Never imported callable owns no success or error channel; its call is a
-                // dedicated terminating terminator, never an Invoke.
                 continue;
             };
             if !returns.is_fallible() {
@@ -862,26 +819,6 @@ impl<'a> HirBuilder<'a> {
                 _ => None,
             })
             .collect();
-        self.module.ordered_call_descriptors = self
-            .imported_functions_by_name
-            .values()
-            .filter_map(|contract| {
-                let descriptor = contract.ordered_descriptor.as_ref()?;
-                let target = match &contract.target {
-                    SourceFunctionTarget::Imported { origin, .. } => {
-                        CallTarget::CrossModule(origin.clone())
-                    }
-                    SourceFunctionTarget::Generated { identity, .. } => {
-                        CallTarget::Generated(Box::new(identity.clone()))
-                    }
-                    SourceFunctionTarget::ModulePrivate { identity, .. } => {
-                        CallTarget::ModulePrivate(identity.clone())
-                    }
-                    SourceFunctionTarget::Local(_) => return None,
-                };
-                Some((target, descriptor.clone()))
-            })
-            .collect();
 
         // 1. Prepare declarations (functions, structs, choices)
         if let Err(error) = self.prepare_hir_declarations(&ast) {
@@ -917,6 +854,12 @@ impl<'a> HirBuilder<'a> {
         self.module.catch_handlers = std::mem::take(&mut self.catch_handlers);
         // Construction may remove unused scaffolding blocks. Later passes index blocks by id.
         self.module.compact_block_ids();
+        Self::install_ordered_call_inputs(
+            &mut self.module,
+            &self.imported_functions_by_name,
+            &self.type_environment,
+            external_packages,
+        )?;
 
         if let Err(error) = self.module.refresh_function_provenance_from_blocks() {
             return Err(error.into());
@@ -939,6 +882,141 @@ impl<'a> HirBuilder<'a> {
             type_environment: self.type_environment,
             metadata: self.extracted_metadata,
         })
+    }
+
+    /// Validate cold authority and retain the declaration of any latent Pending candidate.
+    /// This inventory is independent of executable calls and their mutable result channels.
+    fn install_ordered_call_inputs(
+        module: &mut HirModule,
+        contracts: &FxHashMap<PathId, AstImportedFunctionContract>,
+        types: &TypeEnvironment,
+        external_packages: &ExternalPackageRegistry,
+    ) -> Result<(), InfrastructureFailure> {
+        let projection = registered_type_projection(types, external_packages);
+        for contract in contracts.values() {
+            let ordinary = contract.return_contract.ordinary();
+            let expected = contract.ordered_descriptor.as_ref();
+            let facts = contract.summary.return_alias.facts();
+            if expected.is_some()
+                || facts.is_some_and(|facts| {
+                    facts.success.contains_ordered() || facts.error.contains_ordered()
+                })
+            {
+                CallAllocationAdmission::new_with_ordered(
+                    &contract.summary.parameters,
+                    facts,
+                    Some((
+                        ordinary.map(|returns| returns.success().len()),
+                        ordinary.is_some_and(|returns| returns.is_fallible())
+                            || contract.summary.escapes_builtin_failure,
+                    )),
+                    expected,
+                )?;
+            }
+            let pending = ordinary.is_some()
+                && matches!(
+                    contract.summary.return_alias,
+                    FunctionReturnAliasSummary::Pending
+                );
+            if expected.is_none() && !pending {
+                continue;
+            }
+            let signature = if let Some(ty) = contract.function_type_id {
+                let Some(TypeDefinition::Function(signature)) = types.get(ty) else {
+                    return Err(allocation_error(
+                        "ordered callable ABI is not a function type",
+                    ));
+                };
+                Some((ty, signature))
+            } else {
+                None
+            };
+            if expected.is_none()
+                && !signature.is_some_and(|(_, signature)| {
+                    contract
+                        .summary
+                        .parameters
+                        .iter()
+                        .zip(signature.parameters.iter())
+                        .any(|(parameter, formal)| {
+                            parameter.access == PublicCallParameterAccess::Mutable
+                                && can_root_ordered_formal(types, formal.type_id)
+                        })
+                })
+            {
+                continue;
+            }
+            let target = match &contract.target {
+                SourceFunctionTarget::Imported { origin, .. } => {
+                    CallTarget::CrossModule(origin.clone())
+                }
+                SourceFunctionTarget::ModulePrivate { identity, .. } => {
+                    CallTarget::ModulePrivate(identity.clone())
+                }
+                SourceFunctionTarget::Generated { identity, .. } => {
+                    CallTarget::Generated(Box::new(identity.clone()))
+                }
+                SourceFunctionTarget::Local(_) => {
+                    if expected.is_some() {
+                        return Err(allocation_error("ordered AST input has no stable provider"));
+                    }
+                    continue;
+                }
+            };
+            let local = module.ordered_defining_function(&target);
+            if let Some(descriptor) = expected {
+                if !descriptor.provider.matches_target(&target) {
+                    return Err(allocation_error(
+                        "ordered AST input belongs to a different stable provider",
+                    ));
+                }
+                let abi = if let Some(id) = local {
+                    module.ordered_defining_abi(id)?
+                } else if let Some((_, signature)) = signature {
+                    OrderedFormalAbi::projected(signature)
+                } else {
+                    return Err(allocation_error(
+                        "ordered AST input has no receiver formal declaration",
+                    ));
+                };
+                if abi.returns != ordinary {
+                    return Err(allocation_error(
+                        "incompatible ordered AST result declaration layout",
+                    ));
+                }
+                abi.validate_layout(types, &projection, &contract.summary, descriptor)?;
+            }
+            let descriptor_target = if let Some((ty, _)) = signature.filter(|_| local.is_none()) {
+                let descriptor_target = expected.map(|_| target.clone());
+                match module.ordered_formal_abis.entry(target) {
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(ty);
+                    }
+                    std::collections::hash_map::Entry::Occupied(entry) if *entry.get() == ty => {}
+                    std::collections::hash_map::Entry::Occupied(_) => {
+                        return Err(allocation_error(
+                            "conflicting ordered receiver formal declarations",
+                        ));
+                    }
+                }
+                descriptor_target
+            } else {
+                expected.map(|_| target)
+            };
+            if let (Some(descriptor), Some(target)) = (expected, descriptor_target) {
+                match module.ordered_call_descriptors.entry(target) {
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(descriptor.clone());
+                    }
+                    std::collections::hash_map::Entry::Occupied(entry)
+                        if Arc::ptr_eq(entry.get(), descriptor) => {}
+                    std::collections::hash_map::Entry::Occupied(_) => {
+                        return Err(allocation_error("conflicting ordered AST input revisions"));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Processes a single AST node and generates corresponding HIR.

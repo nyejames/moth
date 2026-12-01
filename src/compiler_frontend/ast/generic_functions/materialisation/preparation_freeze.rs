@@ -2021,6 +2021,9 @@ impl ModuleMaterialisationCapture {
                     target,
                     summary: bootstrap_call_summary_from_signature(&resolved.signature),
                     ordered_descriptor: None,
+                    // This capture-only row freezes `resolved.signature` across domains;
+                    // defining HIR takes its ABI from the declared parameter locals.
+                    function_type_id: None,
                     return_contract: resolved.signature.return_contract.clone(),
                 },
             );

@@ -879,8 +879,45 @@ impl BorrowState {
         }
     }
 
+    pub(in super::super::super) fn ordered_exact_cell(
+        &self,
+        addresses: &AddressSet,
+    ) -> Option<CellId> {
+        addresses
+            .definite()
+            .filter(|&cell| self.cell_is_exact(cell))
+    }
+
+    pub(in super::super::super) fn ordered_has_overlapping_cells(
+        &self,
+        addresses: &AddressSet,
+    ) -> bool {
+        !self
+            .overlapping_projected_cells(addresses.cells())
+            .is_empty()
+    }
+
     /// Reuse a typed write's payload and policy with a pre-captured projected target.
     pub(in super::super::super) fn publish_projected_store_at(
+        &mut self,
+        operation: &TypedStore,
+        addresses: &AddressSet,
+        entry_to_exit: &mut StoreReceipt,
+    ) {
+        self.publish_ordered_store_at::<false>(operation, addresses, entry_to_exit);
+    }
+
+    /// Execute a shadowed store without introducing a value on weak routes.
+    pub(in super::super::super) fn publish_shadowed_projected_store_at(
+        &mut self,
+        operation: &TypedStore,
+        addresses: &AddressSet,
+        entry_to_exit: &mut StoreReceipt,
+    ) {
+        self.publish_ordered_store_at::<true>(operation, addresses, entry_to_exit);
+    }
+
+    fn publish_ordered_store_at<const SHADOWED: bool>(
         &mut self,
         operation: &TypedStore,
         addresses: &AddressSet,
@@ -895,7 +932,7 @@ impl BorrowState {
                 .iter()
                 .all(|cell| matches!(cell, CellId::Projected(..)))
         );
-        self.publish_write_at(
+        self.publish_write_at::<SHADOWED>(
             write,
             addresses,
             entry_to_exit,
@@ -906,7 +943,7 @@ impl BorrowState {
 
     fn publish_write(&mut self, write: &TypedWrite) -> StoreReceipt {
         let mut receipt = StoreReceipt::default();
-        self.publish_write_at(
+        self.publish_write_at::<false>(
             write,
             &write.addresses,
             &mut receipt,
@@ -916,7 +953,7 @@ impl BorrowState {
         receipt
     }
 
-    fn publish_write_at(
+    fn publish_write_at<const SHADOWED: bool>(
         &mut self,
         write: &TypedWrite,
         addresses: &AddressSet,
@@ -956,6 +993,9 @@ impl BorrowState {
                 );
             }
             for &cell in cells.iter().chain(&overlaps) {
+                if SHADOWED && definite != Some(cell) {
+                    continue;
+                }
                 self.publish_cell_contents(
                     cell,
                     values,

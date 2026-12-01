@@ -324,7 +324,10 @@ impl UncertainLocations {
             }
             CapturedEdit::RouteCell { .. }
             | CapturedEdit::RouteFamily { .. }
-            | CapturedEdit::OrderedScalar(_) => false,
+            | CapturedEdit::NamedCell(_)
+            | CapturedEdit::NamedOrderedScalar(_)
+            | CapturedEdit::OrderedScalar(_)
+            | CapturedEdit::OrderedFresh(_) => false,
         });
         if !edits_match {
             return false;

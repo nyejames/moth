@@ -6,7 +6,7 @@ mod tests;
 use super::{ConvergenceModel, ConvergenceNode, ConvergenceNodeId, direct_callers_by_target};
 use crate::compiler_frontend::CompilerFrontend;
 use crate::compiler_frontend::analysis::borrow_checker::{
-    BorrowCheckReport, final_hir_void_helper, hir_call_allocation_layout, may_order_scalar,
+    BorrowCheckReport, final_hir_void_helper, may_order_stable_writes,
 };
 #[cfg(feature = "detailed_timers")]
 use crate::compiler_frontend::analysis::borrow_checker::{BorrowTiming, BorrowTimingOwner};
@@ -17,21 +17,20 @@ use crate::compiler_frontend::canonical_type_identity::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, PreparedFailure};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalPackageRegistry};
 use crate::compiler_frontend::hir::functions::HirFunctionReturnContract;
-use crate::compiler_frontend::hir::ids::{FunctionId, HirValueId};
-use crate::compiler_frontend::hir::module::HirModule;
+use crate::compiler_frontend::hir::ids::FunctionId;
+use crate::compiler_frontend::hir::module::{HirModule, OrderedFormalAbi};
 use crate::compiler_frontend::hir::private_failure_lane::PrivateFailureLaneReceipt;
 use crate::compiler_frontend::hir::reachability::HirModuleLinkFacts;
-use crate::compiler_frontend::hir::statements::HirStatementKind;
-use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
-use crate::compiler_frontend::hir::utils::for_each_terminator_target;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::module_compilation::generated::known::KnownGeneratedFunctions;
 use crate::compiler_frontend::module_compilation::generated::transaction::GeneratedFunctionTransaction;
 use crate::compiler_frontend::module_compilation::stages::stabilize_call_metadata;
-use crate::compiler_frontend::public_call_summary::typed::TypedCallAllocationFacts;
-use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
+use crate::compiler_frontend::public_call_summary::typed::lane::{
+    OrderedDescriptor, OrderedProvider,
+};
 use crate::compiler_frontend::public_call_summary::{
     CallAllocationAdmission, FunctionReturnAliasSummary, PublicCallSummary,
     PublicCallSummaryTransition, allocation_error, allocation_outcomes,
@@ -301,7 +300,7 @@ fn install_final_helper_proofs(
                         ..
                     }
                 )
-                || !may_order_scalar(receiver, function, entry, |_| true)
+                || !may_order_stable_writes(receiver, function, entry, |_| true)
             {
                 continue;
             }
@@ -529,16 +528,14 @@ pub(super) fn preflight_allocation_input_with_ordered<'a>(
     next: &PublicCallSummary,
     expected: Option<&Arc<OrderedDescriptor>>,
     contract: impl FnOnce() -> Option<&'a HirFunctionReturnContract>,
-) -> Result<bool, InfrastructureFailure> {
+) -> Result<(), InfrastructureFailure> {
     let outcomes = if expected.is_some() || next.return_alias.facts().is_some() {
         contract().map(allocation_outcomes)
     } else {
         None
     };
-    Ok(
-        validate_call_allocation_transition_with_ordered(previous, next, outcomes, expected)?
-            == PublicCallSummaryTransition::Widened,
-    )
+    validate_call_allocation_transition_with_ordered(previous, next, outcomes, expected)?;
+    Ok(())
 }
 
 pub(super) fn preflight_ordered_revision(
@@ -680,11 +677,35 @@ impl<'a> AllocationLayoutOwner<'a> {
             projection: registered_type_projection(types, registry),
         }
     }
+
+    fn same_type(
+        self,
+        ty: TypeId,
+        other: Self,
+        other_ty: TypeId,
+    ) -> Result<bool, InfrastructureFailure> {
+        if std::ptr::eq(self.types, other.types) {
+            Ok(ty == other_ty)
+        } else if let (Some(identity), Some(other_identity)) = (
+            self.types.canonical_identity_for_type_id(ty),
+            other.types.canonical_identity_for_type_id(other_ty),
+        ) {
+            Ok(identity == other_identity)
+        } else {
+            Ok(
+                project_type_id_to_canonical_identity(ty, self.types, &self.projection)?
+                    == project_type_id_to_canonical_identity(
+                        other_ty,
+                        other.types,
+                        &other.projection,
+                    )?,
+            )
+        }
+    }
 }
 
 pub(super) struct CommittedInputLayouts<'a> {
     pub(super) known: KnownGeneratedFunctions<'a>,
-    pub(super) links: &'a HirModuleLinkFacts,
     pub(super) types: &'a TypeEnvironment,
     pub(super) base_projection: Option<&'a CanonicalTypeProjectionContext<'a>>,
     pub(super) registry: &'a ExternalPackageRegistry,
@@ -695,30 +716,17 @@ impl CommittedInputLayouts<'_> {
         &self,
         hir: &HirModule,
         target: &CallTarget,
-        identity: &GeneratedFunctionIdentity,
-        contract: Option<&HirFunctionReturnContract>,
+        previous: Option<&PublicCallSummary>,
+        summary: &PublicCallSummary,
+        descriptor: &Arc<OrderedDescriptor>,
     ) -> Result<(), InfrastructureFailure> {
-        // Newly completed providers deliver through the allocation graph. Committed
-        // providers are immutable leaves of that graph, with their own HIR and types.
-        let Some(record) = self.known.record(identity) else {
-            return Ok(());
-        };
-        let mut callers: Vec<_> = self.links.direct_generated_callers(identity).collect();
-        if contract.is_none() && callers.is_empty() {
-            return Ok(());
-        }
-        callers.sort_unstable_by_key(|caller| caller.0);
-        callers.dedup();
-
-        let executable = &record.sidecar.module.executable;
-        let provider_hir = &executable.hir;
-        let root = provider_hir.function_ids_by_generated[identity];
-        let provider_return = &provider_hir
-            .functions
-            .iter()
-            .find(|function| function.id == root)
-            .expect("committed generated provider declaration")
-            .return_contract;
+        let abi = hir.ordered_formal_abi(target, self.types)?;
+        validate_call_allocation_transition_with_ordered(
+            previous,
+            summary,
+            Some(abi.outcomes()),
+            Some(descriptor),
+        )?;
         let receiver = AllocationLayoutOwner {
             types: self.types,
             projection: self
@@ -726,18 +734,40 @@ impl CommittedInputLayouts<'_> {
                 .copied()
                 .unwrap_or_else(|| registered_type_projection(self.types, self.registry)),
         };
-        preflight_ordered_receiver_layout(
-            hir,
-            target,
-            &callers,
-            (contract, receiver),
-            (
-                provider_return,
-                AllocationLayoutOwner::registered(&executable.type_environment, self.registry),
-            ),
-            false,
-            &record.summary,
-        )
+        // Only committed providers are immutable leaves; active providers bind the same exact
+        // receiver ABI in graph delivery. Neither path can install an unchecked layout.
+        if let CallTarget::Generated(identity) = target
+            && let Some(record) = self.known.record(identity)
+        {
+            if !record
+                .ordered_descriptor()
+                .is_some_and(|expected| Arc::ptr_eq(expected, descriptor))
+            {
+                return Err(allocation_error(
+                    "committed ordered descriptor revision changed",
+                ));
+            }
+            let executable = &record.sidecar.module.executable;
+            let provider =
+                AllocationLayoutOwner::registered(&executable.type_environment, self.registry);
+            let provider_abi = executable.hir.ordered_formal_abi(target, provider.types)?;
+            provider_abi.validate_layout(
+                provider.types,
+                &provider.projection,
+                summary,
+                descriptor,
+            )?;
+            preflight_ordered_receiver_layout(
+                &abi,
+                receiver,
+                (&provider_abi, provider),
+                summary,
+                descriptor,
+            )?;
+        } else {
+            abi.validate_layout(receiver.types, &receiver.projection, summary, descriptor)?;
+        }
+        Ok(())
     }
 }
 
@@ -767,163 +797,66 @@ impl AllocationLayouts<'_> {
     }
 }
 
-fn preflight_ordered_result_declaration(
-    (receiver, receiver_layout): (&HirFunctionReturnContract, AllocationLayoutOwner<'_>),
-    (provider, provider_layout): (&HirFunctionReturnContract, AllocationLayoutOwner<'_>),
+fn preflight_ordered_receiver_layout(
+    receiver_abi: &OrderedFormalAbi<'_>,
+    receiver: AllocationLayoutOwner<'_>,
+    (provider_abi, provider): (&OrderedFormalAbi<'_>, AllocationLayoutOwner<'_>),
+    summary: &PublicCallSummary,
+    descriptor: &OrderedDescriptor,
 ) -> Result<(), InfrastructureFailure> {
-    let matches = if std::ptr::eq(receiver_layout.types, provider_layout.types) {
-        receiver == provider
-    } else if let (Some(receiver), Some(provider)) = (receiver.ordinary(), provider.ordinary())
-        && receiver.success().len() == provider.success().len()
-        && receiver.is_fallible() == provider.is_fallible()
-    {
-        let mut matches = true;
-        for (receiver, provider) in receiver
-            .success()
-            .iter()
-            .copied()
-            .chain(receiver.error())
-            .zip(provider.success().iter().copied().chain(provider.error()))
-        {
-            if project_type_id_to_canonical_identity(
-                receiver,
-                receiver_layout.types,
-                &receiver_layout.projection,
-            )? != project_type_id_to_canonical_identity(
-                provider,
-                provider_layout.types,
-                &provider_layout.projection,
-            )? {
-                matches = false;
-                break;
-            }
+    if receiver_abi.parameter_count() != provider_abi.parameter_count() {
+        return Err(allocation_error(
+            "incompatible ordered parameter declaration arity",
+        ));
+    }
+    for index in 0..provider_abi.parameter_count() {
+        let (Some(receiver_ty), Some(provider_ty)) =
+            (receiver_abi.parameter(index), provider_abi.parameter(index))
+        else {
+            return Err(allocation_error(
+                "ordered formal parameter declaration is unavailable",
+            ));
+        };
+        if !receiver.same_type(receiver_ty, provider, provider_ty)? {
+            return Err(allocation_error(
+                "incompatible ordered mirror parameter declaration layout",
+            ));
         }
-        matches
-    } else {
-        false
+    }
+    let Some((receiver_returns, provider_returns)) = receiver_abi.returns.zip(provider_abi.returns)
+    else {
+        return Err(allocation_error(
+            "incompatible ordered mirror result declaration layout",
+        ));
     };
-    if !matches {
+    if receiver_abi.outcomes() != provider_abi.outcomes() {
         return Err(allocation_error(
             "incompatible ordered mirror result declaration layout",
         ));
     }
-    Ok(())
-}
-
-fn preflight_ordered_receiver_layout(
-    hir: &HirModule,
-    target: &CallTarget,
-    callers: &[FunctionId],
-    (contract, receiver): (
-        Option<&HirFunctionReturnContract>,
-        AllocationLayoutOwner<'_>,
-    ),
-    provider: (&HirFunctionReturnContract, AllocationLayoutOwner<'_>),
-    same_owner: bool,
-    summary: &PublicCallSummary,
-) -> Result<(), InfrastructureFailure> {
-    if let Some(contract) = contract {
-        preflight_ordered_result_declaration((contract, receiver), provider)?;
-    }
-    // Without a call site, the retained return declaration (if any) and the
-    // independently checked provider own the available layout.
-    if !callers.is_empty() {
-        let contract = contract
-            .or_else(|| same_owner.then_some(provider.0))
-            .ok_or_else(|| allocation_error("ordered mirror has no result declaration"))?;
-        if let Some(facts) = summary.return_alias.facts() {
-            preflight_ordered_call_sites(
-                hir,
-                target,
-                callers,
-                contract,
-                receiver,
-                facts,
-                summary.parameters.len(),
-            )?;
-        }
-    }
-    Ok(())
-}
-
-fn preflight_ordered_call_sites(
-    hir: &HirModule,
-    target: &CallTarget,
-    callers: &[FunctionId],
-    contract: &HirFunctionReturnContract,
-    owner: AllocationLayoutOwner<'_>,
-    facts: &TypedCallAllocationFacts,
-    parameter_count: usize,
-) -> Result<(), InfrastructureFailure> {
-    let mut first_args: Option<&[HirValueId]> = None;
-    let arg_type = |arg: &HirValueId| Some(hir.expressions.expression(*arg).ty);
-    let mut pending: Vec<_> = hir
-        .functions
+    for (receiver_ty, provider_ty) in receiver_returns
+        .success()
         .iter()
-        .filter(|function| {
-            callers
-                .binary_search_by_key(&function.id.0, |id| id.0)
-                .is_ok()
-        })
-        .map(|function| function.entry)
-        .collect();
-    let mut visited = FxHashSet::default();
-    while let Some(block) = pending.pop() {
-        if !visited.insert(block) {
-            continue;
-        }
-        let block = hir
-            .block(block)
-            .ok_or_else(|| allocation_error("ordered mirror call site has no HIR block"))?;
-        for_each_terminator_target(&block.terminator, |next| pending.push(next));
-        for statement in &block.statements {
-            let HirStatementKind::Call {
-                target: call, args, ..
-            } = &statement.kind
-            else {
-                continue;
-            };
-            if call != target {
-                continue;
-            }
-            let args = hir.expressions.values(*args);
-            if args.len() != parameter_count {
-                return Err(allocation_error(
-                    "ordered mirror call argument count changed",
-                ));
-            }
-            if first_args
-                .is_some_and(|first| first.iter().map(arg_type).eq(args.iter().map(arg_type)))
-            {
-                continue;
-            }
-            facts.validate_layout_after_shape(&hir_call_allocation_layout(
-                owner.types,
-                contract,
-                args.iter().map(arg_type),
-                |ty| project_type_id_to_canonical_identity(ty, owner.types, &owner.projection).ok(),
-            ))?;
-            first_args.get_or_insert(args);
-        }
-        match &block.terminator {
-            HirTerminator::Invoke {
-                operation: HirFallibleOperation::Call { target: call, .. },
-                ..
-            }
-            | HirTerminator::NeverCall { target: call, .. }
-                if call == target =>
-            {
-                return Err(allocation_error(
-                    "ordered mirror has a non-ordinary call site",
-                ));
-            }
-            _ => {}
+        .copied()
+        .chain(receiver_returns.error())
+        .zip(
+            provider_returns
+                .success()
+                .iter()
+                .copied()
+                .chain(provider_returns.error()),
+        )
+    {
+        if !receiver.same_type(receiver_ty, provider, provider_ty)? {
+            return Err(allocation_error(
+                "incompatible ordered mirror result declaration layout",
+            ));
         }
     }
-    if first_args.is_none() {
-        return Err(allocation_error(
-            "ordered mirror has no executable call site",
-        ));
+    // The provider is already proved. Exact local TypeIds select the same endpoints; a
+    // cross-domain comparison of identities alone does not establish the receiver's layout.
+    if !std::ptr::eq(receiver.types, provider.types) {
+        receiver_abi.validate_layout(receiver.types, &receiver.projection, summary, descriptor)?;
     }
     Ok(())
 }
@@ -998,19 +931,28 @@ fn preflight_allocation_row<'a>(
         descriptor: expected.cloned(),
         ..AllocationDelivery::default()
     };
-    let provider_signature = OnceCell::new();
-    let provider_signature = || {
-        *provider_signature.get_or_init(|| {
+    let provider_abi = expected
+        .map(|_| {
+            provider_hir
+                .ordered_defining_abi(id)
+                .map(|abi| (abi, layouts.owner(transaction, model, provider_owner)))
+        })
+        .transpose()?;
+    let provider_outcome_cache = OnceCell::new();
+    let provider_outcomes = || {
+        if let Some((abi, _)) = &provider_abi {
+            return abi.outcomes();
+        }
+        *provider_outcome_cache.get_or_init(|| {
             let contract = &provider_hir
                 .functions
                 .iter()
                 .find(|function| function.id == id)
                 .expect("allocated provider declaration")
                 .return_contract;
-            (contract, allocation_outcomes(contract))
+            allocation_outcomes(contract)
         })
     };
-    let provider_outcomes = || provider_signature().1;
     // A batch checks candidate shape once per ABI view, but always
     // compares every retained row before changing the root or a mirror.
     let mut admitted = Vec::new();
@@ -1052,16 +994,25 @@ fn preflight_allocation_row<'a>(
                 || *first_transfer.get_or_insert_with(|| candidate.has_transfer()));
         Ok::<_, InfrastructureFailure>((changed, notify))
     };
-    if let Some(identity) = root {
-        if expected.is_some_and(|descriptor| {
-            !descriptor
-                .provider
-                .matches_target(&CallTarget::Generated(Box::new(identity.clone())))
-        }) {
+    if let Some(descriptor) = expected {
+        let owns_descriptor = match &descriptor.provider {
+            OrderedProvider::Local(function) => root.is_none() && *function == id,
+            OrderedProvider::Public(origin) => {
+                root.is_none() && provider_hir.function_ids_by_origin.get(origin) == Some(&id)
+            }
+            OrderedProvider::Private(identity) => {
+                root.is_none()
+                    && provider_hir.function_ids_by_private_origin.get(identity) == Some(&id)
+            }
+            OrderedProvider::Generated(identity) => root == Some(identity),
+        };
+        if !owns_descriptor {
             return Err(allocation_error(
-                "ordered descriptor belongs to a different generated root",
+                "ordered descriptor belongs to a different provider declaration",
             ));
         }
+    }
+    if let Some(identity) = root {
         let previous = transaction
             .summary(identity)
             .expect("completed allocation root");
@@ -1070,8 +1021,11 @@ fn preflight_allocation_row<'a>(
             delivery.root = Some((identity, summary.clone()));
         }
     } else if expected.is_some() {
-        // The staged local row was checked in the checker against its compiled layout.
+        // Check ordered custody before validating the declaration's endpoints.
         preflight(summary, provider_outcomes(), false)?;
+    }
+    if let (Some(expected), Some((abi, provider))) = (expected, &provider_abi) {
+        abi.validate_layout(provider.types, &provider.projection, summary, expected)?;
     }
 
     // Graph input keys identify the provider, not just the port count. Epoch reset cleared
@@ -1091,24 +1045,36 @@ fn preflight_allocation_row<'a>(
                 "ordered descriptor belongs to a different stable provider",
             ));
         }
-        let contract = caller_hir.call_result_contracts.get(target.as_ref());
-        let outcomes = contract.map_or_else(provider_outcomes, allocation_outcomes);
-        let (changed, notify) = preflight(previous, outcomes, !callers.is_empty())?;
-        if expected.is_some() && (contract.is_some() || !callers.is_empty()) {
+        // A stable mirror in the defining owner shares the ABI already proved at the root.
+        let receiver_abi = if expected.is_some() && owner != provider_owner {
             let receiver = layouts.owner(transaction, model, owner);
-            let provider = if owner == provider_owner {
-                receiver
-            } else {
-                layouts.owner(transaction, model, provider_owner)
-            };
+            Some((
+                caller_hir.ordered_formal_abi(&target, receiver.types)?,
+                receiver,
+            ))
+        } else {
+            None
+        };
+        let outcomes = if let Some((abi, _)) = &receiver_abi {
+            abi.outcomes()
+        } else if expected.is_some() {
+            provider_outcomes()
+        } else {
+            caller_hir
+                .call_result_contracts
+                .get(target.as_ref())
+                .map_or_else(provider_outcomes, allocation_outcomes)
+        };
+        let (changed, notify) = preflight(previous, outcomes, !callers.is_empty())?;
+        if let (Some(expected), Some((receiver_abi, receiver)), Some((provider_abi, provider))) =
+            (expected, &receiver_abi, &provider_abi)
+        {
             preflight_ordered_receiver_layout(
-                caller_hir,
-                &target,
-                callers,
-                (contract, receiver),
-                (provider_signature().0, provider),
-                owner == provider_owner,
+                receiver_abi,
+                *receiver,
+                (provider_abi, *provider),
                 summary,
+                expected,
             )?;
         }
         let install_descriptor = expected.is_some() && installed.is_none();
@@ -1125,35 +1091,36 @@ fn preflight_allocation_row<'a>(
     for input in inputs {
         preflight_mirror(input.owner, Cow::Borrowed(&input.target), &input.callers)?;
     }
-    if expected.is_some() {
+    if let Some(descriptor) = expected {
         // The executable graph is intentionally not the retained-key inventory.
         for caller in model.all_node_ids() {
-            let (caller_hir, _) = allocation_owner(hir, report, transaction, model, caller);
-            let mut latent = |target: CallTarget| {
-                if !inputs
-                    .iter()
-                    .any(|input| input.owner == caller && input.target == target)
-                {
-                    preflight_mirror(caller, Cow::Owned(target), &[])?;
-                }
-                Ok::<_, InfrastructureFailure>(())
-            };
-            if let Some(identity) = root {
-                if caller_hir.generated_call_summaries.contains_key(identity) {
-                    latent(CallTarget::Generated(Box::new(identity.clone())))?;
-                }
-            } else {
-                for origin in caller_hir.imported_call_summaries.keys() {
-                    if hir.function_ids_by_origin.get(origin) == Some(&id) {
-                        latent(CallTarget::CrossModule(origin.clone()))?;
-                    }
-                }
-                for identity in caller_hir.module_private_call_summaries.keys() {
-                    if hir.function_ids_by_private_origin.get(identity) == Some(&id) {
-                        latent(CallTarget::ModulePrivate(identity.clone()))?;
-                    }
-                }
+            if inputs.iter().any(|input| {
+                input.owner == caller && descriptor.provider.matches_target(&input.target)
+            }) {
+                continue;
             }
+            let (caller_hir, _) = allocation_owner(hir, report, transaction, model, caller);
+            let target = match &descriptor.provider {
+                OrderedProvider::Generated(identity)
+                    if caller_hir.generated_call_summaries.contains_key(identity) =>
+                {
+                    CallTarget::Generated(Box::new(identity.clone()))
+                }
+                OrderedProvider::Public(origin)
+                    if caller_hir.imported_call_summaries.contains_key(origin) =>
+                {
+                    CallTarget::CrossModule(origin.clone())
+                }
+                OrderedProvider::Private(identity)
+                    if caller_hir
+                        .module_private_call_summaries
+                        .contains_key(identity) =>
+                {
+                    CallTarget::ModulePrivate(identity.clone())
+                }
+                _ => continue,
+            };
+            preflight_mirror(caller, Cow::Owned(target), &[])?;
         }
     }
     if delivery.last_replacement.is_some() {

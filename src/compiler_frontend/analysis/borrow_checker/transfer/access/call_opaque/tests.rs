@@ -1389,6 +1389,7 @@ probe |item ~Pair|:
                 &mut input,
                 &mut crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_capture::CallActuals::new(&args),
                 &ports,
+                || None,
                 None,
                 false,
             )

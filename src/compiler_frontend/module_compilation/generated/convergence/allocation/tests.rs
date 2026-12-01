@@ -48,6 +48,7 @@ use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
 use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
+mod fresh_delivery;
 mod snapshot_delivery;
 
 #[test]

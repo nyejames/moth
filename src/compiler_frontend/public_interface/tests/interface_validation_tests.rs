@@ -1025,6 +1025,295 @@ fn import_checks_allocation_shape_before_deferring_a_hidden_layout() {
 }
 
 #[test]
+fn ordered_writer_defers_only_hidden_provider_layouts() {
+    use crate::compiler_frontend::public_call_summary::typed::{
+        PermissionRequirement, PermissionTarget,
+        guard::Guard,
+        lane::{
+            OrderedDescriptor, OrderedFactor, OrderedFreshRecipe, OrderedOperation,
+            OrderedProvider, OrderedStream,
+        },
+    };
+    use std::sync::Arc;
+
+    let provider_module = provider_module_origin();
+    let provider_struct = |name: &str| {
+        OriginTypeId::new(
+            provider_module.clone(),
+            name.to_owned(),
+            OriginTypeCategory::Struct,
+        )
+    };
+    let holder = provider_struct("Holder");
+    let boxed = provider_struct("Boxed");
+    let local_holder = struct_origin("LocalHolder");
+    let boolean = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool);
+    let boxed_bool = CanonicalTypeIdentity::GenericInstance {
+        base: boxed.clone(),
+        arguments: Box::new([boolean.clone()]),
+    };
+    let generic = ExportedGenericParameterIdentity::new(
+        GenericDeclarationOrigin::nominal_type(boxed.clone()).unwrap(),
+        0,
+        "T".to_owned(),
+    );
+    let structure = |origin, type_identity| PublicDeclarationRecord {
+        origin: OriginDeclarationId::Type(origin),
+        synthetic_interface_provenance: Default::default(),
+        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+            generic_parameters: Vec::new(),
+            fields: vec![PublicFieldTypeSlot {
+                name: "field".to_owned(),
+                type_identity,
+                folded_default: None,
+            }],
+            receiver_methods: Vec::new(),
+        }),
+    };
+    let mut leaf = structure(
+        boxed.clone(),
+        CanonicalTypeIdentity::GenericParameter(generic.clone()),
+    );
+    let PublicDeclarationSemantics::Struct(layout) = &mut leaf.semantics else {
+        unreachable!()
+    };
+    layout
+        .generic_parameters
+        .push(super::super::model::PublicGenericParameterSurface {
+            identity: generic,
+            bounds: Vec::new(),
+        });
+    let provider = PublicSemanticInterface {
+        module_origin: provider_module,
+        export_bindings: Vec::new(),
+        export_diagnostic_provenance: Vec::new(),
+        binding_exports: Vec::new(),
+        declarations: vec![structure(holder.clone(), boxed_bool.clone()), leaf],
+        reusable_evidence: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
+        concrete_call_summaries: Vec::new(),
+    };
+
+    let origin = OriginFunctionId::new_free(module_origin(), "writer".to_owned());
+    let mut declaration = function_record(origin.clone(), PublicFunctionCategory::ConcreteLocal);
+    let PublicDeclarationSemantics::Function(function) = &mut declaration.semantics else {
+        unreachable!()
+    };
+    function
+        .parameters
+        .extend(
+            [holder, local_holder.clone()].map(|origin| PublicParameterTypeSlot {
+                name: None,
+                type_identity: CanonicalTypeIdentity::SourceNominal(origin),
+                access: PublicCallParameterAccess::Mutable,
+                folded_default: None,
+                contract: super::super::model::PublicParameterContract::Value,
+            }),
+        );
+    let new_direct = |allocation, fields| {
+        let ports = vec![
+            EntryPort::Value {
+                parameter: 0,
+                path: Box::new([]),
+            },
+            EntryPort::Edge(PortId(0), CallField::Field(0)),
+            EntryPort::Value {
+                parameter: 1,
+                path: Box::new([]),
+            },
+            EntryPort::Edge(PortId(2), CallField::Field(0)),
+        ];
+        let permissions = [PortId(1), PortId(3)].map(|port| PermissionRequirement {
+            target: PermissionTarget::Cell(port),
+            guard: Guard::default(),
+            prefix: None,
+        });
+        let recipe = Arc::new(OrderedFreshRecipe { allocation, fields });
+        let descriptor = Arc::new(OrderedDescriptor {
+            provider: OrderedProvider::Public(origin.clone()),
+            ports: ports.clone().into_boxed_slice(),
+            support_count: 1,
+            streams: Box::new([OrderedStream::Qualified {
+                support: SupportId(0),
+                operations: Box::new([
+                    OrderedOperation::Fresh(PortId(1), Arc::clone(&recipe)),
+                    OrderedOperation::Fresh(PortId(1), recipe),
+                    OrderedOperation::Scalar(PortId(3)),
+                ]),
+                permissions: Box::new(permissions.clone()),
+            }]),
+            snapshot_cells: Box::new([]),
+            result_supports: Box::new([]),
+            helpers: Box::new([]),
+        });
+        let summary = PublicCallSummary {
+            parameters: vec![
+                PublicCallParameterSummary {
+                    access: PublicCallParameterAccess::Mutable,
+                    mutation: PublicCallMutationEffect::Writes,
+                };
+                2
+            ],
+            return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+                ports,
+                support_count: 1,
+                success: Lane::Ordered(Arc::new(OrderedFactor {
+                    descriptor: Arc::clone(&descriptor),
+                    stream: 0,
+                })),
+                permissions: permissions.into(),
+                ..Default::default()
+            })),
+            ..empty_summary()
+        };
+        PublicSemanticInterface {
+            module_origin: module_origin(),
+            export_bindings: vec![ExportBinding::new(
+                module_origin(),
+                PublicExportRoute::ROOT,
+                "writer".to_owned(),
+                OriginDeclarationId::Function(origin.clone()),
+            )],
+            export_diagnostic_provenance: Vec::new(),
+            binding_exports: Vec::new(),
+            declarations: vec![
+                declaration.clone(),
+                structure(local_holder.clone(), boolean.clone()),
+            ],
+            reusable_evidence: Vec::new(),
+            ordered_call_descriptors: vec![(origin.clone(), descriptor)],
+            concrete_call_summaries: vec![ConcreteCallSummaryRecord {
+                origin: origin.clone(),
+                summary,
+            }],
+        }
+    };
+    let close = |direct: &PublicSemanticInterface, provider: &PublicSemanticInterface| {
+        let dependencies = SourceProviderDependencySet::new(vec![SourceProviderDependency {
+            kind: crate::compiler_frontend::public_interface::ProviderDependencyKind::Authored {
+                shell: DependencyShellId::new(SourceId::from_index(0), 0),
+                route: PublicExportRoute::ROOT,
+            },
+            interface: provider,
+        }])
+        .unwrap();
+        let mut local = local_interface(
+            direct.export_bindings.clone(),
+            direct.declarations.clone(),
+            direct.concrete_call_summaries.clone(),
+        );
+        local.ordered_call_descriptors = direct.ordered_call_descriptors.clone();
+        PublicSemanticInterface::close_from_local(
+            local,
+            &dependencies,
+            &ExternalPackageRegistry::default(),
+        )
+    };
+
+    let direct = new_direct(boxed_bool.clone(), Box::from([boolean.clone()]));
+    direct.validate_closure_input().unwrap();
+    assert!(direct.validate_for_publication().is_err());
+    let closed =
+        close(&direct, &provider).expect("closure supplies the substituted provider layout");
+    assert!(Arc::ptr_eq(
+        direct.ordered_call_descriptor(&origin).unwrap(),
+        closed.ordered_call_descriptor(&origin).unwrap(),
+    ));
+    let boxed_origin = OriginDeclarationId::Type(boxed);
+    let mut incomplete = closed.clone();
+    incomplete
+        .declarations
+        .retain(|row| row.origin != boxed_origin);
+    incomplete.validate_closure_input().unwrap();
+    assert!(
+        incomplete
+            .validate_for_publication()
+            .unwrap_err()
+            .message
+            .contains("fresh destination has no declared struct layout")
+    );
+
+    let mut bad_shape = direct.clone();
+    let FunctionReturnAliasSummary::Known(facts) =
+        &mut bad_shape.concrete_call_summaries[0].summary.return_alias
+    else {
+        unreachable!()
+    };
+    facts.may_retain.push(0);
+    assert!(
+        bad_shape
+            .validate_closure_input()
+            .unwrap_err()
+            .message
+            .contains("cannot retain")
+    );
+    let mut stale = direct.clone();
+    stale.ordered_call_descriptors[0].1 = Arc::new((*stale.ordered_call_descriptors[0].1).clone());
+    assert!(
+        stale
+            .validate_closure_input()
+            .unwrap_err()
+            .message
+            .contains("foreign or stale")
+    );
+
+    let mut bad_route = direct.clone();
+    let PublicDeclarationSemantics::Struct(layout) = &mut bad_route.declarations[1].semantics
+    else {
+        unreachable!()
+    };
+    layout.fields.clear();
+    assert!(
+        bad_route
+            .validate_closure_input()
+            .unwrap_err()
+            .message
+            .contains("declaration route")
+    );
+    bad_route.declarations.pop();
+    assert!(
+        bad_route
+            .validate_closure_input()
+            .unwrap_err()
+            .message
+            .contains("declaration route")
+    );
+    let wrong_scalar = new_direct(
+        boxed_bool,
+        Box::from([CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Char)]),
+    );
+    assert!(
+        close(&wrong_scalar, &provider)
+            .unwrap_err()
+            .message
+            .contains("incompatible ordered fresh scalar field layout")
+    );
+
+    for imitation in [
+        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Range),
+        CanonicalTypeIdentity::Collection {
+            element: Box::new(boolean.clone()),
+            fixed_capacity: None,
+        },
+        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error),
+    ] {
+        let mut provider = provider.clone();
+        let PublicDeclarationSemantics::Struct(layout) = &mut provider.declarations[0].semantics
+        else {
+            unreachable!()
+        };
+        layout.fields[0].type_identity = imitation.clone();
+        let draft = new_direct(imitation.clone(), Box::new([]));
+        let error = close(&draft, &provider).unwrap_err();
+        if imitation == CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error) {
+            assert!(error.message.contains("omits a declared field"));
+        } else {
+            assert!(error.message.contains("no declared struct layout"));
+        }
+    }
+}
+
+#[test]
 fn scalar_result_cannot_publish_an_allocation_source() {
     let origin = OriginFunctionId::new_free(module_origin(), "flag".to_owned());
     let mut declaration = function_record(origin.clone(), PublicFunctionCategory::ConcreteLocal);

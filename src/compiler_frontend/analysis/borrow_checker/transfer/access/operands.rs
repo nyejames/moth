@@ -5,7 +5,7 @@ mod tests;
 
 use super::super::call_semantics::{ArgEffect, resolve_call_semantics};
 use super::super::observations::record_call_observations;
-use super::call_capture::CallActuals;
+use super::call_capture::{CallActuals, preserve_qualified_projection, qualified_ordered_factor};
 use super::collection::{CallStorage, map_slot_effect};
 use super::conflicts::{check_access, probe_mutable_access, publish_access, validate_call_access};
 use super::layer::{LayerValueContext, check_cell_permission, resolve_place};
@@ -59,7 +59,8 @@ use std::collections::BTreeSet;
 fn stage_operand_usage(
     input: &CallTransferContext<'_, '_, '_, '_, '_, '_>,
     key: CallOperandKey,
-) -> Result<PlaceUse, BorrowCheckError> {
+    projected_pin: bool,
+) -> Result<(PlaceUse, bool), BorrowCheckError> {
     let site = input
         .context
         .call_operands
@@ -71,14 +72,33 @@ fn stage_operand_usage(
                 .internal_error("Missing call operand site")
         })?;
     let slot = key.abi_slot as usize;
-    let (storage, effect) = match &site.callee {
-        CallOperandCallee::Callable(target) => (
-            CallStorage::for_target(target),
-            resolve_call_semantics(input.context, target, site.arity as usize)?.arg_effect(slot),
+    let (storage, effect, qualified_pin) = match &site.callee {
+        CallOperandCallee::Callable(target) => {
+            let call = resolve_call_semantics(input.context, target, site.arity as usize)?;
+            // Pending summaries have no consumer on this run: dispatch is
+            // deferred until the callee's installed facts are available.
+            let qualified = projected_pin
+                && call.user_summary().is_some_and(|summary| {
+                    summary.return_alias.facts().is_some_and(|facts| {
+                        qualified_ordered_factor(&facts.success, None).is_some()
+                    })
+                });
+            (
+                CallStorage::for_target(target),
+                call.arg_effect(slot),
+                qualified,
+            )
+        }
+        CallOperandCallee::Map(op) => (
+            CallStorage::for_map_op(*op),
+            map_slot_effect(*op, slot),
+            false,
         ),
-        CallOperandCallee::Map(op) => (CallStorage::for_map_op(*op), map_slot_effect(*op, slot)),
     };
-    Ok(storage.argument_usage(slot, effect.may_write()))
+    Ok((
+        storage.argument_usage(slot, effect.may_write()),
+        qualified_pin,
+    ))
 }
 
 pub(super) fn acquire_whole_call_operand(
@@ -97,7 +117,7 @@ pub(super) fn acquire_whole_call_operand(
         .context
         .diagnostics
         .value_error_span(operand, input.location);
-    let usage = stage_operand_usage(input, key)?;
+    let (usage, _) = stage_operand_usage(input, key, false)?;
     let mut resolved = resolve_place(input.view, input.state, expressions, place);
     let plan = prepare_place_access(input, operand, place, issue, usage, resolved.as_mut())?;
     let wrapper = plan.actor.map(WrapperId::current);
@@ -132,7 +152,11 @@ pub(super) fn transfer_staged_definition(
             .diagnostics
             .internal_error("Missing staged call operand local")
     })?;
-    let usage = stage_operand_usage(input, stage.key)?;
+    let (usage, qualified_pin) = stage_operand_usage(
+        input,
+        stage.key,
+        stage.kind == CallOperandStageKind::ProjectedPin,
+    )?;
     let expressions = input.context.expressions;
     let issue = input
         .context
@@ -157,6 +181,7 @@ pub(super) fn transfer_staged_definition(
             value,
             true,
             local,
+            qualified_pin,
         )?;
         let HirExpressionKind::Load(source) = &expressions.expression(value).kind else {
             return Err(input
@@ -230,12 +255,13 @@ pub(super) fn transfer_staged_definition(
             value,
             assignment,
             pristine,
+            None,
         )?;
         input.state.hold_call_operand(held);
         return Ok(());
     }
 
-    transfer_statement_write(input, target, value)?;
+    transfer_statement_write(input, target, value, None)?;
     if let Some(validation) = &mut input.validation {
         validation.tracker.clear_reservations();
     }
@@ -337,19 +363,26 @@ pub(super) fn evaluate_call_operands(
     actuals: &mut CallActuals<'_>,
     storage: CallStorage,
     site_id: Option<CallOperandSiteId>,
+    qualified: impl FnMut() -> bool,
 ) -> Result<InlineVec<Option<EvaluatedCallOperand>>, BorrowCheckError> {
     let Some(id) = site_id else {
         if input.validation.is_none() {
             return Ok(InlineVec::Empty);
         }
-        return evaluate_ordered_call_operands::<false>(input, actuals, storage, None);
+        return evaluate_ordered_call_operands::<false>(input, actuals, storage, None, qualified);
     };
     let schedule = input
         .context
         .call_operands
         .expect("dispatch has a schedule");
     let site = schedule.site(id).expect("verified dispatch site");
-    evaluate_ordered_call_operands::<true>(input, actuals, storage, Some((schedule, id, site)))
+    evaluate_ordered_call_operands::<true>(
+        input,
+        actuals,
+        storage,
+        Some((schedule, id, site)),
+        qualified,
+    )
 }
 
 pub(super) struct EvaluatedCallOperand {
@@ -415,6 +448,7 @@ fn evaluate_ordered_call_operands<const SCHEDULED: bool>(
     actuals: &mut CallActuals<'_>,
     storage: CallStorage,
     site: Option<(&CallOperandSchedule, CallOperandSiteId, &CallOperandSite)>,
+    mut qualified: impl FnMut() -> bool,
 ) -> Result<InlineVec<Option<EvaluatedCallOperand>>, BorrowCheckError> {
     let args = actuals.arguments();
     let location = input.location;
@@ -502,7 +536,8 @@ fn evaluate_ordered_call_operands<const SCHEDULED: bool>(
             validation.tracker.transient_operand_reads = true;
             validation.tracker.reserving_whole = false;
             increment_frontend_counter(FrontendCounter::BorrowArgumentPlansScanned);
-            let mut plan = evaluate_call_operand(input, actuals, index, arg, issue, storage)?;
+            let mut plan =
+                evaluate_call_operand(input, actuals, index, arg, issue, storage, &mut qualified)?;
             if let Some(plan) = &mut plan
                 && can_reserve_whole
                 && arg.may_write()
@@ -1017,6 +1052,7 @@ fn evaluate_call_operand(
     arg: &CallArgumentTransfer,
     location: Option<SourceSpan>,
     storage: CallStorage,
+    qualified: impl FnOnce() -> bool,
 ) -> Result<Option<CallAccessPlan>, BorrowCheckError> {
     let expressions = input.context.expressions;
     let expression = expressions.expression(arg.argument);
@@ -1069,6 +1105,12 @@ fn evaluate_call_operand(
     } else {
         actuals.entry_place(input, index)?
     };
+    if !place.projections.is_empty()
+        && !copy
+        && let Some(place) = resolution.as_deref_mut()
+    {
+        preserve_qualified_projection(place, qualified);
+    }
     let plan = prepare_place_access(
         input,
         arg.argument,

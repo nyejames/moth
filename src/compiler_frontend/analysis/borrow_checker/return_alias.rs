@@ -2,14 +2,15 @@
 
 use super::{BorrowCheckError, BorrowChecker};
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::expressions::HirExpressionKind;
-use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnContract};
+use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
 use crate::compiler_frontend::hir::ids::HirValueId;
-use crate::compiler_frontend::public_call_summary::typed::validation::Layout;
+use crate::compiler_frontend::public_call_summary::typed::validation::{Layout, OrderedLookup};
 use crate::compiler_frontend::public_call_summary::{CallEndpoint, CallField};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
@@ -24,49 +25,46 @@ pub(crate) use support::{snapshot_quotient_for_test, with_snapshot_terms_for_tes
 #[cfg(test)]
 pub(super) mod test_support;
 
-struct HirCallLayout<'a, I, P> {
+struct HirCallLayout<'a, I, R, P> {
     types: &'a TypeEnvironment,
-    returns: &'a HirFunctionReturnContract,
+    parameter_count: usize,
     parameters: I,
+    result: R,
     project: P,
     signature_types: OnceCell<FxHashMap<CanonicalTypeIdentity, TypeId>>,
 }
 
 pub(crate) fn hir_call_allocation_layout<'a>(
     types: &'a TypeEnvironment,
-    returns: &'a HirFunctionReturnContract,
-    parameters: impl Iterator<Item = Option<TypeId>> + Clone + 'a,
+    parameter_count: usize,
+    parameters: impl Fn(usize) -> Option<TypeId> + 'a,
+    result: impl Fn(bool, usize) -> Option<TypeId> + 'a,
     project: impl Fn(TypeId) -> Option<CanonicalTypeIdentity> + 'a,
 ) -> impl Layout + 'a {
     HirCallLayout {
         types,
-        returns,
+        parameter_count,
         parameters,
+        result,
         project,
         signature_types: OnceCell::new(),
     }
 }
 
-impl<I, P> Layout for HirCallLayout<'_, I, P>
+impl<I, R, P> Layout for HirCallLayout<'_, I, R, P>
 where
-    I: Iterator<Item = Option<TypeId>> + Clone,
+    I: Fn(usize) -> Option<TypeId>,
+    R: Fn(bool, usize) -> Option<TypeId>,
     P: Fn(TypeId) -> Option<CanonicalTypeIdentity>,
 {
     type Type = TypeId;
 
     fn parameter(&self, index: usize) -> Option<CallEndpoint<TypeId>> {
-        CallEndpoint::hir(self.parameters.clone().nth(index)??, self.types)
+        CallEndpoint::hir((self.parameters)(index)?, self.types)
     }
 
     fn result(&self, error: bool, slot: usize) -> Option<CallEndpoint<TypeId>> {
-        let shape = self.returns.ordinary()?;
-        let ty = if error {
-            (slot == 0).then_some(())?;
-            shape.error()?
-        } else {
-            *shape.success().get(slot)?
-        };
-        CallEndpoint::hir(ty, self.types)
+        CallEndpoint::hir((self.result)(error, slot)?, self.types)
     }
 
     fn child(&self, ty: &TypeId, selector: CallField) -> Option<CallEndpoint<TypeId>> {
@@ -77,11 +75,11 @@ where
         let id = self.types.type_id_for_canonical_identity(ty).or_else(|| {
             self.signature_types
                 .get_or_init(|| {
-                    let mut pending: Vec<_> = self.parameters.clone().flatten().collect();
-                    if let Some(returns) = self.returns.ordinary() {
-                        pending.extend_from_slice(returns.success());
-                        pending.extend(returns.error());
-                    }
+                    let mut pending: Vec<_> = (0..self.parameter_count)
+                        .filter_map(&self.parameters)
+                        .collect();
+                    pending.extend((0..).map_while(|slot| (self.result)(false, slot)));
+                    pending.extend((self.result)(true, 0));
                     let mut seen = FxHashSet::default();
                     let mut identities = FxHashMap::default();
                     while let Some(id) = pending.pop() {
@@ -114,6 +112,27 @@ where
                 Ok(())
             });
     }
+
+    fn ordered_struct_field_count(&self, ty: &TypeId) -> OrderedLookup<usize> {
+        match self.types.get(*ty) {
+            Some(TypeDefinition::Struct(structure)) if structure.generic_parameters.is_none() => {
+                OrderedLookup::Found(structure.fields.len())
+            }
+            Some(TypeDefinition::GenericInstance(instance))
+                if self.types.struct_definition(instance.base).is_some()
+                    && !instance
+                        .arguments
+                        .iter()
+                        .any(|&ty| self.types.contains_generic_parameter(ty)) =>
+            {
+                match self.types.fields_for(*ty) {
+                    Some(fields) => OrderedLookup::Found(fields.len()),
+                    None => OrderedLookup::Invalid,
+                }
+            }
+            _ => OrderedLookup::Invalid,
+        }
+    }
 }
 
 impl BorrowChecker<'_> {
@@ -123,11 +142,17 @@ impl BorrowChecker<'_> {
     ) -> impl Layout + 'a {
         hir_call_allocation_layout(
             self.type_environment,
-            &function.return_contract,
-            function
-                .params
-                .iter()
-                .map(|local| self.local_types.get(local).copied()),
+            function.params.len(),
+            |index| self.local_types.get(function.params.get(index)?).copied(),
+            |error, slot| {
+                let shape = function.return_contract.ordinary()?;
+                if error {
+                    (slot == 0).then_some(())?;
+                    shape.error()
+                } else {
+                    shape.success().get(slot).copied()
+                }
+            },
             |ty| self.project_type(ty),
         )
     }

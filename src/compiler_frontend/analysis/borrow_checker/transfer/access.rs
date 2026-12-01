@@ -26,19 +26,20 @@ use self::overlap::{PlaceUse, footprint};
 use super::super::BorrowCheckError;
 use super::super::diagnostics::BorrowDiagnostics;
 use super::super::state::allocation_layer::bindings::BindingSpec;
-use super::super::state::allocation_layer::identity::{CellId, WrapperAge, WrapperId};
+use super::super::state::allocation_layer::identity::{CellId, FieldKey, WrapperAge, WrapperId};
 use super::super::state::allocation_layer::places::{AddressSet, PlaceResolution};
 use super::super::state::allocation_layer::publication::Replacement;
 use super::super::state::allocation_layer::retirement::AllocationRetirement;
 use super::super::state::layout::{FunctionLayout, OrderKey};
 use super::super::state::roots::RootSet;
 use super::super::state::store::TypedStore;
-use super::super::state::{BorrowState, Coverage, LocalState};
+use super::super::state::{BorrowState, CapturedValue, Coverage, LocalState, ValueKind};
 use super::super::types::{LocalMode, OptionalTransferStatus, ValueAccessClassification};
 use super::facts::ValueFactBuffer;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{
     BlockTransferStats, BorrowTransferContext, OperationView, PermissionSink, ValidationSink,
 };
+use crate::compiler_frontend::canonical_type_identity::project_type_id_to_canonical_identity;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
     ReadOnlyAccess, read_only_mutable_access,
 };
@@ -54,6 +55,7 @@ use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{CallOperandKey, CallOperandSiteId};
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::public_call_summary::typed::SupportId;
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedFreshRecipe;
 use crate::compiler_frontend::source::SourceSpan;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
@@ -301,6 +303,7 @@ fn plan_assignment(
     value: HirValueId,
     is_definition: bool,
     local: usize,
+    qualified_pin: bool,
 ) -> Result<AssignmentPlan, BorrowCheckError> {
     let transfer = values.context;
     let view = values.view;
@@ -353,6 +356,9 @@ fn plan_assignment(
             statement::AssignmentRoute::for_source(place) == statement::AssignmentRoute::Pin;
         let mut resolved = resolve_place(view, state, transfer.expressions, &place)
             .expect("assignment source's root is in the layout");
+        if qualified_pin && projected {
+            call_capture::preserve_qualified_projection(&mut resolved, || true);
+        }
         if !projected && !is_definition {
             let own_cell = CellId::Slot(WrapperId::current(local));
             plan.preserve_slot = resolved.address.cells().contains(&own_cell)
@@ -487,6 +493,54 @@ fn check_assignment(
     Ok(())
 }
 
+fn check_ordered_construction(
+    context: &BorrowTransferContext<'_>,
+    state: &BorrowState,
+    expression: HirValueId,
+    captured: &CapturedValue,
+    recipe: &OrderedFreshRecipe,
+) -> Result<(), BorrowCheckError> {
+    let mismatch = || {
+        context
+            .diagnostics
+            .internal_error("Executed fresh store disagrees with its certified construction")
+    };
+    let expression = context.expressions.expression(expression);
+    let HirExpressionKind::StructConstruct { fields, .. } = expression.kind else {
+        return Err(mismatch());
+    };
+    let [object] = captured.values.as_slice() else {
+        return Err(mismatch());
+    };
+    if !object.writable || !captured.views.is_empty() || !captured.alternatives.is_empty() {
+        return Err(mismatch());
+    }
+    let fields = context.expressions.struct_fields(fields);
+    if fields.len() != recipe.fields.len()
+        || !project_type_id_to_canonical_identity(
+            expression.ty,
+            context.type_environment,
+            &context.type_projection,
+        )
+        .is_ok_and(|identity| identity == recipe.allocation)
+    {
+        return Err(mismatch());
+    }
+    for &(field, _) in fields {
+        let [child] = state.value_cell(CellId::Projected(object.id, FieldKey::Field(field.0)))
+        else {
+            return Err(mismatch());
+        };
+        if child.kind != ValueKind::Scalar || !child.deps.is_empty() {
+            return Err(mismatch());
+        }
+    }
+    #[cfg(feature = "benchmark_counters")]
+    increment_frontend_counter(FrontendCounter::BorrowOrderedExtractionConstructors);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn publish_assignment(
     values: &LayerValueContext<'_, '_>,
     state: &mut BorrowState,
@@ -495,6 +549,7 @@ fn publish_assignment(
     value: HirValueId,
     plan: AssignmentPlan,
     pristine_definition: Option<usize>,
+    fresh: Option<&OrderedFreshRecipe>,
 ) -> Result<(), BorrowCheckError> {
     let AssignmentPlan {
         local,
@@ -520,6 +575,9 @@ fn publish_assignment(
             value,
             has_layer || values.materialise_replacement,
         )?;
+        if let Some(recipe) = fresh {
+            check_ordered_construction(values.context, state, value, &stored, recipe)?;
+        }
         if has_layer || values.materialise_replacement || !stored.is_empty() {
             let receipt = state.publish_store(&TypedStore::replace_cells(addresses, stored));
             observations.publish(receipt);

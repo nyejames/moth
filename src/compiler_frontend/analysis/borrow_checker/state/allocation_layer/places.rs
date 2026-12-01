@@ -196,6 +196,12 @@ impl AddressSet {
         }
     }
 
+    pub(in super::super::super) fn mark_partial(&mut self) {
+        self.coverage = Coverage::Partial;
+        self.all_candidates_known = false;
+        self.definite = None;
+    }
+
     pub(in super::super::super) fn with_singleton_proof(mut self) -> Self {
         if self.coverage == Coverage::Complete
             && let [cell] = self.cells()
@@ -261,7 +267,7 @@ impl AddressSet {
 }
 
 impl BorrowState {
-    pub(super) fn cell_is_exact(&self, cell: CellId) -> bool {
+    pub(in super::super::super) fn cell_is_exact(&self, cell: CellId) -> bool {
         match cell {
             CellId::Slot(wrapper) => wrapper.is_singleton(),
             CellId::Projected(holder, key) => self.projected_cell_is_exact(holder, key),

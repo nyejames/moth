@@ -4,19 +4,21 @@
 mod tests;
 
 use super::super::call_publication::{
-    CapturedCallBatch, CapturedDestination, CapturedEdit, CapturedPost,
-    apply_captured_call_batch_from, weaken_product_collisions,
+    CapturedCallBatch, CapturedDestination, CapturedEdit, CapturedPost, OrderedFreshStorage,
+    apply_captured_call_batch_from, weaken_product_collisions, weaken_qualified_product_collisions,
 };
 use super::super::facts::Demand;
-use super::super::{BorrowTransferContext, InlineVec, OperationView, ReplayCondition};
+use super::super::{BorrowTransferContext, InlineVec, OperationView, ReplayCondition, SmallSet};
 use super::CallTransferContext;
-use super::call_capture::{CallMatchSite, CallSite, EntryCapture, with_call_match};
+use super::call_capture::{
+    CallMatchSite, CallSite, EntryCapture, qualified_ordered_factor, with_call_match,
+};
 use super::call_match::{
-    GuardCondition, GuardPresentation, MatchInput, capture_joint_post, capture_ordered_scalar,
-    capture_row, capture_typed_post, guard_presentation, has_identity_choices,
-    has_sparse_identity_choices, joint_guard_group, observe_typed_guard, observed_candidates,
-    project_matched_path, project_matching_reach, relevant_caller_groups, required,
-    returns_in_presentation, selected_components, with_coherent_actuals,
+    GuardCondition, GuardPresentation, MatchInput, NamedWritePredecessors, capture_joint_post,
+    capture_ordered_stream, capture_row, capture_typed_post, guard_presentation,
+    has_identity_choices, has_sparse_identity_choices, joint_guard_group, observe_typed_guard,
+    observed_candidates, project_matched_path, project_matching_reach, relevant_caller_groups,
+    required, returns_in_presentation, selected_components, with_coherent_actuals,
 };
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::AllocId;
@@ -67,12 +69,14 @@ pub(super) fn prepare_sparse_actuals(
     let success = projection.map_or(&facts.success, |(projected, _)| &projected.success);
     let (success_ordered, success_guarded) = sparse_lane_mode(success);
     let (error_ordered, error_guarded) = sparse_lane_mode(&facts.error);
-    let ordered = success_ordered || error_ordered;
+    let ordered = success_ordered.max(error_ordered);
     let guarded = success_guarded || error_guarded;
-    let identity_choices = (ordered || !guarded)
+    let fresh = ordered == OrderedFlavor::Fresh;
+    let identity_choices = !fresh
+        && (ordered != OrderedFlavor::None || !guarded)
         && entries.len() >= 2
         && entries.iter().any(has_sparse_identity_choices);
-    let singular = ordered
+    let singular = ordered == OrderedFlavor::Scalar
         && !identity_choices
         && entries.iter().all(|entry| {
             entry.wrapper_coverage != Some(Coverage::Partial)
@@ -82,7 +86,7 @@ pub(super) fn prepare_sparse_actuals(
                     .as_ref()
                     .is_none_or(|address| address.may_coverage() == Coverage::Complete)
         });
-    let basis = if singular && guarded {
+    let basis = if (singular || fresh) && guarded {
         // Preserve the real decisions, without the Cartesian caller basis.
         let mut tests = Vec::new();
         for lane in [success, &facts.error] {
@@ -126,27 +130,42 @@ pub(super) fn prepare_sparse_actuals(
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum OrderedFlavor {
+    None,
+    Scalar,
+    Fresh,
+}
+
 /// Classify the ordered tag and guard-basis need together. Plain conjunctions
 /// keep their ordinary presentation; mixed ordered lanes need real guards only.
-fn sparse_lane_mode(lane: &Lane) -> (bool, bool) {
+fn sparse_lane_mode(lane: &Lane) -> (OrderedFlavor, bool) {
+    use OrderedFlavor::{Fresh, None, Scalar};
+    let flavor = |ordered: &typed::lane::OrderedFactor| {
+        if ordered.stream().is_qualified() {
+            Fresh
+        } else {
+            Scalar
+        }
+    };
     match lane {
-        Lane::Bottom | Lane::Returning(_) => (false, false),
-        Lane::Ordered(_) => (true, false),
-        Lane::Decision(_) | Lane::ReachPrefix(_) => (false, true),
+        Lane::Bottom | Lane::Returning(_) => (None, false),
+        Lane::Ordered(ordered) => (flavor(ordered), false),
+        Lane::Decision(_) | Lane::ReachPrefix(_) => (None, true),
         Lane::Conjunction(_) => {
-            let mut ordered = false;
+            let mut ordered = None;
             let mut guarded = false;
             for factor in lane.factors() {
                 match factor {
-                    Lane::Ordered(_) => ordered = true,
+                    Lane::Ordered(stream) => ordered = ordered.max(flavor(stream)),
                     Lane::Bottom | Lane::Returning(_) => {}
                     _ => guarded = true,
                 }
-                if ordered && guarded {
+                if ordered == Fresh && guarded {
                     break;
                 }
             }
-            (ordered, !ordered || guarded)
+            (ordered, ordered == None || guarded)
         }
     }
 }
@@ -193,6 +212,8 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn replay_sparse_call
                         .flat_map(|post| &post.edits)
                         .map(|edit| match edit {
                             CapturedEdit::OrderedScalar(stream) => stream.steps.len(),
+                            CapturedEdit::NamedOrderedScalar(stream) => stream.scalar.steps.len(),
+                            CapturedEdit::OrderedFresh(stream) => stream.steps.len(),
                             _ => 0,
                         })
                         .sum::<usize>()
@@ -280,20 +301,27 @@ fn visit_sparse_call<R: ReplayCondition>(
         selection,
         true,
         |matched| {
-            visit_sparse_tuples::<R>(
-                matched,
-                &call.lane,
-                actuals.basis.as_deref().unwrap_or_default(),
-                selection,
-                entry,
-                |conditions, posts, reach| {
-                    visit(SparseTuple {
-                        posts,
-                        conditions,
-                        reach,
-                    })
-                },
-            )
+            let basis = actuals.basis.as_deref().unwrap_or_default();
+            let visit = |conditions, posts, reach| {
+                visit(SparseTuple {
+                    posts,
+                    conditions,
+                    reach,
+                })
+            };
+            if call.lane.contains_ordered() {
+                visit_ordered_tuples::<R>(
+                    matched,
+                    &call.lane,
+                    Some(basis),
+                    selection,
+                    entry,
+                    || site.ordered_fresh_storage(call.error),
+                    visit,
+                )
+            } else {
+                visit_sparse_tuples::<R>(matched, &call.lane, basis, selection, entry, visit)
+            }
         },
     )
 }
@@ -375,9 +403,6 @@ pub(super) fn visit_sparse_tuples<R: ReplayCondition>(
         R,
     ) -> Result<(), InfrastructureFailure>,
 ) -> Result<(), InfrastructureFailure> {
-    if lane.contains_ordered() {
-        return visit_ordered_tuples::<R>(input, lane, Some(basis), selection, entry, visit);
-    }
     let active: InlineVec<_> = basis
         .iter()
         .copied()
@@ -516,12 +541,19 @@ pub(super) fn visit_ordered_tuples<R: ReplayCondition>(
     basis: Option<&[typed::guard::Predicate]>,
     selection: Option<&[typed::SupportId]>,
     entry: R::Entry<'_>,
+    storage: impl Fn() -> OrderedFreshStorage,
     mut visit: impl FnMut(
         InlineVec<GuardCondition>,
         InlineVec<CapturedPost>,
         R,
     ) -> Result<(), InfrastructureFailure>,
 ) -> Result<(), InfrastructureFailure> {
+    // Keep the proof even when caller-space grouping separates its effects.
+    let fresh_certificate = if lane.factors().len() > 1 {
+        qualified_ordered_factor(lane, selection).map(|factor| factor.descriptor.as_ref())
+    } else {
+        None
+    };
     use typed::guard::Predicate;
     let active: InlineVec<_> = basis
         .unwrap_or_default()
@@ -566,7 +598,17 @@ pub(super) fn visit_ordered_tuples<R: ReplayCondition>(
         return Ok(());
     };
     let mut emit = |conditions, mut posts: InlineVec<CapturedPost>, reach| {
-        weaken_product_collisions(input.state(), &mut posts);
+        if fresh_certificate.is_some()
+            && posts.iter().any(|post| {
+                post.edits
+                    .iter()
+                    .any(|edit| matches!(edit, CapturedEdit::OrderedFresh(_)))
+            })
+        {
+            weaken_qualified_product_collisions(input.state(), &mut posts);
+        } else {
+            weaken_product_collisions(input.state(), &mut posts);
+        }
         visit(conditions, posts, omitted.extend(entry, reach))
     };
     match groups {
@@ -574,9 +616,10 @@ pub(super) fn visit_ordered_tuples<R: ReplayCondition>(
         InlineVec::One(group) => visit_ordered_group(
             input,
             &group,
-            basis,
-            &active,
+            (basis, &active),
+            fresh_certificate,
             selection,
+            &storage,
             |conditions, path, _, posts| {
                 emit(
                     conditions,
@@ -592,9 +635,10 @@ pub(super) fn visit_ordered_tuples<R: ReplayCondition>(
                 visit_ordered_group(
                     input,
                     &group,
-                    basis,
-                    &[],
+                    (basis, &[]),
+                    fresh_certificate,
                     selection,
+                    &storage,
                     |conditions, path, supports, posts| {
                         let reach = project_sparse_path::<R>(input, entry, path, &[])?;
                         record_sparse_group_row(
@@ -620,9 +664,13 @@ pub(super) fn visit_ordered_tuples<R: ReplayCondition>(
 fn visit_ordered_group<I: MatchInput>(
     input: &I,
     group: &[&Lane],
-    basis: Option<&[typed::guard::Predicate]>,
-    active: &[typed::guard::Predicate],
+    guard_basis: (
+        Option<&[typed::guard::Predicate]>,
+        &[typed::guard::Predicate],
+    ),
+    fresh_certificate: Option<&typed::lane::OrderedDescriptor>,
     selection: Option<&[typed::SupportId]>,
+    storage: &impl Fn() -> OrderedFreshStorage,
     mut visit: impl FnMut(
         InlineVec<GuardCondition>,
         &[typed::guard::Literal],
@@ -630,7 +678,10 @@ fn visit_ordered_group<I: MatchInput>(
         InlineVec<CapturedPost>,
     ) -> Result<(), InfrastructureFailure>,
 ) -> Result<(), InfrastructureFailure> {
+    use typed::EntryPort;
+    use typed::guard::IdentityKind;
     use typed::guard::Predicate;
+    let (basis, active) = guard_basis;
     let sparse = basis.is_some();
     let empty = GuardPresentation {
         input,
@@ -683,9 +734,9 @@ fn visit_ordered_group<I: MatchInput>(
                             }
                         }
                         ReturningFactor::Ordered(ordered) => {
-                            if selection
-                                .is_none_or(|supports| supports.contains(&ordered.stream().support))
-                            {
+                            if selection.is_none_or(|supports| {
+                                supports.contains(&ordered.stream().support())
+                            }) {
                                 streams.push(*ordered);
                             }
                         }
@@ -695,12 +746,31 @@ fn visit_ordered_group<I: MatchInput>(
                 let supports: InlineVec<_> = components
                     .iter()
                     .map(|component| component.support)
-                    .chain(streams.iter().map(|ordered| ordered.stream().support))
+                    .chain(streams.iter().map(|ordered| ordered.stream().support()))
                     .collect();
                 let mut keys = Vec::new();
                 for &(test, _) in &*full {
                     if let Predicate::Equal(kind, left, right) = test {
                         keys.extend([(kind, left), (kind, right)]);
+                    }
+                }
+                let mut ordered_holders = SmallSet::Empty;
+                for ordered in streams
+                    .iter()
+                    .filter(|factor| factor.stream().is_qualified())
+                {
+                    for (port, _) in ordered.stream().operations() {
+                        let EntryPort::Edge(holder, _) = ordered.descriptor.ports[port.0 as usize]
+                        else {
+                            continue;
+                        };
+                        let kind = IdentityKind::Allocation;
+                        ordered_holders.insert(holder);
+                        if let Some(entry) = marginal.entry(holder)
+                            && has_identity_choices(entry, kind)
+                        {
+                            keys.push((kind, holder));
+                        }
                     }
                 }
                 keys.sort_unstable();
@@ -713,13 +783,62 @@ fn visit_ordered_group<I: MatchInput>(
                         (complete && candidates.len() > 1).then_some((key, candidates))
                     })
                     .collect();
+                let mut partial_writes = SmallSet::Empty;
+                let named = if choices.iter().any(|&((kind, port), _)| {
+                    kind == IdentityKind::Allocation && ordered_holders.as_slice().contains(&port)
+                }) {
+                    let fresh = streams
+                        .iter()
+                        .find(|factor| factor.stream().is_qualified())
+                        .expect("fresh holder choices require a qualified stream");
+                    let descriptor = &fresh.descriptor;
+                    let mut add_partial = |holder| {
+                        if input.entry(holder).is_some_and(|entry| {
+                            entry.allocation_coverage == Some(Coverage::Partial)
+                                && !entry.value.values.is_empty()
+                        }) {
+                            partial_writes.insert(holder);
+                        }
+                    };
+                    for &holder in ordered_holders.as_slice() {
+                        add_partial(holder);
+                    }
+                    // Observe certified siblings in this group without adding identity choices.
+                    for edge in descriptor
+                        .snapshot_cells
+                        .iter()
+                        .filter_map(|&(owner, edge)| supports.contains(&owner).then_some(edge))
+                        .chain(
+                            streams
+                                .iter()
+                                .filter(|factor| {
+                                    std::sync::Arc::ptr_eq(descriptor, &factor.descriptor)
+                                })
+                                .filter_map(|factor| factor.stream().scalar_ports())
+                                .flatten()
+                                .copied(),
+                        )
+                    {
+                        if let EntryPort::Edge(holder, _) = descriptor.ports[edge.0 as usize] {
+                            add_partial(holder);
+                        }
+                    }
+                    Some(NamedWritePredecessors {
+                        splitters: ordered_holders.as_slice(),
+                        partial_writes: partial_writes.as_slice(),
+                        ports: &descriptor.ports,
+                    })
+                } else {
+                    None
+                };
                 capture_joint_post(
                     &marginal,
                     &full,
                     &choices,
                     &mut Vec::new(),
                     sparse,
-                    &mut |presentation| {
+                    named,
+                    &mut |presentation, partial| {
                         visit_sparse_product(
                             presentation,
                             &components,
@@ -734,30 +853,35 @@ fn visit_ordered_group<I: MatchInput>(
                                         }
                                     },
                                     |presentation, conditions| {
-                                        let mut posts = if sparse {
-                                            capture_sparse_posts(
-                                                presentation,
-                                                rows.iter().copied(),
-                                            )?
-                                        } else {
-                                            components
-                                                .iter()
-                                                .zip(rows)
-                                                .map(|(component, post)| {
-                                                    capture_row(
-                                                        presentation,
-                                                        component.support,
-                                                        post,
-                                                        !full.is_empty()
-                                                            || component.alternatives.len() > 1,
-                                                    )
-                                                })
-                                                .collect::<Result<_, InfrastructureFailure>>()?
-                                        };
+                                        let mut posts = components
+                                            .iter()
+                                            .zip(rows)
+                                            .map(|(component, post)| {
+                                                capture_row(
+                                                    presentation,
+                                                    component.support,
+                                                    post,
+                                                    !sparse
+                                                        && (!full.is_empty()
+                                                            || component.alternatives.len() > 1),
+                                                    fresh_certificate
+                                                        .map(|descriptor| (descriptor, partial)),
+                                                )
+                                            })
+                                            .collect::<Result<InlineVec<_>, InfrastructureFailure>>(
+                                            )?;
                                         for ordered in streams.iter() {
-                                            posts.push(capture_ordered_scalar(
+                                            posts.push(capture_ordered_stream(
                                                 presentation,
                                                 ordered,
+                                                fresh_certificate.is_some_and(|descriptor| {
+                                                    std::ptr::eq(
+                                                        descriptor,
+                                                        ordered.descriptor.as_ref(),
+                                                    )
+                                                }),
+                                                partial,
+                                                storage,
                                             )?);
                                         }
                                         visit(conditions, &full, &supports, posts)
@@ -967,7 +1091,8 @@ fn visit_sparse_lane<I: MatchInput>(
             &choices,
             &mut Vec::new(),
             true,
-            &mut |presentation| {
+            None,
+            &mut |presentation, _| {
                 let Some(facts) = input.congruence().close(path) else {
                     return Ok(());
                 };

@@ -185,7 +185,9 @@ impl BorrowMetadataCache {
                 }
                 let function = &module.functions[self.bodies[id].position];
                 module.block(function.entry).is_some_and(|entry| {
-                    super::scalar_forward_target(module, function, entry) == Some(target)
+                    super::may_order_stable_forward(module, function, entry, |callee| {
+                        callee == target
+                    })
                 })
             })
             .collect();
@@ -258,17 +260,15 @@ impl BorrowMetadataCache {
             || self.unindexed.iter().any(|&position| {
                 let function = &module.functions[position];
                 module.block(function.entry).is_some_and(|entry| {
-                    super::may_order_scalar(module, function, entry, |identity| {
+                    super::may_order_stable_writes(module, function, entry, |identity| {
                         module.ordered_void_helpers.contains_key(identity)
-                    }) || super::scalar_forward_target(module, function, entry).is_some_and(
-                        |target| {
-                            let descriptor = match target {
-                                CallTarget::Local(id) => self.ordered_descriptor(*id),
-                                target => module.ordered_call_descriptors.get(target),
-                            };
-                            descriptor.is_some_and(|descriptor| descriptor.is_write_only())
-                        },
-                    )
+                    }) || super::may_order_stable_forward(module, function, entry, |target| {
+                        let descriptor = match target {
+                            CallTarget::Local(id) => self.ordered_descriptor(*id),
+                            target => module.ordered_call_descriptors.get(target),
+                        };
+                        descriptor.is_some_and(|descriptor| descriptor.is_write_only())
+                    })
                 })
             })
     }
@@ -766,7 +766,9 @@ impl<'a> BorrowChecker<'a> {
             )?;
             let widened =
                 admission.transition(Some(previous))? == PublicCallSummaryTransition::Widened;
-            if widened || index.ordered_descriptor().is_some() {
+            // The index already proved the ordered descriptor's cells and results.
+            // Admission matched this row's entire layout-bearing payload to it.
+            if widened && index.ordered_descriptor().is_none() {
                 facts.validate_layout_after_shape(&self.local_allocation_layout(function))?;
             }
             if !widened {

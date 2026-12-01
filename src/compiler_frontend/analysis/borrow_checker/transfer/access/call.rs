@@ -9,7 +9,9 @@ use super::super::call_publication::{
 };
 use super::super::call_semantics::{ArgEffect, CallReturns, resolve_call_semantics};
 use super::super::facts::Demand;
-use super::call_capture::{CallActuals, EntryCapture, capture_typed_actuals};
+use super::call_capture::{
+    CallActuals, EntryCapture, capture_typed_actuals, qualified_ordered_factor,
+};
 use super::call_match::{account_permissions, match_call_actuals};
 use super::call_opaque::{CallLane, capture_native_post};
 use super::call_sparse::{SparseCall, prepare_sparse_actuals};
@@ -40,7 +42,9 @@ use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTermin
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::public_call_summary::typed::TypedCallAllocationFacts;
-use crate::compiler_frontend::public_call_summary::typed::lane::{Lane, ReturningFactor};
+use crate::compiler_frontend::public_call_summary::typed::lane::{
+    Lane, OrderedFactor, ReturningFactor,
+};
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -249,7 +253,7 @@ pub(super) fn transfer_call_arguments_and_result(
     let retains_success = results.clone().next().is_some() && success_lane.retains_result();
     let retains_error = error.is_some() && error_lane.retains_result();
     let mut actuals = CallActuals::new(args);
-    let plans = evaluate_call_operands(input, &mut actuals, storage, site)?;
+    let plans = evaluate_call_operands(input, &mut actuals, storage, site, || false)?;
 
     // Result provenance comes from the argument values, not from every root their evaluation
     // reads. `copy place` reads the source place but produces an independent graph, so a
@@ -445,11 +449,12 @@ pub(super) fn record_executed_retention(
 
 /// Record argument execution once, not once per feasible continuation. For a
 /// deferred call only operand evaluation is known; no optional transfer is final.
-fn account_typed_call_arguments(
+fn account_typed_call_arguments<'descriptor>(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     actuals: &mut CallActuals<'_>,
     facts: Option<&TypedCallAllocationFacts>,
     site: Option<CallOperandSiteId>,
+    qualified: &mut impl FnMut() -> Option<&'descriptor OrderedFactor>,
     mut selected_retention: impl FnMut(usize) -> bool,
 ) -> Result<Option<InlineVec<EntryCapture>>, BorrowCheckError> {
     if facts.is_none() && input.validation.is_some() {
@@ -458,7 +463,9 @@ fn account_typed_call_arguments(
             .diagnostics
             .internal_error("Unsolved typed call reached mandatory borrow validation"));
     }
-    let plans = evaluate_call_operands(input, actuals, CallStorage::User, site)?;
+    let plans = evaluate_call_operands(input, actuals, CallStorage::User, site, || {
+        qualified().is_some()
+    })?;
     let args = actuals.arguments();
     if let Some(facts) = facts {
         if input.stats.sparse {
@@ -489,7 +496,8 @@ fn account_typed_call_arguments(
                         )
                     }));
         let entries = if check_permissions {
-            let entries = capture_typed_actuals(input, actuals, &facts.ports, site, true)?;
+            let entries =
+                capture_typed_actuals(input, actuals, &facts.ports, qualified, site, true)?;
             account_permissions(input, facts, &entries, args, site)?;
             Some(entries)
         } else {
@@ -581,9 +589,24 @@ fn transfer_typed_user_call(
             })?;
         }
     }
-    let captured = account_typed_call_arguments(input, &mut actuals, facts, site, |index| {
-        retained.as_ref().is_some_and(|slots| slots[index])
-    })?;
+    let success = facts.map(|facts| {
+        input
+            .projected_call
+            .map_or(&facts.success, |projected| &projected.success)
+    });
+    let selection = input.call_components;
+    let mut factor = None;
+    // Whole actuals need no qualification for operand access. If an open
+    // projection does need it, capture uses the same selected authority.
+    let mut qualified = || {
+        *factor.get_or_insert_with(|| {
+            success.and_then(|lane| qualified_ordered_factor(lane, selection))
+        })
+    };
+    let captured =
+        account_typed_call_arguments(input, &mut actuals, facts, site, &mut qualified, |index| {
+            retained.as_ref().is_some_and(|slots| slots[index])
+        })?;
     let Some(facts) = facts else {
         input.consume_site(site);
         input.stats.deferred = true;
@@ -597,9 +620,7 @@ fn transfer_typed_user_call(
         input.stats.diverges = true;
         return Ok(());
     }
-    let success_lane = input
-        .projected_call
-        .map_or(&facts.success, |projected| &projected.success);
+    let success_lane = success.expect("known facts have a success lane");
     let uniform_reach = if input.stats.schedule_only {
         success_lane
             .structural_reach()
@@ -615,6 +636,7 @@ fn transfer_typed_user_call(
             input,
             &mut actuals,
             &facts.ports,
+            &mut qualified,
             site,
             false,
         )?)
@@ -645,7 +667,7 @@ fn transfer_typed_user_call(
     }
     let mut entries = match captured {
         Some(entries) => entries,
-        None => capture_typed_actuals(input, &mut actuals, &facts.ports, site, false)?,
+        None => capture_typed_actuals(input, &mut actuals, &facts.ports, qualified, site, false)?,
     };
     input.consume_site(site);
     let parameters: InlineVec<_> = args

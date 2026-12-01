@@ -13,6 +13,7 @@ use super::{
     CellPort, EntryPort, FamilyPort, ObjectRef, OpaqueDestination, OutputPort,
     PermissionRequirement, PortId, Post, ReachKind, SupportId, TypedCallAllocationFacts,
 };
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::ids::FunctionId;
@@ -297,13 +298,105 @@ impl OrderedDescriptor {
     }
 }
 
+/// Authored order is physical. Repeated ports remain distinct operations.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct OrderedStream {
-    pub support: SupportId,
-    /// Independent scalar replacements of named entry edges, in source order.
-    /// Positions are implicit; repeated routes are distinct edits.
-    pub steps: Box<[PortId]>,
-    pub permissions: Box<[PermissionRequirement]>,
+#[repr(u32)]
+pub(crate) enum OrderedStream {
+    Scalar {
+        support: SupportId,
+        ports: Box<[PortId]>,
+        permissions: Box<[PermissionRequirement]>,
+    },
+    Qualified {
+        support: SupportId,
+        operations: Box<[OrderedOperation]>,
+        permissions: Box<[PermissionRequirement]>,
+    },
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    assert!(size_of::<OrderedStream>() == 40);
+    assert!(size_of::<PortId>() == 4);
+};
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum OrderedOperation {
+    Scalar(PortId),
+    Fresh(PortId, Arc<OrderedFreshRecipe>),
+}
+
+impl OrderedOperation {
+    pub(crate) fn parts(&self) -> (PortId, Option<&Arc<OrderedFreshRecipe>>) {
+        match self {
+            Self::Scalar(port) => (*port, None),
+            Self::Fresh(port, recipe) => (*port, Some(recipe)),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct OrderedFreshRecipe {
+    pub allocation: CanonicalTypeIdentity,
+    /// Independent scalar children, in declared field ordinal order.
+    pub fields: Box<[CanonicalTypeIdentity]>,
+}
+
+impl OrderedStream {
+    pub(crate) fn support(&self) -> SupportId {
+        match self {
+            Self::Scalar { support, .. } | Self::Qualified { support, .. } => *support,
+        }
+    }
+
+    pub(crate) fn permissions(&self) -> &[PermissionRequirement] {
+        match self {
+            Self::Scalar { permissions, .. } | Self::Qualified { permissions, .. } => permissions,
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Scalar { ports, .. } => ports.len(),
+            Self::Qualified { operations, .. } => operations.len(),
+        }
+    }
+
+    pub(crate) fn is_qualified(&self) -> bool {
+        matches!(self, Self::Qualified { .. })
+    }
+
+    pub(crate) fn scalar_ports(&self) -> Option<&[PortId]> {
+        match self {
+            Self::Scalar { ports, .. } => Some(ports),
+            Self::Qualified { .. } => None,
+        }
+    }
+
+    pub(crate) fn operation(
+        &self,
+        position: usize,
+    ) -> Option<(PortId, Option<&Arc<OrderedFreshRecipe>>)> {
+        match self {
+            Self::Scalar { ports, .. } => ports.get(position).map(|&port| (port, None)),
+            Self::Qualified { operations, .. } => {
+                operations.get(position).map(OrderedOperation::parts)
+            }
+        }
+    }
+
+    pub(crate) fn operations(
+        &self,
+    ) -> impl Iterator<Item = (PortId, Option<&Arc<OrderedFreshRecipe>>)> {
+        let (scalar, qualified) = match self {
+            Self::Scalar { ports, .. } => (&ports[..], &[][..]),
+            Self::Qualified { operations, .. } => (&[][..], &operations[..]),
+        };
+        scalar
+            .iter()
+            .map(|&port| (port, None))
+            .chain(qualified.iter().map(OrderedOperation::parts))
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -315,6 +408,12 @@ pub(crate) struct OrderedFactor {
 impl OrderedFactor {
     pub(crate) fn stream(&self) -> &OrderedStream {
         &self.descriptor.streams[self.stream]
+    }
+
+    /// Qualified factors lead so a scalar-only lane can be rejected by its first tag.
+    pub(crate) fn packing_key(&self) -> Option<(bool, usize)> {
+        let stream = self.descriptor.streams.get(self.stream)?;
+        Some((!stream.is_qualified(), self.stream))
     }
 }
 
@@ -1026,7 +1125,7 @@ impl Lane {
                         }
                     }
                     ReturningFactor::Ordered(factor) => {
-                        for &port in &*factor.stream().steps {
+                        for (port, _) in factor.stream().operations() {
                             if let super::EntryPort::Edge(holder, _) =
                                 factor.descriptor.ports[port.0 as usize]
                             {
@@ -1187,7 +1286,7 @@ impl Lane {
                 }
             }
             Self::Ordered(factor) => {
-                if supports.binary_search(&factor.stream().support).is_ok() {
+                if supports.binary_search(&factor.stream().support()).is_ok() {
                     Some(self.clone())
                 } else {
                     Some(Self::Returning(Product::default()))
@@ -2399,8 +2498,8 @@ pub(super) fn align_factors(
                         }
                         ReturningFactor::Ordered(factor) => {
                             let stream = factor.stream();
-                            own(FactorKey::Support(stream.support));
-                            for &port in stream.steps.iter() {
+                            own(FactorKey::Support(stream.support()));
+                            for (port, _) in stream.operations() {
                                 visit_port(port, own);
                                 if let Some(EntryPort::Edge(holder, selector)) =
                                     ports.get(port.0 as usize)
@@ -2551,7 +2650,7 @@ fn contains_ordered_group(
 
     fn sorted_streams<'a>(fronts: &[&'a Lane]) -> Vec<&'a OrderedFactor> {
         let mut ordered: Vec<_> = streams(fronts).collect();
-        ordered.sort_unstable_by_key(|factor| factor.stream().support);
+        ordered.sort_unstable_by_key(|factor| factor.stream().support());
         ordered
     }
 

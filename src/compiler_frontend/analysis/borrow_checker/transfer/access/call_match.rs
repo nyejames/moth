@@ -6,8 +6,9 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) mod tests;
 use super::super::InlineVec;
 use super::super::call_publication::{
     BindingEdit, CapturedBinding, CapturedDerivation, CapturedEdit, CapturedLane, CapturedPost,
-    CapturedResult, CorrelatedResultViews, OrderedScalar, OrderedScalarStep, RefinedCallTuple,
-    union_optional_roots, weaken_product_collisions,
+    CapturedResult, CorrelatedResultViews, NamedCellFootprint, NamedCellWrite, NamedOrderedScalar,
+    OrderedFresh, OrderedFreshStep, OrderedFreshStorage, OrderedScalar, OrderedScalarStep,
+    RefinedCallTuple, union_optional_roots, weaken_product_collisions,
 };
 use super::super::{
     BorrowTransferContext, PermissionSink, ReplayEntry, ReplayReach, SparsePermissionPrerequisite,
@@ -78,14 +79,15 @@ pub(super) fn match_call_actuals(
     lane: &typed::lane::Lane,
     error: bool,
 ) -> Result<CapturedLane, BorrowCheckError> {
+    let site = CallMatchSite {
+        context: input.context,
+        state: input.state,
+        operations: input.view,
+        block: input.block_id,
+        order: input.current_order,
+    };
     with_call_match(
-        CallMatchSite {
-            context: input.context,
-            state: input.state,
-            operations: input.view,
-            block: input.block_id,
-            order: input.current_order,
-        },
+        site,
         entries,
         congruence,
         parameters,
@@ -96,7 +98,9 @@ pub(super) fn match_call_actuals(
         false,
         |matched| {
             if lane.contains_ordered() {
-                return match_ordered_lane(matched, lane, input.call_components);
+                return match_ordered_lane(matched, lane, input.call_components, || {
+                    site.ordered_fresh_storage(error)
+                });
             }
             match_selected_lane(
                 matched,
@@ -985,9 +989,8 @@ pub(super) fn relevant_caller_groups<'l, G>(
                     ReturningFactor::Snapshot(product) => {
                         selected_components(product, selection).next().is_some()
                     }
-                    ReturningFactor::Ordered(stream) => {
-                        selection.is_none_or(|supports| supports.contains(&stream.stream().support))
-                    }
+                    ReturningFactor::Ordered(stream) => selection
+                        .is_none_or(|supports| supports.contains(&stream.stream().support())),
                 };
                 Ok::<_, InfrastructureFailure>(())
             })?;
@@ -1316,14 +1319,26 @@ pub(super) fn selected_components<'a>(
 }
 
 pub(super) fn capture_row(
-    input: &impl MatchInput,
+    input: &GuardPresentation<'_, impl MatchInput>,
     support: typed::SupportId,
     post: &typed::Post,
     isolate_results: bool,
+    fresh_certificate: Option<(
+        &typed::lane::OrderedDescriptor,
+        Option<&PartialOrderedHolders>,
+    )>,
 ) -> Result<CapturedPost, InfrastructureFailure> {
     #[cfg(feature = "benchmark_counters")]
     add_frontend_counter(FrontendCounter::BorrowCapturePostVisits, 1);
-    let mut captured = capture_typed_post(input, post)?;
+    let mut captured = match fresh_certificate {
+        Some((descriptor, partial)) => capture_post(
+            input,
+            post,
+            Some((descriptor, support, partial)),
+            input.input,
+        )?,
+        None => capture_typed_post(input, post)?,
+    };
     if isolate_results
         && post.coverage == typed::Coverage::Complete
         && let Some(layout) = input.reach_layout()
@@ -1356,12 +1371,21 @@ pub(super) fn match_ordered_lane(
     input: &impl MatchInput,
     lane: &Lane,
     selection: Option<&[typed::SupportId]>,
+    storage: impl Fn() -> OrderedFreshStorage,
 ) -> Result<CapturedLane, InfrastructureFailure> {
     let mut tuples = Vec::new();
-    visit_ordered_tuples::<()>(input, lane, None, selection, (), |conditions, posts, ()| {
-        tuples.push(RefinedCallTuple { conditions, posts });
-        Ok(())
-    })?;
+    visit_ordered_tuples::<()>(
+        input,
+        lane,
+        None,
+        selection,
+        (),
+        storage,
+        |conditions, posts, ()| {
+            tuples.push(RefinedCallTuple { conditions, posts });
+            Ok(())
+        },
+    )?;
     Ok(CapturedLane::Refined(tuples))
 }
 
@@ -1538,6 +1562,7 @@ fn capture_product(
                     component.support,
                     post,
                     component.alternatives.len() > 1 || isolate_results,
+                    None,
                 )?;
                 alternatives.push(captured);
                 Ok(())
@@ -1569,7 +1594,15 @@ fn capture_product(
                     (complete && candidates.len() > 1).then_some((key, candidates))
                 })
                 .collect();
-            capture_joint_post(input, guard, &choices, &mut Vec::new(), false, &mut capture)?;
+            capture_joint_post(
+                input,
+                guard,
+                &choices,
+                &mut Vec::new(),
+                false,
+                None,
+                &mut |presentation, _| capture(presentation),
+            )?;
         }
         components.push(MatchedComponent {
             support: component.support,
@@ -1579,19 +1612,47 @@ fn capture_product(
     Ok(components)
 }
 
+pub(super) type PartialOrderedHolders = FxHashMap<typed::PortId, SmallSet<AllocId>>;
+
+#[derive(Clone, Copy)]
+pub(super) struct NamedWritePredecessors<'a> {
+    pub(super) splitters: &'a [typed::PortId],
+    pub(super) partial_writes: &'a [typed::PortId],
+    pub(super) ports: &'a [typed::EntryPort],
+}
+
 pub(super) fn capture_joint_post<I: MatchInput>(
     marginal: &GuardPresentation<'_, I>,
     guard: &[typed::guard::Literal],
     choices: &[(IdentityPort, Vec<Candidate>)],
     fixed: &mut Vec<(IdentityPort, Candidate)>,
     sparse: bool,
-    capture: &mut impl FnMut(&GuardPresentation<'_, I>) -> Result<(), InfrastructureFailure>,
+    ordered_holders: Option<NamedWritePredecessors<'_>>,
+    capture: &mut impl FnMut(
+        &GuardPresentation<'_, I>,
+        Option<&PartialOrderedHolders>,
+    ) -> Result<(), InfrastructureFailure>,
 ) -> Result<(), InfrastructureFailure> {
     let Some(((key, candidates), remaining)) = choices.split_first() else {
-        return if fixed.is_empty() {
-            capture(marginal)
-        } else if let Some(joint) = guard_presentation(marginal.input, guard, fixed, sparse)? {
-            capture(&joint)
+        if fixed.is_empty() {
+            return capture(marginal, None);
+        }
+        let Some(ordered_holders) = ordered_holders else {
+            return if let Some(joint) = guard_presentation(marginal.input, guard, fixed, sparse)? {
+                capture(&joint, None)
+            } else {
+                Ok(())
+            };
+        };
+        let mut partial = PartialOrderedHolders::default();
+        return if let Some(joint) = guard_presentation_with_predecessors(
+            marginal.input,
+            guard,
+            fixed,
+            sparse,
+            Some((ordered_holders, &mut partial)),
+        )? {
+            capture(&joint, (!partial.is_empty()).then_some(&partial))
         } else {
             Ok(())
         };
@@ -1600,7 +1661,15 @@ pub(super) fn capture_joint_post<I: MatchInput>(
     // independent support. The guard still checks the unobserved identities.
     for &candidate in candidates {
         fixed.push((*key, candidate));
-        capture_joint_post(marginal, guard, remaining, fixed, sparse, capture)?;
+        capture_joint_post(
+            marginal,
+            guard,
+            remaining,
+            fixed,
+            sparse,
+            ordered_holders,
+            capture,
+        )?;
         fixed.pop();
     }
     Ok(())
@@ -1865,6 +1934,26 @@ pub(super) fn observed_candidates(
     }
 }
 
+/// For a qualified write, known graph IDs do not cover an explicit unknown
+/// alternative. Other callers still use the ordinary capture coverage.
+pub(super) fn qualified_allocation_coverage(entry: &EntryCapture) -> Option<Coverage> {
+    entry
+        .allocation_coverage
+        .map(|coverage| known_qualified_coverage(coverage, &entry.value.alternatives))
+}
+
+pub(super) fn known_qualified_coverage(coverage: Coverage, alternatives: &[ValueAlt]) -> Coverage {
+    if coverage == Coverage::Complete
+        && alternatives
+            .iter()
+            .any(|row| row.kind == PayloadKind::Unknown)
+    {
+        Coverage::Partial
+    } else {
+        coverage
+    }
+}
+
 pub(super) fn has_identity_choices(entry: &EntryCapture, kind: typed::guard::IdentityKind) -> bool {
     match kind {
         typed::guard::IdentityKind::Wrapper => {
@@ -1929,6 +2018,12 @@ fn same_candidate(state: &BorrowState, left: Candidate, right: Candidate) -> Opt
     }
 }
 
+fn allocation_observation(state: &BorrowState, capture: &EntryCapture) -> Option<CellId> {
+    let cell = capture.address.as_ref().and_then(AddressSet::definite)?;
+    let candidate = Candidate::Cell(cell);
+    (same_candidate(state, candidate, candidate) == Some(true)).then_some(cell)
+}
+
 type IdentityPort = (typed::guard::IdentityKind, typed::PortId);
 
 pub(super) fn guard_presentation<'a, I: MatchInput>(
@@ -1936,6 +2031,16 @@ pub(super) fn guard_presentation<'a, I: MatchInput>(
     path: &[typed::guard::Literal],
     fixed: &[(IdentityPort, Candidate)],
     sparse: bool,
+) -> Result<Option<GuardPresentation<'a, I>>, InfrastructureFailure> {
+    guard_presentation_with_predecessors(input, path, fixed, sparse, None)
+}
+
+fn guard_presentation_with_predecessors<'a, I: MatchInput>(
+    input: &'a I,
+    path: &[typed::guard::Literal],
+    fixed: &[(IdentityPort, Candidate)],
+    sparse: bool,
+    mut predecessors: Option<(NamedWritePredecessors<'_>, &mut PartialOrderedHolders)>,
 ) -> Result<Option<GuardPresentation<'a, I>>, InfrastructureFailure> {
     if path.is_empty() && fixed.is_empty() {
         return Ok(Some(GuardPresentation {
@@ -1965,6 +2070,19 @@ pub(super) fn guard_presentation<'a, I: MatchInput>(
     let mut domains = Vec::new();
     let mut equalities = Vec::new();
     let mut unequal = FxHashSet::default();
+    let mut add_domain = |key: IdentityPort| -> Result<bool, InfrastructureFailure> {
+        if let std::collections::hash_map::Entry::Vacant(index) = indices.entry(key) {
+            let (values, complete) = observed_candidates(required(input.entry(key.1))?, key.0);
+            let mut options: Vec<_> = values.into_iter().map(Some).collect();
+            if !complete {
+                options.push(None);
+            }
+            index.insert(domains.len());
+            domains.push((key, options));
+            return Ok(true);
+        }
+        Ok(false)
+    };
     for (predicate, truth) in path.iter().copied().chain(derived) {
         let Predicate::Equal(kind, left, right) = predicate else {
             continue;
@@ -1981,20 +2099,52 @@ pub(super) fn guard_presentation<'a, I: MatchInput>(
         let a = (kind, left);
         let b = (kind, right);
         for key in [a, b] {
-            if let std::collections::hash_map::Entry::Vacant(index) = indices.entry(key) {
-                let (values, complete) = observed_candidates(required(input.entry(key.1))?, key.0);
-                let mut options: Vec<_> = values.into_iter().map(Some).collect();
-                if !complete {
-                    options.push(None);
-                }
-                index.insert(domains.len());
-                domains.push((key, options));
-            }
+            add_domain(key)?;
         }
         if truth {
             equalities.push((a, b));
         } else {
             unequal.insert((a.min(b), a.max(b)));
+        }
+    }
+    // Reuse projection and observation feasibility for an observed holder
+    // directly; a pairwise equality basis is unnecessary.
+    let mut named_ancestry = SmallSet::Empty;
+    for &(key, _) in fixed {
+        add_domain(key)?;
+        if key.0 == IdentityKind::Allocation
+            && predecessors
+                .as_ref()
+                .is_some_and(|(named, _)| named.splitters.contains(&key.1))
+        {
+            // Ancestors witness feasibility; they are not additional tuple
+            // choices. If narrowed, their ordinary allocation conditions
+            // also restrict the physical predecessor before publication.
+            named_ancestry.insert(key.1);
+            let mut added = Ok(());
+            input.congruence().visit_ancestry(key.1, |kind, port| {
+                if kind == IdentityKind::Allocation && added.is_ok() {
+                    named_ancestry.insert(port);
+                    added = add_domain((kind, port)).map(drop);
+                }
+            });
+            added?;
+        }
+    }
+    let mut partial_holders = SmallSet::Empty;
+    if let Some((named, _)) = &predecessors {
+        for &port in named.partial_writes {
+            named_ancestry.insert(port);
+            let mut ancestors = Ok(());
+            input.congruence().visit_ancestry(port, |kind, ancestor| {
+                if kind == IdentityKind::Allocation && ancestors.is_ok() {
+                    named_ancestry.insert(ancestor);
+                    ancestors = add_domain((kind, ancestor)).map(drop);
+                }
+            });
+            ancestors?;
+            let added = add_domain((IdentityKind::Allocation, port))?;
+            partial_holders.insert((port, added));
         }
     }
     fn leader(parent: &mut [usize], mut index: usize) -> usize {
@@ -2023,13 +2173,9 @@ pub(super) fn guard_presentation<'a, I: MatchInput>(
             continue;
         }
         let capture = required(input.entry(port))?;
-        let Some(cell) = capture.address.as_ref().and_then(AddressSet::definite) else {
+        let Some(cell) = allocation_observation(input.state(), capture) else {
             continue;
         };
-        let address = Candidate::Cell(cell);
-        if same_candidate(input.state(), address, address) != Some(true) {
-            continue;
-        }
         if let Some(peer) = observations.insert(cell, index) {
             let this = leader(&mut parents, index);
             let other = leader(&mut parents, peer);
@@ -2081,18 +2227,19 @@ pub(super) fn guard_presentation<'a, I: MatchInput>(
     }
     // A coherent selection of a named parent also selects the possible
     // payloads of that field. Only constrain domains already being observed.
+    #[derive(Clone, Copy)]
+    enum ProjectionWitness {
+        Ordinary,
+        Named,
+        PartialNamed,
+    }
+
     let mut projections = FxHashMap::default();
-    for (parent, selector, child) in input.congruence().value_projections() {
-        let parent = (IdentityKind::Allocation, parent);
-        let child = (IdentityKind::Allocation, child);
-        let (Some(&parent_index), Some(&child_index)) = (indices.get(&parent), indices.get(&child))
-        else {
-            continue;
-        };
-        let entry = required(input.entry(parent.1))?;
-        let Some(field) = entry.ty.and_then(|ty| input.field(ty, selector)) else {
-            continue;
-        };
+    let mut add_projection = |parent_index: usize,
+                              child_index: usize,
+                              entry: &EntryCapture,
+                              fields: &[FieldKey],
+                              witness: ProjectionWitness| {
         let mut by_parent = FxHashMap::default();
         for candidate in domains[parent_index].1.iter().flatten() {
             let Candidate::Allocation(id) = *candidate else {
@@ -2111,15 +2258,95 @@ pub(super) fn guard_presentation<'a, I: MatchInput>(
                 .collect();
             let mut graph =
                 ResolvedPlace::from_values(&[StoredValue { id, writable: true }], views);
-            step_graph(input.state(), input.local_mutable(), &mut graph, field);
-            if graph.holder_coverage() == Coverage::Complete {
+            for &field in fields.iter().rev() {
+                step_graph(input.state(), input.local_mutable(), &mut graph, field);
+            }
+            let coverage = if matches!(witness, ProjectionWitness::PartialNamed) {
+                graph.coverage
+            } else {
+                graph.holder_coverage()
+            };
+            let coverage = if matches!(witness, ProjectionWitness::Ordinary) {
+                coverage
+            } else {
+                known_qualified_coverage(coverage, &graph.alternatives)
+            };
+            if coverage == Coverage::Complete {
                 by_parent.insert(id, graph.ids);
             }
         }
         if !by_parent.is_empty() {
-            projections.insert((parent, child), by_parent);
+            projections.insert((domains[parent_index].0, domains[child_index].0), by_parent);
             adjacent[parent_index].push(child_index);
             adjacent[child_index].push(parent_index);
+        }
+    };
+    for (parent, selector, child) in input.congruence().value_projections() {
+        let parent = (IdentityKind::Allocation, parent);
+        let child = (IdentityKind::Allocation, child);
+        let (Some(&parent_index), Some(&child_index)) = (indices.get(&parent), indices.get(&child))
+        else {
+            continue;
+        };
+        let entry = required(input.entry(parent.1))?;
+        let Some(field) = entry.ty.and_then(|ty| input.field(ty, selector)) else {
+            continue;
+        };
+        let witness = if partial_holders
+            .as_slice()
+            .iter()
+            .any(|&(port, _)| port == child.1)
+        {
+            ProjectionWitness::PartialNamed
+        } else if named_ancestry.contains(child.1) {
+            ProjectionWitness::Named
+        } else {
+            ProjectionWitness::Ordinary
+        };
+        add_projection(parent_index, child_index, entry, &[field], witness);
+    }
+    if let Some((named, _)) = &predecessors {
+        let mut fields = Vec::new();
+        for &(holder, _) in partial_holders.as_slice() {
+            let typed::EntryPort::Value { path, .. } = &named.ports[holder.0 as usize] else {
+                continue;
+            };
+            let child = indices[&(IdentityKind::Allocation, holder)];
+            let mut selectors = path.iter().rev();
+            fields.clear();
+            let mut crosses_partial = false;
+            let mut resolved = true;
+            input.congruence().visit_ancestry(holder, |kind, ancestor| {
+                if kind != IdentityKind::Allocation || !resolved {
+                    return;
+                }
+                let parent = (kind, ancestor);
+                let Some(&domain) = indices.get(&parent) else {
+                    resolved = false;
+                    return;
+                };
+                let Some((entry, field)) = input.entry(ancestor).and_then(|entry| {
+                    let selector = *selectors.next()?;
+                    Some((entry, input.field(entry.ty?, selector)?))
+                }) else {
+                    resolved = false;
+                    return;
+                };
+                fields.push(field);
+                // A partial intervening witness is not free to name an
+                // unrelated descendant. Follow this path from the ancestor;
+                // a real Unknown still leaves its row open.
+                if crosses_partial {
+                    add_projection(
+                        domain,
+                        child,
+                        entry,
+                        &fields,
+                        ProjectionWitness::PartialNamed,
+                    );
+                }
+                crosses_partial |= domains[domain].1.contains(&None);
+            });
         }
     }
     let projection_allows = |parent, candidate, child, payload| {
@@ -2204,9 +2431,17 @@ pub(super) fn guard_presentation<'a, I: MatchInput>(
         }
         for &index in &component {
             let ((kind, port), candidates) = &domains[index];
+            let partial_ordered = if *kind == IdentityKind::Allocation {
+                partial_holders
+                    .as_slice()
+                    .iter()
+                    .find_map(|&(holder, added)| (holder == *port).then_some(added))
+            } else {
+                None
+            };
             // A covered peer is a feasibility witness, not a proof of the
             // missing route. Do not mint its storage or permissions.
-            if sparse && candidates.contains(&None) {
+            if sparse && candidates.contains(&None) && partial_ordered.is_none() {
                 continue;
             }
             peers.clear();
@@ -2221,6 +2456,28 @@ pub(super) fn guard_presentation<'a, I: MatchInput>(
                     found
                 })
                 .collect();
+            if let Some(only_observation) = partial_ordered {
+                // Use only feasible, originally observed allocations. The
+                // residual unknown and its lack of authority are unchanged.
+                let original = required(input.entry(*port))?;
+                let known: SmallSet<_> = original
+                    .value
+                    .values
+                    .iter()
+                    .filter(|value| original.writable != Some(false) && value.writable)
+                    .map(|value| value.id)
+                    .filter(|&id| allowed.contains(&Some(Candidate::Allocation(id))))
+                    .collect();
+                predecessors
+                    .as_mut()
+                    .expect("partial ordered holder")
+                    .1
+                    .insert(*port, known);
+                // Preserve the ordinary guard presentation for sibling effects.
+                if sparse || only_observation {
+                    continue;
+                }
+            }
             let complete = !allowed.contains(&None);
             let entry = entries
                 .entry(*port)
@@ -2611,71 +2868,252 @@ pub(super) fn with_coherent_actuals<I: MatchInput>(
     }
 }
 
-pub(super) fn capture_ordered_scalar(
+/// Independently resolve each prefix and terminal selector in the receiver.
+/// An unmaterialized field key is not a caller-local named footprint.
+fn named_cell_footprint(
+    input: &impl MatchInput,
+    ports: &[typed::EntryPort],
+    holder: typed::PortId,
+    selector: CallField,
+) -> Option<NamedCellFootprint> {
+    let field = |port, selector| {
+        if !matches!(selector, CallField::Field(_)) {
+            return None;
+        }
+        let key @ FieldKey::Field(_) = input.field(input.entry(port)?.ty?, selector)? else {
+            return None;
+        };
+        Some(key)
+    };
+    let typed::EntryPort::Value { path, .. } = ports.get(holder.0 as usize)? else {
+        return None;
+    };
+    let selector = field(holder, selector)?;
+    let mut names = path.iter().rev().copied();
+    let mut prefixes = Some(SmallSet::Empty);
+    input.congruence().visit_ancestry(holder, |kind, parent| {
+        if kind != typed::guard::IdentityKind::Allocation || prefixes.is_none() {
+            return;
+        }
+        if let Some(key) = names.next().and_then(|part| field(parent, part)) {
+            if let Some(prefixes) = &mut prefixes {
+                prefixes.insert(key);
+            }
+        } else {
+            prefixes = None;
+        }
+    });
+    if names.next().is_some() {
+        return None;
+    }
+    Some(NamedCellFootprint {
+        selector,
+        prefixes: prefixes?,
+    })
+}
+
+fn certified_snapshot_cell(
+    descriptor: &typed::lane::OrderedDescriptor,
+    certified: &[(typed::SupportId, typed::PortId)],
+    cell: &typed::CellPort,
+) -> Option<(typed::PortId, CallField)> {
+    let &typed::CellPort::Edge(typed::ObjectRef::Entry(holder), selector) = cell else {
+        return None;
+    };
+    let ports = &descriptor.ports;
+    if !certified
+        .iter()
+        .any(|&(_, port)| ports[port.0 as usize] == typed::EntryPort::Edge(holder, selector))
+    {
+        return None;
+    }
+    Some((holder, selector))
+}
+
+fn partial_write_address(
+    input: &impl MatchInput,
+    holder: typed::PortId,
+    selector: CallField,
+    known: &SmallSet<AllocId>,
+) -> Result<AddressSet, InfrastructureFailure> {
+    let ty = required(required(input.entry(holder))?.ty)?;
+    let key = required(input.field(ty, selector))?;
+    Ok(AddressSet::from_cells(
+        known
+            .as_slice()
+            .iter()
+            .map(|&id| CellId::Projected(id, key)),
+        Coverage::Partial,
+    ))
+}
+
+fn ordered_address(
     input: &GuardPresentation<'_, impl MatchInput>,
     ordered: &OrderedFactor,
+    port: typed::PortId,
+    partial: Option<&PartialOrderedHolders>,
+) -> Result<AddressSet, InfrastructureFailure> {
+    let typed::EntryPort::Edge(holder, selector) = ordered.descriptor.ports[port.0 as usize] else {
+        return Err(allocation_error(
+            "ordered destination is not a named entry edge",
+        ));
+    };
+    let cell = typed::CellPort::Edge(typed::ObjectRef::Entry(holder), selector);
+    // A covered peer may witness feasibility, but cannot make a partial
+    // holder exact or supply the writable route it did not capture.
+    if required(input.input.entry(holder))?.allocation_coverage != Some(Coverage::Complete) {
+        return if let Some(known) = partial.and_then(|partial| partial.get(&holder)) {
+            partial_write_address(input.input, holder, selector, known)
+        } else {
+            resolve_writable_cell(input.input, &cell)
+        };
+    }
+    let mut address = resolve_writable_cell(input, &cell)?;
+    if let Some(refined) = input
+        .entries
+        .get(&port)
+        .and_then(|capture| capture.address.as_ref())
+    {
+        let cells: SmallSet<_> = address
+            .cells()
+            .iter()
+            .copied()
+            .filter(|cell| refined.cells().contains(cell))
+            .collect();
+        let complete = address.may_coverage() == Coverage::Complete
+            && refined.may_coverage() == Coverage::Complete
+            && required(input.entry(holder))?
+                .value
+                .values
+                .iter()
+                .all(|value| value.writable);
+        address.restrict_cells(cells.as_slice().iter().copied(), complete, input.state());
+    }
+    Ok(address)
+}
+
+pub(super) fn capture_ordered_stream(
+    input: &GuardPresentation<'_, impl MatchInput>,
+    ordered: &OrderedFactor,
+    has_fresh_peer: bool,
+    partial: Option<&PartialOrderedHolders>,
+    storage: impl FnOnce() -> OrderedFreshStorage,
 ) -> Result<CapturedPost, InfrastructureFailure> {
+    let stream = ordered.stream();
     #[cfg(feature = "benchmark_counters")]
-    add_frontend_counter(
-        FrontendCounter::BorrowOrderedMatcherSteps,
-        ordered.stream().steps.len(),
-    );
-    let steps = ordered
-        .stream()
-        .steps
+    add_frontend_counter(FrontendCounter::BorrowOrderedMatcherSteps, stream.len());
+    if stream.is_qualified() {
+        let steps = stream
+            .operations()
+            .map(|(port, recipe)| {
+                let address = ordered_address(input, ordered, port, partial)?;
+                let typed::EntryPort::Edge(holder, selector) =
+                    ordered.descriptor.ports[port.0 as usize]
+                else {
+                    unreachable!("ordered_address checked this port");
+                };
+                let named = (!ordered.descriptor.snapshot_cells.is_empty()
+                    || ordered.descriptor.streams.len() > 1)
+                    .then(|| {
+                        named_cell_footprint(input, &ordered.descriptor.ports, holder, selector)
+                    })
+                    .flatten();
+                let observation = if address.definite().is_none() {
+                    let capture = required(input.input.entry(holder))?;
+                    allocation_observation(input.state(), capture).and_then(|cell| {
+                        let key @ FieldKey::Field(_) = input.field(capture.ty?, selector)? else {
+                            return None;
+                        };
+                        Some((cell, key))
+                    })
+                } else {
+                    None
+                };
+                let fields = if let Some(recipe) = recipe {
+                    let Some(ty) = required(input.entry(port))?.ty else {
+                        return Err(allocation_error(
+                            "ordered fresh destination type is unresolved",
+                        ));
+                    };
+                    if !matches!(
+                        &ordered.descriptor.ports[holder.0 as usize],
+                        typed::EntryPort::Value { .. }
+                    ) || !matches!(selector, CallField::Field(_))
+                    {
+                        return Err(allocation_error(
+                            "ordered fresh destination is not a named parameter field",
+                        ));
+                    }
+                    let fields = (0..recipe.fields.len())
+                        .map(|ordinal| {
+                            input
+                                .field(ty, CallField::Field(ordinal as u32))
+                                .ok_or_else(|| {
+                                    allocation_error("ordered fresh field layout is unresolved")
+                                })
+                        })
+                        .collect::<Result<_, InfrastructureFailure>>()?;
+                    Some(fields)
+                } else {
+                    None
+                };
+                Ok(OrderedFreshStep {
+                    port,
+                    address,
+                    fields,
+                    named,
+                    observation,
+                })
+            })
+            .collect::<Result<_, InfrastructureFailure>>()?;
+        return Ok(CapturedPost {
+            edits: vec![CapturedEdit::OrderedFresh(Box::new(OrderedFresh {
+                steps,
+                descriptor: ordered.descriptor.clone(),
+                stream: ordered.stream,
+                storage: storage(),
+                replace: Replacement::Must,
+            }))],
+            ..Default::default()
+        });
+    }
+    let ports = stream.scalar_ports().expect("scalar stream");
+    let steps = ports
         .iter()
         .map(|&port| {
-            let typed::EntryPort::Edge(holder, selector) =
-                ordered.descriptor.ports[port.0 as usize]
-            else {
-                return Err(allocation_error(
-                    "ordered scalar destination is not a named entry edge",
-                ));
-            };
-            let cell = typed::CellPort::Edge(typed::ObjectRef::Entry(holder), selector);
-            // A partial holder can use evidence from a known arm, but a sibling's
-            // guard cannot supply missing authority or make that holder singular.
-            if required(input.input.entry(holder))?.allocation_coverage != Some(Coverage::Complete)
-            {
-                return Ok(OrderedScalarStep {
-                    address: resolve_writable_cell(input.input, &cell)?,
-                    #[cfg(test)]
-                    port,
-                });
-            }
-            let mut address = resolve_writable_cell(input, &cell)?;
-            if let Some(refined) = input
-                .entries
-                .get(&port)
-                .and_then(|capture| capture.address.as_ref())
-            {
-                let cells: SmallSet<_> = address
-                    .cells()
-                    .iter()
-                    .copied()
-                    .filter(|cell| refined.cells().contains(cell))
-                    .collect();
-                let complete = address.may_coverage() == Coverage::Complete
-                    && refined.may_coverage() == Coverage::Complete
-                    && required(input.entry(holder))?
-                        .value
-                        .values
-                        .iter()
-                        .all(|value| value.writable);
-                address.restrict_cells(cells.as_slice().iter().copied(), complete, input.state());
-            }
             Ok(OrderedScalarStep {
-                address,
+                address: ordered_address(
+                    input,
+                    ordered,
+                    port,
+                    if has_fresh_peer { partial } else { None },
+                )?,
                 #[cfg(test)]
                 port,
             })
         })
         .collect::<Result<_, InfrastructureFailure>>()?;
+    let scalar = OrderedScalar {
+        steps,
+        replace: Replacement::Must,
+    };
+    let edit = if has_fresh_peer {
+        let entries = &ordered.descriptor.ports;
+        let named = ports
+            .iter()
+            .map(|port| {
+                let typed::EntryPort::Edge(holder, selector) = entries[port.0 as usize] else {
+                    unreachable!("ordered_address checked this port");
+                };
+                named_cell_footprint(input, entries, holder, selector)
+            })
+            .collect();
+        CapturedEdit::NamedOrderedScalar(Box::new(NamedOrderedScalar { scalar, named }))
+    } else {
+        CapturedEdit::OrderedScalar(Box::new(scalar))
+    };
     Ok(CapturedPost {
-        edits: vec![CapturedEdit::OrderedScalar(Box::new(OrderedScalar {
-            steps,
-            replace: Replacement::Must,
-        }))],
+        edits: vec![edit],
         ..Default::default()
     })
 }
@@ -2684,6 +3122,25 @@ pub(super) fn capture_typed_post(
     input: &impl MatchInput,
     post: &typed::Post,
 ) -> Result<CapturedPost, InfrastructureFailure> {
+    capture_post(input, post, None, input)
+}
+
+fn capture_post(
+    input: &impl MatchInput,
+    post: &typed::Post,
+    certificate: Option<(
+        &typed::lane::OrderedDescriptor,
+        typed::SupportId,
+        Option<&PartialOrderedHolders>,
+    )>,
+    original: &impl MatchInput,
+) -> Result<CapturedPost, InfrastructureFailure> {
+    let certificate = certificate.and_then(|(descriptor, support, partial)| {
+        let cells = &descriptor.snapshot_cells;
+        let first = cells.partition_point(|&(owner, _)| owner < support);
+        let len = cells[first..].partition_point(|&(owner, _)| owner == support);
+        (len > 0).then_some((descriptor, &cells[first..first + len], partial))
+    });
     use typed::{BindingPost, CellPost, FamilyPost};
     let mut capture = CapturedPost::default();
     for (target, edit) in &post.bindings {
@@ -2776,12 +3233,34 @@ pub(super) fn capture_typed_post(
         Route(Vec<AllocId>, FieldKey),
     }
     for (cell, edit) in &post.cells {
+        let certified = certificate.and_then(|(descriptor, expected, partial)| {
+            let (holder, selector) = certified_snapshot_cell(descriptor, expected, cell)?;
+            Some((
+                descriptor,
+                holder,
+                selector,
+                partial.and_then(|known| known.get(&holder)),
+            ))
+        });
         let destination = match cell {
             typed::CellPort::Edge(holder, selector) if holder.is_family() => {
                 let (holders, key, ..) = writable_projection(input, holder, *selector)?;
                 CellDestination::Route(holders, key)
             }
-            _ => CellDestination::Write(resolve_writable_cell(input, cell)?),
+            _ => CellDestination::Write(
+                if let Some((_, holder, selector, Some(known))) = certified {
+                    partial_write_address(input, holder, selector, known)?
+                } else if let Some((_, holder, _, _)) = certified
+                    && required(original.entry(holder))?.allocation_coverage
+                        == Some(Coverage::Partial)
+                {
+                    // A guard witness cannot make the original partial
+                    // writable route exact or supply missing permission.
+                    resolve_writable_cell(original, cell)?
+                } else {
+                    resolve_writable_cell(input, cell)?
+                },
+            ),
         };
         let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
         let mut value = CapturedValue::default();
@@ -2841,11 +3320,18 @@ pub(super) fn capture_typed_post(
                     TypedStore::write_cells(address, value)
                 }
                 .with_explicit_slot_payload();
-                CapturedEdit::Cell(if let Some(roots) = roots {
+                let store = if let Some(roots) = roots {
                     store.with_slot_roots(roots)
                 } else {
                     store
-                })
+                };
+                if let Some(named) = certified.and_then(|(descriptor, holder, selector, _)| {
+                    named_cell_footprint(input, &descriptor.ports, holder, selector)
+                }) {
+                    CapturedEdit::NamedCell(Box::new(NamedCellWrite { store, named }))
+                } else {
+                    CapturedEdit::Cell(store)
+                }
             }
             CellDestination::Route(holders, key) => CapturedEdit::RouteCell {
                 holders,

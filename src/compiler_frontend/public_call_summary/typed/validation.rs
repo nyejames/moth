@@ -5,7 +5,8 @@ use super::super::{
 };
 use super::guard::{GuardFacts, IdentityKind, Literal, Predicate, ProjectionCongruence, Role};
 use super::lane::{
-    Component, DecisionCursor, Lane, OrderedDescriptor, Product, ReturningFactor, align_factors,
+    Component, DecisionCursor, Lane, OrderedDescriptor, OrderedFreshRecipe, OrderedStream, Product,
+    ReturningFactor, align_factors,
 };
 use super::{
     BindingPost, CellPort, CellPost, Coverage, Derivation, EntryPort, ExportPort, FamilyPort,
@@ -18,6 +19,7 @@ use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
+use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -28,6 +30,14 @@ pub(crate) struct Shape<'a> {
     pub support_count: usize,
     pub success_slots: Option<usize>,
     pub error_slot: bool,
+}
+
+/// Only the direct public projection may report an absent provider declaration.
+/// A wrong kind, missing field, or unresolved strict layout is always invalid.
+pub(crate) enum OrderedLookup<T> {
+    Found(T),
+    MissingProvider,
+    Invalid,
 }
 
 /// Layout lookup stays with the signature owner. In particular a private
@@ -44,6 +54,23 @@ pub(crate) trait Layout {
             .is_some_and(|known| &known.ty == endpoint)
     }
     fn children(&self, ty: &Self::Type, visit: &mut dyn FnMut(CallEndpoint<Self::Type>));
+
+    fn ordered_child(
+        &self,
+        ty: &Self::Type,
+        selector: CallField,
+    ) -> OrderedLookup<CallEndpoint<Self::Type>> {
+        match self.child(ty, selector) {
+            Some(child) => OrderedLookup::Found(child),
+            None => OrderedLookup::Invalid,
+        }
+    }
+
+    /// This is a query on the actual reached type, not a reverse identity lookup.
+    /// Layouts that do not support ordered recipes must fail closed.
+    fn ordered_struct_field_count(&self, _ty: &Self::Type) -> OrderedLookup<usize> {
+        OrderedLookup::Invalid
+    }
 }
 
 struct LayoutCheck<'a, L: Layout> {
@@ -73,6 +100,250 @@ impl OrderedDescriptor {
         shape.validate_ports()?;
         shape.validate_ordered_streams(self, None)
     }
+
+    /// Whether any stream carries qualified construction recipes. A scalar-only
+    /// descriptor stays on its existing allocation-free fast path.
+    pub(crate) fn has_fresh(&self) -> bool {
+        self.streams.iter().any(OrderedStream::is_qualified)
+    }
+
+    /// Prove every authored destination against the declaration, even without
+    /// a Known row. Shape and custody are checked separately by admission.
+    pub(crate) fn validate_ordered_layout(
+        &self,
+        layout: &impl Layout,
+    ) -> Result<(), InfrastructureFailure> {
+        // Only qualified descriptors need recipe or overlap scratch. Keep the
+        // resolved destinations to avoid walking them again as captured ports.
+        let mut ordered_routes = self.has_fresh().then(BTreeMap::new);
+        let mut destinations = FxHashMap::default();
+        if let Some(routes) = ordered_routes.as_mut() {
+            for stream in &*self.streams {
+                let support = stream.support();
+                let qualified = stream.is_qualified();
+                for requirement in stream.permissions() {
+                    let PermissionTarget::Cell(port) = requirement.target else {
+                        return Err(allocation_error("invalid ordered store permission"));
+                    };
+                    let destination = self.ordered_destination(layout, port, support, routes)?;
+                    if !qualified {
+                        validate_ordered_scalar(destination.as_ref())?;
+                    }
+                    destinations.insert(port, destination);
+                }
+                if qualified {
+                    for (port, recipe) in stream.operations() {
+                        let destination = destinations
+                            .get(&port)
+                            .ok_or_else(|| {
+                                allocation_error("ordered store lacks a cell permission")
+                            })?
+                            .as_ref();
+                        if let Some(recipe) = recipe {
+                            if let Some(destination) = destination {
+                                validate_ordered_recipe(layout, destination, recipe)?;
+                            }
+                        } else {
+                            validate_ordered_scalar(destination)?;
+                        }
+                    }
+                }
+            }
+            for &(support, port) in &*self.snapshot_cells {
+                let destination = self.ordered_destination(layout, port, support, routes)?;
+                validate_ordered_scalar(destination.as_ref())?;
+                destinations.insert(port, destination);
+            }
+        }
+        for (index, entry) in self.ports.iter().enumerate() {
+            let port = PortId(index as u32);
+            if destinations.contains_key(&port) {
+                continue;
+            }
+            let endpoint = self.ordered_capture(layout, entry, None)?;
+            // Shape already proved that the certified routes are named cells.
+            // Look up scalar authority only when the edge's allocation type
+            // could contradict its label.
+            if ordered_routes.is_none()
+                && matches!(entry, EntryPort::Edge(..))
+                && endpoint.is_some_and(|endpoint| endpoint.allocation)
+                && self.certifies_cell(port)
+            {
+                return Err(incompatible_ordered_scalar());
+            }
+        }
+        for slot in 0..self.result_supports.len() {
+            if !layout
+                .result(false, slot)
+                .is_some_and(|result| !result.allocation)
+            {
+                return Err(allocation_error(
+                    "incompatible ordered scalar result layout",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn certifies_cell(&self, port: PortId) -> bool {
+        let target = PermissionTarget::Cell(port);
+        self.streams.iter().any(|stream| {
+            stream
+                .permissions()
+                .binary_search_by(|entry| entry.target.cmp(&target))
+                .is_ok()
+        }) || self.snapshot_cells.iter().any(|&(_, cell)| cell == port)
+    }
+
+    fn ordered_capture<L: Layout>(
+        &self,
+        layout: &L,
+        entry: &EntryPort,
+        mut ordered: Option<(SupportId, &mut OrderedRoutes<L::Type>)>,
+    ) -> Result<Option<CallEndpoint<L::Type>>, InfrastructureFailure> {
+        let certified = ordered.is_some();
+        let invalid = || {
+            allocation_error(if certified {
+                "invalid ordered store declaration route"
+            } else {
+                "typed entry port has no declaration endpoint"
+            })
+        };
+        let (parameter, path, edge) = match entry {
+            EntryPort::Wrapper(parameter)
+            | EntryPort::Immediate(parameter)
+            | EntryPort::Terminal(parameter) => (*parameter, &[][..], None),
+            EntryPort::Value { parameter, path } => (*parameter, path.as_ref(), None),
+            EntryPort::Edge(holder, selector) => {
+                let Some(EntryPort::Value { parameter, path }) = self.ports.get(holder.0 as usize)
+                else {
+                    return Err(invalid());
+                };
+                (*parameter, path.as_ref(), Some(*selector))
+            }
+        };
+        let mut endpoint = layout.parameter(parameter).ok_or_else(invalid)?;
+        let prefixes = path.iter().map(|&selector| (selector, false));
+        for (selector, final_edge) in prefixes.chain(edge.map(|selector| (selector, true))) {
+            if ((final_edge || certified) && !endpoint.allocation)
+                || (certified && !matches!(selector, CallField::Field(_)))
+            {
+                return Err(invalid());
+            }
+            let child = match layout.ordered_child(&endpoint.ty, selector) {
+                OrderedLookup::Found(child) => child,
+                OrderedLookup::MissingProvider => return Ok(None),
+                OrderedLookup::Invalid => return Err(invalid()),
+            };
+            if let Some((support, routes)) = ordered.as_mut() {
+                let use_kind = if final_edge {
+                    OrderedRouteUse::Store(*support)
+                } else {
+                    OrderedRouteUse::Prefix
+                };
+                let previous = *routes.entry((endpoint.ty, selector)).or_insert(use_kind);
+                if previous != use_kind {
+                    return Err(allocation_error(match (previous, use_kind) {
+                        (OrderedRouteUse::Store(_), OrderedRouteUse::Store(_)) => {
+                            "potentially equal ordered destinations cross support ownership"
+                        }
+                        _ => "ordered store retargets a holder prefix",
+                    }));
+                }
+            }
+            endpoint = child;
+        }
+        Ok(Some(endpoint))
+    }
+
+    fn ordered_destination<L: Layout>(
+        &self,
+        layout: &L,
+        port: PortId,
+        support: SupportId,
+        routes: &mut OrderedRoutes<L::Type>,
+    ) -> Result<Option<CallEndpoint<L::Type>>, InfrastructureFailure> {
+        let Some(entry @ EntryPort::Edge(..)) = self.ports.get(port.0 as usize) else {
+            return Err(allocation_error("invalid ordered store declaration route"));
+        };
+        self.ordered_capture(layout, entry, Some((support, routes)))
+    }
+}
+
+type OrderedRoutes<T> = BTreeMap<(T, CallField), OrderedRouteUse>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OrderedRouteUse {
+    Prefix,
+    Store(SupportId),
+}
+
+fn validate_ordered_scalar<T>(
+    destination: Option<&CallEndpoint<T>>,
+) -> Result<(), InfrastructureFailure> {
+    if destination.is_some_and(|destination| destination.allocation) {
+        return Err(incompatible_ordered_scalar());
+    }
+    Ok(())
+}
+
+fn incompatible_ordered_scalar() -> InfrastructureFailure {
+    allocation_error("incompatible ordered scalar store layout")
+}
+
+/// A recipe names the complete scalar fields of the actual allocation reached
+/// from the formal. A different handle with the same canonical identity cannot
+/// supply the declaration or its fields.
+fn validate_ordered_recipe<L: Layout>(
+    layout: &L,
+    destination: &CallEndpoint<L::Type>,
+    recipe: &OrderedFreshRecipe,
+) -> Result<(), InfrastructureFailure> {
+    if !destination.allocation || !layout.matches_identity(&destination.ty, &recipe.allocation) {
+        return Err(allocation_error(
+            "incompatible ordered fresh allocation layout",
+        ));
+    }
+    let count = match layout.ordered_struct_field_count(&destination.ty) {
+        OrderedLookup::Found(count) => count,
+        OrderedLookup::MissingProvider => return Ok(()),
+        OrderedLookup::Invalid => {
+            return Err(allocation_error(
+                "ordered fresh destination has no declared struct layout",
+            ));
+        }
+    };
+    match recipe.fields.len().cmp(&count) {
+        std::cmp::Ordering::Less => {
+            return Err(allocation_error(
+                "ordered fresh allocation omits a declared field",
+            ));
+        }
+        std::cmp::Ordering::Greater => {
+            return Err(allocation_error(
+                "ordered fresh allocation is missing a declared field",
+            ));
+        }
+        std::cmp::Ordering::Equal => {}
+    }
+    for (ordinal, field) in recipe.fields.iter().enumerate() {
+        let ordinal = u32::try_from(ordinal).map_err(|error| {
+            allocation_error(format!("ordered fresh field ordinal overflow: {error}"))
+        })?;
+        match layout.ordered_child(&destination.ty, CallField::Field(ordinal)) {
+            OrderedLookup::Found(child)
+                if !child.allocation && layout.matches_identity(&child.ty, field) => {}
+            // The containing declaration and its ordinal count are already known.
+            _ => {
+                return Err(allocation_error(
+                    "incompatible ordered fresh scalar field layout",
+                ));
+            }
+        }
+    }
+    #[cfg(feature = "benchmark_counters")]
+    increment_frontend_counter(FrontendCounter::BorrowOrderedFreshLayoutChecks);
+    Ok(())
 }
 
 impl TypedCallAllocationFacts {
@@ -123,16 +394,19 @@ impl TypedCallAllocationFacts {
         shape.validate_lane(&self.error, shape.error_slot.then_some(1), &congruence)
     }
 
-    /// Allow-list for the infallible, literal-only scalar certificate.
+    /// Allow-list for the infallible ordered certificate, shared by scalar-only and
+    /// qualified fresh streams.
     ///
     /// | Field | Certified encoding |
     /// |---|---|
     /// | `ports`, `support_count` | Exact frozen coordinate table and support vocabulary. |
     /// | `may_retain` | Empty. Neither the stores nor the proved helper prefix retain a formal. |
     /// | `permissions` | Exactly the distinct certified destinations as `Cell`; empty guards and no prefixes. No `Referent`, `Reach`, or extra `Cell`. |
-    /// | `success` | Each ordered factor in its frozen position and revision, then at most one unconditional snapshot product. No decisions, reach prefixes, or additional arms. |
+    /// | `success` | Qualified factors, then scalar factors, each in descriptor index order; then at most one unconditional snapshot product. No decisions, reach prefixes, or additional arms. |
     /// | `error` | `Bottom`. The ABI has exactly the certified success slots and no error slot. |
-    /// | Ordered factor | Exact descriptor revision and stream index. The stream's support, authored step sequence, and permissions belong to that descriptor. |
+    /// | Ordered factor | Exact descriptor revision and stream index. The stream's support, authored operations and permissions belong to that descriptor. |
+    /// | Ordered operation | One scalar store port or one fresh store port and its nominal allocation recipe. |
+    /// | Ordered fresh recipe | Exact allocation identity, then each declared field's canonical identity in ordinal order with no missing or extra field. The destination layout must resolve to the same allocation identity. |
     /// | Snapshot product | Exactly the certified remaining supports, one post each. No alternatives or empty extra supports. |
     /// | Post `cells` | Exactly the certified named scalar destinations on that support: one replacement value each. No weak joins, absence, prefix/terminal/slot edits. |
     /// | Post `results` | Exactly the certified slots on that support. |
@@ -197,13 +471,8 @@ impl TypedCallAllocationFacts {
                 "ordered typed call has an undeclared error outcome",
             ));
         }
-        for (stream, lane) in self
-            .success
-            .factors()
-            .iter()
-            .take(expected.streams.len())
-            .enumerate()
-        {
+        let mut previous = None;
+        for lane in self.success.factors().iter().take(expected.streams.len()) {
             let Lane::Ordered(factor) = lane else {
                 return Err(allocation_error(
                     "ordered typed call is missing its required stream",
@@ -214,11 +483,15 @@ impl TypedCallAllocationFacts {
                     "foreign or stale ordered typed call authority",
                 ));
             }
-            if factor.stream != stream {
+            let Some(key) = factor.packing_key() else {
+                return Err(allocation_error("invalid ordered typed call stream"));
+            };
+            if previous.is_some_and(|previous| previous >= key) {
                 return Err(allocation_error(
-                    "invalid or duplicate ordered typed call stream",
+                    "misordered or duplicate ordered typed call stream",
                 ));
             }
+            previous = Some(key);
         }
         if expected.streams.is_empty() || self.success.factors().len() < expected.streams.len() {
             return Err(allocation_error(
@@ -252,6 +525,11 @@ impl TypedCallAllocationFacts {
         ports: &[EntryPort],
         layout: &impl Layout,
     ) -> Result<(), InfrastructureFailure> {
+        if let Some(Lane::Ordered(factor)) = self.success.factors().first() {
+            // Shape has already matched every stream, cell and result to the
+            // exact expected certificate. Do not walk the same row again.
+            return factor.descriptor.validate_ordered_layout(layout);
+        }
         let mut check = LayoutCheck {
             layout,
             entries: vec![None; ports.len()],
@@ -691,17 +969,9 @@ impl<L: Layout> LayoutCheck<'_, L> {
                     .iter()
                     .flat_map(|component| &component.alternatives)
                     .try_for_each(|post| self.post(post)),
-                ReturningFactor::Ordered(factor) => {
-                    if factor
-                        .stream()
-                        .steps
-                        .iter()
-                        .any(|&port| self.entry(port).allocation)
-                    {
-                        return Err(allocation_error("incompatible ordered scalar store layout"));
-                    }
-                    Ok(())
-                }
+                ReturningFactor::Ordered(_) => Err(allocation_error(
+                    "ordered factor is outside its certified layout",
+                )),
             },
         )
     }
@@ -812,51 +1082,57 @@ impl Shape<'_> {
         permissions: Option<&[PermissionRequirement]>,
     ) -> Result<(), InfrastructureFailure> {
         if descriptor.streams.is_empty()
-            || !strictly_sorted(descriptor.streams.iter().map(|stream| stream.support))
+            || !strictly_sorted(descriptor.streams.iter().map(OrderedStream::support))
         {
             return Err(allocation_error("invalid ordered typed support order"));
         }
         let mut required = BTreeSet::new();
         let mut ordered_paths = Vec::new();
         for stream in descriptor.streams.iter() {
-            if stream.support.0 as usize >= self.support_count || stream.steps.len() < 2 {
+            if stream.support().0 as usize >= self.support_count || stream.len() < 2 {
                 return Err(allocation_error(
                     "invalid ordered typed support or step count",
                 ));
             }
             let mut steps = BTreeSet::new();
-            for &port in stream.steps.iter() {
+            let mut validate_step = |port| {
                 #[cfg(feature = "benchmark_counters")]
                 increment_frontend_counter(FrontendCounter::BorrowOrderedAdmissionSteps);
                 let Some(EntryPort::Edge(holder, CallField::Field(_))) = self.port(port) else {
-                    return Err(allocation_error("invalid ordered scalar store route"));
+                    return Err(allocation_error("invalid ordered store route"));
                 };
                 let Some(EntryPort::Value { parameter, path }) = self.port(*holder) else {
-                    return Err(allocation_error("invalid ordered scalar store holder"));
+                    return Err(allocation_error("invalid ordered store holder"));
                 };
                 if self.parameters[*parameter] != PublicCallParameterAccess::Mutable
                     || path
                         .iter()
                         .any(|selector| !matches!(selector, CallField::Field(_)))
                 {
-                    return Err(allocation_error("invalid ordered scalar store route"));
+                    return Err(allocation_error("invalid ordered store route"));
                 }
                 if !descriptor.snapshot_cells.is_empty() && !path.is_empty() {
                     ordered_paths.push((*parameter, path.as_ref()));
                 }
                 steps.insert(port);
+                Ok(())
+            };
+            if let Some(ports) = stream.scalar_ports() {
+                ports.iter().copied().try_for_each(validate_step)?;
+            } else {
+                stream
+                    .operations()
+                    .try_for_each(|(port, _)| validate_step(port))?;
             }
-            if stream.permissions.len() != steps.len() {
-                return Err(allocation_error(
-                    "ordered scalar stream has incomplete authority",
-                ));
+            if stream.permissions().len() != steps.len() {
+                return Err(allocation_error("ordered stream has incomplete authority"));
             }
-            for (port, requirement) in steps.into_iter().zip(stream.permissions.iter()) {
+            for (port, requirement) in steps.into_iter().zip(stream.permissions()) {
                 if requirement.target != PermissionTarget::Cell(port)
                     || !requirement.guard.0.is_empty()
                     || requirement.prefix.is_some()
                 {
-                    return Err(allocation_error("invalid ordered scalar authority"));
+                    return Err(allocation_error("invalid ordered authority"));
                 }
                 if !required.insert(port) {
                     return Err(allocation_error("ordered store crosses support ownership"));
@@ -871,7 +1147,7 @@ impl Shape<'_> {
             (support.0 as usize) < self.support_count
                 && descriptor
                     .streams
-                    .binary_search_by_key(&support, |stream| stream.support)
+                    .binary_search_by_key(&support, OrderedStream::support)
                     .is_err()
         };
         if !descriptor

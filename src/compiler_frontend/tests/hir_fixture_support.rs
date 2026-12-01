@@ -7,9 +7,7 @@
 //!      target-owned and both backends consume these constructors instead of copying them.
 
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
-use crate::compiler_frontend::ast::generic_functions::{
-    ModuleMaterialisationPreparationBuilder, registered_type_projection,
-};
+use crate::compiler_frontend::ast::generic_functions::registered_type_projection;
 use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::{Style, TemplateType};
 use crate::compiler_frontend::ast::templates::tir::{
@@ -92,7 +90,6 @@ pub(crate) struct PreparedHirFixture {
     pub(crate) packages: Arc<ExternalPackageRegistry>,
     pub(crate) paths: PathInternerFork,
     pub(crate) strings: StringTable,
-    declaring: ModuleMaterialisationPreparationBuilder,
 }
 
 enum FixtureInterface {
@@ -115,7 +112,7 @@ impl PreparedHirFixture {
     ) -> (Self, Option<PublicInterfaceDraft>) {
         let stable_functions = interface.is_some();
         let AstBuildResult {
-            ast,
+            mut ast,
             public_interface_projection_input,
             materialisation_context,
             module_resources,
@@ -192,6 +189,29 @@ impl PreparedHirFixture {
             .expect("fixture nominal identities should install before lowering");
         drop(resources);
 
+        // A prepared fixture may stand in for a generated owner. Put the captured
+        // canonical names for its real declaration handles in the lowering arena.
+        let declaring_types = &declaring.context().type_environment;
+        for (path, ty) in declaring_types.nominal_path_bindings() {
+            let Some(nominal) = ast.type_environment.nominal_id_for_path(&path) else {
+                continue;
+            };
+            assert_eq!(
+                ast.type_environment.type_id_for_nominal_id(nominal),
+                Some(ty)
+            );
+            if ast
+                .type_environment
+                .canonical_identity_for_type_id(ty)
+                .is_none()
+                && let Some(identity) = declaring_types.canonical_identity_for_type_id(ty)
+            {
+                ast.type_environment
+                    .register_canonical_identity(identity.clone(), ty)
+                    .expect("prepared fixture owns the declaring nominal");
+            }
+        }
+
         let origin_lookup = if stable_functions {
             HirFunctionOriginLookup::from_public_and_private_seeds(
                 function_seeds,
@@ -223,14 +243,13 @@ impl PreparedHirFixture {
                 packages,
                 paths,
                 strings,
-                declaring,
             },
             draft,
         )
     }
 
     pub(crate) fn type_projection(&self) -> CanonicalTypeProjectionContext<'_> {
-        registered_type_projection(&self.declaring.context().type_environment, &self.packages)
+        registered_type_projection(&self.hir.type_environment, &self.packages)
     }
 }
 

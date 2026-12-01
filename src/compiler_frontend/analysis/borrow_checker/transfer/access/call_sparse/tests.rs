@@ -19,8 +19,9 @@ use crate::compiler_frontend::analysis::borrow_checker::state::{
     ValueKind,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::{
-    CapturedEdit, CapturedPost,
+    CallPublicationPhase, CapturedEdit, CapturedPost,
 };
+use crate::compiler_frontend::analysis::borrow_checker::transfer::observations::ValueObservations;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{ReplayEntry, ReplayReach};
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::public_call_summary::{
@@ -1112,9 +1113,9 @@ fn ordered_fixture(
             provider: OrderedProvider::Local(FunctionId(0)),
             support_count: 2,
             ports: ports.into(),
-            streams: Box::new([OrderedStream {
+            streams: Box::new([OrderedStream::Scalar {
                 support: typed::SupportId(1),
-                steps: steps.into_iter().collect(),
+                ports: steps.into_iter().collect(),
                 permissions: Box::new([]),
             }]),
             snapshot_cells: Box::new([]),
@@ -1177,7 +1178,10 @@ fn check_ordered_scalar_receiver(sparse: bool) {
         ];
         for authored in [[b, a], [a, b]] {
             let lane = ordered_fixture(&ports, authored);
-            assert_eq!(super::sparse_lane_mode(&lane), (true, false));
+            assert_eq!(
+                super::sparse_lane_mode(&lane),
+                (super::OrderedFlavor::Scalar, false)
+            );
             let mut before = entry.clone();
             for holder in [first, second] {
                 before.publish_store(&TypedStore::replace_cells(
@@ -1194,24 +1198,32 @@ fn check_ordered_scalar_receiver(sparse: bool) {
             ORDERED_SCALAR_TRACE.with(|trace| *trace.borrow_mut() = Some(Vec::new()));
             let receipt = if sparse {
                 let mut receipt = None;
-                visit_sparse_tuples::<()>(&input, &lane, &[], None, (), |conditions, posts, ()| {
-                    assert!(conditions.is_empty());
-                    assert!(receipt.is_none());
-                    receipt = Some(
-                        <super::InlineVec<CapturedPost> as CapturedPosts>::apply_capture(
-                            Cow::Owned(posts),
-                            &mut state,
-                            &[true; 2],
-                            1,
-                        )?
-                        .1,
-                    );
-                    Ok(())
-                })
+                super::visit_ordered_tuples::<()>(
+                    &input,
+                    &lane,
+                    Some(&[]),
+                    None,
+                    (),
+                    Default::default,
+                    |conditions, posts, ()| {
+                        assert!(conditions.is_empty());
+                        assert!(receipt.is_none());
+                        receipt = Some(
+                            <super::InlineVec<CapturedPost> as CapturedPosts>::apply_capture(
+                                Cow::Owned(posts),
+                                &mut state,
+                                &[true; 2],
+                                1,
+                            )?
+                            .1,
+                        );
+                        Ok(())
+                    },
+                )
                 .unwrap();
                 receipt.unwrap()
             } else {
-                let captured = match_ordered_lane(&input, &lane, None).unwrap();
+                let captured = match_ordered_lane(&input, &lane, None, Default::default).unwrap();
                 crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::CapturedLane::apply_capture(
                     Cow::Owned(captured), &mut state, &[true; 2], 1,
                 )
@@ -1335,7 +1347,10 @@ fn substituted_ordered_group_shares_refinement_and_snapshot_carriers() {
         ),
     ]);
     assert!(matches!(plain, Lane::Conjunction(_)));
-    assert_eq!(super::sparse_lane_mode(&plain), (false, true));
+    assert_eq!(
+        super::sparse_lane_mode(&plain),
+        (super::OrderedFlavor::None, true)
+    );
     let lane = Lane::compose_supports(vec![ordered.clone(), snapshot]);
     let unguarded = Lane::compose_supports(vec![
         ordered,
@@ -1347,8 +1362,14 @@ fn substituted_ordered_group_shares_refinement_and_snapshot_carriers() {
             ..Default::default()
         }]),
     ]);
-    assert_eq!(super::sparse_lane_mode(&unguarded), (true, false));
-    assert_eq!(super::sparse_lane_mode(&lane), (true, true));
+    assert_eq!(
+        super::sparse_lane_mode(&unguarded),
+        (super::OrderedFlavor::Scalar, false)
+    );
+    assert_eq!(
+        super::sparse_lane_mode(&lane),
+        (super::OrderedFlavor::Scalar, true)
+    );
     let input = typed_test_input(&before, &entries);
     let target = CellId::Projected(first, FieldKey::Field(0));
     let peer = CellId::Projected(first, FieldKey::Field(1));
@@ -1357,28 +1378,36 @@ fn substituted_ordered_group_shares_refinement_and_snapshot_carriers() {
         ORDERED_SCALAR_TRACE.with(|trace| *trace.borrow_mut() = Some(Vec::new()));
         let receipt = if sparse {
             let mut receipt = None;
-            visit_sparse_tuples::<()>(&input, &lane, &[test], None, (), |conditions, posts, ()| {
-                assert_eq!(conditions.len(), 1);
-                assert_eq!(posts.len(), 2);
-                for condition in conditions {
-                    condition.apply(&mut state);
-                }
-                assert!(receipt.is_none());
-                receipt = Some(
-                    <super::InlineVec<CapturedPost> as CapturedPosts>::apply_capture(
-                        Cow::Owned(posts),
-                        &mut state,
-                        &[true; 3],
-                        1,
-                    )?
-                    .1,
-                );
-                Ok(())
-            })
+            super::visit_ordered_tuples::<()>(
+                &input,
+                &lane,
+                Some(&[test]),
+                None,
+                (),
+                Default::default,
+                |conditions, posts, ()| {
+                    assert_eq!(conditions.len(), 1);
+                    assert_eq!(posts.len(), 2);
+                    for condition in conditions {
+                        condition.apply(&mut state);
+                    }
+                    assert!(receipt.is_none());
+                    receipt = Some(
+                        <super::InlineVec<CapturedPost> as CapturedPosts>::apply_capture(
+                            Cow::Owned(posts),
+                            &mut state,
+                            &[true; 3],
+                            1,
+                        )?
+                        .1,
+                    );
+                    Ok(())
+                },
+            )
             .unwrap();
             receipt.unwrap()
         } else {
-            let captured = match_ordered_lane(&input, &lane, None).unwrap();
+            let captured = match_ordered_lane(&input, &lane, None, Default::default).unwrap();
             crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::CapturedLane::apply_capture(
                 Cow::Owned(captured), &mut state, &[true; 3], 1,
             )
@@ -1400,4 +1429,1796 @@ fn substituted_ordered_group_shares_refinement_and_snapshot_carriers() {
         assert_eq!(state.value_cell(peer), std::slice::from_ref(&source));
         assert_eq!(receipt.introduced, [(peer, vec![source.clone()])]);
     }
+}
+
+struct FreshCallReceiver<'a, 'hir> {
+    context: &'a super::BorrowTransferContext<'hir>,
+    view: super::OperationView<'a>,
+    block: super::BlockId,
+    pair_actual: crate::compiler_frontend::hir::ids::HirValueId,
+    types: [TypeId; 6],
+}
+
+fn with_fresh_call_receiver(run: impl FnOnce(FreshCallReceiver<'_, '_>)) {
+    use crate::compiler_frontend::analysis::borrow_checker::engine::BorrowChecker;
+    use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
+
+    let fixture = PreparedHirFixture::new(
+        r#"Node = |flag Bool|
+Holder = |f Node, mark Bool|
+Outer = |child Holder|
+Pair = |left Holder, right Holder, tail Holder, branch Outer, peer Outer|
+Branch = |left Outer, right Outer|
+Spare = |mark Bool|
+probe |p ~Pair, h ~Holder, n ~Node, o ~Outer, b ~Branch, x ~Spare, y ~Holder, z ~Holder| -> Pair:
+    return p
+;
+"#,
+    );
+    let module = &fixture.hir;
+    let projection = fixture.type_projection();
+    let checker = BorrowChecker::new(
+        module,
+        &module.type_environment,
+        &fixture.packages,
+        &fixture.paths,
+        &fixture.strings,
+    )
+    .with_type_projection(&projection);
+    let function = module
+        .functions
+        .iter()
+        .find(|f| f.params.len() == 8)
+        .unwrap();
+    let reachable = checker.collect_reachable_blocks(function).unwrap();
+    let layout = checker.build_function_layout(function, &reachable).unwrap();
+    let context = checker.transfer_context(function.id);
+    let types = std::array::from_fn(|parameter| {
+        let local = function.params[parameter];
+        module
+            .blocks
+            .iter()
+            .flat_map(|block| &block.locals)
+            .find(|declared| declared.id == local)
+            .unwrap()
+            .ty
+    });
+    let pair_actual = (0..module.expressions.expression_count())
+        .map(|at| crate::compiler_frontend::hir::ids::HirValueId(at as u32))
+        .find(|&id| {
+            matches!(
+                &module.expressions.expression(id).kind,
+                crate::compiler_frontend::hir::expressions::HirExpressionKind::Load(place)
+                    if place.root == function.params[0]
+            )
+        })
+        .expect("the returning load of Pair is a real place argument");
+    run(FreshCallReceiver {
+        context: &context,
+        view: super::OperationView::from_layout(&layout),
+        block: function.entry,
+        pair_actual,
+        types,
+    });
+}
+
+impl FreshCallReceiver<'_, '_> {
+    fn field(&self, ty: TypeId, field: u32) -> (FieldKey, TypeId) {
+        super::super::call_capture::boundary_child(self.context, ty, CallField::Field(field))
+            .unwrap()
+    }
+
+    fn receive(
+        &self,
+        phase: CallPublicationPhase,
+        state: &BorrowState,
+        lane: &typed::lane::Lane,
+        ports: &[typed::EntryPort],
+        entries: &[EntryCapture],
+    ) -> Vec<(super::Rc<BorrowState>, ValueObservations)> {
+        self.receive_selected(phase, state, lane, ports, entries, None)
+    }
+
+    fn capture_projected_pair(
+        &self,
+        state: &BorrowState,
+        lane: &typed::lane::Lane,
+        ports: &[typed::EntryPort],
+        owners: &[typed::SupportId],
+        selection: &[typed::SupportId],
+    ) -> super::InlineVec<EntryCapture> {
+        use super::super::call_capture::{
+            CallActuals, capture_typed_actuals, qualified_ordered_factor,
+        };
+        use super::super::operands::CallArgumentTransfer;
+        use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics::ArgEffect;
+        use crate::compiler_frontend::analysis::borrow_checker::transfer::{
+            BlockTransferStats, SparseCallProjection,
+        };
+
+        let mut state = state.clone();
+        let projected = SparseCallProjection {
+            success: lane.clone(),
+            ports: owners.into(),
+            permissions: Default::default(),
+            observed: Default::default(),
+        };
+        let mut stats = BlockTransferStats {
+            sparse: true,
+            ..Default::default()
+        };
+        let mut input = super::CallTransferContext::new(
+            self.context,
+            self.view,
+            &mut state,
+            self.block,
+            17,
+            None,
+            &mut stats,
+            None,
+        );
+        input.projected_call = Some(&projected);
+        input.call_components = Some(selection);
+        let args = [CallArgumentTransfer {
+            argument: self.pair_actual,
+            effect: ArgEffect::MutableBorrow,
+        }];
+        capture_typed_actuals(
+            &mut input,
+            &mut CallActuals::new(&args),
+            ports,
+            || qualified_ordered_factor(lane, Some(selection)),
+            None,
+            false,
+        )
+        .expect("projected actuals capture named predecessors")
+    }
+
+    fn receive_selected(
+        &self,
+        phase: CallPublicationPhase,
+        state: &BorrowState,
+        lane: &typed::lane::Lane,
+        ports: &[typed::EntryPort],
+        entries: &[EntryCapture],
+        selection: Option<&[typed::SupportId]>,
+    ) -> Vec<(super::Rc<BorrowState>, ValueObservations)> {
+        use crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::{
+            apply_captured_call_batch, with_call_observation_probe,
+        };
+
+        let congruence = typed::guard::ProjectionCongruence::new(ports);
+        let mut delivered = Vec::new();
+        let observations = super::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let probe = super::Rc::clone(&observations);
+        let order = 17;
+        with_call_observation_probe(
+            move |observed_phase, _, observed_order, _, observation| {
+                assert_eq!(observed_phase, phase);
+                assert_eq!(observed_order, order);
+                probe.borrow_mut().push(observation.clone());
+            },
+            || match phase {
+                CallPublicationPhase::Sparse => super::replay_sparse_call::<()>(
+                    self.context,
+                    self.block,
+                    &[],
+                    self.view,
+                    super::SparseCall {
+                        actuals: super::Rc::new(super::SparseActuals {
+                            entries: entries.iter().cloned().collect(),
+                            parameters: super::InlineVec::One(self.types[0]),
+                            basis: None,
+                            congruence,
+                            selection: selection.map(|supports| supports.iter().copied().collect()),
+                        }),
+                        lane: lane.clone(),
+                        error: false,
+                        result_types: super::InlineVec::Empty,
+                        destinations: super::InlineVec::Empty,
+                    },
+                    &[],
+                    order,
+                    super::Rc::new(state.clone()),
+                    (),
+                    None,
+                    |state, ()| delivered.push(state),
+                    #[cfg(feature = "detailed_timers")]
+                    None,
+                )
+                .unwrap(),
+                CallPublicationPhase::Mandatory => {
+                    let site = super::CallMatchSite {
+                        context: self.context,
+                        state,
+                        operations: self.view,
+                        block: self.block,
+                        order,
+                    };
+                    let captured = super::with_call_match(
+                        site,
+                        entries,
+                        &congruence,
+                        &[self.types[0]],
+                        &[],
+                        lane,
+                        false,
+                        None,
+                        false,
+                        |input| {
+                            super::super::call_match::match_ordered_lane(input, lane, None, || {
+                                site.ordered_fresh_storage(false)
+                            })
+                        },
+                    )
+                    .unwrap();
+                    let mut state = state.clone();
+                    apply_captured_call_batch(
+                        self.view,
+                        super::CapturedCallBatch {
+                            post: captured,
+                            destinations: super::InlineVec::Empty,
+                            checkpoints: Vec::new(),
+                            member_reads: super::Demand::default(),
+                            detachment: None,
+                        },
+                        [],
+                        order,
+                        &mut state,
+                    )
+                    .unwrap();
+                    delivered.push(super::Rc::new(state));
+                }
+            },
+        );
+        let observations = observations.take();
+        assert_eq!(observations.len(), delivered.len());
+        delivered.into_iter().zip(observations).collect()
+    }
+}
+
+fn fresh_named_value(path: &[u32]) -> typed::EntryPort {
+    typed::EntryPort::Value {
+        parameter: 0,
+        path: path.iter().copied().map(CallField::Field).collect(),
+    }
+}
+
+fn fresh_named_lane(
+    ports: &[typed::EntryPort],
+    authored: [typed::PortId; 2],
+    snapshot: Option<typed::PortId>,
+) -> typed::lane::Lane {
+    use super::super::call_match::tests::fresh_receiver_lane;
+    use typed::lane::{Lane, OrderedFactor};
+
+    let Lane::Ordered(factor) = fresh_receiver_lane(authored) else {
+        unreachable!()
+    };
+    let mut descriptor = (*factor.descriptor).clone();
+    descriptor.ports = ports.into();
+    if let Some(snapshot) = snapshot {
+        descriptor.support_count = 2;
+        descriptor.snapshot_cells = Box::new([(typed::SupportId(1), snapshot)]);
+    }
+    Lane::Ordered(std::sync::Arc::new(OrderedFactor {
+        descriptor: std::sync::Arc::new(descriptor),
+        stream: factor.stream,
+    }))
+}
+
+fn with_ordered_scalar_sibling(lane: typed::lane::Lane, port: typed::PortId) -> typed::lane::Lane {
+    use std::sync::Arc;
+    use typed::{
+        SupportId,
+        lane::{Lane, OrderedFactor, OrderedStream},
+    };
+
+    let Lane::Ordered(factor) = lane else {
+        unreachable!()
+    };
+    let mut descriptor = (*factor.descriptor).clone();
+    descriptor.support_count = 2;
+    descriptor.streams = descriptor
+        .streams
+        .into_vec()
+        .into_iter()
+        .chain([OrderedStream::Scalar {
+            support: SupportId(1),
+            ports: Box::new([port; 2]),
+            permissions: Box::new([]),
+        }])
+        .collect();
+    let descriptor = Arc::new(descriptor);
+    Lane::compose_supports(
+        (0..2)
+            .map(|stream| {
+                Lane::Ordered(Arc::new(OrderedFactor {
+                    stream,
+                    descriptor: Arc::clone(&descriptor),
+                }))
+            })
+            .collect(),
+    )
+}
+
+fn fresh_allocation_capture(
+    ids: &[AllocId],
+    ty: TypeId,
+    coverage: Coverage,
+    address: impl Into<Option<AddressSet>>,
+) -> EntryCapture {
+    EntryCapture {
+        ty: Some(ty),
+        value: CapturedValue::new(
+            ids.iter()
+                .map(|&id| StoredValue { id, writable: true })
+                .collect(),
+            Vec::new(),
+        ),
+        allocation_coverage: Some(coverage),
+        address: address.into(),
+        writable: Some(true),
+        ..Default::default()
+    }
+}
+
+fn fresh_address(cell: CellId) -> AddressSet {
+    AddressSet::from_cells([cell], Coverage::Complete).with_singleton_proof()
+}
+
+fn fresh_payload(id: AllocId) -> ValueAlt {
+    ValueAlt::plain(ValueKind::Allocation(StoredValue { id, writable: true }))
+}
+
+fn seed_absent_allocation(state: &mut BorrowState, cell: CellId) {
+    state.publish_store(&TypedStore::replace_cells(
+        fresh_address(cell),
+        CapturedValue {
+            alternatives: vec![ValueAlt::plain(ValueKind::Absent)],
+            ..Default::default()
+        },
+    ));
+}
+
+fn seed_optional_allocation(state: &mut BorrowState, cell: CellId, value: AllocId) {
+    let CellId::Projected(holder, key) = cell else {
+        unreachable!()
+    };
+    seed_absent_allocation(state, cell);
+    // Construct the union without removing the represented absence edge.
+    state.record_constructed_value(holder, key, &CapturedValue::fresh(value), false);
+}
+
+fn seed_unknown_allocation(state: &mut BorrowState, cell: CellId, known: &[AllocId]) {
+    state.publish_store(&TypedStore::replace_cells(
+        fresh_address(cell),
+        CapturedValue {
+            values: known
+                .iter()
+                .map(|&id| StoredValue { id, writable: true })
+                .collect(),
+            alternatives: known
+                .iter()
+                .copied()
+                .map(fresh_payload)
+                .chain([ValueAlt::plain(ValueKind::Unknown)])
+                .collect(),
+            ..Default::default()
+        },
+    ));
+}
+
+fn fresh_kill(state: &BorrowState, cell: CellId) -> super::Demand {
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::facts::{
+        Carrier, CarrierValue,
+    };
+
+    let rows = state.value_cell(cell);
+    assert!(
+        !rows.is_empty(),
+        "the control must seed a real entry preimage"
+    );
+    rows.iter()
+        .map(|value| {
+            assert!(
+                !value.deps.is_empty(),
+                "the control must seed an actual carrier"
+            );
+            Carrier::Cell(cell, CarrierValue::of(value), value.deps.clone())
+        })
+        .collect()
+}
+
+fn assert_fresh_receipt(observations: &ValueObservations, kills: super::Demand) {
+    assert!(observations.splits.is_empty(), "no introductions or rekeys");
+    assert!(observations.tail.upward_reads.is_empty());
+    assert_eq!(observations.tail.definite_kills, kills);
+}
+
+fn fresh_cell_payload(state: &BorrowState, cell: CellId) -> Vec<ValueAlt> {
+    let CellId::Projected(holder, key) = cell else {
+        panic!("an ordered fresh store targets a projected cell");
+    };
+    let rows = state.value_cell(cell);
+    let edges = state
+        .retained_edge_group(holder, key)
+        .iter()
+        .map(|edge| edge.value_alternative());
+    if rows.is_empty() {
+        // Dependency-free exact stores can represent the complete payload
+        // solely in the allocation graph, without a separate carrier row.
+        return edges.collect();
+    }
+    let allocation_kinds = |rows: &[ValueAlt]| {
+        let mut kinds: Vec<_> = rows
+            .iter()
+            .map(|value| value.kind)
+            .filter(|kind| matches!(kind, ValueKind::Allocation(_)))
+            .collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        kinds
+    };
+    assert_eq!(
+        allocation_kinds(rows),
+        allocation_kinds(&edges.collect::<Vec<_>>())
+    );
+    rows.to_vec()
+}
+
+/// Compare the whole affected value rows and the retained constructor fields.
+fn fresh_objects(
+    state: &BorrowState,
+    cell: CellId,
+    mut remaining: Vec<ValueAlt>,
+    fresh_count: usize,
+    field: FieldKey,
+    exact: bool,
+) -> Vec<AllocId> {
+    let mut objects = Vec::new();
+    for row in fresh_cell_payload(state, cell) {
+        if let Some(index) = remaining.iter().position(|expected| expected == &row) {
+            remaining.swap_remove(index);
+        } else {
+            let ValueKind::Allocation(value) = row.kind else {
+                panic!("a named fresh store introduced a non-allocation payload: {row:?}");
+            };
+            assert_eq!(row, fresh_payload(value.id));
+            assert_eq!(state.alloc_singular(value.id), exact);
+            assert_eq!(
+                fresh_cell_payload(state, CellId::Projected(value.id, field)),
+                [ValueAlt::plain(ValueKind::Scalar)],
+            );
+            objects.push(value.id);
+        }
+    }
+    assert!(
+        remaining.is_empty(),
+        "entry alternatives must survive exactly where not killed"
+    );
+    assert_eq!(objects.len(), fresh_count);
+    objects
+}
+
+#[test]
+fn fresh_holders_respect_the_named_predecessor_domains_in_both_receivers() {
+    use super::super::call_match::tests::seed_fresh_preimage;
+    use typed::{EntryPort::Edge, PortId};
+
+    with_fresh_call_receiver(|receiver| {
+        let [pair_ty, holder_ty, node_ty, ..] = receiver.types;
+        let keys = [0, 1].map(|field| receiver.field(pair_ty, field).0);
+        let field = receiver.field(holder_ty, 0).0;
+        let child = receiver.field(node_ty, 0).0;
+        let ports = [
+            fresh_named_value(&[0]),
+            fresh_named_value(&[1]),
+            Edge(PortId(0), CallField::Field(0)),
+            Edge(PortId(1), CallField::Field(0)),
+            fresh_named_value(&[]),
+        ];
+        let lane = fresh_named_lane(&ports, [PortId(3), PortId(2)], None);
+        for equal in [true, false] {
+            let (mut before, [_, first, second, a, b, old, dep, _]) = parameter_allocations::<8>();
+            let root = CellId::Slot(WrapperId::current(0));
+            let candidates = [a, b];
+            let parents = [first, second];
+            let mut root_actual = fresh_allocation_capture(
+                &parents,
+                pair_ty,
+                Coverage::Complete,
+                fresh_address(root),
+            );
+            root_actual.value.alternatives = parents.map(fresh_payload).into();
+            before.publish_store(&TypedStore::replace_cells(
+                fresh_address(root),
+                root_actual.value.clone(),
+            ));
+            assert_eq!(before.local_alloc_ids(0).0, parents);
+            assert_eq!(before.value_cell(root), parents.map(fresh_payload));
+            for (index, parent) in parents.into_iter().enumerate() {
+                for (position, key) in keys.into_iter().enumerate() {
+                    let holder = if equal {
+                        candidates[index]
+                    } else {
+                        candidates[(index + position) % 2]
+                    };
+                    before.record_constructed_value(
+                        parent,
+                        key,
+                        &CapturedValue::fresh(holder),
+                        true,
+                    );
+                }
+            }
+            let cells = candidates.map(|holder| CellId::Projected(holder, field));
+            for cell in cells {
+                seed_fresh_preimage(&mut before, fresh_address(cell), old, dep);
+            }
+            let result_type = || EntryCapture {
+                ty: Some(node_ty),
+                ..Default::default()
+            };
+            let entries = [
+                fresh_allocation_capture(&candidates, holder_ty, Coverage::Complete, None),
+                fresh_allocation_capture(&candidates, holder_ty, Coverage::Complete, None),
+                result_type(),
+                result_type(),
+                root_actual,
+            ];
+
+            // The root observation has no selected writer support. The
+            // production capture must nevertheless materialize its ABI port.
+            let selected = [typed::SupportId(0)];
+            let mut owners = [selected[0]; 5];
+            owners[4] = typed::SupportId(1);
+            let projected =
+                receiver.capture_projected_pair(&before, &lane, &ports, &owners, &selected);
+            assert_eq!(
+                projected[4].address.as_ref().and_then(AddressSet::definite),
+                Some(root)
+            );
+            assert_eq!(
+                projected[4]
+                    .value
+                    .values
+                    .iter()
+                    .map(|value| value.id)
+                    .collect::<Vec<_>>(),
+                parents
+            );
+            let sparse = receiver.receive_selected(
+                CallPublicationPhase::Sparse,
+                &before,
+                &lane,
+                &ports,
+                &projected,
+                Some(&selected),
+            );
+            assert_eq!(
+                sparse.len(),
+                2,
+                "the two unrepresented crossed choices must be rejected"
+            );
+            let mut reached = Vec::new();
+            for (state, receipt) in &sparse {
+                let index = parents
+                    .iter()
+                    .position(|&parent| state.local_alloc_ids(0).0 == [parent])
+                    .expect("publication must restrict the real predecessor slot");
+                assert_eq!(state.value_cell(root), [fresh_payload(parents[index])]);
+                reached.push(index);
+                let mut killed = super::Demand::default();
+                let mut objects = Vec::new();
+                for (at, cell) in cells.into_iter().enumerate() {
+                    if !equal || at == index {
+                        killed.extend(fresh_kill(&before, cell));
+                        objects.extend(fresh_objects(state, cell, Vec::new(), 1, child, true));
+                    } else {
+                        assert_eq!(
+                            fresh_cell_payload(state, cell),
+                            fresh_cell_payload(&before, cell)
+                        );
+                    }
+                }
+                if !equal {
+                    assert_ne!(
+                        objects[0], objects[1],
+                        "equal recipes are distinct constructions"
+                    );
+                }
+                assert_fresh_receipt(receipt, killed);
+            }
+            reached.sort_unstable();
+            assert_eq!(reached, [0, 1]);
+
+            let [(state, receipt)] = receiver
+                .receive(
+                    CallPublicationPhase::Mandatory,
+                    &before,
+                    &lane,
+                    &ports,
+                    &entries,
+                )
+                .try_into()
+                .unwrap_or_else(|_| panic!("one joined mandatory publication"));
+            assert_eq!(state.local_alloc_ids(0).0, parents);
+            assert_eq!(state.value_cell(root), before.value_cell(root));
+            for cell in cells {
+                let mut expected: Vec<_> = sparse
+                    .iter()
+                    .flat_map(|(state, _)| fresh_cell_payload(state, cell))
+                    .collect();
+                expected.sort_unstable();
+                expected.dedup();
+                assert_eq!(fresh_cell_payload(&state, cell), expected);
+            }
+            assert_fresh_receipt(
+                &receipt,
+                if equal {
+                    super::Demand::default()
+                } else {
+                    cells
+                        .into_iter()
+                        .flat_map(|cell| fresh_kill(&before, cell))
+                        .collect()
+                },
+            );
+        }
+    });
+}
+
+#[test]
+fn partial_fresh_candidates_follow_the_complete_sibling_in_both_receivers() {
+    check_partial_fresh_predecessor(false, false);
+}
+
+#[test]
+fn transitive_partial_fresh_receivers_distinguish_absence_from_unknown() {
+    check_partial_fresh_predecessor(true, false);
+    check_partial_fresh_predecessor(true, true);
+}
+
+fn check_partial_fresh_predecessor(transitive: bool, unknown: bool) {
+    use super::super::call_match::tests::seed_fresh_preimage;
+    use typed::{EntryPort::Edge, PortId, SupportId};
+
+    with_fresh_call_receiver(|receiver| {
+        let [pair_ty, holder_ty, node_ty, outer_ty, ..] = receiver.types;
+        let left = receiver.field(pair_ty, 0).0;
+        let right = receiver.field(pair_ty, if transitive { 3 } else { 1 }).0;
+        let field = receiver.field(holder_ty, 0).0;
+        let child = receiver.field(node_ty, 0).0;
+        let mut ports = vec![
+            fresh_named_value(&[0]),
+            fresh_named_value(if transitive { &[3, 0] } else { &[1] }),
+            Edge(PortId(0), CallField::Field(0)),
+            Edge(PortId(1), CallField::Field(0)),
+            fresh_named_value(&[]),
+        ];
+        if transitive {
+            ports.push(fresh_named_value(&[3]));
+        }
+        let lane = fresh_named_lane(&ports, [PortId(2), PortId(3)], None);
+        let (mut before, [x, p, q, a, b, old, dep, y]) = parameter_allocations::<8>();
+        let root = CellId::Slot(WrapperId::current(0));
+        let parents = [p, q];
+        let cells = [a, b].map(|holder| CellId::Projected(holder, field));
+        let mut root_value =
+            fresh_allocation_capture(&parents, pair_ty, Coverage::Complete, None).value;
+        root_value.alternatives = parents.map(fresh_payload).into();
+        before.publish_store(&TypedStore::replace_cells(fresh_address(root), root_value));
+        for (parent, holder) in [(p, a), (q, b)] {
+            before.record_constructed_value(parent, left, &CapturedValue::fresh(holder), true);
+        }
+        let (optional_receiver, optional_referent) = if transitive {
+            let child = receiver.field(outer_ty, 0).0;
+            before.record_constructed_value(x, child, &CapturedValue::fresh(a), true);
+            seed_optional_allocation(&mut before, CellId::Projected(y, child), b);
+            before.record_constructed_value(q, right, &CapturedValue::fresh(y), true);
+            (CellId::Projected(p, right), x)
+        } else {
+            before.record_constructed_value(p, right, &CapturedValue::fresh(a), true);
+            (CellId::Projected(q, right), b)
+        };
+        let alternative = if unknown {
+            ValueKind::Unknown
+        } else {
+            ValueKind::Absent
+        };
+        let mut optional_preimage = [
+            ValueAlt::plain(alternative),
+            fresh_payload(optional_referent),
+        ];
+        optional_preimage.sort_unstable();
+        if unknown {
+            seed_unknown_allocation(&mut before, optional_receiver, &[optional_referent]);
+        } else {
+            seed_optional_allocation(&mut before, optional_receiver, optional_referent);
+        }
+        assert_eq!(
+            fresh_cell_payload(&before, optional_receiver),
+            optional_preimage
+        );
+        for cell in cells {
+            seed_fresh_preimage(&mut before, fresh_address(cell), old, dep);
+        }
+        let selected = [SupportId(0)];
+        let mut owners = vec![SupportId(0); ports.len()];
+        owners[4..].fill(SupportId(1));
+        let entries = receiver.capture_projected_pair(&before, &lane, &ports, &owners, &selected);
+        assert_eq!(entries[0].allocation_coverage, Some(Coverage::Complete));
+        assert_eq!(entries[1].allocation_coverage, Some(Coverage::Partial));
+        assert_eq!(
+            entries[1]
+                .value
+                .values
+                .iter()
+                .map(|value| value.id)
+                .collect::<Vec<_>>(),
+            [a, b]
+        );
+        if transitive {
+            assert_eq!(entries[5].allocation_coverage, Some(Coverage::Partial));
+        }
+        assert_eq!(
+            entries[1]
+                .value
+                .alternatives
+                .iter()
+                .any(|row| row.kind == ValueKind::Unknown),
+            unknown,
+        );
+        let (sparse, occurrences) = trace_fresh_stores(|| {
+            receiver.receive_selected(
+                CallPublicationPhase::Sparse,
+                &before,
+                &lane,
+                &ports,
+                &entries,
+                Some(&selected),
+            )
+        });
+        assert_eq!(sparse.len(), 2);
+        assert_eq!(occurrences.len(), 4);
+        let mut seen = [false; 2];
+        for ((state, receipt), observed) in sparse.iter().zip(occurrences.as_chunks::<2>().0) {
+            let at = parents
+                .iter()
+                .position(|&parent| state.local_alloc_ids(0).0 == [parent])
+                .expect("the real predecessor slot is restricted by the complete receiver");
+            assert!(!std::mem::replace(&mut seen[at], true));
+            let [(PortId(2), Some(exact)), (PortId(3), Some(partial))] = observed else {
+                panic!("both authored fresh writes must have a known receiver");
+            };
+            assert!(state.alloc_singular(*exact));
+            assert!(!state.alloc_singular(*partial));
+            let mut expected = [*exact, *partial].map(fresh_payload);
+            expected.sort_unstable();
+            assert_eq!(fresh_cell_payload(state, cells[at]), expected);
+            for id in [*exact, *partial] {
+                assert_eq!(
+                    fresh_cell_payload(state, CellId::Projected(id, child)),
+                    [ValueAlt::plain(ValueKind::Scalar)],
+                );
+            }
+            let other = cells[1 - at];
+            let mut other_rows = fresh_cell_payload(&before, other);
+            if unknown && at == 0 {
+                // An actual unknown prefix can still reach the known
+                // candidate also seen under the other parent.
+                other_rows.push(fresh_payload(*partial));
+                other_rows.sort_unstable();
+            }
+            assert_eq!(fresh_cell_payload(state, other), other_rows);
+            assert_eq!(
+                fresh_cell_payload(state, optional_receiver),
+                optional_preimage
+            );
+            assert_fresh_receipt(receipt, fresh_kill(&before, cells[at]));
+        }
+        assert_eq!(seen, [true; 2]);
+        let [(state, receipt)] = receiver
+            .receive(
+                CallPublicationPhase::Mandatory,
+                &before,
+                &lane,
+                &ports,
+                &entries,
+            )
+            .try_into()
+            .unwrap_or_else(|_| panic!("one mandatory joined publication"));
+        assert_eq!(state.local_alloc_ids(0).0, parents);
+        assert_eq!(
+            fresh_cell_payload(&state, optional_receiver),
+            optional_preimage
+        );
+        for cell in cells {
+            let mut expected: Vec<_> = sparse
+                .iter()
+                .flat_map(|(state, _)| fresh_cell_payload(state, cell))
+                .collect();
+            expected.sort_unstable();
+            expected.dedup();
+            assert_eq!(fresh_cell_payload(&state, cell), expected);
+        }
+        assert_fresh_receipt(&receipt, super::Demand::default());
+    });
+}
+
+#[test]
+fn fresh_exact_cell_survives_a_partial_ordered_scalar_sibling_in_both_receivers() {
+    use super::super::call_match::tests::seed_fresh_preimage;
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::ORDERED_SCALAR_TRACE;
+    use typed::{EntryPort::Edge, PortId, SupportId};
+
+    with_fresh_call_receiver(|receiver| {
+        let [pair_ty, holder_ty, node_ty, ..] = receiver.types;
+        let field = receiver.field(holder_ty, 0).0;
+        let child = receiver.field(node_ty, 0).0;
+        let mark = receiver.field(holder_ty, 1).0;
+        let ports = [
+            fresh_named_value(&[0]),
+            fresh_named_value(&[1]),
+            Edge(PortId(0), CallField::Field(0)),
+            Edge(PortId(1), CallField::Field(0)),
+            fresh_named_value(&[]),
+            fresh_named_value(&[2]),
+            Edge(PortId(5), CallField::Field(1)),
+        ];
+        let lane = with_ordered_scalar_sibling(
+            fresh_named_lane(&ports, [PortId(2), PortId(3)], None),
+            PortId(6),
+        );
+        let (mut before, [pair, holder, old, dep, ..]) = parameter_allocations::<8>();
+        for ordinal in [0, 1] {
+            let key = receiver.field(pair_ty, ordinal).0;
+            before.record_constructed_value(pair, key, &CapturedValue::fresh(holder), true);
+        }
+        let tail = CellId::Projected(pair, receiver.field(pair_ty, 2).0);
+        seed_optional_allocation(&mut before, tail, holder);
+        let cell = CellId::Projected(holder, field);
+        let peer = CellId::Projected(holder, mark);
+        seed_fresh_preimage(&mut before, fresh_address(cell), old, dep);
+        let dependent_scalar = ValueAlt {
+            kind: ValueKind::Scalar,
+            deps: vec![ReceiverDependency {
+                entries: SmallSet::One(dep),
+                coverage: Coverage::Complete,
+            }],
+        };
+        before.publish_store(&TypedStore::replace_cells(
+            fresh_address(peer),
+            CapturedValue {
+                alternatives: vec![dependent_scalar.clone()],
+                ..Default::default()
+            },
+        ));
+        let selected = [SupportId(0), SupportId(1)];
+        let owners = [
+            SupportId(0),
+            SupportId(0),
+            SupportId(0),
+            SupportId(0),
+            SupportId(2),
+            SupportId(1),
+            SupportId(1),
+        ];
+        let entries = receiver.capture_projected_pair(&before, &lane, &ports, &owners, &selected);
+        assert_eq!(entries[0].allocation_coverage, Some(Coverage::Complete));
+        assert_eq!(entries[1].allocation_coverage, Some(Coverage::Complete));
+        assert_eq!(entries[5].allocation_coverage, Some(Coverage::Partial));
+        assert_eq!(entries[4].ty, Some(pair_ty));
+        assert!(entries[4].address.is_none());
+        assert_eq!(entries[4].allocation_coverage, None);
+        for phase in [
+            CallPublicationPhase::Sparse,
+            CallPublicationPhase::Mandatory,
+        ] {
+            ORDERED_SCALAR_TRACE.with(|trace| *trace.borrow_mut() = Some(Vec::new()));
+            let (received, trace) = trace_fresh_stores(|| {
+                receiver.receive_selected(phase, &before, &lane, &ports, &entries, Some(&selected))
+            });
+            assert_eq!(
+                ORDERED_SCALAR_TRACE.with(|trace| trace.borrow_mut().take().unwrap()),
+                [(PortId(6), None); 2],
+            );
+            let [(state, receipt)] = received
+                .try_into()
+                .unwrap_or_else(|_| panic!("one mixed ordered tuple"));
+            let [(PortId(2), None), (PortId(3), Some(last))] = trace.as_slice() else {
+                panic!("the independent partial marker must not weaken the fresh winner");
+            };
+            assert_eq!(
+                fresh_objects(&state, cell, Vec::new(), 1, child, true),
+                [*last]
+            );
+            assert_eq!(
+                state.value_cell(peer),
+                [ValueAlt::plain(ValueKind::Scalar), dependent_scalar.clone()]
+            );
+            assert_fresh_receipt(&receipt, fresh_kill(&before, cell));
+        }
+    });
+}
+
+#[test]
+fn certified_partial_scalar_writes_follow_fresh_predecessor_splits() {
+    use super::super::call_match::tests::seed_fresh_preimage;
+    use typed::{
+        CellPort, CellPost,
+        EntryPort::Edge,
+        ObjectRef, PortId, ScalarSource, SupportId, ValueSource,
+        lane::{Component, Lane, Product},
+    };
+
+    with_fresh_call_receiver(|receiver| {
+        let [pair_ty, holder_ty, node_ty, ..] = receiver.types;
+        let left = receiver.field(pair_ty, 0).0;
+        let tail = receiver.field(pair_ty, 2).0;
+        let field = receiver.field(holder_ty, 0).0;
+        let mark = receiver.field(holder_ty, 1).0;
+        let child = receiver.field(node_ty, 0).0;
+        let ports = [
+            fresh_named_value(&[0]),
+            fresh_named_value(&[2]),
+            Edge(PortId(0), CallField::Field(0)),
+            Edge(PortId(1), CallField::Field(1)),
+            fresh_named_value(&[]),
+        ];
+        let selected = [SupportId(0), SupportId(1)];
+        let owners = [
+            SupportId(0),
+            SupportId(1),
+            SupportId(0),
+            SupportId(1),
+            SupportId(2),
+        ];
+        let (mut before, [_, p, q, a, b, c, d, old]) = parameter_allocations::<8>();
+        let root = CellId::Slot(WrapperId::current(0));
+        let parents = [p, q];
+        let cells = [a, b].map(|holder| CellId::Projected(holder, field));
+        let markers = [c, d].map(|holder| CellId::Projected(holder, mark));
+        let mut root_value =
+            fresh_allocation_capture(&parents, pair_ty, Coverage::Complete, None).value;
+        root_value.alternatives = parents.map(fresh_payload).into();
+        before.publish_store(&TypedStore::replace_cells(fresh_address(root), root_value));
+        for (parent, holder) in [(p, a), (q, b)] {
+            before.record_constructed_value(parent, left, &CapturedValue::fresh(holder), true);
+        }
+        before.record_constructed_value(p, tail, &CapturedValue::fresh(c), true);
+        seed_optional_allocation(&mut before, CellId::Projected(q, tail), d);
+        let dependent = ValueAlt {
+            kind: ValueKind::Scalar,
+            deps: vec![ReceiverDependency {
+                entries: SmallSet::One(old),
+                coverage: Coverage::Complete,
+            }],
+        };
+        let marker_rows = [ValueAlt::plain(ValueKind::Scalar), dependent.clone()];
+        for (cell, marker) in cells.into_iter().zip(markers) {
+            seed_fresh_preimage(&mut before, fresh_address(cell), old, old);
+            before.publish_store(&TypedStore::replace_cells(
+                fresh_address(marker),
+                CapturedValue {
+                    alternatives: vec![dependent.clone()],
+                    ..Default::default()
+                },
+            ));
+        }
+        for ordered_scalar in [false, true] {
+            let marker = PortId(3);
+            let fresh =
+                fresh_named_lane(&ports, [PortId(2); 2], (!ordered_scalar).then_some(marker));
+            let lane = if ordered_scalar {
+                with_ordered_scalar_sibling(fresh, marker)
+            } else {
+                let snapshot = Lane::Returning(
+                    Product::new(vec![Component {
+                        support: SupportId(1),
+                        alternatives: vec![typed::Post {
+                            cells: vec![(
+                                CellPort::Edge(ObjectRef::Entry(PortId(1)), CallField::Field(1)),
+                                CellPost::Replace(vec![Some(typed_test_value(
+                                    ValueSource::Scalar(ScalarSource::Independent),
+                                ))]),
+                            )],
+                            ..Default::default()
+                        }],
+                    }])
+                    .unwrap(),
+                );
+                Lane::compose_supports(vec![fresh, snapshot])
+            };
+            let entries =
+                receiver.capture_projected_pair(&before, &lane, &ports, &owners, &selected);
+            assert_eq!(entries[0].allocation_coverage, Some(Coverage::Complete));
+            assert_eq!(entries[1].allocation_coverage, Some(Coverage::Partial));
+            let sparse = receiver.receive_selected(
+                CallPublicationPhase::Sparse,
+                &before,
+                &lane,
+                &ports,
+                &entries,
+                Some(&selected),
+            );
+            assert_eq!(sparse.len(), 2);
+            let mut seen = [false; 2];
+            for (state, receipt) in &sparse {
+                let at = parents
+                    .iter()
+                    .position(|&parent| state.local_alloc_ids(0).0 == [parent])
+                    .expect("fresh choices restrict the real predecessor slot");
+                assert!(!std::mem::replace(&mut seen[at], true));
+                fresh_objects(state, cells[at], Vec::new(), 1, child, true);
+                assert_eq!(
+                    fresh_cell_payload(state, cells[1 - at]),
+                    fresh_cell_payload(&before, cells[1 - at])
+                );
+                assert_eq!(state.value_cell(markers[at]), marker_rows);
+                assert_eq!(
+                    state.value_cell(markers[1 - at]),
+                    std::slice::from_ref(&dependent)
+                );
+                assert_fresh_receipt(receipt, fresh_kill(&before, cells[at]));
+            }
+            assert_eq!(seen, [true; 2]);
+            let [(state, receipt)] = receiver
+                .receive(
+                    CallPublicationPhase::Mandatory,
+                    &before,
+                    &lane,
+                    &ports,
+                    &entries,
+                )
+                .try_into()
+                .unwrap_or_else(|_| panic!("one joined mandatory publication"));
+            assert_eq!(state.local_alloc_ids(0).0, parents);
+            for (cell, marker) in cells.into_iter().zip(markers) {
+                let mut expected: Vec<_> = sparse
+                    .iter()
+                    .flat_map(|(state, _)| fresh_cell_payload(state, cell))
+                    .collect();
+                expected.sort_unstable();
+                expected.dedup();
+                assert_eq!(fresh_cell_payload(&state, cell), expected);
+                assert_eq!(state.value_cell(marker), marker_rows);
+            }
+            assert_fresh_receipt(&receipt, super::Demand::default());
+        }
+    });
+}
+
+#[test]
+fn qualified_unknown_receivers_never_claim_an_exact_preimage() {
+    use super::super::call_match::tests::seed_fresh_preimage;
+    use typed::{
+        CellPort, CellPost,
+        EntryPort::Edge,
+        ObjectRef, PortId, ScalarSource, SupportId, ValueSource,
+        lane::{Component, Lane, Product},
+    };
+
+    with_fresh_call_receiver(|receiver| {
+        let [pair_ty, holder_ty, node_ty, ..] = receiver.types;
+        let [left, right, tail] = [0, 1, 2].map(|field| receiver.field(pair_ty, field).0);
+        let field = receiver.field(holder_ty, 0).0;
+        let mark = receiver.field(holder_ty, 1).0;
+        let child = receiver.field(node_ty, 0).0;
+        let ports = [
+            fresh_named_value(&[0]),
+            fresh_named_value(&[1]),
+            Edge(PortId(0), CallField::Field(0)),
+            Edge(PortId(1), CallField::Field(0)),
+            fresh_named_value(&[]),
+            fresh_named_value(&[2]),
+            Edge(PortId(5), CallField::Field(1)),
+        ];
+        let supports = [SupportId(0), SupportId(1)];
+        let owners = [
+            SupportId(0),
+            SupportId(0),
+            SupportId(0),
+            SupportId(0),
+            SupportId(2),
+            SupportId(1),
+            SupportId(1),
+        ];
+        let (mut before, [p, a, b, c, old, dep, extra, _]) = parameter_allocations::<8>();
+        let marker = CellId::Projected(c, mark);
+        let exact = CellId::Projected(b, field);
+        before.record_constructed_value(p, right, &CapturedValue::fresh(b), true);
+        seed_unknown_allocation(&mut before, CellId::Projected(p, tail), &[c]);
+        let dependent = ValueAlt {
+            kind: ValueKind::Scalar,
+            deps: vec![ReceiverDependency {
+                entries: SmallSet::One(dep),
+                coverage: Coverage::Complete,
+            }],
+        };
+        before.publish_store(&TypedStore::replace_cells(
+            fresh_address(marker),
+            CapturedValue {
+                alternatives: vec![dependent.clone()],
+                ..Default::default()
+            },
+        ));
+        for id in [a, b, extra] {
+            seed_fresh_preimage(
+                &mut before,
+                fresh_address(CellId::Projected(id, field)),
+                old,
+                dep,
+            );
+        }
+        for known in [&[a][..], &[a, extra][..]] {
+            let mut before = before.clone();
+            seed_unknown_allocation(&mut before, CellId::Projected(p, left), known);
+            for sibling in [None, Some(false), Some(true)] {
+                let fresh = fresh_named_lane(
+                    &ports,
+                    [PortId(2), PortId(3)],
+                    (sibling == Some(false)).then_some(PortId(6)),
+                );
+                let lane = match sibling {
+                    None => fresh,
+                    Some(true) => with_ordered_scalar_sibling(fresh, PortId(6)),
+                    Some(false) => Lane::compose_supports(vec![
+                        fresh,
+                        Lane::Returning(
+                            Product::new(vec![Component {
+                                support: SupportId(1),
+                                alternatives: vec![typed::Post {
+                                    cells: vec![(
+                                        CellPort::Edge(
+                                            ObjectRef::Entry(PortId(5)),
+                                            CallField::Field(1),
+                                        ),
+                                        CellPost::Replace(vec![Some(typed_test_value(
+                                            ValueSource::Scalar(ScalarSource::Independent),
+                                        ))]),
+                                    )],
+                                    ..Default::default()
+                                }],
+                            }])
+                            .unwrap(),
+                        ),
+                    ]),
+                };
+                let selected = if sibling.is_some() {
+                    &supports[..]
+                } else {
+                    &supports[..1]
+                };
+                let entries =
+                    receiver.capture_projected_pair(&before, &lane, &ports, &owners, selected);
+                let raw_unknown = |port: usize| {
+                    let entry = &entries[port];
+                    assert_eq!(entry.allocation_coverage, Some(Coverage::Partial));
+                    assert!(
+                        entry
+                            .value
+                            .alternatives
+                            .iter()
+                            .any(|row| row.kind == ValueKind::Unknown)
+                    );
+                };
+                raw_unknown(0);
+                assert_eq!(entries[0].value.values.len(), known.len());
+                assert_eq!(entries[1].allocation_coverage, Some(Coverage::Complete));
+                if sibling.is_some() {
+                    raw_unknown(5);
+                }
+                for phase in [
+                    CallPublicationPhase::Sparse,
+                    CallPublicationPhase::Mandatory,
+                ] {
+                    let (received, trace) = trace_fresh_stores(|| {
+                        receiver.receive_selected(
+                            phase,
+                            &before,
+                            &lane,
+                            &ports,
+                            &entries,
+                            Some(selected),
+                        )
+                    });
+                    let [(state, receipt)] = received.try_into().unwrap_or_else(|_| {
+                        panic!("a known candidate of an unknown load is not a tuple choice")
+                    });
+                    let [(PortId(2), Some(residual)), (PortId(3), Some(exact_object))] =
+                        trace.as_slice()
+                    else {
+                        panic!("both authored stores must execute");
+                    };
+                    for &id in known {
+                        let cell = CellId::Projected(id, field);
+                        assert_eq!(
+                            fresh_objects(
+                                &state,
+                                cell,
+                                before.value_cell(cell).to_vec(),
+                                1,
+                                child,
+                                false
+                            ),
+                            [*residual],
+                        );
+                    }
+                    assert_eq!(
+                        fresh_objects(&state, exact, Vec::new(), 1, child, true),
+                        [*exact_object]
+                    );
+                    assert_fresh_receipt(&receipt, fresh_kill(&before, exact));
+                    if sibling.is_some() {
+                        assert_eq!(
+                            state.value_cell(marker),
+                            [ValueAlt::plain(ValueKind::Scalar), dependent.clone()],
+                        );
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn fresh_exact_cell_survives_a_certified_partial_snapshot_sibling_in_both_receivers() {
+    use super::super::call_match::tests::seed_fresh_preimage;
+    use typed::{
+        CellPort, CellPost,
+        EntryPort::Edge,
+        ObjectRef, PortId, ScalarSource, SupportId, ValueSource,
+        lane::{Component, Lane, Product},
+    };
+
+    with_fresh_call_receiver(|receiver| {
+        let [pair_ty, holder_ty, node_ty, _, _, spare_ty] = receiver.types;
+        let (field, _) = receiver.field(holder_ty, 0);
+        let markers = [(holder_ty, 1), (spare_ty, 0), (node_ty, 0)];
+        let child = receiver.field(node_ty, 0).0;
+        for (kind, certified, known_prefix, preserves_exact) in [
+            (0, true, true, true),   // one caller-space group
+            (1, true, true, true),   // independently factored callers
+            (0, false, true, false), // ordinary unqualified sibling
+            (0, true, false, false), // unresolved receiver prefix
+            (2, true, true, false),  // terminal intersects a required prefix
+        ] {
+            let (mut before, [pair, holder, old, dep, spare, ..]) = parameter_allocations::<8>();
+            let cell = CellId::Projected(holder, field);
+            let (peer_ty, selector) = markers[kind];
+            let (marker, marker_ty) = receiver.field(peer_ty, selector);
+            let (peer_route, peer_holder) = match kind {
+                0 => (fresh_named_value(&[2]), holder),
+                1 => (
+                    typed::EntryPort::Value {
+                        parameter: 1,
+                        path: Box::new([]),
+                    },
+                    spare,
+                ),
+                2 => (fresh_named_value(&[0, 0]), old),
+                _ => unreachable!(),
+            };
+            let selector = CallField::Field(selector);
+            let peer = CellId::Projected(peer_holder, marker);
+            seed_fresh_preimage(&mut before, fresh_address(cell), old, dep);
+            let dependent_scalar = ValueAlt {
+                kind: ValueKind::Scalar,
+                deps: vec![ReceiverDependency {
+                    entries: SmallSet::One(dep),
+                    coverage: Coverage::Complete,
+                }],
+            };
+            before.publish_store(&TypedStore::replace_cells(
+                fresh_address(peer),
+                CapturedValue {
+                    alternatives: vec![dependent_scalar.clone()],
+                    ..Default::default()
+                },
+            ));
+            let before_peer = [ValueAlt::plain(ValueKind::Scalar), dependent_scalar];
+            let ports = [
+                fresh_named_value(&[0]),
+                fresh_named_value(&[1]),
+                Edge(PortId(0), CallField::Field(0)),
+                Edge(PortId(1), CallField::Field(0)),
+                fresh_named_value(&[]),
+                peer_route,
+                Edge(PortId(5), selector),
+            ];
+            let mut root = fresh_allocation_capture(&[pair], pair_ty, Coverage::Complete, None);
+            if !known_prefix {
+                root.ty = None;
+            }
+            let entries = [
+                fresh_allocation_capture(&[holder], holder_ty, Coverage::Complete, None),
+                fresh_allocation_capture(&[holder], holder_ty, Coverage::Complete, None),
+                EntryCapture {
+                    ty: Some(node_ty),
+                    ..Default::default()
+                },
+                EntryCapture {
+                    ty: Some(node_ty),
+                    ..Default::default()
+                },
+                root,
+                fresh_allocation_capture(&[peer_holder], peer_ty, Coverage::Partial, None),
+                EntryCapture {
+                    ty: Some(marker_ty),
+                    ..Default::default()
+                },
+            ];
+            let snapshot = Lane::Returning(
+                Product::new(vec![Component {
+                    support: SupportId(1),
+                    alternatives: vec![typed::Post {
+                        cells: vec![(
+                            CellPort::Edge(ObjectRef::Entry(PortId(5)), selector),
+                            CellPost::Replace(vec![Some(typed_test_value(ValueSource::Scalar(
+                                ScalarSource::Independent,
+                            )))]),
+                        )],
+                        ..Default::default()
+                    }],
+                }])
+                .unwrap(),
+            );
+            let ordered = fresh_named_lane(
+                &ports,
+                [PortId(3), PortId(2)],
+                certified.then_some(PortId(6)),
+            );
+            let lane = Lane::compose_supports(vec![ordered, snapshot]);
+            for phase in [
+                CallPublicationPhase::Sparse,
+                CallPublicationPhase::Mandatory,
+            ] {
+                let (received, occurrences) = trace_fresh_stores(|| {
+                    receiver.receive(phase, &before, &lane, &ports, &entries)
+                });
+                let [(state, receipt)] = received
+                    .try_into()
+                    .unwrap_or_else(|_| panic!("one mixed physical receiver tuple"));
+                let [(PortId(3), first), (PortId(2), Some(last))] = occurrences.as_slice() else {
+                    panic!("the ordered stream must execute both authored stores");
+                };
+                assert_eq!(state.value_cell(peer), before_peer);
+                if preserves_exact {
+                    assert_eq!(*first, None);
+                    assert_eq!(
+                        fresh_objects(&state, cell, Vec::new(), 1, child, true),
+                        [*last]
+                    );
+                    assert_fresh_receipt(&receipt, fresh_kill(&before, cell));
+                } else {
+                    let first = first.expect("without the named proof both occurrences survive");
+                    let objects = fresh_objects(
+                        &state,
+                        cell,
+                        before.value_cell(cell).to_vec(),
+                        2,
+                        child,
+                        false,
+                    );
+                    assert!(objects.contains(&first) && objects.contains(last));
+                    assert_fresh_receipt(&receipt, super::Demand::default());
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn fresh_residual_occurrences_share_only_a_definite_caller_load_in_both_receivers() {
+    use super::super::call_match::tests::seed_fresh_preimage;
+    use typed::{EntryPort::Edge, PortId};
+
+    with_fresh_call_receiver(|receiver| {
+        let [_, holder_ty, node_ty, outer_ty, branch_ty, _] = receiver.types;
+        let [left, right] = [0, 1].map(|field| receiver.field(branch_ty, field).0);
+        let prefix = receiver.field(outer_ty, 0).0;
+        let field = receiver.field(holder_ty, 0).0;
+        let child = receiver.field(node_ty, 0).0;
+        let ports = [
+            fresh_named_value(&[0, 0]),
+            fresh_named_value(&[1, 0]),
+            Edge(PortId(0), CallField::Field(0)),
+            Edge(PortId(1), CallField::Field(0)),
+            fresh_named_value(&[]),
+            fresh_named_value(&[0]),
+            fresh_named_value(&[1]),
+        ];
+        let lane = fresh_named_lane(&ports, [PortId(2), PortId(3)], None);
+        for (shared_load, different_candidates) in [(true, false), (true, true), (false, false)] {
+            let (mut before, [branch, first, second, a, b, old, dep, _]) =
+                parameter_allocations::<8>();
+            let outer = if shared_load { first } else { second };
+            for (key, id) in [(left, first), (right, outer)] {
+                before.record_constructed_value(branch, key, &CapturedValue::fresh(id), true);
+            }
+            let ids = [a, b];
+            let captures = std::array::from_fn(|index| {
+                let id = [first, outer][index];
+                let address = fresh_address(CellId::Projected(id, prefix));
+                let mut captured =
+                    fresh_allocation_capture(&ids, holder_ty, Coverage::Partial, address.clone());
+                captured
+                    .value
+                    .alternatives
+                    .push(ValueAlt::plain(ValueKind::Unknown));
+                before.publish_store(&TypedStore::replace_cells(address, captured.value.clone()));
+                if different_candidates {
+                    captured.value.values.retain(|value| value.id == ids[index]);
+                    captured.value.alternatives.retain(|value| {
+                        !matches!(value.kind, ValueKind::Allocation(value) if value.id != ids[index])
+                    });
+                }
+                captured
+            });
+            let cells = [a, b].map(|id| CellId::Projected(id, field));
+            seed_fresh_preimage(&mut before, fresh_address(cells[0]), old, dep);
+            seed_absent_allocation(&mut before, cells[1]);
+            let [empty] = before.retained_edge_group(b, field) else {
+                panic!("the absent preimage must also exist in the allocation graph");
+            };
+            assert_eq!(
+                empty.value_alternative(),
+                ValueAlt::plain(ValueKind::Absent)
+            );
+            let [left_load, right_load] = captures;
+            let entries = [
+                left_load,
+                right_load,
+                EntryCapture {
+                    ty: Some(node_ty),
+                    ..Default::default()
+                },
+                EntryCapture {
+                    ty: Some(node_ty),
+                    ..Default::default()
+                },
+                fresh_allocation_capture(&[branch], branch_ty, Coverage::Complete, None),
+                fresh_allocation_capture(&[first], outer_ty, Coverage::Complete, None),
+                fresh_allocation_capture(&[outer], outer_ty, Coverage::Complete, None),
+            ];
+            for phase in [
+                CallPublicationPhase::Sparse,
+                CallPublicationPhase::Mandatory,
+            ] {
+                let (received, occurrences) = trace_fresh_stores(|| {
+                    receiver.receive(phase, &before, &lane, &ports, &entries)
+                });
+                let [(state, receipt)] = received
+                    .try_into()
+                    .unwrap_or_else(|_| panic!("one residual physical receiver tuple"));
+                let [(PortId(2), first_occurrence), (PortId(3), Some(last))] =
+                    occurrences.as_slice()
+                else {
+                    panic!("the ordered stream must execute both authored stores");
+                };
+                let objects = cells.map(|cell| {
+                    fresh_objects(
+                        &state,
+                        cell,
+                        before.value_cell(cell).to_vec(),
+                        if shared_load { 1 } else { 2 },
+                        child,
+                        false,
+                    )
+                });
+                assert_eq!(
+                    objects[0], objects[1],
+                    "each occurrence shares its identity over candidate routes"
+                );
+                assert!(objects[0].contains(last));
+                if shared_load {
+                    assert_eq!(*first_occurrence, None);
+                } else {
+                    let early = first_occurrence.expect(
+                        "distinct, potentially overlapping loads preserve both occurrences",
+                    );
+                    assert_ne!(early, *last);
+                    assert!(objects[0].contains(&early));
+                }
+                for id in [first, outer] {
+                    let cell = CellId::Projected(id, prefix);
+                    assert_eq!(state.value_cell(cell), before.value_cell(cell));
+                }
+                assert_fresh_receipt(&receipt, super::Demand::default());
+            }
+        }
+    });
+}
+
+#[test]
+fn acquired_named_load_from_an_open_parent_cannot_coalesce_residual_fresh_stores() {
+    use super::super::call_match::tests::seed_fresh_preimage;
+    use typed::{EntryPort::Edge, PortId, SupportId};
+
+    with_fresh_call_receiver(|receiver| {
+        let [pair_ty, holder_ty, node_ty, outer_ty, ..] = receiver.types;
+        let [branch, peer] = [3, 4].map(|field| receiver.field(pair_ty, field).0);
+        let child = receiver.field(outer_ty, 0).0;
+        let field = receiver.field(holder_ty, 0).0;
+        let flag = receiver.field(node_ty, 0).0;
+        let ports = [
+            fresh_named_value(&[3, 0]),
+            fresh_named_value(&[4, 0]),
+            Edge(PortId(0), CallField::Field(0)),
+            Edge(PortId(1), CallField::Field(0)),
+            fresh_named_value(&[]),
+            fresh_named_value(&[3]),
+            fresh_named_value(&[4]),
+        ];
+        let lane = fresh_named_lane(&ports, [PortId(2), PortId(3)], None);
+        let owners = [SupportId(0); 7];
+        let selected = [SupportId(0)];
+
+        for open_parent in [false, true] {
+            let (mut before, [pair, outer, a, b, old, dep, ..]) = parameter_allocations::<8>();
+            let branch_cell = CellId::Projected(pair, branch);
+            let supplying_cell = CellId::Projected(outer, child);
+            before.record_constructed_value(pair, peer, &CapturedValue::fresh(outer), true);
+            if open_parent {
+                seed_unknown_allocation(&mut before, branch_cell, &[outer]);
+            } else {
+                before.record_constructed_value(pair, branch, &CapturedValue::fresh(outer), true);
+            }
+            seed_unknown_allocation(&mut before, supplying_cell, &[a, b]);
+            let cells = [a, b].map(|holder| CellId::Projected(holder, field));
+            for cell in cells {
+                seed_fresh_preimage(&mut before, fresh_address(cell), old, dep);
+            }
+
+            let entries =
+                receiver.capture_projected_pair(&before, &lane, &ports, &owners, &selected);
+            let address = |port: usize| entries[port].address.as_ref().unwrap();
+            assert_eq!(address(5).definite(), Some(branch_cell));
+            assert_eq!(address(0).cells(), &[supplying_cell]);
+            assert_eq!(address(1).cells(), &[supplying_cell]);
+            assert_eq!(
+                address(0).definite(),
+                (!open_parent).then_some(supplying_cell)
+            );
+            assert_eq!(address(1).definite(), Some(supplying_cell));
+            assert_eq!(
+                address(0).may_coverage(),
+                if open_parent {
+                    Coverage::Partial
+                } else {
+                    Coverage::Complete
+                },
+            );
+            for entry in &entries[..2] {
+                assert_eq!(entry.allocation_coverage, Some(Coverage::Partial));
+                assert_eq!(
+                    entry
+                        .value
+                        .values
+                        .iter()
+                        .map(|value| value.id)
+                        .collect::<Vec<_>>(),
+                    [a, b],
+                );
+            }
+
+            for phase in [
+                CallPublicationPhase::Sparse,
+                CallPublicationPhase::Mandatory,
+            ] {
+                let (received, trace) = trace_fresh_stores(|| {
+                    receiver.receive_selected(
+                        phase,
+                        &before,
+                        &lane,
+                        &ports,
+                        &entries,
+                        Some(&selected),
+                    )
+                });
+                let [(state, receipt)] = received.try_into().unwrap_or_else(|_| {
+                    panic!("an open supplying path is not a complete tuple choice")
+                });
+                let [(PortId(2), first), (PortId(3), Some(last))] = trace.as_slice() else {
+                    panic!("both ordered stores must be visited");
+                };
+                assert_eq!(first.is_some(), open_parent);
+                let mut expected = vec![*last];
+                if let Some(first) = first {
+                    assert_ne!(first, last);
+                    expected.push(*first);
+                }
+                expected.sort_unstable();
+                for cell in cells {
+                    let mut actual = fresh_objects(
+                        &state,
+                        cell,
+                        before.value_cell(cell).to_vec(),
+                        expected.len(),
+                        flag,
+                        false,
+                    );
+                    actual.sort_unstable();
+                    assert_eq!(actual, expected);
+                }
+                for cell in [branch_cell, supplying_cell] {
+                    assert_eq!(state.value_cell(cell), before.value_cell(cell));
+                }
+                assert_fresh_receipt(&receipt, super::Demand::default());
+            }
+        }
+    });
+}
+
+#[test]
+fn fresh_projected_pin_preserves_open_address_after_source_replacement() {
+    use super::super::call_capture::{
+        CallActuals, boundary_child, capture_typed_actuals, qualified_ordered_factor,
+    };
+    use super::super::operands::{CallArgumentTransfer, transfer_staged_definition};
+    use crate::compiler_frontend::analysis::borrow_checker::engine::BorrowChecker;
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::{
+        BlockTransferStats,
+        call_semantics::{ArgEffect, resolve_call_semantics},
+    };
+    use crate::compiler_frontend::hir::hir_side_table::{CallOperandCallee, CallOperandStageKind};
+    use crate::compiler_frontend::hir::statements::HirStatementKind;
+    use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
+
+    let fixture = PreparedHirFixture::new(
+        r#"Box = |tag I32|
+Holder = |f Box|
+TwoHolders = |left Holder, right Holder|
+Outer = |child TwoHolders|
+Pair = |branch Outer|
+replace_twice |target ~TwoHolders, amount I32| -> I32:
+    ~target.left.f = Box(1)
+    ~target.right.f = Box(2)
+    return 7
+;
+later |flag Bool| -> I32, Error!:
+    if flag:
+        return! Error("later")
+    ;
+    return 1
+;
+probe |pair ~Pair, outer ~Outer, spare ~Outer, flag Bool| -> I32:
+    value = replace_twice(~pair.branch.child, later(flag)) catch then 0
+    return value
+;
+"#,
+    );
+    let module = &fixture.hir;
+    let projection = fixture.type_projection();
+    let mut checker = BorrowChecker::new(
+        module,
+        &module.type_environment,
+        &fixture.packages,
+        &fixture.paths,
+        &fixture.strings,
+    )
+    .with_type_projection(&projection);
+    checker.build_public_call_summaries().unwrap();
+    let probe = module
+        .functions
+        .iter()
+        .find(|function| function.params.len() == 4)
+        .unwrap();
+    let reachable = checker.collect_reachable_blocks(probe).unwrap();
+    let layout = checker.build_function_layout(probe, &reachable).unwrap();
+    let context = checker.transfer_context(probe.id);
+    let schedule = module.side_table.call_operands();
+    let (block, target, value, stage) = module
+        .blocks
+        .iter()
+        .find_map(|block| {
+            block.statements.iter().find_map(|statement| {
+                let stage = schedule.at_stage(statement.id)?;
+                if stage.kind == CallOperandStageKind::ProjectedPin
+                    && let HirStatementKind::Write { target, value } = &statement.kind
+                {
+                    Some((block.id, target, *value, *stage))
+                } else {
+                    None
+                }
+            })
+        })
+        .expect("the mutable source is pinned before the fallible operand");
+    let site = schedule.site(stage.key.site).unwrap();
+    let CallOperandCallee::Callable(callee) = &site.callee else {
+        panic!("user call")
+    };
+    let call = resolve_call_semantics(&context, callee, site.arity as usize).unwrap();
+    let facts = call.user_summary().unwrap().return_alias.facts().unwrap();
+    assert!(qualified_ordered_factor(&facts.success, None).is_some());
+    let pair_ty = module
+        .blocks
+        .iter()
+        .flat_map(|block| &block.locals)
+        .find(|local| local.id == probe.params[0])
+        .unwrap()
+        .ty;
+    let (branch, outer_ty) = boundary_child(&context, pair_ty, CallField::Field(0)).unwrap();
+    let (child, _) = boundary_child(&context, outer_ty, CallField::Field(0)).unwrap();
+    let view = super::OperationView::from_layout(&layout);
+    let ports = [fresh_named_value(&[])];
+
+    for open in [false, true] {
+        let mut state = BorrowState::new_uninitialized(layout.local_count());
+        let [pair, outer, spare] = std::array::from_fn(|at| {
+            let local = layout.index_of(probe.params[at]).unwrap();
+            state.initialize_parameter(local);
+            state.local_alloc_ids(local).0[0]
+        });
+        if open {
+            seed_unknown_allocation(&mut state, CellId::Projected(pair, branch), &[outer]);
+        } else {
+            state.record_constructed_value(pair, branch, &CapturedValue::fresh(outer), true);
+        }
+        let mut stats = BlockTransferStats::default();
+        let mut input = super::CallTransferContext::new(
+            &context, view, &mut state, block, 17, None, &mut stats, None,
+        );
+        let supplying = CellId::Projected(outer, child);
+        let assert_address = |entry: &EntryCapture| {
+            let address = entry.address.as_ref().unwrap();
+            assert_eq!(address.cells(), &[supplying]);
+            assert_eq!(address.definite(), (!open).then_some(supplying));
+            assert_eq!(
+                entry.allocation_coverage,
+                Some(if open {
+                    Coverage::Partial
+                } else {
+                    Coverage::Complete
+                }),
+            );
+        };
+        let raw_args = [CallArgumentTransfer {
+            argument: value,
+            effect: ArgEffect::MutableBorrow,
+        }];
+        let raw = capture_typed_actuals(
+            &mut input,
+            &mut CallActuals::new(&raw_args),
+            &ports,
+            || qualified_ordered_factor(&facts.success, None),
+            None,
+            false,
+        )
+        .unwrap();
+        assert_address(&raw[0]);
+
+        transfer_staged_definition(&mut input, stage, target, value).unwrap();
+        input
+            .state
+            .record_constructed_value(pair, branch, &CapturedValue::fresh(spare), true);
+        let args = [CallArgumentTransfer {
+            argument: stage.presentation,
+            effect: ArgEffect::MutableBorrow,
+        }];
+        let mut actuals = CallActuals::new(&args);
+        let held = input.state.held_call_operand(stage.key).unwrap();
+        actuals.install_presentation(&input, 0, held).unwrap();
+        let pinned = capture_typed_actuals(
+            &mut input,
+            &mut actuals,
+            &ports,
+            || qualified_ordered_factor(&facts.success, None),
+            Some(stage.key.site),
+            false,
+        )
+        .unwrap();
+        assert_address(&pinned[0]);
+    }
+}
+
+fn trace_fresh_stores<T>(run: impl FnOnce() -> T) -> (T, Vec<(typed::PortId, Option<AllocId>)>) {
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::ORDERED_FRESH_TRACE;
+
+    ORDERED_FRESH_TRACE.with(|trace| assert!(trace.replace(Some(Vec::new())).is_none()));
+    let result = run();
+    let occurrences = ORDERED_FRESH_TRACE.with(|trace| trace.take().unwrap());
+    (result, occurrences)
 }

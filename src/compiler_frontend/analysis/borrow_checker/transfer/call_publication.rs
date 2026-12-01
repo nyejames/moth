@@ -1,5 +1,7 @@
 //! Captured call effects and the selected receiving transaction.
 
+mod ordered_fresh;
+
 #[cfg(test)]
 mod tests;
 
@@ -24,6 +26,7 @@ use super::access::call_match::{
     GuardCondition, MatchedComponent, MatchedLane, canonicalise_capture, merge_capture,
 };
 use super::access::call_opaque::CapturedUncertainty;
+use super::access::overlap::{AccessFootprint, Overlap, PlaceUse, overlap};
 use super::facts::Demand;
 use super::observations::{ObservationBoundary, ObservationCheckpoint, ValueObservations};
 use super::{InlineVec, OperationView};
@@ -34,6 +37,9 @@ use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_co
 use crate::compiler_frontend::public_call_summary::typed;
 #[cfg(feature = "detailed_timers")]
 use crate::timing::TimingMetric;
+#[cfg(test)]
+pub(super) use ordered_fresh::ORDERED_FRESH_TRACE;
+pub(super) use ordered_fresh::{OrderedFresh, OrderedFreshStep, OrderedFreshStorage};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -64,6 +70,47 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct CapturedCallBa
     pub member_reads: Demand,
     pub checkpoints: Vec<ObservationCheckpoint>,
     pub detachment: Option<CapturedDetachment>,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) enum CallPublicationPhase {
+    Mandatory,
+    Sparse,
+}
+
+#[cfg(test)]
+type CallObservationProbe = Box<
+    dyn FnMut(CallPublicationPhase, OperationView<'_>, OrderKey, &BorrowState, &ValueObservations),
+>;
+
+#[cfg(test)]
+thread_local! {
+    static CALL_OBSERVATION_PROBE: std::cell::RefCell<Option<CallObservationProbe>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Observe net receiving transactions for a scoped test run. The view and
+/// order identify a site in the caller's already lowered HIR.
+#[cfg(test)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) fn with_call_observation_probe<T>(
+    probe: impl FnMut(
+        CallPublicationPhase,
+        OperationView<'_>,
+        OrderKey,
+        &BorrowState,
+        &ValueObservations,
+    ) + 'static,
+    run: impl FnOnce() -> T,
+) -> T {
+    struct Restore(Option<CallObservationProbe>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            drop(CALL_OBSERVATION_PROBE.with(|slot| slot.replace(self.0.take())));
+        }
+    }
+    let _restore = Restore(CALL_OBSERVATION_PROBE.with(|slot| slot.replace(Some(Box::new(probe)))));
+    run()
 }
 
 #[cfg(test)]
@@ -304,6 +351,12 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn apply_captured_cal
         ));
     }
     observations.prune_retired_wrappers(state);
+    #[cfg(test)]
+    CALL_OBSERVATION_PROBE.with(|slot| {
+        if let Some(probe) = &mut *slot.borrow_mut() {
+            probe(P::TEST_PHASE, view, order, state, &observations);
+        }
+    });
     Ok(observations)
 }
 
@@ -358,6 +411,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) enum BindingEdit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) enum CapturedEdit {
     Cell(TypedStore),
+    NamedCell(Box<NamedCellWrite>),
     Family {
         receivers: Vec<AllocId>,
         coverage: Coverage,
@@ -378,6 +432,8 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) enum CapturedEdit {
         members: Vec<FamilyMember>,
     },
     OrderedScalar(Box<OrderedScalar>),
+    NamedOrderedScalar(Box<NamedOrderedScalar>),
+    OrderedFresh(Box<OrderedFresh>),
 }
 
 /// Each step captures only an address; the stream shares one independent scalar payload.
@@ -394,6 +450,19 @@ pub(super) struct OrderedScalarStep {
     pub(super) port: typed::PortId,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) struct NamedCellWrite {
+    pub(super) store: TypedStore,
+    pub(super) named: NamedCellFootprint,
+}
+
+/// Only a scalar sibling of a qualified fresh stream keeps selector evidence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) struct NamedOrderedScalar {
+    pub(super) scalar: OrderedScalar,
+    pub(super) named: Box<[Option<NamedCellFootprint>]>,
+}
+
 #[cfg(test)]
 type OrderedScalarTrace = Vec<(typed::PortId, Option<CellId>)>;
 
@@ -404,6 +473,17 @@ thread_local! {
 }
 
 impl OrderedScalar {
+    fn remap(&mut self, state: &BorrowState, retirement: AllocationRetirement) {
+        #[cfg(feature = "benchmark_counters")]
+        add_frontend_counter(
+            FrontendCounter::BorrowOrderedReceiverRekeys,
+            self.steps.len(),
+        );
+        for step in &mut self.steps {
+            step.address.remap_allocations(state, retirement);
+        }
+    }
+
     fn apply(&self, state: &mut BorrowState, possible: bool) -> PublicationCarriers {
         let address = AddressSet::from_cells([], Coverage::Complete);
         let scalar = CapturedValue {
@@ -469,6 +549,77 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct CapturedPost {
     pub results: Vec<CapturedResult>,
     pub uncertainty: Option<Box<CapturedUncertainty>>,
     pub result_views: Option<CorrelatedResultViews>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) struct NamedCellFootprint {
+    pub(super) selector: FieldKey,
+    pub(super) prefixes: SmallSet<FieldKey>,
+}
+
+impl NamedCellFootprint {
+    fn disjoint(&self, other: &Self) -> bool {
+        self.selector != other.selector
+            && !self.prefixes.contains(other.selector)
+            && !other.prefixes.contains(self.selector)
+    }
+}
+
+trait CollisionFootprint: From<AccessFootprint> {
+    fn access(&self) -> &AccessFootprint;
+
+    fn projected(address: AddressSet, _named: Option<&NamedCellFootprint>, _fresh: bool) -> Self {
+        Self::from(AccessFootprint::cells(address, PlaceUse::Replace))
+    }
+
+    fn independently_disjoint(&self, _other: &Self) -> bool {
+        false
+    }
+}
+
+impl CollisionFootprint for AccessFootprint {
+    fn access(&self) -> &AccessFootprint {
+        self
+    }
+}
+
+struct QualifiedWriteFootprint {
+    access: AccessFootprint,
+    named: Option<NamedCellFootprint>,
+    fresh: bool,
+}
+
+impl From<AccessFootprint> for QualifiedWriteFootprint {
+    fn from(access: AccessFootprint) -> Self {
+        Self {
+            access,
+            named: None,
+            fresh: false,
+        }
+    }
+}
+
+impl CollisionFootprint for QualifiedWriteFootprint {
+    fn access(&self) -> &AccessFootprint {
+        &self.access
+    }
+
+    fn projected(address: AddressSet, named: Option<&NamedCellFootprint>, fresh: bool) -> Self {
+        Self {
+            access: AccessFootprint::cells(address, PlaceUse::Replace),
+            named: named.cloned(),
+            fresh,
+        }
+    }
+
+    fn independently_disjoint(&self, other: &Self) -> bool {
+        (self.fresh || other.fresh)
+            && self
+                .named
+                .as_ref()
+                .zip(other.named.as_ref())
+                .is_some_and(|(left, right)| left.disjoint(right))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -672,6 +823,9 @@ impl PostAlternatives for CapturedPost {
 pub(in crate::compiler_frontend::analysis::borrow_checker) trait CapturedPosts:
     Clone
 {
+    #[cfg(test)]
+    const TEST_PHASE: CallPublicationPhase = CallPublicationPhase::Mandatory;
+
     fn posts(&self) -> impl Iterator<Item = &CapturedPost>;
     fn remap(&mut self, state: &BorrowState, retirement: AllocationRetirement);
     fn apply_capture(
@@ -697,7 +851,8 @@ impl CapturedPosts for CapturedPost {
         mutable: &[bool],
         order: OrderKey,
     ) -> Result<(Vec<CapturedResult>, PublicationCarriers), InfrastructureFailure> {
-        if post.has_collisions(state) {
+        // Qualified tuples have already checked collisions during grouped matching.
+        if post.has_collisions::<AccessFootprint>(state) {
             post.to_mut().weaken_writes();
         }
         Self::apply_post(post, state, mutable, order)
@@ -705,6 +860,9 @@ impl CapturedPosts for CapturedPost {
 }
 
 impl CapturedPosts for InlineVec<CapturedPost> {
+    #[cfg(test)]
+    const TEST_PHASE: CallPublicationPhase = CallPublicationPhase::Sparse;
+
     fn posts(&self) -> impl Iterator<Item = &CapturedPost> {
         self.iter()
     }
@@ -907,9 +1065,23 @@ pub(super) fn weaken_product_collisions(
     state: &BorrowState,
     components: &mut [impl PostAlternatives],
 ) {
+    weaken_collisions_for::<AccessFootprint, _>(state, components);
+}
+
+pub(super) fn weaken_qualified_product_collisions(
+    state: &BorrowState,
+    components: &mut [CapturedPost],
+) {
+    weaken_collisions_for::<QualifiedWriteFootprint, _>(state, components);
+}
+
+fn weaken_collisions_for<F: CollisionFootprint, P: PostAlternatives>(
+    state: &BorrowState,
+    components: &mut [P],
+) {
     if let [component] = components {
         for post in component.alternatives_mut() {
-            post.weaken_collisions(state);
+            post.weaken_collisions_for::<F>(state);
         }
         return;
     }
@@ -963,7 +1135,7 @@ pub(super) fn weaken_product_collisions(
             .iter_mut()
             .flat_map(PostAlternatives::alternatives_mut)
         {
-            post.weaken_collisions(state);
+            post.weaken_collisions_for::<F>(state);
         }
         return;
     }
@@ -972,16 +1144,25 @@ pub(super) fn weaken_product_collisions(
     for (index, component) in components.iter_mut().enumerate() {
         for post in component.alternatives_mut() {
             let start = writes.len();
-            writes.extend(post.exact_write_footprints().map(|write| (index, write)));
+            writes.extend(
+                post.exact_write_footprints::<F>()
+                    .map(|write| (index, write)),
+            );
             if post.has_duplicate_bindings()
                 || (post.edits.len() > 1 && has_write_collision(state, &writes[start..]))
             {
                 post.weaken_writes();
                 // Weakening family coverage can change the exact write footprints.
                 writes.truncate(start);
-                writes.extend(post.exact_write_footprints().map(|write| (index, write)));
+                writes.extend(
+                    post.exact_write_footprints::<F>()
+                        .map(|write| (index, write)),
+                );
             }
-            writes.extend(post.suffix_write_footprints().map(|write| (index, write)));
+            writes.extend(
+                post.suffix_write_footprints::<F>()
+                    .map(|write| (index, write)),
+            );
         }
     }
     visit_write_collisions(
@@ -1003,18 +1184,25 @@ pub(super) fn weaken_product_collisions(
 
 fn visit_write_collisions(
     state: &BorrowState,
-    writes: &[(usize, crate::compiler_frontend::analysis::borrow_checker::transfer::access::overlap::AccessFootprint)],
+    writes: &[(usize, impl CollisionFootprint)],
     compare: impl Fn(usize, usize) -> bool,
     mut collision: impl FnMut(usize, usize) -> bool,
 ) -> bool {
     use super::access::operand_index::OperandAccessIndex;
-    use super::access::overlap::{Overlap, overlap};
     let mut check = |left: usize, right: usize| {
         let (left_owner, left) = &writes[left];
         let (right_owner, right) = &writes[right];
-        compare(*left_owner, *right_owner)
-            && overlap(state, left, right) != Overlap::No
-            && collision(*left_owner, *right_owner)
+        if !compare(*left_owner, *right_owner) {
+            return false;
+        }
+        match overlap(state, left.access(), right.access()) {
+            Overlap::No => return false,
+            // Only independently resolved, certified named destinations
+            // can prove disjointness despite an incomplete holder.
+            Overlap::Unknown if left.independently_disjoint(right) => return false,
+            _ => {}
+        }
+        collision(*left_owner, *right_owner)
     };
     // Short lists need neither postings nor a deduplication table.
     if writes.len() <= 4 {
@@ -1026,17 +1214,16 @@ fn visit_write_collisions(
         writes
             .iter()
             .enumerate()
-            .map(|(position, (_, access))| (position, access)),
+            .map(|(position, (_, write))| (position, write.access())),
     );
     writes.iter().enumerate().any(|(position, (_, access))| {
-        index.any_later(state, position, access, |later| check(position, later))
+        index.any_later(state, position, access.access(), |later| {
+            check(position, later)
+        })
     })
 }
 
-fn has_write_collision(
-    state: &BorrowState,
-    writes: &[(usize, crate::compiler_frontend::analysis::borrow_checker::transfer::access::overlap::AccessFootprint)],
-) -> bool {
+fn has_write_collision(state: &BorrowState, writes: &[(usize, impl CollisionFootprint)]) -> bool {
     visit_write_collisions(state, writes, |_, _| true, |_, _| true)
 }
 
@@ -1165,22 +1352,21 @@ fn remap_origin(origin: &mut Option<Origin>, retirement: AllocationRetirement) {
 
 impl CapturedEdit {
     fn names_wrapper(&self, wrapper: WrapperId) -> bool {
-        matches!(self, Self::Cell(store) if wrapper.age == WrapperAge::Current && store.captures_slot(wrapper.local))
+        wrapper.age == WrapperAge::Current
+            && match self {
+                Self::Cell(store) => store.captures_slot(wrapper.local),
+                Self::NamedCell(cell) => cell.store.captures_slot(wrapper.local),
+                _ => false,
+            }
     }
 
     fn remap(&mut self, state: &BorrowState, retirement: AllocationRetirement) {
         match self {
             Self::Cell(store) => store.remap(state, retirement),
-            Self::OrderedScalar(stream) => {
-                #[cfg(feature = "benchmark_counters")]
-                add_frontend_counter(
-                    FrontendCounter::BorrowOrderedReceiverRekeys,
-                    stream.steps.len(),
-                );
-                for step in &mut stream.steps {
-                    step.address.remap_allocations(state, retirement);
-                }
-            }
+            Self::NamedCell(edit) => edit.store.remap(state, retirement),
+            Self::OrderedScalar(stream) => stream.remap(state, retirement),
+            Self::NamedOrderedScalar(stream) => stream.scalar.remap(state, retirement),
+            Self::OrderedFresh(stream) => stream.remap(state, retirement),
             Self::RouteCell { holders, value, .. } => {
                 let mut changed = false;
                 for holder in holders.iter_mut() {
@@ -1224,6 +1410,8 @@ impl CapturedEdit {
         }
         match edit.as_ref() {
             Self::OrderedScalar(stream) => stream.apply(state, possible),
+            Self::NamedOrderedScalar(stream) => stream.scalar.apply(state, possible),
+            Self::OrderedFresh(stream) => stream.apply(state, possible),
             Self::RouteCell {
                 holders,
                 key,
@@ -1252,6 +1440,13 @@ impl CapturedEdit {
                     unreachable!()
                 };
                 state.publish_store(&store.without_kill())
+            }
+            Self::NamedCell(cell) if !possible => state.publish_store(&cell.store),
+            Self::NamedCell(_) => {
+                let Self::NamedCell(named) = edit.into_owned() else {
+                    unreachable!()
+                };
+                state.publish_store(&named.store.without_kill())
             }
             Self::Family {
                 receivers,
@@ -1312,54 +1507,74 @@ impl CapturedResult {
 }
 
 impl CapturedPost {
-    fn exact_write_footprints(
-        &self,
-    ) -> impl Iterator<Item = crate::compiler_frontend::analysis::borrow_checker::transfer::access::overlap::AccessFootprint> + '_{
-        Self::edit_footprints(&self.edits)
+    fn exact_write_footprints<'a, F: CollisionFootprint + 'a>(
+        &'a self,
+    ) -> impl Iterator<Item = F> + 'a {
+        Self::edit_footprints::<F>(&self.edits)
     }
 
-    fn edit_footprints(
-        edits: &[CapturedEdit],
-    ) -> impl Iterator<Item = crate::compiler_frontend::analysis::borrow_checker::transfer::access::overlap::AccessFootprint> + '_{
-        use super::access::overlap::{AccessFootprint, PlaceUse};
+    fn edit_footprints<F: CollisionFootprint>(edits: &[CapturedEdit]) -> impl Iterator<Item = F> {
         let unordered = edits.iter().filter_map(|edit| {
-            let address = match edit {
-                CapturedEdit::Cell(store) => store.captured_address()?.clone(),
+            let (address, named) = match edit {
+                CapturedEdit::Cell(store) => (store.captured_address()?.clone(), None),
+                CapturedEdit::NamedCell(cell) => {
+                    (cell.store.captured_address()?.clone(), Some(&cell.named))
+                }
                 CapturedEdit::Family {
                     receivers,
                     key,
                     coverage,
                     ..
-                } => AddressSet::from_cells(
-                    receivers
-                        .iter()
-                        .map(|&holder| CellId::Projected(holder, *key)),
-                    *coverage,
+                } => (
+                    AddressSet::from_cells(
+                        receivers
+                            .iter()
+                            .map(|&holder| CellId::Projected(holder, *key)),
+                        *coverage,
+                    ),
+                    None,
                 ),
-                CapturedEdit::RouteCell { .. }
-                | CapturedEdit::RouteFamily { .. }
-                | CapturedEdit::OrderedScalar(_) => return None,
+                _ => return None,
             };
-            Some(AccessFootprint::cells(address, PlaceUse::Replace))
+            Some(F::projected(address, named, false))
         });
-        let ordered = edits
-            .iter()
-            .flat_map(|edit| match edit {
-                CapturedEdit::OrderedScalar(stream) => stream.steps.as_slice(),
-                _ => &[],
-            })
-            .map(|step| AccessFootprint::cells(step.address.clone(), PlaceUse::Replace));
+        let ordered = edits.iter().flat_map(|edit| {
+            let (scalar, named, fresh) = match edit {
+                CapturedEdit::OrderedScalar(stream) => (stream.steps.as_slice(), &[][..], &[][..]),
+                CapturedEdit::NamedOrderedScalar(stream) => (
+                    stream.scalar.steps.as_slice(),
+                    stream.named.as_ref(),
+                    &[][..],
+                ),
+                CapturedEdit::OrderedFresh(stream) => (&[][..], &[][..], stream.steps.as_slice()),
+                _ => (&[][..], &[][..], &[][..]),
+            };
+            scalar
+                .iter()
+                .enumerate()
+                .map(move |(position, step)| {
+                    F::projected(
+                        step.address.clone(),
+                        named.get(position).and_then(Option::as_ref),
+                        false,
+                    )
+                })
+                .chain(
+                    fresh
+                        .iter()
+                        .map(|step| F::projected(step.address.clone(), step.named.as_ref(), true)),
+                )
+        });
         unordered.chain(ordered)
     }
 
-    fn suffix_write_footprints(
-        &self,
-    ) -> impl Iterator<Item = crate::compiler_frontend::analysis::borrow_checker::transfer::access::overlap::AccessFootprint> + '_{
-        use super::access::overlap::{AccessFootprint, PlaceUse};
+    fn suffix_write_footprints<'a, F: CollisionFootprint + 'a>(
+        &'a self,
+    ) -> impl Iterator<Item = F> + 'a {
         let suffix = self.uncertainty.as_ref();
         let edits = suffix
             .into_iter()
-            .flat_map(|suffix| Self::edit_footprints(&suffix.edits));
+            .flat_map(|suffix| Self::edit_footprints::<F>(&suffix.edits));
         let reach = suffix
             .into_iter()
             .flat_map(|suffix| &suffix.reaches)
@@ -1406,8 +1621,11 @@ impl CapturedPost {
                 self.edits.iter().flat_map(|edit| {
                     let (cell, members) = match edit {
                         CapturedEdit::Cell(store) => (store.captured_value(), &[][..]),
+                        CapturedEdit::NamedCell(cell) => (cell.store.captured_value(), &[][..]),
                         CapturedEdit::RouteCell { value, .. } => (Some(value), &[][..]),
-                        CapturedEdit::OrderedScalar(_) => (None, &[][..]),
+                        CapturedEdit::OrderedScalar(_)
+                        | CapturedEdit::NamedOrderedScalar(_)
+                        | CapturedEdit::OrderedFresh(_) => (None, &[][..]),
                         CapturedEdit::Family { members, .. }
                         | CapturedEdit::RouteFamily { members, .. } => (None, members.as_slice()),
                     };
@@ -1424,17 +1642,16 @@ impl CapturedPost {
                 footprint.content = Some(ResolvedPlace::from_capture(value));
                 footprint
             });
-        edits
-            .chain(reach)
-            .chain(direct_suffix)
-            .chain(prefix_reachable)
+        edits.chain(
+            reach
+                .chain(direct_suffix)
+                .chain(prefix_reachable)
+                .map(F::from),
+        )
     }
 
-    pub(in crate::compiler_frontend::analysis::borrow_checker) fn weaken_collisions(
-        &mut self,
-        state: &BorrowState,
-    ) {
-        if self.has_collisions(state) {
+    fn weaken_collisions_for<F: CollisionFootprint>(&mut self, state: &BorrowState) {
+        if self.has_collisions::<F>(state) {
             self.weaken_writes();
         }
     }
@@ -1449,7 +1666,7 @@ impl CapturedPost {
             .any(|binding| !bindings.insert(binding.target))
     }
 
-    fn has_collisions(&self, state: &BorrowState) -> bool {
+    fn has_collisions<F: CollisionFootprint>(&self, state: &BorrowState) -> bool {
         if self.has_duplicate_bindings() {
             return true;
         }
@@ -1457,7 +1674,7 @@ impl CapturedPost {
             return false;
         }
         let writes: InlineVec<_> = self
-            .exact_write_footprints()
+            .exact_write_footprints::<F>()
             .map(|write| (0, write))
             .collect();
         has_write_collision(state, &writes)
@@ -1470,6 +1687,7 @@ impl CapturedPost {
         for edit in &mut self.edits {
             match edit {
                 CapturedEdit::Cell(store) => store.weaken(),
+                CapturedEdit::NamedCell(cell) => cell.store.weaken(),
                 CapturedEdit::Family {
                     coverage, members, ..
                 } => {
@@ -1480,6 +1698,10 @@ impl CapturedPost {
                 }
                 CapturedEdit::RouteCell { .. } | CapturedEdit::RouteFamily { .. } => {}
                 CapturedEdit::OrderedScalar(stream) => stream.replace = Replacement::May,
+                CapturedEdit::NamedOrderedScalar(stream) => {
+                    stream.scalar.replace = Replacement::May
+                }
+                CapturedEdit::OrderedFresh(stream) => stream.replace = Replacement::May,
             }
         }
     }
@@ -1498,7 +1720,17 @@ impl CapturedPost {
                 || result.value.names_allocation(&names)
         }) || self.edits.iter().any(|edit| match edit {
             CapturedEdit::Cell(store) => store.captures_current(local, &names),
+            CapturedEdit::NamedCell(cell) => cell.store.captures_current(local, &names),
             CapturedEdit::OrderedScalar(stream) => stream
+                .steps
+                .iter()
+                .any(|step| step.address.captures_current(local, names)),
+            CapturedEdit::NamedOrderedScalar(stream) => stream
+                .scalar
+                .steps
+                .iter()
+                .any(|step| step.address.captures_current(local, names)),
+            CapturedEdit::OrderedFresh(stream) => stream
                 .steps
                 .iter()
                 .any(|step| step.address.captures_current(local, names)),

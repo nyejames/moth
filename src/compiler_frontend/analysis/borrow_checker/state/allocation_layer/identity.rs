@@ -222,6 +222,22 @@ impl AllocTable {
         self.base_id(base, singular)
     }
 
+    fn call_storage_id(
+        &mut self,
+        order: OrderKey,
+        error: bool,
+        node: u32,
+        summarized: bool,
+        recent: bool,
+    ) -> AllocId {
+        if recent {
+            debug_assert!(!summarized);
+            self.recent_call_id(order, AllocBase::CallRecent(order, error, node), true)
+        } else {
+            self.base_id(AllocBase::Call(order, error, node), !summarized)
+        }
+    }
+
     pub(super) fn root(&mut self, local: usize) -> AllocId {
         self.base_id(AllocBase::Root(local as u32), true)
     }
@@ -346,13 +362,22 @@ impl BorrowState {
         successors: &FxHashMap<BlockId, Vec<BlockId>>,
     ) -> AllocId {
         let mut table = self.layer.table.borrow_mut();
-        if summarized {
-            table.base_id(AllocBase::Call(order, error, node), false)
-        } else if table.block_may_repeat(block, successors) {
-            table.recent_call_id(order, AllocBase::CallRecent(order, error, node), true)
-        } else {
-            table.base_id(AllocBase::Call(order, error, node), true)
-        }
+        let recent = !summarized && table.block_may_repeat(block, successors);
+        table.call_storage_id(order, error, node, summarized, recent)
+    }
+
+    pub(in super::super::super) fn call_storage_id(
+        &self,
+        order: OrderKey,
+        error: bool,
+        node: u32,
+        summarized: bool,
+        recent: bool,
+    ) -> AllocId {
+        self.layer
+            .table
+            .borrow_mut()
+            .call_storage_id(order, error, node, summarized, recent)
     }
 
     pub(in super::super::super) fn call_wrapper_id(

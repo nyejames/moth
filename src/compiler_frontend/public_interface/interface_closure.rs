@@ -62,6 +62,8 @@ impl PublicSemanticInterface {
             concrete_call_summaries,
             ordered_call_descriptors,
         };
+        // Direct ordered rows must own their exact authority now; only genuinely
+        // absent provider layouts can wait for the closed publication check.
         direct.validate_closure_input()?;
 
         let mut providers: Vec<(ProviderInterfaceId, &PublicSemanticInterface)> =

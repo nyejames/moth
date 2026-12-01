@@ -183,7 +183,9 @@ use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, DiagnosticDraft, PreparedFailure,
 };
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment;
 use crate::compiler_frontend::headers::module_symbols::ModuleSymbols;
 use crate::compiler_frontend::headers::parse_file_headers::{
@@ -445,7 +447,21 @@ pub(crate) struct AstImportedFunctionContract {
             crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor,
         >,
     >,
+    /// Receiver-local declared callable type, not the inferred HIR result channel.
+    /// Bodyless templates and capture-only defining callables need no receiver ABI.
+    pub(crate) function_type_id: Option<TypeId>,
     pub(crate) return_contract: FunctionReturnContract,
+}
+
+/// Only a mutable formal that can start a named field route can receive ordered authority.
+pub(crate) fn can_root_ordered_formal(types: &TypeEnvironment, ty: TypeId) -> bool {
+    match types.get(ty) {
+        Some(TypeDefinition::Struct(_)) => true,
+        Some(TypeDefinition::GenericInstance(instance)) => types
+            .type_id_for_nominal_id(instance.base)
+            .is_some_and(|base| types.struct_definition_for(base).is_some()),
+        _ => false,
+    }
 }
 
 /// Closed typed AST construction result carrying executable `Ast` and the three semantic

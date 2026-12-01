@@ -12,7 +12,8 @@ use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionInstantiationRequest, GenericFunctionTemplate, ModuleMaterialisationCapture,
     bootstrap_call_summary_from_signature, substitute_function_signature,
 };
-use crate::compiler_frontend::ast::{Ast, AstImportedFunctionContract};
+use crate::compiler_frontend::ast::type_resolution::intern_resolved_function_signature;
+use crate::compiler_frontend::ast::{Ast, AstImportedFunctionContract, can_root_ordered_formal};
 use crate::compiler_frontend::builtins::casts::evidence::builtin_cast_proves_core_trait;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalEvidenceIdentity, CanonicalTypeIdentity, CanonicalTypeProjectionContext,
@@ -258,6 +259,12 @@ pub(crate) fn install_generated_request_contracts<'a>(
             call_span: request.call_span,
         });
         let summary = bootstrap_call_summary_from_signature(&signature);
+        let function_type_id = (return_contract.ordinary().is_some()
+            && signature.parameters.iter().any(|parameter| {
+                parameter.value_mode.is_mutable()
+                    && can_root_ordered_formal(&module_ast.type_environment, parameter.type_id)
+            }))
+        .then(|| intern_resolved_function_signature(&signature, &mut module_ast.type_environment));
         let contract = AstImportedFunctionContract {
             target: SourceFunctionTarget::Generated {
                 identity,
@@ -265,6 +272,7 @@ pub(crate) fn install_generated_request_contracts<'a>(
             },
             summary,
             ordered_descriptor: None,
+            function_type_id,
             return_contract,
         };
 

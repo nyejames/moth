@@ -24,6 +24,8 @@ use rustc_hash::FxHashMap;
 use std::convert::Infallible;
 use std::ops::RangeInclusive;
 
+#[path = "fresh_stores.rs"]
+mod fresh_stores;
 #[path = "snapshot_diagnostics.rs"]
 mod snapshot_diagnostics;
 #[path = "snapshot_work.rs"]
@@ -58,11 +60,11 @@ fn ordered_scalar_requires_a_closed_overlapping_stream() {
             let [stream] = descriptor.streams.as_ref() else {
                 panic!("two related writers have one stream");
             };
-            let [right, left] = stream.steps.as_ref() else {
+            let Some([right, left]) = stream.scalar_ports() else {
                 panic!("both ordered scalar writes survive extraction");
             };
             assert!(right > left, "the typed port order must oppose the writes");
-            assert_eq!(facts.permissions, stream.permissions.as_ref());
+            assert_eq!(facts.permissions, stream.permissions());
             assert!(
                 facts
                     .success
@@ -543,7 +545,8 @@ cycle |priya ~Holder, rob ~Holder|:
     };
     assert_eq!(
         stream
-            .steps
+            .scalar_ports()
+            .unwrap()
             .iter()
             .map(|port| port.parameter(&ordered.ports))
             .collect::<Vec<_>>(),
@@ -873,7 +876,7 @@ forward |priya ~Holder, rob ~Holder, emmy ~Marker, huw ~Marker|:
                 .factors()
                 .iter()
                 .filter_map(|factor| match factor {
-                    Lane::Ordered(factor) => Some(factor.stream().steps.len()),
+                    Lane::Ordered(factor) => Some(factor.stream().scalar_ports().unwrap().len()),
                     _ => None,
                 })
                 .collect::<Vec<_>>()
@@ -963,7 +966,7 @@ second = observe_outer(Tag(0), Tag(1), ~apart)
         let [Lane::Ordered(factor)] = row.success.factors() else {
             panic!("{name} does not forward the certified scalar stream");
         };
-        let steps = &factor.stream().steps;
+        let steps = factor.stream().scalar_ports().unwrap();
         assert_eq!(steps.len(), 2);
         assert!(
             steps[0] > steps[1],

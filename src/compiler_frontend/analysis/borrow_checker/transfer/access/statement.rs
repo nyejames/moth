@@ -38,6 +38,7 @@ use crate::compiler_frontend::hir::ids::{BlockId, HirValueId};
 use crate::compiler_frontend::hir::numeric::HirNumericOperands;
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind, HirWriteTarget};
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedFreshRecipe;
 
 pub(in crate::compiler_frontend::analysis::borrow_checker) enum AssignmentSource {
     Value,
@@ -144,6 +145,7 @@ pub(crate) fn transfer_statement(
             }),
         ),
         statement,
+        None,
     )?;
 
     check_aggregate_transfers(
@@ -168,8 +170,19 @@ pub(crate) fn transfer_statement(
 pub(in super::super) fn transfer_statement_operation(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     statement: &HirStatement,
+    fresh: Option<&OrderedFreshRecipe>,
 ) -> Result<(), BorrowCheckError> {
     let expressions = input.context.expressions;
+    if fresh.is_some()
+        && !matches!(statement.kind,
+            HirStatementKind::Write { target: HirWriteTarget::AssignPlace(place), .. }
+                if !place.projections.is_empty())
+    {
+        return Err(input
+            .context
+            .diagnostics
+            .internal_error("Certified fresh step is not an executed projected assignment"));
+    }
     match &statement.kind {
         HirStatementKind::Write { target, value } => {
             if let Some(stage) = input
@@ -179,7 +192,7 @@ pub(in super::super) fn transfer_statement_operation(
             {
                 return transfer_staged_definition(input, *stage, target, *value);
             }
-            transfer_statement_write(input, target, *value)
+            transfer_statement_write(input, target, *value, fresh)
         }
         HirStatementKind::ReserveCallOperand { key, operand } => {
             acquire_whole_call_operand(input, *key, *operand)
@@ -263,6 +276,7 @@ pub(super) fn transfer_statement_write(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     target: &HirWriteTarget,
     value: HirValueId,
+    fresh: Option<&OrderedFreshRecipe>,
 ) -> Result<(), BorrowCheckError> {
     let (place, is_definition) = match target {
         HirWriteTarget::DefineLocal(local) => (HirPlace::local(*local), true),
@@ -317,7 +331,15 @@ pub(super) fn transfer_statement_write(
         materialise_contents: input.validation.is_none() && input.stats.sparse,
         materialise_replacement: false,
     };
-    let plan = plan_assignment(&values, input.state, &place, value, is_definition, local)?;
+    let plan = plan_assignment(
+        &values,
+        input.state,
+        &place,
+        value,
+        is_definition,
+        local,
+        false,
+    )?;
     if let Some(validation) = &mut input.validation {
         check_assignment(
             &mut AssignTransferContext {
@@ -367,6 +389,7 @@ pub(super) fn transfer_statement_write(
         value,
         plan,
         pristine_definition,
+        fresh,
     )
 }
 

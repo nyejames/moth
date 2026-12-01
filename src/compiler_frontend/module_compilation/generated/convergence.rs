@@ -64,7 +64,7 @@ use crate::compiler_frontend::module_compilation::external_imports::{
 };
 use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_call_summary::{
-    PublicCallMutationEffect, PublicCallSummary, PublicCallSummaryTransition,
+    PublicCallMutationEffect, PublicCallSummary, PublicCallSummaryTransition, allocation_error,
     validate_public_call_summary_transition_with_ordered,
 };
 use crate::compiler_frontend::semantic_identity::{
@@ -711,19 +711,15 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
                     &borrow_analysis,
                 )
                 .map_err(PreparedFailure::from)?;
-                let (hir, links, types, projection) =
+                let (hir, types, projection) =
                     match convergence_model.node(owner).expect("receipt owner") {
-                        ConvergenceNode::BaseModule => (
-                            &mut *hir_module,
-                            &*function_link_facts,
-                            &*type_environment,
-                            Some(base_projection),
-                        ),
+                        ConvergenceNode::BaseModule => {
+                            (&mut *hir_module, &*type_environment, Some(base_projection))
+                        }
                         ConvergenceNode::Generated(identity) => {
                             let module = &mut generated_transaction.sidecar_mut(identity).module;
                             (
                                 &mut module.executable.hir,
-                                &module.link_facts.functions,
                                 &module.executable.type_environment,
                                 None,
                             )
@@ -737,7 +733,6 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
                     &inputs.ordered,
                     Some(CommittedInputLayouts {
                         known,
-                        links,
                         types,
                         base_projection: projection,
                         registry: &projection_registry,
@@ -793,7 +788,6 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
                     &direct_summaries.ordered,
                     Some(CommittedInputLayouts {
                         known,
-                        links: function_link_facts,
                         types: type_environment,
                         base_projection: Some(base_projection),
                         registry: &projection_registry,
@@ -861,7 +855,6 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
                         &direct_summaries.ordered,
                         Some(CommittedInputLayouts {
                             known,
-                            links: &sidecar.module.link_facts.functions,
                             types: &sidecar.module.executable.type_environment,
                             base_projection: None,
                             registry: &projection_registry,
@@ -1095,13 +1088,16 @@ fn retain_live_call_summaries(hir: &mut HirModule, link_facts: &HirModuleLinkFac
         .retain(|identity, _| live_private.contains(identity));
     hir.generated_call_summaries
         .retain(|identity, _| live_generated.contains(identity));
+    let live_ordered = |target: &CallTarget| match target {
+        CallTarget::CrossModule(origin) => live_imported.contains(origin),
+        CallTarget::ModulePrivate(identity) => live_private.contains(identity),
+        CallTarget::Generated(identity) => live_generated.contains(identity.as_ref()),
+        CallTarget::Local(_) | CallTarget::External(_) => false,
+    };
     hir.ordered_call_descriptors
-        .retain(|target, _| match target {
-            CallTarget::CrossModule(origin) => live_imported.contains(origin),
-            CallTarget::ModulePrivate(identity) => live_private.contains(identity),
-            CallTarget::Generated(identity) => live_generated.contains(identity.as_ref()),
-            CallTarget::Local(_) | CallTarget::External(_) => false,
-        });
+        .retain(|target, _| live_ordered(target));
+    hir.ordered_formal_abis
+        .retain(|target, _| live_ordered(target));
     hir.ordered_void_helpers.retain(|identity, _| {
         live_generated.contains(identity) || hir.function_ids_by_generated.contains_key(identity)
     });
@@ -1527,31 +1523,23 @@ fn install_convergence_summaries_with_ordered(
         let target = target();
         let expected = ordered.get(&target);
         if expected.is_some_and(|descriptor| !descriptor.provider.matches_target(&target)) {
-            return Err(
-                crate::compiler_frontend::public_call_summary::allocation_error(
-                    "ordered descriptor belongs to a different stable provider",
-                ),
-            );
+            return Err(allocation_error(
+                "ordered descriptor belongs to a different stable provider",
+            ));
         }
         allocation::preflight_ordered_revision(
             hir.ordered_call_descriptors.get(&target),
             expected,
         )?;
-        let contract = || hir.call_result_contracts.get(&target);
-        if let (Some(committed), Some(descriptor), CallTarget::Generated(identity)) =
-            (&committed, expected, &target)
-        {
-            let contract = contract();
-            let changed = preflight_allocation_input_with_ordered(
-                previous,
-                summary,
-                Some(descriptor),
-                || contract,
-            )?;
-            committed.preflight(hir, &target, identity, contract)?;
-            Ok(changed)
+        if let Some(descriptor) = expected {
+            let layouts = committed
+                .as_ref()
+                .ok_or_else(|| allocation_error("ordered input has no receiver layout owner"))?;
+            layouts.preflight(hir, &target, previous, summary, descriptor)
         } else {
-            preflight_allocation_input_with_ordered(previous, summary, expected, contract)
+            preflight_allocation_input_with_ordered(previous, summary, None, || {
+                hir.call_result_contracts.get(&target)
+            })
         }
     };
     preflight_call_inputs(
@@ -1615,7 +1603,7 @@ fn preflight_call_inputs<K: Eq + std::hash::Hash>(
         Option<&PublicCallSummary>,
         &PublicCallSummary,
         &K,
-    ) -> Result<bool, InfrastructureFailure>,
+    ) -> Result<(), InfrastructureFailure>,
 ) -> Result<(), InfrastructureFailure> {
     for (target, summary) in incoming {
         // An uninstalled input is pending at the destination, not already validated there.

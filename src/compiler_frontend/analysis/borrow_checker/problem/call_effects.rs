@@ -72,11 +72,11 @@ pub(super) fn typed_lane_has_opaque_stores(
         let product = match front {
             ReturningFactor::Snapshot(product) => product,
             ReturningFactor::Ordered(ordered) => {
-                refused |= ordered.stream().steps.iter().any(|port| {
+                refused |= ordered.stream().operations().any(|(port, _)| {
                     let EntryPort::Edge(holder, selector) =
                         ordered.descriptor.ports[port.0 as usize]
                     else {
-                        unreachable!("an admitted scalar stream names entry edges");
+                        unreachable!("an admitted ordered stream names entry edges");
                     };
                     !represents_cell(&CellPort::Edge(ObjectRef::Entry(holder), selector))
                 });
@@ -233,9 +233,9 @@ fn ordered_store_observer_refuses_only_reached_unrepresented_edges() {
             provider: OrderedProvider::Local(FunctionId(0)),
             support_count: 1,
             ports: ports.into(),
-            streams: Box::new([OrderedStream {
+            streams: Box::new([OrderedStream::Scalar {
                 support: SupportId(0),
-                steps: Box::new([step, step]),
+                ports: Box::new([step, step]),
                 permissions: Box::new([]),
             }]),
             snapshot_cells: Box::new([]),

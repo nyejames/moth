@@ -1096,6 +1096,7 @@ impl GenericTemplateArtefact {
                         .ordered_call_descriptors
                         .get(&method.target)
                         .cloned(),
+                    function_type_id: Some(function_type_id),
                     return_contract: signature.return_contract.clone(),
                 },
             );
@@ -1899,6 +1900,7 @@ impl super::stable_types::StableCallableBinding {
             target: self.target.materialise(local_path),
             summary: self.summary.clone(),
             ordered_descriptor: ordered_descriptor.cloned(),
+            function_type_id: Some(function_type_id),
             return_contract: contract_returns,
         })
     }

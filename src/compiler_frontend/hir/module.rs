@@ -13,11 +13,18 @@
 //! assembled into `ModuleCompilerMetadata` on the build-system module payload. `HirModule` carries
 //! only executable/semantic HIR state.
 
+use crate::compiler_frontend::analysis::borrow_checker::hir_call_allocation_layout;
+use crate::compiler_frontend::canonical_type_identity::{
+    CanonicalTypeProjectionContext, project_type_id_to_canonical_identity,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::datatypes::CallableReturnShape;
+use crate::compiler_frontend::datatypes::definitions::{FunctionTypeDefinition, TypeDefinition};
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::CallTarget;
-use crate::compiler_frontend::hir::blocks::HirBlock;
+use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::failure_facts::HirFunctionFailureFacts;
 use crate::compiler_frontend::hir::functions::{
@@ -29,8 +36,8 @@ use crate::compiler_frontend::hir::ids::{BlockId, FunctionId};
 use crate::compiler_frontend::hir::regions::HirRegion;
 use crate::compiler_frontend::hir::structs::HirStruct;
 use crate::compiler_frontend::hir::utils::for_each_terminator_target_mut;
-use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
+use crate::compiler_frontend::public_call_summary::{PublicCallSummary, allocation_error};
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
 };
@@ -119,6 +126,9 @@ pub struct HirModule {
         FxHashMap<ModulePrivateExecutableIdentity, PublicCallSummary>,
     pub(crate) generated_call_summaries: FxHashMap<GeneratedFunctionIdentity, PublicCallSummary>,
     pub(crate) ordered_call_descriptors: FxHashMap<CallTarget, Arc<OrderedDescriptor>>,
+    /// Stable nonlocal ordered inputs borrow the declaration's type in this module's arena.
+    /// Pending declarations may acquire authority without ever having an executable call site.
+    pub(crate) ordered_formal_abis: FxHashMap<CallTarget, TypeId>,
     pub(crate) ordered_void_helpers: FxHashMap<GeneratedFunctionIdentity, Arc<()>>,
 
     /// Region tree
@@ -169,6 +179,90 @@ pub struct HirModule {
     pub(crate) catch_handlers: Vec<CatchHandlerRecord>,
 }
 
+enum OrderedFormalParameters<'a> {
+    Projected(&'a FunctionTypeDefinition),
+    Local(&'a HirFunction, &'a [HirLocal]),
+}
+
+/// Borrowed declaration-side view; executable actuals and inferred channels are not ABI owners.
+pub(crate) struct OrderedFormalAbi<'a> {
+    parameters: OrderedFormalParameters<'a>,
+    pub(crate) returns: Option<&'a CallableReturnShape>,
+}
+
+impl<'a> OrderedFormalAbi<'a> {
+    pub(crate) fn projected(signature: &'a FunctionTypeDefinition) -> Self {
+        Self {
+            parameters: OrderedFormalParameters::Projected(signature),
+            returns: signature.return_contract.ordinary(),
+        }
+    }
+
+    pub(crate) fn parameter_count(&self) -> usize {
+        match self.parameters {
+            OrderedFormalParameters::Projected(signature) => signature.parameters.len(),
+            OrderedFormalParameters::Local(function, _) => function.params.len(),
+        }
+    }
+
+    pub(crate) fn parameter(&self, index: usize) -> Option<TypeId> {
+        match self.parameters {
+            OrderedFormalParameters::Projected(signature) => {
+                Some(signature.parameters.get(index)?.type_id)
+            }
+            OrderedFormalParameters::Local(function, locals) => {
+                let parameter = *function.params.get(index)?;
+                locals
+                    .get(index)
+                    .filter(|local| local.id == parameter)
+                    .or_else(|| locals.iter().find(|local| local.id == parameter))
+                    .map(|local| local.ty)
+            }
+        }
+    }
+
+    pub(crate) fn outcomes(&self) -> (Option<usize>, bool) {
+        (
+            self.returns.map(|returns| returns.success().len()),
+            self.returns.is_some_and(CallableReturnShape::is_fallible),
+        )
+    }
+
+    pub(crate) fn validate_layout(
+        &self,
+        types: &TypeEnvironment,
+        projection: &CanonicalTypeProjectionContext<'_>,
+        summary: &PublicCallSummary,
+        descriptor: &OrderedDescriptor,
+    ) -> Result<(), InfrastructureFailure> {
+        if self.parameter_count() != summary.parameters.len() {
+            return Err(allocation_error(
+                "incompatible ordered parameter declaration arity",
+            ));
+        }
+        let layout = hir_call_allocation_layout(
+            types,
+            self.parameter_count(),
+            |index| self.parameter(index),
+            |error, slot| {
+                let returns = self.returns?;
+                if error {
+                    (slot == 0).then_some(())?;
+                    returns.error()
+                } else {
+                    returns.success().get(slot).copied()
+                }
+            },
+            |ty| project_type_id_to_canonical_identity(ty, types, projection).ok(),
+        );
+        if let Some(facts) = summary.return_alias.facts() {
+            facts.validate_layout_after_shape(&layout)
+        } else {
+            descriptor.validate_ordered_layout(&layout)
+        }
+    }
+}
+
 /// Maps pre-compaction block IDs to the retained dense layout.
 #[derive(Debug, Default)]
 pub(crate) struct BlockIdRemap {
@@ -211,6 +305,7 @@ impl HirModule {
             module_private_call_summaries: FxHashMap::default(),
             generated_call_summaries: FxHashMap::default(),
             ordered_call_descriptors: FxHashMap::default(),
+            ordered_formal_abis: FxHashMap::default(),
             ordered_void_helpers: FxHashMap::default(),
             regions: vec![],
             function_provenance: FxHashMap::default(),
@@ -220,6 +315,60 @@ impl HirModule {
             catch_protected_calls: vec![],
             catch_handlers: vec![],
         }
+    }
+
+    pub(crate) fn ordered_defining_abi(
+        &self,
+        id: FunctionId,
+    ) -> Result<OrderedFormalAbi<'_>, InfrastructureFailure> {
+        let function = self
+            .functions
+            .get(id.0 as usize)
+            .filter(|function| function.id == id)
+            .or_else(|| self.functions.iter().find(|function| function.id == id))
+            .ok_or_else(|| allocation_error("ordered defining declaration is unavailable"))?;
+        let entry = self
+            .block(function.entry)
+            .ok_or_else(|| allocation_error("ordered defining entry block is unavailable"))?;
+        Ok(OrderedFormalAbi {
+            parameters: OrderedFormalParameters::Local(function, &entry.locals),
+            returns: function.return_contract.ordinary(),
+        })
+    }
+
+    pub(super) fn ordered_defining_function(&self, target: &CallTarget) -> Option<FunctionId> {
+        match target {
+            CallTarget::Local(id) => Some(*id),
+            CallTarget::CrossModule(origin) => self.function_ids_by_origin.get(origin).copied(),
+            CallTarget::ModulePrivate(origin) => {
+                self.function_ids_by_private_origin.get(origin).copied()
+            }
+            CallTarget::Generated(identity) => self
+                .function_ids_by_generated
+                .get(identity.as_ref())
+                .copied(),
+            CallTarget::External(_) => None,
+        }
+    }
+
+    pub(crate) fn ordered_formal_abi<'a>(
+        &'a self,
+        target: &CallTarget,
+        types: &'a TypeEnvironment,
+    ) -> Result<OrderedFormalAbi<'a>, InfrastructureFailure> {
+        if let Some(function) = self.ordered_defining_function(target) {
+            return self.ordered_defining_abi(function);
+        }
+        let signature = self
+            .ordered_formal_abis
+            .get(target)
+            .and_then(|&ty| types.get(ty));
+        let Some(TypeDefinition::Function(signature)) = signature else {
+            return Err(allocation_error(
+                "ordered receiver formal declaration is unavailable",
+            ));
+        };
+        Ok(OrderedFormalAbi::projected(signature))
     }
 
     pub(crate) fn remap_path_ids(&mut self, remap: &PathIdRemap) {

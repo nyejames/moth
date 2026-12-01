@@ -48,7 +48,9 @@ use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_call_summary::typed::guard::{
     Guard, GuardFacts, Literal, ProjectionCongruence,
 };
-use crate::compiler_frontend::public_call_summary::typed::lane::Lane;
+use crate::compiler_frontend::public_call_summary::typed::lane::{
+    Lane, OrderedFreshRecipe, OrderedStream,
+};
 use crate::compiler_frontend::public_call_summary::typed::{
     EntryPort, PermissionTarget, PortId, SupportId,
 };
@@ -1041,17 +1043,25 @@ pub(super) struct SparseExecution<'a> {
 /// the resolved predecessor coordinate at each executed statement.
 pub(super) struct OrderedCapture<'a> {
     pub positions: &'a [usize],
-    pub steps: &'a [PortId],
+    pub stream: &'a OrderedStream,
     pub visited: Cell<usize>,
     pub forwarded: bool,
 }
 
 impl OrderedCapture<'_> {
+    fn next_operation(&self) -> Option<(PortId, Option<&std::sync::Arc<OrderedFreshRecipe>>)> {
+        if self.forwarded {
+            return None;
+        }
+        self.stream.operation(self.visited.get())
+    }
+
     fn record(
         &self,
         diagnostics: &BorrowDiagnostics<'_>,
         position: usize,
         targets: &BTreeSet<PermissionTarget>,
+        port: Option<PortId>,
     ) -> Result<(), BorrowCheckError> {
         #[cfg(feature = "benchmark_counters")]
         add_frontend_counter(FrontendCounter::BorrowOrderedExtractionStages, 1);
@@ -1061,10 +1071,10 @@ impl OrderedCapture<'_> {
         let next = self.visited.get();
         if self.positions.get(next) != Some(&position)
             || targets.len() != 1
-            || !targets.contains(&PermissionTarget::Cell(self.steps[next]))
+            || port.is_none_or(|port| !targets.contains(&PermissionTarget::Cell(port)))
         {
             return Err(diagnostics.internal_error(
-                "Certified scalar store disagrees with executed predecessor authority",
+                "Certified ordered store disagrees with executed predecessor authority",
             ));
         }
         self.visited.set(next + 1);
@@ -1322,9 +1332,16 @@ fn transfer_sparse_positions<R: ReplayCondition>(
             transfer.projected_call = projected_call;
             transfer.event_entry = projection;
             transfer.permissions = permission_entries.map(|entries| (entries, &mut targets));
-            transfer_statement_operation(&mut transfer, statement)?;
+            let operation = ordered.and_then(OrderedCapture::next_operation);
+            let fresh = operation.and_then(|(_, recipe)| recipe.map(std::sync::Arc::as_ref));
+            transfer_statement_operation(&mut transfer, statement, fresh)?;
             if let Some(ordered) = ordered {
-                ordered.record(&context.diagnostics, position, &targets)?;
+                ordered.record(
+                    &context.diagnostics,
+                    position,
+                    &targets,
+                    operation.map(|(port, _)| port),
+                )?;
             }
             if view.replay.is_some() {
                 effects.record(projection, reach.event_reach(), targets, &mut stats)?;

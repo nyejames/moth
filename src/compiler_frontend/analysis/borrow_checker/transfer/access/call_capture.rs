@@ -1,7 +1,11 @@
 //! Predecessor captures and immutable reachable call shape.
 
+use super::super::call_publication::OrderedFreshStorage;
 use super::CallTransferContext;
-use super::call_match::{MatchInput, required, selected_components};
+use super::call_match::{
+    MatchInput, known_qualified_coverage, qualified_allocation_coverage, required,
+    selected_components,
+};
 use super::call_sparse::PresentationSite;
 use super::layer::{
     LayerValueContext, Restriction, capture_copy, capture_resolved_allocations, cell_restriction,
@@ -46,7 +50,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use typed::lane::ReturningFactor;
+use typed::lane::{Lane, OrderedFactor, ReturningFactor};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) enum BoundaryChoice {
@@ -234,12 +238,75 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn capture_local_valu
     })
 }
 
-pub(super) fn capture_typed_actuals(
+fn ordered_factors(lane: &Lane) -> impl Iterator<Item = &OrderedFactor> {
+    // Admission and support projection preserve a packed ordered prefix.
+    lane.factors().iter().map_while(|factor| match factor {
+        Lane::Ordered(factor) => Some(factor.as_ref()),
+        _ => None,
+    })
+}
+
+pub(super) fn qualified_ordered_factor<'a>(
+    lane: &'a Lane,
+    selection: Option<&[typed::SupportId]>,
+) -> Option<&'a OrderedFactor> {
+    ordered_factors(lane)
+        .take_while(|factor| factor.stream().is_qualified())
+        .find(|factor| {
+            selection.is_none_or(|supports| supports.contains(&factor.stream().support()))
+        })
+}
+
+pub(super) fn preserve_qualified_projection(
+    place: &mut PlaceResolution,
+    qualified: impl FnOnce() -> bool,
+) {
+    // Only the supplying holders determine the address. An unknown value
+    // in that address must not hide the definite cell that supplied it.
+    if place.address.may_coverage() == Coverage::Complete
+        && place.final_projection().is_some_and(|(holders, _)| {
+            !holders.alternatives.is_empty()
+                && qualified()
+                && known_qualified_coverage(Coverage::Complete, &holders.alternatives)
+                    == Coverage::Partial
+        })
+    {
+        place.address.mark_partial();
+    }
+}
+
+pub(super) fn capture_typed_actuals<'descriptor>(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    actuals: &mut CallActuals<'_>,
+    ports: &[typed::EntryPort],
+    qualified: impl FnOnce() -> Option<&'descriptor OrderedFactor>,
+    site: Option<CallOperandSiteId>,
+    check_permissions: bool,
+) -> Result<InlineVec<EntryCapture>, BorrowCheckError> {
+    if ports.is_empty() {
+        return Ok(InlineVec::Empty);
+    }
+    if let Some(fresh) = qualified() {
+        capture_typed_actuals_in::<true>(
+            input,
+            actuals,
+            ports,
+            site,
+            check_permissions,
+            Some(fresh),
+        )
+    } else {
+        capture_typed_actuals_in::<false>(input, actuals, ports, site, check_permissions, None)
+    }
+}
+
+fn capture_typed_actuals_in<const QUALIFIED: bool>(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
     actuals: &mut CallActuals<'_>,
     ports: &[typed::EntryPort],
     site: Option<CallOperandSiteId>,
     check_permissions: bool,
+    fresh: Option<&OrderedFactor>,
 ) -> Result<InlineVec<EntryCapture>, BorrowCheckError> {
     use typed::EntryPort;
     #[cfg(feature = "detailed_timers")]
@@ -270,22 +337,31 @@ pub(super) fn capture_typed_actuals(
     } else {
         InlineVec::Empty
     };
-    let mut captured: InlineVec<_> = ports.iter().map(|_| EntryCapture::default()).collect();
-    for (at, port) in ports.iter().enumerate() {
-        if !selected(at) && !holders.contains(&at) {
-            continue;
-        }
+    let mut capture_value = |at: usize,
+                             port: &EntryPort,
+                             types_only: bool|
+     -> Result<EntryCapture, BorrowCheckError> {
         let (parameter, selectors) = match port {
             EntryPort::Wrapper(index)
             | EntryPort::Immediate(index)
             | EntryPort::Terminal(index) => (*index, &[][..]),
             EntryPort::Value { parameter, path } => (*parameter, path.as_ref()),
-            EntryPort::Edge(..) => continue,
+            EntryPort::Edge(..) => unreachable!("edges are captured after holder values"),
         };
         let argument = actuals.argument(input, parameter)?.argument;
         let expression = input.context.expressions.expression(argument);
         let ty = expression.ty;
         let place_argument = matches!(expression.kind, HirExpressionKind::Load(_));
+        if types_only {
+            let mut ty = ty;
+            for &selector in selectors {
+                (_, ty) = boundary_child(input.context, ty, selector)?;
+            }
+            return Ok(EntryCapture {
+                ty: Some(ty),
+                ..Default::default()
+            });
+        }
         let derivation_roots = matches!(port, EntryPort::Value { .. }).then(|| {
             super::alias_derivation_roots_from_expression(
                 input.view,
@@ -295,7 +371,7 @@ pub(super) fn capture_typed_actuals(
             )
         });
         let mut entry = {
-            let actual = actuals.root_entry(input, parameter)?;
+            let actual = actuals.root_entry::<QUALIFIED>(input, parameter)?;
             let place = actual.place.as_ref().filter(|_| !actual.is_copy);
             let actual = actual
                 .value
@@ -399,6 +475,17 @@ pub(super) fn capture_typed_actuals(
                         ResolvedPlace::holder_coverage,
                     ));
             }
+            if QUALIFIED {
+                capture.allocation_coverage = if actual.heap
+                    && place.is_some_and(|place| place.address.may_coverage() == Coverage::Partial)
+                {
+                    // A retained observation can supply known values, but
+                    // cannot close an unknown address on the actual route.
+                    Some(Coverage::Partial)
+                } else {
+                    qualified_allocation_coverage(&capture)
+                };
+            }
             capture
         };
         if matches!(port, EntryPort::Terminal(_)) && entry.address.is_none() {
@@ -412,7 +499,7 @@ pub(super) fn capture_typed_actuals(
             entry.address = Some(AddressSet::from_cells([], coverage));
         }
         for &selector in selectors {
-            entry = capture_entry_edge(
+            entry = capture_entry_edge_in::<QUALIFIED>(
                 input.context,
                 input.state,
                 input.view.local_mutable,
@@ -425,13 +512,97 @@ pub(super) fn capture_typed_actuals(
             .and_then(|replay| replay.scoped_values)
             .and_then(|ports| ports.get(&(input.current_order, typed::PortId(at as u32))))
             .copied();
-        captured[at] = entry;
+        Ok(entry)
+    };
+    let mut captured: InlineVec<_> = ports.iter().map(|_| EntryCapture::default()).collect();
+    for (at, port) in ports.iter().enumerate() {
+        if (selected(at) || holders.contains(&at)) && !matches!(port, EntryPort::Edge(..)) {
+            captured[at] = capture_value(at, port, false)?;
+        }
+    }
+    if let Some(((projected, supports), fresh)) = projection.zip(fresh) {
+        use typed::guard::{IdentityKind, ProjectionCongruence};
+
+        let ordered = || {
+            ordered_factors(&projected.success)
+                .filter(|factor| supports.contains(&factor.stream().support()))
+        };
+        let holder = |edge: typed::PortId| match fresh.descriptor.ports[edge.0 as usize] {
+            EntryPort::Edge(holder, _) => Some(holder),
+            _ => None,
+        };
+        let fresh_holders = || {
+            ordered()
+                .filter(|factor| factor.stream().is_qualified())
+                .flat_map(|factor| factor.stream().operations())
+                .filter_map(|(edge, _)| holder(edge))
+        };
+        // Ancestors without a selected writer support can still witness
+        // complete holder choices. Do not capture their graph for a
+        // singular stream or for selector-only collision evidence.
+        let split = fresh_holders().any(|holder| {
+            let entry = &captured[holder.0 as usize];
+            entry.allocation_coverage == Some(Coverage::Complete) && entry.value.values.len() > 1
+        });
+        let mixed = projected.success.factors().len() > 1;
+        if split || mixed {
+            let congruence = ProjectionCongruence::new(ports);
+            let mut predecessors = SmallSet::Empty;
+            let mut types = SmallSet::Empty;
+            let add_ancestors = |port: typed::PortId, targets: &mut SmallSet<typed::PortId>| {
+                if captured[port.0 as usize].ty.is_some() {
+                    congruence.visit_ancestry(port, |kind, ancestor| {
+                        if kind == IdentityKind::Allocation
+                            && captured[ancestor.0 as usize].ty.is_none()
+                        {
+                            targets.insert(ancestor);
+                        }
+                    });
+                }
+            };
+            if split {
+                for port in fresh_holders() {
+                    add_ancestors(port, &mut predecessors);
+                }
+            }
+            if mixed {
+                // Both footprints must resolve through the caller's
+                // actual type and HIR layout, even when a prefix is not
+                // selected as an allocation observation.
+                for port in
+                    ordered()
+                        .flat_map(|factor| factor.stream().operations())
+                        .map(|(edge, _)| edge)
+                        .chain(fresh.descriptor.snapshot_cells.iter().filter_map(
+                            |&(support, edge)| supports.contains(&support).then_some(edge),
+                        ))
+                        .filter_map(holder)
+                {
+                    add_ancestors(port, &mut types);
+                    if split
+                        && captured[port.0 as usize].allocation_coverage == Some(Coverage::Partial)
+                    {
+                        add_ancestors(port, &mut predecessors);
+                    }
+                }
+            }
+            for &port in predecessors.as_slice() {
+                let at = port.0 as usize;
+                captured[at] = capture_value(at, &ports[at], false)?;
+            }
+            for &port in types.as_slice() {
+                let at = port.0 as usize;
+                if captured[at].ty.is_none() {
+                    captured[at] = capture_value(at, &ports[at], true)?;
+                }
+            }
+        }
     }
     for (at, port) in ports.iter().enumerate() {
         if selected(at)
             && let EntryPort::Edge(holder, selector) = port
         {
-            captured[at] = capture_entry_edge(
+            captured[at] = capture_entry_edge_in::<QUALIFIED>(
                 input.context,
                 input.state,
                 input.view.local_mutable,
@@ -445,6 +616,16 @@ pub(super) fn capture_typed_actuals(
 }
 
 pub(in crate::compiler_frontend::analysis::borrow_checker) fn capture_entry_edge(
+    context: &BorrowTransferContext<'_>,
+    state: &BorrowState,
+    mutable: &[bool],
+    entry: &EntryCapture,
+    selector: CallField,
+) -> Result<EntryCapture, BorrowCheckError> {
+    capture_entry_edge_in::<false>(context, state, mutable, entry, selector)
+}
+
+fn capture_entry_edge_in<const QUALIFIED: bool>(
     context: &BorrowTransferContext<'_>,
     state: &BorrowState,
     mutable: &[bool],
@@ -478,7 +659,14 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn capture_entry_edge
     let allocation = heap_type(context, ty)?;
     let (value, coverage, referent) = if allocation {
         step_graph(state, mutable, &mut graph, key);
+        // The supplying cell was computed from the incoming holder. Its
+        // payload may be unknown without making that supplying cell uncertain.
         let coverage = graph.holder_coverage();
+        let coverage = if QUALIFIED {
+            known_qualified_coverage(coverage, &graph.alternatives)
+        } else {
+            coverage
+        };
         let referent = referent_restriction(state, mutable, &graph);
         let mut value = capture_graph_values(graph);
         value.restrict_permission(referent.is_some());
@@ -537,12 +725,25 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct TypedCallCache
     pub(super) bases: RefCell<FxHashMap<PresentationSite, Rc<[typed::guard::Predicate]>>>,
 }
 
+#[derive(Clone, Copy)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) struct CallMatchSite<'a, 'hir> {
     pub context: &'a BorrowTransferContext<'hir>,
     pub state: &'a BorrowState,
     pub operations: OperationView<'a>,
     pub block: crate::compiler_frontend::hir::ids::BlockId,
     pub order: OrderKey,
+}
+
+impl CallMatchSite<'_, '_> {
+    pub(super) fn ordered_fresh_storage(self, error: bool) -> OrderedFreshStorage {
+        OrderedFreshStorage {
+            order: self.order,
+            error,
+            recent: self
+                .state
+                .block_may_repeat(self.block, self.operations.block_successors),
+        }
+    }
 }
 
 pub(super) struct CallerMatch<'a, 'hir> {
@@ -665,8 +866,8 @@ pub(super) fn with_call_match<R>(
     if !reach_only {
         lane.visit_returning_factors(|guarded, front| {
             let ReturningFactor::Snapshot(product) = front else {
-                // A scalar stream captures predecessor cells, not a retained
-                // object, result view or reachable graph.
+                // Ordered streams name surviving objects during publication;
+                // their admitted closed layouts require no retained graph walk.
                 return Ok(());
             };
             for component in selected_components(product, selection) {
@@ -1013,7 +1214,7 @@ impl<'a> CallActuals<'a> {
         Ok(entry.place.as_mut().filter(|_| entry.is_copy))
     }
 
-    fn root_entry(
+    fn root_entry<const QUALIFIED: bool>(
         &mut self,
         input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
         index: usize,
@@ -1029,6 +1230,9 @@ impl<'a> CallActuals<'a> {
                 && !entry.is_copy
                 && let Some(place) = entry.place.as_mut()
             {
+                if QUALIFIED {
+                    preserve_qualified_projection(place, || true);
+                }
                 input
                     .state
                     .load_place_content(place, input.view.local_mutable, !heap);
@@ -1100,7 +1304,7 @@ impl<'a> CallActuals<'a> {
         input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
         index: usize,
     ) -> Result<&CapturedValue, BorrowCheckError> {
-        let actual = self.root_entry(input, index)?;
+        let actual = self.root_entry::<false>(input, index)?;
         Ok(&actual
             .value
             .as_ref()
