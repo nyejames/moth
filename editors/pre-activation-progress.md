@@ -221,6 +221,41 @@ Work resumed from [the handover](resume-handover.md) at `699d2c04f6576c53ead6c3f
 
   Focused worker and QA checks also covered strict Emacs byte compilation and rejection of escaping descriptor paths and symlinked helpers. Fresh audits for each item and a phase QA pass found no open issue.
 
+## Resume R3 - Host blockers
+
+- **R08, bounded fix accepted:** the tokeniser stack showed four separate causes:
+  - Stock CSS declaration values wait for `;`, `}` or `)`.
+  - The HTML tag frame waits for `>`.
+  - Markdown restarts a paragraph through `begin`/`while`.
+  - `#tags-invalid` consumes `<div[attrs]>`.
+
+  Bounded same-line matches now cover inline CSS values, HTML tags that start on the closing line and the final Markdown paragraph. An opener for a tag immediately followed by `[` reuses the stock attribute rules. TOML uses Taplo's grammar at `08f343be02ce1b20296470396a42f0fa47820449` under its MIT notice, renamed to `source.toml.moth` and the embedded-only `moth-toml` language, with its own line-comment configuration. It claims no `.toml` files.
+- **R08 limits:** Constructs opened before the closing line still keep a guest scope past `]`:
+  - CSS `/*` or `rgb(`
+  - HTML tags or `<script>` and `<style>` elements
+  - Markdown list, blockquote or indented continuations, and fences that touch `]`
+  - unclosed TOML triple strings
+
+  The same happens for single-line literal `$code "html"` and `$code "css"` listings, unquoted `class=pre[name]post`, and TOML `#` or JavaScript `//` comments before `]`. The README names them. The Code gate stays open until the lead accepts these limits.
+- **R08 rules:** The direct `template-code-*` paths stay. Removing them dropped JavaScript styling for `[$code"javascript":…]` and the head and embedded scopes on spaced and wrapped heads, while cutting warm medians over 50 passes only from 203 to 179 ms for Moth and from 181 to 174 ms for MTF. A drift test ties registry aliases to the head alternatives, `template-body-code-*` content scopes and `embeddedLanguages` in both roots. Mutating an alias or content scope fails it.
+- **R08 size:** Moth's TextMate grammar went from 200 to 210 matching rules and from 80,080 to 84,391 bytes. Handwritten changes are +327/−75 lines, of which +154/−37 is tests. The vendored TOML grammar and licence add 9,217 and 1,355 bytes.
+- **R08 validation:** The tree without this ledger entry is `675b98960d62ec6b7797cda303cd6af0d450c56d`. It passed:
+  - Code `npm test` (18/18) and `test:static` (4/4)
+  - the VSIX inventory: 77 paths including the TOML grammar, licence and configuration, with shared bytes matched
+  - the installed Code gate with semantic highlighting off, on and theme-controlled under Dark+ and High Contrast Light. The host inspector reported the guest scope, the `]` close and Moth `healthy` for every witness, plus TOML key and boolean scopes.
+
+  The full shared lane ran on the tree before QA wording and test edits, and passed apart from the scratch inventory count, which was then updated for the three new files. Code tests, packaging, the inventory and the host gate were rerun after QA. One host run failed because a Zed window took focus during it. The rerun passed. A fresh audit and recheck closed six findings, and a phase QA pass followed.
+- **R09 cause:** Zed v1.30.2 (`610ea4b8de1c6e887f03563f067278002f41256e`) is still the stable release, and the same code is on main. Paint uses `capture.node.byte_range()` in `flattened_highlight_regions` and `BufferChunks`, even though the syntax map records the layer's included ranges. Moth's own captures hide this whenever they cover every byte of the hole, as in `pré[theme]fix`.
+- **R09 witness:** `[$html:<p data-theme="pré[theme + 1]fix" title="a[(theme)]b">x</p>]`, where Moth doesn't capture `theme`. Stock 1.30.2 painted both `theme` words in the HTML string colour. A local patched build painted them in the default foreground and kept `pré`, `fix`, `a` and `b` green. The lead's screenshots of both private-profile windows confirm this.
+- **R09 patch, not submitted:** the patch is +154/−32. It gives each capture a paint range clipped to the included ranges, and the iterator, paint paths and highlight inspector consume it. The new ERB→HTML regression fails on stock (`3..25`) and passes with the patch (`3..9`, `19..25`). All 39 `syntax_map` tests pass. The local build used Zed's runtime-shader feature because the Xcode Metal toolchain is absent. It was not signed or packaged, and its 9.4 GiB target directory was deleted afterwards.
+- **R09 decision request:** submit the issue and patch upstream, or wait for an upstream fix. The Zed gate stays blocked.
+- **R09 remaining items:** These need a host change or a later grammar fact:
+  - `@injection.host` grouping still has the 64-match limit within a body.
+  - Zed offers only `has-parent?` predicates, so it can't reject invalid descendant heads.
+  - Standard Markdown continuation prefixes need either a query or grammar node that excludes `block_continuation` [INFERENCE] or host range subtraction.
+
+  Graphical install through Zed's command, theme switching and command checks were not run.
+
 ## Activation handoff
 
 Preparation targets the exact [syntax authority `feb4779b83abfac2173f4e7b453bd47e2590f3d0`](https://github.com/nyejames/moth/tree/feb4779b83abfac2173f4e7b453bd47e2590f3d0). Once the migration lands, rebase only with approval, read the delivered references and run differential fixtures before extending ordinary grammar coverage.
@@ -235,7 +270,7 @@ Preparation targets the exact [syntax authority `feb4779b83abfac2173f4e7b453bd47
 
 Review the [role coverage](highlighting.md#pre-activation-coverage) and actual host gates before marking M1–M4 or M6 complete. Remaining activation gates:
 
-- **Zed:** exact HTML paint clipping, arbitrary groups and descendant head recovery, malformed-child truncation, Standard Markdown inline prefix ranges and actual graphical install, commands and theme inspection.
-- **VS Code:** native TextMate scope leaks and semantic-off TOML from Phase 7. Recheck semantic settings, native editing language and real colours independently on the release target.
+- **Zed:** stock paint clipping awaits the upstream decision recorded under R3, and only a locally patched build clips correctly. Arbitrary groups and descendant head recovery, malformed-child truncation, Standard Markdown inline prefix ranges and graphical install through Zed's command, commands and theme inspection also remain.
+- **VS Code:** the four boundary witnesses and semantic-off TOML pass on the installed host. The lead still has to accept the named TextMate limits in R3. Recheck semantic settings, native editing language and real colours independently on the release target.
 - **Platform qualification:** Linux and Windows shared parsers and desktop hosts, Code web/remote, Emacs GUI and untested host versions are not qualified. Recheck Neovim split-view duplicate trees and stock `=` trimming, and use the bounded Emacs command under narrowing.
 - **Compiler tooling and release:** M5 owns `moth check . --mon`, the diagnostics transport choice, saved-source and stale-result policy, and explicit builder/input commands. Full semantic LSP remains separate. Leave release identities, ObVer-to-registry mapping, publication, integrated compiler validation and approval to activate or merge to their owners. The VS Code publication identity and original source provenance stay unchanged.

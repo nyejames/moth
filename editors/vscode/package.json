@@ -15,7 +15,9 @@
     "language-configuration.json",
     "mtf-language-configuration.json",
     "mon-language-configuration.json",
+    "toml-language-configuration.json",
     "LICENSE",
+    "TOML-LICENSE",
     "README.md"
   ],
   "publisher": "Nye",
@@ -77,6 +79,10 @@
           ".mon"
         ],
         "configuration": "./mon-language-configuration.json"
+      },
+      {
+        "id": "moth-toml",
+        "configuration": "./toml-language-configuration.json"
       }
     ],
     "grammars": [
@@ -97,18 +103,19 @@
           "meta.embedded.block.code.js.moth": "javascript",
           "meta.embedded.block.code.ts.moth": "typescript",
           "meta.embedded.block.code.py.moth": "python",
-          "meta.embedded.block.code.mothlang.moth": "moth",
-          "meta.embedded.block.code.generic.moth": "plaintext",
           "meta.embedded.block.code.rs.moth": "rust",
           "meta.embedded.block.code.shell.moth": "shellscript",
+          "meta.embedded.block.code.mothlang.moth": "moth",
           "meta.embedded.block.code.html.moth": "html",
           "meta.embedded.block.code.markdown.moth": "markdown",
-          "meta.embedded.block.code.toml.moth": "toml",
+          "meta.embedded.block.code.toml.moth": "moth-toml",
           "meta.embedded.block.code.json.moth": "json",
           "meta.embedded.block.code.yaml.moth": "yaml",
           "meta.embedded.block.code.css.moth": "css",
           "meta.embedded.block.code.c.moth": "c",
-          "meta.embedded.block.code.sql.moth": "sql"
+          "meta.embedded.block.code.sql.moth": "sql",
+          "meta.embedded.block.code.text.moth": "plaintext",
+          "meta.embedded.block.code.generic.moth": "plaintext"
         }
       },
       {
@@ -128,24 +135,30 @@
           "meta.embedded.block.code.js.moth": "javascript",
           "meta.embedded.block.code.ts.moth": "typescript",
           "meta.embedded.block.code.py.moth": "python",
-          "meta.embedded.block.code.mothlang.moth": "moth",
-          "meta.embedded.block.code.generic.moth": "plaintext",
           "meta.embedded.block.code.rs.moth": "rust",
           "meta.embedded.block.code.shell.moth": "shellscript",
+          "meta.embedded.block.code.mothlang.moth": "moth",
           "meta.embedded.block.code.html.moth": "html",
           "meta.embedded.block.code.markdown.moth": "markdown",
-          "meta.embedded.block.code.toml.moth": "toml",
+          "meta.embedded.block.code.toml.moth": "moth-toml",
           "meta.embedded.block.code.json.moth": "json",
           "meta.embedded.block.code.yaml.moth": "yaml",
           "meta.embedded.block.code.css.moth": "css",
           "meta.embedded.block.code.c.moth": "c",
-          "meta.embedded.block.code.sql.moth": "sql"
+          "meta.embedded.block.code.sql.moth": "sql",
+          "meta.embedded.block.code.text.moth": "plaintext",
+          "meta.embedded.block.code.generic.moth": "plaintext"
         }
       },
       {
         "language": "mon",
         "scopeName": "source.mon",
         "path": "./syntaxes/mon.tmLanguage.json"
+      },
+      {
+        "language": "moth-toml",
+        "scopeName": "source.toml.moth",
+        "path": "./syntaxes/toml.tmLanguage.json"
       }
     ],
     "semanticTokenScopes": [

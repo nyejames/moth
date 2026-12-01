@@ -290,6 +290,9 @@
           "include": "#template-code-sql"
         },
         {
+          "include": "#template-code-text"
+        },
+        {
           "include": "#template-code-generic"
         },
         {
@@ -895,6 +898,21 @@
         }
       ]
     },
+    "template-code-text": {
+      "name": "meta.template.moth meta.template.code.text.moth",
+      "begin": "\\[(?=[^\\[\\]:]*\\$code\\s*\"(?:txt|text)\"[^\\[\\]:]*:)",
+      "beginCaptures": {
+        "0": { "name": "punctuation.section.template.begin.moth" }
+      },
+      "end": "\\]",
+      "endCaptures": {
+        "0": { "name": "punctuation.section.template.end.moth" }
+      },
+      "patterns": [
+        { "include": "#template-head" },
+        { "include": "#template-body-code-text" }
+      ]
+    },
     "template-code-generic": {
       "patterns": [
         {
@@ -1002,6 +1020,18 @@
     "template-body-html": {
       "patterns": [
         {
+          "comment": "Keep an unfinished HTML tag from retaining the template close.",
+          "name": "meta.template.body.moth",
+          "match": "(:)(?<body>(?:[^\\[\\]\\r\\n]++|\\[\\g<body>\\])+)(?=\\])",
+          "captures": {
+            "1": { "name": "punctuation.separator.template.head-body.moth" },
+            "2": {
+              "name": "meta.embedded.block.html.moth text.html.basic",
+              "patterns": [{ "include": "#embedded-html-template" }]
+            }
+          }
+        },
+        {
           "name": "meta.template.body.moth",
           "begin": ":",
           "beginCaptures": {
@@ -1012,9 +1042,35 @@
           "end": "(?=\\])",
           "contentName": "meta.embedded.block.html.moth text.html.basic",
           "patterns": [
-            { "include": "text.html.basic" }
+            {
+              "comment": "Bound tags that start on the closing line so stock HTML can't consume the template close.",
+              "match": "(?:^|\\G)(?<body>(?:[^\\[\\]\\r\\n]++|\\[\\g<body>\\])+)(?=\\])",
+              "captures": {
+                "1": { "patterns": [{ "include": "#embedded-html-template" }] }
+              }
+            },
+            { "include": "#embedded-html-template" }
           ]
         }
+      ]
+    },
+    "embedded-html-template": {
+      "patterns": [
+        {
+          "comment": "Leave an adjacent interpolation to Moth before the stock tag rule can consume it.",
+          "name": "meta.tag.moth-interpolated.$2.html",
+          "begin": "(</?)([a-zA-Z][\\w:-]*)(?=\\[)",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.tag.begin.html" },
+            "2": { "name": "entity.name.tag.html" }
+          },
+          "end": "(/?>)|(?=\\])",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.tag.end.html" }
+          },
+          "patterns": [{ "include": "text.html.basic#attribute" }]
+        },
+        { "include": "text.html.basic" }
       ]
     },
     "template-body-css": {
@@ -1046,6 +1102,13 @@
       "end": "(?=\\])",
       "contentName": "meta.embedded.block.css.moth source.css",
       "patterns": [
+        {
+          "comment": "Stock CSS declaration values do not end at the template close.",
+          "match": ":(?<body>(?:[^\\[\\]\\r\\n]++|\\[\\g<body>\\])*)(?=\\])",
+          "captures": {
+            "0": { "patterns": [{ "include": "source.css#rule-list-innards" }] }
+          }
+        },
         { "include": "source.css#rule-list-innards" }
       ]
     },
@@ -1168,6 +1231,22 @@
           ]
         }
       ]
+    },
+    "template-body-code-text": {
+      "name": "meta.template.body.moth",
+      "begin": ":",
+      "beginCaptures": {
+        "0": { "name": "punctuation.separator.template.head-body.moth" }
+      },
+      "end": "(?=\\])",
+      "contentName": "meta.embedded.block.code.text.moth",
+      "patterns": [{ "include": "#plain-listing-brackets" }]
+    },
+    "plain-listing-brackets": {
+      "comment": "Keep inner brackets literal and reserve the outer close for Moth.",
+      "begin": "\\[",
+      "end": "\\]",
+      "patterns": [{ "include": "#plain-listing-brackets" }]
     },
     "template-body-code-generic": {
       "patterns": [
@@ -2259,6 +2338,19 @@
           ]
         },
         {
+          "name": "meta.template.code.text.moth",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"(?:txt|text)\")",
+          "beginCaptures": {
+            "1": { "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth" },
+            "3": { "name": "string.quoted.double.moth" }
+          },
+          "end": "(?=\\])",
+          "patterns": [
+            { "include": "#template-body-code-text" },
+            { "include": "#template-head-patterns" }
+          ]
+        },
+        {
           "name": "meta.template.code.generic.moth",
           "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"[^\"]*\")",
           "beginCaptures": {
@@ -2568,14 +2660,7 @@
             "1": { "name": "punctuation.separator.template.head-body.moth" },
             "2": {
               "name": "meta.template.body.moth meta.embedded.block.code.markdown.moth text.html.markdown",
-              "patterns": [
-                {
-                  "comment": "Set the guest's \\G anchor at the start of the captured body.",
-                  "begin": "(?=.)",
-                  "end": "\\z",
-                  "patterns": [{ "include": "text.html.markdown" }]
-                }
-              ]
+              "patterns": [{ "include": "#bounded-code-markdown" }]
             }
           }
         },
@@ -2591,11 +2676,24 @@
           "contentName": "meta.embedded.block.code.markdown.moth text.html.markdown",
           "patterns": [
             {
+              "comment": "Keep the last paragraph from retaining the template close.",
+              "match": "(?:^|\\G)(?<body>(?:[^\\[\\]\\r\\n]++|\\[\\g<body>\\])+)(?=\\])",
+              "captures": {
+                "1": { "patterns": [{ "include": "#bounded-code-markdown" }] }
+              }
+            },
+            {
               "include": "#embedded-code-markdown"
             }
           ]
         }
       ]
+    },
+    "bounded-code-markdown": {
+      "comment": "Set the guest's \\G anchor so Markdown recognises blocks at the start of the captured body.",
+      "begin": "(?=.)",
+      "end": "\\z",
+      "patterns": [{ "include": "text.html.markdown" }]
     },
     "embedded-code-markdown": {
       "patterns": [
@@ -2654,6 +2752,7 @@
     "template-body-code-toml": {
       "patterns": [
         {
+          "comment": "Try table headers before arrays because both start with '['.",
           "name": "meta.template.body.moth",
           "begin": ":",
           "beginCaptures": {
@@ -2662,33 +2761,31 @@
             }
           },
           "end": "(?=\\])",
-          "contentName": "meta.embedded.block.code.toml.moth source.toml",
+          "contentName": "meta.embedded.block.code.toml.moth source.toml.moth",
           "patterns": [
-            {
-              "include": "#embedded-code-toml"
-            }
+            { "include": "source.toml.moth#table" },
+            { "include": "#embedded-code-toml" },
+            { "include": "source.toml.moth" }
           ]
         }
       ]
     },
     "embedded-code-toml": {
+      "comment": "Keep nested array closes inside TOML so Moth sees only the template close.",
+      "name": "meta.array.toml",
+      "begin": "\\[",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.array.toml" }
+      },
+      "end": "\\]",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.array.toml" }
+      },
       "patterns": [
-        {
-          "name": "meta.embedded.block.code.toml.moth",
-          "begin": "\\[",
-          "end": "\\]",
-          "patterns": [
-            {
-              "include": "#embedded-code-toml"
-            },
-            {
-              "include": "source.toml"
-            }
-          ]
-        },
-        {
-          "include": "source.toml"
-        }
+        { "include": "#embedded-code-toml" },
+        { "match": ",", "name": "punctuation.separator.array.toml" },
+        { "include": "source.toml.moth#comment" },
+        { "include": "source.toml.moth#value" }
       ]
     },
     "template-code-json": {

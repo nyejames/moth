@@ -40,7 +40,20 @@ Moth and MTF leave native line commenting disabled rather than inserting `--` in
 
 If syntax assets fail to load, check the **Moth** Output channel, then rebuild or reinstall the VSIX. A missing root removes Tree-sitter features for that file format but leaves TextMate active. A missing guest leaves the root and other available guests active.
 
-Stock TextMate still has boundaries the semantic provider cannot repair. Inline CSS without a final semicolon, an HTML tag without `>` and a literal Markdown listing that ends a paragraph with `]` can leave the next Moth binding in the guest language. A tag match in `<div[attrs]>` can also absorb the Moth child. Wasm tokens fix colour where their queries have the range, not the native editing language. Stock Code has no TOML TextMate grammar, so TOML highlighting needs semantic tokens. These are activation blockers, not parity claims. See the [pre-activation evidence](../pre-activation-progress.md) for exact witnesses.
+TextMate colours TOML keys and values without semantic highlighting. The template boundary fixes cover these cases:
+
+- An inline `$css "inline"` value without a final semicolon.
+- An unfinished `$html` tag that starts on the closing line, including a quoted attribute with Moth interpolation.
+- Moth interpolation immediately after an HTML tag name, as in `<div[attrs]>`.
+- A plain final paragraph in a multiline `$code "markdown"` listing that ends against `]`.
+
+Semantic highlighting doesn't change the TextMate scopes that native editing commands use. These known cases still keep a guest scope past the closing `]` until a later line closes the guest:
+
+- CSS comments or functions started earlier, such as `/*` or `rgb(`.
+- HTML tags or `<script>` and `<style>` elements started on an earlier line, or an unquoted value such as `class=pre[name]post` that absorbs the interpolation.
+- Literal `$code "html"` and `$code "css"` listings whose last tag or declaration runs into the closing `]`, such as `p { color: red]`.
+- Markdown list, blockquote or indented continuations, or a fence whose closing backticks touch `]`.
+- Unclosed TOML triple strings, or TOML `#` and JavaScript `//` comments before the closing `]`.
 
 ## Provenance
 

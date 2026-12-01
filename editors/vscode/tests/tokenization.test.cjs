@@ -208,7 +208,7 @@ test("implicit MTF Markdown differs from literal Markdown listings", async () =>
     assert.ok(!markdown[32].some(token => token.scopes.includes("comment.line.double-dash.moth")));
 });
 
-test("literal fences load stock guest grammars and balance separately from interpolation", async () => {
+test("literal listings load guest grammars and balance separately from interpolation", async () => {
     const listings = await tokenize("source.mtf", fixture("code-listings.mtf"));
     for (const [line, start, text, leaf, parent] of [
         [1, 23, "42", "constant.numeric.moth", "meta.embedded.block.code.mothlang.moth"],
@@ -219,8 +219,8 @@ test("literal fences load stock guest grammars and balance separately from inter
         [10, 0, "const", "storage.type.js", "meta.embedded.block.code.markdown.moth"],
         [13, 5, "data-nested", "entity.other.attribute-name.html"],
         [14, 0, "]", "punctuation.section.template.end.moth"],
-        // The pinned stock Code distribution contributes no TOML grammar.
-        [15, 14, "enabled = true", "source.toml", "meta.embedded.block.code.toml.moth"],
+        [15, 14, "enabled", "support.type.property-name.toml", "source.toml.moth"],
+        [15, 24, "true", "constant.language.boolean.toml", "meta.embedded.block.code.toml.moth"],
         [17, 16, "ready", "support.type.property-name.json", "meta.embedded.block.code.json.moth"],
         [17, 24, "true", "constant.language.json"],
         [17, 32, "}", "punctuation.definition.dictionary.end.json"],
@@ -237,7 +237,7 @@ test("literal fences load stock guest grammars and balance separately from inter
     ]) {
         assertToken(listings[line - 1], start, text, leaf, parent);
     }
-    for (const [line, start] of [[31, 23], [32, 16], [33, 31], [34, 35]]) {
+    for (const [line, start] of [[32, 16], [33, 31], [34, 35]]) {
         const tokens = listings[line - 1];
         const literal = assertToken(tokens, start, "42", "string.unquoted.code.generic.moth",
             "meta.embedded.block.code.generic.moth");
@@ -255,6 +255,71 @@ test("literal fences load stock guest grammars and balance separately from inter
     assertToken(nestedClose, 0, "]", "meta.embedded.block.code.markdown.moth");
     assertToken(body, 0, "outer", "meta.paragraph.markdown", "meta.embedded.block.code.markdown.moth");
     assertToken(outerClose, 0, "]", "punctuation.section.template.end.moth");
+});
+
+test("plain listing aliases do not use the operand-less generic code presentation", async () => {
+    for (const scope of ["source.moth", "source.mtf"]) {
+        const [txt, text, generic] = await tokenize(scope, ['[$code "txt":[42]]', '[$code "text":[42]]', "[$code:[42]]"]);
+        for (const [tokens, literal] of [[txt, 13], [text, 14]]) {
+            assertToken(tokens, literal, "[", "meta.embedded.block.code.text.moth");
+            assertToken(tokens, literal + 1, "42", "meta.embedded.block.code.text.moth");
+            assertToken(tokens, literal + 3, "]", "meta.embedded.block.code.text.moth");
+            assertToken(tokens, literal + 4, "]", "punctuation.section.template.end.moth");
+        }
+        assertToken(generic, 8, "42", "string.unquoted.code.generic.moth");
+        assertToken(generic, 11, "]", "punctuation.section.template.end.moth");
+    }
+});
+
+test("TOML tables, nested array values and the template close have distinct scopes", async () => {
+    const [, table, matrix, first, second, arrayClose, inline, close, healthy] = await tokenize("source.moth", [
+        '[$code "toml":', "[server]", "matrix = [", "  [1],", "  [true],", "]",
+        "config = { enabled = true }", "]", "healthy = true",
+    ]);
+    assertToken(table, 1, "server", "support.type.property-name.table.toml", "source.toml.moth");
+    assertToken(matrix, 0, "matrix", "support.type.property-name.toml", "source.toml.moth");
+    assertToken(matrix, 9, "[", "punctuation.definition.array.toml", "meta.array.toml");
+    assertToken(first, 2, "[", "punctuation.definition.array.toml", "meta.array.toml");
+    assertToken(first, 3, "1", "constant.numeric.integer.toml", "meta.array.toml");
+    assertToken(first, 5, ",", "punctuation.separator.array.toml", "meta.array.toml");
+    assertToken(second, 3, "true", "constant.language.boolean.toml", "meta.array.toml");
+    assertToken(arrayClose, 0, "]", "punctuation.definition.array.toml", "meta.array.toml");
+    assertToken(inline, 9, "{", "punctuation.definition.table.inline.toml", "meta.table.inline.toml");
+    assertToken(inline, 11, "enabled", "support.type.property-name.toml", "meta.table.inline.toml");
+    assertToken(close, 0, "]", "punctuation.section.template.end.moth");
+    assertToken(healthy, 0, "healthy", "variable.other.moth");
+});
+
+test("inline CSS, HTML templates and Markdown listings leave the template close to Moth", async () => {
+    for (const scope of ["source.moth", "source.mtf"]) {
+        for (const [lines, text, leaf, parent] of [
+            [['[$css "inline": color: red]'], "red", "support.constant.color.w3c-standard-color-name.css"],
+            [['[$css "inline": color: red;]'], "red", "support.constant.color.w3c-standard-color-name.css"],
+            [['[$html:<div data-v="[name]"]'], "name", "variable.other.moth", "meta.embedded.inline.moth"],
+            [['b = [$html:', '<div data-v="[name]"]'], "name", "variable.other.moth", "meta.embedded.inline.moth"],
+            [['[$html:<div data-v="[name]"></div>]'], "name", "variable.other.moth", "meta.embedded.inline.moth"],
+            [['[$code "markdown":', "x]"], "x", "meta.paragraph.markdown"],
+            [['[$code "markdown":', "x", "]"], "x", "meta.paragraph.markdown"],
+            [['[$html:<div[attrs]]'], "attrs", "variable.other.moth", "meta.embedded.inline.moth"],
+            [['[$html:<div[attrs]>]'], "attrs", "variable.other.moth", "meta.embedded.inline.moth"],
+            [['[$html:<div[attrs]></div>]'], "attrs", "variable.other.moth", "meta.embedded.inline.moth"],
+        ]) {
+            const tokens = await tokenize(scope, [...lines, "healthy = true"]);
+            const index = lines.findIndex(line => line.includes(text));
+            assertToken(tokens[index], lines[index].indexOf(text), text, leaf, parent);
+            assertToken(tokens.at(-2), lines.at(-1).length - 1, "]", "punctuation.section.template.end.moth");
+            const healthy = scope === "source.moth"
+                ? assertToken(tokens.at(-1), 0, "healthy", "variable.other.moth")
+                : assertToken(tokens.at(-1), 0, "healthy = true", "meta.paragraph.markdown");
+            assert.ok(!healthy.scopes.includes("meta.template.moth"), lines.join("\n"));
+        }
+    }
+});
+
+test("direct listing heads keep guest styling during an adjacent operand edit", async () => {
+    const [tokens] = await tokenize("source.moth", ['[$code"javascript":const x = 1;]']);
+    assertToken(tokens, 1, "$code", "keyword.control.directive.template.moth", "meta.template.head.moth");
+    assertToken(tokens, 19, "const", "storage.type.js", "meta.embedded.block.code.js.moth");
 });
 
 test("incomplete formatter heads do not start guest content", async () => {

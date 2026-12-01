@@ -88,23 +88,22 @@ async function testStructure(open) {
     assert.equal(key.children[0].name, "flag");
 }
 
-async function testInspection(document, source, mon, raw, probes, inspector) {
+async function testInspection(document, source, mon, raw, guestList, probes, inspector) {
     const observations = [];
     const semanticSetting = vscode.workspace.getConfiguration("editor.semanticHighlighting");
     const workbench = vscode.workspace.getConfiguration("workbench");
-    async function inspect(editor, text, after, type, scope, language, textMateText = text) {
+    async function inspect(editor, text, after, type, scope, language) {
         const position = editor.document.positionAt(offsetOf(editor.document, text, after));
         editor.selection = new vscode.Selection(position, position);
         editor.revealRange(new vscode.Range(position, position));
         await commands.executeCommand("editor.action.inspectTMScopes");
-        const result = await until(inspector.read, data => data && data.text === text &&
-            data["semantic token type"] === type && (!scope || data["textmate scopes"]?.includes(scope)) &&
-            (!language || data.language === language) &&
-            (textMateText === null || (data["textmate token"]?.replace(/ \(\d+\)$/, "") ?? data.text) === textMateText),
-        `${text} (${type ?? 'TextMate only'}, ${scope ?? 'any scope'})`);
+        await until(inspector.read, data => data && data.text === text &&
+            data["semantic token type"] === type && data["textmate scopes"]?.includes(scope) &&
+            data.language === language &&
+            (data["textmate token"]?.replace(/ \(\d+\)$/, "") ?? data.text) === text,
+        `${text} (${type ?? 'TextMate only'}, ${scope})`);
         await commands.executeCommand("editor.action.inspectTMScopes");
         await until(inspector.read, data => data === null, "Inspector closes between native observations");
-        return result;
     }
     for (const [setting, theme, enabled] of [[false, "Dark+", false], [true, "Dark+", true],
         ["configuredByTheme", "Default High Contrast Light", false], ["configuredByTheme", "Dark+", true]]) {
@@ -120,7 +119,19 @@ async function testInspection(document, source, mon, raw, probes, inspector) {
         await inspect(editor, "theme", 'data-theme="pré[', enabled ? "variable" : undefined, "meta.embedded.inline.moth", "moth");
         await inspect(editor, "fix", 'data-theme="pré[theme]', enabled ? "string" : undefined, "string.quoted.double.html", "html");
         await inspect(editor, "color", '[$css "inline": ', enabled ? "property" : undefined, "support.type.property-name.css", "css");
-        observations.push(`Scope inspector: ${setting}, ${theme}: exact Moth/MTF/MON, HTML fragments around the Moth hole and inline CSS`);
+        const listingEditor = await vscode.window.showTextDocument(guestList, { preview: false });
+        await inspect(listingEditor, "enabled", '[$code "toml":', enabled ? "property" : undefined,
+            "support.type.property-name.toml", "moth-toml");
+        await inspect(listingEditor, "true", "enabled = ", enabled ? "keyword" : undefined,
+            "constant.language.boolean.toml", "moth-toml");
+        for (const [probe, guest, after, type, scope, language, beforeClose] of probes) {
+            const probeEditor = await vscode.window.showTextDocument(probe, { preview: false });
+            await inspect(probeEditor, guest, after, enabled ? type : undefined, scope, language);
+            await inspect(probeEditor, "]", beforeClose, enabled ? "operator" : undefined,
+                "punctuation.section.template.end.moth", "moth");
+            await inspect(probeEditor, "healthy", "\n", enabled ? "variable" : undefined, "variable.other.moth", "moth");
+        }
+        observations.push(`Scope inspector: ${setting}, ${theme}: guest boundaries recover to Moth, including adjacent HTML interpolation and TOML scopes`);
     }
     const rawEditor = await vscode.window.showTextDocument(raw, { preview: false });
     await semanticSetting.update("enabled", false, vscode.ConfigurationTarget.Global);
@@ -135,15 +146,6 @@ async function testInspection(document, source, mon, raw, probes, inspector) {
     await commands.executeCommand("editor.action.jumpToBracket");
     const literalClose = raw.positionAt(offsetOf(raw, "}", "[text] "));
     assert.ok(!rawEditor.selection.active.isEqual(literalClose), "raw braces are not a Moth bracket pair");
-    // Semantic syntax tokens recover the Moth binding. The scope inspector also
-    // exposes the stock TextMate guest state that native editor actions still see.
-    await semanticSetting.update("enabled", true, vscode.ConfigurationTarget.Global);
-    for (const [probe, language, scope] of probes) {
-        const editor = await vscode.window.showTextDocument(probe, { preview: false });
-        const leak = await inspect(editor, "healthy", "\n", "variable", scope, language, null);
-        observations.push(`TextMate limit: ${path.basename(probe.fileName)} leaves ${leak.language} at the following Moth binding, ` +
-            `TextMate token=${JSON.stringify(leak["textmate token"] ?? leak.text)}; semantic token=${leak.text}.`);
-    }
     return observations;
 }
 
@@ -180,6 +182,7 @@ async function run() {
         assert.ok(installed, "locally installed development VSIX");
         assert.equal(path.dirname(realpathSync(installed.extensionPath)), path.join(profile, "extensions"),
             "VS Code loaded the VSIX from the private extensions directory");
+        assert.match(readFileSync(path.join(installed.extensionPath, "TOML-LICENSE"), "utf8"), /MIT License/);
         await installed.activate();
         assert.ok(installed.isActive);
         const open = (name, text) => {
@@ -208,11 +211,13 @@ async function run() {
         const raw = await open("raw.moth", "run || {\n    line = [$raw:\n-- ordinary { [text] }\n]\n}\n");
         const probes = [
             [await open("css-final-value.moth", 'body = [$css "inline": color: red]\nhealthy = true\n'),
-                "css", "meta.property-value.css"],
-            [await open("incomplete-tag.moth", 'body = [$html:<div data-v="[name]"]\nhealthy = true\n'),
-                "html", "entity.other.attribute-name.html"],
+                "red", "color: ", "property", "support.constant.color.w3c-standard-color-name.css", "css", "red"],
+            [await open("incomplete-tag.moth", 'body = [$html:\n<div data-v="prefix[name]"]\nhealthy = true\n'),
+                "prefix", 'data-v="', "string", "string.quoted.double.html", "html", 'name]"'],
             [await open("markdown-final-line.moth", 'body = [$code "markdown":\nx]\nhealthy = true\n'),
-                "markdown", "meta.paragraph.markdown"],
+                "x", "\n", undefined, "meta.paragraph.markdown", "markdown", "\nx"],
+            [await open("adjacent-tag.moth", "body = [$html:<div[attrs]>]\nhealthy = true\n"),
+                "attrs", "<div[", "variable", "meta.embedded.inline.moth", "moth", ">"],
         ];
         assert.deepEqual([source.languageId, mixed.languageId, mon.languageId], ["moth", "mtf", "mon"]);
         const sourceTokens = await semantic(source);
@@ -257,7 +262,7 @@ async function run() {
         await testStructure(open);
         await testSourceEditing();
         inspector = await connectInspector(process.env.MOTH_VSCODE_INSPECT_PORT);
-        const observations = await testInspection(reopened, source, mon, raw, probes, inspector);
+        const observations = await testInspection(reopened, source, mon, raw, guestList, probes, inspector);
         writeFileSync(process.env.MOTH_VSCODE_HOST_RECEIPT,
             ["Installed VSIX: all formats, guest highlighting, incremental reopen and structural providers passed.",
                 "Profile isolation: host reported private user data and installed extension paths.",
