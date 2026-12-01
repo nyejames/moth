@@ -59,6 +59,13 @@ pub(super) enum DependencyHighlightState {
     ExpectSelection,
 }
 
+/// Parameter brackets can contain callback signatures at the same delimiter depth.
+/// Remember slot starts so a callback opener differs from a capture's closing pipe.
+pub(super) struct PipeGroup {
+    delimiter_depth: usize,
+    at_parameter_start: bool,
+}
+
 /// One open Moth template in the presentation scanner.
 ///
 /// WHAT: a `[` opens a head at `head_depth`. The first `:` at that same
@@ -99,7 +106,7 @@ impl<'source> CodeScanner<'source> {
                     && frame.head_depth == self.moth_delimiter_depth
                 {
                     frame.in_body = true;
-                    self.in_pipe_group = false;
+                    self.close_moth_pipe_groups_from_depth(self.moth_delimiter_depth);
                     self.dependency_state = DependencyHighlightState::None;
                 }
             }
@@ -114,6 +121,71 @@ impl<'source> CodeScanner<'source> {
     pub(super) fn skip_template_body_text(&mut self) {
         self.index = consume_while(self.bytes, self.index, |byte| !matches!(byte, b'[' | b']'));
         self.expected_word_role = None;
+    }
+
+    pub(super) fn update_moth_pipe_groups(&mut self) {
+        let opens_callback = self.callback_pipe_start.take() == Some(self.index);
+        if self.in_moth_pipe_group() && !opens_callback {
+            self.pipe_groups.pop();
+        } else {
+            self.pipe_groups.push(PipeGroup {
+                delimiter_depth: self.moth_delimiter_depth,
+                at_parameter_start: true,
+            });
+        }
+    }
+
+    fn in_moth_pipe_group(&self) -> bool {
+        self.pipe_groups
+            .last()
+            .is_some_and(|group| group.delimiter_depth == self.moth_delimiter_depth)
+    }
+
+    fn close_moth_pipe_groups_from_depth(&mut self, depth: usize) {
+        while self
+            .pipe_groups
+            .last()
+            .is_some_and(|group| group.delimiter_depth >= depth)
+        {
+            self.pipe_groups.pop();
+        }
+    }
+
+    /// Only a slot's first name can introduce a nested callback signature.
+    /// Look past its pipe to avoid treating `|value| then`, `|value| =>` or a
+    /// guarded pattern capture as another parameter list.
+    fn note_moth_parameter_word(&mut self, class: Option<SourceWordClass>, next: usize) {
+        let Some(group) = self.pipe_groups.last_mut() else {
+            return;
+        };
+        if group.delimiter_depth != self.moth_delimiter_depth || !group.at_parameter_start {
+            return;
+        }
+        group.at_parameter_start = false;
+        let next = self.skip_moth_trivia(next);
+        if class.is_some() || self.bytes.get(next) != Some(&b'|') {
+            return;
+        }
+
+        let after_pipe = self.skip_moth_trivia(next + 1);
+        let opens_parameters = self.bytes.get(after_pipe) == Some(&b'|')
+            || self.next_identifier_start(after_pipe).is_some_and(|start| {
+                let name = &self.source[start..self.word_end(start)];
+                final_moth_word_class(name).is_none()
+            });
+        if opens_parameters {
+            self.callback_pipe_start = Some(next);
+        }
+    }
+
+    fn skip_moth_trivia(&self, mut index: usize) -> usize {
+        loop {
+            index = consume_while(self.bytes, index, |byte| byte.is_ascii_whitespace());
+            if !self.bytes[index..].starts_with(b"--") {
+                return index;
+            }
+            index = consume_while(self.bytes, index, |byte| byte != b'\n');
+        }
     }
 
     /// Returns the byte index just past one identifier word.
@@ -146,8 +218,7 @@ impl<'source> CodeScanner<'source> {
         end
     }
 
-    /// Classifies one Moth word through the shared `moth_lexical` word classes and the
-    /// bounded lexical heuristics.
+    /// Classifies one Moth word using accepted syntax and bounded lexical context.
     pub(super) fn moth_word_role(
         &mut self,
         word: &str,
@@ -157,8 +228,12 @@ impl<'source> CodeScanner<'source> {
             return Some(role);
         }
 
-        if let Some(source_word) = classify_source_word(word) {
-            let role = match source_word.class() {
+        let class = final_moth_word_class(word);
+        let next = consume_while(self.bytes, word_end, |byte| matches!(byte, b' ' | b'\t'));
+        self.note_moth_parameter_word(class, next);
+
+        if let Some(class) = class {
+            let role = match class {
                 SourceWordClass::Keyword => CodeHighlightRole::Keyword,
                 SourceWordClass::WordOperator => CodeHighlightRole::Operator,
                 SourceWordClass::Literal => CodeHighlightRole::Literal,
@@ -167,13 +242,14 @@ impl<'source> CodeScanner<'source> {
 
             // Word-level contract-list transitions.
             match word {
+                "case" | "into" => self.reset_declaration_context(),
                 "type" => {
                     self.generic_declaration = true;
                     self.contract_state = ContractState::None;
                 }
                 "loop" => {
                     // A collection or range loop keeps its source/projection
-                    // unclassified until the header ends at `:` or a newline.
+                    // unclassified until its binding, body or newline boundary.
                     self.loop_header_depth = Some(self.moth_delimiter_depth);
                     self.contract_state = ContractState::None;
                 }
@@ -218,14 +294,6 @@ impl<'source> CodeScanner<'source> {
             }
 
             return Some(role);
-        }
-
-        // The docs show accepted final syntax, not just current parser support.
-        // `memory/declared-regions.mtf` owns `into`; keep this presentation-only
-        // supplement out of the compiler's source-word/reservation inventory.
-        if word == "into" {
-            self.reset_declaration_context();
-            return Some(CodeHighlightRole::Keyword);
         }
 
         // Builtins outside the fixed source-word table share their canonical
@@ -275,12 +343,16 @@ impl<'source> CodeScanner<'source> {
         // declarations even though a binding pipe follows, and identifiers
         // inside `|...|` stay plain.
         self.contract_state = ContractState::None;
-        match self.next_non_horizontal_whitespace_byte(word_end) {
+        match self.bytes.get(next) {
             Some(b'(') => Some(CodeHighlightRole::Function),
-            Some(b'|') if !self.in_pipe_group && self.loop_header_depth.is_none() => {
+            Some(b'|' | b'#')
+                if !self.in_moth_pipe_group()
+                    && self.loop_header_depth.is_none()
+                    && (self.bytes[next] == b'|' || self.bytes[next..].starts_with(b"#|")) =>
+            {
                 Some(CodeHighlightRole::Function)
             }
-            _ if !self.in_pipe_group && self.next_word_is(word_end, "type") => {
+            _ if !self.in_moth_pipe_group() && self.next_word_is(word_end, "type") => {
                 Some(CodeHighlightRole::Function)
             }
             _ => None,
@@ -292,7 +364,7 @@ impl<'source> CodeScanner<'source> {
     ///
     /// Loop-header state is deliberately separate: it must survive nested
     /// delimiters and source-expression operators and ends only at its own
-    /// top-level `|`, header `:` or terminating newline.
+    /// top-level `|`, body `{` or `:`, or terminating newline.
     pub(super) fn reset_declaration_context(&mut self) {
         self.contract_state = ContractState::None;
         self.generic_declaration = false;
@@ -303,16 +375,17 @@ impl<'source> CodeScanner<'source> {
         match self.bytes[self.index] {
             b'(' | b'[' | b'{' => self.moth_delimiter_depth += 1,
             b')' | b']' | b'}' => {
-                self.moth_delimiter_depth = self.moth_delimiter_depth.saturating_sub(1)
+                self.moth_delimiter_depth = self.moth_delimiter_depth.saturating_sub(1);
+                self.close_moth_pipe_groups_from_depth(self.moth_delimiter_depth + 1);
             }
             _ => {}
         }
     }
 
-    /// Ends loop-header context at a pipe or colon at the same nesting depth
+    /// Ends loop-header context at a binding or body at the same nesting depth
     /// as the `loop` keyword.
     ///
-    /// WHY: the binding pipe and the header colon are top-level boundaries;
+    /// WHY: the binding pipe and body opener are top-level boundaries;
     ///      the same byte inside a nested source expression must not end the
     ///      header early.
     pub(super) fn end_loop_header_at_top_level(&mut self) {
@@ -348,6 +421,11 @@ impl<'source> CodeScanner<'source> {
     /// Continues a conformance list after a comma or ends a generic bound list
     /// so the next word can be a new generic parameter.
     pub(super) fn transition_after_comma(&mut self) {
+        if let Some(group) = self.pipe_groups.last_mut()
+            && group.delimiter_depth == self.moth_delimiter_depth
+        {
+            group.at_parameter_start = true;
+        }
         self.contract_state = match self.contract_state {
             ContractState::AfterName(ContractListKind::Conformance) => ContractState::ExpectName {
                 kind: ContractListKind::Conformance,
@@ -652,13 +730,6 @@ impl<'source> CodeScanner<'source> {
                     None
                 }
             }
-            b'.' => {
-                if next(1) == Some(b'.') {
-                    Some(2)
-                } else {
-                    None
-                }
-            }
             b'!' | b'?' | b'&' | b'@' => Some(1),
             _ => None,
         }
@@ -727,6 +798,17 @@ impl<'source> CodeScanner<'source> {
             self.bytes.get(index + 4),
             None | Some(b'a'..=b'z') | Some(b'A'..=b'Z') | Some(b'0'..=b'9') | Some(b'_')
         )
+    }
+}
+
+/// Listings follow accepted syntax ahead of the compiler's grammar cutover.
+/// Keep this delta local so presentation cannot change source-name reservation.
+fn final_moth_word_class(word: &str) -> Option<SourceWordClass> {
+    match word {
+        "case" | "into" => Some(SourceWordClass::Keyword),
+        "async" | "yield" | "checked" => None,
+        "Channel" | "ChannelReader" | "ChannelWriter" => Some(SourceWordClass::BuiltinType),
+        _ => classify_source_word(word).map(|word| word.class()),
     }
 }
 

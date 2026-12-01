@@ -6,6 +6,13 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Pinned rustfmt finds formatting drift in const-value storage
+
+- Found: syntax-highlighting validation, 2026-12-01, on base `687b82548`. Confirmed by `cargo fmt -p moth` with the pinned Rust 1.99.0 toolchain.
+- Where: `src/compiler_frontend/ast/const_values/const_execution/{budget,tests,values}.rs`, `src/compiler_frontend/ast/const_values/{store.rs,tests/store_tests.rs}` and `src/compiler_frontend/synthetic_interface_provenance.rs`.
+- Observed: formatting changes these six otherwise untouched files. The incidental edits were restored to keep the highlighting patch scoped.
+- Follow-up: format these files in their owning change before the broader formatting gate.
+
 ### Function-local constant inserts are rejected before composition
 
 - Resolution: deferred to the [syntax migration bug closure gate](./roadmap/plans/moth-new-syntax-implementation-plan.md#known-bug-report-closure). Validate function-local helpers and retain them for direct composition without runtime lowering. Keep open until verified on the migrated compiler.
