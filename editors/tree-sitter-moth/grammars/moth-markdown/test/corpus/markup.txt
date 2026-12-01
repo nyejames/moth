@@ -1,0 +1,402 @@
+===================
+Heading fragments and list markers
+===================
+
+###### Left[]right @#Café42
+####### Plain
+
+- Parent
+  1. **bold**
+    + More
+  2) *italic*
+    * ***both***
+
+---
+
+(document
+  (heading
+    (heading_marker)
+    (heading_text)
+    (expression_anchor)
+    (heading_text)
+    (section_id))
+  (paragraph
+    (text)
+    (text))
+  (list_item
+    (list_marker)
+    (text))
+  (list_item
+    (list_marker)
+    (text)
+    (strong
+      (strong_delimiter)
+      (emphasis_text)
+      (strong_delimiter)))
+  (list_item
+    (list_marker)
+    (text))
+  (list_item
+    (list_marker)
+    (text)
+    (italic
+      (italic_delimiter)
+      (emphasis_text)
+      (italic_delimiter)))
+  (list_item
+    (list_marker)
+    (text)
+    (strong_italic
+      (strong_italic_delimiter)
+      (emphasis_text)
+      (strong_italic_delimiter))))
+
+===================
+Inline markup across projected anchors
+===================
+
+**left [] right `a``b [] c`**
+**left [ right** and `left [ right`
+*@#marker* and plain*not italic*
+
+---
+
+(document
+  (paragraph
+    (strong
+      (strong_delimiter)
+      (emphasis_text)
+      (expression_anchor)
+      (emphasis_text)
+      (code_span
+        (code_delimiter)
+        (code_text)
+        (expression_anchor)
+        (code_text)
+        (code_delimiter))
+      (strong_delimiter))
+    (text)
+    (text)
+    (opaque_child)
+    (text)
+    (text)
+    (text)
+    (text)
+    (text)
+    (opaque_child)
+    (text)
+    (text)
+    (italic
+      (text)
+      (section_id)
+      (text))
+    (text)
+    (text)
+    (text)
+    (text)))
+
+===================
+References prefer complete labels and remain authored
+===================
+
+@#Δelta_2 @#section (An @#ID-free label) @//absolute (URL)
+@../target
+ (One break) @#empty () @#bad? prefix@#hidden
+@/bad (Label [] part) @/bad (Label [ part)
+@#unclosed (Label
+
+---
+
+(document
+  (paragraph
+    (section_id)
+    (text)
+    (link
+      (link_target)
+      (link_label))
+    (text)
+    (link
+      (link_target)
+      (link_label))
+    (link
+      (link_target)
+      (link_label))
+    (text)
+    (text)
+    (text)
+    (text)
+    (text)
+    (text)
+    (text)
+    (expression_anchor)
+    (text)
+    (text)
+    (text)
+    (opaque_child)
+    (text)
+    (text)
+    (text)))
+
+===================
+Unsupported markup is text
+===================
+
+[](./not-a-moth-link) <b>HTML</b> -- text | a | b |
+```
+`` and ``repeated`` and `unclosed
+multiline` is also plain.
+
+---
+
+(document
+  (paragraph
+    (expression_anchor)
+    (text)
+    (text)
+    (text)
+    (text)
+    (text)
+    (text)
+    (text)
+    (text)
+    (text)
+    (text)
+    (text)
+    (text)
+    (text)))
+
+===================
+Unclosed emphasis falls back without hiding section IDs
+===================
+
+*@#
+
+**@#good
+
+***@#bad?
+
+One **unclosed
+# Next
+
+---
+
+(document
+  (paragraph
+    (text)
+    (text))
+  (paragraph
+    (text)
+    (section_id))
+  (paragraph
+    (text)
+    (text))
+  (paragraph
+    (text)
+    (text)
+    (text))
+  (heading
+    (heading_marker)
+    (heading_text)))
+
+===================
+First open emphasis owns shorter runs and empty markers stay unstyled
+===================
+
+**outer *one* *two* tail**
+
+*@#id *
+
+**@#two
+ **
+
+**left [ right *new* tail**
+
+---
+
+(document
+  (paragraph
+    (strong
+      (strong_delimiter)
+      (emphasis_text)
+      (emphasis_text)
+      (emphasis_text)
+      (emphasis_text)
+      (emphasis_text)
+      (emphasis_text)
+      (emphasis_text)
+      (emphasis_text)
+      (emphasis_text)
+      (strong_delimiter)))
+  (paragraph
+    (italic
+      (text)
+      (section_id)
+      (text)
+      (text)))
+  (paragraph
+    (strong
+      (text)
+      (section_id)
+      (text)
+      (text)
+      (text)))
+  (paragraph
+    (text)
+    (text)
+    (opaque_child)
+    (text)
+    (italic
+      (italic_delimiter)
+      (emphasis_text)
+      (italic_delimiter))
+    (text)
+    (text)))
+
+===================
+List inline content trims leading Unicode whitespace
+===================
+
+-  @#𐥀
+-  *italic*
+   @/route (Good)
+  Inline @#not-separate
+
+---
+
+(document
+  (list_item
+    (list_marker)
+    (text)
+    (section_id))
+  (list_item
+    (list_marker)
+    (text)
+    (italic
+      (italic_delimiter)
+      (emphasis_text)
+      (italic_delimiter))
+    (text)
+    (link
+      (link_target)
+      (link_label))
+    (text)))
+
+===================
+Unclosed label does not suppress a later label beyond a barrier
+===================
+
+@#missing ( @#bare
+
+@#empty () @/empty () @/real (Yes)
+
+@/missing ( `[]` @/real (Yes)
+
+@/missing ( [ @/real (Yes)
+
+---
+
+(document
+  (paragraph
+    (text)
+    (text)
+    (section_id))
+  (paragraph
+    (text)
+    (text)
+    (text)
+    (text)
+    (link
+      (link_target)
+      (link_label)))
+  (paragraph
+    (text)
+    (text)
+    (code_span
+      (code_delimiter)
+      (expression_anchor)
+      (code_delimiter))
+    (text)
+    (link
+      (link_target)
+      (link_label)))
+  (paragraph
+    (text)
+    (text)
+    (opaque_child)
+    (text)
+    (link
+      (link_target)
+      (link_label))))
+
+===================
+Pending emphasis follows marker separator consumption
+===================
+
+**@#id *new* **
+
+A *@#id  *word*
+
+---
+
+(document
+  (paragraph
+    (text)
+    (section_id)
+    (text)
+    (italic
+      (italic_delimiter)
+      (emphasis_text)
+      (italic_delimiter))
+    (text)
+    (text))
+  (paragraph
+    (text)
+    (text)
+    (section_id)
+    (text)
+    (text)
+    (italic
+      (italic_delimiter)
+      (emphasis_text)
+      (italic_delimiter))))
+
+===================
+Unicode list gaps bound or complete link labels
+===================
+
+@/route (Label
+1) tail
+
+@/route (Label
+1)​tail
+
+- @#id
+   (Label)
+
+- @#id (Not a link)
+
+---
+
+(document
+  (paragraph
+    (text)
+    (text))
+  (list_item
+    (list_marker)
+    (text))
+  (paragraph
+    (link
+      (link_target)
+      (link_label))
+    (text))
+  (list_item
+    (list_marker)
+    (text)
+    (link
+      (link_target)
+      (link_label)))
+  (list_item
+    (list_marker)
+    (text)
+    (section_id)
+    (text)))

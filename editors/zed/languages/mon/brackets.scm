@@ -1,0 +1,6 @@
+(arguments "(" @open ")" @close)
+(record "(" @open ")" @close)
+(sequence "[" @open "]" @close)
+(map "[" @open "]" @close)
+((string "\"" @open "\"" @close) (#set! rainbow.exclude))
+((character "'" @open "'" @close) (#set! rainbow.exclude))

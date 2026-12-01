@@ -1,0 +1,129 @@
+==================
+Unicode labels and lossless numeric categories
+==================
+λ² = -1_000,
+𐐀٣ = [-0.5, -1e+6, 1.0e-21, 18446744073709551615],
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (number))
+    (record_field (identifier) (field_separator) (sequence (float) (float) (float) (number)))))
+
+==================
+Literal words and tolerant label spelling
+==================
+async = true, checked = false, yield = none, _Config = "config",
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (boolean))
+    (record_field (identifier) (field_separator) (boolean))
+    (record_field (identifier) (field_separator) (none))
+    (record_field (identifier) (field_separator) (string))))
+
+==================
+Nonliteral words do not become MON values
+==================
+bad = [trueish, False, None], next = true,
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (sequence (ERROR (identifier) (identifier) (identifier))))
+    (record_field (identifier) (field_separator) (boolean))))
+
+==================
+Quoted text admits raw LF and CR
+==================
+text = -- outside
+ "-- first
+second
+thirdlast -- inside \n-- after escape \" \\ \r \t",
+raw = '🦋', space = ' ', quote = '\'',
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (comment)
+      (string (escape_sequence) (escape_sequence) (escape_sequence) (escape_sequence) (escape_sequence)))
+    (record_field (identifier) (field_separator) (character))
+    (record_field (identifier) (field_separator) (character))
+    (record_field (identifier) (field_separator) (character (escape_sequence)))))
+
+==================
+Unicode escape syntax only (scalar checks belong to the codec)
+==================
+letter = '\u{1f98B}', text = "\u{A}\u{D800}\u{110000}",
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (character (unicode_escape)))
+    (record_field (identifier) (field_separator) (string (unicode_escape) (unicode_escape) (unicode_escape)))))
+
+==================
+Unknown MON string escape recovers at its delimiter
+==================
+bad = ["a\x41z", true], next = false,
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator)
+      (sequence (string (ERROR (UNEXPECTED 'x') (identifier))) (boolean)))
+    (record_field (identifier) (field_separator) (boolean))))
+
+==================
+MON raw newline cannot follow an escape backslash
+==================
+bad = "first\
+last", next = true,
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator)
+      (string (ERROR (UNEXPECTED '\n') (identifier))))
+    (record_field (identifier) (field_separator) (boolean))))
+
+==================
+MON numbers reject noncanonical signs digits exponents and separators
+==================
+bad = [- 12, ٣, +5, 1E3, 1__2], next = true,
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator)
+      (sequence
+        (ERROR (UNEXPECTED ' ')) (number)
+        (ERROR (UNEXPECTED 1635) (UNEXPECTED '+')) (number)
+        (number) (ERROR (identifier))
+        (number) (ERROR (identifier))))
+    (record_field (identifier) (field_separator) (boolean))))
+
+==================
+MON Unicode escape braces must enclose hex digits
+==================
+bad = ["\u{}", true], next = false,
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator)
+      (sequence (string (ERROR (UNEXPECTED '}'))) (boolean)))
+    (record_field (identifier) (field_separator) (boolean))))
+
+==================
+Malformed raw Char leaves following fields intact
+==================
+bad = 'x ', next = true, after = false
+---
+
+(document
+  (ERROR (identifier) (field_separator) (UNEXPECTED ''') (identifier) (UNEXPECTED '''))
+  (record_fields
+    (record_field (identifier) (field_separator) (boolean))
+    (record_field (identifier) (field_separator) (boolean))))

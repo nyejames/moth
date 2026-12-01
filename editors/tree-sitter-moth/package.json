@@ -1,0 +1,28 @@
+{
+  "name": "tree-sitter-moth-workspace",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Moth editor grammar development (unpublished)",
+  "engines": {
+    "node": ">=24.21.0 <25"
+  },
+  "scripts": {
+    "generate": "node scripts/grammar.cjs generate",
+    "test": "node scripts/grammar.cjs test",
+    "build:native": "node scripts/build.cjs native",
+    "build:wasm": "node scripts/build.cjs wasm",
+    "test:lexical": "node --test tests/lexical.test.cjs",
+    "test:scanner": "node --test tests/scanner-parity.test.cjs",
+    "test:markdown": "node --test tests/markdown.test.cjs",
+    "test:runtime": "node --test tests/guest-runtime.test.cjs",
+    "validate": "npm run test:lexical && npm run generate && npm test && node --test tests/runner.test.cjs tests/captures.test.cjs tests/queries.test.cjs",
+    "validate:wasm": "npm run test:scanner && npm run test:markdown"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "0.25.10",
+    "web-tree-sitter": "0.25.10"
+  },
+  "allowScripts": {
+    "tree-sitter-cli@0.25.10": true
+  }
+}
