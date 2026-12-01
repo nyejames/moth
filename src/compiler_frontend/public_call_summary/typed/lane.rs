@@ -15,19 +15,38 @@ use super::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 #[cfg(feature = "benchmark_counters")]
-use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
+use crate::compiler_frontend::instrumentation::{
+    FrontendCounter, add_frontend_counter, increment_frontend_counter,
+};
+#[cfg(feature = "detailed_timers")]
+use crate::timing::{PipelineTimingGuardAttributed, TimingContext, TimingMetric};
+#[cfg(all(test, feature = "benchmark_counters", feature = "timers"))]
+use rustc_hash::FxHashSet;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet, hash_map::Entry};
+use std::hash::BuildHasher;
+use std::sync::{Arc, Weak};
 
 #[cfg(test)]
 #[path = "tests/lane_normalisation.rs"]
 mod normalisation_tests;
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Component {
     pub support: SupportId,
     pub alternatives: Vec<Post>,
+}
+
+impl Component {
+    fn normalise_alternatives(&mut self) {
+        self.alternatives.sort_unstable();
+        self.alternatives.dedup();
+    }
+
+    fn preserves_only(&self) -> bool {
+        self.alternatives.as_slice() == [Post::default()]
+    }
 }
 
 /// Omission of a support in a reachable product denotes its identity
@@ -36,6 +55,7 @@ pub(crate) struct Component {
 pub(crate) struct Product(Option<Arc<[Component]>>);
 
 impl Product {
+    #[cfg(test)]
     pub(crate) fn new(mut components: Vec<Component>) -> Option<Self> {
         components.sort_unstable_by_key(|component| component.support);
         if !strictly_sorted(components.iter().map(|component| component.support)) {
@@ -45,11 +65,43 @@ impl Product {
             if component.alternatives.is_empty() {
                 return None;
             }
-            component.alternatives.sort_unstable();
-            component.alternatives.dedup();
+            component.normalise_alternatives();
         }
-        components.retain(|component| component.alternatives.as_slice() != [Post::default()]);
+        components.retain(|component| !component.preserves_only());
         Some(Self::from_sorted(components))
+    }
+
+    /// Owned row buffers, excluding deeper dependencies and shared metadata.
+    #[cfg(all(test, feature = "benchmark_counters", feature = "timers"))]
+    fn row_buffer_bytes(components: &[Component]) -> usize {
+        fn buffer_bytes<T>(rows: &Vec<T>) -> usize {
+            rows.capacity() * std::mem::size_of::<T>()
+        }
+
+        let mut bytes = 2 * std::mem::size_of::<usize>() + std::mem::size_of_val(components);
+        for component in components {
+            bytes += buffer_bytes(&component.alternatives);
+            for post in &component.alternatives {
+                bytes += buffer_bytes(&post.bindings)
+                    + buffer_bytes(&post.cells)
+                    + buffer_bytes(&post.families)
+                    + buffer_bytes(&post.results)
+                    + buffer_bytes(&post.retained);
+                for (_, edit) in &post.cells {
+                    let (super::CellPost::Replace(rows) | super::CellPost::WeakJoin(rows)) = edit;
+                    bytes += buffer_bytes(rows);
+                }
+                for (_, edit) in &post.families {
+                    let (super::FamilyPost::Extend(rows) | super::FamilyPost::ReplaceAll(rows)) =
+                        edit;
+                    bytes += buffer_bytes(rows);
+                }
+                if let super::Coverage::Unresolved(rows) = &post.coverage {
+                    bytes += buffer_bytes(rows);
+                }
+            }
+        }
+        bytes
     }
 
     pub(crate) fn components(&self) -> &[Component] {
@@ -58,6 +110,10 @@ impl Product {
 
     fn from_sorted(components: Vec<Component>) -> Self {
         Self((!components.is_empty()).then(|| Arc::from(components)))
+    }
+
+    fn downgrade(&self) -> Weak<[Component]> {
+        Arc::downgrade(self.0.as_ref().expect("nonempty product"))
     }
 
     fn contains(&self, lower: &Self) -> bool {
@@ -109,7 +165,21 @@ impl Product {
             .then(|| Self::from_sorted(components))
     }
 
+    #[cfg(test)]
     fn union(&self, other: &Self) -> Self {
+        Self::from_sorted(self.union_components::<false>(other, &mut SnapshotWork::default()))
+    }
+
+    fn union_components<const SNAPSHOT: bool>(
+        &self,
+        other: &Self,
+        work: &mut SnapshotWork,
+    ) -> Vec<Component> {
+        work.add::<SNAPSHOT>(SnapshotEvent::ProductMerges, 1);
+        let preserve = |component: &Component, work: &mut SnapshotWork| {
+            work.add::<SNAPSHOT>(SnapshotEvent::PostClones, component.alternatives.len());
+            with_preserve(component)
+        };
         let mut left = self.components().iter().peekable();
         let mut right = other.components().iter().peekable();
         let mut components =
@@ -120,18 +190,21 @@ impl Product {
                 let a = left.next().expect("peeked component");
                 let b = right.next().expect("peeked component");
                 let alternatives = join_alternatives(&a.alternatives, &b.alternatives);
+                work.add::<SNAPSHOT>(SnapshotEvent::PostClones, alternatives.len());
                 Some(Component {
                     support: a.support,
                     alternatives,
                 })
             }
-            (Some(a), Some(b)) if a.support < b.support => left.next().map(with_preserve),
-            (Some(_), None) => left.next().map(with_preserve),
-            _ => right.next().map(with_preserve),
+            (Some(a), Some(b)) if a.support < b.support => {
+                left.next().map(|component| preserve(component, work))
+            }
+            (Some(_), None) => left.next().map(|component| preserve(component, work)),
+            _ => right.next().map(|component| preserve(component, work)),
         } {
             components.push(next);
         }
-        Self::from_sorted(components)
+        components
     }
 }
 
@@ -210,6 +283,25 @@ impl PartialOrd for ReachPrefix {
 
 impl Lane {
     pub(crate) fn guarded(guard: Guard, product: Product) -> Self {
+        Self::normalise_guarded::<false>(guard, product, &mut SnapshotWork::default()).0
+    }
+
+    fn normalise_guarded<const SNAPSHOT: bool>(
+        guard: Guard,
+        product: Product,
+        work: &mut SnapshotWork,
+    ) -> (Self, usize) {
+        let raw = Self::raw_guarded(guard, product);
+        #[cfg(test)]
+        if !SNAPSHOT && normalisation_tests::use_legacy_walk() {
+            return (normalisation_tests::legacy_union(&raw, &Self::Bottom), 0);
+        }
+        let mut join = FlatJoin::<SNAPSHOT>::new(work);
+        let lane = join.run(&raw, &Self::Bottom, None);
+        (lane, join.shared.len())
+    }
+
+    fn raw_guarded(guard: Guard, product: Product) -> Self {
         let mut lane = Self::Returning(product);
         for (predicate, truth) in guard.0.into_iter().rev() {
             let (no, yes) = if truth {
@@ -219,7 +311,102 @@ impl Lane {
             };
             lane = Self::Decision(Arc::new(Decision { predicate, no, yes }));
         }
-        lane.union(&Self::Bottom)
+        lane
+    }
+
+    /// Decision IDs are assigned by the first no/yes walk across all factors.
+    #[cfg(test)]
+    pub(crate) fn snapshot_graph_for_test(&self) -> String {
+        let mut graph = String::new();
+        self.inspect_snapshot_for_test(Some(&mut graph));
+        graph
+    }
+
+    #[cfg(test)]
+    pub(crate) fn snapshot_size_for_test(&self) -> [usize; 3] {
+        self.inspect_snapshot_for_test(None)
+    }
+
+    #[cfg(test)]
+    fn inspect_snapshot_for_test(&self, mut graph: Option<&mut String>) -> [usize; 3] {
+        use std::fmt::Write;
+
+        fn visit(
+            lane: &Lane,
+            seen: &mut FxHashMap<*const Decision, usize>,
+            graph: &mut Option<&mut String>,
+            posts: &mut usize,
+        ) {
+            match lane {
+                Lane::Bottom => {
+                    if let Some(graph) = graph {
+                        graph.push('B');
+                    }
+                }
+                Lane::Returning(product) => {
+                    *posts += product
+                        .components()
+                        .iter()
+                        .map(|row| row.alternatives.len())
+                        .sum::<usize>();
+                    if let Some(graph) = graph {
+                        write!(graph, "R{product:?}").unwrap();
+                    }
+                }
+                Lane::Decision(decision) => {
+                    let next_id = seen.len();
+                    let id = *seen.entry(Arc::as_ptr(decision)).or_insert(next_id);
+                    if let Some(graph) = graph {
+                        write!(graph, "D{id}").unwrap();
+                    }
+                    if id == next_id {
+                        if let Some(graph) = graph {
+                            write!(graph, "({:?}:", decision.predicate).unwrap();
+                        }
+                        visit(&decision.no, seen, graph, posts);
+                        if let Some(graph) = graph {
+                            graph.push(',');
+                        }
+                        visit(&decision.yes, seen, graph, posts);
+                        if let Some(graph) = graph {
+                            graph.push(')');
+                        }
+                    }
+                }
+                Lane::Conjunction(factors) => {
+                    if let Some(graph) = graph {
+                        graph.push_str("C[");
+                    }
+                    for factor in factors.0.iter() {
+                        visit(factor, seen, graph, posts);
+                        if let Some(graph) = graph {
+                            graph.push(',');
+                        }
+                    }
+                    if let Some(graph) = graph {
+                        graph.push(']');
+                    }
+                }
+                Lane::ReachPrefix(prefix) => {
+                    if let Some(graph) = graph {
+                        graph.push_str("P[");
+                    }
+                    visit(&prefix.next, seen, graph, posts);
+                    if let Some(graph) = graph {
+                        graph.push(',');
+                    }
+                    visit(&prefix.earlier, seen, graph, posts);
+                    if let Some(graph) = graph {
+                        graph.push(']');
+                    }
+                }
+            }
+        }
+
+        let mut seen = FxHashMap::default();
+        let mut posts = 0;
+        visit(self, &mut seen, &mut graph, &mut posts);
+        [seen.len(), seen.len() * 2, posts]
     }
 
     #[cfg(test)]
@@ -466,12 +653,7 @@ impl Lane {
         if normalisation_tests::use_legacy_walk() {
             return normalisation_tests::legacy_union(self, other);
         }
-        join_lanes(
-            self,
-            other,
-            &mut GuardFacts::default(),
-            &mut BTreeSet::new(),
-        )
+        FlatJoin::<false>::new(&mut SnapshotWork::default()).run(self, other, None)
     }
 
     pub(crate) fn compose_supports(mut lanes: Vec<Self>) -> Self {
@@ -882,17 +1064,666 @@ fn structural_reach_requires_both_guard_arms_to_agree() {
     assert_eq!(Lane::Bottom.structural_reach(), Some(false));
 }
 
-fn join_lanes(
+#[derive(Clone, Copy)]
+enum SnapshotEvent {
+    Singletons,
+    Insertions,
+    RootSkips,
+    SubtreeSkips,
+    BlockedSkips,
+    JoinVisits,
+    ArmChecks,
+    ArmVisits,
+    FactQueries,
+    TrailExtensions,
+    ProductMerges,
+    PostClones,
+    InternProbes,
+    InternedDecisions,
+    #[cfg(feature = "benchmark_counters")]
+    PeakJoinRows,
+    FinishVisits,
+    FinishReused,
+    FinishRebuilt,
+    FinishScratchRows,
+}
+
+#[derive(Default)]
+struct SnapshotWork {
+    #[cfg(feature = "benchmark_counters")]
+    counts: [usize; SnapshotEvent::FinishScratchRows as usize + 1],
+}
+
+impl SnapshotWork {
+    #[inline]
+    fn add<const SNAPSHOT: bool>(&mut self, event: SnapshotEvent, count: usize) {
+        #[cfg(feature = "benchmark_counters")]
+        if SNAPSHOT {
+            self.counts[event as usize] += count;
+        }
+        #[cfg(not(feature = "benchmark_counters"))]
+        let _ = (event, count);
+    }
+
+    fn record(self) {
+        #[cfg(feature = "benchmark_counters")]
+        {
+            use FrontendCounter::*;
+            for (counter, count) in [
+                BorrowSnapshotSingletons,
+                BorrowSnapshotInsertions,
+                BorrowSnapshotRootSkips,
+                BorrowSnapshotSubtreeSkips,
+                BorrowSnapshotBlockedSkips,
+                BorrowSnapshotJoinVisits,
+                BorrowSnapshotArmChecks,
+                BorrowSnapshotArmVisits,
+                BorrowSnapshotFactQueries,
+                BorrowSnapshotTrailExtensions,
+                BorrowSnapshotProductMerges,
+                BorrowSnapshotPostClones,
+                BorrowSnapshotInternProbes,
+                BorrowSnapshotInternedDecisions,
+                BorrowSnapshotPeakJoinRows,
+                BorrowSnapshotFinishVisits,
+                BorrowSnapshotFinishReused,
+                BorrowSnapshotFinishRebuilt,
+                BorrowSnapshotFinishScratchRows,
+            ]
+            .into_iter()
+            .zip(self.counts)
+            {
+                if count != 0 {
+                    add_frontend_counter(counter, count);
+                }
+            }
+        }
+    }
+}
+
+enum SnapshotRows {
+    Singleton(Component),
+    Owned(Vec<Component>),
+    #[cfg(test)]
+    Shared(Product),
+}
+
+impl SnapshotRows {
+    fn components(&self) -> &[Component] {
+        match self {
+            Self::Singleton(component) => std::slice::from_ref(component),
+            Self::Owned(components) => components,
+            #[cfg(test)]
+            Self::Shared(product) => product.components(),
+        }
+    }
+
+    fn into_product(self) -> Product {
+        match self {
+            Self::Singleton(component) => Product(Some(Arc::from([component]))),
+            Self::Owned(components) => Product::from_sorted(components),
+            #[cfg(test)]
+            Self::Shared(product) => product,
+        }
+    }
+}
+
+enum ProductBucket {
+    One(Weak<[Component]>),
+    Collision(Vec<Weak<[Component]>>),
+}
+
+impl ProductBucket {
+    fn lookup(&self, components: &[Component]) -> Option<Product> {
+        let candidates = match self {
+            Self::One(first) => std::slice::from_ref(first),
+            Self::Collision(candidates) => candidates,
+        };
+        candidates.iter().filter_map(Weak::upgrade).find_map(|row| {
+            (std::ptr::eq(row.as_ref(), components) || row.as_ref() == components)
+                .then_some(Product(Some(row)))
+        })
+    }
+
+    fn insert(&mut self, product: Weak<[Component]>) {
+        match self {
+            Self::One(first) if first.strong_count() == 0 => *first = product,
+            Self::One(first) => *self = Self::Collision(vec![first.clone(), product]),
+            Self::Collision(candidates) => {
+                if let Some(dead) = candidates.iter_mut().find(|row| row.strong_count() == 0) {
+                    *dead = product;
+                } else {
+                    candidates.push(product);
+                }
+            }
+        }
+    }
+}
+
+const PRODUCT_PRUNE_FLOOR: usize = 32;
+
+/// One weak index per outcome. Hits use whole-product equality, and expired
+/// rows never keep posts or their buffers live. No sweep hashes old products.
+struct SnapshotProducts {
+    index: FxHashMap<u64, ProductBucket>,
+    registrations_left: usize,
+}
+
+impl Default for SnapshotProducts {
+    fn default() -> Self {
+        Self {
+            index: FxHashMap::default(),
+            registrations_left: PRODUCT_PRUNE_FLOOR,
+        }
+    }
+}
+
+impl SnapshotProducts {
+    fn intern(&mut self, rows: SnapshotRows) -> Product {
+        let components = rows.components();
+        if components.is_empty() {
+            return Product::default();
+        }
+        #[cfg(all(test, feature = "benchmark_counters", feature = "timers"))]
+        update_snapshot_root_peak(|peak| {
+            peak.hashed_posts += components
+                .iter()
+                .map(|row| row.alternatives.len())
+                .sum::<usize>();
+        });
+        let hash = FxBuildHasher.hash_one(components);
+        let product = match self.index.entry(hash) {
+            Entry::Occupied(mut entry) => {
+                if let Some(hit) = entry.get().lookup(components) {
+                    return hit;
+                }
+                let product = rows.into_product();
+                entry.get_mut().insert(product.downgrade());
+                product
+            }
+            Entry::Vacant(entry) => {
+                let product = rows.into_product();
+                entry.insert(ProductBucket::One(product.downgrade()));
+                product
+            }
+        };
+        // Charge a metadata scan to new registrations since the previous scan.
+        // This also reclaims the inline allocations held by expired weak rows.
+        self.registrations_left -= 1;
+        if self.registrations_left == 0 {
+            self.prune();
+        }
+        product
+    }
+
+    #[cold]
+    fn prune(&mut self) {
+        self.index.retain(|_, entry| match entry {
+            ProductBucket::One(row) => row.strong_count() != 0,
+            ProductBucket::Collision(rows) => {
+                rows.retain(|row| row.strong_count() != 0);
+                !rows.is_empty()
+            }
+        });
+        self.registrations_left = self.index.len().max(PRODUCT_PRUNE_FLOOR);
+        // HashMap::retain walks capacity, not length. Do not keep paying for
+        // a previous peak after most of its rows have died.
+        if self.index.capacity() > self.registrations_left.saturating_mul(4) {
+            self.index.shrink_to(self.registrations_left);
+        }
+    }
+}
+
+/// A left fold for one snapshot support/outcome. Only `finish` exposes its
+/// lane, since skipped and newly interned decisions can temporarily coincide.
+#[derive(Default)]
+pub(crate) struct SnapshotLane {
+    root: Lane,
+    needs_sharing: bool,
+    products: SnapshotProducts,
+    new_decisions_since_sweep: usize,
+    last_compacted_decisions: usize,
+    reachable_decisions_upper: usize,
+    insertion_visits: usize,
+    work: SnapshotWork,
+    #[cfg(feature = "detailed_timers")]
+    timing: Option<SnapshotTiming>,
+}
+
+#[cfg(feature = "detailed_timers")]
+#[derive(Clone, Copy)]
+pub(crate) struct SnapshotTiming {
+    pub(crate) context: Option<TimingContext>,
+    pub(crate) singleton: TimingMetric,
+    pub(crate) insertion: TimingMetric,
+    pub(crate) sharing: TimingMetric,
+}
+
+#[cfg(feature = "detailed_timers")]
+impl SnapshotTiming {
+    fn start(self, metric: TimingMetric) -> PipelineTimingGuardAttributed {
+        PipelineTimingGuardAttributed::new(metric, || self.context)
+    }
+}
+
+impl SnapshotLane {
+    #[cfg(feature = "detailed_timers")]
+    pub(crate) fn with_timing(timing: Option<SnapshotTiming>) -> Self {
+        Self {
+            timing,
+            ..Self::default()
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push(&mut self, guard: Guard, product: Product) {
+        self.push_term(|| (guard, SnapshotRows::Shared(product)));
+    }
+
+    pub(crate) fn push_with(&mut self, term: impl FnOnce() -> (Guard, Component)) {
+        self.push_term(|| {
+            let (guard, mut component) = term();
+            assert!(!component.alternatives.is_empty(), "one projected support");
+            component.normalise_alternatives();
+            let rows = if component.preserves_only() {
+                SnapshotRows::Owned(Vec::new())
+            } else {
+                SnapshotRows::Singleton(component)
+            };
+            (guard, rows)
+        });
+    }
+
+    fn push_term(&mut self, term: impl FnOnce() -> (Guard, SnapshotRows)) {
+        #[cfg(feature = "detailed_timers")]
+        let singleton = self.timing.map(|timing| timing.start(timing.singleton));
+        let (guard, rows) = term();
+        // Keep the existing M3.1 walker comparison separate from M3.2.
+        #[cfg(test)]
+        if normalisation_tests::measuring_walk() {
+            self.root = self.root.union(&Lane::guarded(guard, rows.into_product()));
+            return;
+        }
+
+        self.work.add::<true>(SnapshotEvent::Singletons, 1);
+        self.work.add::<true>(SnapshotEvent::Insertions, 1);
+        #[cfg(test)]
+        let reference = REFERENCE_SNAPSHOT_FOLD.get();
+        #[cfg(not(test))]
+        let reference = false;
+        let product = if reference {
+            rows.into_product()
+        } else {
+            self.products.intern(rows)
+        };
+        let (row, singleton_decisions) =
+            Lane::normalise_guarded::<true>(guard, product, &mut self.work);
+        #[cfg(feature = "detailed_timers")]
+        drop(singleton);
+        #[cfg(feature = "detailed_timers")]
+        let insertion = self.timing.map(|timing| timing.start(timing.insertion));
+        #[cfg(test)]
+        if reference {
+            self.root = FlatJoin::<true>::new(&mut self.work).run(&self.root, &row, None);
+            #[cfg(feature = "detailed_timers")]
+            drop(insertion);
+            #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+            observe_snapshot_root(&self.root);
+            return;
+        }
+        if matches!(self.root, Lane::Bottom) {
+            self.work.add::<true>(SnapshotEvent::RootSkips, 1);
+            self.root = row;
+            self.reachable_decisions_upper = singleton_decisions;
+            #[cfg(feature = "detailed_timers")]
+            drop(insertion);
+            #[cfg(all(test, feature = "benchmark_counters", feature = "timers"))]
+            observe_snapshot_root(&self.root);
+            return;
+        }
+        let mut join = FlatJoin::<true>::new(&mut self.work);
+        join.products = Some(&mut self.products);
+        self.root = join.run(&self.root, &row, Some(true));
+        // A full join has interned every surviving decision. Only a skipped
+        // subtree in a decision result can keep an older copy alive.
+        self.needs_sharing = join.skipped_decision
+            && matches!(self.root, Lane::Decision(_))
+            && (self.needs_sharing || !join.shared.is_empty());
+        let new_decisions = join.shared.len();
+        self.reachable_decisions_upper = if !matches!(self.root, Lane::Decision(_)) {
+            0
+        } else if join.skipped_decision {
+            self.reachable_decisions_upper.saturating_add(new_decisions)
+        } else {
+            new_decisions
+        };
+        let visits = join.visits;
+        drop(join);
+        drop(row);
+        #[cfg(feature = "detailed_timers")]
+        drop(insertion);
+        #[cfg(all(test, feature = "benchmark_counters", feature = "timers"))]
+        observe_snapshot_root(&self.root);
+        if !self.needs_sharing {
+            self.new_decisions_since_sweep = 0;
+            self.insertion_visits = 0;
+            return;
+        }
+
+        // Only skipped decisions can retain duplicate allocations. Count
+        // newly interned decisions conservatively to bound their growth.
+        self.new_decisions_since_sweep += new_decisions;
+        self.insertion_visits += visits;
+        // A sweep reads only decisions and their child identities. Charge the
+        // whole walk against recent insertion visits, not untouched arms.
+        if self.new_decisions_since_sweep >= (self.last_compacted_decisions / 4).max(16)
+            && self.insertion_visits >= self.reachable_decisions_upper.div_ceil(2)
+        {
+            #[cfg(all(test, feature = "benchmark_counters", feature = "timers"))]
+            update_snapshot_root_peak(|peak| peak.compactions += 1);
+            self.restore_sharing();
+        }
+    }
+
+    fn restore_sharing(&mut self) {
+        self.needs_sharing = false;
+        self.new_decisions_since_sweep = 0;
+        self.insertion_visits = 0;
+        if let Lane::Decision(root) = &self.root {
+            #[cfg(feature = "detailed_timers")]
+            let _sharing = self.timing.map(|timing| timing.start(timing.sharing));
+            let (root, decisions) = finish_sharing(root, &mut self.work);
+            self.root = root;
+            self.reachable_decisions_upper = decisions;
+            self.last_compacted_decisions = decisions;
+        }
+    }
+
+    pub(crate) fn finish(mut self) -> Lane {
+        if self.needs_sharing {
+            self.restore_sharing();
+        }
+        self.work.record();
+        self.root
+    }
+}
+
+#[cfg(all(test, feature = "benchmark_counters", feature = "timers"))]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SnapshotRootPeak {
+    pub(crate) decisions: usize,
+    pub(crate) duplicates: usize,
+    pub(crate) products: usize,
+    pub(crate) product_duplicates: usize,
+    pub(crate) product_bytes: usize,
+    pub(crate) compactions: usize,
+    pub(crate) hashed_posts: usize,
+}
+
+#[cfg(all(test, feature = "benchmark_counters", feature = "timers"))]
+thread_local! {
+    static SNAPSHOT_ROOT_PEAK: std::cell::Cell<Option<SnapshotRootPeak>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(all(test, feature = "benchmark_counters", feature = "timers"))]
+fn update_snapshot_root_peak(update: impl FnOnce(&mut SnapshotRootPeak)) {
+    if let Some(mut peak) = SNAPSHOT_ROOT_PEAK.get() {
+        update(&mut peak);
+        SNAPSHOT_ROOT_PEAK.set(Some(peak));
+    }
+}
+
+#[cfg(all(test, feature = "benchmark_counters", feature = "timers"))]
+pub(crate) fn measure_snapshot_root_peak<T>(run: impl FnOnce() -> T) -> (T, SnapshotRootPeak) {
+    struct Reset(Option<SnapshotRootPeak>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SNAPSHOT_ROOT_PEAK.set(self.0);
+        }
+    }
+    let _reset = Reset(SNAPSHOT_ROOT_PEAK.replace(Some(SnapshotRootPeak::default())));
+    let result = run();
+    (result, SNAPSHOT_ROOT_PEAK.get().unwrap())
+}
+
+#[cfg(all(test, feature = "benchmark_counters", feature = "timers"))]
+fn observe_snapshot_root(lane: &Lane) {
+    fn visit<'a>(
+        lane: &'a Lane,
+        allocations: &mut FxHashSet<*const Decision>,
+        shapes: &mut BTreeSet<&'a Decision>,
+        products: &mut FxHashSet<*const [Component]>,
+        product_values: &mut BTreeSet<&'a [Component]>,
+    ) -> usize {
+        match lane {
+            Lane::Decision(node) => {
+                if allocations.insert(Arc::as_ptr(node)) {
+                    shapes.insert(node);
+                    return visit(&node.no, allocations, shapes, products, product_values)
+                        + visit(&node.yes, allocations, shapes, products, product_values);
+                }
+            }
+            Lane::Returning(Product(Some(product))) if products.insert(Arc::as_ptr(product)) => {
+                product_values.insert(product);
+                return Product::row_buffer_bytes(product);
+            }
+            _ => {}
+        }
+        0
+    }
+
+    update_snapshot_root_peak(|peak| {
+        let mut allocations = FxHashSet::default();
+        let mut shapes = BTreeSet::new();
+        let mut products = FxHashSet::default();
+        let mut product_values = BTreeSet::new();
+        let bytes = visit(
+            lane,
+            &mut allocations,
+            &mut shapes,
+            &mut products,
+            &mut product_values,
+        );
+        peak.decisions = peak.decisions.max(shapes.len());
+        peak.duplicates = peak.duplicates.max(allocations.len() - shapes.len());
+        peak.products = peak.products.max(products.len());
+        peak.product_duplicates = peak
+            .product_duplicates
+            .max(products.len() - product_values.len());
+        peak.product_bytes = peak.product_bytes.max(bytes);
+    });
+}
+
+#[cfg(test)]
+thread_local! {
+    static REFERENCE_SNAPSHOT_FOLD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_reference_snapshot_fold<T>(run: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            REFERENCE_SNAPSHOT_FOLD.set(self.0);
+        }
+    }
+    let _reset = Reset(REFERENCE_SNAPSHOT_FOLD.replace(true));
+    run()
+}
+
+struct FlatJoin<'a, const SNAPSHOT: bool> {
+    shared: BTreeSet<Arc<Decision>>,
+    work: &'a mut SnapshotWork,
+    skipped_decision: bool,
+    products: Option<&'a mut SnapshotProducts>,
+    visits: usize,
+}
+
+impl<'a, const SNAPSHOT: bool> FlatJoin<'a, SNAPSHOT> {
+    fn new(work: &'a mut SnapshotWork) -> Self {
+        Self {
+            shared: BTreeSet::new(),
+            work,
+            skipped_decision: false,
+            products: None,
+            visits: 0,
+        }
+    }
+
+    fn run(&mut self, left: &Lane, right: &Lane, aligned: Option<bool>) -> Lane {
+        let result = join_lanes(left, right, &mut GuardFacts::default(), self, aligned);
+        #[cfg(feature = "benchmark_counters")]
+        if SNAPSHOT {
+            // The insertion-local interner only grows within each join. Sum
+            // the maximum of those peaks over independent support/outcomes.
+            let peak = &mut self.work.counts[SnapshotEvent::PeakJoinRows as usize];
+            *peak = (*peak).max(self.shared.len());
+        }
+        result
+    }
+
+    fn intern(&mut self, predicate: Predicate, no: Lane, yes: Lane) -> Lane {
+        intern_counted::<SNAPSHOT>(predicate, no, yes, &mut self.shared, self.work)
+    }
+}
+
+/// Children are already canonical, including the complete returning products.
+/// Identity only tests equality here; addresses never determine output order.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum FinishedChild {
+    Bottom,
+    Returning(Option<*const Component>),
+    Decision(usize),
+}
+
+fn finish_sharing(root: &Arc<Decision>, work: &mut SnapshotWork) -> (Lane, usize) {
+    type Key = (Predicate, FinishedChild, FinishedChild);
+
+    #[derive(Clone)]
+    struct Finished {
+        id: usize,
+        decision: Arc<Decision>,
+    }
+
+    fn key(input: &Lane, finished: Option<&Finished>) -> FinishedChild {
+        match input {
+            Lane::Bottom => FinishedChild::Bottom,
+            Lane::Returning(product) => {
+                FinishedChild::Returning(product.0.as_ref().map(|row| row.as_ptr()))
+            }
+            Lane::Decision(_) => {
+                FinishedChild::Decision(finished.expect("finished decision child").id)
+            }
+            Lane::ReachPrefix(_) | Lane::Conjunction(_) => unreachable!("flat snapshot lane"),
+        }
+    }
+
+    fn visit(
+        input: &Arc<Decision>,
+        seen: &mut FxHashMap<*const Decision, Finished>,
+        canonical: &mut BTreeMap<Key, Finished>,
+        work: &mut SnapshotWork,
+    ) -> Finished {
+        let id = Arc::as_ptr(input);
+        if let Some(finished) = seen.get(&id) {
+            return finished.clone();
+        }
+        work.add::<true>(SnapshotEvent::FinishVisits, 1);
+        let mut child = |lane: &Lane| match lane {
+            Lane::Decision(decision) => Some(visit(decision, seen, canonical, work)),
+            _ => None,
+        };
+        let no = child(&input.no);
+        let yes = child(&input.yes);
+        let index = (
+            input.predicate,
+            key(&input.no, no.as_ref()),
+            key(&input.yes, yes.as_ref()),
+        );
+        let next_id = canonical.len();
+        let finished = canonical.entry(index).or_insert_with(|| {
+            let same = |old: &Lane, new: Option<&Finished>| {
+                new.is_none_or(
+                    |new| matches!(old, Lane::Decision(old) if Arc::ptr_eq(old, &new.decision)),
+                )
+            };
+            let decision = if same(&input.no, no.as_ref()) && same(&input.yes, yes.as_ref()) {
+                work.add::<true>(SnapshotEvent::FinishReused, 1);
+                Arc::clone(input)
+            } else {
+                work.add::<true>(SnapshotEvent::FinishRebuilt, 1);
+                Arc::new(Decision {
+                    predicate: input.predicate,
+                    no: no.map_or_else(|| input.no.clone(), |no| Lane::Decision(no.decision)),
+                    yes: yes.map_or_else(|| input.yes.clone(), |yes| Lane::Decision(yes.decision)),
+                })
+            };
+            Finished {
+                id: next_id,
+                decision,
+            }
+        });
+        seen.insert(id, finished.clone());
+        finished.clone()
+    }
+
+    // Both maps live within the input root's lifetime. Order comes solely from
+    // the no/yes walk, never from an input or canonical allocation's address.
+    let mut seen = FxHashMap::default();
+    let mut canonical = BTreeMap::new();
+    let finished = visit(root, &mut seen, &mut canonical, work);
+    work.add::<true>(
+        SnapshotEvent::FinishScratchRows,
+        seen.len() + canonical.len(),
+    );
+    (Lane::Decision(finished.decision), canonical.len())
+}
+
+fn join_lanes<const SNAPSHOT: bool>(
     left: &Lane,
     right: &Lane,
     facts: &mut GuardFacts,
-    shared: &mut BTreeSet<Arc<Decision>>,
+    join: &mut FlatJoin<'_, SNAPSHOT>,
+    // None for the ordinary reducer and for singleton normalisation.
+    // True means the old subtree sees precisely the facts of a standalone
+    // walk. Normal form is preserved by promotion to weaker facts: a retained
+    // equality's witnesses against either arm extending remain feasible.
+    old_prefix_aligned: Option<bool>,
 ) -> Lane {
     #[cfg(test)]
     normalisation_tests::visit();
+    join.work.add::<SNAPSHOT>(SnapshotEvent::JoinVisits, 1);
+    if SNAPSHOT && old_prefix_aligned.is_some() {
+        join.visits += 1;
+    }
+    if SNAPSHOT && matches!(right, Lane::Bottom) {
+        match old_prefix_aligned {
+            Some(true) => {
+                if matches!(left, Lane::Decision(_)) {
+                    join.work.add::<SNAPSHOT>(SnapshotEvent::SubtreeSkips, 1);
+                    join.skipped_decision = true;
+                }
+                return left.clone();
+            }
+            Some(false) if matches!(left, Lane::Decision(_)) => {
+                join.work.add::<SNAPSHOT>(SnapshotEvent::BlockedSkips, 1);
+            }
+            _ => {}
+        }
+    }
     let Some(predicate) = left.head().into_iter().chain(right.head()).min() else {
         return match (left, right) {
-            (Lane::Returning(a), Lane::Returning(b)) if a != b => Lane::Returning(a.union(b)),
+            (Lane::Returning(a), Lane::Returning(b)) if a != b => {
+                let rows = a.union_components::<SNAPSHOT>(b, join.work);
+                Lane::Returning(
+                    if SNAPSHOT && let Some(products) = join.products.as_deref_mut() {
+                        products.intern(SnapshotRows::Owned(rows))
+                    } else {
+                        Product::from_sorted(rows)
+                    },
+                )
+            }
             (Lane::Bottom, _) => right.clone(),
             _ => left.clone(),
         };
@@ -907,42 +1738,55 @@ fn join_lanes(
         let slot_input = arm(Role::Slot);
         let whole_input = arm(Role::WholeAlias);
         let projected_input = arm(Role::ProjectedAlias);
-        let slot = join_lanes(slot_input.0, slot_input.1, facts, shared);
+        let slot = join_lanes(slot_input.0, slot_input.1, facts, join, old_prefix_aligned);
         let whole = if same(whole_input, slot_input) {
             slot.clone()
         } else {
-            join_lanes(whole_input.0, whole_input.1, facts, shared)
+            join_lanes(
+                whole_input.0,
+                whole_input.1,
+                facts,
+                join,
+                old_prefix_aligned,
+            )
         };
         let projected = if same(projected_input, slot_input) {
             slot.clone()
         } else if same(projected_input, whole_input) {
             whole.clone()
         } else {
-            join_lanes(projected_input.0, projected_input.1, facts, shared)
+            join_lanes(
+                projected_input.0,
+                projected_input.1,
+                facts,
+                join,
+                old_prefix_aligned,
+            )
         };
-        let aliases = intern_decision(
-            Predicate::Role(port, Role::WholeAlias),
-            projected,
-            whole,
-            shared,
-        );
-        return intern_decision(Predicate::Role(port, Role::Slot), aliases, slot, shared);
+        let aliases = join.intern(Predicate::Role(port, Role::WholeAlias), projected, whole);
+        return join.intern(Predicate::Role(port, Role::Slot), aliases, slot);
     }
+    let heads_left = || left.head() == Some(predicate);
+    join.work.add::<SNAPSHOT>(SnapshotEvent::FactQueries, 1);
     if let Some(yes) = facts.meaning(predicate) {
         return join_lanes(
             left.branch(predicate, yes),
             right.branch(predicate, yes),
             facts,
-            shared,
+            join,
+            old_prefix_aligned.map(|aligned| aligned && !heads_left()),
         );
     }
+    let aligned = old_prefix_aligned.map(|aligned| aligned && heads_left());
     let mut branch = |yes| {
+        join.work.add::<SNAPSHOT>(SnapshotEvent::TrailExtensions, 1);
         facts.with_undecided((predicate, yes), |facts| {
             join_lanes(
                 left.branch(predicate, yes),
                 right.branch(predicate, yes),
                 facts,
-                shared,
+                join,
+                aligned,
             )
         })
     };
@@ -952,8 +1796,13 @@ fn join_lanes(
         // A branch can use different names for the same equality under the
         // parent equation. Drop the split if either arm extends to both
         // feasible contexts, rather than comparing the children structurally.
-        let mut agrees =
-            |truth| facts.with_undecided((predicate, truth), |facts| lanes_agree(&no, &yes, facts));
+        let mut agrees = |truth| {
+            join.work.add::<SNAPSHOT>(SnapshotEvent::ArmChecks, 1);
+            join.work.add::<SNAPSHOT>(SnapshotEvent::TrailExtensions, 1);
+            facts.with_undecided((predicate, truth), |facts| {
+                lanes_agree::<SNAPSHOT>(&no, &yes, facts, join.work)
+            })
+        };
         let use_no = agrees(true);
         let use_yes = agrees(false);
         #[cfg(test)]
@@ -965,12 +1814,18 @@ fn join_lanes(
             (false, false) => {}
         }
     }
-    intern_decision(predicate, no, yes, shared)
+    join.intern(predicate, no, yes)
 }
 
-fn lanes_agree(left: &Lane, right: &Lane, facts: &mut GuardFacts) -> bool {
+fn lanes_agree<const SNAPSHOT: bool>(
+    left: &Lane,
+    right: &Lane,
+    facts: &mut GuardFacts,
+    work: &mut SnapshotWork,
+) -> bool {
     #[cfg(test)]
     normalisation_tests::visit();
+    work.add::<SNAPSHOT>(SnapshotEvent::ArmVisits, 1);
     if left == right {
         return true;
     }
@@ -980,19 +1835,22 @@ fn lanes_agree(left: &Lane, right: &Lane, facts: &mut GuardFacts) -> bool {
         // support is preserve, not an explicit component or a bottom lane.
         return false;
     };
-    let branch = |yes, facts: &mut GuardFacts| {
-        lanes_agree(
+    let branch = |yes, facts: &mut GuardFacts, work: &mut SnapshotWork| {
+        lanes_agree::<SNAPSHOT>(
             left.branch(predicate, yes),
             right.branch(predicate, yes),
             facts,
+            work,
         )
     };
+    work.add::<SNAPSHOT>(SnapshotEvent::FactQueries, 1);
     if let Some(yes) = facts.meaning(predicate) {
-        return branch(yes, facts);
+        return branch(yes, facts, work);
     }
-    [false, true]
-        .into_iter()
-        .all(|yes| facts.with_undecided((predicate, yes), |facts| branch(yes, facts)))
+    [false, true].into_iter().all(|yes| {
+        work.add::<SNAPSHOT>(SnapshotEvent::TrailExtensions, 1);
+        facts.with_undecided((predicate, yes), |facts| branch(yes, facts, work))
+    })
 }
 
 fn intern_decision(
@@ -1001,15 +1859,27 @@ fn intern_decision(
     yes: Lane,
     shared: &mut BTreeSet<Arc<Decision>>,
 ) -> Lane {
+    intern_counted::<false>(predicate, no, yes, shared, &mut SnapshotWork::default())
+}
+
+fn intern_counted<const SNAPSHOT: bool>(
+    predicate: Predicate,
+    no: Lane,
+    yes: Lane,
+    shared: &mut BTreeSet<Arc<Decision>>,
+    work: &mut SnapshotWork,
+) -> Lane {
     if no == yes {
         return no;
     }
+    work.add::<SNAPSHOT>(SnapshotEvent::InternProbes, 1);
     let node = Decision { predicate, no, yes };
     if let Some(existing) = shared.get(&node) {
         return Lane::Decision(Arc::clone(existing));
     }
     let node = Arc::new(node);
     shared.insert(Arc::clone(&node));
+    work.add::<SNAPSHOT>(SnapshotEvent::InternedDecisions, 1);
     Lane::Decision(node)
 }
 

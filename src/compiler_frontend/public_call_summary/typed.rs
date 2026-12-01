@@ -58,7 +58,7 @@ pub(crate) enum ReachKind {
     EntryStructure,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum ExportPort {
     Result(CallResultPath),
     Binding(usize),
@@ -68,13 +68,13 @@ pub(crate) enum ExportPort {
     RetainedSlot(CallParameterPath),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum StorageKind {
     Wrapper,
     Allocation,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum ObjectRef {
     Entry(PortId),
     Exact(ExportPort),
@@ -102,20 +102,20 @@ impl ObjectRef {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum CellPort {
     Slot(ObjectRef),
     Terminal(PortId),
     Edge(ObjectRef, CallField),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct FamilyPort {
     pub receiver: ObjectRef,
     pub selector: CallField,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum OutputPort {
     Result(usize),
     Binding(ObjectRef),
@@ -123,7 +123,7 @@ pub(crate) enum OutputPort {
     Family(FamilyPort),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct ReachBound {
     pub roots: Vec<PortId>,
     pub region: ReachKind,
@@ -171,19 +171,19 @@ impl PermissionTarget {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum OpaqueDestination {
     Location(OutputPort),
     WritableReach(ReachBound),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum OpaqueSource {
     Value(PortId),
     Reach(ReachBound),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct OpaqueSources {
     pub values: Vec<OpaqueSource>,
     pub links: Vec<PortId>,
@@ -194,7 +194,7 @@ pub(crate) struct OpaqueSources {
 
 /// A source certificate belongs to one destination, even if actual
 /// substitution makes that destination overlap another clause's.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct OpaqueClause {
     pub destination: OpaqueDestination,
     pub access: PathAccess,
@@ -206,13 +206,13 @@ const _: () = assert!(
         <= size_of::<OpaqueDestination>() + size_of::<OpaqueSources>() + 3 * size_of::<usize>()
 );
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum ScalarSourceBound {
     Values(Vec<PortId>),
     Reach(ReachBound),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum ScalarSource {
     EntryValue(PortId),
     Independent,
@@ -221,13 +221,13 @@ pub(crate) enum ScalarSource {
 
 /// A retained access restriction is independent of the value's source. `None`
 /// in a raw value transfer leaves the actual snapshot's permission unchanged.
-#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct PathAccess {
     pub restriction: Option<Permission>,
     pub derived_from: Option<Derivation>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Derivation {
     Entry(PortId),
     // Retained derivations are uncommon. Do not put a whole routed object
@@ -235,32 +235,32 @@ pub(crate) enum Derivation {
     Retained(Arc<ObjectRef>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct RetainedRoute {
     pub access: PathAccess,
     pub dependencies: Vec<ReceiverDependency>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum ReceiverDependency {
     Known(Vec<ObjectRef>),
     Unresolved(ReachBound),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum ValueSource {
     Scalar(ScalarSource),
     Allocation(ObjectRef),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct ValueRef {
     pub source: ValueSource,
     pub access: PathAccess,
     pub dependencies: Vec<ReceiverDependency>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum BindingPost {
     OwnSlot,
     Link(ObjectRef, RetainedRoute),
@@ -270,7 +270,7 @@ pub(crate) enum BindingPost {
 /// A post records a nonempty cell snapshot, not a list of successive writes.
 /// `None` is explicit absence: it can coexist with a value and is distinct
 /// from omission.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum CellPost {
     Replace(Vec<Option<ValueRef>>),
     WeakJoin(Vec<Option<ValueRef>>),
@@ -291,13 +291,13 @@ impl CellPost {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Occurrence {
     AtMostOnce,
     MaybeMany,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum FamilyPost {
     Extend(Vec<(ValueRef, Occurrence)>),
     ReplaceAll(Vec<(ValueRef, Occurrence)>),
@@ -310,7 +310,7 @@ impl FamilyPost {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Coverage {
     #[default]
     Complete,
@@ -326,7 +326,7 @@ impl Coverage {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Post {
     pub bindings: Vec<(ObjectRef, BindingPost)>,
     pub cells: Vec<(CellPort, CellPost)>,

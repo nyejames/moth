@@ -37,6 +37,8 @@ use crate::compiler_frontend::hir::hir_side_table::CallOperandDispatch;
 use crate::compiler_frontend::hir::ids::{HirValueId, LocalId};
 use crate::compiler_frontend::hir::statements::{CallOperandSiteId, HirLocalDestination};
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
+#[cfg(feature = "benchmark_counters")]
+use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::public_call_summary::typed::TypedCallAllocationFacts;
 use crate::compiler_frontend::public_call_summary::typed::lane::Lane;
 use std::borrow::Cow;
@@ -626,6 +628,8 @@ fn transfer_typed_user_call(
     {
         // Uniform reach may still split a predecessor. Skip matching only if
         // no returning lane can observe more than one physical presentation.
+        #[cfg(feature = "benchmark_counters")]
+        increment_frontend_counter(FrontendCounter::BorrowSnapshotScheduleUniform);
         input.consume_site(site);
         if error.is_some() {
             input.stats.invoke.success.unreachable = !success;

@@ -48,6 +48,8 @@ use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
 use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
+mod snapshot_delivery;
+
 #[test]
 fn generated_row_preflights_the_transaction_and_all_mirrors_before_notifying() {
     let provider = generated_identity("provider");

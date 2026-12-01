@@ -1,3 +1,4 @@
+use super::super::support::tests::{assert_snapshot_facts, compare_snapshot_reports};
 use super::super::test_support::{
     ResultFixture, cell_objects, entry, entry_value_port, facts, for_each_post,
     has_entry_cell_write, has_fresh_result, has_result_entry, named_function, result_objects,
@@ -23,7 +24,14 @@ fn result_without_registered_nominal_identity_keeps_its_opaque_footprint() {
     use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
 
     let (ast, mut paths, mut strings) = parse_single_file_ast(
-        "Link = |items {I32}|\nwrap |items {I32}| -> Link:\n    return Link(items)\n;\n",
+        r#"Link = |items {I32}|
+wrap |left {I32}, right {I32}, branch Bool| -> Link:
+    if branch:
+        return Link(left)
+    ;
+    return Link(right)
+;
+"#,
     );
     let packages = default_external_package_registry(&mut strings);
     let hir = lower_hir(ast, &mut strings, &mut paths, &packages);
@@ -40,32 +48,44 @@ fn result_without_registered_nominal_identity_keeps_its_opaque_footprint() {
     let result = wrap.return_contract.ordinary().unwrap().success()[0];
     assert!(checker.project_type(result).is_none());
     checker.build_public_call_summaries().unwrap();
+    assert_snapshot_facts(
+        checker.public_call_summaries[&wrap.id]
+            .return_alias
+            .facts()
+            .unwrap(),
+        &typed::lane::with_reference_snapshot_fold(|| {
+            let mut reference =
+                BorrowChecker::new(&hir, &hir.type_environment, &packages, &paths, &strings);
+            reference.build_public_call_summaries().unwrap();
+            reference.public_call_summaries[&wrap.id]
+                .return_alias
+                .facts()
+                .unwrap()
+                .clone()
+        }),
+    );
     let facts = checker.public_call_summaries[&wrap.id]
         .return_alias
         .facts()
         .unwrap();
-    let typed::lane::Lane::Returning(product) = &facts.success else {
-        panic!(
-            "the unresolved result must not erase its continuation: {:?}",
-            facts.success
+    for parameter in [0, 1] {
+        let source = entry_value_port(&facts.ports, parameter, &[])
+            .expect("the borrowed child has a named source");
+        let mut found = false;
+        for_each_post(&facts.success, |post| {
+            found |= matches!(
+                post.coverage.clauses(),
+                [typed::OpaqueClause { destination, sources, .. }]
+                    if *destination
+                        == typed::OpaqueDestination::Location(typed::OutputPort::Result(0))
+                        && sources.values == [typed::OpaqueSource::Value(source)]
+            );
+        });
+        assert!(
+            found,
+            "opaque result must name the arm's source {parameter}"
         );
-    };
-    let source = facts
-        .ports
-        .iter()
-        .position(|port| matches!(port, EntryPort::Value { parameter: 0, path } if path.is_empty()))
-        .expect("the borrowed child has a named source");
-    assert!(
-        product
-            .components()
-            .iter()
-            .flat_map(|component| &component.alternatives)
-            .any(|post| {
-                matches!(post.coverage.clauses(), [typed::OpaqueClause { destination, sources, .. }]
-            if *destination == typed::OpaqueDestination::Location(typed::OutputPort::Result(0))
-                && sources.values == [typed::OpaqueSource::Value(PortId(source as u32))])
-            })
-    );
+    }
 }
 
 // A recursive callee first publishes only its `none` exit. Its `Some(holder)` exit appears
@@ -376,6 +396,134 @@ caught |rows ~{{I32}}, child {I32}, ok Bool| -> I32:
             assert_eq!(caught.error, Lane::Bottom);
         },
     );
+}
+
+#[test]
+fn snapshots_keep_joint_store_results_and_split_invoke_arity() {
+    let fixture = ResultFixture::new(
+        r#"
+Item = |tag I32|
+Holder = |item Item|
+replace |dst ~Holder, x Item, y Item, choose_x Bool|:
+    if choose_x:
+        ~dst.item = x
+        return
+    ;
+    ~dst.item = y
+;
+produce |dst ~Holder, x Item, y Item, choose_x Bool, fail Bool| -> Item, I32, Error!:
+    if fail:
+        return! Error("failed before writing")
+    ;
+    if choose_x:
+        ~dst.item = x
+        return x, 7
+    ;
+    ~dst.item = y
+    return y, 7
+;
+relay |dst ~Holder, x Item, y Item, choose_x Bool, fail Bool| -> Item:
+    value, status = produce(~dst, x, y, choose_x, fail) catch:
+        return dst.item
+    ;
+    return value
+;
+loan_or_fallback |items {I32}, fallback I32| -> I32:
+    return items.get(0) catch then fallback
+;
+stop || -> !:
+    loop true:
+        io.line("no continuation")
+    ;
+;
+"#,
+    );
+    let report = compare_snapshot_reports(&fixture);
+    let checker = fixture.checker();
+    let facts_for = |name| {
+        report.analysis.public_call_summaries[&named_function(&checker, name).id]
+            .return_alias
+            .facts()
+            .unwrap()
+    };
+    let replace = facts_for("replace");
+    assert_eq!(replace.success.structural_reach(), Some(true));
+    assert_eq!(replace.success.result_extent(), 0);
+    assert_eq!(replace.error, Lane::Bottom);
+    assert!(replace.executed_may_retain(1));
+    assert!(replace.executed_may_retain(2));
+    assert!(!replace.permissions.is_empty());
+    let target = CellPort::Edge(entry(replace, 0, &[]).unwrap(), CallField::Field(0));
+    for parameter in [1, 2] {
+        let source = entry(replace, parameter, &[]).unwrap();
+        let mut stored = false;
+        for_each_post(&replace.success, |post| {
+            assert!(post.results.is_empty());
+            stored |= cell_objects(post, &target).is_some_and(|objects| objects.contains(&source));
+        });
+        assert!(stored, "zero-slot post must keep store source {parameter}");
+    }
+    assert!(facts_for("stop").is_transfer_bottom());
+
+    let produce = facts_for("produce");
+    assert_eq!(produce.success.result_extent(), 2);
+    assert_eq!(produce.error.result_extent(), 1);
+    assert!(produce.success.can_return() && produce.error.can_return());
+    let destination = CellPort::Edge(entry(produce, 0, &[]).unwrap(), CallField::Field(0));
+    for parameter in [1, 2] {
+        let source = ValueSource::Allocation(entry(produce, parameter, &[]).unwrap());
+        let mut reaches_joint_post = false;
+        for_each_post(&produce.success, |post| {
+            reaches_joint_post |= post
+                .results
+                .iter()
+                .any(|(slot, result)| *slot == 0 && result.source == source)
+                && post.cells.iter().any(|(cell, store)| {
+                    cell == &destination
+                        && matches!(store, CellPost::Replace(values)
+                            if values.iter().flatten().any(|value| value.source == source))
+                });
+        });
+        assert!(
+            reaches_joint_post,
+            "source {parameter} must store and return together"
+        );
+    }
+    for_each_post(&produce.error, |post| {
+        assert!(!post.cells.iter().any(|(cell, _)| cell == &destination));
+    });
+    use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
+    let producer_id = named_function(&checker, "produce").id;
+    let relay_fn = named_function(&checker, "relay");
+    assert!(
+        checker
+            .collect_reachable_blocks(relay_fn)
+            .unwrap()
+            .iter()
+            .any(|id| {
+                matches!(
+                    &checker.block_by_id_or_error(*id, relay_fn.id).unwrap().terminator,
+                    HirTerminator::Invoke {
+                        operation: HirFallibleOperation::Call { target: CallTarget::Local(id), .. },
+                        ..
+                    } if *id == producer_id
+                )
+            })
+    );
+    let relay = facts_for("relay");
+    assert_eq!(relay.success.result_extent(), 1);
+    assert_eq!(relay.error, Lane::Bottom);
+    assert!(has_result_entry(relay, 0, &[], 0, &[CallField::Field(0)]));
+
+    let mut returned_loan = false;
+    let mut returned_without_loan = false;
+    for_each_post(&facts_for("loan_or_fallback").success, |post| {
+        for (_, result) in &post.results {
+            returned_loan |= !result.dependencies.is_empty();
+            returned_without_loan |= result.dependencies.is_empty();
+        }
+    });
+    assert!(returned_loan && returned_without_loan);
 }
 
 #[test]

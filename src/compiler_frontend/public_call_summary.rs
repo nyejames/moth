@@ -75,13 +75,13 @@ pub(crate) fn same_typed_allocation_transfer_as(
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct CallResultPath {
     pub slot: usize,
     pub path: Vec<CallField>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct CallParameterPath {
     pub index: usize,
     pub path: Vec<CallField>,

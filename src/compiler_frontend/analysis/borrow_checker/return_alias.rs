@@ -15,6 +15,8 @@ pub(super) mod export;
 pub(super) mod index;
 pub(super) mod support;
 #[cfg(test)]
+pub(crate) use support::with_snapshot_terms_for_test;
+#[cfg(test)]
 mod test_support;
 
 struct LocalCallLayout<'a, 'hir> {

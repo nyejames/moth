@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 #[path = "tests/support.rs"]
-mod tests;
+pub(super) mod tests;
 
 use super::export::{
     BoundaryExport, BoundaryResult, EntryValueViews, boundary_value_alternatives,
@@ -39,21 +39,82 @@ use crate::compiler_frontend::analysis::borrow_checker::{
 use crate::compiler_frontend::hir::expressions::HirExpressionKind;
 use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
+#[cfg(test)]
+use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::hir::ids::{BlockId, LocalId};
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::frontend_counters::{
     FrontendCounter, add_frontend_counter,
 };
+#[cfg(test)]
+use crate::compiler_frontend::public_call_summary::typed::lane::Product;
+#[cfg(feature = "detailed_timers")]
+use crate::compiler_frontend::public_call_summary::typed::lane::SnapshotTiming;
 use crate::compiler_frontend::public_call_summary::typed::{
     EntryPort, PortId, SupportId,
     guard::{Guard, GuardFacts, Predicate, ProjectionCongruence, Role},
+    lane::{Component, SnapshotLane},
 };
 use crate::compiler_frontend::public_call_summary::{CallField, PublicCallParameterAccess, typed};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+
+#[cfg(test)]
+type SnapshotTerms = [Vec<(Guard, Product)>; 2];
+#[cfg(test)]
+type SnapshotHook = Option<(
+    FunctionId,
+    Box<dyn Fn(SupportId, &[EntryPort]) -> Option<SnapshotTerms>>,
+)>;
+
+#[cfg(test)]
+thread_local! {
+    static SNAPSHOT_TERMS: RefCell<SnapshotHook> = const { RefCell::new(None) };
+}
+
+#[cfg(feature = "detailed_timers")]
+fn snapshot_timing(timing: transfer::BorrowTiming) -> SnapshotTiming {
+    use crate::timing::TimingMetric::*;
+    let (singleton, insertion, sharing) = match timing.owner {
+        transfer::BorrowTimingOwner::BaseConverge => (
+            FrontendBorrowSnapshotSingleton,
+            FrontendBorrowSnapshotInsertion,
+            FrontendBorrowSnapshotSharing,
+        ),
+        transfer::BorrowTimingOwner::GeneratedRecheck => (
+            FrontendGeneratedBorrowSnapshotSingleton,
+            FrontendGeneratedBorrowSnapshotInsertion,
+            FrontendGeneratedBorrowSnapshotSharing,
+        ),
+    };
+    SnapshotTiming {
+        context: timing.context,
+        singleton,
+        insertion,
+        sharing,
+    }
+}
+
+/// Replace only the guarded term stream for one provider/support in tests.
+/// Projection, exit traversal and validation still use the real HIR schema.
+#[cfg(test)]
+pub(crate) fn with_snapshot_terms_for_test<T>(
+    function: FunctionId,
+    terms: impl Fn(SupportId, &[EntryPort]) -> Option<SnapshotTerms> + 'static,
+    run: impl FnOnce() -> T,
+) -> T {
+    struct Reset(SnapshotHook);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SNAPSHOT_TERMS.replace(self.0.take());
+        }
+    }
+    let _reset = Reset(SNAPSHOT_TERMS.replace(Some((function, Box::new(terms)))));
+    run()
+}
 
 #[derive(Default)]
 struct LinearEvents {
@@ -359,7 +420,22 @@ impl SparseFunction {
                         EntryPort::Terminal(_) | EntryPort::Wrapper(_) | EntryPort::Edge(..)
                     )
                 });
-            let mut support_lanes = [typed::lane::Lane::Bottom, typed::lane::Lane::Bottom];
+            #[cfg(not(feature = "detailed_timers"))]
+            let mut support_lanes: [SnapshotLane; 2] = Default::default();
+            #[cfg(feature = "detailed_timers")]
+            let mut support_lanes = {
+                let timing = checker.timing.map(snapshot_timing);
+                std::array::from_fn::<_, 2, _>(|_| SnapshotLane::with_timing(timing))
+            };
+            #[cfg(test)]
+            let supplied = SNAPSHOT_TERMS.with_borrow(|hook| {
+                let (provider, terms) = hook.as_ref()?;
+                if *provider == function.id {
+                    terms(support, &self.ports)
+                } else {
+                    None
+                }
+            });
             visit_entry_roles(wrappers, &mut roles, &mut |roles| {
                 let projection = self.project_entry(checker, function, support, roles)?;
                 let projected = &projection.layout;
@@ -373,7 +449,10 @@ impl SparseFunction {
                     &mut literals,
                     &mut |literals, facts| {
                         #[cfg(feature = "benchmark_counters")]
-                        add_frontend_counter(FrontendCounter::BorrowEntryGuardPresentations, 1);
+                        {
+                            add_frontend_counter(FrontendCounter::BorrowEntryGuardPresentations, 1);
+                            add_frontend_counter(FrontendCounter::BorrowSnapshotPresentations, 1);
+                        }
                         let guard = Guard::new(literals.iter().copied()).expect("feasible guard");
                         let (entry, entries) =
                             self.seed_support(checker, function, &projection, facts)?;
@@ -603,16 +682,6 @@ impl SparseFunction {
                             )?;
                             Ok(())
                         };
-                        let returning = |alternatives| {
-                            typed::lane::Lane::guarded(
-                                guard.clone(),
-                                typed::lane::Product::new(vec![typed::lane::Component {
-                                    support,
-                                    alternatives,
-                                }])
-                                .expect("one projected support"),
-                            )
-                        };
                         let mut alternatives = [Vec::new(), Vec::new()];
                         for (block, states) in result.exits {
                             for exit in states {
@@ -620,16 +689,41 @@ impl SparseFunction {
                             }
                         }
                         for (lane, alternatives) in support_lanes.iter_mut().zip(alternatives) {
+                            #[cfg(test)]
+                            if supplied.is_some() {
+                                continue;
+                            }
                             if !alternatives.is_empty() {
-                                *lane = lane.union(&returning(alternatives));
+                                #[cfg(feature = "benchmark_counters")]
+                                add_frontend_counter(
+                                    FrontendCounter::BorrowSnapshotOfferedPosts,
+                                    alternatives.len(),
+                                );
+                                lane.push_with(|| {
+                                    (
+                                        guard.clone(),
+                                        Component {
+                                            support,
+                                            alternatives,
+                                        },
+                                    )
+                                });
                             }
                         }
                         Ok::<(), BorrowCheckError>(())
                     },
                 )
             })?;
+            #[cfg(test)]
+            if let Some(terms) = supplied {
+                for (lane, terms) in support_lanes.iter_mut().zip(terms) {
+                    for (guard, product) in terms {
+                        lane.push(guard, product);
+                    }
+                }
+            }
             for (lane, projected) in lanes.iter_mut().zip(support_lanes) {
-                lane.push(projected);
+                lane.push(projected.finish());
             }
         }
         trace.finish(
@@ -705,6 +799,8 @@ impl SparseFunction {
                             "Dependent call transfer split across structural supports",
                         )
                     })?;
+                #[cfg(feature = "benchmark_counters")]
+                add_frontend_counter(FrontendCounter::BorrowSnapshotProjectedCalls, 1);
                 let mut permissions = BTreeMap::new();
                 let mut observed = BTreeSet::new();
                 for (index, requirement) in facts.permissions.iter().enumerate() {

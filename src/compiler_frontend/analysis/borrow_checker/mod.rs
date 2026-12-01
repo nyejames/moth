@@ -30,6 +30,8 @@ mod types;
 
 pub(crate) use error::BorrowCheckError;
 use metadata::BorrowMetadataCache;
+#[cfg(test)]
+pub(crate) use return_alias::with_snapshot_terms_for_test;
 #[cfg(feature = "detailed_timers")]
 pub(crate) use transfer::{BorrowTiming, BorrowTimingOwner};
 pub(crate) use types::{BorrowAnalysis, BorrowCheckReport, BorrowDropSiteKind};

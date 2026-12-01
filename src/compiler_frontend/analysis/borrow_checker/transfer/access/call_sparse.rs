@@ -201,6 +201,10 @@ fn visit_sparse_call<R: ReplayCondition>(
 ) -> Result<(), BorrowCheckError> {
     let actuals = &call.actuals;
     let selection = actuals.selection.as_deref();
+    #[cfg(feature = "benchmark_counters")]
+    if selection.is_some_and(<[_]>::is_empty) {
+        add_frontend_counter(FrontendCounter::BorrowSnapshotScheduleMatched, 1);
+    }
     with_call_match(
         site,
         &actuals.entries,

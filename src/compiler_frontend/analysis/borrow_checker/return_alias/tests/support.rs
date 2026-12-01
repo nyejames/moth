@@ -19,6 +19,86 @@ use rustc_hash::FxHashMap;
 use std::convert::Infallible;
 use std::ops::RangeInclusive;
 
+#[path = "snapshot_diagnostics.rs"]
+mod snapshot_diagnostics;
+#[path = "snapshot_work.rs"]
+mod snapshot_work;
+
+pub(in super::super) fn assert_snapshot_facts(
+    actual: &TypedCallAllocationFacts,
+    reference: &TypedCallAllocationFacts,
+) {
+    assert_eq!(actual, reference);
+    assert!(actual.contains_transfer(reference));
+    assert!(reference.contains_transfer(actual));
+    assert_eq!(actual.is_transfer_bottom(), reference.is_transfer_bottom());
+    for error in [false, true] {
+        let (actual, reference) = (actual.lane(error), reference.lane(error));
+        assert_eq!(actual.structural_reach(), reference.structural_reach());
+        assert_eq!(
+            actual.snapshot_graph_for_test(),
+            reference.snapshot_graph_for_test()
+        );
+        assert_eq!(
+            actual.snapshot_size_for_test(),
+            reference.snapshot_size_for_test()
+        );
+    }
+}
+
+pub(in super::super) fn compare_snapshot_reports(
+    fixture: &ResultFixture,
+) -> crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport {
+    use crate::compiler_frontend::public_call_summary::{
+        PublicCallSummaryTransition, typed::lane::with_reference_snapshot_fold,
+        validate_call_allocation_transition,
+    };
+
+    let run = || {
+        fixture
+            .checker()
+            .run_cold()
+            .expect("accepted ordinary extraction fixture")
+    };
+    let actual = run();
+    let reference = with_reference_snapshot_fold(run);
+    let lhs = &actual.analysis;
+    let rhs = &reference.analysis;
+    assert!(!lhs.statement_facts.is_empty());
+    assert!(!lhs.terminator_facts.is_empty());
+    assert!(!lhs.value_facts.is_empty());
+    assert_eq!(lhs.statement_facts, rhs.statement_facts);
+    assert_eq!(lhs.terminator_facts, rhs.terminator_facts);
+    assert_eq!(lhs.value_facts, rhs.value_facts);
+    assert_eq!(lhs.public_call_summaries, rhs.public_call_summaries);
+
+    let checker = fixture.checker();
+    for function in &checker.module.functions {
+        let actual = &lhs.public_call_summaries[&function.id];
+        let reference = &rhs.public_call_summaries[&function.id];
+        let actual_facts = actual.return_alias.facts().unwrap();
+        assert_snapshot_facts(actual_facts, reference.return_alias.facts().unwrap());
+        let outcomes = Some(match function.return_contract.ordinary() {
+            Some(shape) => (Some(shape.success().len()), shape.error().is_some()),
+            None => (None, false),
+        });
+        assert_eq!(
+            validate_call_allocation_transition(None, actual, outcomes).unwrap(),
+            PublicCallSummaryTransition::Widened,
+        );
+        actual_facts
+            .validate_layout_after_shape(&checker.local_allocation_layout(function))
+            .unwrap();
+        for (previous, next) in [(actual, reference), (reference, actual)] {
+            assert_eq!(
+                validate_call_allocation_transition(Some(previous), next, outcomes).unwrap(),
+                PublicCallSummaryTransition::Unchanged,
+            );
+        }
+    }
+    actual
+}
+
 #[test]
 fn imported_passthrough_keeps_validated_replay() {
     use super::super::test_support::build_sparse_index_for_test;
@@ -535,6 +615,44 @@ dependent |{formals}| -> Holder:
                 expected..=expected
             };
             let facts = evaluate_guard_witness(&checker, caller, index, bound, None);
+            if width == 2 && guarded {
+                use crate::compiler_frontend::public_call_summary::typed::{
+                    SupportId, lane::with_reference_snapshot_fold,
+                };
+                let reference = with_reference_snapshot_fold(|| {
+                    index.evaluate_canonical(&checker, caller).unwrap()
+                });
+                assert_snapshot_facts(&facts, &reference);
+                for id in 0..facts.support_count {
+                    let selected = [SupportId(id as u32)];
+                    let owns = |predicate| {
+                        let port = match predicate {
+                            Predicate::Equal(_, port, _)
+                            | Predicate::Role(port, _)
+                            | Predicate::Writable(port)
+                            | Predicate::DerivedFrom(port, _) => port,
+                        };
+                        support(index, port) == selected[0]
+                    };
+                    let project = |lane: &Lane| lane.project_components(&selected, owns);
+                    let actual = project(&facts.success).expect("independent support projects");
+                    let reference =
+                        project(&reference.success).expect("reference support projects");
+                    assert_eq!(actual, reference);
+                    assert_eq!(actual.structural_reach(), reference.structural_reach());
+                    for mask in 0..1 << guards.len() {
+                        let holds = |predicate| {
+                            guards
+                                .binary_search(&predicate)
+                                .is_ok_and(|bit| mask & (1 << bit) != 0)
+                        };
+                        assert_eq!(
+                            actual.for_presentation(holds),
+                            reference.for_presentation(holds),
+                        );
+                    }
+                }
+            }
             assert_eq!(
                 facts.may_retain,
                 if guarded {
@@ -1600,8 +1718,16 @@ incomplete |x Leaf| -> I32:
     );
     let path = [CallField::Elem, CallField::Field(0)];
     guarded_generated_gate(&mut fixture, "gate", &path, true);
-    fixture.with_results(|function, checker| {
-        let relay = facts(checker, function("relay"));
+    let report = compare_snapshot_reports(&fixture);
+    let checker = fixture.checker();
+    let facts_for = |name| {
+        report.analysis.public_call_summaries[&named_function(&checker, name).id]
+            .return_alias
+            .facts()
+            .unwrap()
+    };
+    {
+        let relay = facts_for("relay");
         let ObjectRef::Entry(left) = entry(relay, 0, &path).unwrap() else {
             unreachable!()
         };
@@ -1627,10 +1753,10 @@ incomplete |x Leaf| -> I32:
             relay.success.for_presentation(|_| false).is_none(),
             "{relay:?}"
         );
-        assert!(facts(checker, function("same")).success.can_return());
-        assert!(!facts(checker, function("disjoint")).success.can_return());
-        assert!(facts(checker, function("incomplete")).success.can_return());
-    });
+        assert!(facts_for("same").success.can_return());
+        assert!(!facts_for("disjoint").success.can_return());
+        assert!(facts_for("incomplete").success.can_return());
+    }
 }
 
 #[test]
@@ -2188,6 +2314,17 @@ return_operand |value ~I32| -> I32:
                 .checker()
                 .run_cold()
                 .expect("independent arguments are legal on a terminating call");
+            let reference = crate::compiler_frontend::public_call_summary::typed::lane::with_reference_snapshot_fold(
+                || fixture.checker().run_cold().unwrap(),
+            );
+            for name in ["link_forever", "forward_forever", "outer"] {
+                let id = function(name);
+                assert_snapshot_facts(
+                    report.analysis.public_call_summaries[&id].return_alias.facts().unwrap(),
+                    reference.analysis.public_call_summaries[&id].return_alias.facts().unwrap(),
+                );
+            }
+            assert_eq!(report.analysis.value_facts, reference.analysis.value_facts);
             let value = checker.module.expressions.values(args)[1];
             assert_eq!(
                 report.analysis.value_fact(value).unwrap().optional_transfer,
@@ -2355,8 +2492,16 @@ relay |a Item, b Item, permit ~I32, good ~Good, bad ~Bad| -> Item:
         .generated_call_summaries
         .insert(generated, summary);
 
+    use crate::compiler_frontend::public_call_summary::typed::lane::with_reference_snapshot_fold;
+
+    let reference = with_reference_snapshot_fold(|| {
+        let mut checker = fixture.checker();
+        checker.build_public_call_summaries().unwrap();
+        facts(&checker, named_function(&checker, "relay").id).clone()
+    });
     fixture.with_results(|function, checker| {
         let facts = facts(checker, function("relay"));
+        assert_snapshot_facts(facts, &reference);
         assert!(facts.success.can_return(), "the catch arm returns");
         assert_eq!(facts.error, Lane::Bottom);
         let wrapper = PortId(

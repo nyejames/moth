@@ -224,6 +224,55 @@ pub(crate) enum FrontendCounter {
     BorrowEntryRoleAlternativeBlockVisits,
     BorrowEntryIdentityAlternativeRuns,
     BorrowEntryIdentityAlternativeBlockVisits,
+    // M3.2 incremental snapshot assembly and its probe/replay controls.
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotPresentations,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotOfferedPosts,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotSingletons,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotInsertions,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotRootSkips,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotSubtreeSkips,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotBlockedSkips,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotJoinVisits,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotArmChecks,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotArmVisits,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotFactQueries,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotTrailExtensions,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotProductMerges,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotPostClones,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotInternProbes,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotInternedDecisions,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotPeakJoinRows,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotFinishVisits,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotFinishReused,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotFinishRebuilt,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotFinishScratchRows,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotProjectedCalls,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotScheduleUniform,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotScheduleMatched,
     ConvergenceInitialBaseBorrowPasses,
     ConvergenceBaseBorrowPasses,
     ConvergenceGeneratedSidecarBorrowPasses,
@@ -547,6 +596,30 @@ mod detailed {
     static BORROW_ENTRY_ROLE_ALTERNATIVE_BLOCK_VISITS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ENTRY_IDENTITY_ALTERNATIVE_RUNS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ENTRY_IDENTITY_ALTERNATIVE_BLOCK_VISITS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_PRESENTATIONS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_OFFERED_POSTS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_SINGLETONS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_INSERTIONS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_ROOT_SKIPS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_SUBTREE_SKIPS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_BLOCKED_SKIPS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_JOIN_VISITS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_ARM_CHECKS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_ARM_VISITS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_FACT_QUERIES: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_TRAIL_EXTENSIONS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_PRODUCT_MERGES: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_POST_CLONES: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_INTERN_PROBES: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_INTERNED_DECISIONS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_PEAK_JOIN_ROWS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_FINISH_VISITS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_FINISH_REUSED: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_FINISH_REBUILT: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_FINISH_SCRATCH_ROWS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_PROJECTED_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_SCHEDULE_UNIFORM: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_SCHEDULE_MATCHED: AtomicUsize = AtomicUsize::new(0);
     static CONVERGENCE_INITIAL_BASE_BORROW_PASSES: AtomicUsize = AtomicUsize::new(0);
     static CONVERGENCE_BASE_BORROW_PASSES: AtomicUsize = AtomicUsize::new(0);
     static CONVERGENCE_GENERATED_SIDECAR_BORROW_PASSES: AtomicUsize = AtomicUsize::new(0);
@@ -868,6 +941,30 @@ mod detailed {
             FrontendCounter::BorrowEntryRoleAlternativeBlockVisits,
             FrontendCounter::BorrowEntryIdentityAlternativeRuns,
             FrontendCounter::BorrowEntryIdentityAlternativeBlockVisits,
+            FrontendCounter::BorrowSnapshotPresentations,
+            FrontendCounter::BorrowSnapshotOfferedPosts,
+            FrontendCounter::BorrowSnapshotSingletons,
+            FrontendCounter::BorrowSnapshotInsertions,
+            FrontendCounter::BorrowSnapshotRootSkips,
+            FrontendCounter::BorrowSnapshotSubtreeSkips,
+            FrontendCounter::BorrowSnapshotBlockedSkips,
+            FrontendCounter::BorrowSnapshotJoinVisits,
+            FrontendCounter::BorrowSnapshotArmChecks,
+            FrontendCounter::BorrowSnapshotArmVisits,
+            FrontendCounter::BorrowSnapshotFactQueries,
+            FrontendCounter::BorrowSnapshotTrailExtensions,
+            FrontendCounter::BorrowSnapshotProductMerges,
+            FrontendCounter::BorrowSnapshotPostClones,
+            FrontendCounter::BorrowSnapshotInternProbes,
+            FrontendCounter::BorrowSnapshotInternedDecisions,
+            FrontendCounter::BorrowSnapshotPeakJoinRows,
+            FrontendCounter::BorrowSnapshotFinishVisits,
+            FrontendCounter::BorrowSnapshotFinishReused,
+            FrontendCounter::BorrowSnapshotFinishRebuilt,
+            FrontendCounter::BorrowSnapshotFinishScratchRows,
+            FrontendCounter::BorrowSnapshotProjectedCalls,
+            FrontendCounter::BorrowSnapshotScheduleUniform,
+            FrontendCounter::BorrowSnapshotScheduleMatched,
             FrontendCounter::ConvergenceInitialBaseBorrowPasses,
             FrontendCounter::ConvergenceBaseBorrowPasses,
             FrontendCounter::ConvergenceGeneratedSidecarBorrowPasses,
@@ -1229,6 +1326,32 @@ mod detailed {
             FrontendCounter::BorrowEntryIdentityAlternativeBlockVisits => {
                 &BORROW_ENTRY_IDENTITY_ALTERNATIVE_BLOCK_VISITS
             }
+            FrontendCounter::BorrowSnapshotPresentations => &BORROW_SNAPSHOT_PRESENTATIONS,
+            FrontendCounter::BorrowSnapshotOfferedPosts => &BORROW_SNAPSHOT_OFFERED_POSTS,
+            FrontendCounter::BorrowSnapshotSingletons => &BORROW_SNAPSHOT_SINGLETONS,
+            FrontendCounter::BorrowSnapshotInsertions => &BORROW_SNAPSHOT_INSERTIONS,
+            FrontendCounter::BorrowSnapshotRootSkips => &BORROW_SNAPSHOT_ROOT_SKIPS,
+            FrontendCounter::BorrowSnapshotSubtreeSkips => &BORROW_SNAPSHOT_SUBTREE_SKIPS,
+            FrontendCounter::BorrowSnapshotBlockedSkips => &BORROW_SNAPSHOT_BLOCKED_SKIPS,
+            FrontendCounter::BorrowSnapshotJoinVisits => &BORROW_SNAPSHOT_JOIN_VISITS,
+            FrontendCounter::BorrowSnapshotArmChecks => &BORROW_SNAPSHOT_ARM_CHECKS,
+            FrontendCounter::BorrowSnapshotArmVisits => &BORROW_SNAPSHOT_ARM_VISITS,
+            FrontendCounter::BorrowSnapshotFactQueries => &BORROW_SNAPSHOT_FACT_QUERIES,
+            FrontendCounter::BorrowSnapshotTrailExtensions => &BORROW_SNAPSHOT_TRAIL_EXTENSIONS,
+            FrontendCounter::BorrowSnapshotProductMerges => &BORROW_SNAPSHOT_PRODUCT_MERGES,
+            FrontendCounter::BorrowSnapshotPostClones => &BORROW_SNAPSHOT_POST_CLONES,
+            FrontendCounter::BorrowSnapshotInternProbes => &BORROW_SNAPSHOT_INTERN_PROBES,
+            FrontendCounter::BorrowSnapshotInternedDecisions => &BORROW_SNAPSHOT_INTERNED_DECISIONS,
+            FrontendCounter::BorrowSnapshotPeakJoinRows => &BORROW_SNAPSHOT_PEAK_JOIN_ROWS,
+            FrontendCounter::BorrowSnapshotFinishVisits => &BORROW_SNAPSHOT_FINISH_VISITS,
+            FrontendCounter::BorrowSnapshotFinishReused => &BORROW_SNAPSHOT_FINISH_REUSED,
+            FrontendCounter::BorrowSnapshotFinishRebuilt => &BORROW_SNAPSHOT_FINISH_REBUILT,
+            FrontendCounter::BorrowSnapshotFinishScratchRows => {
+                &BORROW_SNAPSHOT_FINISH_SCRATCH_ROWS
+            }
+            FrontendCounter::BorrowSnapshotProjectedCalls => &BORROW_SNAPSHOT_PROJECTED_CALLS,
+            FrontendCounter::BorrowSnapshotScheduleUniform => &BORROW_SNAPSHOT_SCHEDULE_UNIFORM,
+            FrontendCounter::BorrowSnapshotScheduleMatched => &BORROW_SNAPSHOT_SCHEDULE_MATCHED,
 
             FrontendCounter::ConvergenceInitialBaseBorrowPasses => {
                 &CONVERGENCE_INITIAL_BASE_BORROW_PASSES
@@ -1712,6 +1835,34 @@ mod detailed {
             FrontendCounter::BorrowEntryIdentityAlternativeBlockVisits => {
                 "borrow_entry_identity_alternative_block_visits"
             }
+            FrontendCounter::BorrowSnapshotPresentations => "borrow_snapshot_presentations",
+            FrontendCounter::BorrowSnapshotOfferedPosts => "borrow_snapshot_offered_posts",
+            FrontendCounter::BorrowSnapshotSingletons => "borrow_snapshot_singletons",
+            FrontendCounter::BorrowSnapshotInsertions => "borrow_snapshot_insertions",
+            FrontendCounter::BorrowSnapshotRootSkips => "borrow_snapshot_root_skips",
+            FrontendCounter::BorrowSnapshotSubtreeSkips => "borrow_snapshot_subtree_skips",
+            FrontendCounter::BorrowSnapshotBlockedSkips => "borrow_snapshot_blocked_skips",
+            FrontendCounter::BorrowSnapshotJoinVisits => "borrow_snapshot_join_visits",
+            FrontendCounter::BorrowSnapshotArmChecks => "borrow_snapshot_arm_checks",
+            FrontendCounter::BorrowSnapshotArmVisits => "borrow_snapshot_arm_visits",
+            FrontendCounter::BorrowSnapshotFactQueries => "borrow_snapshot_fact_queries",
+            FrontendCounter::BorrowSnapshotTrailExtensions => "borrow_snapshot_trail_extensions",
+            FrontendCounter::BorrowSnapshotProductMerges => "borrow_snapshot_product_merges",
+            FrontendCounter::BorrowSnapshotPostClones => "borrow_snapshot_post_clones",
+            FrontendCounter::BorrowSnapshotInternProbes => "borrow_snapshot_intern_probes",
+            FrontendCounter::BorrowSnapshotInternedDecisions => {
+                "borrow_snapshot_interned_decisions"
+            }
+            FrontendCounter::BorrowSnapshotPeakJoinRows => "borrow_snapshot_peak_join_rows",
+            FrontendCounter::BorrowSnapshotFinishVisits => "borrow_snapshot_finish_visits",
+            FrontendCounter::BorrowSnapshotFinishReused => "borrow_snapshot_finish_reused",
+            FrontendCounter::BorrowSnapshotFinishRebuilt => "borrow_snapshot_finish_rebuilt",
+            FrontendCounter::BorrowSnapshotFinishScratchRows => {
+                "borrow_snapshot_finish_scratch_rows"
+            }
+            FrontendCounter::BorrowSnapshotProjectedCalls => "borrow_snapshot_projected_calls",
+            FrontendCounter::BorrowSnapshotScheduleUniform => "borrow_snapshot_schedule_uniform",
+            FrontendCounter::BorrowSnapshotScheduleMatched => "borrow_snapshot_schedule_matched",
 
             FrontendCounter::ConvergenceInitialBaseBorrowPasses => {
                 "convergence_initial_base_borrow_passes"

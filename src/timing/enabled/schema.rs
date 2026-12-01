@@ -328,6 +328,15 @@ timing_metrics! {
     FrontendBorrowConvergeReextraction,
         "frontend.borrow.converge.reextraction", Detailed, NestedEvidence, Module, Universal, Frontend,
         Some(TimingParent::Metric(TimingMetric::FrontendBorrowConverge)), TimingAccountingRole::Evidence;
+    FrontendBorrowSnapshotSingleton,
+        "frontend.borrow.converge.snapshot_singleton", Detailed, NestedEvidence, Module, Universal, Frontend,
+        Some(TimingParent::Metric(TimingMetric::FrontendBorrowConverge)), TimingAccountingRole::Evidence;
+    FrontendBorrowSnapshotInsertion,
+        "frontend.borrow.converge.snapshot_insertion", Detailed, NestedEvidence, Module, Universal, Frontend,
+        Some(TimingParent::Metric(TimingMetric::FrontendBorrowConverge)), TimingAccountingRole::Evidence;
+    FrontendBorrowSnapshotSharing,
+        "frontend.borrow.converge.snapshot_sharing", Detailed, NestedEvidence, Module, Universal, Frontend,
+        Some(TimingParent::Metric(TimingMetric::FrontendBorrowConverge)), TimingAccountingRole::Evidence;
     FrontendBorrowConvergeIndexRebuild,
         "frontend.borrow.converge.index_rebuild", Detailed, NestedEvidence, Module, Universal, Frontend,
         Some(TimingParent::Metric(TimingMetric::FrontendBorrowConverge)), TimingAccountingRole::Evidence;
@@ -354,6 +363,15 @@ timing_metrics! {
         Some(TimingParent::Metric(TimingMetric::FrontendGeneratedBorrowRecheck)), TimingAccountingRole::Evidence;
     FrontendGeneratedBorrowReextraction,
         "frontend.generated.borrow_recheck.reextraction", Detailed, NestedEvidence, Module, Universal, Frontend,
+        Some(TimingParent::Metric(TimingMetric::FrontendGeneratedBorrowRecheck)), TimingAccountingRole::Evidence;
+    FrontendGeneratedBorrowSnapshotSingleton,
+        "frontend.generated.borrow_recheck.snapshot_singleton", Detailed, NestedEvidence, Module, Universal, Frontend,
+        Some(TimingParent::Metric(TimingMetric::FrontendGeneratedBorrowRecheck)), TimingAccountingRole::Evidence;
+    FrontendGeneratedBorrowSnapshotInsertion,
+        "frontend.generated.borrow_recheck.snapshot_insertion", Detailed, NestedEvidence, Module, Universal, Frontend,
+        Some(TimingParent::Metric(TimingMetric::FrontendGeneratedBorrowRecheck)), TimingAccountingRole::Evidence;
+    FrontendGeneratedBorrowSnapshotSharing,
+        "frontend.generated.borrow_recheck.snapshot_sharing", Detailed, NestedEvidence, Module, Universal, Frontend,
         Some(TimingParent::Metric(TimingMetric::FrontendGeneratedBorrowRecheck)), TimingAccountingRole::Evidence;
     FrontendGeneratedBorrowIndexRebuild,
         "frontend.generated.borrow_recheck.index_rebuild", Detailed, NestedEvidence, Module, Universal, Frontend,
@@ -528,6 +546,9 @@ pub(crate) const fn benchmark_label(metric: TimingMetric) -> &'static str {
         TimingMetric::FrontendGeneratedBorrowRecheck => "generated borrow recheck",
         TimingMetric::FrontendBorrowConvergeFirstExtraction => "borrow first extraction",
         TimingMetric::FrontendBorrowConvergeReextraction => "borrow re-extraction",
+        TimingMetric::FrontendBorrowSnapshotSingleton => "borrow snapshot singleton",
+        TimingMetric::FrontendBorrowSnapshotInsertion => "borrow snapshot insertion",
+        TimingMetric::FrontendBorrowSnapshotSharing => "borrow snapshot sharing",
         TimingMetric::FrontendBorrowConvergeIndexRebuild => "borrow index rebuild",
         TimingMetric::FrontendBorrowConvergeLaneInstall => "borrow lane install",
         TimingMetric::FrontendBorrowConvergeDirtyRefresh => "borrow dirty refresh",
@@ -537,6 +558,13 @@ pub(crate) const fn benchmark_label(metric: TimingMetric) -> &'static str {
         TimingMetric::FrontendBorrowConvergePublication => "borrow selected publication",
         TimingMetric::FrontendGeneratedBorrowFirstExtraction => "generated borrow first extraction",
         TimingMetric::FrontendGeneratedBorrowReextraction => "generated borrow re-extraction",
+        TimingMetric::FrontendGeneratedBorrowSnapshotSingleton => {
+            "generated borrow snapshot singleton"
+        }
+        TimingMetric::FrontendGeneratedBorrowSnapshotInsertion => {
+            "generated borrow snapshot insertion"
+        }
+        TimingMetric::FrontendGeneratedBorrowSnapshotSharing => "generated borrow snapshot sharing",
         TimingMetric::FrontendGeneratedBorrowIndexRebuild => "generated borrow index rebuild",
         TimingMetric::FrontendGeneratedBorrowLaneInstall => "generated borrow lane install",
         TimingMetric::FrontendGeneratedBorrowDirtyRefresh => "generated borrow dirty refresh",
