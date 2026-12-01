@@ -18,7 +18,7 @@ test("native installers preserve distinct notices and reject invalid assets befo
         copy(`editors/neovim/${directory}`);
     }
     for (const file of [
-        "scripts/build.cjs", "common/scanner.h", "grammars", "query-src", "licenses", "runtime/registry.json",
+        "scripts/build.cjs", "scripts/grammar.cjs", "common/scanner.h", "grammars", "query-src", "licenses", "runtime/registry.json",
         "tree-sitter.json", "package.json", "build/native", "build/queries", "build/licenses",
     ]) {
         copy(`editors/tree-sitter-moth/${file}`);
@@ -42,7 +42,8 @@ test("native installers preserve distinct notices and reject invalid assets befo
         assert.ok(html.endsWith(`\n${apache}\n${treeSitter}`), host);
     }
 
-    const rejectInstall = (scenario, message) => {
+    const rebuild = /Run npm --prefix editors\/tree-sitter-moth run build:native first\./;
+    const rejectInstall = (scenario, message, remedy = rebuild) => {
         for (const host of hosts) {
             const destination = path.join(scratch, `${host}-${scenario}`);
             const result = install(host, destination);
@@ -50,13 +51,31 @@ test("native installers preserve distinct notices and reject invalid assets befo
             assert.ifError(result.error);
             assert.equal(result.status, 1, `${context}\n${result.stderr}`);
             assert.match(result.stderr, message, context);
-            assert.match(result.stderr, /Run npm --prefix editors\/tree-sitter-moth run build:native first\./, context);
+            assert.match(result.stderr, remedy, context);
             assert.equal(fs.existsSync(destination), false, context);
         }
     };
 
     const scratchShared = path.join(scratch, "editors/tree-sitter-moth");
     const build = path.join(scratchShared, "build");
+    const fragmentPath = path.join(scratchShared, "query-src/moth-highlights.scm");
+    const fragment = fs.readFileSync(fragmentPath);
+    const packagedQuery = path.join(build, "queries/moth.scm");
+    const packagedBytes = fs.readFileSync(packagedQuery);
+    const staleQuery = /grammars[/\\]moth[/\\]queries[/\\]highlights\.scm is missing or out of date\./;
+    const regenerate = /Run npm run generate in editors\/tree-sitter-moth\./;
+    fs.appendFileSync(fragmentPath, "\n; Changed authored highlights.\n");
+    rejectInstall("stale-query-source", staleQuery, regenerate);
+    for (const mode of ["native", "wasm"]) {
+        const result = spawnSync(process.execPath, [path.join(scratchShared, "scripts/build.cjs"), mode], { encoding: "utf8" });
+        assert.ifError(result.error);
+        assert.equal(result.status, 1, `${mode}\n${result.stderr}`);
+        assert.match(result.stderr, staleQuery, mode);
+        assert.match(result.stderr, regenerate, mode);
+    }
+    assert.deepEqual(fs.readFileSync(packagedQuery), packagedBytes);
+    fs.writeFileSync(fragmentPath, fragment);
+
     const noticePath = path.join(build, "licenses/sql.txt");
     const queryPath = path.join(build, "queries/sql.scm");
     const notice = fs.readFileSync(noticePath);

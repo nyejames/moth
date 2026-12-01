@@ -66,6 +66,7 @@ function nativeAssetStamp(registry, id, library, query, notice, inputs = nativeA
 
 // Verify the whole inventory before either installer can publish any files.
 function readNativeAssets(registry) {
+    require("./grammar.cjs").syncQueries();
     const hint = "Run npm --prefix editors/tree-sitter-moth run build:native first.";
     const assets = [];
     for (const [id, entry] of Object.entries(registry)) {
@@ -286,6 +287,8 @@ async function main() {
         const companion = registry[id].companion;
         return companion ? [id, companion] : [id];
     }))] : available;
+
+    require("./grammar.cjs").syncQueries();
 
     const version = spawnSync(cli, ["--version"], { encoding: "utf8" });
     if (version.status !== 0 || version.stdout?.split(/\s+/)[1] !== cliVersion) {

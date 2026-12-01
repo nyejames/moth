@@ -318,6 +318,12 @@ Work resumed from [the handover](resume-handover.md) at `699d2c04f6576c53ead6c3f
   - Documentation: the VS Code gate wording is aligned in `highlighting.md`, the plan and the roadmap. The lone-`[` Zed limit, the Taplo provenance, the scope of the TypeScript-only rebuild and the `validate` and install-test contents are now recorded.
 - **Final validation:** tree `f75a1ac8e58caff763bb9a242fe40abe033dedd9`, which is this checkpoint without its ledger entry, passed the shared, native, Zed and Code lanes in the clean clone. An earlier candidate's first Zed run timed out waiting for the Rust listing layer while the trace still showed that language unloaded. Its rerun and the final run both passed.
 
+## Closeout review C01–C05
+
+The lead's [closeout review](resume-handover.md) of `41da606857` supersedes the R01–R10 queue. Each item was implemented, audited by an independent reviewer and committed separately.
+
+- **C02 query freshness:** `build.cjs` now runs the existing non-mutating query comparison from `grammar.cjs` before either asset build writes output, and before either native installer publishes. A full VS Code build inherits it through asset staging. The TypeScript-only build, parser generation, native stamps and Zed's selected-commit projection are unchanged. In a scratch clone, a changed `moth-highlights.scm` fragment made `build:wasm`, a partial `build:wasm -- html css` and `build:native` fail with the regeneration remedy before creating `build/queries/`. After `npm run generate`, packaged and materialised query bytes matched for all four first-party grammars. The native install test now covers the stale-fragment rejection for both installers and both builds.
+
 ## Activation handoff
 
 Preparation targets the exact [syntax authority `feb4779b83abfac2173f4e7b453bd47e2590f3d0`](https://github.com/nyejames/moth/tree/feb4779b83abfac2173f4e7b453bd47e2590f3d0). Once the migration lands, rebase only with approval, read the delivered references and run differential fixtures before extending ordinary grammar coverage.

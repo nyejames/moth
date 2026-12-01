@@ -11,7 +11,7 @@ The [design](../design.md), [highlighting vocabulary](../highlighting.md) and [r
 - `grammars/moth-markdown/`: internal presentation guest with no file association. It exposes authored highlights, not rendered Markdown.
 - `runtime/registry.json`: parser identities, code-listing aliases and pinned guest sources.
 - `runtime/guests.cjs`: selects body-local guest ranges and manages a document's guest parse trees.
-- `query-src/`: authored highlight fragments. `npm run generate` materialises portable highlight queries in `grammars/*/queries/`. `npm test` rejects missing or stale queries. Native adapters own their injection projections, while the shared Wasm runtime owns guest selection for its consumers.
+- `query-src/`: authored highlight fragments. `npm run generate` materialises portable highlight queries in `grammars/*/queries/`. Native adapters own their injection projections, while the shared Wasm runtime owns guest selection for its consumers.
 - `scripts/grammar.cjs`: native CLI generation and corpus execution per root.
 - Each grammar's `test/corpus/`: exact-tree expectations, including intentional recovery.
 
@@ -41,9 +41,11 @@ npm run test:runtime
 
 Use the same local CLI and a native C toolchain for `build:native`, and activate Emscripten SDK 4.0.21 for `build:wasm`. Both build the same generated sources. The first-party parsers use ABI 14. The registry records exact third-party ABIs and licences. Libraries and modules land in ignored `build/native/` and `build/wasm/`. Queries and licence notices are in `build/queries/` and `build/licenses/`. The first build needs `tar` and network access to the npm registry for the verified source archives. The parity harness runs on macOS or Linux and needs access to `codeload.github.com` the first time to fetch the pinned C runtime. It tests actual guest syntax, source ranges and edit replay.
 
-The native install test checks that Neovim and Emacs preserve project and dependency notices. Both installers must leave no installation if a library or notice is missing or empty, a query is corrupt or the parser stamp is stale.
+The native install test checks that Neovim and Emacs preserve project and dependency notices. Both installers must leave no installation if a library or notice is missing or empty, a query is corrupt or the generated queries or parser stamps are stale.
 
-Track generated first-party C, metadata and portable queries, not binaries. Edit the grammar and query fragments, then regenerate. An individual build command accepts parser IDs after `--`, for example `npm run build:wasm -- html css`.
+After changing grammar sources or `query-src/` fragments, run `npm run generate` in `editors/tree-sitter-moth` before building native or Wasm assets, including a full VS Code build. Track the generated first-party C, metadata and portable queries, not binaries. The builds compile the generated C and use the generated metadata without regenerating them. `npm test`, both asset builds and both native installers reject missing or stale materialised queries. The TypeScript-only VS Code build doesn't build parser assets.
+
+An individual build command accepts parser IDs after `--`, for example `npm run build:wasm -- html css`.
 
 Moth and MTF share expressions, `if`/`loop` headers and one bracket construction grammar. The Moth root adds typed declarations and statement blocks. The compiler checks name validity, type constraints and declaration semantics. Neither editor parser infers receiving types, routes slot contributions, resolves constructors or evaluates expressions. Unqualified `::Variant` remains MON-only.
 
