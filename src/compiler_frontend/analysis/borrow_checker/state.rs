@@ -302,12 +302,9 @@ impl CapturedValue {
     }
 
     pub(super) fn restrict_permission(&mut self, readonly: bool) {
-        if readonly {
-            self.restrict_physical_permission();
+        if !readonly {
+            return;
         }
-    }
-
-    pub(super) fn restrict_physical_permission(&mut self) {
         for value in &mut self.values {
             value.writable = false;
         }

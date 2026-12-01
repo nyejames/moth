@@ -18,7 +18,7 @@ pub(super) mod support;
 #[cfg(test)]
 pub(crate) use support::{snapshot_quotient_for_test, with_snapshot_terms_for_test};
 #[cfg(test)]
-mod test_support;
+pub(super) mod test_support;
 
 struct LocalCallLayout<'a, 'hir> {
     checker: &'a BorrowChecker<'hir>,

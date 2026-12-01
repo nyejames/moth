@@ -132,20 +132,7 @@ fn invoke_replay_requeues_only_new_presentations_of_the_same_state() {
     let ports = [EntryPort::Terminal(0)];
     let congruence = ProjectionCongruence::new(&ports);
     let facts = congruence.close(&[]).unwrap();
-    let entry = ReplayEntry {
-        facts: &facts,
-        congruence: &congruence,
-        ports: &ports,
-        seeded: Lane::Returning(Default::default()),
-        wrappers: Default::default(),
-        cells: Default::default(),
-        edges: Default::default(),
-        allocations: Default::default(),
-        views: Default::default(),
-        scoped_values: None,
-        entry_values: &[],
-        value_cells: Default::default(),
-    };
+    let entry = ReplayEntry::for_test(&facts, &congruence, &ports);
     let predicate = Predicate::Writable(PortId(0));
     let reach = |truth| {
         ReplayReach::Condition(Lane::guarded(
@@ -210,20 +197,7 @@ fn replay_absorbs_unprocessed_any_and_keeps_processed_residuals_factored() {
         let ports: Vec<_> = (0..2 * width).map(EntryPort::Terminal).collect();
         let congruence = ProjectionCongruence::new(&ports);
         let facts = congruence.close(&[]).unwrap();
-        let entry = ReplayEntry {
-            facts: &facts,
-            congruence: &congruence,
-            ports: &ports,
-            seeded: Lane::Returning(Default::default()),
-            wrappers: Default::default(),
-            cells: Default::default(),
-            edges: Default::default(),
-            allocations: Default::default(),
-            views: Default::default(),
-            scoped_values: None,
-            entry_values: &[],
-            value_cells: Default::default(),
-        };
+        let entry = ReplayEntry::for_test(&facts, &congruence, &ports);
         let arm = |port| {
             Lane::guarded(
                 Guard::new([(Predicate::Writable(PortId(port as u32)), true)]).unwrap(),

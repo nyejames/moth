@@ -4,6 +4,7 @@
 //!       metadata.
 //! WHY: the message is a runtime expression whose loads must contribute to terminal liveness.
 
+use crate::compiler_frontend::analysis::borrow_checker::return_alias::test_support::admit_local_allocation;
 use crate::compiler_frontend::analysis::borrow_checker::{
     BorrowCheckReport, check_borrows, check_borrows_attributed, seed_call_summaries,
     stabilize_call_metadata, summarize_call_allocations_with_projection,
@@ -2347,20 +2348,14 @@ fn assert_store_replay_orders(source: &str, invoke: bool) {
             .iter()
             .find(|f| f.id == provider)
             .unwrap();
-        let returns = provider_body.return_contract.ordinary().unwrap();
         for summary in [&loaned, &split_prior] {
-            validate_call_allocation_transition(
-                None,
-                summary,
-                Some((Some(returns.success().len()), returns.is_fallible())),
+            admit_local_allocation(
+                &checker,
+                provider_body,
+                &summary.parameters,
+                summary.return_alias.facts().unwrap(),
             )
             .unwrap();
-            summary
-                .return_alias
-                .facts()
-                .unwrap()
-                .validate_layout_after_shape(&checker.local_allocation_layout(provider_body))
-                .unwrap();
         }
         assert!(validate_public_call_summary_transition(&loaned, &split_prior).is_err());
         fixture

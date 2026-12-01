@@ -92,9 +92,7 @@ pub(super) fn stored_allocations(
     let readonly = !source_writable || resolved.readonly;
     let mut value =
         capture_resolved_allocations(local_mutable, state, Cow::Owned(resolved), source_writable);
-    if readonly {
-        value.restrict_physical_permission();
-    }
+    value.restrict_permission(readonly);
     value
 }
 

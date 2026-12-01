@@ -772,9 +772,8 @@ impl BorrowState {
         distinct_occurrence: bool,
     ) -> StoreReceipt {
         let mut receipt = StoreReceipt::default();
-        let cell = CellId::Projected(holder, key);
         self.publish_cell_contents(
-            cell,
+            CellId::Projected(holder, key),
             values,
             alternatives,
             CellPublication::Construct,
@@ -824,8 +823,14 @@ impl BorrowState {
         holder: AllocId,
         key: FieldKey,
     ) -> StoreReceipt {
-        let alternatives = [ValueAlt::plain(ValueKind::Absent)];
-        self.record_constructed_contents(holder, key, &[], &[], &alternatives, true)
+        self.record_constructed_contents(
+            holder,
+            key,
+            &[],
+            &[],
+            &[ValueAlt::plain(ValueKind::Absent)],
+            true,
+        )
     }
 
     pub(in super::super::super) fn value_cells(
@@ -1034,7 +1039,7 @@ impl BorrowState {
         self.layer.set_contents(cell, alternatives);
     }
 
-    pub(in super::super::super) fn implicit_cell_alternatives(
+    pub(super) fn implicit_cell_alternatives(
         &self,
         cell: CellId,
         incoming: &[ValueAlt],

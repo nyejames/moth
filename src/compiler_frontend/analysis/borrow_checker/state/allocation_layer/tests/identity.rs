@@ -34,7 +34,7 @@ impl BorrowState {
                     format!(
                         "route({},{})",
                         key_of(backing),
-                        table.test_call_route_name(backing, root)
+                        table.call_routes[&backing].test_name(root)
                     )
                 }
                 AllocKey::Base(base) => format!("{base:?}"),

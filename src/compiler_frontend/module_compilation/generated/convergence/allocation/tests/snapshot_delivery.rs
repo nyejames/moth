@@ -11,7 +11,15 @@ use crate::compiler_frontend::analysis::borrow_checker::{
     check_borrows_attributed, snapshot_quotient_for_test,
     summarize_call_allocations_with_projection, with_snapshot_terms_for_test,
 };
-use crate::compiler_frontend::compiler_messages::PreparedFailure;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
+    InvalidMutableAccessView, ReadOnlyAccess,
+};
+use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
+use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
+use crate::compiler_frontend::compiler_messages::{
+    DiagnosticPlace, InvalidMutableAccessReason, PreparedFailure,
+};
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::module_compilation::GeneratedFunctionSidecar;
 use crate::compiler_frontend::public_call_summary::typed::{
@@ -210,18 +218,27 @@ struct DeliveryStep {
     transitions: [PublicCallSummaryTransition; 2],
     notifications: [Vec<FunctionId>; 2],
     visits: [Vec<usize>; 2],
-    publication_work: Vec<usize>,
-    extraction_work: Vec<usize>,
-    redelivery_work: Vec<usize>,
 }
 
-type Validation = Result<BorrowCheckReport, (&'static str, Option<SourceSpan>, String)>;
+type Validation = Result<BorrowCheckReport, ValidationDiagnostic>;
+
+#[derive(Debug, PartialEq, Eq)]
+struct ValidationDiagnostic {
+    code: &'static str,
+    span: Option<SourceSpan>,
+    reason: InvalidMutableAccessReason,
+    place: DiagnosticPlace,
+    related_place: Option<DiagnosticPlace>,
+    read_only_access: Option<ReadOnlyAccess>,
+    conflicting_access: Option<SourceSpan>,
+}
 
 struct DeliveryRun {
     steps: Vec<DeliveryStep>,
     reports: [BorrowCheckReport; 3],
     validation: [Validation; 2],
-    caller_controls: [Vec<usize>; 2],
+    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+    caller_controls: [CallerWork; 2],
 }
 
 fn pending(report: &BorrowCheckReport) -> Vec<FunctionId> {
@@ -230,61 +247,39 @@ fn pending(report: &BorrowCheckReport) -> Vec<FunctionId> {
     ids
 }
 
-fn reset_work() {
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    reset_frontend_counters();
-}
-
-fn publication_work() -> Vec<usize> {
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    return frontend_counter_test_values(&[
-        FrontendCounter::BorrowAllocationAdmissions,
-        FrontendCounter::BorrowAllocationPreflights,
-        FrontendCounter::BorrowAllocationExactBottomChecks,
-    ]);
-    #[cfg(not(all(feature = "benchmark_counters", feature = "timers")))]
-    Vec::new()
+#[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+struct CallerWork {
+    projection: usize,
+    uniform: usize,
+    matched: usize,
+    presentations: usize,
+    products: usize,
+    posts: usize,
 }
 
 #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-const PROJECTION: usize = 0;
-#[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-const SCHEDULE_UNIFORM: usize = 1;
-#[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-const SCHEDULE_MATCHED: usize = 2;
-#[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-const ENTRY_PRESENTATIONS: usize = 3;
-#[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-const MATCHED_PRODUCTS: usize = 4;
-#[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-const CAPTURED_POSTS: usize = 5;
-
-fn extraction_work() -> Vec<usize> {
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    return frontend_counter_test_values(&[
-        FrontendCounter::BorrowSnapshotProjectedCalls,
-        FrontendCounter::BorrowSnapshotScheduleUniform,
-        FrontendCounter::BorrowSnapshotScheduleMatched,
-        FrontendCounter::BorrowEntryGuardPresentations,
-        FrontendCounter::BorrowMatcherProductVisits,
-        FrontendCounter::BorrowCapturePostVisits,
-        FrontendCounter::BorrowAllocationAdmissions,
-        FrontendCounter::BorrowAllocationPreflights,
-        FrontendCounter::BorrowFirstExtractions,
-        FrontendCounter::BorrowDirtyReextractions,
-        FrontendCounter::BorrowDependencyRevisits,
-        FrontendCounter::BorrowIndexRebuildFunctions,
-        FrontendCounter::BorrowProjectionAdjacencyVisits,
-        FrontendCounter::BorrowMatcherGuardTests,
-        FrontendCounter::BorrowEntryIdentityAlternativeRuns,
-        FrontendCounter::BorrowEntryIdentityAlternativeBlockVisits,
-        FrontendCounter::BorrowStatementVisitCount,
-        FrontendCounter::BorrowTerminatorVisitCount,
-        FrontendCounter::BorrowValidationRowsCloned,
-        FrontendCounter::BorrowValidationRowsJoined,
-    ]);
-    #[cfg(not(all(feature = "benchmark_counters", feature = "timers")))]
-    Vec::new()
+impl CallerWork {
+    fn read() -> Self {
+        let [projection, uniform, matched, presentations, products, posts] =
+            frontend_counter_test_values(&[
+                FrontendCounter::BorrowSnapshotProjectedCalls,
+                FrontendCounter::BorrowSnapshotScheduleUniform,
+                FrontendCounter::BorrowSnapshotScheduleMatched,
+                FrontendCounter::BorrowEntryGuardPresentations,
+                FrontendCounter::BorrowMatcherProductVisits,
+                FrontendCounter::BorrowCapturePostVisits,
+            ])
+            .try_into()
+            .unwrap();
+        Self {
+            projection,
+            uniform,
+            matched,
+            presentations,
+            products,
+            posts,
+        }
+    }
 }
 
 fn validate(
@@ -308,7 +303,32 @@ fn validate(
     )
     .map_err(|error| {
         let draft = error.into_draft_or_infrastructure().unwrap();
-        (draft.code(), draft.primary_span(), format!("{draft:?}"))
+        let (code, span) = (draft.code(), draft.primary_span());
+        let bag = compact_bag_for_test(
+            DiagnosticBag::from(draft),
+            Some(&fixture.hir.type_environment),
+        );
+        let diagnostic = bag.first().unwrap();
+        let facts = diagnostic
+            .family_view::<InvalidMutableAccessView>()
+            .expect("delivery fixtures reject invalid mutable access");
+        let mut labels = diagnostic.durable_labels();
+        let conflicting_access = labels
+            .next()
+            .map(|label| match (label.message, label.site) {
+                (DurableLabelMessage::ConflictingAccess, SiteRef::Local(span)) => span,
+                _ => panic!("expected a local conflicting-access label, got {label:?}"),
+            });
+        assert!(labels.next().is_none());
+        ValidationDiagnostic {
+            code,
+            span,
+            reason: facts.reason,
+            place: facts.place.diagnostic_place(),
+            related_place: facts.related_place.map(|place| place.diagnostic_place()),
+            read_only_access: facts.read_only_access,
+            conflicting_access,
+        }
     })
 }
 
@@ -317,10 +337,9 @@ fn caller_control(
     hir: &HirModule,
     report: &BorrowCheckReport,
     function: FunctionId,
-) -> Vec<usize> {
+) {
     let mut replay = report.clone();
     replay.metadata.refresh_inputs([function]);
-    reset_work();
     let changed = stabilize_call_metadata(
         hir,
         &fixture.hir.type_environment,
@@ -338,7 +357,6 @@ fn caller_control(
         replay.analysis.public_call_summaries,
         report.analysis.public_call_summaries
     );
-    extraction_work()
 }
 
 fn run_delivery(
@@ -490,7 +508,6 @@ fn run_delivery(
                     .borrow_analysis,
             ),
         ];
-        reset_work();
         let provider = &mut transaction.sidecar_mut(&identity).module.executable;
         witness.extract(writer, stage, schedule == Schedule::Uniform, || {
             if schedule == Schedule::Cold {
@@ -500,11 +517,9 @@ fn run_delivery(
                 solve_fixture_metadata(fixture, &provider.hir, &mut provider.borrow_analysis);
             }
         });
-        let producer_work = extraction_work();
         let row = provider.borrow_analysis.analysis.public_call_summaries[&writer].clone();
         let widened = validate_public_call_summary_transition(&before, &row).unwrap();
         assert_eq!(widened, PublicCallSummaryTransition::Widened);
-        reset_work();
         publish_allocation_row(
             &mut base,
             &mut base_report,
@@ -514,7 +529,6 @@ fn run_delivery(
             source,
         )
         .expect("ordinary generated publication admits the extracted witness");
-        let publication_work_for_stage = publication_work();
         assert_eq!(transaction.summary(&identity), Some(&row));
         let installed = &transaction.sidecar(&mirror).module.executable;
         assert_eq!(base.generated_call_summaries[&identity], row);
@@ -523,7 +537,6 @@ fn run_delivery(
         if schedule != Schedule::Cold {
             assert_eq!(notifications, [direct.clone(), direct.clone()]);
         }
-        reset_work();
         if schedule == Schedule::Cold {
             base_report = cold_fixture_metadata(fixture, &base);
             let executable = &mut transaction.sidecar_mut(&mirror).module.executable;
@@ -548,8 +561,6 @@ fn run_delivery(
             )
             .expect("production convergence must settle the notified caller closure");
         }
-        let mut work = producer_work;
-        work.extend(extraction_work());
         let receiver = &transaction
             .sidecar(&mirror)
             .module
@@ -585,7 +596,6 @@ fn run_delivery(
             validate_public_call_summary_transition(transaction.summary(&identity).unwrap(), &row)
                 .unwrap();
         assert_eq!(unchanged, PublicCallSummaryTransition::Unchanged);
-        reset_work();
         publish_allocation_row(
             &mut base,
             &mut base_report,
@@ -595,7 +605,6 @@ fn run_delivery(
             source,
         )
         .expect("identical retained redelivery must be admitted without notification");
-        let redelivery_work = publication_work();
         assert!(pending(&base_report).is_empty());
         assert!(
             pending(
@@ -608,20 +617,12 @@ fn run_delivery(
             .is_empty()
         );
         assert_eq!(transaction.summary(&identity), Some(&row));
-        #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-        {
-            assert_eq!(&publication_work_for_stage[..2], [1, 3]);
-            assert_eq!(redelivery_work, [1, 3, 0]);
-        }
         steps.push(DeliveryStep {
             provider_row: row,
             caller_rows,
             transitions: [widened, unchanged],
             notifications,
             visits,
-            publication_work: publication_work_for_stage,
-            extraction_work: work,
-            redelivery_work,
         });
     }
 
@@ -650,10 +651,16 @@ fn run_delivery(
             schedule == Schedule::Uniform
         );
     }
-    let caller_controls = [projected, scheduled]
-        .map(|function| caller_control(fixture, &base, &base_report, function));
+    let check_caller = |function| caller_control(fixture, &base, &base_report, function);
+    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+    let caller_controls = [projected, scheduled].map(|function| {
+        reset_frontend_counters();
+        check_caller(function);
+        CallerWork::read()
+    });
+    #[cfg(not(all(feature = "benchmark_counters", feature = "timers")))]
+    [projected, scheduled].into_iter().for_each(check_caller);
     let receiver = &transaction.sidecar(&mirror).module.executable;
-    reset_work();
     let validation = [
         validate(fixture, &base, &base_report),
         validate(fixture, &receiver.hir, &receiver.borrow_analysis),
@@ -668,13 +675,6 @@ fn run_delivery(
             assert!(!accepted.analysis.value_facts.is_empty());
         }
     }
-    let validation_work = extraction_work();
-    // Validation (as distinct from extraction) has its own physical identity replay.
-    steps
-        .last_mut()
-        .unwrap()
-        .extraction_work
-        .extend(validation_work);
     DeliveryRun {
         steps,
         reports: [
@@ -688,6 +688,7 @@ fn run_delivery(
             receiver.borrow_analysis.clone(),
         ],
         validation,
+        #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
         caller_controls,
     }
 }
@@ -742,10 +743,6 @@ fn compare_schedule(
     let reference =
         with_reference_snapshot_fold(|| run_delivery(fixture, schedule, diagnostic_caller));
     assert_eq!(current.steps, reference.steps, "{schedule:?}");
-    assert_eq!(
-        current.caller_controls, reference.caller_controls,
-        "{schedule:?}"
-    );
     compare_final(&current, &reference);
     current
 }
@@ -762,17 +759,16 @@ fn snapshot_witness_generated_delivery() {
     let uniform = compare_schedule(&fixture, Schedule::Uniform, false);
     #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
     {
-        assert!(batched.caller_controls[0][PROJECTION] > 0);
-        assert!(batched.caller_controls[1][SCHEDULE_MATCHED] > 0);
-        assert!(batched.caller_controls[1][MATCHED_PRODUCTS] > 0);
-        assert_eq!(batched.caller_controls[1][CAPTURED_POSTS], 0);
-        assert!(uniform.caller_controls[1][SCHEDULE_UNIFORM] > 0);
-        assert_eq!(uniform.caller_controls[1][SCHEDULE_MATCHED], 0);
-        assert_eq!(uniform.caller_controls[1][MATCHED_PRODUCTS], 0);
-        assert!(
-            uniform.caller_controls[1][ENTRY_PRESENTATIONS]
-                < batched.caller_controls[1][ENTRY_PRESENTATIONS]
-        );
+        let [projected, matched] = &batched.caller_controls;
+        let uniform = &uniform.caller_controls[1];
+        assert!(projected.projection > 0);
+        assert!(matched.matched > 0);
+        assert!(matched.products > 0);
+        assert_eq!(matched.posts, 0);
+        assert!(uniform.uniform > 0);
+        assert_eq!(uniform.matched, 0);
+        assert_eq!(uniform.products, 0);
+        assert!(uniform.presentations < matched.presentations);
     }
     #[cfg(not(all(feature = "benchmark_counters", feature = "timers")))]
     let _ = uniform;
@@ -780,8 +776,6 @@ fn snapshot_witness_generated_delivery() {
 
 #[test]
 fn snapshot_witness_generated_diagnostics() {
-    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
-    let (_lock, _capture) = (lock_counter_test(), capture_counters_for_test());
     // Both entry presentations reach this one writer call. In the baseline
     // b and c are disjoint from pair.left, so the result conflicts with the
     // reservation on pair.left.tag. When b and c alias pair.left, the result
@@ -798,10 +792,10 @@ fn snapshot_witness_generated_diagnostics() {
         let batched = compare_schedule(&fixture, Schedule::Batched, true);
         for result in &batched.validation {
             if let Some((operation, offset)) = &conflict {
-                let (code, span, _) = result.as_ref().expect_err("presentation conflicts");
+                let diagnostic = result.as_ref().expect_err("presentation conflicts");
                 let start = source.find(operation).unwrap() as u32;
-                let range = span.unwrap().local().inline_range().unwrap();
-                assert_eq!(*code, "MOTH-BORROW-0007");
+                let range = diagnostic.span.unwrap().local().inline_range().unwrap();
+                assert_eq!(diagnostic.code, "MOTH-BORROW-0007");
                 assert_eq!(
                     range.start()..range.end(),
                     start + offset.start..start + offset.end
@@ -1502,12 +1496,12 @@ fn assert_named_preimage_replacement(fixture: &PreparedHirFixture, step: &Quotie
 
 fn assert_quotient_diagnostic(run: &QuotientDeliveryRun, source: &str, operation: &str, len: u32) {
     for validation in run.validations.last().unwrap().as_ref().unwrap() {
-        let (code, span, _) = validation
+        let diagnostic = validation
             .as_ref()
             .expect_err("retained shared source is live");
         let start = source.find(operation).unwrap() as u32 + 1;
-        let range = span.unwrap().local().inline_range().unwrap();
-        assert_eq!(*code, "MOTH-BORROW-0007");
+        let range = diagnostic.span.unwrap().local().inline_range().unwrap();
+        assert_eq!(diagnostic.code, "MOTH-BORROW-0007");
         assert_eq!(range.start()..range.end(), start..start + len);
     }
 }

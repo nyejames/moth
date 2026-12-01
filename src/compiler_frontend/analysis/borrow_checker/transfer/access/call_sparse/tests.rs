@@ -79,7 +79,6 @@ fn check_factored_scalar_reach(select_peer_post: bool) {
     let predicate = Predicate::Writable(PortId(0));
     let guarded = |product| Lane::guarded(Guard::new([(predicate, true)]).unwrap(), product);
     let prerequisite = guarded(Product::default());
-    let returning = Lane::Returning(Product::default());
     let result = Post {
         results: vec![(
             0,
@@ -105,20 +104,8 @@ fn check_factored_scalar_reach(select_peer_post: bool) {
     ];
     let congruence = ProjectionCongruence::new(&ports);
     let facts = congruence.close(&[]).unwrap();
-    let replay = ReplayEntry {
-        facts: &facts,
-        congruence: &congruence,
-        ports: &ports,
-        seeded: returning,
-        wrappers: [(wrapper, PortId(0))].into_iter().collect(),
-        cells: Default::default(),
-        edges: Default::default(),
-        allocations: Default::default(),
-        views: Default::default(),
-        scoped_values: None,
-        entry_values: &[],
-        value_cells: Default::default(),
-    };
+    let mut replay = ReplayEntry::for_test(&facts, &congruence, &ports);
+    replay.wrappers.insert(wrapper, PortId(0));
     let input = typed_test_input(&state, &captures);
     let peer_component = || Component {
         support: SupportId(1),

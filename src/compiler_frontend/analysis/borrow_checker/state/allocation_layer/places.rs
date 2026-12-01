@@ -372,8 +372,7 @@ impl ResolvedPlace {
     }
 
     pub(in super::super::super) fn from_capture(capture: &CapturedValue) -> Self {
-        let mut resolved = Self::from_values(&capture.values, Vec::new());
-        resolved.views.clone_from(&capture.views);
+        let mut resolved = Self::from_values(&capture.values, capture.views.clone());
         resolved.alternatives.clone_from(&capture.alternatives);
         resolved
     }

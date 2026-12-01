@@ -213,8 +213,7 @@ impl BorrowState {
         if self.layer.is_empty() && other.layer.is_empty() {
             return false;
         }
-        let mut changed = false;
-        changed |= self.join_sharing(other);
+        let mut changed = self.join_sharing(other);
         if self.layer.contents != other.layer.contents {
             let mut cells: Vec<_> = self
                 .layer

@@ -66,6 +66,9 @@ pub(super) mod call_semantics;
 pub(super) mod facts;
 
 #[cfg(test)]
+mod test_support;
+
+#[cfg(test)]
 #[path = "transfer/tests/value_fact_buffer_tests.rs"]
 mod value_fact_buffer_tests;
 

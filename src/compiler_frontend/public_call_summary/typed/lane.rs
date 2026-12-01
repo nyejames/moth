@@ -1357,7 +1357,8 @@ impl SnapshotLane {
         #[cfg(feature = "detailed_timers")]
         let singleton = self.timing.map(|timing| timing.start(timing.singleton));
         let (guard, rows) = term();
-        // Keep the existing M3.1 walker comparison separate from M3.2.
+        // The measuring walk uses singleton union outside the bulk fold so
+        // the two algorithms can be compared.
         #[cfg(test)]
         if normalisation_tests::measuring_walk() {
             self.root = self.root.union(&Lane::guarded(guard, rows.into_product()));

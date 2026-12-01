@@ -21,13 +21,6 @@ pub(super) struct CallRoutes {
     reaches: Vec<(typed::ReachKind, Box<[typed::PortId]>, AllocId)>,
 }
 
-const _: () = assert!(
-    size_of::<CallRoutes>()
-        == size_of::<BTreeMap<typed::ExportPort, AllocId>>()
-            + size_of::<BTreeMap<typed::OutputPort, AllocId>>()
-            + size_of::<Vec<(typed::ReachKind, Box<[typed::PortId]>, AllocId)>>()
-);
-
 impl CallRoutes {
     fn get(&self, route: &CallRoute<'_>) -> Option<AllocId> {
         match route {
@@ -92,11 +85,6 @@ impl AllocTable {
         let root = AllocId(self.infos.len() as u32);
         routes.insert(route, root);
         self.base_id(AllocBase::RoutedCall(backing, root), false)
-    }
-
-    #[cfg(test)]
-    pub(super) fn test_call_route_name(&self, backing: AllocId, root: AllocId) -> String {
-        self.call_routes[&backing].test_name(root)
     }
 
     pub(super) fn call_family_backing(&self, id: AllocId) -> Option<AllocId> {

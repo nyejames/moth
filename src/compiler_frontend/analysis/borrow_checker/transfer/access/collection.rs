@@ -246,11 +246,7 @@ fn capture_builtin_element(
                     .state
                     .capture_scalar_projection(&elements, FieldKey::Elem)
             };
-            if lookup {
-                value.restrict_permission(true);
-            } else if value.readonly() {
-                value.restrict_physical_permission();
-            }
+            value.restrict_permission(lookup || value.readonly());
             if let Some(dependency) = dependency {
                 // The selected value may inherit dependencies from both its holder and its payload.
                 value

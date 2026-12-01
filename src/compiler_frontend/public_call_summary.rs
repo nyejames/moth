@@ -11,6 +11,7 @@ use crate::compiler_frontend::datatypes::definitions::ChoiceVariantPayloadDefini
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::hir::expressions::OPTION_SOME_VARIANT_INDEX;
+use crate::compiler_frontend::hir::functions::HirFunctionReturnContract;
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
 use crate::compiler_frontend::hir::module::HirChoice;
 use crate::compiler_frontend::hir::structs::HirStruct;
@@ -489,6 +490,16 @@ fn with_parameter_access<R>(
             .collect();
         use_access(&access)
     }
+}
+
+pub(in crate::compiler_frontend) fn allocation_outcomes(
+    contract: &HirFunctionReturnContract,
+) -> (Option<usize>, bool) {
+    let ordinary = contract.ordinary();
+    (
+        ordinary.map(|shape| shape.success().len()),
+        ordinary.is_some_and(|shape| shape.is_fallible()),
+    )
 }
 
 /// One incoming row checked against one outcome contract. A delivery can reuse

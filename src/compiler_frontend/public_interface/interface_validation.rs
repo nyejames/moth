@@ -1093,26 +1093,20 @@ impl CallSignature<'_> {
             ),
         };
 
+        increment_frontend_counter(FrontendCounter::BorrowAllocationPreflights);
+        let facts = summary
+            .return_alias
+            .facts()
+            .ok_or_else(|| allocation_error("completed callable still has pending facts"))?;
+        CallAllocationAdmission::new(&summary.parameters, Some(facts), Some((success, error)))?;
         let unavailable = std::cell::Cell::new(false);
-        let layout = TypedSignatureLayout {
+        let result = facts.validate_layout_after_shape(&TypedSignatureLayout {
             signature: self,
             layouts,
             builtin_error: summary.escapes_builtin_failure,
             private_layout: |_: &CanonicalTypeIdentity| None,
             unavailable: &unavailable,
-        };
-        increment_frontend_counter(FrontendCounter::BorrowAllocationPreflights);
-        CallAllocationAdmission::new(
-            &summary.parameters,
-            summary.return_alias.facts(),
-            Some((success, error)),
-        )?
-        .transition(None)?;
-        let facts = summary
-            .return_alias
-            .facts()
-            .ok_or_else(|| allocation_error("completed callable still has pending facts"))?;
-        let result = facts.validate_layout_after_shape(&layout);
+        });
         if allow_unavailable_layouts && unavailable.get() {
             Ok(())
         } else {

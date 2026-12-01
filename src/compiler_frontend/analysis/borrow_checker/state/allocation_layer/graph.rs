@@ -32,12 +32,6 @@ pub(in super::super::super) struct Edge {
     pub single: bool,
 }
 
-fn family_value_is_single(edges: &[Edge], value: &ValueAlt) -> bool {
-    matches!(value.kind, ValueKind::Allocation(member)
-        if edges.binary_search_by_key(&member.id, |edge| edge.held)
-            .is_ok_and(|index| edges[index].single))
-}
-
 impl Edge {
     pub(super) fn sort_key(&self) -> (AllocId, FieldKey, AllocId) {
         (self.holder, self.key, self.held)
@@ -772,7 +766,9 @@ impl BorrowState {
         values
             .iter()
             .map(move |value| {
-                let once = family_value_is_single(edges, value);
+                let once = matches!(value.kind, ValueKind::Allocation(member)
+                    if edges.binary_search_by_key(&member.id, |edge| edge.held)
+                        .is_ok_and(|index| edges[index].single));
                 (Cow::Borrowed(value), once)
             })
             .chain(

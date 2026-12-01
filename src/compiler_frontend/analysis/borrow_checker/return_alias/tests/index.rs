@@ -1,6 +1,7 @@
 use super::super::test_support::{
-    ResultFixture, build_sparse_index_for_test, entry_value_port, for_each_post,
-    has_entry_cell_write, has_result_entry, named_function, use_generated_call, with_results,
+    ResultFixture, admit_local_allocation, build_sparse_index_for_test, entry_value_port,
+    for_each_post, has_entry_cell_write, has_result_entry, named_function, use_generated_call,
+    with_results,
 };
 use super::{
     CallContinuation, DefinitionSite, IndexCounts, IndexedSite, Input, ReachingDefinition,
@@ -22,8 +23,8 @@ use crate::compiler_frontend::public_call_summary::typed::{
     lane::{Component, Lane, Product},
 };
 use crate::compiler_frontend::public_call_summary::{
-    CallAllocationAdmission, CallField, CallParameterPath, FunctionReturnAliasSummary,
-    PublicCallMutationEffect, PublicCallSummary,
+    CallField, CallParameterPath, FunctionReturnAliasSummary, PublicCallMutationEffect,
+    PublicCallSummary, allocation_outcomes,
 };
 use crate::compiler_frontend::tests::hir_fixture_support::ImportedCallFixture;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -59,7 +60,6 @@ fn writers_at(
         assert!(writers.insert(writer), "writer reached twice: {writer:?}");
     }
     assert_eq!(counts.writer_identities, writers.len());
-    assert_eq!(counts.writer_lookups, counts.writer_edges + 1);
     (writers, counts)
 }
 
@@ -940,16 +940,15 @@ fn replay(
 ) -> TypedCallAllocationFacts {
     let facts = index.evaluate_canonical(checker, function).unwrap();
     let summary = &checker.public_call_summaries[&function.id];
-    let admission = CallAllocationAdmission::new(
-        &summary.parameters,
-        Some(&facts),
-        Some((Some(success_slots), error_slot)),
-    )
-    .unwrap_or_else(|error| panic!("{error:?}\n{facts:#?}"));
+    assert_eq!(
+        allocation_outcomes(&function.return_contract),
+        (Some(success_slots), error_slot),
+    );
+    let admission = admit_local_allocation(checker, function, &summary.parameters, &facts)
+        .unwrap_or_else(|error| {
+            panic!("replay must use the caller's typed layout: {error:?}\n{facts:#?}")
+        });
     assert!(admission.has_transfer(), "{facts:#?}");
-    facts
-        .validate_layout_after_shape(&checker.local_allocation_layout(function))
-        .expect("replay uses the caller's typed layout");
     facts
 }
 

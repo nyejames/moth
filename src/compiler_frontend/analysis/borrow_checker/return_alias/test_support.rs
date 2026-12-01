@@ -1,5 +1,6 @@
 use super::index::SparseFunction;
 use crate::compiler_frontend::analysis::borrow_checker::{BorrowCheckError, BorrowChecker};
+use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::ids::FunctionId;
@@ -8,7 +9,10 @@ use crate::compiler_frontend::public_call_summary::typed::{
     CellPort, CellPost, EntryPort, ObjectRef, PortId, Post, TypedCallAllocationFacts, ValueSource,
     lane::Lane,
 };
-use crate::compiler_frontend::public_call_summary::{CallField, FunctionReturnAliasSummary};
+use crate::compiler_frontend::public_call_summary::{
+    CallAllocationAdmission, CallField, FunctionReturnAliasSummary, PublicCallParameterSummary,
+    allocation_outcomes,
+};
 use crate::compiler_frontend::semantic_identity::{
     GeneratedDeclarationIdentity, GeneratedFunctionIdentity, ModulePrivateExecutableCategory,
     ModulePrivateExecutableIdentity, ModuleRootRole, StableModuleOriginIdentity,
@@ -24,6 +28,21 @@ pub(super) fn build_sparse_index_for_test(
     checker.public_call_summaries =
         BorrowChecker::seed_public_call_summaries(checker.module, &checker.diagnostics)?;
     SparseFunction::build_sparse(checker)
+}
+
+pub(in super::super) fn admit_local_allocation<'a>(
+    checker: &BorrowChecker<'_>,
+    function: &HirFunction,
+    parameters: &'a [PublicCallParameterSummary],
+    facts: &'a TypedCallAllocationFacts,
+) -> Result<CallAllocationAdmission<'a>, InfrastructureFailure> {
+    let admission = CallAllocationAdmission::new(
+        parameters,
+        Some(facts),
+        Some(allocation_outcomes(&function.return_contract)),
+    )?;
+    facts.validate_layout_after_shape(&checker.local_allocation_layout(function))?;
+    Ok(admission)
 }
 
 pub(super) struct ResultFixture(pub(super) PreparedHirFixture);

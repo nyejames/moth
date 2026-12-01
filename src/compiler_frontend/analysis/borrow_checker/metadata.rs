@@ -30,14 +30,13 @@ use crate::compiler_frontend::hir::statements::{
 };
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 use crate::compiler_frontend::hir::utils::{for_each_terminator_target, terminator_targets};
+use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 #[cfg(feature = "benchmark_counters")]
-use crate::compiler_frontend::instrumentation::{
-    FrontendCounter, add_frontend_counter, frontend_counters_active,
-};
+use crate::compiler_frontend::instrumentation::{add_frontend_counter, frontend_counters_active};
 use crate::compiler_frontend::public_call_summary::{
     CallAllocationAdmission, FunctionReturnAliasSummary, PublicCallMutationEffect,
     PublicCallParameterAccess, PublicCallParameterSummary, PublicCallSummary,
-    PublicCallSummaryTransition,
+    PublicCallSummaryTransition, allocation_outcomes,
 };
 #[cfg(feature = "detailed_timers")]
 use crate::timing::TimingMetric;
@@ -674,23 +673,16 @@ impl<'a> BorrowChecker<'a> {
                 index.evaluate_canonical(self, function)?
             };
             let prior = previous.return_alias.facts();
-            let returns = function.return_contract.ordinary();
-            let layout = self.local_allocation_layout(function);
-            #[cfg(feature = "benchmark_counters")]
-            add_frontend_counter(FrontendCounter::BorrowAllocationPreflights, 1);
+            increment_frontend_counter(FrontendCounter::BorrowAllocationPreflights);
             let admission = CallAllocationAdmission::new(
                 &previous.parameters,
                 Some(&facts),
-                Some((
-                    returns.map(|returns| returns.success().len()),
-                    returns.and_then(|returns| returns.error()).is_some(),
-                )),
+                Some(allocation_outcomes(&function.return_contract)),
             )?;
             if admission.transition(Some(previous))? == PublicCallSummaryTransition::Unchanged {
                 continue;
             }
-            facts.validate_layout_after_shape(&layout)?;
-            drop(layout);
+            facts.validate_layout_after_shape(&self.local_allocation_layout(function))?;
             // Settling a bottom row records admission but does not change callers' transfer.
             let notify = prior.is_some() || admission.has_transfer();
             let return_alias = FunctionReturnAliasSummary::Known(Box::new(facts));

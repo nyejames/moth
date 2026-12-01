@@ -25,7 +25,7 @@ use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_front
 use crate::compiler_frontend::module_compilation::generated::transaction::GeneratedFunctionTransaction;
 use crate::compiler_frontend::module_compilation::stages::stabilize_call_metadata;
 use crate::compiler_frontend::public_call_summary::{
-    CallAllocationAdmission, PublicCallSummary, PublicCallSummaryTransition,
+    CallAllocationAdmission, PublicCallSummary, PublicCallSummaryTransition, allocation_outcomes,
     validate_call_allocation_transition, validate_call_effect_transition,
 };
 use crate::compiler_frontend::semantic_identity::{
@@ -330,24 +330,14 @@ pub(super) fn preflight_allocation_input<'a>(
     previous: Option<&PublicCallSummary>,
     next: &PublicCallSummary,
     contract: impl FnOnce() -> Option<&'a HirFunctionReturnContract>,
-) -> Result<bool, InfrastructureFailure> {
+) -> Result<(), InfrastructureFailure> {
     let outcomes = if next.return_alias.facts().is_some() {
         contract().map(allocation_outcomes)
     } else {
         None
     };
-    Ok(
-        validate_call_allocation_transition(previous, next, outcomes)?
-            == PublicCallSummaryTransition::Widened,
-    )
-}
-
-fn allocation_outcomes(contract: &HirFunctionReturnContract) -> (Option<usize>, bool) {
-    let ordinary = contract.ordinary();
-    (
-        ordinary.map(|shape| shape.success().len()),
-        ordinary.is_some_and(|shape| shape.is_fallible()),
-    )
+    validate_call_allocation_transition(previous, next, outcomes)?;
+    Ok(())
 }
 
 fn publish_allocation_row(

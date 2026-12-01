@@ -1,9 +1,14 @@
 use super::super::index::SparseFunction;
 use super::super::test_support::{
-    ResultFixture, entry, entry_value_port, facts, for_each_post, has_entry_cell_write,
-    has_fresh_result, has_result_entry, named_function, use_generated_call, with_results,
+    ResultFixture, admit_local_allocation, entry, entry_value_port, facts, for_each_post,
+    has_entry_cell_write, has_fresh_result, has_result_entry, named_function, use_generated_call,
+    with_results,
 };
-use crate::compiler_frontend::analysis::borrow_checker::{BorrowChecker, OptionalTransferStatus};
+use crate::compiler_frontend::analysis::borrow_checker::{
+    BorrowCheckError, BorrowChecker, OptionalTransferStatus,
+};
+use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
+use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId};
@@ -23,6 +28,20 @@ use std::ops::RangeInclusive;
 mod snapshot_diagnostics;
 #[path = "snapshot_work.rs"]
 mod snapshot_work;
+
+fn assert_unprojectable_call_prerequisite(error: BorrowCheckError) {
+    let failure = error
+        .into_draft_or_infrastructure()
+        .expect_err("infrastructure failure");
+    assert_eq!(
+        (failure.kind, failure.stage, failure.message()),
+        (
+            InfrastructureFailureKind::Internal,
+            CompilerStage::BorrowChecking,
+            super::UNPROJECTABLE_CALL_PREREQUISITE,
+        ),
+    );
+}
 
 pub(in super::super) fn assert_snapshot_facts(
     actual: &TypedCallAllocationFacts,
@@ -50,8 +69,8 @@ pub(in super::super) fn compare_snapshot_reports(
     fixture: &ResultFixture,
 ) -> crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport {
     use crate::compiler_frontend::public_call_summary::{
-        PublicCallSummaryTransition, typed::lane::with_reference_snapshot_fold,
-        validate_call_allocation_transition,
+        PublicCallSummaryTransition, allocation_outcomes,
+        typed::lane::with_reference_snapshot_fold, validate_call_allocation_transition,
     };
 
     let run = || {
@@ -78,17 +97,13 @@ pub(in super::super) fn compare_snapshot_reports(
         let reference = &rhs.public_call_summaries[&function.id];
         let actual_facts = actual.return_alias.facts().unwrap();
         assert_snapshot_facts(actual_facts, reference.return_alias.facts().unwrap());
-        let outcomes = Some(match function.return_contract.ordinary() {
-            Some(shape) => (Some(shape.success().len()), shape.error().is_some()),
-            None => (None, false),
-        });
+        let outcomes = Some(allocation_outcomes(&function.return_contract));
+        let admission =
+            admit_local_allocation(&checker, function, &actual.parameters, actual_facts).unwrap();
         assert_eq!(
-            validate_call_allocation_transition(None, actual, outcomes).unwrap(),
+            admission.transition(None).unwrap(),
             PublicCallSummaryTransition::Widened,
         );
-        actual_facts
-            .validate_layout_after_shape(&checker.local_allocation_layout(function))
-            .unwrap();
         for (previous, next) in [(actual, reference), (reference, actual)] {
             assert_eq!(
                 validate_call_allocation_transition(Some(previous), next, outcomes).unwrap(),
@@ -1458,11 +1473,7 @@ relay |x Leaf, out ~Saved|:
     let relay = named_function(&checker, "relay");
     let index = &indices[&relay.id];
     assert!(index.linear.is_some(), "the write must use linear replay");
-    let error = index.evaluate_canonical(&checker, relay).unwrap_err();
-    assert!(
-        format!("{error:?}").contains("Executed permission has an unprojectable call prerequisite"),
-        "{error:?}"
-    );
+    assert_unprojectable_call_prerequisite(index.evaluate_canonical(&checker, relay).unwrap_err());
 }
 
 #[test]
@@ -1591,12 +1602,7 @@ fn a_foreign_call_factor_can_refute_a_locally_unresolved_permission() {
         if foreign_truth {
             result.unwrap();
         } else {
-            let error = result.unwrap_err();
-            assert!(
-                format!("{error:?}")
-                    .contains("Executed permission has an unprojectable call prerequisite"),
-                "{error:?}",
-            );
+            assert_unprojectable_call_prerequisite(result.unwrap_err());
         }
         assert!(permissions.is_empty());
     }

@@ -385,20 +385,7 @@ fn substituted_guard_factors_share_partial_actuals_for_reach_and_permissions() {
 
         let congruence = ProjectionCongruence::empty();
         let facts = congruence.close(&[]).unwrap();
-        let replay = ReplayEntry {
-            facts: &facts,
-            congruence,
-            ports: &[],
-            seeded: Lane::Returning(Product::default()),
-            wrappers: Default::default(),
-            cells: Default::default(),
-            edges: Default::default(),
-            allocations: Default::default(),
-            views: Default::default(),
-            scoped_values: None,
-            entry_values: &[],
-            value_cells: Default::default(),
-        };
+        let replay = ReplayEntry::for_test(&facts, congruence, &[]);
         let mut captured = false;
         visit_permission_presentations(&input, &requirement, Some(&replay), |_, reach| {
             captured = true;
@@ -459,20 +446,8 @@ fn executed_matcher_permission_waits_for_the_complete_incoming_prerequisite() {
         congruence: &congruence,
     };
     let facts = congruence.close(&[]).unwrap();
-    let replay = ReplayEntry {
-        facts: &facts,
-        congruence: &congruence,
-        ports: &ports,
-        seeded: Lane::Returning(Product::default()),
-        wrappers: Default::default(),
-        cells: [(cells[0], Some(PortId(0)))].into_iter().collect(),
-        edges: Default::default(),
-        allocations: Default::default(),
-        views: Default::default(),
-        scoped_values: None,
-        entry_values: &[],
-        value_cells: Default::default(),
-    };
+    let mut replay = ReplayEntry::for_test(&facts, &congruence, &ports);
+    replay.cells.insert(cells[0], Some(PortId(0)));
     let entries = PermissionEntries {
         cells: [(cells[0], SmallSet::One(PortId(0)))].into_iter().collect(),
         ..Default::default()
@@ -820,22 +795,12 @@ fn family_guard_projection_requires_the_whole_entry_occurrence() {
     let entries = [(PortId(0), entry(left)), (PortId(1), entry(right))];
     let congruence = ProjectionCongruence::empty();
     let facts = congruence.close(&[]).unwrap();
-    let mut replay = ReplayEntry {
-        facts: &facts,
-        congruence,
-        ports: &caller_ports,
-        seeded: Lane::Returning(Product::default()),
-        wrappers: Default::default(),
-        cells: Default::default(),
-        edges: Default::default(),
-        allocations: [(first, Some(PortId(0)))].into_iter().collect(),
-        views: Default::default(),
-        scoped_values: None,
-        entry_values: &entries,
-        value_cells: [(cell(left), Some(0)), (cell(right), Some(1))]
-            .into_iter()
-            .collect(),
-    };
+    let mut replay = ReplayEntry::for_test(&facts, congruence, &caller_ports);
+    replay.allocations.insert(first, Some(PortId(0)));
+    replay.entry_values = &entries;
+    replay
+        .value_cells
+        .extend([(cell(left), Some(0)), (cell(right), Some(1))]);
     let equal = Predicate::Equal(IdentityKind::Allocation, PortId(0), PortId(1));
     let project = |replay: &ReplayEntry<'_>, actual: EntryCapture| {
         let actuals = [actual, entry(right)];

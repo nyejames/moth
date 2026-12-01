@@ -61,6 +61,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+const UNPROJECTABLE_CALL_PREREQUISITE: &str =
+    "Executed permission has an unprojectable call prerequisite";
+
 #[cfg(test)]
 type SnapshotTerms = [Vec<(Guard, Product)>; 2];
 #[cfg(test)]
@@ -212,9 +215,9 @@ impl LinearTrace {
                         ));
                     }
                     let Ok(Some(live)) = live else {
-                        return Err(checker.diagnostics.internal_error(
-                            "Executed permission has an unprojectable call prerequisite",
-                        ));
+                        return Err(checker
+                            .diagnostics
+                            .internal_error(UNPROJECTABLE_CALL_PREREQUISITE));
                     };
                     requirement.prefix = (live.structural_reach() != Some(true)).then_some(live);
                     permissions.insert(requirement);

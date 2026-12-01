@@ -130,14 +130,6 @@ impl AllocationLayer {
         };
         let bound = select(&self.bound_by_base);
         let wrappers = select(&self.wrappers_by_base);
-        let rename = |id: AllocId, table: &mut AllocTable| {
-            if id != AllocId::EMPTY
-                && let Some(to) = replacement(table.base(id))
-            {
-                return table.rebase(id, to, false);
-            }
-            id
-        };
         if !has_edges
             && cells.is_empty()
             && observations.is_empty()
@@ -147,6 +139,14 @@ impl AllocationLayer {
         {
             return;
         }
+        let rename = |id: AllocId, table: &mut AllocTable| {
+            if id != AllocId::EMPTY
+                && let Some(to) = replacement(table.base(id))
+            {
+                return table.rebase(id, to, false);
+            }
+            id
+        };
         if has_edges {
             self.edges.rebase(&mut table, only, &replacement, rename);
         }
@@ -263,9 +263,8 @@ impl BorrowState {
         wrapper: impl Fn(WrapperId) -> WrapperId,
         rename: impl Fn(AllocBase) -> Option<AllocBase>,
     ) {
-        let rows = match &mut self.layer.extras {
-            AllocationExtras::Holding(held) => &mut held.rows,
-            _ => return,
+        let AllocationExtras::Holding(held) = &mut self.layer.extras else {
+            return;
         };
         let table = &self.layer.table;
         let allocation = |id| {
@@ -278,7 +277,7 @@ impl BorrowState {
                 id
             }
         };
-        for row in rows {
+        for row in &mut held.rows {
             row.wrappers.remap(&wrapper);
             row.refresh_presentation();
             if let Some(access) = &mut row.operand.access {

@@ -78,7 +78,7 @@ enum AllocationExtras {
     Holding(Box<HoldingOperands>),
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct HoldingOperands {
     resets: Option<FamilyResets>,
     rows: Vec<HeldOperandRow>,
