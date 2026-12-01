@@ -8,16 +8,20 @@ use super::{
     stabilize_call_metadata, test_module, validate_public_call_summary_transition,
 };
 use crate::compiler_frontend::analysis::borrow_checker::{
-    check_borrows_attributed, with_snapshot_terms_for_test,
+    check_borrows_attributed, snapshot_quotient_for_test,
+    summarize_call_allocations_with_projection, with_snapshot_terms_for_test,
 };
+use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::module_compilation::GeneratedFunctionSidecar;
-use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_call_summary::typed::{
-    EntryPort, ObjectRef, PortId, SupportId, ValueSource,
-    guard::{Guard, IdentityKind, Predicate},
+    BindingPost, CellPort, CellPost, EntryPort, ObjectRef, PathAccess, Permission,
+    PermissionTarget, PortId, Post, RetainedRoute, SupportId, TypedCallAllocationFacts,
+    ValueSource,
+    guard::{Guard, IdentityKind, Predicate, Role},
     lane::{Component, Lane, Product, with_reference_snapshot_fold},
 };
+use crate::compiler_frontend::public_call_summary::{CallField, PublicCallSummary};
 use crate::compiler_frontend::source::SourceSpan;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::convert::Infallible;
@@ -689,7 +693,15 @@ fn run_delivery(
 }
 
 fn compare_final(left: &DeliveryRun, right: &DeliveryRun) {
-    for (left, right) in left.reports.iter().zip(&right.reports) {
+    compare_reports(&left.reports, &right.reports);
+    for (left, right) in left.validation.iter().zip(&right.validation) {
+        compare_validation(left, right);
+    }
+}
+
+fn compare_reports(left: &[BorrowCheckReport], right: &[BorrowCheckReport]) {
+    assert_eq!(left.len(), right.len());
+    for (left, right) in left.iter().zip(right) {
         assert_eq!(
             left.analysis.public_call_summaries,
             right.analysis.public_call_summaries
@@ -704,19 +716,20 @@ fn compare_final(left: &DeliveryRun, right: &DeliveryRun) {
             );
         }
     }
-    for (left, right) in left.validation.iter().zip(&right.validation) {
-        match (left, right) {
-            (Ok(left), Ok(right)) => {
-                let (left, right) = (&left.analysis, &right.analysis);
-                assert_eq!(left.public_call_summaries, right.public_call_summaries);
-                assert_eq!(left.statement_facts, right.statement_facts);
-                assert_eq!(left.terminator_facts, right.terminator_facts);
-                assert_eq!(left.value_facts, right.value_facts);
-                assert_eq!(left.advisory_drop_sites, right.advisory_drop_sites);
-            }
-            (Err(left), Err(right)) => assert_eq!(left, right),
-            _ => panic!("mandatory validation outcomes differ: {left:?}, {right:?}"),
+}
+
+fn compare_validation(left: &Validation, right: &Validation) {
+    match (left, right) {
+        (Ok(left), Ok(right)) => {
+            let (left, right) = (&left.analysis, &right.analysis);
+            assert_eq!(left.public_call_summaries, right.public_call_summaries);
+            assert_eq!(left.statement_facts, right.statement_facts);
+            assert_eq!(left.terminator_facts, right.terminator_facts);
+            assert_eq!(left.value_facts, right.value_facts);
+            assert_eq!(left.advisory_drop_sites, right.advisory_drop_sites);
         }
+        (Err(left), Err(right)) => assert_eq!(left, right),
+        _ => panic!("mandatory validation outcomes differ: {left:?}, {right:?}"),
     }
 }
 
@@ -799,6 +812,776 @@ fn snapshot_witness_generated_diagnostics() {
         }
         for schedule in [Schedule::LeftFirst, Schedule::RightFirst, Schedule::Cold] {
             compare_final(&batched, &compare_schedule(&fixture, schedule, true));
+        }
+    }
+}
+
+const QUOTIENT_SOURCE: &str = r#"
+Holder = |items {I32}|
+put |h ~Holder, a {I32}, b {I32}, c {I32}, d {I32}, choose_a Bool, tag I32|:
+    if choose_a:
+        ~h.items = a
+    else
+        ~h.items = b
+    ;
+;
+relay |h ~Holder, a {I32}, b {I32}, c {I32}, d {I32}, choose_a Bool|:
+    put(~h, a, b, c, d, choose_a, 0)
+;
+probe || -> I32:
+    a = {1}
+    b ~= {2}
+    c = {3}
+    d = {4}
+    h ~= Holder(a)
+    relay(~h, a, b, c, d, true)
+    ~b.push(9)
+    return h.items.length()
+;
+"#;
+
+const SHORT_QUOTIENT_SOURCE: &str = r#"
+Holder = |items {I32}|
+put |h ~Holder, a {I32}, b {I32}, choose_a Bool, tag I32|:
+    if choose_a:
+        ~h.items = a
+    else
+        ~h.items = b
+    ;
+;
+relay |h ~Holder, a {I32}, b {I32}, choose_a Bool|:
+    put(~h, a, b, choose_a, 0)
+;
+probe || -> I32:
+    a = {1}
+    b = {2}
+    h ~= Holder(a)
+    relay(~h, a, b, true)
+    return h.items.length()
+;
+"#;
+
+const NESTED_QUOTIENT_SOURCE: &str = r#"
+Holder = |items {I32}|
+put |h ~Holder, k ~Holder, a {I32}, b {I32}, c {I32}, d {I32}, first Bool|:
+    if first:
+        ~h.items = a
+        ~k.items = c
+    else
+        ~h.items = b
+        ~k.items = a
+    ;
+;
+relay |h ~Holder, k ~Holder, a {I32}, b {I32}, c {I32}, d {I32}, first Bool|:
+    put(~h, ~k, a, b, c, d, first)
+;
+probe || -> I32:
+    a = {1}
+    b = {2}
+    c = {3}
+    d ~= {4}
+    h ~= Holder(a)
+    k ~= Holder(b)
+    relay(~h, ~k, a, b, c, d, true)
+    ~d.push(9)
+    return k.items.length()
+;
+"#;
+
+const RETURNED_LOAN_SOURCE: &str = r#"
+Leaf = |items {I32}|
+Pair = |left Leaf, right Leaf|
+put |p ~Pair, v {I32}, tag I32| -> {I32}:
+    ~p.left.items = v
+    return p.right.items
+;
+relay |p ~Pair, v {I32}| -> {I32}:
+    return put(~p, v, 1)
+;
+probe || -> I32:
+    x ~= Leaf({1})
+    pr ~= Pair(x, x)
+    vv ~= {5}
+    r = relay(~pr, vv)
+    ~vv.push(1)
+    return r.length()
+;
+"#;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QuotientDelivery {
+    Bottom,
+    SamePreimage,
+    NestedHolders,
+    Equivalent,
+    Widening,
+    MultiDescriptor,
+    GuardedOutcome,
+    ReturnedLoan,
+    SparseError,
+}
+
+fn root_value(ports: &[EntryPort], parameter: usize) -> PortId {
+    PortId(
+        ports
+            .binary_search(&EntryPort::Value {
+                parameter,
+                path: Box::new([]),
+            })
+            .unwrap() as u32,
+    )
+}
+
+fn replacement_source(post: &Post) -> Option<PortId> {
+    let [(_, CellPost::Replace(values))] = post.cells.as_slice() else {
+        return None;
+    };
+    let [Some(value)] = values.as_slice() else {
+        return None;
+    };
+    match value.source {
+        ValueSource::Allocation(ObjectRef::Entry(port)) => Some(port),
+        _ => None,
+    }
+}
+
+fn quotient_provider_row(
+    natural: &PublicCallSummary,
+    delivery: QuotientDelivery,
+) -> PublicCallSummary {
+    let mut row = natural.clone();
+    let FunctionReturnAliasSummary::Known(facts) = &mut row.return_alias else {
+        panic!("the fixture provider has a solved row");
+    };
+    if delivery == QuotientDelivery::NestedHolders {
+        assert!(matches!(facts.success, Lane::Decision(_)));
+        assert!(
+            facts
+                .permissions
+                .iter()
+                .any(|row| !row.guard.literals().is_empty())
+        );
+        return row;
+    }
+    if delivery == QuotientDelivery::ReturnedLoan {
+        return row;
+    }
+    if delivery == QuotientDelivery::SparseError {
+        // Terminal is ABI-valid as a projected binding source. On the Slot
+        // presentation it captures only an owned slot, so sparse replay must
+        // return its original internal error, not publish a partial transfer.
+        **facts = TypedCallAllocationFacts {
+            ports: vec![EntryPort::Wrapper(0), EntryPort::Terminal(0)],
+            support_count: 1,
+            success: Lane::Returning(
+                Product::new(vec![Component {
+                    support: SupportId(0),
+                    alternatives: vec![Post {
+                        bindings: vec![(
+                            ObjectRef::Entry(PortId(0)),
+                            BindingPost::Projected(
+                                CellPort::Terminal(PortId(1)),
+                                RetainedRoute {
+                                    access: PathAccess {
+                                        restriction: Some(Permission::ReadOnly),
+                                        derived_from: None,
+                                    },
+                                    dependencies: Vec::new(),
+                                },
+                            ),
+                        )],
+                        ..Post::default()
+                    }],
+                }])
+                .unwrap(),
+            ),
+            ..Default::default()
+        };
+        return row;
+    }
+
+    let a = root_value(&facts.ports, 1);
+    let b = root_value(&facts.ports, 2);
+    let Lane::Returning(product) = &facts.success else {
+        panic!("the provider chooses between whole returning posts");
+    };
+    let [component] = product.components() else {
+        panic!("both alternatives edit the same named cell");
+    };
+    let support = component.support;
+    let named_post = |source| {
+        component
+            .alternatives
+            .iter()
+            .find(|post| replacement_source(post) == Some(source))
+            .expect("ordinary extraction preserves the two formal source names")
+            .clone()
+    };
+    let first = named_post(a);
+    let second = named_post(b);
+    let returning = |alternatives| {
+        Lane::Returning(
+            Product::new(vec![Component {
+                support,
+                alternatives,
+            }])
+            .unwrap(),
+        )
+    };
+    let source_test =
+        || Guard::new([(Predicate::Equal(IdentityKind::Allocation, a, b), true)]).unwrap();
+    assert_eq!(facts.error, Lane::Bottom);
+    let [permission] = facts.permissions.as_slice() else {
+        panic!("one direct named cell permission");
+    };
+    assert!(matches!(permission.target, PermissionTarget::Cell(_)));
+    assert_eq!(permission.guard, Guard::default());
+    assert!(permission.prefix.is_none());
+    let mut redundant = permission.clone();
+    redundant.guard = source_test();
+    if delivery == QuotientDelivery::Equivalent {
+        // Admission keeps exact bytes, not just the coverage of these clauses.
+        facts.permissions.push(redundant);
+        facts.permissions.sort_unstable();
+    }
+    facts.success = match delivery {
+        QuotientDelivery::SamePreimage | QuotientDelivery::Equivalent => {
+            facts.may_retain.retain(|&formal| formal == 1);
+            returning(vec![first])
+        }
+        QuotientDelivery::Widening => returning(vec![first, second]),
+        QuotientDelivery::MultiDescriptor => {
+            let mut multi = first.clone();
+            let (CellPost::Replace(values), CellPost::Replace(other)) =
+                (&mut multi.cells[0].1, &second.cells[0].1)
+            else {
+                unreachable!("both source posts are strong replacements");
+            };
+            values.extend(other.iter().cloned());
+            values.sort_unstable();
+            returning(vec![first, multi])
+        }
+        QuotientDelivery::GuardedOutcome => {
+            let Lane::Returning(guarded) = returning(vec![second]) else {
+                unreachable!("one complete guarded alternative");
+            };
+            returning(vec![first]).union(&Lane::guarded(source_test(), guarded))
+        }
+        QuotientDelivery::Bottom
+        | QuotientDelivery::NestedHolders
+        | QuotientDelivery::ReturnedLoan
+        | QuotientDelivery::SparseError => {
+            unreachable!()
+        }
+    };
+    row
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct QuotientDeliveryStep {
+    installed: [PublicCallSummary; 3],
+    transition: PublicCallSummaryTransition,
+    notifications: [Vec<FunctionId>; 2],
+    visits: [[usize; 2]; 2],
+    caller_rows: [FxHashMap<FunctionId, PublicCallSummary>; 2],
+    sparse_error: Option<String>,
+}
+
+struct QuotientDeliveryRun {
+    steps: Vec<QuotientDeliveryStep>,
+    reports: [BorrowCheckReport; 2],
+    validations: Vec<Option<[Validation; 2]>>,
+}
+
+fn install_quotient_dispatch(
+    hir: &mut HirModule,
+    writer: FunctionId,
+    relay: FunctionId,
+    target: &CallTarget,
+) {
+    let entry = hir.functions.iter().find(|f| f.id == relay).unwrap().entry;
+    let block = hir
+        .blocks
+        .iter_mut()
+        .find(|block| block.id == entry)
+        .unwrap();
+    let dispatch = block
+        .statements
+        .iter_mut()
+        .find_map(|statement| match &mut statement.kind {
+            HirStatementKind::Call { target, .. } if *target == CallTarget::Local(writer) => {
+                Some(target)
+            }
+            _ => None,
+        });
+    *dispatch.expect("the relay dispatches once to the fixture provider") = target.clone();
+}
+
+fn run_quotient_delivery(
+    fixture: &PreparedHirFixture,
+    deliveries: &[QuotientDelivery],
+    cold: bool,
+    force_full: bool,
+) -> QuotientDeliveryRun {
+    let writer = fixture_function(fixture, "put");
+    let relay = fixture_function(fixture, "relay");
+    let probe = fixture_function(fixture, "probe");
+    let identity = generated_identity("quotient_put");
+    let mirror = generated_identity("quotient_relay");
+    let target = CallTarget::Generated(Box::new(identity.clone()));
+    let mut base = fixture.hir.hir_module.clone();
+    let mut provider = test_module();
+    provider.executable.hir = base.clone();
+    provider.executable.hir.functions.retain(|f| f.id == writer);
+    provider.executable.hir.start_function = None;
+    provider
+        .executable
+        .hir
+        .function_ids_by_generated
+        .insert(identity.clone(), writer);
+    provider.executable.type_environment = fixture.hir.type_environment.clone();
+    provider.link_facts.external_package_registry = Arc::clone(&fixture.packages);
+    provider.link_facts.functions =
+        collect_module_function_link_facts(&provider.executable.hir).unwrap();
+    provider.executable.borrow_analysis = cold_fixture_metadata(fixture, &provider.executable.hir);
+    let natural = provider
+        .executable
+        .borrow_analysis
+        .analysis
+        .public_call_summaries[&writer]
+        .clone();
+    let contract = provider.executable.hir.functions[0].return_contract.clone();
+    let initial = seed_call_summaries(&provider.executable.hir, &fixture.paths, &fixture.strings)
+        .unwrap()
+        .analysis
+        .public_call_summaries
+        .remove(&writer)
+        .unwrap();
+
+    base.functions.retain(|f| f.id != writer);
+    install_quotient_dispatch(&mut base, writer, relay, &target);
+    base.call_result_contracts.insert(target, contract);
+    base.generated_call_summaries
+        .insert(identity.clone(), initial.clone());
+    let base_links = collect_module_function_link_facts(&base).unwrap();
+    let mut report = seed_call_summaries(&base, &fixture.paths, &fixture.strings).unwrap();
+    if !cold {
+        solve_fixture_metadata(fixture, &base, &mut report);
+        assert!(pending(&report).is_empty());
+    }
+    let mirror_initial = report.analysis.public_call_summaries[&relay].clone();
+    let mut receiver = test_module();
+    receiver.executable.hir = base.clone();
+    receiver
+        .executable
+        .hir
+        .function_ids_by_generated
+        .insert(mirror.clone(), relay);
+    receiver.executable.type_environment = fixture.hir.type_environment.clone();
+    receiver.executable.borrow_analysis = report.clone();
+    receiver.link_facts.external_package_registry = Arc::clone(&fixture.packages);
+    receiver.link_facts.functions = base_links.clone();
+
+    let published = PublishedBoundary::empty();
+    let mut transaction = GeneratedFunctionTransaction::new(published.view());
+    for (name, id, row, module) in [
+        ("quotient_put", &identity, initial, provider),
+        ("quotient_relay", &mirror, mirror_initial, receiver),
+    ] {
+        let request = transaction.register_requests([GeneratedRequestFacts {
+            identity: id.clone(),
+            display_name: name.to_owned(),
+            call_span: None,
+        }])[0];
+        assert_eq!(
+            transaction.enter(request),
+            GeneratedRequestEntry::Materialise
+        );
+        transaction.complete(
+            request,
+            row,
+            GeneratedFunctionSidecar::new(id.clone(), module),
+            DiagnosticBag::new(),
+        );
+    }
+    let model = ConvergenceModel::from_link_facts(&base_links, transaction.completed_link_facts());
+    let graph = AllocationGraph::new(&base, &base_links, &transaction, &model);
+    let owner = |id| {
+        model
+            .node_id(&ConvergenceNode::Generated(Box::new(id)))
+            .unwrap()
+    };
+    let source = AllocationFunction(owner(identity.clone()), writer);
+    let mirror_source = AllocationFunction(owner(mirror.clone()), relay);
+    assert_eq!(graph.inputs(source).count(), 2);
+    assert!(graph.inputs(source).all(|input| input.callers == [relay]));
+    let visits = |report: &BorrowCheckReport| {
+        [relay, probe].map(|function| report.metadata.visit_count(function))
+    };
+
+    let mut steps: Vec<QuotientDeliveryStep> = Vec::new();
+    let mut validations = Vec::new();
+    for &delivery in deliveries {
+        let previous = transaction.summary(&identity).unwrap();
+        let candidate = if delivery == QuotientDelivery::Bottom {
+            // Containment fixes the port and support domain even for an
+            // empty transfer. Start in the eventual delivery's domain.
+            let mut row = quotient_provider_row(&natural, *deliveries.last().unwrap());
+            let FunctionReturnAliasSummary::Known(facts) = &mut row.return_alias else {
+                unreachable!("a provider delivery has a solved row");
+            };
+            **facts = TypedCallAllocationFacts {
+                ports: std::mem::take(&mut facts.ports),
+                support_count: facts.support_count,
+                ..Default::default()
+            };
+            row
+        } else {
+            quotient_provider_row(&natural, delivery)
+        };
+        let transition = validate_public_call_summary_transition(previous, &candidate).unwrap();
+        assert_eq!(
+            transition,
+            PublicCallSummaryTransition::Widened,
+            "{delivery:?}"
+        );
+        if let Some(previous) = previous.return_alias.facts() {
+            let candidate = candidate.return_alias.facts().unwrap();
+            assert!(candidate.contains_transfer(previous));
+            assert_eq!(
+                previous.contains_transfer(candidate),
+                delivery == QuotientDelivery::Equivalent,
+                "{delivery:?}"
+            );
+        }
+        transaction
+            .sidecar_mut(&identity)
+            .module
+            .executable
+            .borrow_analysis
+            .analysis
+            .public_call_summaries
+            .insert(writer, candidate.clone());
+        publish_allocation_row(
+            &mut base,
+            &mut report,
+            &mut transaction,
+            &model,
+            &graph,
+            source,
+        )
+        .expect("the generated root and both caller copies must admit the row");
+
+        let receiver = &transaction.sidecar(&mirror).module.executable;
+        let installed = [
+            transaction.summary(&identity).unwrap().clone(),
+            base.generated_call_summaries[&identity].clone(),
+            receiver.hir.generated_call_summaries[&identity].clone(),
+        ];
+        assert!(installed.iter().all(|row| *row == candidate));
+        let notifications = [pending(&report), pending(&receiver.borrow_analysis)];
+        if !cold {
+            let notified = if delivery == QuotientDelivery::Bottom {
+                Vec::new()
+            } else {
+                vec![relay]
+            };
+            assert_eq!(notifications, [notified.clone(), notified]);
+        }
+        let before = [visits(&report), visits(&receiver.borrow_analysis)];
+
+        let (result, observations) = snapshot_quotient_for_test(force_full, || {
+            if !cold {
+                return drive_fixture_final_allocations(
+                    fixture,
+                    &mut base,
+                    &mut transaction,
+                    &mut report,
+                    &model,
+                    &graph,
+                );
+            }
+            let fresh = |hir| {
+                summarize_call_allocations_with_projection(
+                    hir,
+                    &fixture.hir.type_environment,
+                    &fixture.packages,
+                    &fixture.paths,
+                    &fixture.strings,
+                    &fixture.type_projection(),
+                )
+                .map_err(|error| {
+                    PreparedFailure::from(error.into_draft_or_infrastructure().unwrap_err())
+                })
+            };
+            report = fresh(&base)?;
+            let receiver = &mut transaction.sidecar_mut(&mirror).module.executable;
+            receiver.borrow_analysis = fresh(&receiver.hir)?;
+            publish_allocation_row(
+                &mut base,
+                &mut report,
+                &mut transaction,
+                &model,
+                &graph,
+                mirror_source,
+            )?;
+            Ok(())
+        });
+        if !force_full {
+            let relay_eligible = observations.contains(&(relay, true));
+            assert_eq!(
+                relay_eligible,
+                matches!(
+                    delivery,
+                    QuotientDelivery::SamePreimage
+                        | QuotientDelivery::Widening
+                        | QuotientDelivery::NestedHolders
+                ),
+                "{delivery:?}: {observations:?}"
+            );
+            if matches!(
+                delivery,
+                QuotientDelivery::Equivalent
+                    | QuotientDelivery::MultiDescriptor
+                    | QuotientDelivery::GuardedOutcome
+            ) {
+                assert!(
+                    observations.contains(&(relay, false)),
+                    "{delivery:?}: {observations:?}"
+                );
+            }
+        }
+        let sparse_error = match result {
+            Ok(()) => {
+                assert_ne!(delivery, QuotientDelivery::SparseError);
+                None
+            }
+            Err(PreparedFailure::Infrastructure(errors)) => {
+                assert_eq!(delivery, QuotientDelivery::SparseError);
+                let failure = format!("{errors:?}");
+                assert!(
+                    failure.contains("a projected binding has only owned slots"),
+                    "{failure}"
+                );
+                Some(failure)
+            }
+            Err(error) => panic!("unexpected generated extraction diagnostic: {error:?}"),
+        };
+        let receiver = &transaction.sidecar(&mirror).module.executable;
+        let after = [visits(&report), visits(&receiver.borrow_analysis)];
+        let visits = std::array::from_fn(|owner| {
+            std::array::from_fn(|caller| after[owner][caller] - before[owner][caller])
+        });
+        let caller_rows = [
+            report.analysis.public_call_summaries.clone(),
+            receiver
+                .borrow_analysis
+                .analysis
+                .public_call_summaries
+                .clone(),
+        ];
+        if sparse_error.is_none() {
+            assert_eq!(caller_rows[0], caller_rows[1]);
+            assert_eq!(transaction.summary(&mirror), Some(&caller_rows[1][&relay]));
+            assert!(pending(&report).is_empty());
+            assert!(pending(&receiver.borrow_analysis).is_empty());
+            if !cold && delivery != QuotientDelivery::Bottom {
+                assert!(visits.iter().all(|owner| owner[0] > 0), "{delivery:?}");
+            }
+        }
+        if let Some(previous) = steps.last() {
+            match delivery {
+                QuotientDelivery::Equivalent => assert_eq!(previous.caller_rows, caller_rows),
+                QuotientDelivery::Widening => {
+                    assert_ne!(previous.caller_rows[0][&relay], caller_rows[0][&relay]);
+                    assert!(visits.iter().all(|owner| owner[1] > 0));
+                }
+                _ => {}
+            }
+        }
+        validations.push(sparse_error.is_none().then(|| {
+            let results = [
+                validate(fixture, &base, &report),
+                validate(fixture, &receiver.hir, &receiver.borrow_analysis),
+            ];
+            compare_validation(&results[0], &results[1]);
+            results
+        }));
+        steps.push(QuotientDeliveryStep {
+            installed,
+            transition,
+            notifications,
+            visits,
+            caller_rows,
+            sparse_error,
+        });
+    }
+    let receiver = &transaction.sidecar(&mirror).module.executable;
+    QuotientDeliveryRun {
+        steps,
+        reports: [report, receiver.borrow_analysis.clone()],
+        validations,
+    }
+}
+
+fn compare_quotient_final(left: &QuotientDeliveryRun, right: &QuotientDeliveryRun) {
+    let left_final = left.steps.last().unwrap();
+    let right_final = right.steps.last().unwrap();
+    assert_eq!(left_final.installed, right_final.installed);
+    assert_eq!(left_final.sparse_error, right_final.sparse_error);
+    let left_validation = left.validations.last().unwrap();
+    let right_validation = right.validations.last().unwrap();
+    if left_validation.is_some() {
+        compare_reports(&left.reports, &right.reports);
+    }
+    compare_delivery_validation(left_validation.as_ref(), right_validation.as_ref());
+}
+
+fn compare_delivery_validation(left: Option<&[Validation; 2]>, right: Option<&[Validation; 2]>) {
+    match (left, right) {
+        (Some(left), Some(right)) => {
+            for (left, right) in left.iter().zip(right) {
+                compare_validation(left, right);
+            }
+        }
+        (None, None) => {}
+        _ => panic!("only one schedule finished sparse extraction"),
+    }
+}
+
+fn compare_quotient_delivery(
+    fixture: &PreparedHirFixture,
+    deliveries: &[QuotientDelivery],
+    cold: bool,
+) -> QuotientDeliveryRun {
+    let production = run_quotient_delivery(fixture, deliveries, cold, false);
+    let full = run_quotient_delivery(fixture, deliveries, cold, true);
+    assert_eq!(production.steps, full.steps, "{deliveries:?}, cold={cold}");
+    for (left, right) in production.validations.iter().zip(&full.validations) {
+        compare_delivery_validation(left.as_ref(), right.as_ref());
+    }
+    compare_quotient_final(&production, &full);
+    production
+}
+
+fn assert_named_preimage_replacement(fixture: &PreparedHirFixture, step: &QuotientDeliveryStep) {
+    let relay = fixture_function(fixture, "relay");
+    let facts = step.caller_rows[0][&relay].return_alias.facts().unwrap();
+    let holder = root_value(&facts.ports, 0);
+    let source = root_value(&facts.ports, 1);
+    let preimage = PortId(
+        facts
+            .ports
+            .binary_search(&EntryPort::Value {
+                parameter: 0,
+                path: Box::new([CallField::Field(0)]),
+            })
+            .unwrap() as u32,
+    );
+    let wrapper = PortId(facts.ports.binary_search(&EntryPort::Wrapper(0)).unwrap() as u32);
+    for equal in [false, true] {
+        let product = facts
+            .success
+            .for_presentation(|test| {
+                test == Predicate::Role(wrapper, Role::Slot)
+                    || equal && test == Predicate::Equal(IdentityKind::Allocation, preimage, source)
+            })
+            .expect("the named replacement returns whether or not it aliases the preimage");
+        assert!(
+            product
+                .components()
+                .iter()
+                .flat_map(|component| &component.alternatives)
+                .any(|post| replacement_source(post) == Some(source)
+                    && post.cells[0].0
+                        == CellPort::Edge(ObjectRef::Entry(holder), CallField::Field(0))),
+            "{equal}: {product:?}"
+        );
+    }
+}
+
+fn assert_quotient_diagnostic(run: &QuotientDeliveryRun, source: &str, operation: &str, len: u32) {
+    for validation in run.validations.last().unwrap().as_ref().unwrap() {
+        let (code, span, _) = validation
+            .as_ref()
+            .expect_err("retained shared source is live");
+        let start = source.find(operation).unwrap() as u32 + 1;
+        let range = span.unwrap().local().inline_range().unwrap();
+        assert_eq!(*code, "MOTH-BORROW-0007");
+        assert_eq!(range.start()..range.end(), start..start + len);
+    }
+}
+
+#[test]
+fn snapshot_quotient_generated_delivery() {
+    use QuotientDelivery::{Equivalent, GuardedOutcome, MultiDescriptor, SamePreimage, Widening};
+    let fixture = PreparedHirFixture::new(QUOTIENT_SOURCE);
+    let eligible = compare_quotient_delivery(&fixture, &[SamePreimage], false);
+    assert_named_preimage_replacement(&fixture, &eligible.steps[0]);
+    for validation in eligible.validations[0].as_ref().unwrap() {
+        validation
+            .as_ref()
+            .expect("the unrelated source can still be mutated");
+    }
+    let staged = compare_quotient_delivery(&fixture, &[SamePreimage, Equivalent, Widening], false);
+    assert_quotient_diagnostic(&staged, QUOTIENT_SOURCE, "~b.push(9)", 1);
+    let equivalent = compare_quotient_delivery(&fixture, &[SamePreimage, Equivalent], false);
+    for cold in [false, true] {
+        let batched = compare_quotient_delivery(&fixture, &[Widening], cold);
+        compare_quotient_final(&staged, &batched);
+        let same_preimage = compare_quotient_delivery(&fixture, &[SamePreimage], cold);
+        compare_quotient_final(&eligible, &same_preimage);
+        let equivalent_once = compare_quotient_delivery(&fixture, &[Equivalent], cold);
+        compare_quotient_final(&equivalent, &equivalent_once);
+    }
+    for delivery in [MultiDescriptor, GuardedOutcome] {
+        let staged = compare_quotient_delivery(&fixture, &[SamePreimage, delivery], false);
+        for cold in [false, true] {
+            let batched = compare_quotient_delivery(&fixture, &[delivery], cold);
+            compare_quotient_final(&staged, &batched);
+        }
+    }
+}
+
+#[test]
+fn snapshot_quotient_generated_rejects_short_nonempty_candidate() {
+    use QuotientDelivery::{Equivalent, SamePreimage};
+    let fixture = PreparedHirFixture::new(SHORT_QUOTIENT_SOURCE);
+    let staged = compare_quotient_delivery(&fixture, &[SamePreimage, Equivalent], false);
+    // The same five operands and nonempty posts were eligible one delivery ago.
+    // Only the redundant guard changes; it is not an empty/absent-provider exit.
+    for cold in [false, true] {
+        let batched = compare_quotient_delivery(&fixture, &[Equivalent], cold);
+        compare_quotient_final(&staged, &batched);
+    }
+}
+
+#[test]
+fn snapshot_quotient_generated_nested_holder_conditions() {
+    use QuotientDelivery::{Bottom, NestedHolders};
+    let fixture = PreparedHirFixture::new(NESTED_QUOTIENT_SOURCE);
+    let staged = compare_quotient_delivery(&fixture, &[Bottom, NestedHolders], false);
+    for cold in [false, true] {
+        let terminal = compare_quotient_delivery(&fixture, &[NestedHolders], cold);
+        compare_quotient_final(&staged, &terminal);
+    }
+}
+
+#[test]
+fn snapshot_quotient_generated_sparse_error_and_returned_loan() {
+    for (source, delivery) in [
+        (QUOTIENT_SOURCE, QuotientDelivery::SparseError),
+        (RETURNED_LOAN_SOURCE, QuotientDelivery::ReturnedLoan),
+    ] {
+        let fixture = PreparedHirFixture::new(source);
+        let staged =
+            compare_quotient_delivery(&fixture, &[QuotientDelivery::Bottom, delivery], false);
+        let warm = compare_quotient_delivery(&fixture, &[delivery], false);
+        let cold = compare_quotient_delivery(&fixture, &[delivery], true);
+        compare_quotient_final(&warm, &cold);
+        compare_quotient_final(&staged, &warm);
+        if delivery == QuotientDelivery::ReturnedLoan {
+            assert_quotient_diagnostic(&warm, source, "~vv.push(1)", 2);
         }
     }
 }

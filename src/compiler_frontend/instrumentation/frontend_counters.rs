@@ -232,6 +232,14 @@ pub(crate) enum FrontendCounter {
     #[cfg(feature = "benchmark_counters")]
     BorrowSnapshotPresentations,
     #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotQuotientAttempts,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotQuotientClasses,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotQuotientReplaysAvoided,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowSnapshotQuotientFallbacks,
+    #[cfg(feature = "benchmark_counters")]
     BorrowSnapshotOfferedPosts,
     #[cfg(feature = "benchmark_counters")]
     BorrowSnapshotSingletons,
@@ -603,6 +611,10 @@ mod detailed {
     static BORROW_ENTRY_IDENTITY_ALTERNATIVE_RUNS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_ENTRY_IDENTITY_ALTERNATIVE_BLOCK_VISITS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_SNAPSHOT_PRESENTATIONS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_QUOTIENT_ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_QUOTIENT_CLASSES: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_QUOTIENT_REPLAYS_AVOIDED: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_SNAPSHOT_QUOTIENT_FALLBACKS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_SNAPSHOT_OFFERED_POSTS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_SNAPSHOT_SINGLETONS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_SNAPSHOT_INSERTIONS: AtomicUsize = AtomicUsize::new(0);
@@ -950,6 +962,10 @@ mod detailed {
             FrontendCounter::BorrowEntryIdentityAlternativeRuns,
             FrontendCounter::BorrowEntryIdentityAlternativeBlockVisits,
             FrontendCounter::BorrowSnapshotPresentations,
+            FrontendCounter::BorrowSnapshotQuotientAttempts,
+            FrontendCounter::BorrowSnapshotQuotientClasses,
+            FrontendCounter::BorrowSnapshotQuotientReplaysAvoided,
+            FrontendCounter::BorrowSnapshotQuotientFallbacks,
             FrontendCounter::BorrowSnapshotOfferedPosts,
             FrontendCounter::BorrowSnapshotSingletons,
             FrontendCounter::BorrowSnapshotInsertions,
@@ -1341,6 +1357,12 @@ mod detailed {
                 &BORROW_ENTRY_IDENTITY_ALTERNATIVE_BLOCK_VISITS
             }
             FrontendCounter::BorrowSnapshotPresentations => &BORROW_SNAPSHOT_PRESENTATIONS,
+            FrontendCounter::BorrowSnapshotQuotientAttempts => &BORROW_SNAPSHOT_QUOTIENT_ATTEMPTS,
+            FrontendCounter::BorrowSnapshotQuotientClasses => &BORROW_SNAPSHOT_QUOTIENT_CLASSES,
+            FrontendCounter::BorrowSnapshotQuotientReplaysAvoided => {
+                &BORROW_SNAPSHOT_QUOTIENT_REPLAYS_AVOIDED
+            }
+            FrontendCounter::BorrowSnapshotQuotientFallbacks => &BORROW_SNAPSHOT_QUOTIENT_FALLBACKS,
             FrontendCounter::BorrowSnapshotOfferedPosts => &BORROW_SNAPSHOT_OFFERED_POSTS,
             FrontendCounter::BorrowSnapshotSingletons => &BORROW_SNAPSHOT_SINGLETONS,
             FrontendCounter::BorrowSnapshotInsertions => &BORROW_SNAPSHOT_INSERTIONS,
@@ -1856,6 +1878,14 @@ mod detailed {
                 "borrow_entry_identity_alternative_block_visits"
             }
             FrontendCounter::BorrowSnapshotPresentations => "borrow_snapshot_presentations",
+            FrontendCounter::BorrowSnapshotQuotientAttempts => "borrow_snapshot_quotient_attempts",
+            FrontendCounter::BorrowSnapshotQuotientClasses => "borrow_snapshot_quotient_classes",
+            FrontendCounter::BorrowSnapshotQuotientReplaysAvoided => {
+                "borrow_snapshot_quotient_replays_avoided"
+            }
+            FrontendCounter::BorrowSnapshotQuotientFallbacks => {
+                "borrow_snapshot_quotient_fallbacks"
+            }
             FrontendCounter::BorrowSnapshotOfferedPosts => "borrow_snapshot_offered_posts",
             FrontendCounter::BorrowSnapshotSingletons => "borrow_snapshot_singletons",
             FrontendCounter::BorrowSnapshotInsertions => "borrow_snapshot_insertions",

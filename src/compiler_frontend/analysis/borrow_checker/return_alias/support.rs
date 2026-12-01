@@ -10,6 +10,7 @@ use super::export::{
 };
 use super::index::{LinearReplay, SparseFunction};
 use super::is_heap;
+use super::quotient::relay_identity_prefix;
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::bindings::{
     BindingSpec, BindingTarget,
 };
@@ -47,14 +48,12 @@ use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::instrumentation::frontend_counters::{
     FrontendCounter, add_frontend_counter,
 };
-#[cfg(test)]
-use crate::compiler_frontend::public_call_summary::typed::lane::Product;
 #[cfg(feature = "detailed_timers")]
 use crate::compiler_frontend::public_call_summary::typed::lane::SnapshotTiming;
 use crate::compiler_frontend::public_call_summary::typed::{
     EntryPort, PortId, SupportId,
-    guard::{Guard, GuardFacts, Predicate, ProjectionCongruence, Role},
-    lane::{Component, SnapshotLane},
+    guard::{Guard, GuardFacts, Literal, Predicate, ProjectionCongruence, Role},
+    lane::{Component, Product, SnapshotLane},
 };
 use crate::compiler_frontend::public_call_summary::{CallField, PublicCallParameterAccess, typed};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -69,10 +68,13 @@ type SnapshotHook = Option<(
     FunctionId,
     Box<dyn Fn(SupportId, &[EntryPort]) -> Option<SnapshotTerms>>,
 )>;
+#[cfg(test)]
+type QuotientProbe = Option<(bool, Vec<(FunctionId, bool)>)>;
 
 #[cfg(test)]
 thread_local! {
     static SNAPSHOT_TERMS: RefCell<SnapshotHook> = const { RefCell::new(None) };
+    static SNAPSHOT_QUOTIENT: RefCell<QuotientProbe> = const { RefCell::new(None) };
 }
 
 #[cfg(feature = "detailed_timers")]
@@ -114,6 +116,22 @@ pub(crate) fn with_snapshot_terms_for_test<T>(
     }
     let _reset = Reset(SNAPSHOT_TERMS.replace(Some((function, Box::new(terms)))));
     run()
+}
+
+#[cfg(test)]
+pub(crate) fn snapshot_quotient_for_test<T>(
+    force_full: bool,
+    run: impl FnOnce() -> T,
+) -> (T, Vec<(FunctionId, bool)>) {
+    struct Reset(QuotientProbe);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SNAPSHOT_QUOTIENT.replace(self.0.take());
+        }
+    }
+    let _reset = Reset(SNAPSHOT_QUOTIENT.replace(Some((force_full, Vec::new()))));
+    let value = run();
+    (value, SNAPSHOT_QUOTIENT.take().unwrap().1)
 }
 
 #[derive(Default)]
@@ -218,6 +236,35 @@ impl LinearTrace {
     }
 }
 
+fn for_each_leaf_with<T: Clone>(guards: &[Guard], value: T, mut emit: impl FnMut(&Guard, T)) {
+    let (last, earlier) = guards.split_last().expect("one or more feasible leaves");
+    for guard in earlier {
+        emit(guard, value.clone());
+    }
+    emit(last, value);
+}
+
+fn emit_permission_guards(
+    requirements: &mut BTreeSet<typed::PermissionRequirement>,
+    targets: BTreeSet<typed::PermissionTarget>,
+    guards: &[Guard],
+    prefix: Option<typed::lane::Lane>,
+) {
+    let (last, earlier) = guards.split_last().expect("one or more feasible leaves");
+    for target in targets {
+        requirements.extend(earlier.iter().map(|guard| typed::PermissionRequirement {
+            target: target.clone(),
+            guard: guard.clone(),
+            prefix: prefix.clone(),
+        }));
+        requirements.insert(typed::PermissionRequirement {
+            target,
+            guard: last.clone(),
+            prefix: prefix.clone(),
+        });
+    }
+}
+
 fn predicate_port(predicate: Predicate) -> PortId {
     match predicate {
         Predicate::Equal(_, port, _)
@@ -283,24 +330,39 @@ fn visit_entry_roles<E>(
 fn visit_entry_identities<E>(
     congruence: &ProjectionCongruence,
     remaining: &[Predicate],
-    literals: &mut Vec<typed::guard::Literal>,
-    visit: &mut impl FnMut(&[typed::guard::Literal], &GuardFacts) -> Result<(), E>,
+    literals: &mut Vec<Literal>,
+    visit: &mut impl FnMut(&mut Vec<Literal>, GuardFacts) -> Result<(), E>,
 ) -> Result<(), E> {
     let Some(facts) = congruence.close(literals) else {
         return Ok(());
     };
     let Some((&predicate, remaining)) = remaining.split_first() else {
-        return visit(literals, &facts);
+        return visit(literals, facts);
     };
     if facts.meaning(predicate).is_some() {
         return visit_entry_identities(congruence, remaining, literals, visit);
     }
     for truth in [false, true] {
         literals.push((predicate, truth));
-        visit_entry_identities(congruence, remaining, literals, visit)?;
+        let result = visit_entry_identities(congruence, remaining, literals, visit);
         literals.pop();
+        result?;
     }
     Ok(())
+}
+
+fn first_completion(
+    congruence: &ProjectionCongruence,
+    omitted: &[Predicate],
+    literals: &mut Vec<Literal>,
+) -> GuardFacts {
+    let mut first = None;
+    let _ = visit_entry_identities(congruence, omitted, literals, &mut |_, facts| {
+        first = Some(facts);
+        Err(())
+    });
+    // A class is a feasible prefix of the original binary visitor.
+    first.expect("feasible class has an original leaf")
 }
 
 /// A mandatory alternative changes only one independently observed component.
@@ -339,7 +401,7 @@ impl SparseFunction {
                     &mut literals,
                     &mut |_, facts| {
                         let equal_alternative = facts.allocation_members().next().is_some();
-                        if equal_alternative && self.entry_sharing(function, facts).is_none() {
+                        if equal_alternative && self.entry_sharing(function, &facts).is_none() {
                             return Ok(());
                         }
                         if aliases.is_empty() && !equal_alternative {
@@ -347,7 +409,7 @@ impl SparseFunction {
                         }
                         visit(ValidationEntry {
                             aliases: &aliases,
-                            identity: facts,
+                            identity: &facts,
                             equal_alternative,
                         })
                     },
@@ -436,6 +498,37 @@ impl SparseFunction {
                     None
                 }
             });
+            let mut class_prefix = identities.len();
+            if identities.len() >= 3
+                && self.replay_supports.as_ref() == [support]
+                && prepared.as_ref().is_some_and(BTreeMap::is_empty)
+                && let Some(call) = self.generated_relay_candidate()
+            {
+                #[cfg(feature = "benchmark_counters")]
+                add_frontend_counter(FrontendCounter::BorrowSnapshotQuotientAttempts, 1);
+                let proof =
+                    relay_identity_prefix(checker, function, self, support, call, identities);
+                #[cfg(feature = "benchmark_counters")]
+                if proof.is_none() {
+                    add_frontend_counter(FrontendCounter::BorrowSnapshotQuotientFallbacks, 1);
+                }
+                #[cfg(test)]
+                let proof = SNAPSHOT_QUOTIENT.with_borrow_mut(|probe| {
+                    let force_full = probe.as_mut().is_some_and(|(force_full, observations)| {
+                        observations.push((function.id, proof.is_some()));
+                        *force_full
+                    });
+                    if force_full || supplied.is_some() {
+                        None
+                    } else {
+                        proof
+                    }
+                });
+                if let Some(prefix) = proof {
+                    class_prefix = prefix;
+                }
+            }
+            let (class_identities, omitted) = identities.split_at(class_prefix);
             visit_entry_roles(wrappers, &mut roles, &mut |roles| {
                 let projection = self.project_entry(checker, function, support, roles)?;
                 let projected = &projection.layout;
@@ -445,7 +538,7 @@ impl SparseFunction {
                     .collect();
                 visit_entry_identities(
                     &self.congruence,
-                    identities,
+                    class_identities,
                     &mut literals,
                     &mut |literals, facts| {
                         #[cfg(feature = "benchmark_counters")]
@@ -454,15 +547,18 @@ impl SparseFunction {
                             add_frontend_counter(FrontendCounter::BorrowSnapshotPresentations, 1);
                         }
                         let guard = Guard::new(literals.iter().copied()).expect("feasible guard");
+                        let physical = (!omitted.is_empty())
+                            .then(|| first_completion(&self.congruence, omitted, literals));
+                        let physical_facts = physical.as_ref().unwrap_or(&facts);
                         let (entry, entries) =
-                            self.seed_support(checker, function, &projection, facts)?;
+                            self.seed_support(checker, function, &projection, physical_facts)?;
                         let mut entry_allocations = FxHashMap::default();
                         for (port, entry) in &entries {
                             for value in &entry.value.values {
                                 entry_allocations.entry(value.id).or_insert(*port);
                             }
                         }
-                        let entry_views = if facts.allocation_members().next().is_some() {
+                        let entry_views = if physical_facts.allocation_members().next().is_some() {
                             EntryValueViews::new(&entry, &entries)
                         } else {
                             EntryValueViews::default()
@@ -474,7 +570,7 @@ impl SparseFunction {
                             &entry,
                             &entries,
                             has_mutable_formals,
-                            needs_reach.then_some((&guard, facts, &scoped_values)),
+                            needs_reach.then_some((&guard, &facts, &scoped_values)),
                         )?;
                         let effects = RefCell::new(BTreeMap::new());
                         let predecessor = exports_entry_edits.then(|| entry.clone());
@@ -492,6 +588,38 @@ impl SparseFunction {
                         let result = checker.evaluate_sparse_support(
                             &context, function, entry, projected, execution, replay,
                         )?;
+                        // The class guard and its facts above are symbolic. The
+                        // physical completion must never simplify published reach.
+                        // Emit exactly the original DFS suffix, in its original order.
+                        let guards = if omitted.is_empty() {
+                            InlineVec::One(guard)
+                        } else {
+                            let mut guards = InlineVec::Empty;
+                            visit_entry_identities(
+                                &self.congruence,
+                                omitted,
+                                literals,
+                                &mut |leaf, _| {
+                                    guards.push(
+                                        Guard::new(leaf.iter().copied()).expect("feasible leaf"),
+                                    );
+                                    Ok::<_, std::convert::Infallible>(())
+                                },
+                            )
+                            .unwrap();
+                            #[cfg(feature = "benchmark_counters")]
+                            {
+                                add_frontend_counter(
+                                    FrontendCounter::BorrowSnapshotQuotientClasses,
+                                    1,
+                                );
+                                add_frontend_counter(
+                                    FrontendCounter::BorrowSnapshotQuotientReplaysAvoided,
+                                    guards.len() - 1,
+                                );
+                            }
+                            guards
+                        };
                         if let Some(prepared) = &prepared {
                             let view = projected.block_view(function.entry);
                             for &position in view.structural_calls {
@@ -520,7 +648,7 @@ impl SparseFunction {
                             }
                             for (order, effects) in effects.into_inner() {
                                 let events = trace.0.entry((order, support)).or_default();
-                                let returning = |condition| {
+                                let returning = |guard: &Guard, condition| {
                                     let seeded = typed::lane::Lane::guarded(
                                         guard.clone(),
                                         Default::default(),
@@ -532,43 +660,52 @@ impl SparseFunction {
                                     }
                                 };
                                 for (condition, roots) in effects.retained {
-                                    events
-                                        .retained
-                                        .entry(returning(condition))
-                                        .or_default()
-                                        .extend(roots.into_iter().filter_map(|index| {
-                                            self.transfer
-                                                .parameters
-                                                .get(&projected.local_ids[index])
-                                                .copied()
-                                        }));
+                                    for_each_leaf_with(&guards, condition, |guard, condition| {
+                                        events
+                                            .retained
+                                            .entry(returning(guard, condition))
+                                            .or_default()
+                                            .extend(roots.iter().filter_map(|&index| {
+                                                self.transfer
+                                                    .parameters
+                                                    .get(&projected.local_ids[index])
+                                                    .copied()
+                                            }));
+                                    });
                                 }
                                 for (key, targets) in effects.permissions {
-                                    events.permissions.entry(key).or_default().extend(
-                                        targets.into_iter().map(|target| {
-                                            typed::PermissionRequirement {
-                                                target,
-                                                guard: guard.clone(),
-                                                prefix: None,
-                                            }
-                                        }),
+                                    emit_permission_guards(
+                                        events.permissions.entry(key).or_default(),
+                                        targets,
+                                        &guards,
+                                        None,
                                     );
                                 }
                                 for (condition, caller) in effects.returning_conditions {
-                                    let caller = ReplayReach::from_lane(returning(None))
-                                        .append_reach(caller);
                                     let live =
                                         events.returning_conditions.entry(condition).or_insert(
                                             ReplayReach::Condition(typed::lane::Lane::Bottom),
                                         );
-                                    *live = live.union(caller);
+                                    for_each_leaf_with(&guards, caller, |guard, caller| {
+                                        let projected =
+                                            ReplayReach::from_lane(returning(guard, None))
+                                                .append_reach(caller);
+                                        *live = live.union(projected);
+                                    });
                                 }
                                 if effects.returns
                                     && let Some(after) = &mut events.after_call
                                 {
-                                    let continuation = ReplayReach::from_lane(returning(None))
-                                        .append_reach(effects.continuation);
-                                    *after = after.union(continuation);
+                                    for_each_leaf_with(
+                                        &guards,
+                                        effects.continuation,
+                                        |guard, continuation| {
+                                            let continuation =
+                                                ReplayReach::from_lane(returning(guard, None))
+                                                    .append_reach(continuation);
+                                            *after = after.union(continuation);
+                                        },
+                                    );
                                 }
                             }
                         }
@@ -583,13 +720,7 @@ impl SparseFunction {
                             debug_assert!(key.foreign.is_none());
                             debug_assert!(!key.local.has_unknown());
                             let prefix = key.local.possible_lane().cloned();
-                            permissions.extend(targets.into_iter().map(|target| {
-                                typed::PermissionRequirement {
-                                    target,
-                                    guard: guard.clone(),
-                                    prefix: prefix.clone(),
-                                }
-                            }));
+                            emit_permission_guards(&mut permissions, targets, &guards, prefix);
                         }
                         let visit_exit = |block,
                                           exit: Rc<BorrowState>,
@@ -697,17 +828,20 @@ impl SparseFunction {
                                 #[cfg(feature = "benchmark_counters")]
                                 add_frontend_counter(
                                     FrontendCounter::BorrowSnapshotOfferedPosts,
-                                    alternatives.len(),
+                                    alternatives.len() * guards.len(),
                                 );
-                                lane.push_with(|| {
-                                    (
-                                        guard.clone(),
-                                        Component {
-                                            support,
-                                            alternatives,
-                                        },
-                                    )
-                                });
+                                let component = Component {
+                                    support,
+                                    alternatives,
+                                };
+                                if let [guard] = &*guards {
+                                    lane.push_with(|| (guard.clone(), component));
+                                } else {
+                                    let product = Product::from_component(component);
+                                    for guard in &*guards {
+                                        lane.push_with(|| (guard.clone(), product.clone()));
+                                    }
+                                }
                             }
                         }
                         Ok::<(), BorrowCheckError>(())

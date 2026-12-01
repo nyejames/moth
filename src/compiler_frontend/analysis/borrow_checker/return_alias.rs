@@ -13,9 +13,10 @@ use std::cell::OnceCell;
 mod demand;
 pub(super) mod export;
 pub(super) mod index;
+mod quotient;
 pub(super) mod support;
 #[cfg(test)]
-pub(crate) use support::with_snapshot_terms_for_test;
+pub(crate) use support::{snapshot_quotient_for_test, with_snapshot_terms_for_test};
 #[cfg(test)]
 mod test_support;
 

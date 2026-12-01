@@ -108,6 +108,11 @@ impl Product {
         self.0.as_deref().unwrap_or(&[])
     }
 
+    /// A complete outcome for one support, shared across its exact leaf guards.
+    pub(crate) fn from_component(component: Component) -> Self {
+        SnapshotRows::from(component).into_product()
+    }
+
     fn from_sorted(components: Vec<Component>) -> Self {
         Self((!components.is_empty()).then(|| Arc::from(components)))
     }
@@ -254,6 +259,12 @@ pub(crate) struct Decision {
     pub(super) predicate: Predicate,
     pub(super) no: Lane,
     pub(super) yes: Lane,
+}
+
+impl Decision {
+    pub(crate) fn parts(&self) -> (Predicate, &Lane, &Lane) {
+        (self.predicate, &self.no, &self.yes)
+    }
 }
 
 /// A statement prefix can extend another prefix without copying its factors.
@@ -1141,11 +1152,28 @@ impl SnapshotWork {
     }
 }
 
-enum SnapshotRows {
+pub(crate) enum SnapshotRows {
     Singleton(Component),
     Owned(Vec<Component>),
-    #[cfg(test)]
     Shared(Product),
+}
+
+impl From<Component> for SnapshotRows {
+    fn from(mut component: Component) -> Self {
+        assert!(!component.alternatives.is_empty(), "one projected support");
+        component.normalise_alternatives();
+        if component.preserves_only() {
+            Self::Owned(Vec::new())
+        } else {
+            Self::Singleton(component)
+        }
+    }
+}
+
+impl From<Product> for SnapshotRows {
+    fn from(product: Product) -> Self {
+        Self::Shared(product)
+    }
 }
 
 impl SnapshotRows {
@@ -1153,7 +1181,6 @@ impl SnapshotRows {
         match self {
             Self::Singleton(component) => std::slice::from_ref(component),
             Self::Owned(components) => components,
-            #[cfg(test)]
             Self::Shared(product) => product.components(),
         }
     }
@@ -1162,7 +1189,6 @@ impl SnapshotRows {
         match self {
             Self::Singleton(component) => Product(Some(Arc::from([component]))),
             Self::Owned(components) => Product::from_sorted(components),
-            #[cfg(test)]
             Self::Shared(product) => product,
         }
     }
@@ -1317,20 +1343,13 @@ impl SnapshotLane {
 
     #[cfg(test)]
     pub(crate) fn push(&mut self, guard: Guard, product: Product) {
-        self.push_term(|| (guard, SnapshotRows::Shared(product)));
+        self.push_with(|| (guard, product));
     }
 
-    pub(crate) fn push_with(&mut self, term: impl FnOnce() -> (Guard, Component)) {
+    pub(crate) fn push_with<T: Into<SnapshotRows>>(&mut self, term: impl FnOnce() -> (Guard, T)) {
         self.push_term(|| {
-            let (guard, mut component) = term();
-            assert!(!component.alternatives.is_empty(), "one projected support");
-            component.normalise_alternatives();
-            let rows = if component.preserves_only() {
-                SnapshotRows::Owned(Vec::new())
-            } else {
-                SnapshotRows::Singleton(component)
-            };
-            (guard, rows)
+            let (guard, rows) = term();
+            (guard, rows.into())
         });
     }
 
