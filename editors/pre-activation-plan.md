@@ -1,6 +1,6 @@
 # Pre-activation editor support implementation plan
 
-**Retained for activation:** The [evidence and handoff](pre-activation-progress.md) record the completed local checkpoints. Keep this plan until the syntax migration and compiler/codec differential fixtures pass, stock Zed can clip guest colours and complete its graphical checks, and the VS Code fallback no longer leaks native editing scopes or lacks TOML colour with semantic highlighting off. The release platform matrix, package identities and project lead's activation approval remain separate gates. This document's phase checklists preserve the original work and its acceptance criteria.
+**Retained for activation:** The [evidence and handoff](pre-activation-progress.md) record the completed local checkpoints. Keep this plan until the syntax migration and compiler/codec differential fixtures pass, a released stock Zed clips guest colours and completes its graphical checks and the accepted VS Code TextMate limits are rechecked on the release target. The release platform matrix, package identities and project lead's activation approval remain separate gates. This document's phase checklists preserve the original work and its acceptance criteria.
 
 > For agentic workers: use superpowers:subagent-driven-development where available, or superpowers:executing-plans. Use test-driven development, verification before completion and independent phase reviews. Keep each phase green and commit coherent slices. This is the implementation plan for the preparation branch, not the compiler syntax migration.
 

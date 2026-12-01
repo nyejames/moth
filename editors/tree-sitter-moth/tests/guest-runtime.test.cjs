@@ -672,7 +672,7 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
                     declarations.push(binding + "[$md:**Details** [$md:*Read more*]]");
                     ++index;
                 } else if (slot >= 6) declarations.push(binding + "[$css: b { margin: 0 }]");
-                else declarations.push(binding + '[$html:<b aria-label="Welcome">Contenu 🦋 [user]</b>]');
+                else declarations.push(binding + `[$html:<b aria-label="Welcome">${index === 1 ? "Contenu principal" : "Contenu"} 🦋 [user]</b>]`);
             }
             const source = ["-- start", ...declarations, "outside = true", ""].join("\r\n");
             const session = new GuestSession(assets);
@@ -702,7 +702,10 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
                     ["shift before all bodies", "start", "later start", size, size],
                     ["formatter change", "$html:", "$raw :", 0, size - 1],
                 );
-                for (const [label, before, after, parsed, retained] of cases) {
+                if (size > 1) cases.unshift(
+                    ["length-changing edit inside the second body", "Contenu principal", "Contenus principal", size - 1, size, 1],
+                );
+                for (const [label, before, after, parsed, retained, firstReparse] of cases) {
                     // Seed each replay from the original source. Build a new root
                     // even for identical text to check capture ownership.
                     const original = measureUpdate(counts, session, root, source);
@@ -718,6 +721,11 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
                         const previous = new Set(original.result.units.map(({ tree }) => tree));
                         assert.equal(current.result.units.filter(({ tree }) => tree && previous.has(tree)).length,
                             retained - parsed, label);
+                        if (firstReparse !== undefined) {
+                            // The unchanged prefix keeps its positions, unlike every body after the edit.
+                            assert.deepEqual(current.result.units.map(({ tree }) => previous.has(tree)),
+                                current.result.units.map((_, index) => index < firstReparse), label);
+                        }
                         const reference = fresh.update([...guestUnits(nextRoot.rootNode)], next);
                         assert.deepEqual(concreteSnapshot(current.result), concreteSnapshot(reference), `${size}: ${label}`);
                         fresh.delete();

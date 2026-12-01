@@ -24,7 +24,7 @@ npm run validate
 
 `npm ci` uses the tracked lockfile and the package-local `allowScripts` approval for `tree-sitter-cli@0.25.10`. Use an npm release that supports `allowScripts` in `package.json`: npm 10 ignores it. Keep the exact approval without changing global npm permissions. If the CLI executable is missing, rerun `npm ci` here and check that npm ran the approved install script.
 
-`npm run validate` runs the JavaScript spelling checks, generates the ABI 14 artifacts and portable queries, then runs the native corpus and query checks. It also tests the missing-CLI remedy and exact native highlight ranges, including MON fields and constructors. These tests do not establish compiler or codec conformance.
+`npm run validate` first runs the lexical checks, which cover JavaScript spellings and the order of external tokens against the scanner enum. It then generates the ABI 14 artifacts and portable queries and runs the native corpus, capture and host capture-mapping checks. It also tests the missing-CLI remedy and exact native highlight ranges, including MON fields and constructors. These tests do not establish compiler or codec conformance.
 
 For qualification, run `npm run generate` a second time and compare the generated grammar C, node metadata, headers and materialised queries against the first run and the tracked files. Run the host gates after building all parser assets. See the [shared fixture commands](../tests/README.md#integration-and-release-checks) and [measured qualification](../pre-activation-progress.md) for the clean-checkout evidence.
 
@@ -41,7 +41,7 @@ npm run test:runtime
 
 Use the same local CLI and a native C toolchain for `build:native`, and activate Emscripten SDK 4.0.21 for `build:wasm`. Both build the same generated sources. The first-party parsers use ABI 14. The registry records exact third-party ABIs and licences. Libraries and modules land in ignored `build/native/` and `build/wasm/`. Queries and licence notices are in `build/queries/` and `build/licenses/`. The first build needs `tar` and network access to the npm registry for the verified source archives. The parity harness runs on macOS or Linux and needs access to `codeload.github.com` the first time to fetch the pinned C runtime. It tests actual guest syntax, source ranges and edit replay.
 
-The native install test checks that Neovim and Emacs preserve project and dependency notices. Both installers must leave no installation if a notice is missing or empty, a query is corrupt or the parser stamp is stale.
+The native install test checks that Neovim and Emacs preserve project and dependency notices. Both installers must leave no installation if a library or notice is missing or empty, a query is corrupt or the parser stamp is stale.
 
 Track generated first-party C, metadata and portable queries, not binaries. Edit the grammar and query fragments, then regenerate. An individual build command accepts parser IDs after `--`, for example `npm run build:wasm -- html css`.
 

@@ -18,7 +18,7 @@ npm run test:host
 
 `npm run build` compiles the adapter and stages the shared Wasm parsers, queries and notices in `dist/`. `package:dev` runs that build and writes `moth-development.vsix`. After building, `npx --no-install vsce ls --tree` lists the proposed package contents. The VSIX also includes the locked Web Tree-sitter runtime and its MIT licence.
 
-After a successful `npm run build`, run `npx --no-install tsc -p tsconfig.json` from `editors/vscode` for TypeScript-only changes. Packaging and qualification still need a fresh `npm run build`.
+After a successful `npm run build`, run `npx --no-install tsc -p tsconfig.json` from `editors/vscode` for changes confined to `src/`. It doesn't restage the shared runtime, parsers or queries, so changes there, packaging and qualification still need a fresh `npm run build`.
 
 A cold build needs `tar` and network access for the pinned grammar sources. The installed VSIX reads local assets. From `editors/vscode`, open a copy of the mixed-template sample in a disposable desktop profile:
 
@@ -58,5 +58,7 @@ Semantic highlighting doesn't change the TextMate scopes that native editing com
 ## Provenance
 
 The TextMate fallback comes from [moth-vscode-highlighting](https://github.com/nyejames/moth-vscode-highlighting/tree/392641f3476a05bd73951832e3ce45536775ae4c) at `392641f3476a05bd73951832e3ce45536775ae4c`. This extension retains its Apache-2.0 licence, language IDs and publisher/name `Nye.moth-highligher`. The original repository is unchanged. Version `0.0.0` is local package metadata, not an ObVer release. Don't publish it.
+
+The semantic-off TOML fallback vendors [Taplo's TextMate grammar](https://github.com/tamasfe/taplo/blob/08f343be02ce1b20296470396a42f0fa47820449/editors/vscode/toml.tmLanguage.json) at `08f343be02ce1b20296470396a42f0fa47820449` under its MIT notice in `TOML-LICENSE`. It's renamed to `source.toml.moth` under the embedded-only `moth-toml` language, so it claims no `.toml` files.
 
 References: [TextMate syntax highlighting](https://code.visualstudio.com/api/language-extensions/syntax-highlight-guide), [semantic highlighting](https://code.visualstudio.com/api/language-extensions/semantic-highlight-guide) and [extension manifest](https://code.visualstudio.com/api/references/extension-manifest).

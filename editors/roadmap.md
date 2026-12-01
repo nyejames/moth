@@ -63,7 +63,7 @@ Use Zed as the first complete reference integration. Neovim and Emacs can procee
 
 Each integration must cover all three file formats, the same formatter inventory and editor-native editing features. Test clean installation, missing parser behaviour, themes, file association, opening incomplete files, nesting and commands. Keep adapters small and avoid global configuration side effects.
 
-Preparation proved stock Zed's local projection and native range traces, plus native editing in pinned Neovim and Emacs terminal sessions. Zed's renderer clipping and graphical editing remain open. Recheck the version-specific Neovim and Emacs limitations before expanding the supported matrix.
+Preparation proved stock Zed's local projection and native range traces, plus native editing in pinned Neovim and Emacs terminal sessions and an Emacs GUI frame on macOS. Zed's renderer clipping and graphical editing remain open. Recheck the version-specific Neovim and Emacs limitations before expanding the supported matrix.
 
 Exit: all three native integrations pass the common release fixtures and their own host-specific tests on their declared supported versions.
 
@@ -73,7 +73,7 @@ Build from the successful prototype. Ship parser assets, document lifecycle, hig
 
 Test native extension host and remote-workspace cases that the declared installation supports. Verify disposal and re-opening, unsaved edits, Unicode token positions, missing parser assets and theme behaviour. Verify how semantic-token preferences affect the promised highlighting experience. Do not claim browser-host support unless it is tested and packaged.
 
-Preparation installed a local VSIX under `Nye.moth-highligher` and verified its providers and bounded TextMate/Wasm split in pinned desktop Code. Close the TextMate native editing and semantic-off gaps before replacing the published extension.
+Preparation installed a local VSIX under `Nye.moth-highligher` and verified its providers and bounded TextMate/Wasm split in pinned desktop Code. The four native editing witnesses and semantic-off TOML pass, and the lead accepted the remaining named TextMate limits. Recheck them on the release target before replacing the published extension.
 
 Exit: VS Code satisfies the same three-format and embedded-language contract as the native editors. Retire the old rough extension only when the replacement is verified and its publication identity is agreed.
 

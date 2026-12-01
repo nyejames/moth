@@ -233,10 +233,10 @@ Work resumed from [the handover](resume-handover.md) at `699d2c04f6576c53ead6c3f
 - **R08 limits:** Constructs opened before the closing line still keep a guest scope past `]`:
   - CSS `/*` or `rgb(`
   - HTML tags or `<script>` and `<style>` elements
-  - Markdown list, blockquote or indented continuations, and fences that touch `]`
+  - Markdown fences and list, blockquote or indented continuations that touch `]`
   - unclosed TOML triple strings
 
-  The same happens for single-line literal `$code "html"` and `$code "css"` listings, unquoted `class=pre[name]post`, and TOML `#` or JavaScript `//` comments before `]`. The README names them. The lead accepted these limits, which closes the Code TextMate gate.
+  The same happens for single-line literal `$code "html"` and `$code "css"` listings, unquoted `class=pre[name]post` and TOML `#` or JavaScript `//` comments before `]`. The README names them. The lead accepted these limits, which closes the Code TextMate gate.
 - **R08 rules:** The direct `template-code-*` paths stay. Removing them dropped JavaScript styling for `[$code"javascript":…]` and the head and embedded scopes on spaced and wrapped heads, while cutting warm medians over 50 passes only from 203 to 179 ms for Moth and from 181 to 174 ms for MTF. A drift test ties registry aliases to the head alternatives, `template-body-code-*` content scopes and `embeddedLanguages` in both roots. Mutating an alias or content scope fails it.
 - **R08 size:** Moth's TextMate grammar went from 200 to 210 matching rules and from 80,080 to 84,391 bytes. Handwritten changes are +327/−75 lines, of which +154/−37 is tests. The vendored TOML grammar and licence add 9,217 and 1,355 bytes.
 - **R08 validation:** The tree without this ledger entry is `675b98960d62ec6b7797cda303cd6af0d450c56d`. It passed:
@@ -281,7 +281,7 @@ Work resumed from [the handover](resume-handover.md) at `699d2c04f6576c53ead6c3f
   - the body index range
   - every included and content range, by index, row and column
 
-  Every edit also has to lie after the body, or be a same-width edit wholly before it. Identical requests and unrelated edits now need no guest parses or queries. At 256 bodies, a single body edit dropped from 256 parses and queries to one each, and the median update from 5.48 to 0.61 ms, excluding discovery. Shifted bodies and row changes still reparse. No Nodes or capture objects are retained, and Code still releases published captures. The counters separate root, guest and inline parses, queries and retained trees. Mixed replay asserts the exact HTML tree reuse for each operation. An audit fuzzed about 9,400 edits against fresh parses and found nothing new.
+  Every edit also has to lie after the body, or be a same-width edit wholly before it. Identical requests, same-width body edits and edits after every body need no other guest parses or queries. An edit that changes length reparses every later body because its range moved. The MTF root unit spans the whole file, so every MTF edit reparses that unit. At 256 bodies, a same-width body edit dropped from 256 parses and queries to one each, and the median update from 5.48 to 0.61 ms, excluding discovery. A final audit measured 0.37 ms for that edit against 5.83 ms at the base, and 5.83 against 5.69 ms for an edit that shifts every body. The session retains no Nodes, but every live guest entry keeps its `[name, range]` captures and its included and content ranges. On 64 copies of the mixed MTF fixture (5,376 captures), that kept about 1 MiB more heap after collection than the base, against roughly 3 MiB in total. Code's document cache still drops its own captures after publication. The counters separate root, guest and inline parses, queries and retained trees. Mixed replay asserts the exact HTML tree reuse for each operation, including a length-changing edit. An audit fuzzed about 9,400 edits against fresh parses and found nothing new.
 - **R07 parity:** the new `editors/tests/fixtures/formatter-policy.json` has 19 cases. JavaScript, Neovim and Emacs each check them for guest language, exact UTF-8 included and content intervals and the root error state. Neovim derives content ranges through its own marker classifier, and a one-byte mutation fails both native hosts.
 - **R07 walks:** the JavaScript and Lua marker walks overflowed at 10,000 nested levels. Both are now iterative, and a differential over about 35,000 generated documents matched the recursive Lua walk. Emacs was already iterative.
 - **R07 native measurements:** on a 1,024-line MTF document with 768 bodies, the native hosts cost the following. No native cache or special case was added.
@@ -292,7 +292,7 @@ Work resumed from [the handover](resume-handover.md) at `699d2c04f6576c53ead6c3f
   | Emacs | 53 ms whole-root update | 2.8 ms font-lock |
 - **R07 policy decisions:**
   - The lead confirmed that a formatter-less `$supplied` guard keeps implicit Markdown.
-  - The lead decided that a formatter-less `$fresh` body also inherits `$md`. Every host now does this, including Zed's projected injections. No compiler parity is claimed.
+  - The lead decided that a formatter-less `$fresh` body also inherits `$md`. Every host now does this, including Zed's projected injections. `queries.test.cjs` runs the projected Zed query natively over all 19 policy cases and names the four that diverge: two malformed-child truncations, a lone `[` and the grouped documentation operand. No compiler parity is claimed.
   - `$css` compiler-mode parity stays open.
 - **R10 witnesses:** exact capture witnesses now cover keyword families, the special punctuation and arm colon, `none`, type definition and parameter roles, method roles, the `into` label and `$escape_html`. Existing queries already satisfied them.
 - **R10 guest memory:** in a fresh Wasm process, SQL takes 12.74 MiB of module, 124 ms to load and 55 MiB of RSS. Natively it takes 70 ms and 29.5 MiB of RSS. That points to investigating smaller upstream parser tables, not to changing packaging, pins or eviction.
@@ -310,7 +310,13 @@ Work resumed from [the handover](resume-handover.md) at `699d2c04f6576c53ead6c3f
   - Edits and themes: a real edit refontified the guest, and `modus-vivendi` kept every assertion.
   - Result: `*Messages*` stayed clean and the GUI faces agreed with batch ERT.
 - **Not run:** no Linux or Windows host or virtual machine was available, and the lead chose to record them as not run. VS Code for the Web and remote hosts were not run either.
-- **Resume size:** across R2–R6, handwritten production code changed by +486/−233 lines and tests and fixtures by +1,013/−132. Documentation changed by +31/−12. The vendored TOML grammar and licence add 368 lines. Generated parser sources are unchanged from the handover.
+- **Resume size:** across R2–R6 and the final review, handwritten production code changed by +486/−233 lines and tests and fixtures by +1,161/−132. Documentation outside this ledger changed by +39/−18. The vendored TOML grammar and licence add 368 lines. Generated parser sources are unchanged from the handover.
+- **Final review:** three scoped lanes and an integration audit found no code defects. Their findings were closed as follows:
+  - Ledger: the R05 claims are now limited to same-width and trailing edits. The retained heap for each live entry's captures and ranges is recorded.
+  - Tests: a length-changing edit now proves only the earlier bodies are reused. Missing and empty native libraries are rejected by both installers. Zed's projected injections are checked against the policy fixture.
+  - Projection tests: a scratch repository now proves that Zed rejects a drifted query mapper, a symlinked builder and an escaping scanner dependency, leaving no output.
+  - Documentation: the VS Code gate wording is aligned in `highlighting.md`, the plan and the roadmap. The lone-`[` Zed limit, the Taplo provenance, the scope of the TypeScript-only rebuild and the `validate` and install-test contents are now recorded.
+- **Final validation:** tree `f75a1ac8e58caff763bb9a242fe40abe033dedd9`, which is this checkpoint without its ledger entry, passed the shared, native, Zed and Code lanes in the clean clone. An earlier candidate's first Zed run timed out waiting for the Rust listing layer while the trace still showed that language unloaded. Its rerun and the final run both passed.
 
 ## Activation handoff
 
@@ -326,7 +332,7 @@ Preparation targets the exact [syntax authority `feb4779b83abfac2173f4e7b453bd47
 
 Review the [role coverage](highlighting.md#pre-activation-coverage) and actual host gates before marking M1–M4 or M6 complete. Remaining activation gates:
 
-- **Zed:** stock paint clipping awaits the upstream decision recorded under R3, and only a locally patched build clips correctly. Arbitrary groups and descendant head recovery, malformed-child truncation, Standard Markdown inline prefix ranges and graphical install through Zed's command, commands and theme inspection also remain.
+- **Zed:** stock paint clipping awaits an upstream fix release. The lead will submit the patch recorded under R3, and only a locally patched build clips correctly. Arbitrary groups and descendant head recovery, malformed-child truncation, a lone unterminated `[` that projects no guest, Standard Markdown inline prefix ranges and graphical install through Zed's command, commands and theme inspection also remain.
 - **VS Code:** the four boundary witnesses and semantic-off TOML pass on the installed host, and the lead accepted the named TextMate limits in R3. Recheck semantic settings, native editing language and real colours independently on the release target.
 - **Platform qualification:** Linux and Windows shared parsers and desktop hosts, Code web/remote and untested host versions are not qualified. Emacs GUI is qualified on macOS only. Recheck Neovim split-view duplicate trees and stock `=` trimming, and use the bounded Emacs command under narrowing.
 - **Compiler tooling and release:** M5 owns `moth check . --mon`, the diagnostics transport choice, saved-source and stale-result policy, and explicit builder/input commands. Full semantic LSP remains separate. Leave release identities, ObVer-to-registry mapping, publication, integrated compiler validation and approval to activate or merge to their owners. The VS Code publication identity and original source provenance stay unchanged.

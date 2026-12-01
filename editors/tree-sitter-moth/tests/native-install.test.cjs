@@ -71,15 +71,24 @@ test("native installers preserve distinct notices and reject invalid assets befo
     rejectInstall("corrupt-query", invalidSql);
     fs.writeFileSync(queryPath, query);
 
-    // A matching stamp isolates the non-empty notice requirement.
-    const { nativeAssetStamp } = require(path.join(scratchShared, "scripts/build.cjs"));
+    const { nativeAssetStamp, readNativeAssets } = require(path.join(scratchShared, "scripts/build.cjs"));
     const registry = require(path.join(scratchShared, "runtime/registry.json"));
-    const suffix = process.platform === "win32" ? "dll" : process.platform === "darwin" ? "dylib" : "so";
-    const libraryPath = path.join(build, "native", `tree-sitter-sql.${suffix}`);
+    const { filename, library } = readNativeAssets(registry).find(asset => asset.id === "sql");
+    const libraryPath = path.join(build, "native", filename);
     const stampPath = `${libraryPath}.sha256`;
-    const library = fs.readFileSync(libraryPath);
     const stamp = fs.readFileSync(stampPath);
     const empty = Buffer.alloc(0);
+
+    fs.unlinkSync(libraryPath);
+    rejectInstall("missing-library", new RegExp(`Missing shared parser asset: .*${RegExp.escape(filename)}\\.`));
+    fs.writeFileSync(libraryPath, library);
+
+    // Matching stamps isolate the non-empty library and notice requirements.
+    fs.writeFileSync(libraryPath, empty);
+    fs.writeFileSync(stampPath, nativeAssetStamp(registry, "sql", empty, query, notice));
+    rejectInstall("empty-library", invalidSql);
+    fs.writeFileSync(libraryPath, library);
+
     fs.writeFileSync(noticePath, empty);
     fs.writeFileSync(stampPath, nativeAssetStamp(registry, "sql", library, query, empty));
     rejectInstall("empty-notice", invalidSql);
