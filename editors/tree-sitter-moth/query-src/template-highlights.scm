@@ -1,10 +1,13 @@
 (template_text) @string
-; Anchor a simple interpolation so a recovered tag name is not a Moth variable.
+; Include comment trivia without letting recovery stand in for the opening bracket.
 (construction
-  open: "[" .
-  head: (construction_head . (identifier) @variable .) .
-  close: "]"
-  !separator)
+  open: "[" . (comment)* .
+  head: (construction_head . (comment)* . (identifier) @variable) . (comment)* .
+  [separator: ":" close: "]"])
+(construction
+  open: "[" . (comment)* .
+  head: (construction_head "," @_head_separator . (comment)* . (identifier) @variable) . (comment)* .
+  [separator: ":" close: "]"])
 (construction body: (note_body) @comment)
 (ERROR (note_body) @comment)
 (formatter_directive ["$html" "$css" "$md" "$raw" "$escape_html"] @keyword.directive)
@@ -15,6 +18,13 @@
 (supplied_directive "$supplied" @keyword.directive)
 (before_directive "$before" @keyword.directive)
 (after_directive "$after" @keyword.directive)
+[
+  (formatter_directive operand: (identifier) @variable)
+  (code_directive operand: (identifier) @variable)
+  (before_directive operand: (identifier) @variable)
+  (after_directive operand: (identifier) @variable)
+  (slot_directive default: (identifier) @variable)
+]
 [
   (slot_directive target: (identifier) @label)
   (insert_directive target: (identifier) @label)

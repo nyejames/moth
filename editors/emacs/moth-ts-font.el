@@ -72,10 +72,11 @@
                   ;; Unquoted template text is neutral; a guest owns its faces.
                   (unless (and (eq role 'string)
                                (equal (treesit-node-type node) "template_text"))
-                    ;; A broad capture should not obscure a more specific role,
-                    ;; even when the query base orders the broad pattern later.
+                    ;; Keep fallback faces below specific roles regardless of
+                    ;; the capture order Emacs returns for the same node.
                     (moth-ts--fontify face node
-                                      (if (memq role '(variable string property))
+                                      (if (memq role '(variable string property variable.member
+                                                               function.call))
                                           'append override)
                                       start end))))
           (puthash (concat "@" (symbol-name role)) (concat "@" name) captures))))

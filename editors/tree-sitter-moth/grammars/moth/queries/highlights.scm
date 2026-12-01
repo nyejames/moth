@@ -14,6 +14,37 @@
 ["(" ")" "[" "]"] @punctuation.bracket
 "," @punctuation.delimiter
 "=" @operator
+; Match authored operand positions without guessing name resolution.
+[
+  (binary_expression left: (identifier) @variable)
+  (binary_expression . left: _ . (comment)* . operator: _ . (comment)* . right: (identifier) @variable)
+  (unary_expression operator: _ . (comment)* . operand: (identifier) @variable)
+  (cast_expression "cast" . (comment)* . operand: (identifier) @variable)
+  (copy_expression "copy" . (comment)* . operand: (identifier) @variable)
+  (exclusive_access operator: _ . (comment)* . operand: (identifier) @variable)
+  (option_propagation operand: (identifier) @variable)
+  (member receiver: (identifier) @variable . (comment)* . "." . (comment)* . name: (identifier))
+  (named_argument operator: (field_separator) . (comment)* . value: (identifier) @variable)
+]
+((grouped_expression "(" . (comment)* . value: (identifier) @variable . (comment)* . ")" @_group_close)
+ (#eq? @_group_close ")"))
+((arguments ["(" ","] @_argument_boundary . (comment)* . (identifier) @variable ")" @_argument_close)
+ (#eq? @_argument_close ")"))
+
+; A qualified call selects the same node. Its later call capture takes priority.
+(qualified_reference provider: (provider_path) . (comment)* . name: (identifier) @variable)
+[
+  (record_field operator: (field_separator) . (comment)* . value: (identifier) @variable)
+  (map_entry . key: (identifier) @variable . (comment)* . operator: (map_separator) . (comment)* . value: _)
+  (map_entry operator: (map_separator) . (comment)* . value: (identifier) @variable)
+  (if_header "if" . (comment)* . condition: (identifier) @variable)
+  (option_condition . value: (identifier) @variable . (comment)* . "is")
+  (loop_header "loop" . (comment)* . start: (identifier) @variable . (comment)* . "to")
+  (loop_header "to" . (comment)* . end: (identifier) @variable)
+  (loop_header "loop" . (comment)* . source: (identifier) @variable)
+  (loop_header "by" . (comment)* . step: (identifier) @variable)
+]
+
 (binary_expression operator: [(symbolic_operator) "is" "and" "or"] @operator)
 (comparison_operator ["is" "not"] @operator)
 (unary_expression operator: _ @operator)
@@ -22,10 +53,10 @@
 ["copy" "cast"] @keyword
 ; Dot syntax supplies a projection role even when its parent is a call.
 ; The later method-call capture is more specific, not a resolved receiver type.
-(member name: (identifier) @variable.member)
+(member "." . (comment)* . name: (identifier) @variable.member)
 (call callee: [
   (identifier) @function.call
-  (member name: (identifier) @function.method.call)
+  (member "." . (comment)* . name: (identifier) @function.method.call)
   (qualified_reference name: (identifier) @function.call)
 ])
 (named_argument name: (identifier) @property)
@@ -39,12 +70,15 @@
 [(file_path) (site_root_url)] @string.special.path
 ["." "::"] @punctuation.delimiter
 (template_text) @string
-; Anchor a simple interpolation so a recovered tag name is not a Moth variable.
+; Include comment trivia without letting recovery stand in for the opening bracket.
 (construction
-  open: "[" .
-  head: (construction_head . (identifier) @variable .) .
-  close: "]"
-  !separator)
+  open: "[" . (comment)* .
+  head: (construction_head . (comment)* . (identifier) @variable) . (comment)* .
+  [separator: ":" close: "]"])
+(construction
+  open: "[" . (comment)* .
+  head: (construction_head "," @_head_separator . (comment)* . (identifier) @variable) . (comment)* .
+  [separator: ":" close: "]"])
 (construction body: (note_body) @comment)
 (ERROR (note_body) @comment)
 (formatter_directive ["$html" "$css" "$md" "$raw" "$escape_html"] @keyword.directive)
@@ -55,6 +89,13 @@
 (supplied_directive "$supplied" @keyword.directive)
 (before_directive "$before" @keyword.directive)
 (after_directive "$after" @keyword.directive)
+[
+  (formatter_directive operand: (identifier) @variable)
+  (code_directive operand: (identifier) @variable)
+  (before_directive operand: (identifier) @variable)
+  (after_directive operand: (identifier) @variable)
+  (slot_directive default: (identifier) @variable)
+]
 [
   (slot_directive target: (identifier) @label)
   (insert_directive target: (identifier) @label)
@@ -67,6 +108,22 @@
 (loop_header ["loop" "to" "by"] @keyword.repeat)
 (loop_header inclusive: "&" @operator)
 "|" @punctuation.bracket
+[
+  (binding value: (identifier) @variable)
+  (multi_binding value: (identifier) @variable)
+  (assignment value: (identifier) @variable)
+  (return_statement value: (identifier) @variable)
+  (parameter default: (identifier) @variable)
+  (field_declaration default: (identifier) @variable)
+  (catch_expression protected: (identifier) @variable)
+  (catch_expression fallback: (identifier) @variable)
+  (then_statement value: (identifier) @variable)
+  (inline_else_clause value: (identifier) @variable)
+  (choice_condition value: (identifier) @variable)
+  (match_expression subject: (identifier) @variable)
+  (match_arm guard: (identifier) @variable)
+]
+
 ; A compile-time binding has one name role, whether # is attached to a type or =.
 (binding name: (identifier) @variable !type operator: ["=" "~="])
 (binding name: (identifier) @variable type: (type_annotation !qualifier) operator: "=")

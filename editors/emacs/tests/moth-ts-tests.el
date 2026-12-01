@@ -132,10 +132,12 @@
         (should (= 2 (- (position-bytes (+ pre 3)) (position-bytes (+ pre 2))))))
       (goto-char theme)
       (delete-region theme (+ theme (length "theme")))
-      (insert "theme_accent")
+      (insert "@site paint(theme_accent)")
       (font-lock-ensure)
       (should (eq article (moth-test--body 'moth-guest-html "<article class=\"")))
       (should (memq aside (moth-test--parsers 'moth-guest-html)))
+      (let ((face (get-text-property (moth-test--point "paint(") 'face)))
+        (should (eq (or (car-safe face) face) 'font-lock-function-call-face)))
       (should (moth-test--face-p (moth-test--point "theme_accent") 'font-lock-variable-name-face))
       (should-not (moth-test--face-p (moth-test--point "theme_accent") 'font-lock-string-face))
       ;; Removing the formatter leaves literal text and retires its guest only.
@@ -147,7 +149,13 @@
       (should (memq aside (moth-test--parsers 'moth-guest-html)))
       (should-not (moth-test--face-p (moth-test--point "pré") 'font-lock-string-face))
       (fundamental-mode)
-      (should-not (moth-test--parsers 'moth-guest-html)))))
+      (should-not (moth-test--parsers 'moth-guest-html))))
+  (with-temp-buffer
+    (insert "[(caption)]\n[(incomplete]")
+    (moth-template-ts-mode)
+    (font-lock-ensure)
+    (should (moth-test--face-p (moth-test--point "caption") 'font-lock-variable-name-face))
+    (should-not (moth-test--face-p (moth-test--point "incomplete") 'font-lock-variable-name-face))))
 
 (ert-deftest moth-ts-listing-parsers-and-inline-companion ()
   (with-temp-buffer
@@ -341,6 +349,10 @@
       (should (member "display" labels))
       (should (member "show_card" labels)))
     (should (moth-test--face-p (moth-test--point "show_card |") 'font-lock-function-name-face))
+    (dolist (witness '(("display(fallback" . font-lock-function-call-face)
+                       ("assert(ready" . font-lock-builtin-face)))
+      (let ((face (get-text-property (moth-test--point (car witness)) 'face)))
+        (should (eq (or (car-safe face) face) (cdr witness)))))
     (should-not (moth-test--face-p (moth-test--point "-- return fake_call()") 'font-lock-comment-face))
     (should-not (equal comment-start "-- ")))
   (with-temp-buffer

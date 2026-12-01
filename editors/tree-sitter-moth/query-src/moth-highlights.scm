@@ -1,3 +1,19 @@
+[
+  (binding value: (identifier) @variable)
+  (multi_binding value: (identifier) @variable)
+  (assignment value: (identifier) @variable)
+  (return_statement value: (identifier) @variable)
+  (parameter default: (identifier) @variable)
+  (field_declaration default: (identifier) @variable)
+  (catch_expression protected: (identifier) @variable)
+  (catch_expression fallback: (identifier) @variable)
+  (then_statement value: (identifier) @variable)
+  (inline_else_clause value: (identifier) @variable)
+  (choice_condition value: (identifier) @variable)
+  (match_expression subject: (identifier) @variable)
+  (match_arm guard: (identifier) @variable)
+]
+
 ; A compile-time binding has one name role, whether # is attached to a type or =.
 (binding name: (identifier) @variable !type operator: ["=" "~="])
 (binding name: (identifier) @variable type: (type_annotation !qualifier) operator: "=")

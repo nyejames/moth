@@ -97,6 +97,7 @@ test("Moth binding names and type annotations use original UTF-8 ranges", (t) =>
         ["type.builtin", "I32"],
         ["variable", "étape"],
         ["type", "Étape"],
+        ["variable", "échelle", source.indexOf("étape")],
         ["constant", "version"],
         ["constant", "limite"],
         ["type.builtin", "I32", source.indexOf("limite")],
@@ -197,6 +198,143 @@ test("shared source captures distinguish calls, operators, named arguments and p
             return range;
         }), language);
     }
+});
+
+test("template references have exact UTF-8 ranges without displacing specific roles", (t) => {
+    const text = [
+        '[$html:<p data-theme="pré[thème]fix" title="[(couleur)]" data-sum="[échelle + écart]" ' +
+            'data-member="[palette.ton]" data-call="[appel(thème, nuance = teinte)]" ' +
+            'data-read="[@project couleur]" data-qualified-call="[@project appel(thème)]" ' +
+            'data-negative="[-décalage]">🦋</p>]',
+        "[-- note\ncaption] [primary, secondary]",
+        "[call(alpha, beta, gamma)] [call(alpha, 1, beta, 2, gamma)]",
+        "[cast température] [copy réserve] [~stock] [option?] [gauche + droite?]",
+        "[if étalon + témoin: x] [if choix?: x] [borne * intervalle + marge] [facultatif? + rayon]",
+        "[(libellé = contenu)] [clef = donnée]",
+        "[if présence: x] [if possibilité is |capture|: x]",
+        "[loop début to fin by pas: x] [loop série: x]",
+        "[réf: body] [left, suivant: body] [$html, contenu_html: body]",
+        "[$css couleurs: body] [$code langage: listing] [$before avant] [$after après] [$slot emplacement = défaut]",
+    ].join("\r\n");
+    const source = Buffer.from(text);
+    const roles = new Set(["variable", "variable.member", "variable.parameter", "function.call", "property", "module.builtin", "label"]);
+    const expected = [
+        ["variable", "thème", "pré["],
+        ["variable", "couleur", "[("],
+        ["variable", "échelle"],
+        ["variable", "écart"],
+        ["variable", "palette"],
+        ["variable.member", "ton", "palette."],
+        ["function.call", "appel", "data-call"],
+        ["variable", "thème", "appel("],
+        ["property", "nuance"],
+        ["variable", "teinte"],
+        ["module.builtin", "@project", "data-read"],
+        ["variable", "couleur", "data-read"],
+        ["module.builtin", "@project", "data-qualified-call"],
+        ["variable", "appel", "data-qualified-call"],
+        ["function.call", "appel", "data-qualified-call"],
+        ["variable", "thème", "data-qualified-call"],
+        ["variable", "décalage"],
+        ["variable", "caption"],
+        ["variable", "primary"],
+        ["variable", "secondary"],
+        ["function.call", "call", "[call(alpha, beta"],
+        ["variable", "alpha"],
+        ["variable", "beta"],
+        ["variable", "gamma"],
+        ["function.call", "call", "[call(alpha, 1"],
+        ["variable", "alpha", "[call(alpha, 1"],
+        ["variable", "beta", "[call(alpha, 1"],
+        ["variable", "gamma", "[call(alpha, 1"],
+        ...["température", "réserve", "stock", "option", "gauche", "droite", "étalon", "témoin", "choix",
+            "borne", "intervalle", "marge", "facultatif", "rayon"].map(name => ["variable", name]),
+        ["property", "libellé"],
+        ...["contenu", "clef", "donnée", "présence", "possibilité"].map(name => ["variable", name]),
+        ["variable.parameter", "capture"],
+        ...["début", "fin", "pas", "série"].map(name => ["variable", name]),
+        ...["réf", "left", "suivant", "contenu_html", "couleurs", "langage", "avant", "après"].map(name => ["variable", name]),
+        ["label", "emplacement"],
+        ["variable", "défaut"],
+    ];
+    assert.deepEqual(captureRanges(parserFixture(t, "mtf"), text).filter(([role]) => roles.has(role)),
+        expected.map(([role, spelling, context]) => namedRange(source, role, spelling, source.indexOf(context ?? spelling))));
+});
+
+test("source value slots keep binding, parameter, field and receiver roles distinct", (t) => {
+    const text = [
+        "teinte #= 1",
+        "Palette = |ton I32 = teinte|",
+        "peindre |this Palette, thème I32 = teinte| -> I32 {",
+        "    couleur = thème",
+        "    nuancier ~= couleur",
+        "    ~nuancier = couleur",
+        "    écrire(thème, nuance = this.ton)",
+        "    option_seule?",
+        "    return couleur",
+        "    premier, second = couple",
+        "    repos = protège catch then secours",
+        "    réglage = étalon + 1 catch then repli",
+        "    branche = if actif then retenu else autre",
+        "    variante = if choix is Etat::Pret then valeur else réserve",
+        "    return if entrée is {",
+        "        case Ouvert if seuil + marge: then vue",
+        "        case Vide if facultatif?: then vide",
+        "        case Pret if disponible: then sélection",
+        "        else: then défaut",
+        "    }",
+        "}",
+        "profil #= couleur",
+        "profil_suivant #= base + 1",
+        "profil_courant ~= niveau?",
+        "affichage = @project thème",
+    ].join("\r\n");
+    const source = Buffer.from(text);
+    const roles = new Set([
+        "variable", "variable.parameter", "variable.builtin", "variable.member", "constant",
+        "type.definition", "type", "property", "function.method", "function.call", "module.builtin",
+    ]);
+    const expected = [
+        ["constant", "teinte"],
+        ["type.definition", "Palette"],
+        ["property", "ton"],
+        ["variable", "teinte", "ton I32"],
+        ["function.method", "peindre"],
+        ["variable.builtin", "this"],
+        ["type", "Palette", "this Palette"],
+        ["variable.parameter", "thème"],
+        ["variable", "teinte", "thème I32"],
+        ["variable", "couleur"],
+        ["variable", "thème", "couleur ="],
+        ["variable", "nuancier"],
+        ["variable", "couleur", "nuancier ~="],
+        ["variable", "nuancier", "~nuancier"],
+        ["variable", "couleur", "~nuancier"],
+        ["function.call", "écrire"],
+        ["variable", "thème", "écrire("],
+        ["property", "nuance"],
+        ["variable", "this", "nuance ="],
+        ["variable.builtin", "this", "nuance ="],
+        ["variable.member", "ton", "this."],
+        ["variable", "option_seule"],
+        ["variable", "couleur", "return"],
+        ...["premier", "second", "couple", "repos", "protège", "secours", "réglage", "étalon", "repli", "branche",
+            "actif", "retenu", "autre", "variante", "choix"].map(name => ["variable", name]),
+        ["type", "Etat"],
+        ...["valeur", "réserve", "entrée", "seuil", "marge", "vue", "facultatif", "vide", "disponible", "sélection",
+            "défaut"].map(name => ["variable", name]),
+        ["constant", "profil"],
+        ["variable", "couleur", "profil #="],
+        ["constant", "profil_suivant"],
+        ["variable", "base"],
+        ["variable", "profil_courant"],
+        ["variable", "niveau"],
+        ["variable", "affichage"],
+        ["module.builtin", "@project"],
+        ["variable", "thème", "@project"],
+    ];
+    assert.deepEqual(captureRanges(parserFixture(t, "moth"), text).filter(([role]) => roles.has(role)),
+        expected.map(([role, spelling, context]) => namedRange(source, role, spelling, source.indexOf(context ?? spelling))));
 });
 
 test("MTF qualified variant captures require a non-reserved source word", (t) => {
@@ -465,6 +603,18 @@ test("an incomplete interpolation cannot colour a recovered HTML tag name", (t) 
         namedRange(Buffer.from(source), "variable", "still"),
         namedRange(Buffer.from(source), "variable", "keep"),
     ]);
+});
+
+test("grouped reads and arguments require an authored closing parenthesis", (t) => {
+    const fixture = parserFixture(t, "mtf");
+    const variables = (text, status) => captureRanges(fixture, text, status).filter(([name]) => name === "variable");
+    for (const [incomplete, complete, name] of [
+        ["[(theme]", "[(theme)]", "theme"],
+        ["[call(thème]", "[call(thème)]", "thème"],
+    ]) {
+        assert.deepEqual(variables(incomplete, 1), []);
+        assert.deepEqual(variables(complete, 0), [namedRange(Buffer.from(complete), "variable", name)]);
+    }
 });
 
 test("$escape_html captures its directive and leaves its text and interpolation separate", (t) => {

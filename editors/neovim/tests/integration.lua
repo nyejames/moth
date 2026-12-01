@@ -240,32 +240,45 @@ api.nvim_set_current_buf(buf)
 -- The HTML CST string crosses [theme]; only the renderer's cells prove clipping.
 local guest_group = '@string.' .. html
 local guest_rgb, host_rgb, bracket_rgb, variable_rgb = 0x2c99ff, 0xb967aa, 0x70d080, 0xe68c48
+local module_rgb, function_rgb = 0xc0d8f0, 0x9fe28c
 api.nvim_set_hl(0, guest_group, { fg = guest_rgb })
 api.nvim_set_hl(0, '@string.moth_template', { fg = host_rgb })
 api.nvim_set_hl(0, '@punctuation.bracket.moth_template', { fg = bracket_rgb })
 api.nvim_set_hl(0, '@variable.moth_template', { fg = variable_rgb })
+api.nvim_set_hl(0, '@module.moth_template', { fg = module_rgb })
+api.nvim_set_hl(0, '@function.call.moth_template', { fg = function_rgb })
 vim.wo.wrap = false
 -- The pinned test API enables highlight inspection on its first call.
 -- Redraw after that so the grid uses the resulting attribute table.
 vim.cmd.redraw({ bang = true })
 api.nvim__inspect_cell(1, 1, 0)
-local function check_rendering(stage, incomplete, string_rgb)
+local function check_rendering(stage, incomplete, string_rgb, qualified)
   eq(incomplete, assert(parser:parse(true)[1]):root():has_error(), stage .. ': root recovery')
   vim.cmd.redraw({ bang = true })
   local line = api.nvim_buf_get_lines(buf, 1, 2, false)[1]
-  local start = assert(line:find('pré[theme]fix', 1, true)) - 1
+  local witness = qualified and 'pré[@site paint(theme)]fix' or 'pré[theme]fix'
+  local start = assert(line:find(witness, 1, true)) - 1
   local column = vim.fn.strdisplaywidth(line:sub(1, start))
-  for _, span in ipairs({
-    { 'pré', string_rgb }, { '[', bracket_rgb }, { 'theme', variable_rgb }, { ']', bracket_rgb }, { 'fix', string_rgb },
-  }) do
+  local expression = qualified and {
+    { '@site', module_rgb }, { ' ', nil }, { 'paint', function_rgb },
+    { '(', bracket_rgb }, { 'theme', variable_rgb }, { ')', bracket_rgb },
+  } or { { 'theme', variable_rgb } }
+  local spans = { { 'pré', string_rgb }, { '[', bracket_rgb } }
+  vim.list_extend(spans, expression)
+  vim.list_extend(spans, { { ']', bracket_rgb }, { 'fix', string_rgb } })
+  for _, span in ipairs(spans) do
     for _, glyph in ipairs(vim.fn.split(span[1], '\\zs')) do
       local cell = api.nvim__inspect_cell(1, 1, column)
-      eq({ glyph, span[2] }, { cell[1], cell[2].foreground }, stage .. ': screen column ' .. (column + 1))
+      eq(glyph, cell[1], stage .. ': screen column ' .. (column + 1))
+      if span[2] then
+        eq(span[2], cell[2].foreground, stage .. ': foreground at column ' .. (column + 1))
+      end
       column = column + vim.fn.strdisplaywidth(glyph)
     end
   end
   assert(has_capture(buf, 1, start, html, 'string'), stage .. ': missing HTML string capture')
-  assert(has_capture(buf, 1, start + #'pré[', 'moth_template', 'variable'), stage .. ': missing Moth variable capture')
+  local reference = assert(line:find('theme', start + #'pré[' + 1, true)) - 1
+  assert(has_capture(buf, 1, reference, 'moth_template', 'variable'), stage .. ': missing Moth variable capture')
 end
 
 local title_open = assert(api.nvim_buf_get_lines(buf, 1, 2, false)[1]:find('[title]', 1, true)) - 1
@@ -277,6 +290,17 @@ api.nvim_buf_set_text(buf, 1, title_open, 1, title_open + 1, {})
 check_rendering('article with an incomplete title interpolation', true, guest_rgb)
 api.nvim_buf_set_text(buf, 1, title_open, 1, title_open, { '[' })
 check_rendering('restored article', false, guest_rgb)
+local theme_start = assert(api.nvim_buf_get_lines(buf, 1, 2, false)[1]:find('pré[theme]fix', 1, true)) - 1 + #'pré['
+api.nvim_buf_set_text(buf, 1, theme_start, 1, theme_start + #'theme', { '@site paint(theme)' })
+check_rendering('qualified call in the HTML attribute', false, guest_rgb, true)
+for _, expression in ipairs({ '(theme)', '(theme' }) do
+  local previous = expression == '(theme)' and '@site paint(theme)' or '(theme)'
+  api.nvim_buf_set_text(buf, 1, theme_start, 1, theme_start + #previous, { expression })
+  parser:parse(true)
+  eq(expression == '(theme)', not not has_capture(buf, 1, theme_start + 1, 'moth_template', 'variable'),
+    'grouped reference requires an authored closing parenthesis')
+end
+api.nvim_buf_set_text(buf, 1, theme_start, 1, theme_start + #'(theme', { 'theme' })
 
 local listing = open(vim.fs.joinpath(fixtures, 'code-listings.mtf'), 'mtf')
 local listings = parse(listing, 'moth_template')

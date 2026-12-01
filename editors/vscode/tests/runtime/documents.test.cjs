@@ -161,8 +161,8 @@ function checkDeleted(all, deleted) {
     assert.ok(all.every(resource => released.has(resource)), 'an allocation was not deleted');
 }
 
-const original = '😀 lead\r\n[$html: <article data-theme="pré[theme]fix">raw</article>]\r\n' +
-    '[$css: p { margin: 2rem; }]\r\n**Details** and @./help (Read more)\r\n';
+const original = '😀 lead\r\n[$html: <article data-theme="pré[@site paint(theme)]fix">raw</article>]\r\n' +
+    '[$css: p { margin: 2rem; }]\r\n**Details** and @./help (Read more)\r\n[(caption)] [(incomplete]\r\n';
 
 test('UTF-16 CRLF batches reuse the root and rebuild guests; single edits reuse both', async t => {
     const trace = traceWasm(t);
@@ -189,14 +189,18 @@ test('UTF-16 CRLF batches reuse the root and rebuild guests; single edits reuse 
     checkIntervals(document, first);
     capture(document, first, '<article data-theme', 'article', 'type');
     capture(document, first, '<article data-theme', 'data-theme', 'property');
-    capture(document, first, 'pré[theme]fix', 'pré', 'string');
-    capture(document, first, 'pré[theme]fix', 'theme', 'variable');
-    capture(document, first, 'pré[theme]fix', 'fix', 'string');
+    capture(document, first, 'pré[@site paint(theme)]fix', 'pré', 'string');
+    capture(document, first, 'pré[@site paint(theme)]fix', '@site', 'namespace');
+    capture(document, first, 'pré[@site paint(theme)]fix', 'paint', 'function');
+    capture(document, first, 'pré[@site paint(theme)]fix', 'theme', 'variable');
+    capture(document, first, 'pré[@site paint(theme)]fix', 'fix', 'string');
     capture(document, first, '2rem', '2', 'number');
     capture(document, first, '2rem', 'rem', 'type');
     capture(document, first, '@./help (Read more)', './help', 'string', 1 << semanticLegend.tokenModifiers.indexOf('documentation'));
     unpainted(document, first, '**Details**', '**Details**');
     unpainted(document, first, '>raw</article>', 'raw');
+    capture(document, first, '[(caption)]', 'caption', 'variable');
+    unpainted(document, first, '[(incomplete]', 'incomplete');
 
     const beforeBatch = trace.parsed.length;
     const beforeBatchQueries = trace.queried.length;
@@ -234,7 +238,7 @@ test('UTF-16 CRLF batches reuse the root and rebuild guests; single edits reuse 
     assert.ok(batchGuests.every(call => call.previous === null), 'a multi-range batch must rebuild every guest');
 
     checkIntervals(document, incremental);
-    capture(document, incremental, 'pré[theme]tail', 'tail', 'string');
+    capture(document, incremental, ')]tail', 'tail', 'string');
     assert.deepEqual(await documents.tokens(new Document('mtf', nextSource), neverCancelled), incremental);
     const batchSession = documents.snapshots.get(document).guests.session;
     assert.equal(documents.snapshots.get(document).guests.captures, undefined);
@@ -254,7 +258,7 @@ test('UTF-16 CRLF batches reuse the root and rebuild guests; single edits reuse 
     assert.ok(trace.parsed.slice(beforeSingle).some(call => call.parser === html.parser && call.previous === batchHtml.tree));
     assert.equal(trace.edited.get(batchHtml.tree).length, 1);
     assert.ok(trace.deletedTrees.includes(batchHtml.tree));
-    capture(document, current, 'pré[theme]finish', 'finish', 'string');
+    capture(document, current, ')]finish', 'finish', 'string');
     const other = new Document('mtf', finalSource);
     assert.deepEqual(await documents.tokens(other, neverCancelled), current);
     const beforeSkipped = trace.parsed.length;
@@ -263,7 +267,7 @@ test('UTF-16 CRLF batches reuse the root and rebuild guests; single edits reuse 
     apply(documents, document, skippedSource, [{ rangeOffset: skippedOffset, rangeLength: 6, text: 'last' }]);
     apply(documents, document, skippedSource.replace('last', 'done'), [{ rangeOffset: skippedOffset, rangeLength: 4, text: 'done' }]);
     assert.equal(trace.parsed.slice(beforeSkipped).filter(call => call.ranges).length, 0);
-    capture(document, await documents.tokens(document, neverCancelled), 'pré[theme]done', 'done', 'string');
+    capture(document, await documents.tokens(document, neverCancelled), ')]done', 'done', 'string');
     const rebuilt = trace.parsed.slice(beforeSkipped).filter(call => call.ranges);
     assert.ok(rebuilt.length && rebuilt.every(call => call.previous === null), 'two unrequested edits rebuild guests');
     const retained = documents.root(document, neverCancelled).tree;
