@@ -299,6 +299,19 @@ Work resumed from [the handover](resume-handover.md) at `699d2c04f6576c53ead6c3f
 - **Size:** production code +141/−64 lines and documentation +7/−7. Tests are +449/−56, plus the 160-line fixture (9,505 bytes). Generated parsers are unchanged.
 - **Validation:** Tree `06c6d2863f1ba8122313c3cd559b3225a415332c`, which is this checkpoint without its ledger entry, passed the shared, native, Code and Zed lanes in a clean clone. Zed's projected injections are included. The first Code run passed every host assertion and the runner exited 0, but the app didn't quit before `test-host.cjs` timed out. The rerun passed. Focused checks covered Tree-sitter `test:runtime` (10/10), captures plus queries (23/23), Code `test:runtime` (7/7), Neovim headless integration, Emacs ERT (18/18) and the strict byte compile. Slice audits of R05 and R07, then a phase QA pass, closed every finding.
 
+## Resume R6 - Qualification
+
+- **Full gates:** the R5 tree passed the shared, native, Code and Zed lanes as recorded above. The final matched replay recovered from load. Moth medians were 2.090, 2.001, 0.246 and 1.944 ms at Phase 0 against 4.582, 4.193, 1.021 and 4.178 ms now, for first, full, incremental and fresh parsing. MTF incremental was 0.320 against 0.352 ms. Every measured tree was released. The incremental ratio matches the resume baseline, as the R4 attribution predicts.
+- **Host versions:** pinned VS Code 1.148.0, Neovim 0.12.6, Emacs 31.1 and Zed 1.30.2 were each the current stable release on 2026-12-01.
+- **Emacs GUI on macOS, now run:**
+  - Setup: pinned Emacs.app opened an `ns` frame with a private `HOME` and `-Q`.
+  - Modes: all three major modes loaded with their root and guest parsers.
+  - Faces: `pré[theme]fix` showed string faces on both sides, bracket faces and a variable face in the hole, with no string leak. CSS, Markdown bold and italic, a root keyword and a listing string also resolved correctly.
+  - Edits and themes: a real edit refontified the guest, and `modus-vivendi` kept every assertion.
+  - Result: `*Messages*` stayed clean and the GUI faces agreed with batch ERT.
+- **Not run:** no Linux or Windows host or virtual machine was available, and the lead chose to record them as not run. VS Code for the Web and remote hosts were not run either.
+- **Resume size:** across R2–R6, handwritten production code changed by +486/−233 lines and tests and fixtures by +1,013/−132. Documentation changed by +31/−12. The vendored TOML grammar and licence add 368 lines. Generated parser sources are unchanged from the handover.
+
 ## Activation handoff
 
 Preparation targets the exact [syntax authority `feb4779b83abfac2173f4e7b453bd47e2590f3d0`](https://github.com/nyejames/moth/tree/feb4779b83abfac2173f4e7b453bd47e2590f3d0). Once the migration lands, rebase only with approval, read the delivered references and run differential fixtures before extending ordinary grammar coverage.
@@ -315,5 +328,5 @@ Review the [role coverage](highlighting.md#pre-activation-coverage) and actual h
 
 - **Zed:** stock paint clipping awaits the upstream decision recorded under R3, and only a locally patched build clips correctly. Arbitrary groups and descendant head recovery, malformed-child truncation, Standard Markdown inline prefix ranges and graphical install through Zed's command, commands and theme inspection also remain.
 - **VS Code:** the four boundary witnesses and semantic-off TOML pass on the installed host, and the lead accepted the named TextMate limits in R3. Recheck semantic settings, native editing language and real colours independently on the release target.
-- **Platform qualification:** Linux and Windows shared parsers and desktop hosts, Code web/remote, Emacs GUI and untested host versions are not qualified. Recheck Neovim split-view duplicate trees and stock `=` trimming, and use the bounded Emacs command under narrowing.
+- **Platform qualification:** Linux and Windows shared parsers and desktop hosts, Code web/remote and untested host versions are not qualified. Emacs GUI is qualified on macOS only. Recheck Neovim split-view duplicate trees and stock `=` trimming, and use the bounded Emacs command under narrowing.
 - **Compiler tooling and release:** M5 owns `moth check . --mon`, the diagnostics transport choice, saved-source and stale-result policy, and explicit builder/input commands. Full semantic LSP remains separate. Leave release identities, ObVer-to-registry mapping, publication, integrated compiler validation and approval to activate or merge to their owners. The VS Code publication identity and original source provenance stay unchanged.
