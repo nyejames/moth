@@ -42,6 +42,10 @@ local function parse(buf, lang)
   return parser, tree
 end
 
+local function language_for_byte(parser, row, col)
+  return parser:language_for_range({ row, col, row, col + 1 }):lang()
+end
+
 local function ranges(buf, parser, lang)
   local child = assert(parser:children()[lang], 'missing active child ' .. lang)
   local sets = {}
@@ -204,7 +208,6 @@ if missing then
   return
 end
 
-local moth = require('moth')
 local buf = open(mixed_fixture, 'mtf')
 local parser = parse(buf, 'moth_template')
 eq({
@@ -217,11 +220,11 @@ eq({
 }, ranges(buf, parser, html), 'multi-node HTML and separate sibling regions')
 eq({ '3:6–3:22 3:30–3:42 3:49–3:72', '4:15–4:23 4:31–4:60 4:67–4:74' }, ranges(buf, parser, css))
 assert(vim.tbl_contains(ranges(buf, parser, markdown), '1:86–1:141'), 'missing independent article Markdown child')
-eq(html, moth.active_language(buf, 1, 52), 'last included UTF-8 byte of HTML string')
-eq('moth_template', moth.active_language(buf, 1, 54), 'Moth-owned HTML hole')
-eq(html, moth.active_language(buf, 1, 60), 'first HTML byte after interpolation')
-eq(markdown, moth.active_language(buf, 1, 90), 'nested Markdown body')
-eq('moth_template', moth.active_language(buf, 5, 52), 'opaque note stays with root')
+eq(html, language_for_byte(parser, 1, 52), 'last included UTF-8 byte of HTML string')
+eq('moth_template', language_for_byte(parser, 1, 54), 'Moth-owned HTML hole')
+eq(html, language_for_byte(parser, 1, 60), 'first HTML byte after interpolation')
+eq(markdown, language_for_byte(parser, 1, 90), 'nested Markdown body')
+eq('moth_template', language_for_byte(parser, 5, 52), 'opaque note stays with root')
 
 local configured_path = vim.fn.tempname() .. '.mtf'
 vim.fn.writefile({ '# User-selected plain text' }, configured_path)
@@ -285,9 +288,9 @@ for _, literal in ipairs({ { 0, '[42]', 'moth_guest_moth' }, { 1, '[literal]', h
   local row, spelling, lang = unpack(literal)
   local line = api.nvim_buf_get_lines(listing, row, row + 1, false)[1]
   local start = assert(line:find(spelling, 1, true)) - 1
-  eq(lang, moth.active_language(listing, row, start), 'literal listing opening bracket')
-  eq(lang, moth.active_language(listing, row, start + #spelling - 1), 'literal listing closing bracket')
-  eq('moth_template', moth.active_language(listing, row, #line - 1), 'listing construction closing bracket')
+  eq(lang, language_for_byte(listings, row, start), 'literal listing opening bracket')
+  eq(lang, language_for_byte(listings, row, start + #spelling - 1), 'literal listing closing bracket')
+  eq('moth_template', language_for_byte(listings, row, #line - 1), 'listing construction closing bracket')
 end
 local listing_md = listings:children().moth_guest_markdown
 local inline = assert(listing_md:children().moth_guest_markdown_inline)
@@ -296,7 +299,7 @@ assert(inline_bodies['café 🦋 first\ncontinued `inline` end.'], vim.inspect(i
 assert(not listing_md:children().moth_guest_html and not listing_md:children().moth_guest_javascript, 'literal Markdown recursively injected a guest')
 for row = 30, 33 do
   local body_start = assert(api.nvim_buf_get_lines(listing, row, row + 1, false)[1]:find(':', 1, true))
-  eq('moth_template', moth.active_language(listing, row, body_start), 'plain, unknown and computed listings')
+  eq('moth_template', language_for_byte(listings, row, body_start), 'plain, unknown and computed listings')
 end
 
 local aliases = {
@@ -304,14 +307,14 @@ local aliases = {
   { 'sh', 'bash' }, { 'shell', 'bash' }, { 'md', 'markdown_inline' }, { 'yml', 'yaml' }, { 'txt', false },
 }
 local alias_buf = scratch('.mtf', vim.tbl_map(function(entry) return ('[$code "%s":sample]'):format(entry[1]) end, aliases))
-parse(alias_buf, 'moth_template')
+local alias_parser = parse(alias_buf, 'moth_template')
 for row, entry in ipairs(aliases) do
   local owner = entry[2] and 'moth_guest_' .. entry[2] or 'moth_template'
-  eq(owner, moth.active_language(alias_buf, row - 1, #entry[1] + 11), 'listing alias ' .. entry[1])
+  eq(owner, language_for_byte(alias_parser, row - 1, #entry[1] + 11), 'listing alias ' .. entry[1])
 end
 
 local markup = open(vim.fs.joinpath(fixtures, 'moth-markdown.mtf'), 'mtf')
-local markup_parser = parse(markup, 'moth_template')
+local markup_parser, markup_tree = parse(markup, 'moth_template')
 local markup_ranges = ' ' .. table.concat(ranges(markup, markup_parser, markdown), ' ') .. ' '
 for _, marker in ipairs({ { 45, 16, '[' }, { 45, 27, ']' }, { 47, 15, '[' } }) do
   local row, col, spelling = unpack(marker)
@@ -319,13 +322,14 @@ for _, marker in ipairs({ { 45, 16, '[' }, { 45, 27, ']' }, { 47, 15, '[' } }) d
   eq(spelling, line:sub(col + 1, col + 1), 'original Markdown marker')
   local range = ('%d:%d–%d:%d'):format(row, col, row, col + 1)
   assert(markup_ranges:find(' ' .. range .. ' ', 1, true), 'Markdown parser lost original marker ' .. range)
-  eq('moth_template', moth.active_language(markup, row, col), 'projected marker stays Moth-owned')
+  eq(spelling, markup_tree:root():descendant_for_range(row, col, row, col + 1):type(),
+    'projected marker stays a Moth delimiter')
   assert(has_capture(markup, row, col, 'moth_template', 'punctuation.bracket'), 'missing original Moth bracket capture')
   assert(not has_capture(markup, row, col, markdown), 'Markdown coloured a projected marker')
 end
-eq(markdown, moth.active_language(markup, 45, 14), 'authored Markdown before an expression')
-eq(markdown, moth.active_language(markup, 45, 28), 'authored Markdown after an expression')
-eq('moth_template', moth.active_language(markup, 45, 17), 'expression gap stays Moth-owned')
+eq(markdown, language_for_byte(markup_parser, 45, 14), 'authored Markdown before an expression')
+eq(markdown, language_for_byte(markup_parser, 45, 28), 'authored Markdown after an expression')
+eq('moth_template', language_for_byte(markup_parser, 45, 17), 'expression gap stays Moth-owned')
 assert(has_capture(markup, 45, 14, markdown, 'markup.raw'), 'missing Markdown code span before marker')
 
 -- Bare `[` markers survive a CRLF file; changing the head-only child updates
@@ -362,10 +366,8 @@ local grouped_bodies = projected(grouped, grouped_parser:children()[markdown])
 assert(grouped_bodies['`a [ z`']:find('(opaque_child)', 1, true), 'grouped template must split inline code')
 assert(grouped_bodies['`b [] z`']:find('(expression_anchor)', 1, true), 'call with a template argument is still an expression')
 
--- JavaScript and Emacs check the same half-open UTF-8 intervals. Use the
--- native highlighter's marker predicate to separate authored content from
--- ranges included only to guide the guest parser.
-local injections = require('moth.injections')
+-- JavaScript and Emacs check the same half-open UTF-8 intervals. Look at the
+-- host CST to distinguish Markdown parser markers from authored text.
 local policy_languages = {
   moth_guest_html = 'html', moth_guest_css = 'css', moth_guest_moth_markdown = 'moth-markdown',
 }
@@ -388,7 +390,13 @@ local function policy_units(parser, host_tree)
         local included, content = {}, {}
         for _, range in ipairs(tree:included_ranges(true)) do
           included[#included + 1] = { range[3], range[6] }
-          if not injections.is_markdown_marker(child:lang(), host_tree, range) then
+          local marker = false
+          if language == 'moth-markdown' and range[6] - range[3] == 1 then
+            local node = host_tree:root():descendant_for_range(range[1], range[2], range[4], range[5])
+            local kind = node:type()
+            marker = not node:missing() and (kind == '[' or kind == ']')
+          end
+          if not marker then
             content[#content + 1] = { range[3], range[6] }
           end
         end

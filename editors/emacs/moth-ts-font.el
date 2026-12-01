@@ -156,7 +156,10 @@
                  (insert-file-contents query-file)
                  (moth-ts--adapt-query (buffer-string)))))
     (when (memq language '(moth-ts-moth moth-ts-mtf))
-      (setq query (concat query "\n(listing_body) @moth-ts--fontify-generic-listing\n")))
+      (setq query (concat query "
+(construction
+  head: (construction_head formatter: (code_directive !operand))
+  body: (listing_body) @moth-ts--fontify-generic-listing)\n")))
     (treesit-font-lock-rules
      :language language :feature 'syntax :override 'prepend
      (treesit-query-compile language query t))))

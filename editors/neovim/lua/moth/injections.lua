@@ -137,17 +137,6 @@ local function projected_nodes(body, mode)
   return nodes
 end
 
-function M.is_markdown_marker(lang, host_tree, range)
-  if lang ~= 'moth_guest_moth_markdown' or range[6] - range[3] ~= 1 then
-    return false
-  end
-  -- A projected bracket is its own included range and remains a delimiter
-  -- in the host CST. An authored bracket in text is part of template_text.
-  local row, col = range[1], range[2]
-  local node = host_tree:root():descendant_for_range(row, col, row, col + 1)
-  return delimiter(node, '[') or delimiter(node, ']')
-end
-
 function M.register()
   if registered then
     return

@@ -453,14 +453,6 @@
   (when-let* ((entry (and moth-ts--guest-entries (gethash parser moth-ts--guest-entries))))
     (moth-ts--guest-content entry)))
 
-(defun moth-ts--content-ranges (parser)
-  "Return PARSER's authored guest intervals in buffer character positions."
-  (moth-ts--update-guests)
-  (when-let* ((entry (and moth-ts--guest-entries (gethash parser moth-ts--guest-entries)))
-              (content (moth-ts--guest-content entry)))
-    (unless (buffer-narrowed-p) (moth-ts--restore-guest-ranges entry))
-    (append content nil)))
-
 (defun moth-ts--language-at (pos)
   "Return the native parser language owning the character at POS."
   (let ((narrowed (buffer-narrowed-p)))

@@ -188,44 +188,4 @@ function M.attach(buf, filetype)
   state.added_spell_flag = not vim.tbl_contains(vim.split(spelloptions, ',', { plain = true }), 'noplainbuffer')
 end
 
-local function language_at(parser, row, col, host_tree)
-  local lang = parser:lang()
-  for _, tree in pairs(parser:trees()) do
-    for _, range in ipairs(tree:included_ranges(true)) do
-      local after_start = row > range[1] or (row == range[1] and col >= range[2])
-      local before_end = row < range[4] or (row == range[4] and col < range[5])
-      if after_start and before_end then
-        if host_tree and injections.is_markdown_marker(lang, host_tree, range) then
-          return
-        end
-        for _, child in pairs(parser:children()) do
-          local guest = language_at(child, row, col, tree)
-          if guest then
-            return guest
-          end
-        end
-        return lang
-      end
-    end
-  end
-end
-
-function M.active_language(buf, row, col)
-  buf = current_buf(buf)
-  local highlighter = attached[buf] and ts.highlighter.active[buf]
-  if not highlighter or not api.nvim_buf_is_loaded(buf)
-    or row < 0 or row >= api.nvim_buf_line_count(buf) or col < 0
-  then
-    return
-  end
-  local line = api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
-  if col > #line then
-    return
-  end
-
-  local parser = highlighter.tree
-  parser:parse({ row, col, row, col + 1 })
-  return language_at(parser, row, col)
-end
-
 return M

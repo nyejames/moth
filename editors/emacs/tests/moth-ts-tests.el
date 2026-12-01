@@ -43,7 +43,9 @@
          (open (+ start (length "pré")))
          (close (+ open (length "[theme")))
          (end (+ close (length "]fix"))))
-    (should (equal (moth-ts--content-ranges article) (treesit-parser-included-ranges article)))
+    (moth-ts--update-guests)
+    (should (equal (append (moth-ts--content-range-vector article) nil)
+                   (treesit-parser-included-ranges article)))
     (cl-loop for position from start below end
              for guest = (or (< position open) (> position close))
              for bracket = (or (= position open) (= position close))
@@ -163,10 +165,20 @@
       (should (eq (treesit-language-at (moth-test--point "fenced")) 'moth-guest-markdown))
       (should (eq (treesit-language-at (moth-test--point "continued")) 'moth-guest-markdown-inline)))
     (dolist (body '("literal [42]" "generic [42]" "unrecognised [42]" "computed [42]"))
-      (should (eq (treesit-language-at (moth-test--point body)) 'moth-ts-mtf)))
+      (let ((position (moth-test--point body)))
+        (should (eq (treesit-language-at position) 'moth-ts-mtf))
+        (should (eq (not (null (moth-test--face-p position 'fixed-pitch)))
+                    (equal body "generic [42]")))))
     (let ((shown (moth-test--point "[literal]")))
       (should (eq (treesit-language-at shown) 'moth-guest-html))
-      (should (moth-test--face-p shown 'font-lock-string-face)))))
+      (should (moth-test--face-p shown 'font-lock-string-face))
+      (should-not (moth-test--face-p shown 'fixed-pitch))))
+  (with-temp-buffer
+    (insert "[$code !:Invalid head [42]]\n[$code:Recovered body [42]\n")
+    (moth-template-ts-mode)
+    (font-lock-ensure)
+    (should-not (moth-test--face-p (moth-test--point "Invalid head") 'fixed-pitch))
+    (should (moth-test--face-p (moth-test--point "Recovered body") 'fixed-pitch))))
 
 (ert-deftest moth-ts-markdown-typed-original-markers-and-recovery ()
   (with-temp-buffer
