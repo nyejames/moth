@@ -5,8 +5,9 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) mod tests;
 
 use super::super::InlineVec;
 use super::super::call_publication::{
-    BindingEdit, CapturedBinding, CapturedDerivation, CapturedEdit, CapturedPost, CapturedResult,
-    CorrelatedResultViews, union_optional_roots, weaken_product_collisions,
+    BindingEdit, CapturedBinding, CapturedDerivation, CapturedEdit, CapturedLane, CapturedPost,
+    CapturedResult, CorrelatedResultViews, OrderedScalar, OrderedScalarStep, RefinedCallTuple,
+    union_optional_roots, weaken_product_collisions,
 };
 use super::super::{
     BorrowTransferContext, PermissionSink, ReplayEntry, ReplayReach, SparsePermissionPrerequisite,
@@ -23,6 +24,7 @@ use super::call_opaque::{
     capture_uncertainty, captured_scalar, resolve_writable_cell, visit_bound_values,
     writable_projection,
 };
+use super::call_sparse::visit_ordered_tuples;
 use super::layer::{Restriction, referent_restriction};
 use super::operands::CallArgumentTransfer;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
@@ -40,6 +42,7 @@ use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer:
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::publication::{
     FamilyMember, Replacement,
 };
+use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::retirement::AllocationRetirement;
 use crate::compiler_frontend::analysis::borrow_checker::state::store::TypedStore;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
     BorrowState, CapturedValue, Coverage, DependencySet, ReceiverDependency, SmallSet, StoredValue,
@@ -56,6 +59,9 @@ use crate::compiler_frontend::hir::statements::{CallOperandKey, CallOperandSiteI
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence;
+use crate::compiler_frontend::public_call_summary::typed::lane::{
+    Lane, OrderedFactor, ReturningFactor,
+};
 use crate::compiler_frontend::public_call_summary::{CallField, allocation_error, typed};
 #[cfg(feature = "detailed_timers")]
 use crate::timing::TimingMetric;
@@ -71,7 +77,7 @@ pub(super) fn match_call_actuals(
     result_types: &[TypeId],
     lane: &typed::lane::Lane,
     error: bool,
-) -> Result<MatchedLane, BorrowCheckError> {
+) -> Result<CapturedLane, BorrowCheckError> {
     with_call_match(
         CallMatchSite {
             context: input.context,
@@ -89,6 +95,9 @@ pub(super) fn match_call_actuals(
         input.call_components,
         false,
         |matched| {
+            if lane.contains_ordered() {
+                return match_ordered_lane(matched, lane, input.call_components);
+            }
             match_selected_lane(
                 matched,
                 lane,
@@ -96,6 +105,7 @@ pub(super) fn match_call_actuals(
                 #[cfg(feature = "detailed_timers")]
                 input.context.timing,
             )
+            .map(CapturedLane::Matched)
         },
     )
 }
@@ -674,7 +684,7 @@ fn visit_permission_presentations<I: MatchInput, E: From<InfrastructureFailure>>
     Ok(None)
 }
 
-fn joint_guard_group<'a>(group: &[&'a typed::lane::Lane]) -> Cow<'a, typed::lane::Lane> {
+pub(super) fn joint_guard_group<'a>(group: &[&'a Lane]) -> Cow<'a, Lane> {
     match group {
         [only] => Cow::Borrowed(only),
         _ => Cow::Owned(typed::lane::Lane::compose_joint(group)),
@@ -954,28 +964,36 @@ fn guard_observations_may_share(
 
 /// Keep observable rows in separate caller-space groups. A disjoint
 /// reach-only group cannot refine the selected route or its post.
-pub(super) fn relevant_caller_groups<'l>(
+pub(super) fn relevant_caller_groups<'l, G>(
     input: &impl MatchInput,
     lane: &'l typed::lane::Lane,
     selection: Option<&[typed::SupportId]>,
+    mut build: impl FnMut(&[&'l Lane]) -> G,
     mut omitted: impl FnMut(&[&typed::lane::Lane]) -> Result<bool, InfrastructureFailure>,
-) -> Result<Option<InlineVec<Cow<'l, typed::lane::Lane>>>, InfrastructureFailure> {
+) -> Result<Option<InlineVec<G>>, InfrastructureFailure> {
     let factors = lane.factors();
     if factors.len() < 2 {
-        return Ok(Some(InlineVec::One(Cow::Borrowed(lane))));
+        return Ok(Some(InlineVec::One(build(&[lane]))));
     }
     let factors: Vec<_> = factors.iter().collect();
     let mut selected = InlineVec::Empty;
     for group in substituted_guard_groups(input, &factors, &[])? {
         let mut observed = false;
         for factor in &group {
-            factor.visit_products(|_, product| {
-                observed |= selected_components(product, selection).next().is_some();
+            factor.visit_returning_factors(|_, front| {
+                observed |= match front {
+                    ReturningFactor::Snapshot(product) => {
+                        selected_components(product, selection).next().is_some()
+                    }
+                    ReturningFactor::Ordered(stream) => {
+                        selection.is_none_or(|supports| supports.contains(&stream.stream().support))
+                    }
+                };
                 Ok::<_, InfrastructureFailure>(())
             })?;
         }
         if observed {
-            selected.push(joint_guard_group(&group));
+            selected.push(build(&group));
         } else if !omitted(&group)? {
             return Ok(None);
         }
@@ -1297,7 +1315,7 @@ pub(super) fn selected_components<'a>(
     })
 }
 
-fn capture_row(
+pub(super) fn capture_row(
     input: &impl MatchInput,
     support: typed::SupportId,
     post: &typed::Post,
@@ -1334,6 +1352,18 @@ fn capture_row(
     }
     Ok(captured)
 }
+pub(super) fn match_ordered_lane(
+    input: &impl MatchInput,
+    lane: &Lane,
+    selection: Option<&[typed::SupportId]>,
+) -> Result<CapturedLane, InfrastructureFailure> {
+    let mut tuples = Vec::new();
+    visit_ordered_tuples::<()>(input, lane, None, selection, (), |conditions, posts, ()| {
+        tuples.push(RefinedCallTuple { conditions, posts });
+        Ok(())
+    })?;
+    Ok(CapturedLane::Refined(tuples))
+}
 
 fn match_selected_lane(
     input: &impl MatchInput,
@@ -1341,9 +1371,10 @@ fn match_selected_lane(
     selection: Option<&[typed::SupportId]>,
     #[cfg(feature = "detailed_timers")] timing: Option<BorrowTiming>,
 ) -> Result<MatchedLane, InfrastructureFailure> {
-    let Some(groups) = relevant_caller_groups(input, lane, selection, |group| {
-        returns_in_presentation(input, group, false, None)
-    })?
+    let Some(groups) =
+        relevant_caller_groups(input, lane, selection, joint_guard_group, |group| {
+            returns_in_presentation(input, group, false, None)
+        })?
     else {
         return Ok(Vec::new());
     };
@@ -1588,7 +1619,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct GuardPresentat
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum GuardCondition {
+pub(in crate::compiler_frontend::analysis::borrow_checker) enum GuardCondition {
     Allocation(CellId, SmallSet<AllocId>),
     Scalar(CellId, SmallSet<usize>),
     Binding(WrapperId, SmallSet<BindingTarget>),
@@ -1603,7 +1634,10 @@ impl GuardCondition {
         }
     }
 
-    pub(super) fn apply(&self, state: &mut BorrowState) {
+    pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn apply(
+        &self,
+        state: &mut BorrowState,
+    ) {
         match self {
             Self::Allocation(cell, allowed) => {
                 state.condition_exact_allocation(*cell, allowed.as_slice())
@@ -1611,6 +1645,40 @@ impl GuardCondition {
             Self::Scalar(cell, allowed) => state.condition_exact_scalar(*cell, allowed.as_slice()),
             Self::Binding(wrapper, allowed) => {
                 state.condition_exact_binding(*wrapper, allowed.as_slice())
+            }
+        }
+    }
+
+    pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn remap(
+        &mut self,
+        state: &BorrowState,
+        retirement: AllocationRetirement,
+    ) {
+        let wrapper = |id| retirement.remap_wrapper(id);
+        let allocation = |mut id| {
+            retirement.remap_id(state, &mut id);
+            id
+        };
+        match self {
+            Self::Allocation(cell, allowed) => {
+                *cell = cell.remap(wrapper, allocation);
+                *allowed = allowed.as_slice().iter().copied().map(allocation).collect();
+            }
+            Self::Scalar(cell, _) => *cell = cell.remap(wrapper, allocation),
+            Self::Binding(owner, allowed) => {
+                *owner = wrapper(*owner);
+                *allowed = allowed
+                    .as_slice()
+                    .iter()
+                    .copied()
+                    .map(|target| match target {
+                        BindingTarget::OwnSlot => target,
+                        BindingTarget::Link(id) => BindingTarget::Link(wrapper(id)),
+                        BindingTarget::Projected(id, key) => {
+                            BindingTarget::Projected(allocation(id), key)
+                        }
+                    })
+                    .collect();
             }
         }
     }
@@ -2459,6 +2527,157 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn observe_typed_guar
         }
     };
     Ok(meaning)
+}
+
+/// Refining one formal also narrows another formal captured from the very same
+/// definite caller cell. Provider incidence cannot describe this substitution.
+pub(super) fn with_coherent_actuals<I: MatchInput>(
+    input: &GuardPresentation<'_, I>,
+    visit_ports: impl FnOnce(&mut dyn FnMut(typed::PortId)),
+    run: impl FnOnce(
+        &GuardPresentation<'_, I>,
+        InlineVec<GuardCondition>,
+    ) -> Result<(), InfrastructureFailure>,
+) -> Result<(), InfrastructureFailure> {
+    if input.entries.is_empty() {
+        return run(input, InlineVec::Empty);
+    }
+    let Some(conditions) = input.exact_conditions() else {
+        return Ok(());
+    };
+    if !conditions
+        .iter()
+        .any(|condition| matches!(condition, GuardCondition::Allocation(..)))
+    {
+        return run(input, conditions);
+    }
+    let mut refined = None;
+    let mut impossible = false;
+    visit_ports(&mut |port| {
+        let Some(capture) = input.entry(port) else {
+            return;
+        };
+        if capture.allocation_coverage != Some(Coverage::Complete) {
+            return;
+        }
+        let Some(cell) = capture.address.as_ref().and_then(AddressSet::definite) else {
+            return;
+        };
+        let Ok(index) = conditions.binary_search_by_key(&(cell, 0), GuardCondition::key) else {
+            return;
+        };
+        let GuardCondition::Allocation(_, allowed) = &conditions[index] else {
+            unreachable!()
+        };
+        if capture
+            .value
+            .values
+            .iter()
+            .all(|value| allowed.contains(value.id))
+        {
+            return;
+        }
+        let entries = refined.get_or_insert_with(|| input.entries.clone());
+        let capture = entries.entry(port).or_insert_with(|| capture.clone());
+        capture
+            .value
+            .values
+            .retain(|value| allowed.contains(value.id));
+        impossible |= capture.value.values.is_empty();
+        capture.value.alternatives.retain(|alternative| {
+            matches!(alternative.kind, PayloadKind::Allocation(value) if allowed.contains(value.id))
+        });
+        let values = &capture.value.values;
+        capture.value.views.retain(|view| {
+            values.iter().any(|value| {
+                input
+                    .state()
+                    .alloc_paths_may_share(&[value.id], &[], &[*view], &[])
+            })
+        });
+    });
+    if impossible {
+        return Ok(());
+    }
+    match refined {
+        None => run(input, conditions),
+        Some(entries) => run(
+            &GuardPresentation {
+                input: input.input,
+                entries,
+            },
+            conditions,
+        ),
+    }
+}
+
+pub(super) fn capture_ordered_scalar(
+    input: &GuardPresentation<'_, impl MatchInput>,
+    ordered: &OrderedFactor,
+) -> Result<CapturedPost, InfrastructureFailure> {
+    #[cfg(feature = "benchmark_counters")]
+    add_frontend_counter(
+        FrontendCounter::BorrowOrderedMatcherSteps,
+        ordered.stream().steps.len(),
+    );
+    let steps = ordered
+        .stream()
+        .steps
+        .iter()
+        .map(|&port| {
+            let typed::EntryPort::Edge(holder, selector) =
+                ordered.descriptor.ports[port.0 as usize]
+            else {
+                return Err(allocation_error(
+                    "ordered scalar destination is not a named entry edge",
+                ));
+            };
+            let cell = typed::CellPort::Edge(typed::ObjectRef::Entry(holder), selector);
+            // A partial holder can use evidence from a known arm, but a sibling's
+            // guard cannot supply missing authority or make that holder singular.
+            if required(input.input.entry(holder))?.allocation_coverage != Some(Coverage::Complete)
+            {
+                return Ok(OrderedScalarStep {
+                    address: resolve_writable_cell(input.input, &cell)?,
+                    #[cfg(test)]
+                    port,
+                });
+            }
+            let mut address = resolve_writable_cell(input, &cell)?;
+            if let Some(refined) = input
+                .entries
+                .get(&port)
+                .and_then(|capture| capture.address.as_ref())
+            {
+                let cells: SmallSet<_> = address
+                    .cells()
+                    .iter()
+                    .copied()
+                    .filter(|cell| refined.cells().contains(cell))
+                    .collect();
+                let complete = address.may_coverage() == Coverage::Complete
+                    && refined.may_coverage() == Coverage::Complete
+                    && required(input.entry(holder))?
+                        .value
+                        .values
+                        .iter()
+                        .all(|value| value.writable);
+                address.restrict_cells(cells.as_slice().iter().copied(), complete, input.state());
+            }
+            Ok(OrderedScalarStep {
+                address,
+                #[cfg(test)]
+                port,
+            })
+        })
+        .collect::<Result<_, InfrastructureFailure>>()?;
+    Ok(CapturedPost {
+        edits: vec![CapturedEdit::OrderedScalar(Box::new(OrderedScalar {
+            steps,
+            replace: Replacement::Must,
+        }))],
+        ..Default::default()
+    })
 }
 
 pub(super) fn capture_typed_post(

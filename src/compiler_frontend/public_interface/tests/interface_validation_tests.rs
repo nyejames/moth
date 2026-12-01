@@ -196,6 +196,7 @@ fn evidence_interface(requirement_names: &[&str]) -> PublicSemanticInterface {
             requirement_mappings: mappings,
         }],
         concrete_call_summaries: summaries,
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -233,6 +234,7 @@ fn local_interface(
             reusable_evidence: Vec::new(),
         },
         concrete_call_summaries,
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -258,6 +260,7 @@ fn binding_interface(target: CanonicalBindingSymbolIdentity) -> PublicSemanticIn
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -357,6 +360,7 @@ fn rejects_binding_export_owned_by_another_module() {
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
 
     let error = interface
@@ -464,6 +468,7 @@ fn rejects_nested_external_type_from_same_path_but_different_package_origin() {
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
 
     let error = interface
@@ -537,6 +542,7 @@ fn accepts_external_type_with_same_stable_identity_and_different_local_ids() {
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
 
     interface
@@ -643,6 +649,7 @@ fn rejects_nested_private_generic_instance_before_publication() {
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
 
     let error = interface
@@ -803,6 +810,7 @@ fn validates_nested_generic_call_path_ordinals_against_the_closed_layout() {
         binding_exports: Vec::new(),
         declarations: vec![declaration, layout],
         reusable_evidence: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
         concrete_call_summaries: vec![ConcreteCallSummaryRecord {
             origin,
             summary: make_summary(vec![
@@ -970,6 +978,7 @@ fn import_checks_allocation_shape_before_deferring_a_hidden_layout() {
         binding_exports: Vec::new(),
         declarations: vec![declaration, layout],
         reusable_evidence: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
         concrete_call_summaries: vec![ConcreteCallSummaryRecord {
             origin: origin.clone(),
             summary,
@@ -1230,6 +1239,7 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
         binding_exports: Vec::new(),
         declarations: vec![hidden_record, card_record, make_record],
         reusable_evidence: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
         concrete_call_summaries: vec![ConcreteCallSummaryRecord {
             origin: make_origin.clone(),
             summary: make_summary.clone(),

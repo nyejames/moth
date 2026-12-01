@@ -66,7 +66,7 @@ fn require_relay_dispatch(
     if !results.is_empty()
         || !matches!(block.terminator, HirTerminator::Return(values)
             if checker.module.expressions.values(values).is_empty())
-        || index.linear.as_ref()?.calls.get(&support)?.as_ref() != [0]
+        || index.linear()?.calls.get(&support)?.as_ref() != [0]
         || index.transfer.blocks[&block.id].statements[0] != call.order
         || index
             .operations_by_support

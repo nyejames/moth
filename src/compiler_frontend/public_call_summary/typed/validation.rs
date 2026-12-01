@@ -4,7 +4,9 @@ use super::super::{
     CallEndpoint, CallField, PublicCallParameterAccess, allocation_error, strictly_sorted,
 };
 use super::guard::{GuardFacts, IdentityKind, Literal, Predicate, ProjectionCongruence, Role};
-use super::lane::{Component, DecisionCursor, Lane, Product, align_factors};
+use super::lane::{
+    Component, DecisionCursor, Lane, OrderedDescriptor, Product, ReturningFactor, align_factors,
+};
 use super::{
     BindingPost, CellPort, CellPost, Coverage, Derivation, EntryPort, ExportPort, FamilyPort,
     FamilyPost, ObjectRef, OpaqueClause, OpaqueDestination, OpaqueSource, OpaqueSources,
@@ -14,8 +16,11 @@ use super::{
 };
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+#[cfg(feature = "benchmark_counters")]
+use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 pub(crate) struct Shape<'a> {
     pub parameters: &'a [PublicCallParameterAccess],
@@ -48,8 +53,42 @@ struct LayoutCheck<'a, L: Layout> {
     error: bool,
 }
 
+impl OrderedDescriptor {
+    /// Pending may install authority, but no row is available to check its shape.
+    pub(in crate::compiler_frontend::public_call_summary) fn validate_pending(
+        &self,
+        parameters: &[PublicCallParameterAccess],
+        declared_outcomes: Option<(Option<usize>, bool)>,
+    ) -> Result<(), InfrastructureFailure> {
+        let shape = Shape {
+            parameters,
+            ports: &self.ports,
+            support_count: self.support_count,
+            success_slots: declared_outcomes.and_then(|(slots, _)| slots),
+            error_slot: declared_outcomes.is_some_and(|(_, error)| error),
+        };
+        if declared_outcomes.is_some() {
+            shape.validate_ordered_outcome(self)?;
+        }
+        shape.validate_ports()?;
+        shape.validate_ordered_streams(self, None)
+    }
+}
+
 impl TypedCallAllocationFacts {
+    #[cfg(test)]
     pub(crate) fn validate(&self, shape: &Shape<'_>) -> Result<(), InfrastructureFailure> {
+        self.validate_with_ordered(shape, None)
+    }
+
+    pub(crate) fn validate_with_ordered(
+        &self,
+        shape: &Shape<'_>,
+        expected: Option<&Arc<OrderedDescriptor>>,
+    ) -> Result<(), InfrastructureFailure> {
+        if let Some(expected) = expected {
+            return self.validate_certified_scalar(shape, expected);
+        }
         if !strictly_sorted(&self.may_retain)
             || self
                 .may_retain
@@ -82,6 +121,111 @@ impl TypedCallAllocationFacts {
         })?;
         shape.validate_lane(&self.success, shape.success_slots, &congruence)?;
         shape.validate_lane(&self.error, shape.error_slot.then_some(1), &congruence)
+    }
+
+    /// Allow-list for the infallible, literal-only scalar certificate.
+    ///
+    /// | Field | Certified encoding |
+    /// |---|---|
+    /// | `ports`, `support_count` | Exact frozen coordinate table and support vocabulary. |
+    /// | `may_retain` | Empty. Neither the stores nor the proved helper prefix retain a formal. |
+    /// | `permissions` | Exactly the distinct certified destinations as `Cell`; empty guards and no prefixes. No `Referent`, `Reach`, or extra `Cell`. |
+    /// | `success` | Each ordered factor in its frozen position and revision, then at most one unconditional snapshot product. No decisions, reach prefixes, or additional arms. |
+    /// | `error` | `Bottom`. The ABI has exactly the certified success slots and no error slot. |
+    /// | Ordered factor | Exact descriptor revision and stream index. The stream's support, authored step sequence, and permissions belong to that descriptor. |
+    /// | Snapshot product | Exactly the certified remaining supports, one post each. No alternatives or empty extra supports. |
+    /// | Post `cells` | Exactly the certified named scalar destinations on that support: one replacement value each. No weak joins, absence, prefix/terminal/slot edits. |
+    /// | Post `results` | Exactly the certified slots on that support. |
+    /// | Cell and result payloads | `Scalar(Independent)`, no dependencies (including loans or graph preimages), no permission restriction or derived access. |
+    /// | Post `bindings`, `families`, `retained`, `coverage` | Empty collections and `Complete` coverage; no retained objects, witnesses, opaque sources or reach. |
+    fn validate_certified_scalar(
+        &self,
+        shape: &Shape<'_>,
+        expected: &Arc<OrderedDescriptor>,
+    ) -> Result<(), InfrastructureFailure> {
+        let Self {
+            ports: _,
+            support_count: _,
+            success,
+            error: _,
+            may_retain,
+            permissions,
+        } = self;
+        self.validate_ordered_binding(expected)?;
+        if !may_retain.is_empty() {
+            return Err(allocation_error(
+                "ordered scalar call cannot retain an entry formal",
+            ));
+        }
+        shape.validate_ports()?;
+        shape.validate_ordered_outcome(expected)?;
+        shape.validate_ordered_streams(expected, Some(permissions))?;
+        #[cfg(feature = "benchmark_counters")]
+        increment_frontend_counter(FrontendCounter::BorrowOrderedValidationBranches);
+        let remaining = &success.factors()[expected.streams.len()..];
+        match remaining {
+            [] if expected.snapshot_cells.is_empty() && expected.result_supports.is_empty() => {
+                Ok(())
+            }
+            [Lane::Returning(product)] if !product.components().is_empty() => {
+                shape.validate_ordered_snapshot(expected, product)
+            }
+            _ => Err(allocation_error(
+                "ordered scalar call adds an uncertified outcome arm or suppresses certified success",
+            )),
+        }
+    }
+
+    /// Custody is independent of canonical row equality. Also run this on
+    /// retained rows before the transition equality fast path.
+    pub(in crate::compiler_frontend::public_call_summary) fn validate_ordered_binding(
+        &self,
+        expected: &Arc<OrderedDescriptor>,
+    ) -> Result<(), InfrastructureFailure> {
+        if self.ports.as_slice() != expected.ports.as_ref() {
+            return Err(allocation_error(
+                "ordered typed call changed its entry routes",
+            ));
+        }
+        if self.support_count != expected.support_count {
+            return Err(allocation_error(
+                "ordered typed call changed its support vocabulary",
+            ));
+        }
+        if !matches!(self.error, Lane::Bottom) {
+            return Err(allocation_error(
+                "ordered typed call has an undeclared error outcome",
+            ));
+        }
+        for (stream, lane) in self
+            .success
+            .factors()
+            .iter()
+            .take(expected.streams.len())
+            .enumerate()
+        {
+            let Lane::Ordered(factor) = lane else {
+                return Err(allocation_error(
+                    "ordered typed call is missing its required stream",
+                ));
+            };
+            if !Arc::ptr_eq(&factor.descriptor, expected) {
+                return Err(allocation_error(
+                    "foreign or stale ordered typed call authority",
+                ));
+            }
+            if factor.stream != stream {
+                return Err(allocation_error(
+                    "invalid or duplicate ordered typed call stream",
+                ));
+            }
+        }
+        if expected.streams.is_empty() || self.success.factors().len() < expected.streams.len() {
+            return Err(allocation_error(
+                "ordered typed call is missing its required stream",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -541,12 +685,23 @@ impl<L: Layout> LayoutCheck<'_, L> {
                 }
                 Ok(())
             },
-            |_, _, product| {
-                product
+            |_, _, front| match front {
+                ReturningFactor::Snapshot(product) => product
                     .components()
                     .iter()
                     .flat_map(|component| &component.alternatives)
-                    .try_for_each(|post| self.post(post))
+                    .try_for_each(|post| self.post(post)),
+                ReturningFactor::Ordered(factor) => {
+                    if factor
+                        .stream()
+                        .steps
+                        .iter()
+                        .any(|&port| self.entry(port).allocation)
+                    {
+                        return Err(allocation_error("incompatible ordered scalar store layout"));
+                    }
+                    Ok(())
+                }
             },
         )
     }
@@ -637,6 +792,243 @@ impl Shape<'_> {
                 .0
                 .iter()
                 .all(|&(predicate, _)| self.guard_predicate(predicate))
+    }
+
+    fn validate_ordered_outcome(
+        &self,
+        descriptor: &OrderedDescriptor,
+    ) -> Result<(), InfrastructureFailure> {
+        if self.success_slots != Some(descriptor.result_supports.len()) || self.error_slot {
+            return Err(allocation_error(
+                "ordered scalar call requires an ordinary infallible outcome",
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_ordered_streams(
+        &self,
+        descriptor: &OrderedDescriptor,
+        permissions: Option<&[PermissionRequirement]>,
+    ) -> Result<(), InfrastructureFailure> {
+        if descriptor.streams.is_empty()
+            || !strictly_sorted(descriptor.streams.iter().map(|stream| stream.support))
+        {
+            return Err(allocation_error("invalid ordered typed support order"));
+        }
+        let mut required = BTreeSet::new();
+        let mut ordered_paths = Vec::new();
+        for stream in descriptor.streams.iter() {
+            if stream.support.0 as usize >= self.support_count || stream.steps.len() < 2 {
+                return Err(allocation_error(
+                    "invalid ordered typed support or step count",
+                ));
+            }
+            let mut steps = BTreeSet::new();
+            for &port in stream.steps.iter() {
+                #[cfg(feature = "benchmark_counters")]
+                increment_frontend_counter(FrontendCounter::BorrowOrderedAdmissionSteps);
+                let Some(EntryPort::Edge(holder, CallField::Field(_))) = self.port(port) else {
+                    return Err(allocation_error("invalid ordered scalar store route"));
+                };
+                let Some(EntryPort::Value { parameter, path }) = self.port(*holder) else {
+                    return Err(allocation_error("invalid ordered scalar store holder"));
+                };
+                if self.parameters[*parameter] != PublicCallParameterAccess::Mutable
+                    || path
+                        .iter()
+                        .any(|selector| !matches!(selector, CallField::Field(_)))
+                {
+                    return Err(allocation_error("invalid ordered scalar store route"));
+                }
+                if !descriptor.snapshot_cells.is_empty() && !path.is_empty() {
+                    ordered_paths.push((*parameter, path.as_ref()));
+                }
+                steps.insert(port);
+            }
+            if stream.permissions.len() != steps.len() {
+                return Err(allocation_error(
+                    "ordered scalar stream has incomplete authority",
+                ));
+            }
+            for (port, requirement) in steps.into_iter().zip(stream.permissions.iter()) {
+                if requirement.target != PermissionTarget::Cell(port)
+                    || !requirement.guard.0.is_empty()
+                    || requirement.prefix.is_some()
+                {
+                    return Err(allocation_error("invalid ordered scalar authority"));
+                }
+                if !required.insert(port) {
+                    return Err(allocation_error("ordered store crosses support ownership"));
+                }
+            }
+        }
+        if !strictly_sorted(descriptor.snapshot_cells.iter().copied()) {
+            return Err(allocation_error("invalid certified snapshot cell order"));
+        }
+        ordered_paths.sort_unstable();
+        let snapshot_support = |support: SupportId| {
+            (support.0 as usize) < self.support_count
+                && descriptor
+                    .streams
+                    .binary_search_by_key(&support, |stream| stream.support)
+                    .is_err()
+        };
+        if !descriptor
+            .result_supports
+            .iter()
+            .copied()
+            .all(snapshot_support)
+        {
+            return Err(allocation_error("invalid certified scalar result owner"));
+        }
+        for &(support, port) in &*descriptor.snapshot_cells {
+            if !snapshot_support(support)
+                || !required.insert(port)
+                || self.conflicts_with_ordered_prefix(port, &ordered_paths)
+            {
+                return Err(allocation_error("invalid certified snapshot cell route"));
+            }
+        }
+        if let Some(permissions) = permissions
+            && (permissions.len() != required.len()
+                || !permissions.iter().zip(required).all(|(row, port)| {
+                    let PermissionRequirement {
+                        target,
+                        guard,
+                        prefix,
+                    } = row;
+                    *target == PermissionTarget::Cell(port)
+                        && guard.0.is_empty()
+                        && prefix.is_none()
+                }))
+        {
+            return Err(allocation_error(
+                "ordered scalar call changed its executed permission set",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Check a receiver prefix against the first ordered path at or after it.
+    /// Possible-alias separation is additionally proved by the producer.
+    fn conflicts_with_ordered_prefix(
+        &self,
+        port: PortId,
+        ordered: &[(usize, &[CallField])],
+    ) -> bool {
+        let Some(EntryPort::Edge(holder, field @ CallField::Field(_))) = self.port(port) else {
+            return true;
+        };
+        let Some(EntryPort::Value { parameter, path }) = self.port(*holder) else {
+            return true;
+        };
+        if !self.writable(*holder) || path.iter().any(|part| !matches!(part, CallField::Field(_))) {
+            return true;
+        }
+        let first = ordered.partition_point(|&(owner, route)| {
+            owner < *parameter
+                || owner == *parameter && route.iter().cmp(path.iter().chain([field])).is_lt()
+        });
+        ordered.get(first).is_some_and(|&(owner, route)| {
+            owner == *parameter
+                && route
+                    .strip_prefix(path.as_ref())
+                    .is_some_and(|rest| rest.first() == Some(field))
+        })
+    }
+
+    fn validate_ordered_snapshot(
+        &self,
+        descriptor: &OrderedDescriptor,
+        product: &Product,
+    ) -> Result<(), InfrastructureFailure> {
+        let independent = |value: &ValueRef| {
+            let ValueRef {
+                source,
+                access,
+                dependencies,
+            } = value;
+            matches!(source, ValueSource::Scalar(ScalarSource::Independent))
+                && matches!(
+                    access,
+                    PathAccess {
+                        restriction: None,
+                        derived_from: None
+                    }
+                )
+                && dependencies.is_empty()
+        };
+        let wrong_route =
+            || allocation_error("snapshot effect is outside certified ordered routes");
+        let wrong_result = || {
+            allocation_error("ordered scalar result is not independent or in its certified slot")
+        };
+        let components = product.components();
+        if !strictly_sorted(components.iter().map(|component| component.support)) {
+            return Err(wrong_route());
+        }
+        let mut expected_cells = descriptor.snapshot_cells.iter();
+        let mut result_count = 0;
+        for Component {
+            support,
+            alternatives,
+        } in components
+        {
+            let [
+                Post {
+                    bindings,
+                    cells,
+                    families,
+                    results,
+                    retained,
+                    coverage,
+                },
+            ] = alternatives.as_slice()
+            else {
+                return Err(wrong_route());
+            };
+            if !bindings.is_empty()
+                || !families.is_empty()
+                || !retained.is_empty()
+                || !matches!(coverage, Coverage::Complete)
+                || cells.is_empty() && results.is_empty()
+            {
+                return Err(wrong_route());
+            }
+            for (target, edit) in cells {
+                let Some(&(owner, port)) = expected_cells.next() else {
+                    return Err(wrong_route());
+                };
+                let CellPort::Edge(ObjectRef::Entry(holder), field) = target else {
+                    return Err(wrong_route());
+                };
+                let CellPost::Replace(values) = edit else {
+                    return Err(wrong_route());
+                };
+                if owner != *support
+                    || self.port(port) != Some(&EntryPort::Edge(*holder, *field))
+                    || !matches!(values.as_slice(), [Some(value)] if independent(value))
+                {
+                    return Err(wrong_route());
+                }
+            }
+            if !strictly_sorted(results.iter().map(|(slot, _)| slot))
+                || !results.iter().all(|(slot, value)| {
+                    descriptor.result_supports.get(*slot) == Some(support) && independent(value)
+                })
+            {
+                return Err(wrong_result());
+            }
+            result_count += results.len();
+        }
+        if expected_cells.next().is_some() {
+            return Err(wrong_route());
+        }
+        if result_count != descriptor.result_supports.len() {
+            return Err(wrong_result());
+        }
+        Ok(())
     }
 
     fn validate_lane(
@@ -766,8 +1158,11 @@ impl Shape<'_> {
                 }
                 Ok(())
             }
+            Lane::Ordered(_) => Err(allocation_error(
+                "unexpected or nested ordered typed factor",
+            )),
             Lane::Conjunction(_) | Lane::ReachPrefix(_) => {
-                unreachable!("validate_flat_lane only visits local factors")
+                Err(allocation_error("nested typed outcome factors"))
             }
         }
     }

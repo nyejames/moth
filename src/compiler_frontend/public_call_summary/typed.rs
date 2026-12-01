@@ -530,6 +530,9 @@ pub(crate) struct TypedCallAllocationFacts {
     pub permissions: Vec<PermissionRequirement>,
 }
 
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<TypedCallAllocationFacts>() == 128);
+
 impl TypedCallAllocationFacts {
     pub(crate) fn shape<'a>(
         &'a self,
@@ -553,7 +556,7 @@ impl TypedCallAllocationFacts {
     pub(super) fn success_can_return(&self) -> bool {
         match &self.success {
             Lane::Bottom => false,
-            Lane::Returning(_) => true,
+            Lane::Returning(_) | Lane::Ordered(_) => true,
             lane => {
                 let congruence = ProjectionCongruence::new(&self.ports);
                 lane.can_return_in(Some((&self.ports, &congruence)))

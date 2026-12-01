@@ -1098,3 +1098,306 @@ fn sparse_group_rows_condition_each_independent_transport() {
     expected.sort_unstable();
     assert_eq!(rows, expected);
 }
+
+fn ordered_fixture(
+    ports: &[typed::EntryPort],
+    steps: impl IntoIterator<Item = typed::PortId>,
+) -> typed::lane::Lane {
+    use crate::compiler_frontend::hir::ids::FunctionId;
+    use std::sync::Arc;
+    use typed::lane::{Lane, OrderedDescriptor, OrderedFactor, OrderedProvider, OrderedStream};
+
+    Lane::Ordered(Arc::new(OrderedFactor {
+        descriptor: Arc::new(OrderedDescriptor {
+            provider: OrderedProvider::Local(FunctionId(0)),
+            support_count: 2,
+            ports: ports.into(),
+            streams: Box::new([OrderedStream {
+                support: typed::SupportId(1),
+                steps: steps.into_iter().collect(),
+                permissions: Box::new([]),
+            }]),
+            snapshot_cells: Box::new([]),
+            result_supports: Box::new([]),
+            helpers: Box::new([]),
+        }),
+        stream: 0,
+    }))
+}
+
+#[test]
+fn sparse_receiver_executes_ordered_scalars_in_authored_order() {
+    check_ordered_scalar_receiver(true);
+}
+
+#[test]
+fn mandatory_receiver_executes_ordered_scalars_in_authored_order() {
+    check_ordered_scalar_receiver(false);
+}
+
+fn check_ordered_scalar_receiver(sparse: bool) {
+    use super::super::super::call_publication::{CapturedPosts, ORDERED_SCALAR_TRACE};
+    use super::super::call_match::match_ordered_lane;
+    use std::borrow::Cow;
+    use typed::{EntryPort, PortId};
+
+    let (entry, [first, second]) = parameter_allocations::<2>();
+    let key = FieldKey::Field(0);
+    let field = CallField::Field(0);
+    let [a, b] = [PortId(2), PortId(3)];
+    let ports = [
+        EntryPort::Value {
+            parameter: 0,
+            path: Box::new([]),
+        },
+        EntryPort::Value {
+            parameter: 1,
+            path: Box::new([]),
+        },
+        EntryPort::Edge(PortId(0), field),
+        EntryPort::Edge(PortId(1), field),
+    ];
+    let preimage = ValueAlt {
+        kind: ValueKind::Scalar,
+        deps: vec![ReceiverDependency {
+            entries: SmallSet::One(second),
+            coverage: Coverage::Complete,
+        }],
+    };
+    for (actual, coverage, expected_kills) in [
+        (first, Coverage::Complete, 1),
+        (second, Coverage::Complete, 2),
+        (first, Coverage::Partial, 0),
+    ] {
+        let entries = [
+            typed_test_allocation(first, coverage),
+            typed_test_allocation(actual, coverage),
+            EntryCapture::default(),
+            EntryCapture::default(),
+        ];
+        for authored in [[b, a], [a, b]] {
+            let lane = ordered_fixture(&ports, authored);
+            assert_eq!(super::sparse_lane_mode(&lane), (true, false));
+            let mut before = entry.clone();
+            for holder in [first, second] {
+                before.publish_store(&TypedStore::replace_cells(
+                    AddressSet::from_cells([CellId::Projected(holder, key)], Coverage::Complete)
+                        .with_singleton_proof(),
+                    CapturedValue {
+                        alternatives: vec![preimage.clone()],
+                        ..Default::default()
+                    },
+                ));
+            }
+            let input = typed_test_input(&before, &entries);
+            let mut state = before.clone();
+            ORDERED_SCALAR_TRACE.with(|trace| *trace.borrow_mut() = Some(Vec::new()));
+            let receipt = if sparse {
+                let mut receipt = None;
+                visit_sparse_tuples::<()>(&input, &lane, &[], None, (), |conditions, posts, ()| {
+                    assert!(conditions.is_empty());
+                    assert!(receipt.is_none());
+                    receipt = Some(
+                        <super::InlineVec<CapturedPost> as CapturedPosts>::apply_capture(
+                            Cow::Owned(posts),
+                            &mut state,
+                            &[true; 2],
+                            1,
+                        )?
+                        .1,
+                    );
+                    Ok(())
+                })
+                .unwrap();
+                receipt.unwrap()
+            } else {
+                let captured = match_ordered_lane(&input, &lane, None).unwrap();
+                crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::CapturedLane::apply_capture(
+                    Cow::Owned(captured), &mut state, &[true; 2], 1,
+                )
+                    .unwrap().1
+            };
+            let trace = ORDERED_SCALAR_TRACE.with(|trace| trace.borrow_mut().take().unwrap());
+            let target = |port| {
+                (coverage == Coverage::Complete).then_some(CellId::Projected(
+                    if port == a { first } else { actual },
+                    key,
+                ))
+            };
+            assert_eq!(trace, authored.map(|port| (port, target(port))));
+            assert_eq!(receipt.definite_old.len(), expected_kills);
+            assert!(receipt.introduced.is_empty());
+            let written = state.value_cell(CellId::Projected(first, key));
+            assert!(written.contains(&ValueAlt::plain(ValueKind::Scalar)));
+            assert_eq!(written.contains(&preimage), coverage == Coverage::Partial);
+        }
+    }
+}
+
+#[test]
+fn substituted_ordered_group_shares_refinement_and_snapshot_carriers() {
+    use super::super::super::call_publication::{CapturedPosts, ORDERED_SCALAR_TRACE};
+    use super::super::call_match::match_ordered_lane;
+    use std::borrow::Cow;
+    use typed::{
+        CellPort, CellPost, EntryPort, ObjectRef, PortId, ScalarSource, ValueSource,
+        guard::{Guard, IdentityKind, Predicate},
+        lane::Lane,
+    };
+
+    let (mut before, [first, second, dependency]) = parameter_allocations::<3>();
+    let field = CallField::Field(0);
+    let sibling = CallField::Field(1);
+    let location = before.resolve_cells(2).with_singleton_proof();
+    let mut ambiguous = typed_test_either_allocation(first, second);
+    ambiguous.address = Some(location.clone());
+    before.publish_store(&TypedStore::replace_cells(
+        location,
+        ambiguous.value.clone(),
+    ));
+    let source = ValueAlt {
+        kind: ValueKind::Scalar,
+        deps: vec![ReceiverDependency {
+            entries: SmallSet::One(dependency),
+            coverage: Coverage::Complete,
+        }],
+    };
+    let entries = [
+        ambiguous.clone(),
+        EntryCapture {
+            ty: Some(TypeId(1)),
+            address: Some(AddressSet::from_cells(
+                [first, second].map(|id| CellId::Projected(id, FieldKey::Field(0))),
+                Coverage::Complete,
+            )),
+            ..Default::default()
+        },
+        // Separate provider holder, identical caller value observation.
+        ambiguous,
+        typed_test_allocation(first, Coverage::Complete),
+        EntryCapture {
+            ty: Some(TypeId(2)),
+            value: CapturedValue {
+                alternatives: vec![source.clone()],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    ];
+    let ports = [
+        EntryPort::Value {
+            parameter: 0,
+            path: Box::new([]),
+        },
+        EntryPort::Edge(PortId(0), field),
+        EntryPort::Value {
+            parameter: 1,
+            path: Box::new([]),
+        },
+        EntryPort::Value {
+            parameter: 2,
+            path: Box::new([]),
+        },
+        EntryPort::Value {
+            parameter: 3,
+            path: Box::new([]),
+        },
+    ];
+    let step = PortId(1);
+    let ordered = ordered_fixture(&ports, [step, step]);
+    let test = Predicate::Equal(IdentityKind::Allocation, PortId(2), PortId(3));
+    let snapshot = Lane::guarded(
+        Guard::new([(test, true)]).unwrap(),
+        typed_test_product(vec![typed::Post {
+            cells: vec![(
+                CellPort::Edge(ObjectRef::Entry(PortId(2)), sibling),
+                CellPost::Replace(vec![Some(typed_test_value(ValueSource::Scalar(
+                    ScalarSource::EntryValue(PortId(4)),
+                )))]),
+            )],
+            ..Default::default()
+        }]),
+    );
+    let plain = Lane::compose_supports(vec![
+        snapshot.clone(),
+        Lane::Returning(
+            typed::lane::Product::new(vec![typed::lane::Component {
+                support: typed::SupportId(1),
+                alternatives: vec![typed::Post {
+                    results: vec![(
+                        0,
+                        typed_test_value(ValueSource::Scalar(ScalarSource::Independent)),
+                    )],
+                    ..Default::default()
+                }],
+            }])
+            .unwrap(),
+        ),
+    ]);
+    assert!(matches!(plain, Lane::Conjunction(_)));
+    assert_eq!(super::sparse_lane_mode(&plain), (false, true));
+    let lane = Lane::compose_supports(vec![ordered.clone(), snapshot]);
+    let unguarded = Lane::compose_supports(vec![
+        ordered,
+        typed_test_lane(vec![typed::Post {
+            results: vec![(
+                0,
+                typed_test_value(ValueSource::Scalar(ScalarSource::Independent)),
+            )],
+            ..Default::default()
+        }]),
+    ]);
+    assert_eq!(super::sparse_lane_mode(&unguarded), (true, false));
+    assert_eq!(super::sparse_lane_mode(&lane), (true, true));
+    let input = typed_test_input(&before, &entries);
+    let target = CellId::Projected(first, FieldKey::Field(0));
+    let peer = CellId::Projected(first, FieldKey::Field(1));
+    for sparse in [true, false] {
+        let mut state = before.clone();
+        ORDERED_SCALAR_TRACE.with(|trace| *trace.borrow_mut() = Some(Vec::new()));
+        let receipt = if sparse {
+            let mut receipt = None;
+            visit_sparse_tuples::<()>(&input, &lane, &[test], None, (), |conditions, posts, ()| {
+                assert_eq!(conditions.len(), 1);
+                assert_eq!(posts.len(), 2);
+                for condition in conditions {
+                    condition.apply(&mut state);
+                }
+                assert!(receipt.is_none());
+                receipt = Some(
+                    <super::InlineVec<CapturedPost> as CapturedPosts>::apply_capture(
+                        Cow::Owned(posts),
+                        &mut state,
+                        &[true; 3],
+                        1,
+                    )?
+                    .1,
+                );
+                Ok(())
+            })
+            .unwrap();
+            receipt.unwrap()
+        } else {
+            let captured = match_ordered_lane(&input, &lane, None).unwrap();
+            crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::CapturedLane::apply_capture(
+                Cow::Owned(captured), &mut state, &[true; 3], 1,
+            )
+                .unwrap().1
+        };
+        assert_eq!(
+            ORDERED_SCALAR_TRACE.with(|trace| trace.borrow_mut().take().unwrap()),
+            [(step, Some(target)); 2]
+        );
+        assert_eq!(
+            state.value_cell(target),
+            [ValueAlt::plain(ValueKind::Scalar)]
+        );
+        assert!(
+            state
+                .value_cell(CellId::Projected(second, FieldKey::Field(0)))
+                .is_empty()
+        );
+        assert_eq!(state.value_cell(peer), std::slice::from_ref(&source));
+        assert_eq!(receipt.introduced, [(peer, vec![source.clone()])]);
+    }
+}

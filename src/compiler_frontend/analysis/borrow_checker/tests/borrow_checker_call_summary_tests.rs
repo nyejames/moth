@@ -5489,6 +5489,7 @@ probe |slot ~I32, n I32| -> I32:
                     (),
                     None,
                     &mut Default::default(),
+                    None,
                 )
                 .unwrap();
                 assert!(

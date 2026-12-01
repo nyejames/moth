@@ -32,6 +32,7 @@ fn provider_interface(name: &str) -> PublicSemanticInterface {
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -49,6 +50,7 @@ fn core_prelude_interface(package_prefix: &str) -> PublicSemanticInterface {
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 

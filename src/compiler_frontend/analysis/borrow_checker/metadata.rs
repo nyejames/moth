@@ -33,6 +33,7 @@ use crate::compiler_frontend::hir::utils::{for_each_terminator_target, terminato
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{add_frontend_counter, frontend_counters_active};
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_call_summary::{
     CallAllocationAdmission, FunctionReturnAliasSummary, PublicCallMutationEffect,
     PublicCallParameterAccess, PublicCallParameterSummary, PublicCallSummary,
@@ -42,6 +43,7 @@ use crate::compiler_frontend::public_call_summary::{
 use crate::timing::TimingMetric;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeSet, VecDeque};
+use std::sync::Arc;
 
 type ReturnAliasIndices = FxHashMap<FunctionId, SparseFunction>;
 
@@ -202,6 +204,36 @@ impl BorrowMetadataCache {
         self.indices.get(&id)
     }
 
+    pub(crate) fn ordered_descriptor(&self, id: FunctionId) -> Option<&Arc<OrderedDescriptor>> {
+        // A coordinate-only remap hides the transfer index, not its stable publication.
+        // A body/metadata epoch reset removes the old index and authority together.
+        self.indices.get(&id)?.ordered_descriptor()
+    }
+
+    pub(crate) fn needs_ordered_stage(
+        &self,
+        module: &HirModule,
+        scope: &FxHashSet<FunctionId>,
+    ) -> bool {
+        scope
+            .iter()
+            .any(|&id| self.pending.contains(&id) && self.ordered_descriptor(id).is_some())
+            || self.unindexed.iter().any(|&position| {
+                let function = &module.functions[position];
+                module.block(function.entry).is_some_and(|entry| {
+                    super::may_order_scalar(module, function, entry, |identity| {
+                        module.ordered_void_helpers.contains_key(identity)
+                    })
+                })
+            })
+    }
+
+    pub(crate) fn ordered_descriptors(&self) -> impl Iterator<Item = FunctionId> + '_ {
+        self.indices
+            .iter()
+            .filter_map(|(&id, index)| index.ordered_descriptor().is_some().then_some(id))
+    }
+
     #[cfg(test)]
     pub(in crate::compiler_frontend) fn has_same_canonical_schema(
         &self,
@@ -337,13 +369,15 @@ impl BorrowMetadataCache {
         .and_then(|()| {
             for &position in rebuilding {
                 let id = checker.module.functions[position].id;
-                if let Some(old) = remapped.get(&id)
-                    && !old.same_canonical_schema(&self.indices[&id])
-                {
-                    return Err(checker.diagnostics.internal_error(format!(
-                        "Block remap changed the borrow metadata schema for function '{}'",
-                        checker.diagnostics.function_name(id)
-                    )));
+                if let Some(old) = remapped.get(&id) {
+                    let rebuilt = self.indices.get_mut(&id).expect("rebuilt metadata index");
+                    if !old.same_canonical_schema(rebuilt) {
+                        return Err(checker.diagnostics.internal_error(format!(
+                            "Block remap changed the borrow metadata schema for function '{}'",
+                            checker.diagnostics.function_name(id)
+                        )));
+                    }
+                    rebuilt.retain_ordered_revision(old);
                 }
             }
             Ok(())
@@ -674,15 +708,23 @@ impl<'a> BorrowChecker<'a> {
             };
             let prior = previous.return_alias.facts();
             increment_frontend_counter(FrontendCounter::BorrowAllocationPreflights);
-            let admission = CallAllocationAdmission::new(
+            let admission = CallAllocationAdmission::new_with_ordered(
                 &previous.parameters,
                 Some(&facts),
                 Some(allocation_outcomes(&function.return_contract)),
+                index.ordered_descriptor(),
             )?;
-            if admission.transition(Some(previous))? == PublicCallSummaryTransition::Unchanged {
+            let widened =
+                admission.transition(Some(previous))? == PublicCallSummaryTransition::Widened;
+            if widened || index.ordered_descriptor().is_some() {
+                facts.validate_layout_after_shape(&self.local_allocation_layout(function))?;
+            }
+            if !widened {
+                if record_changes && index.ordered_descriptor().is_some() {
+                    changed.entry(function.id).or_default();
+                }
                 continue;
             }
-            facts.validate_layout_after_shape(&self.local_allocation_layout(function))?;
             // Settling a bottom row records admission but does not change callers' transfer.
             let notify = prior.is_some() || admission.has_transfer();
             let return_alias = FunctionReturnAliasSummary::Known(Box::new(facts));

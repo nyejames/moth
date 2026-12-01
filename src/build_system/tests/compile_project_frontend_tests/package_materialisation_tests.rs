@@ -3175,6 +3175,92 @@ product type T |marker T, left I32, right I32| -> I32, Error!:
     );
 }
 
+#[test]
+fn later_materialisation_admits_frozen_private_ordered_authority() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let project = tempfile::tempdir().unwrap();
+    let src = project.path().join("src");
+    let helper = src.join("helper");
+    fs::create_dir_all(&helper).unwrap();
+    fs::write(
+        project.path().join("@config.moth"),
+        "project #= (\n    name = \"ordered-private-reuse\",\n)\nhtml #= ()\n",
+    )
+    .unwrap();
+    fs::write(
+        helper.join("@mod.moth"),
+        r#"
+$export
+Leaf = |n I32|
+$export
+Pair = |left Leaf, right Leaf|
+writer |pair ~Pair| -> I32:
+    ~pair.right.n = 17
+    ~pair.left.n = 23
+    return 1
+;
+$export
+later type T |marker T, pair ~Pair| -> I32:
+    return writer(~pair)
+;
+"#,
+    )
+    .unwrap();
+    fs::write(
+        src.join("@entry.moth"),
+        r#"
+@helper Leaf, Pair, later
+pair ~= Pair(Leaf(0), Leaf(0))
+result = later(0, ~pair)
+"#,
+    )
+    .unwrap();
+    let frontend = successful_compilation_value(compile_later_request_rejection(project.path()));
+    assert!(!frontend.has_diagnosed_or_blocked());
+    let (module, identity, writer) = frontend
+        .project
+        .successful_artefacts_in_module_id_order()
+        .find_map(|artefact| {
+            artefact
+                .module
+                .executable
+                .hir
+                .function_ids_by_private_origin
+                .iter()
+                .find(|(identity, _)| identity.defining_name() == "writer")
+                .map(|(identity, id)| (&artefact.module, identity, *id))
+        })
+        .expect("the private writer is retained from the declaring module");
+    let expected = module
+        .executable
+        .borrow_analysis
+        .metadata
+        .ordered_descriptor(writer)
+        .expect("the writer qualified independently of later materialisation");
+    let frozen = module.metadata.materialisation_context.as_ref().unwrap();
+    assert!(std::sync::Arc::ptr_eq(
+        frozen.private_callable_descriptor(identity).unwrap(),
+        expected
+    ));
+    let target = CallTarget::ModulePrivate(identity.clone());
+    let mut generated = frontend.project.generated.sidecars();
+    let hir = &generated
+        .next()
+        .expect("later is instantiated by the entry module")
+        .module
+        .executable
+        .hir;
+    assert!(generated.next().is_none());
+    assert!(std::sync::Arc::ptr_eq(
+        &hir.ordered_call_descriptors[&target],
+        expected
+    ));
+    assert_eq!(
+        &hir.module_private_call_summaries[identity],
+        frozen.private_callable_summary(identity).unwrap(),
+    );
+}
+
 // A later generated request cannot leak escaping implicit failure through a missing or custom
 // error slot. Dormant validation of the declaring template rejects it before publication, so the
 // requesting transaction never materialises the instantiation.

@@ -953,3 +953,89 @@ probe |rows ~{Holder}| -> I32:\n\
     );
     assert!(appended.into_iter().all(|id| !state.alloc_singular(id)));
 }
+
+#[test]
+fn ordered_scalar_receiver_uses_rekeyed_predecessor_not_reused_outcome_slot() {
+    use super::super::OperationView;
+    use super::{
+        CapturedCallBatch, CapturedDestination, ORDERED_SCALAR_TRACE, OrderedScalar,
+        OrderedScalarStep, apply_captured_call_batch,
+    };
+    use crate::compiler_frontend::hir::ids::LocalId;
+
+    let (mut predecessor, [holder, dependency]) = parameter_allocations::<2>();
+    let view = OperationView {
+        local_ids: &[LocalId(0), LocalId(1)],
+        local_indices: &Default::default(),
+        local_mutable: &[true; 2],
+        local_has_in_place_mutation_surface: &[false; 2],
+        block_successors: &Default::default(),
+        local_first_write_order: &[0; 2],
+        acyclic_entry_block: None,
+        entry_roots: None,
+    };
+    let old_cell = CellId::Projected(holder, FieldKey::Field(0));
+    let address = AddressSet::from_cells([old_cell], Coverage::Complete).with_singleton_proof();
+    let dependent = ValueAlt {
+        kind: ValueKind::Scalar,
+        deps: vec![ReceiverDependency {
+            entries: SmallSet::One(dependency),
+            coverage: Coverage::Complete,
+        }],
+    };
+    predecessor.publish_store(&TypedStore::replace_cells(
+        address.clone(),
+        CapturedValue {
+            alternatives: vec![dependent.clone()],
+            ..Default::default()
+        },
+    ));
+    let step = typed::PortId(0);
+    let post = CapturedPost {
+        edits: vec![CapturedEdit::OrderedScalar(Box::new(OrderedScalar {
+            steps: [address.clone(), address]
+                .into_iter()
+                .map(|address| OrderedScalarStep {
+                    address,
+                    port: step,
+                })
+                .collect(),
+            replace: Replacement::Must,
+        }))],
+        ..Default::default()
+    };
+    ORDERED_SCALAR_TRACE.with(|trace| *trace.borrow_mut() = Some(Vec::new()));
+    let observations = apply_captured_call_batch(
+        view,
+        CapturedCallBatch {
+            post,
+            destinations: std::iter::empty::<CapturedDestination>().collect(),
+            member_reads: Default::default(),
+            checkpoints: Vec::new(),
+            detachment: None,
+        },
+        [0],
+        1,
+        &mut predecessor,
+    )
+    .unwrap();
+    let retired = predecessor.remap_retired_alloc_id(holder, 1, |local| local == 0);
+    let exit_cell = CellId::Projected(retired, FieldKey::Field(0));
+    assert_ne!(exit_cell, old_cell);
+    assert_eq!(
+        ORDERED_SCALAR_TRACE.with(|trace| trace.borrow_mut().take().unwrap()),
+        [(step, Some(exit_cell)); 2]
+    );
+    assert!(predecessor.value_cell(old_cell).is_empty());
+    assert!(predecessor.value_cell(exit_cell).contains(&dependent));
+    assert!(
+        predecessor
+            .value_cell(exit_cell)
+            .contains(&ValueAlt::plain(ValueKind::Scalar))
+    );
+    assert_eq!(
+        observations.splits.len(),
+        1,
+        "only the carrier rekey crosses the boundary"
+    );
+}

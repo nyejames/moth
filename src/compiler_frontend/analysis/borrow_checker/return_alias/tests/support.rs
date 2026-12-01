@@ -15,9 +15,9 @@ use crate::compiler_frontend::hir::ids::{BlockId, FunctionId};
 use crate::compiler_frontend::hir::statements::HirStatementKind;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::public_call_summary::typed::{
-    CellPort, CellPost, EntryPort, ExportPort, ObjectRef, PermissionTarget, PortId,
+    self, CellPort, CellPost, EntryPort, ExportPort, ObjectRef, PermissionTarget, PortId,
     TypedCallAllocationFacts, ValueSource,
-    lane::{Lane, Product},
+    lane::{Component, Lane, Product},
 };
 use crate::compiler_frontend::public_call_summary::{CallField, FunctionReturnAliasSummary};
 use rustc_hash::FxHashMap;
@@ -28,6 +28,632 @@ use std::ops::RangeInclusive;
 mod snapshot_diagnostics;
 #[path = "snapshot_work.rs"]
 mod snapshot_work;
+
+#[test]
+fn ordered_scalar_requires_a_closed_overlapping_stream() {
+    const STORES: &str = "    ~pair.right.n = 17\n    ~pair.left.n = 23\n";
+    let source = |body: &str| {
+        format!(
+            "Leaf = |n I32|\nPair = |left Leaf, right Leaf|\n\
+         relay |pair ~Pair| -> I32:\n{body};\n"
+        )
+    };
+    for (body, ordered) in [
+        ("    return 1\n".to_owned(), false),
+        ("    ~pair.right.n = 17\n    return 1\n".to_owned(), false),
+        (format!("{STORES}    return 1\n"), true),
+        (format!("{STORES}    return pair.left.n\n"), false),
+        (
+            "    ~pair.right.n = 17\n    ~pair.left.n = pair.right.n\n    return 1\n".to_owned(),
+            false,
+        ),
+    ] {
+        let fixture = ResultFixture::new(&source(&body));
+        let (checker, indices) = fixture.indexed();
+        let relay = named_function(&checker, "relay");
+        let index = &indices[&relay.id];
+        let facts = index.evaluate_canonical(&checker, relay).unwrap();
+        assert_eq!(index.ordered_descriptor().is_some(), ordered, "{body}");
+        if let Some(descriptor) = index.ordered_descriptor() {
+            let [stream] = descriptor.streams.as_ref() else {
+                panic!("two related writers have one stream");
+            };
+            let [right, left] = stream.steps.as_ref() else {
+                panic!("both ordered scalar writes survive extraction");
+            };
+            assert!(right > left, "the typed port order must oppose the writes");
+            assert_eq!(facts.permissions, stream.permissions.as_ref());
+            assert!(
+                facts
+                    .success
+                    .factors()
+                    .iter()
+                    .any(|factor| matches!(factor, Lane::Ordered(_)))
+            );
+        }
+    }
+}
+
+#[test]
+fn first_ordered_row_preserves_certified_snapshot_stores_and_independent_result() {
+    use crate::compiler_frontend::canonical_type_identity::{
+        CanonicalBuiltinType, CanonicalTypeIdentity,
+    };
+    use crate::compiler_frontend::public_call_summary::CallAllocationAdmission;
+    use moth_lexical::numeric::fixed_scalar::FixedScalar;
+
+    let fixture = ResultFixture::new(
+        r#"Leaf = |n I32|
+Pair = |left Leaf, right Leaf, flag I32|
+Marker = |tag I32|
+writer |pair ~Pair, marker ~Marker| -> I32:
+    ~pair.left.n = 17
+    ~pair.right.n = 23
+    ~pair.flag = 29
+    ~marker.tag = 31
+    return 1
+;
+"#,
+    );
+    let (checker, indices) = fixture.indexed();
+    let writer = named_function(&checker, "writer");
+    let index = &indices[&writer.id];
+    let descriptor = index.ordered_descriptor().expect("writer qualifies");
+    let facts = index.evaluate_canonical(&checker, writer).unwrap();
+    let parameters = &checker.public_call_summaries[&writer.id].parameters;
+    let admit = |facts: &TypedCallAllocationFacts| {
+        CallAllocationAdmission::new_with_ordered(
+            parameters,
+            Some(facts),
+            Some((Some(1), false)),
+            Some(descriptor),
+        )
+        .map(|_| ())
+    };
+    assert!(
+        admit(&facts).is_ok(),
+        "the independent snapshot store remains valid"
+    );
+    let (marker_support, marker) = descriptor
+        .snapshot_cells
+        .iter()
+        .copied()
+        .find(|&(_, port)| port.parameter(&facts.ports) == 1)
+        .expect("the marker store stays on a snapshot support");
+    let mut without_permission = facts.clone();
+    without_permission
+        .permissions
+        .retain(|permission| permission.target != PermissionTarget::Cell(marker));
+    assert_eq!(
+        without_permission.permissions.len() + 1,
+        facts.permissions.len()
+    );
+    assert_eq!(without_permission.success, facts.success);
+    assert_eq!(without_permission.error, facts.error);
+    let failure =
+        admit(&without_permission).expect_err("the sibling store executes this permission");
+    assert!(failure.message.contains("executed permission set"));
+
+    let value_at = |fields: &[CallField]| {
+        PortId(facts.ports.iter().position(|port| {
+            matches!(port, EntryPort::Value { parameter: 0, path } if path.as_ref() == fields)
+        }).expect("the certified route has an entry value") as u32)
+    };
+    let pair = value_at(&[]);
+    let right = value_at(&[CallField::Field(1)]);
+    let left = value_at(&[CallField::Field(0)]);
+    let scalar_type =
+        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::FixedScalar(FixedScalar::I32));
+    let reach = typed::ReachBound {
+        roots: vec![left],
+        region: typed::ReachKind::Referent,
+        types: vec![scalar_type.clone()],
+    };
+    let mut retain = facts.clone();
+    retain.may_retain.push(0);
+    assert!(
+        admit(&retain)
+            .expect_err("literal stores cannot retain a formal")
+            .message
+            .contains("cannot retain")
+    );
+
+    let prefix_port = facts
+        .ports
+        .iter()
+        .position(|entry| *entry == EntryPort::Edge(pair, CallField::Field(0)))
+        .expect("the receiver prefix has a cell port");
+    for target in [
+        PermissionTarget::Referent(left),
+        PermissionTarget::Reach(reach.clone()),
+        PermissionTarget::Cell(PortId(prefix_port as u32)),
+    ] {
+        let mut extra = facts.clone();
+        extra.permissions.push(typed::PermissionRequirement {
+            target,
+            guard: Default::default(),
+            prefix: None,
+        });
+        extra.permissions.sort_unstable();
+        assert!(
+            admit(&extra)
+                .expect_err("only certified cell permissions execute")
+                .message
+                .contains("executed permission set")
+        );
+    }
+    let marker_permission = facts
+        .permissions
+        .iter()
+        .position(|p| p.target == PermissionTarget::Cell(marker))
+        .unwrap();
+    let guard =
+        || typed::guard::Guard::new([(typed::guard::Predicate::Writable(left), true)]).unwrap();
+    let mut guarded = facts.clone();
+    guarded.permissions[marker_permission].guard = guard();
+    assert!(
+        admit(&guarded)
+            .expect_err("a guard changes an executed permission")
+            .message
+            .contains("executed permission set")
+    );
+    let mut prefixed = facts.clone();
+    prefixed.permissions[marker_permission].prefix = Some(Lane::Returning(Product::default()));
+    assert!(
+        admit(&prefixed)
+            .expect_err("even a tautological prefix is not certified")
+            .message
+            .contains("executed permission set")
+    );
+
+    let mut extra_error = facts.clone();
+    extra_error.error = Lane::Returning(Product::default());
+    assert!(
+        admit(&extra_error)
+            .expect_err("a certified call has no error arm")
+            .message
+            .contains("undeclared error outcome")
+    );
+    let mut extra_arm = facts.clone();
+    extra_arm.success = Lane::compose_supports(
+        facts
+            .success
+            .factors()
+            .iter()
+            .map(|factor| match factor {
+                Lane::Returning(product) => Lane::guarded(guard(), product.clone()),
+                factor => factor.clone(),
+            })
+            .collect(),
+    );
+    assert!(
+        admit(&extra_arm)
+            .expect_err("the success product is unconditional")
+            .message
+            .contains("uncertified outcome arm")
+    );
+
+    let mut changed_ports = facts.clone();
+    changed_ports.ports.swap(0, 1);
+    assert!(
+        admit(&changed_ports)
+            .expect_err("ports belong to the certificate")
+            .message
+            .contains("entry routes")
+    );
+    let mut changed_supports = facts.clone();
+    changed_supports.support_count += 1;
+    assert!(
+        admit(&changed_supports)
+            .expect_err("support vocabulary belongs to the certificate")
+            .message
+            .contains("support vocabulary")
+    );
+    let with_snapshot_components = |edit: &dyn Fn(&mut [Component])| {
+        let mut candidate = facts.clone();
+        let mut factors = candidate.success.factors().to_vec();
+        let result = factors
+            .iter_mut()
+            .find(|factor| factor.result_extent() == 1)
+            .expect("a snapshot factor owns the independently returned scalar");
+        let Lane::Returning(product) = result else {
+            panic!("the scalar result is unconditional");
+        };
+        let mut components = product.components().to_vec();
+        edit(&mut components);
+        *result = Lane::Returning(Product::new(components).unwrap());
+        candidate.success = Lane::compose_supports(factors);
+        assert_eq!(candidate.permissions, facts.permissions);
+        candidate
+    };
+    let component_position = |components: &[Component], owner| {
+        components
+            .iter()
+            .position(|component| component.support == owner)
+            .expect("the distinct certified support owns a post")
+    };
+    let with_snapshot_post = |owner, edit: &dyn Fn(&mut typed::Post)| {
+        with_snapshot_components(&|components| {
+            let index = component_position(components, owner);
+            edit(&mut components[index].alternatives[0]);
+        })
+    };
+    let result_support = descriptor.result_supports[0];
+    assert_ne!(result_support, marker_support);
+    let value_corruptions: [fn(&mut typed::ValueRef, PortId); 4] = [
+        |value: &mut typed::ValueRef, port| {
+            value
+                .dependencies
+                .push(typed::ReceiverDependency::Known(vec![ObjectRef::Entry(
+                    port,
+                )]));
+        },
+        |value: &mut typed::ValueRef, port| {
+            value.access.derived_from = Some(typed::Derivation::Entry(port));
+        },
+        |value: &mut typed::ValueRef, port| {
+            value.source = ValueSource::Scalar(typed::ScalarSource::EntryValue(port));
+        },
+        |value: &mut typed::ValueRef, _| {
+            value.access.restriction = Some(typed::Permission::ReadOnly);
+        },
+    ];
+    type CellValues = Vec<Option<typed::ValueRef>>;
+    let marker_values = |post: &mut typed::Post, edit: &dyn Fn(&mut CellValues)| {
+        let CellPost::Replace(values) = &mut post.cells[0].1 else {
+            panic!("marker.tag is a certified replacement");
+        };
+        edit(values);
+    };
+    for edit in value_corruptions {
+        let with_borrowed_result =
+            with_snapshot_post(result_support, &|post| edit(&mut post.results[0].1, left));
+        let failure =
+            admit(&with_borrowed_result).expect_err("a literal result is always independent");
+        assert!(
+            failure
+                .message
+                .contains("ordered scalar result is not independent")
+        );
+
+        let with_borrowed_store = with_snapshot_post(marker_support, &|post| {
+            marker_values(post, &|values| edit(values[0].as_mut().unwrap(), left));
+        });
+        let failure =
+            admit(&with_borrowed_store).expect_err("marker.tag writes an independent scalar");
+        assert!(failure.message.contains("outside certified ordered routes"));
+    }
+    let invalid_arities: [fn(&mut CellValues); 2] = [
+        |values| values[0] = None,
+        |values| values.push(values[0].clone()),
+    ];
+    for edit in invalid_arities {
+        let candidate = with_snapshot_post(marker_support, &|post| marker_values(post, &edit));
+        let failure = admit(&candidate).expect_err("marker.tag writes exactly one present value");
+        assert!(failure.message.contains("outside certified ordered routes"));
+    }
+
+    let wrong_result_owner = with_snapshot_components(&|components| {
+        let result = component_position(components, result_support);
+        let marker = component_position(components, marker_support);
+        components[marker].alternatives[0].results =
+            std::mem::take(&mut components[result].alternatives[0].results);
+    });
+    let missing_result = with_snapshot_post(result_support, &|post| post.results.clear());
+    for candidate in [wrong_result_owner, missing_result] {
+        let failure = admit(&candidate).expect_err("the result must occupy its certified slot");
+        assert!(failure.message.contains("in its certified slot"));
+    }
+
+    let alternative = with_snapshot_components(&|components| {
+        let index = component_position(components, marker_support);
+        components[index].alternatives.push(typed::Post::default());
+    });
+    let failure = admit(&alternative).expect_err("marker.tag is written on every presentation");
+    assert!(failure.message.contains("outside certified ordered routes"));
+
+    let opaque = with_snapshot_post(descriptor.result_supports[0], &|post| {
+        post.coverage = typed::Coverage::Unresolved(vec![typed::OpaqueClause {
+            destination: typed::OpaqueDestination::WritableReach(reach.clone()),
+            access: Default::default(),
+            sources: Default::default(),
+        }]);
+    });
+    let retained = with_snapshot_post(descriptor.result_supports[0], &|post| {
+        post.retained.push((
+            ObjectRef::Family(typed::StorageKind::Allocation, scalar_type.clone()),
+            None,
+        ));
+    });
+    let family = with_snapshot_post(descriptor.result_supports[0], &|post| {
+        post.families.push((
+            typed::FamilyPort {
+                receiver: ObjectRef::Entry(left),
+                selector: CallField::Elem,
+            },
+            typed::FamilyPost::ReplaceAll(Vec::new()),
+        ));
+    });
+    let binding = with_snapshot_post(descriptor.result_supports[0], &|post| {
+        post.bindings
+            .push((ObjectRef::Entry(left), typed::BindingPost::OwnSlot));
+    });
+    let missing_store = with_snapshot_post(marker_support, &|post| post.cells.clear());
+    let weak_store = with_snapshot_post(marker_support, &|post| {
+        let CellPost::Replace(values) = &post.cells[0].1 else {
+            panic!("a literal store replaces its cell");
+        };
+        post.cells[0].1 = CellPost::WeakJoin(values.clone());
+    });
+    for candidate in [opaque, retained, family, binding, missing_store, weak_store] {
+        assert!(
+            admit(&candidate)
+                .expect_err("a certified post is an exact allow-list")
+                .message
+                .contains("outside certified ordered routes")
+        );
+    }
+    let corruptions = [
+        // A type-correct allocation store at a prefix, not at a final scalar cell.
+        (
+            CellPort::Edge(ObjectRef::Entry(pair), CallField::Field(0)),
+            ValueSource::Allocation(ObjectRef::Entry(right)),
+        ),
+        // A sibling must not claim the final scalar destination either.
+        (
+            CellPort::Edge(ObjectRef::Entry(right), CallField::Field(0)),
+            ValueSource::Scalar(typed::ScalarSource::Independent),
+        ),
+    ];
+    for (destination, source) in corruptions {
+        let candidate = with_snapshot_post(descriptor.result_supports[0], &|post| {
+            post.cells.push((
+                destination.clone(),
+                CellPost::Replace(vec![Some(typed::ValueRef {
+                    source: source.clone(),
+                    access: Default::default(),
+                    dependencies: Vec::new(),
+                })]),
+            ));
+            post.cells
+                .sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        });
+        let failure = admit(&candidate).expect_err("first admission checks the original authority");
+        assert!(failure.message.contains("outside certified ordered routes"));
+    }
+}
+
+#[test]
+fn ordered_scalar_waits_for_resolved_void_helper_proof() {
+    let mut fixture = ResultFixture::new(
+        r#"Tag = |n I32|
+Holder = |n I32|
+gate |priya Tag, rob Tag|:
+    return
+;
+relay |priya Tag, rob Tag, left ~Holder, right ~Holder| -> I32:
+    gate(priya, rob)
+    ~left.n = 1
+    ~right.n = 2
+    return 3
+;
+"#,
+    );
+    let (gate, row) = {
+        let mut checker = fixture.checker();
+        checker.build_public_call_summaries().unwrap();
+        let gate = named_function(&checker, "gate").id;
+        (gate, checker.public_call_summaries[&gate].clone())
+    };
+    assert!(
+        crate::compiler_frontend::analysis::borrow_checker::final_hir_void_helper(
+            &fixture.0.hir,
+            gate
+        )
+    );
+    let identity = use_generated_call(&mut fixture, gate);
+    fixture
+        .0
+        .hir
+        .generated_call_summaries
+        .insert(identity.clone(), row);
+    {
+        let (checker, indices) = fixture.indexed();
+        let relay = named_function(&checker, "relay");
+        assert!(indices[&relay.id].ordered_descriptor().is_none());
+    }
+    let helper = std::sync::Arc::new(());
+    fixture
+        .0
+        .hir
+        .ordered_void_helpers
+        .insert(identity, std::sync::Arc::clone(&helper));
+    let (checker, indices) = fixture.indexed();
+    let relay = named_function(&checker, "relay");
+    let index = &indices[&relay.id];
+    let descriptor = index.ordered_descriptor().unwrap();
+    assert!(std::sync::Arc::ptr_eq(&descriptor.helpers[0], &helper));
+    assert!(
+        index
+            .evaluate_canonical(&checker, relay)
+            .unwrap()
+            .success
+            .can_return()
+    );
+}
+
+#[test]
+fn same_winner_store_twin_keeps_simultaneous_storage_alternatives() {
+    let fixture = ResultFixture::new(
+        r#"Leaf = |n I32|
+Pair = |left Leaf, right Leaf|
+relay |pair ~Pair| -> I32:
+    ~pair.left.n = 17
+    ~pair.right.n = 23
+    return pair.right.n
+;
+"#,
+    );
+    let (checker, indices) = fixture.indexed();
+    let relay = named_function(&checker, "relay");
+    let index = &indices[&relay.id];
+    assert!(index.ordered_descriptor().is_none());
+    let facts = index.evaluate_canonical(&checker, relay).unwrap();
+    for (same, expected_cells) in [(false, 2), (true, 1)] {
+        let product = facts
+            .success
+            .for_presentation(|predicate| {
+                matches!(predicate, typed::guard::Predicate::Equal(..)) && same
+            })
+            .unwrap();
+        let mut cells = 0;
+        let mut results = 0;
+        for component in product.components() {
+            let first = &component.alternatives[0];
+            cells += first.cells.len();
+            results += first.results.len();
+            for post in &component.alternatives {
+                assert_eq!(post.cells.len(), first.cells.len());
+                assert_eq!(post.results.len(), first.results.len());
+                assert!(post.results.iter().all(|(_, result)| matches!(
+                    result.source,
+                    ValueSource::Scalar(typed::ScalarSource::Independent)
+                )));
+            }
+        }
+        assert_eq!(cells, expected_cells);
+        assert_eq!(results, 1);
+    }
+}
+
+#[test]
+fn same_winner_loan_twin_preserves_downstream_conflict() {
+    let source = r#"Leaf = |items {I32}, n I32|
+Pair = |left Leaf, right Leaf|
+relay |pair ~Pair, incoming {I32}| -> I32:
+    ~pair.left.n = 17
+    ~pair.right.n = 23
+    ~pair.left.items = incoming
+    return pair.right.n
+;
+probe || -> I32:
+    priya ~= Leaf({1}, 0)
+    rob ~= Leaf({2}, 0)
+    pair ~= Pair(priya, rob)
+    incoming ~= {3}
+    result = relay(~pair, incoming)
+    held = pair.right.items
+    ~incoming.push(4)
+    return result + held.length()
+;
+"#;
+    let apart = ResultFixture::new(source);
+    let same = ResultFixture::new(&source.replace("Pair(priya, rob)", "Pair(priya, priya)"));
+    for fixture in [&apart, &same] {
+        let (checker, indices) = fixture.indexed();
+        let relay = named_function(&checker, "relay");
+        assert!(indices[&relay.id].ordered_descriptor().is_none());
+    }
+    apart
+        .checker()
+        .run_cold()
+        .expect("the surviving loan is disjoint");
+    let failure = same
+        .checker()
+        .run_cold()
+        .unwrap_err()
+        .into_draft_or_infrastructure()
+        .expect("a real loan conflict");
+    let diagnostics = crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test(
+        crate::compiler_frontend::compiler_messages::DiagnosticBag::from(failure), None,
+    );
+    assert_eq!(
+        diagnostics.first().unwrap().descriptor().code,
+        "MOTH-BORROW-0007"
+    );
+}
+
+#[test]
+fn ordered_scalar_effects_reach_map_error_and_later_bottom() {
+    let fixture = ResultFixture::new(
+        r#"Leaf = |n I32|
+Pair = |left Leaf, right Leaf|
+Saved = |items {I32}|
+replace |pair ~Pair|:
+    ~pair.right.n = 17
+    ~pair.left.n = 23
+;
+stop || -> !:
+    loop true:
+    ;
+;
+failed |pair ~Pair, saved ~Saved, incoming {I32}, map ~{String = I32}| -> I32, Error!:
+    replace(~pair)
+    ~saved.items = incoming
+    return ~map.remove("missing")!
+;
+bottom |pair ~Pair, saved ~Saved, incoming {I32}, map ~{String = I32}| -> !:
+    unused = failed(~pair, ~saved, incoming, ~map) catch then 0
+    stop()
+;
+probe || -> I32:
+    pair ~= Pair(Leaf(1), Leaf(2))
+    saved ~= Saved({1})
+    map ~= {"present" = 9}
+    result = failed(~pair, ~saved, {2}, ~map) catch then 0
+    return result + pair.left.n + map.length
+;
+"#,
+    );
+    fixture.with_results(|function, checker| {
+        let provider = facts(checker, function("replace"));
+        assert!(
+            provider
+                .success
+                .factors()
+                .iter()
+                .any(|factor| matches!(factor, Lane::Ordered(_)))
+        );
+        let prefix = facts(checker, function("failed"));
+        assert!(prefix.executed_may_retain(2));
+        let check_permission = |prefix: &TypedCallAllocationFacts| {
+            assert!(prefix.permissions.iter().any(|permission| {
+                permission
+                    .target
+                    .roots()
+                    .iter()
+                    .any(|port| port.parameter(&prefix.ports) == 0)
+            }));
+            assert!(prefix.permissions.iter().any(|permission| {
+                permission
+                    .target
+                    .roots()
+                    .iter()
+                    .any(|port| port.parameter(&prefix.ports) == 1)
+            }));
+        };
+        check_permission(prefix);
+        let mut errors = 0;
+        let mut observed_earlier_store = false;
+        for_each_post(&prefix.error, |post| {
+            errors += 1;
+            assert!(
+                post.families.is_empty(),
+                "map removal is a success-only edit"
+            );
+            observed_earlier_store |= post.cells.iter().any(|(cell, _)| {
+                matches!(cell, CellPort::Edge(ObjectRef::Entry(holder), _)
+                    if holder.parameter(&prefix.ports) == 0)
+            });
+        });
+        assert!(errors > 0 && observed_earlier_store);
+        let bottom = facts(checker, function("bottom"));
+        assert_eq!(bottom.success, Lane::Bottom);
+        assert_eq!(bottom.error, Lane::Bottom);
+        assert!(bottom.executed_may_retain(2));
+        check_permission(bottom);
+    });
+}
 
 fn assert_unprojectable_call_prerequisite(error: BorrowCheckError) {
     let failure = error
@@ -587,7 +1213,7 @@ dependent |{formals}| -> Holder:
                         .iter()
                         .any(|statement| schedule.at_stage(statement.id).is_some())
                 );
-                assert!(index.linear.is_some());
+                assert!(index.linear().is_some());
             }
             let guards = guard_basis(index, &pairs);
             let reach: std::collections::BTreeSet<_> = pairs
@@ -1004,7 +1630,7 @@ fn staged_collection_relay_entry_work() {
         let relay = named_function(&checker, "relay");
         let index = &indices[&relay.id];
         assert!(
-            index.linear.is_some(),
+            index.linear().is_some(),
             "{label} width {width}: linear replay"
         );
         let block = &checker.module.blocks[checker.block_index_by_id[&relay.entry]];
@@ -1472,7 +2098,7 @@ relay |x Leaf, out ~Saved|:
 
     let relay = named_function(&checker, "relay");
     let index = &indices[&relay.id];
-    assert!(index.linear.is_some(), "the write must use linear replay");
+    assert!(index.linear().is_some(), "the write must use linear replay");
     assert_unprojectable_call_prerequisite(index.evaluate_canonical(&checker, relay).unwrap_err());
 }
 

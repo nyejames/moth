@@ -188,6 +188,7 @@ fn provider_interface(
         declarations,
         reusable_evidence: evidence,
         concrete_call_summaries: summaries,
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -202,6 +203,7 @@ fn local_interface(bindings: Vec<ExportBinding>) -> LocalPublicInterface {
             reusable_evidence: Vec::new(),
         },
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 

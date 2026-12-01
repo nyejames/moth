@@ -440,6 +440,11 @@ pub struct Ast {
 pub(crate) struct AstImportedFunctionContract {
     pub(crate) target: crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget,
     pub(crate) summary: crate::compiler_frontend::public_call_summary::PublicCallSummary,
+    pub(crate) ordered_descriptor: Option<
+        std::sync::Arc<
+            crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor,
+        >,
+    >,
     pub(crate) return_contract: FunctionReturnContract,
 }
 

@@ -59,6 +59,7 @@ use crate::compiler_frontend::headers::binding_environment::{
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_interface::{
     ConcreteCallSummaryRecord, PublicDeclarationRecord, PublicDeclarationSemantics,
     PublicEvidenceRecord, PublicReceiverMethodCategory, PublicSemanticInterface,
@@ -322,8 +323,14 @@ impl ModuleMaterialisationPreparedBuilder {
         &self.context.callable_contracts
     }
 
-    pub(crate) fn update_callable_summary(&mut self, path: &PathId, summary: &PublicCallSummary) {
-        self.context.update_callable_summary(path, summary);
+    pub(crate) fn update_callable_summary(
+        &mut self,
+        path: &PathId,
+        summary: &PublicCallSummary,
+        ordered_descriptor: Option<&Arc<OrderedDescriptor>>,
+    ) {
+        self.context
+            .update_callable_summary(path, summary, ordered_descriptor);
     }
 
     pub(crate) fn freeze(
@@ -390,6 +397,12 @@ impl ModuleMaterialisationPreparedBuilder {
                     .any(|published: &crate::compiler_frontend::public_interface::ConcreteCallSummaryRecord| published.origin == summary.origin)
                 {
                     published_summaries.push(summary.clone());
+                    let target = super::stable_types::StableFunctionTarget::Imported(summary.origin.clone());
+                    if let Some(descriptor) = public_interface.ordered_call_descriptor(&summary.origin) {
+                        context.ordered_call_descriptors.insert(target, descriptor.clone());
+                    } else {
+                        context.ordered_call_descriptors.remove(&target);
+                    }
                 }
             }
         }
@@ -471,11 +484,32 @@ impl ModuleMaterialisationPreparation {
             .find(|contract| &contract.function_path == path)
     }
 
-    pub(crate) fn update_callable_summary(&mut self, path: &PathId, summary: &PublicCallSummary) {
+    pub(super) fn ordered_call_descriptor(
+        &self,
+        target: &super::stable_types::StableFunctionTarget,
+    ) -> Option<&Arc<OrderedDescriptor>> {
+        self.stable_context.ordered_call_descriptors.get(target)
+    }
+
+    fn update_callable_summary(
+        &mut self,
+        path: &PathId,
+        summary: &PublicCallSummary,
+        ordered_descriptor: Option<&Arc<OrderedDescriptor>>,
+    ) {
         let stable_context = Arc::make_mut(&mut self.stable_context);
         for contract in &mut self.callable_contracts {
             if &contract.local_path == path {
                 contract.summary = summary.clone();
+                if let Some(descriptor) = ordered_descriptor {
+                    stable_context
+                        .ordered_call_descriptors
+                        .insert(contract.target.clone(), descriptor.clone());
+                } else {
+                    stable_context
+                        .ordered_call_descriptors
+                        .remove(&contract.target);
+                }
                 if let super::stable_types::StableFunctionTarget::Imported(origin) =
                     &contract.target
                 {
@@ -584,12 +618,38 @@ impl ModuleMaterialisationCapture {
             .binding_environment
             .imported_call_summaries_by_origin
             .clone();
+        use super::stable_types::StableFunctionTarget;
+        let mut ordered_call_descriptors = FxHashMap::default();
+        ordered_call_descriptors.extend(
+            self.binding_environment
+                .imported_ordered_descriptors
+                .iter()
+                .map(|(origin, descriptor)| {
+                    (
+                        StableFunctionTarget::Imported(origin.clone()),
+                        descriptor.clone(),
+                    )
+                }),
+        );
         if let Some(context) = &self.inherited_stable_context {
+            ordered_call_descriptors.extend(
+                context
+                    .ordered_call_descriptors
+                    .iter()
+                    .map(|(target, descriptor)| (target.clone(), descriptor.clone())),
+            );
             for summary in &context.concrete_call_summaries {
                 bootstrap_summaries.insert(summary.origin.clone(), summary.summary.clone());
             }
         }
         for contract in self.imported_functions_by_local_path.values() {
+            if let Some(descriptor) = &contract.ordered_descriptor
+                && let Some(target) = StableFunctionTarget::capture(&contract.target)
+            {
+                ordered_call_descriptors
+                    .entry(target)
+                    .or_insert_with(|| descriptor.clone());
+            }
             if let SourceFunctionTarget::Imported { origin, .. } = &contract.target {
                 bootstrap_summaries
                     .entry(origin.clone())
@@ -710,6 +770,7 @@ impl ModuleMaterialisationCapture {
             declaration_closure: declaration_closure.into_boxed_slice(),
             evidence: evidence.into_boxed_slice(),
             concrete_call_summaries,
+            ordered_call_descriptors,
             semantic_closure,
             artefacts: artefacts.into_boxed_slice(),
             const_functions,
@@ -1958,6 +2019,7 @@ impl ModuleMaterialisationCapture {
                 AstImportedFunctionContract {
                     target,
                     summary: bootstrap_call_summary_from_signature(&resolved.signature),
+                    ordered_descriptor: None,
                     return_contract: resolved.signature.return_contract.clone(),
                 },
             );

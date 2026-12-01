@@ -1695,6 +1695,7 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     let frozen = prepared
         .freeze(&[&public_interface], &FxHashMap::default())
@@ -2114,6 +2115,7 @@ fn resource_default_materialisation_fixture(
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     let prepared = builder
         .detach(
@@ -2366,6 +2368,7 @@ fn resource_body_materialisation_fixture() -> ResourceBodyMaterialisationFixture
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     let prepared = builder
         .detach(

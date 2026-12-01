@@ -671,6 +671,7 @@ where
                     method_path,
                     source_contract.materialise_requester_contract(
                         method_path,
+                        requester_context.ordered_call_descriptor(&source_contract.target),
                         environment,
                         services,
                         &nominal_source,
@@ -753,6 +754,7 @@ fn generated_requester_template_contract(
     Ok(AstImportedFunctionContract {
         target,
         summary: bootstrap_call_summary_from_signature(&template.signature),
+        ordered_descriptor: None,
         return_contract: template.signature.return_contract.clone(),
     })
 }

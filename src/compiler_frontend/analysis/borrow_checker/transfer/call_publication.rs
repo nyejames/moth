@@ -16,11 +16,12 @@ use super::super::state::layout::OrderKey;
 use super::super::state::roots::RootSet;
 use super::super::state::store::TypedStore;
 use super::super::state::{
-    BorrowState, CapturedValue, Coverage, LocalState, SmallSet, StoredValue, remap_dependencies,
+    BorrowState, CapturedValue, Coverage, LocalState, SmallSet, StoredValue, ValueAlt, ValueKind,
+    remap_dependencies,
 };
 use super::access::call_capture::{ReachLayout, step_graph};
 use super::access::call_match::{
-    MatchedComponent, MatchedLane, canonicalise_capture, merge_capture,
+    GuardCondition, MatchedComponent, MatchedLane, canonicalise_capture, merge_capture,
 };
 use super::access::call_opaque::CapturedUncertainty;
 use super::facts::Demand;
@@ -28,6 +29,8 @@ use super::observations::{ObservationBoundary, ObservationCheckpoint, ValueObser
 use super::{InlineVec, OperationView};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+#[cfg(feature = "benchmark_counters")]
+use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::public_call_summary::typed;
 #[cfg(feature = "detailed_timers")]
 use crate::timing::TimingMetric;
@@ -374,6 +377,74 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) enum CapturedEdit {
         key: FieldKey,
         members: Vec<FamilyMember>,
     },
+    OrderedScalar(Box<OrderedScalar>),
+}
+
+/// Each step captures only an address; the stream shares one independent scalar payload.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) struct OrderedScalar {
+    pub(super) steps: Vec<OrderedScalarStep>,
+    pub(super) replace: Replacement,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct OrderedScalarStep {
+    pub(super) address: AddressSet,
+    #[cfg(test)]
+    pub(super) port: typed::PortId,
+}
+
+#[cfg(test)]
+type OrderedScalarTrace = Vec<(typed::PortId, Option<CellId>)>;
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static ORDERED_SCALAR_TRACE: std::cell::RefCell<Option<OrderedScalarTrace>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+impl OrderedScalar {
+    fn apply(&self, state: &mut BorrowState, possible: bool) -> PublicationCarriers {
+        let address = AddressSet::from_cells([], Coverage::Complete);
+        let scalar = CapturedValue {
+            alternatives: vec![ValueAlt::plain(ValueKind::Scalar)],
+            ..Default::default()
+        };
+        let write = if possible || self.replace == Replacement::May {
+            TypedStore::write_cells(address, scalar)
+        } else {
+            TypedStore::replace_cells(address, scalar)
+        };
+        let mut net = PublicationCarriers::default();
+        for step in &self.steps {
+            #[cfg(test)]
+            ORDERED_SCALAR_TRACE.with(|trace| {
+                if let Some(trace) = &mut *trace.borrow_mut() {
+                    trace.push((step.port, step.address.definite()));
+                }
+            });
+            // A dep-free projected scalar introduces no carriers and cannot rekey.
+            // Only the first kill of an entry carrier can contribute to this receipt.
+            state.publish_projected_store_at(&write, &step.address, &mut net);
+        }
+        debug_assert!(
+            net.introduced.is_empty()
+                && net.introduced_routes.is_empty()
+                && net.definite_old_routes.is_empty()
+        );
+        #[cfg(feature = "benchmark_counters")]
+        {
+            add_frontend_counter(
+                FrontendCounter::BorrowOrderedReceiverSteps,
+                self.steps.len(),
+            );
+            add_frontend_counter(
+                FrontendCounter::BorrowOrderedReceiverReceipts,
+                net.definite_old.len(),
+            );
+        }
+        net
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -476,26 +547,55 @@ impl CorrelatedResultViews {
 pub(in crate::compiler_frontend::analysis::borrow_checker) enum CapturedLane {
     Single(CapturedPost),
     Matched(MatchedLane),
+    Refined(Vec<RefinedCallTuple>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::compiler_frontend::analysis::borrow_checker) struct RefinedCallTuple {
+    pub(super) conditions: InlineVec<GuardCondition>,
+    pub(super) posts: InlineVec<CapturedPost>,
+}
+
+impl CapturedLane {
+    pub(super) fn is_unreachable(&self) -> bool {
+        match self {
+            Self::Single(_) => false,
+            Self::Matched(lane) => lane.is_empty(),
+            Self::Refined(lane) => lane.is_empty(),
+        }
+    }
 }
 
 impl CapturedPosts for CapturedLane {
     fn posts(&self) -> impl Iterator<Item = &CapturedPost> {
-        let (single, matched) = match self {
-            Self::Single(post) => (Some(post), &[][..]),
-            Self::Matched(lane) => (None, lane.as_slice()),
+        let (single, matched, refined) = match self {
+            Self::Single(post) => (Some(post), &[][..], &[][..]),
+            Self::Matched(lane) => (None, lane.as_slice(), &[][..]),
+            Self::Refined(lane) => (None, &[][..], lane.as_slice()),
         };
-        single.into_iter().chain(matched.iter().flat_map(|stratum| {
-            stratum
-                .components
-                .iter()
-                .flat_map(|component| component.alternatives.iter())
-        }))
+        single
+            .into_iter()
+            .chain(matched.iter().flat_map(|stratum| {
+                stratum
+                    .components
+                    .iter()
+                    .flat_map(|component| component.alternatives.iter())
+            }))
+            .chain(refined.iter().flat_map(|tuple| tuple.posts.iter()))
     }
 
     fn remap(&mut self, state: &BorrowState, retirement: AllocationRetirement) {
         match self {
             Self::Single(post) => post.remap(state, retirement),
             Self::Matched(lane) => lane.remap(state, retirement),
+            Self::Refined(lane) => {
+                for tuple in lane {
+                    tuple.posts.remap(state, retirement);
+                    for condition in tuple.conditions.iter_mut() {
+                        condition.remap(state, retirement);
+                    }
+                }
+            }
         }
     }
 
@@ -518,8 +618,32 @@ impl CapturedPosts for CapturedLane {
             Cow::Borrowed(Self::Matched(lane)) => {
                 MatchedLane::apply_capture(Cow::Borrowed(lane), state, mutable, order)
             }
+            Cow::Owned(Self::Refined(lane)) => {
+                apply_refined_tuples(lane.into_iter().map(Cow::Owned), state, mutable, order)
+            }
+            Cow::Borrowed(Self::Refined(lane)) => {
+                apply_refined_tuples(lane.iter().map(Cow::Borrowed), state, mutable, order)
+            }
         }
     }
+}
+
+fn apply_refined_tuples<'a>(
+    tuples: impl IntoIterator<Item = Cow<'a, RefinedCallTuple>>,
+    state: &mut BorrowState,
+    mutable: &[bool],
+    order: OrderKey,
+) -> Result<(Vec<CapturedResult>, PublicationCarriers), InfrastructureFailure> {
+    join_mandatory_alternatives(state, tuples, |tuple, state| {
+        for condition in tuple.conditions.iter() {
+            condition.apply(state);
+        }
+        let posts = match tuple {
+            Cow::Borrowed(tuple) => Cow::Borrowed(&tuple.posts),
+            Cow::Owned(tuple) => Cow::Owned(tuple.posts),
+        };
+        InlineVec::apply_capture(posts, state, mutable, order)
+    })
 }
 
 pub(super) trait PostAlternatives {
@@ -849,7 +973,9 @@ pub(super) fn weaken_product_collisions(
         for post in component.alternatives_mut() {
             let start = writes.len();
             writes.extend(post.exact_write_footprints().map(|write| (index, write)));
-            if post.has_duplicate_bindings() || has_write_collision(state, &writes[start..]) {
+            if post.has_duplicate_bindings()
+                || (post.edits.len() > 1 && has_write_collision(state, &writes[start..]))
+            {
                 post.weaken_writes();
                 // Weakening family coverage can change the exact write footprints.
                 writes.truncate(start);
@@ -1045,6 +1171,16 @@ impl CapturedEdit {
     fn remap(&mut self, state: &BorrowState, retirement: AllocationRetirement) {
         match self {
             Self::Cell(store) => store.remap(state, retirement),
+            Self::OrderedScalar(stream) => {
+                #[cfg(feature = "benchmark_counters")]
+                add_frontend_counter(
+                    FrontendCounter::BorrowOrderedReceiverRekeys,
+                    stream.steps.len(),
+                );
+                for step in &mut stream.steps {
+                    step.address.remap_allocations(state, retirement);
+                }
+            }
             Self::RouteCell { holders, value, .. } => {
                 let mut changed = false;
                 for holder in holders.iter_mut() {
@@ -1087,6 +1223,7 @@ impl CapturedEdit {
             receivers.dedup();
         }
         match edit.as_ref() {
+            Self::OrderedScalar(stream) => stream.apply(state, possible),
             Self::RouteCell {
                 holders,
                 key,
@@ -1185,7 +1322,7 @@ impl CapturedPost {
         edits: &[CapturedEdit],
     ) -> impl Iterator<Item = crate::compiler_frontend::analysis::borrow_checker::transfer::access::overlap::AccessFootprint> + '_{
         use super::access::overlap::{AccessFootprint, PlaceUse};
-        edits.iter().filter_map(|edit| {
+        let unordered = edits.iter().filter_map(|edit| {
             let address = match edit {
                 CapturedEdit::Cell(store) => store.captured_address()?.clone(),
                 CapturedEdit::Family {
@@ -1199,10 +1336,20 @@ impl CapturedPost {
                         .map(|&holder| CellId::Projected(holder, *key)),
                     *coverage,
                 ),
-                CapturedEdit::RouteCell { .. } | CapturedEdit::RouteFamily { .. } => return None,
+                CapturedEdit::RouteCell { .. }
+                | CapturedEdit::RouteFamily { .. }
+                | CapturedEdit::OrderedScalar(_) => return None,
             };
             Some(AccessFootprint::cells(address, PlaceUse::Replace))
-        })
+        });
+        let ordered = edits
+            .iter()
+            .flat_map(|edit| match edit {
+                CapturedEdit::OrderedScalar(stream) => stream.steps.as_slice(),
+                _ => &[],
+            })
+            .map(|step| AccessFootprint::cells(step.address.clone(), PlaceUse::Replace));
+        unordered.chain(ordered)
     }
 
     fn suffix_write_footprints(
@@ -1260,6 +1407,7 @@ impl CapturedPost {
                     let (cell, members) = match edit {
                         CapturedEdit::Cell(store) => (store.captured_value(), &[][..]),
                         CapturedEdit::RouteCell { value, .. } => (Some(value), &[][..]),
+                        CapturedEdit::OrderedScalar(_) => (None, &[][..]),
                         CapturedEdit::Family { members, .. }
                         | CapturedEdit::RouteFamily { members, .. } => (None, members.as_slice()),
                     };
@@ -1331,6 +1479,7 @@ impl CapturedPost {
                     }
                 }
                 CapturedEdit::RouteCell { .. } | CapturedEdit::RouteFamily { .. } => {}
+                CapturedEdit::OrderedScalar(stream) => stream.replace = Replacement::May,
             }
         }
     }
@@ -1342,10 +1491,18 @@ impl CapturedPost {
     ) -> bool {
         let names = |id| state.is_current_allocation_of(id, local);
         self.results.iter().any(|result| {
-            result.roots.as_ref().is_some_and(|roots| roots.contains(local))
+            result
+                .roots
+                .as_ref()
+                .is_some_and(|roots| roots.contains(local))
                 || result.value.names_allocation(&names)
-        }) || self.edits.iter().any(|edit| {
-            matches!(edit, CapturedEdit::Cell(store) if store.captures_current(local, &names))
+        }) || self.edits.iter().any(|edit| match edit {
+            CapturedEdit::Cell(store) => store.captures_current(local, &names),
+            CapturedEdit::OrderedScalar(stream) => stream
+                .steps
+                .iter()
+                .any(|step| step.address.captures_current(local, names)),
+            _ => false,
         })
     }
 

@@ -1,5 +1,6 @@
 #![cfg(all(feature = "benchmark_counters", feature = "timers"))]
 
+use super::use_generated_call;
 use super::{ResultFixture, assert_snapshot_facts, guarded_generated_gate, named_function};
 use crate::compiler_frontend::instrumentation::{
     FrontendCounter, capture_counters_for_test, frontend_counter_test_values, lock_counter_test,
@@ -7,7 +8,7 @@ use crate::compiler_frontend::instrumentation::{
 };
 use crate::compiler_frontend::public_call_summary::FunctionReturnAliasSummary;
 use crate::compiler_frontend::public_call_summary::typed::lane::{
-    measure_snapshot_root_peak, with_reference_snapshot_fold,
+    Lane, measure_snapshot_root_peak, with_reference_snapshot_fold,
 };
 use std::fmt::Write as _;
 
@@ -179,4 +180,221 @@ fn archived_source(width: usize, is_map: bool) -> String {
     source.push_str(if is_map { ") catch then 0\n" } else { ")\n" });
     source.push_str("~[:[answer]]\n");
     source
+}
+
+#[test]
+fn ordered_scalar_archive_work() {
+    use crate::compiler_frontend::analysis::borrow_checker::final_hir_void_helper;
+    use std::sync::Arc;
+
+    let _lock = lock_counter_test();
+    let _capture = capture_counters_for_test();
+    let counters = [
+        FrontendCounter::BorrowSnapshotPresentations,
+        FrontendCounter::BorrowOrderedRetainedExtractionPairs,
+        FrontendCounter::BorrowSnapshotArmVisits,
+        FrontendCounter::BorrowOrderedRemovedExtractionPairs,
+        FrontendCounter::BorrowOrderedExtractionSeeds,
+        FrontendCounter::BorrowOrderedExtractionSteps,
+        FrontendCounter::BorrowEntryIdentityAlternativeRuns,
+    ];
+    for width in [2, 4, 6] {
+        // Equivalent concrete donor at the fixture's generated HIR boundary;
+        // ordinary calls and actual stores are lowered from authored source.
+        let mut source = String::from(
+            "Tag = |tag I32|\ngate |a Tag, b Tag|:\n    return\n;\n\
+             Holder = |n I32|\nrelay |a Tag, b Tag",
+        );
+        for index in 0..width {
+            write!(source, ", h{index} ~Holder").unwrap();
+        }
+        source.push_str("| -> I32:\n    gate(a, b)\n");
+        for index in 0..width {
+            writeln!(source, "    ~h{index}.n = {index}").unwrap();
+        }
+        source.push_str("    return 1\n;\n");
+        for index in 0..width {
+            writeln!(source, "v{index} ~= Holder(0)").unwrap();
+        }
+        source.push_str("answer = relay(Tag(1), Tag(2)");
+        for index in 0..width {
+            write!(source, ", ~v{index}").unwrap();
+        }
+        source.push_str(")\n~[:[answer]]\n");
+        let mut fixture = ResultFixture::new(&source);
+        let (gate, relay, row) = {
+            let mut checker = fixture.checker();
+            checker.build_public_call_summaries().unwrap();
+            let gate = named_function(&checker, "gate").id;
+            let relay = named_function(&checker, "relay").id;
+            (gate, relay, checker.public_call_summaries[&gate].clone())
+        };
+        assert!(final_hir_void_helper(&fixture.0.hir, gate));
+        let identity = use_generated_call(&mut fixture, gate);
+        fixture
+            .0
+            .hir
+            .generated_call_summaries
+            .insert(identity.clone(), row);
+        reset_frontend_counters();
+        let baseline = fixture.checker().run_cold().unwrap();
+        let old = frontend_counter_test_values(&counters);
+
+        fixture
+            .0
+            .hir
+            .ordered_void_helpers
+            .insert(identity, Arc::new(()));
+        reset_frontend_counters();
+        let candidate = fixture.checker().run_cold().unwrap();
+        let new = frontend_counter_test_values(&counters);
+        let relay_lane = &candidate.analysis.public_call_summaries[&relay]
+            .return_alias
+            .facts()
+            .unwrap()
+            .success;
+        assert!(
+            relay_lane
+                .factors()
+                .iter()
+                .any(|factor| matches!(factor, Lane::Ordered(_)))
+        );
+        assert!(new[0] < old[0], "snapshot presentations");
+        assert_eq!(new[3], width * (width - 1) / 2, "removed extraction pairs");
+        assert_eq!(old[1], new[1] + new[3], "only writer pairs removed");
+        assert!(new[2] < old[2], "snapshot arm visits");
+        assert_eq!(new[4], 1, "one physical ordered seed");
+        assert_eq!(new[5], width, "one physical replay of each step");
+        assert_eq!(new[6], old[6], "mandatory identity basis");
+        assert_eq!(
+            baseline.analysis.statement_facts,
+            candidate.analysis.statement_facts
+        );
+        assert_eq!(
+            baseline.analysis.terminator_facts,
+            candidate.analysis.terminator_facts
+        );
+        assert_eq!(
+            baseline.analysis.value_facts,
+            candidate.analysis.value_facts
+        );
+    }
+}
+
+#[test]
+fn ordered_scalar_forwarding_work() {
+    use crate::compiler_frontend::analysis::borrow_checker::final_hir_void_helper;
+    use crate::compiler_frontend::analysis::borrow_checker::return_alias::index::SparseFunction;
+    use rustc_hash::FxHashMap;
+    use std::sync::Arc;
+
+    let _lock = lock_counter_test();
+    let _capture = capture_counters_for_test();
+    let counters = [
+        FrontendCounter::BorrowSnapshotPresentations,
+        FrontendCounter::BorrowOrderedRetainedExtractionPairs,
+        FrontendCounter::BorrowOrderedRemovedExtractionPairs,
+        FrontendCounter::BorrowOrderedExtractionSeeds,
+        FrontendCounter::BorrowOrderedExtractionSteps,
+    ];
+    for width in [2, 4, 6] {
+        let mut source = String::from(
+            "Tag = |tag I32|\ngate |a Tag, b Tag|:\n    return\n;\nHolder = |n I32|\n",
+        );
+        let mut formals = String::from("a Tag, b Tag");
+        let mut actuals = String::from("a, b");
+        for index in 0..width {
+            write!(formals, ", h{index} ~Holder").unwrap();
+            write!(actuals, ", ~h{index}").unwrap();
+        }
+        writeln!(source, "writer |{formals}|:\n    gate(a, b)").unwrap();
+        for index in 0..width {
+            writeln!(source, "    ~h{index}.n = {index}").unwrap();
+        }
+        writeln!(source, ";\nforward |{formals}|:\n    writer({actuals})\n;").unwrap();
+        for index in 0..width {
+            writeln!(source, "v{index} ~= Holder(0)").unwrap();
+        }
+        source.push_str("forward(Tag(1), Tag(2)");
+        for index in 0..width {
+            write!(source, ", ~v{index}").unwrap();
+        }
+        source.push_str(")\n");
+        let mut fixture = ResultFixture::new(&source);
+        let (gate, row) = {
+            let mut checker = fixture.checker();
+            checker.build_public_call_summaries().unwrap();
+            let gate = named_function(&checker, "gate").id;
+            (gate, checker.public_call_summaries[&gate].clone())
+        };
+        assert!(final_hir_void_helper(&fixture.0.hir, gate));
+        let identity = use_generated_call(&mut fixture, gate);
+        fixture
+            .0
+            .hir
+            .generated_call_summaries
+            .insert(identity.clone(), row);
+        let measure = |fixture: &ResultFixture| {
+            let mut checker = fixture.checker();
+            checker.build_public_call_summaries().unwrap();
+            let mut indices = FxHashMap::default();
+            ["writer", "forward"].map(|name| {
+                let owner = named_function(&checker, name);
+                let position = checker
+                    .module
+                    .functions
+                    .iter()
+                    .position(|f| f.id == owner.id)
+                    .unwrap();
+                reset_frontend_counters();
+                SparseFunction::build_sparse_for(&checker, [position], &mut indices).unwrap();
+                let facts = indices[&owner.id]
+                    .evaluate_canonical(&checker, owner)
+                    .unwrap();
+                let work = frontend_counter_test_values(&counters);
+                (facts, work)
+            })
+        };
+        let baseline = fixture.checker().run_cold().unwrap();
+        let [(_, old_writer), (old_forward_facts, old_forward)] = measure(&fixture);
+        fixture
+            .0
+            .hir
+            .ordered_void_helpers
+            .insert(identity, Arc::new(()));
+        let candidate = fixture.checker().run_cold().unwrap();
+        let [
+            (new_writer_facts, new_writer),
+            (new_forward_facts, new_forward),
+        ] = measure(&fixture);
+        assert!(
+            new_writer_facts
+                .success
+                .factors()
+                .iter()
+                .any(|factor| matches!(factor, Lane::Ordered(_))),
+            "writer qualifies"
+        );
+        assert!(new_writer[0] < old_writer[0], "writer presentations");
+        assert_eq!(new_writer[3], 1, "one physical ordered seed");
+        assert!(new_forward[0] <= old_forward[0], "forwarder presentations");
+        assert!(
+            new_forward[1] <= old_forward[1],
+            "forwarder extraction pairs"
+        );
+        assert_eq!(
+            baseline.analysis.statement_facts,
+            candidate.analysis.statement_facts
+        );
+        assert_eq!(
+            baseline.analysis.terminator_facts,
+            candidate.analysis.terminator_facts
+        );
+        assert_eq!(
+            baseline.analysis.value_facts,
+            candidate.analysis.value_facts
+        );
+        assert!(new_forward_facts.contains_transfer(&old_forward_facts));
+        assert!(old_forward_facts.contains_transfer(&new_forward_facts));
+    }
 }

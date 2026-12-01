@@ -192,6 +192,7 @@ fn invalid_artifact() -> CompiledModuleArtifact {
             declarations: Vec::new(),
             reusable_evidence: Vec::new(),
             concrete_call_summaries: Vec::new(),
+            ordered_call_descriptors: Vec::new(),
         }),
         support_interface: None,
     }

@@ -1035,6 +1035,7 @@ fn run_semantic_stages(
                         &borrow_analysis.analysis,
                         &hir_module,
                         &all_public_function_origins,
+                        |id| borrow_analysis.metadata.ordered_descriptor(id).cloned(),
                     )?;
                 PublicSemanticInterface::close_from_local(
                     local_public_interface,

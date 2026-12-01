@@ -278,6 +278,7 @@ fn package_exported_folded_resource_is_selected_but_private_unused_origin_is_not
         ],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
 
     let mut union = ResourceOriginUnion::new();
@@ -309,6 +310,7 @@ fn package_export_join_rejects_export_without_public_declaration() {
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
 
     let mut union = ResourceOriginUnion::new();

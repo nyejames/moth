@@ -86,6 +86,7 @@ impl ModuleMaterialisationContext {
             declaration_closure: Box::new([]),
             evidence: Box::new([]),
             concrete_call_summaries: Box::new([]),
+            ordered_call_descriptors: FxHashMap::default(),
             semantic_closure: StableSemanticClosure::default(),
             artefacts,
             const_functions: Box::new([]),

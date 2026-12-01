@@ -28,6 +28,9 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::hir::expressions::OPTION_SOME_VARIANT_INDEX;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
+use crate::compiler_frontend::public_call_summary::typed::lane::{
+    OrderedDescriptor, OrderedProvider,
+};
 use crate::compiler_frontend::public_call_summary::typed::validation::Layout;
 use crate::compiler_frontend::public_call_summary::{
     CallAllocationAdmission, CallEndpoint, CallField, CallPathType, PublicCallParameterAccess,
@@ -39,6 +42,7 @@ use crate::compiler_frontend::semantic_identity::{
 use crate::compiler_frontend::traits::environment::DISPLAYABLE_REQUIREMENT_NAME;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
+use std::sync::Arc;
 
 impl PublicSemanticInterface {
     /// Validate locally produced declaration, summary and evidence facts before provider closure.
@@ -261,6 +265,15 @@ impl PublicSemanticInterface {
             collect_expected_callable_summaries(origin, semantics, &mut expected)?;
         }
         let layouts = call_path_layouts(&self.declarations);
+        if !self
+            .ordered_call_descriptors
+            .windows(2)
+            .all(|pair| pair[0].0 < pair[1].0)
+        {
+            return Err(publication_error(
+                "unordered or duplicate ordered call descriptors".to_owned(),
+            ));
+        }
 
         let mut seen = FxHashSet::default();
         for record in &self.concrete_call_summaries {
@@ -276,14 +289,34 @@ impl PublicSemanticInterface {
                     record.origin
                 )));
             };
+            let ordered = self.ordered_call_descriptor(&record.origin);
+            if ordered.is_some_and(|descriptor| {
+                !matches!(&descriptor.provider, OrderedProvider::Public(origin) if origin == &record.origin)
+            }) {
+                return Err(publication_error(format!("ordered call descriptor belongs to another provider: {:?}", record.origin)));
+            }
             signature
-                .validate_summary(&layouts, &record.summary, allow_unavailable_layouts)
+                .validate_summary(
+                    &layouts,
+                    &record.summary,
+                    ordered,
+                    allow_unavailable_layouts,
+                )
                 .map_err(|error| {
                     publication_error(format!(
                         "invalid concrete call summary for {:?}: {}",
                         record.origin, error.message
                     ))
                 })?;
+        }
+        if let Some((origin, _)) = self
+            .ordered_call_descriptors
+            .iter()
+            .find(|(key, _)| !seen.contains(key))
+        {
+            return Err(publication_error(format!(
+                "ordered descriptor has no concrete summary for {origin:?}"
+            )));
         }
 
         if let Some((origin, _)) = expected
@@ -1079,6 +1112,7 @@ impl CallSignature<'_> {
         &self,
         layouts: &CallPathLayouts<'_>,
         summary: &PublicCallSummary,
+        expected: Option<&Arc<OrderedDescriptor>>,
         allow_unavailable_layouts: bool,
     ) -> Result<(), InfrastructureFailure> {
         validate_public_call_parameter_contract(
@@ -1098,7 +1132,12 @@ impl CallSignature<'_> {
             .return_alias
             .facts()
             .ok_or_else(|| allocation_error("completed callable still has pending facts"))?;
-        CallAllocationAdmission::new(&summary.parameters, Some(facts), Some((success, error)))?;
+        CallAllocationAdmission::new_with_ordered(
+            &summary.parameters,
+            Some(facts),
+            Some((success, error)),
+            expected,
+        )?;
         let unavailable = std::cell::Cell::new(false);
         let result = facts.validate_layout_after_shape(&TypedSignatureLayout {
             signature: self,

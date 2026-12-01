@@ -226,6 +226,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                                 "Imported concrete function has no shared call summary",
                             )
                         })?,
+                    ordered_descriptor: self
+                        .binding_environment
+                        .imported_ordered_descriptors
+                        .get(summary_origin(header_contract)?)
+                        .cloned(),
                     return_contract: signature.return_contract.clone(),
                 },
             );
@@ -497,6 +502,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         Ok(AstImportedFunctionContract {
             target,
             summary,
+            ordered_descriptor: self
+                .binding_environment
+                .imported_ordered_descriptors
+                .get(summary_key)
+                .cloned(),
             return_contract,
         })
     }

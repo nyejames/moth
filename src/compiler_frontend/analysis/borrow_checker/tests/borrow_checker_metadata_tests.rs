@@ -1050,7 +1050,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
                 structural_terminator,
                 call_components: None,
                 replay: None,
-            }, block, state, retained, (), None, &mut Default::default()).unwrap()
+            }, block, state, retained, (), None, &mut Default::default(), None).unwrap()
         };
         let context = checker.transfer_context(probe.id);
         let (field, _) = boundary_child(
@@ -1562,6 +1562,7 @@ fn fixed_basis_probe(
         (),
         None,
         &mut Default::default(),
+        None,
     )
     .unwrap()
     .into_iter()

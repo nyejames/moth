@@ -30,6 +30,7 @@ use crate::compiler_frontend::hir::regions::HirRegion;
 use crate::compiler_frontend::hir::structs::HirStruct;
 use crate::compiler_frontend::hir::utils::for_each_terminator_target_mut;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
 };
@@ -37,6 +38,7 @@ use crate::compiler_frontend::symbols::path_interner::PathIdRemap;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap};
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use rustc_hash::FxHashMap;
+use std::sync::Arc;
 
 // -------------------------
 //  Choice Layout Metadata
@@ -116,6 +118,8 @@ pub struct HirModule {
     pub(crate) module_private_call_summaries:
         FxHashMap<ModulePrivateExecutableIdentity, PublicCallSummary>,
     pub(crate) generated_call_summaries: FxHashMap<GeneratedFunctionIdentity, PublicCallSummary>,
+    pub(crate) ordered_call_descriptors: FxHashMap<CallTarget, Arc<OrderedDescriptor>>,
+    pub(crate) ordered_void_helpers: FxHashMap<GeneratedFunctionIdentity, Arc<()>>,
 
     /// Region tree
     pub regions: Vec<HirRegion>,
@@ -206,6 +210,8 @@ impl HirModule {
             imported_call_summaries: FxHashMap::default(),
             module_private_call_summaries: FxHashMap::default(),
             generated_call_summaries: FxHashMap::default(),
+            ordered_call_descriptors: FxHashMap::default(),
+            ordered_void_helpers: FxHashMap::default(),
             regions: vec![],
             function_provenance: FxHashMap::default(),
             function_provenance_by_block: FxHashMap::default(),

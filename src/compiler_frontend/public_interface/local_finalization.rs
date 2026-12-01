@@ -18,7 +18,9 @@ use super::model::{
 use crate::compiler_frontend::analysis::borrow_checker::BorrowAnalysis;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::hir::module::HirModule;
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_call_summary::{
     PublicCallSummary, validate_public_call_parameter_contract,
 };
@@ -26,6 +28,7 @@ use crate::compiler_frontend::semantic_identity::{
     FunctionOriginKind, OriginDeclarationId, OriginFunctionId, OriginTypeId,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::Arc;
 
 impl PublicInterfaceDraft {
     /// Finalize direct callable declaration records after borrow validation.
@@ -49,6 +52,7 @@ impl PublicInterfaceDraft {
             borrow_analysis,
             hir_module,
             &rustc_hash::FxHashSet::default(),
+            |_| None,
         )
     }
 
@@ -63,6 +67,7 @@ impl PublicInterfaceDraft {
         borrow_analysis: &BorrowAnalysis,
         hir_module: &HirModule,
         allowed_origins: &rustc_hash::FxHashSet<OriginFunctionId>,
+        ordered_descriptor: impl Fn(FunctionId) -> Option<Arc<OrderedDescriptor>>,
     ) -> Result<LocalPublicInterface, InfrastructureFailure> {
         // Transient construction-time indexes: validate uniqueness and join summaries by origin.
         // They are dropped before the `LocalPublicInterface` boundary, which stores only the
@@ -171,10 +176,18 @@ impl PublicInterfaceDraft {
             .map(|(origin, summary)| ConcreteCallSummaryRecord { origin, summary })
             .collect();
         concrete_call_summaries.sort_by(|left, right| left.origin.cmp(&right.origin));
+        let ordered_call_descriptors = concrete_call_summaries
+            .iter()
+            .filter_map(|record| {
+                ordered_descriptor(hir_module.function_ids_by_origin[&record.origin])
+                    .map(|descriptor| (record.origin.clone(), descriptor))
+            })
+            .collect();
 
         Ok(LocalPublicInterface {
             draft: self,
             concrete_call_summaries,
+            ordered_call_descriptors,
         })
     }
 }

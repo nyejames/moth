@@ -35,14 +35,16 @@ use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind};
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_interface::{
-    ConcreteCallSummaryRecord, DirectExportSeed, LocalPublicInterface, PublicInterfaceDraft,
-    PublicInterfaceDraftBuilder, PublicInterfaceDraftBuilderInput, PublicSemanticInterface,
-    SourceProviderDependencySet,
+    ConcreteCallSummaryRecord, DirectExportSeed, LocalPublicInterface, ProviderDependencyKind,
+    PublicInterfaceDraft, PublicInterfaceDraftBuilder, PublicInterfaceDraftBuilderInput,
+    PublicSemanticInterface, SourceProviderDependency, SourceProviderDependencySet,
 };
 use crate::compiler_frontend::semantic_identity::{
-    ModuleRootRole, StableModuleOriginIdentity, StablePackageIdentity,
+    ExportBinding, ModuleRootRole, PublicExportRoute, StableModuleOriginIdentity,
+    StablePackageIdentity,
 };
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{SourceId, SourceSpan};
+use crate::compiler_frontend::symbols::identity::DependencyShellId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tests::ast_fixture_support::test_source_location;
@@ -281,6 +283,31 @@ impl ImportedCallFixture {
         summary: PublicCallSummary,
         relay_source: &str,
     ) -> PreparedHirFixture {
+        self.lower_relay_with_ordered(donor_function, summary, relay_source, None)
+    }
+
+    pub(crate) fn lower_relay_with_ordered(
+        &self,
+        donor_function: FunctionId,
+        summary: PublicCallSummary,
+        relay_source: &str,
+        ordered: Option<
+            &Arc<crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor>,
+        >,
+    ) -> PreparedHirFixture {
+        let interface = self.publish_donor(donor_function, summary, ordered);
+        let origin = interface.concrete_call_summaries[0].origin.clone();
+        self.lower_from_donor_interface(relay_source, ordered, interface, &origin)
+    }
+
+    pub(crate) fn publish_donor(
+        &self,
+        donor_function: FunctionId,
+        summary: PublicCallSummary,
+        ordered: Option<
+            &Arc<crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor>,
+        >,
+    ) -> PublicSemanticInterface {
         let (origin, _) = self
             .donor
             .hir
@@ -288,9 +315,13 @@ impl ImportedCallFixture {
             .iter()
             .find(|&(_, function)| *function == donor_function)
             .expect("donor function should have a public HIR origin");
-        let interface = PublicSemanticInterface::close_from_local(
+        PublicSemanticInterface::close_from_local(
             LocalPublicInterface {
                 draft: self.draft.clone(),
+                ordered_call_descriptors: ordered
+                    .into_iter()
+                    .map(|descriptor| (origin.clone(), descriptor.clone()))
+                    .collect(),
                 concrete_call_summaries: vec![ConcreteCallSummaryRecord {
                     origin: origin.clone(),
                     summary,
@@ -299,7 +330,65 @@ impl ImportedCallFixture {
             &SourceProviderDependencySet::default(),
             &self.donor.packages,
         )
-        .expect("donor summary should pass public interface admission");
+        .expect("donor summary should pass public interface admission")
+    }
+
+    fn lower_from_donor_interface(
+        &self,
+        relay_source: &str,
+        ordered: Option<
+            &Arc<crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor>,
+        >,
+        interface: PublicSemanticInterface,
+        origin: &crate::compiler_frontend::semantic_identity::OriginFunctionId,
+    ) -> PreparedHirFixture {
+        let interface = if let Some(ordered) = ordered {
+            let facade_origin = fixture_module_origin("facade/@mod.moth", ModuleRootRole::Normal);
+            let bindings = interface
+                .export_bindings
+                .iter()
+                .map(|binding| {
+                    ExportBinding::new(
+                        facade_origin.clone(),
+                        binding.route().clone(),
+                        binding.public_name().to_owned(),
+                        binding.origin().clone(),
+                    )
+                })
+                .collect();
+            let dependencies = SourceProviderDependencySet::new(vec![SourceProviderDependency {
+                kind: ProviderDependencyKind::Authored {
+                    shell: DependencyShellId::new(SourceId::from_index(0), 0),
+                    route: PublicExportRoute::ROOT,
+                },
+                interface: &interface,
+            }])
+            .unwrap();
+            let facade = PublicSemanticInterface::close_from_local(
+                LocalPublicInterface {
+                    draft: PublicInterfaceDraft {
+                        module_origin: facade_origin,
+                        export_bindings: bindings,
+                        export_diagnostic_provenance: Vec::new(),
+                        binding_exports: Vec::new(),
+                        declarations: Vec::new(),
+                        reusable_evidence: Vec::new(),
+                    },
+                    concrete_call_summaries: Vec::new(),
+                    ordered_call_descriptors: Vec::new(),
+                },
+                &dependencies,
+                &self.donor.packages,
+            )
+            .expect("facade closes over the selected provider");
+            assert!(Arc::ptr_eq(
+                facade.ordered_call_descriptor(origin).unwrap(),
+                ordered
+            ));
+            facade
+        } else {
+            interface
+        };
         let parsed =
             parse_single_file_with_interface(relay_source, SingleFileInterface::Relay(&interface))
                 .unwrap_or_else(|failure| {

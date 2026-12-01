@@ -583,6 +583,7 @@ fn changing_only_the_public_route_keeps_origin_but_changes_interface_identity() 
             declarations: Vec::new(),
             reusable_evidence: Vec::new(),
             concrete_call_summaries: Vec::new(),
+            ordered_call_descriptors: Vec::new(),
         }
     };
     assert_ne!(
@@ -632,6 +633,7 @@ fn provider_reexport_preserves_alias_and_provider_provenance() {
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     let provider_dependencies = SourceProviderDependencySet::new(vec![SourceProviderDependency {
         kind: crate::compiler_frontend::public_interface::ProviderDependencyKind::Authored {
@@ -876,6 +878,7 @@ fn two_publishing_hops_keep_original_origins_and_authored_provenance() {
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     let provider_dependencies = SourceProviderDependencySet::new(vec![SourceProviderDependency {
         kind: crate::compiler_frontend::public_interface::ProviderDependencyKind::Authored {
@@ -974,6 +977,7 @@ fn two_publishing_hops_keep_original_origins_and_authored_provenance() {
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
 
     // Second publishing facade: republishes the first publisher's `inner` surface at
@@ -1145,6 +1149,7 @@ fn binding_backed_reexport_preserves_canonical_identity_and_route() {
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     let provider_dependencies = SourceProviderDependencySet::new(vec![SourceProviderDependency {
         kind: crate::compiler_frontend::public_interface::ProviderDependencyKind::Authored {

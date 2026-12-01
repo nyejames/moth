@@ -246,6 +246,20 @@ impl HirModuleLinkFacts {
             .collect()
     }
 
+    /// Borrow the target identity while visiting owners of its executable calls.
+    pub(crate) fn direct_generated_callers<'a>(
+        &'a self,
+        identity: &'a GeneratedFunctionIdentity,
+    ) -> impl Iterator<Item = FunctionId> + 'a {
+        self.blocks.iter().filter_map(move |block| {
+            block
+                .direct_facts
+                .direct_generated_calls
+                .contains(identity)
+                .then_some(block.function_id)
+        })
+    }
+
     /// Return retained non-external targets in block order, without an intermediate call list.
     pub(crate) fn direct_call_targets(&self) -> impl Iterator<Item = CallTarget> + '_ {
         self.direct_call_edges().map(|(_, target)| target)

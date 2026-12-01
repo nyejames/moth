@@ -658,6 +658,28 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         }
 
         for summary in &interface.concrete_call_summaries {
+            let incoming_descriptor = interface.ordered_call_descriptor(&summary.origin);
+            if self
+                .environment
+                .imported_call_summaries_by_origin
+                .contains_key(&summary.origin)
+            {
+                if self
+                    .environment
+                    .imported_ordered_descriptors
+                    .get(&summary.origin)
+                    != incoming_descriptor
+                {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::HeaderParsing,
+                        format!("provider ordered descriptor {:?} disagrees across dependency providers", summary.origin),
+                    ).into());
+                }
+            } else if let Some(descriptor) = incoming_descriptor {
+                self.environment
+                    .imported_ordered_descriptors
+                    .insert(summary.origin.clone(), descriptor.clone());
+            }
             insert_agreed(
                 &mut self.environment.imported_call_summaries_by_origin,
                 summary.origin.clone(),

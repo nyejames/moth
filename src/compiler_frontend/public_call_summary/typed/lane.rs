@@ -14,9 +14,14 @@ use super::{
     PermissionRequirement, PortId, Post, ReachKind, SupportId, TypedCallAllocationFacts,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::external_packages::CallTarget;
+use crate::compiler_frontend::hir::ids::FunctionId;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{
     FrontendCounter, add_frontend_counter, increment_frontend_counter,
+};
+use crate::compiler_frontend::semantic_identity::{
+    GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
 };
 #[cfg(feature = "detailed_timers")]
 use crate::timing::{PipelineTimingGuardAttributed, TimingContext, TimingMetric};
@@ -31,6 +36,9 @@ use std::sync::{Arc, Weak};
 #[cfg(test)]
 #[path = "tests/lane_normalisation.rs"]
 mod normalisation_tests;
+#[cfg(test)]
+#[path = "tests/ordered_factors.rs"]
+mod ordered_tests;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Component {
@@ -122,28 +130,7 @@ impl Product {
     }
 
     fn contains(&self, lower: &Self) -> bool {
-        let mut upper = self.components().iter().peekable();
-        let preserve = Post::default();
-        for component in lower.components() {
-            while upper
-                .peek()
-                .is_some_and(|next| next.support < component.support)
-            {
-                let next = upper.next().expect("peeked support");
-                if next.alternatives.binary_search(&preserve).is_err() {
-                    return false;
-                }
-            }
-            let Some(next) = upper.next_if(|next| next.support == component.support) else {
-                return false;
-            };
-            // A whole post is the unit of containment, including each opaque
-            // destination's source certificate.
-            if !sorted_subset(&component.alternatives, &next.alternatives) {
-                return false;
-            }
-        }
-        upper.all(|next| next.alternatives.binary_search(&preserve).is_ok())
+        contains_components(self.components().iter(), lower.components().iter())
     }
 
     pub(crate) fn merge_independent(&self, other: &Self) -> Self {
@@ -213,6 +200,30 @@ impl Product {
     }
 }
 
+fn contains_components<'a>(
+    upper: impl Iterator<Item = &'a Component>,
+    lower: impl Iterator<Item = &'a Component>,
+) -> bool {
+    let mut upper = upper.peekable();
+    let preserve = Post::default();
+    for component in lower {
+        while let Some(next) = upper.next_if(|next| next.support < component.support) {
+            if next.alternatives.binary_search(&preserve).is_err() {
+                return false;
+            }
+        }
+        let Some(next) = upper.next_if(|next| next.support == component.support) else {
+            return false;
+        };
+        // Whole alternatives, including their destination-scoped opaque
+        // certificates, are the unit of snapshot containment.
+        if !sorted_subset(&component.alternatives, &next.alternatives) {
+            return false;
+        }
+    }
+    upper.all(|next| next.alternatives.binary_search(&preserve).is_ok())
+}
+
 fn join_alternatives(left: &[Post], right: &[Post]) -> Vec<Post> {
     let mut alternatives = Vec::with_capacity(left.len().max(right.len()));
     let mut left = left.iter().peekable();
@@ -241,6 +252,72 @@ fn with_preserve(component: &Component) -> Component {
     component
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum OrderedProvider {
+    Local(FunctionId),
+    Public(OriginFunctionId),
+    Private(ModulePrivateExecutableIdentity),
+    Generated(GeneratedFunctionIdentity),
+}
+
+impl OrderedProvider {
+    pub(crate) fn matches_target(&self, target: &CallTarget) -> bool {
+        match (self, target) {
+            (Self::Local(expected), CallTarget::Local(target)) => expected == target,
+            (Self::Public(expected), CallTarget::CrossModule(target)) => expected == target,
+            (Self::Private(expected), CallTarget::ModulePrivate(target)) => expected == target,
+            (Self::Generated(expected), CallTarget::Generated(target)) => {
+                expected == target.as_ref()
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Provider-owned structural publication. Comparisons are canonical;
+/// admission checks custody separately with `Arc::ptr_eq`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct OrderedDescriptor {
+    pub provider: OrderedProvider,
+    /// Frozen coordinate schema, shared unchanged by the row's stable remaps.
+    pub ports: Box<[EntryPort]>,
+    pub support_count: usize,
+    pub streams: Box<[OrderedStream]>,
+    /// Exact named scalar cells on the remaining, independent snapshot supports.
+    pub snapshot_cells: Box<[(SupportId, PortId)]>,
+    /// Owner of each independent literal result, in declared slot order.
+    pub result_supports: Box<[SupportId]>,
+    /// Exact helper revisions for structural rebuild, compared by the index owner.
+    pub helpers: Box<[Arc<()>]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct OrderedStream {
+    pub support: SupportId,
+    /// Independent scalar replacements of named entry edges, in source order.
+    /// Positions are implicit; repeated routes are distinct edits.
+    pub steps: Box<[PortId]>,
+    pub permissions: Box<[PermissionRequirement]>,
+}
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct OrderedFactor {
+    pub descriptor: Arc<OrderedDescriptor>,
+    pub stream: usize,
+}
+
+impl OrderedFactor {
+    pub(crate) fn stream(&self) -> &OrderedStream {
+        &self.descriptor.streams[self.stream]
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ReturningFactor<'a> {
+    Snapshot(&'a Product),
+    Ordered(&'a OrderedFactor),
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Lane {
     #[default]
@@ -249,6 +326,7 @@ pub(crate) enum Lane {
     Decision(Arc<Decision>),
     Conjunction(Conjunction),
     ReachPrefix(Arc<ReachPrefix>),
+    Ordered(Arc<OrderedFactor>),
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone)]
@@ -266,6 +344,13 @@ impl Decision {
         (self.predicate, &self.no, &self.yes)
     }
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    assert!(size_of::<Lane>() == 24);
+    assert!(size_of::<Decision>() == 64);
+    assert!(size_of::<Product>() == 16);
+};
 
 /// A statement prefix can extend another prefix without copying its factors.
 /// Prefixes never carry posts and do not occur inside an ordinary decision.
@@ -364,6 +449,11 @@ impl Lane {
                         write!(graph, "R{product:?}").unwrap();
                     }
                 }
+                Lane::Ordered(factor) => {
+                    if let Some(graph) = graph {
+                        write!(graph, "O{:?}", factor.stream()).unwrap();
+                    }
+                }
                 Lane::Decision(decision) => {
                     let next_id = seen.len();
                     let id = *seen.entry(Arc::as_ptr(decision)).or_insert(next_id);
@@ -450,7 +540,9 @@ impl Lane {
                         &test.no
                     };
                 }
-                Self::Conjunction(_) | Self::ReachPrefix(_) => unreachable!("flat decision"),
+                Self::Conjunction(_) | Self::ReachPrefix(_) | Self::Ordered(_) => {
+                    unreachable!("flat snapshot decision")
+                }
             }
         }
     }
@@ -496,7 +588,7 @@ impl Lane {
     pub(crate) fn structural_reach(&self) -> Option<bool> {
         match self {
             Self::Bottom => Some(false),
-            Self::Returning(_) => Some(true),
+            Self::Returning(_) | Self::Ordered(_) => Some(true),
             Self::Decision(test) => {
                 let no = test.no.structural_reach()?;
                 (test.yes.structural_reach()? == no).then_some(no)
@@ -547,7 +639,10 @@ impl Lane {
             return extent;
         }
         let mut extent = 0;
-        let _: Result<(), std::convert::Infallible> = self.visit_products(|_, product| {
+        let _: Result<(), std::convert::Infallible> = self.visit_returning_factors(|_, front| {
+            let ReturningFactor::Snapshot(product) = front else {
+                return Ok(());
+            };
             for slot in product
                 .components()
                 .iter()
@@ -573,10 +668,41 @@ impl Lane {
             if let [Self::Returning(product)] = leaves {
                 return visit(path, product);
             }
-            let product = Product::compose(leaves.iter().filter_map(|lane| lane.product()))
-                .expect("simultaneous products have disjoint supports");
+            let product = Product::compose(
+                leaves
+                    .iter()
+                    .map(|lane| lane.product().expect("snapshot-only compatible walk")),
+            )
+            .expect("simultaneous products have disjoint supports");
             visit(path, &product)
         })
+    }
+
+    /// Advance original factors as one feasible tuple without synthesizing a
+    /// joined decision or copying snapshot and ordered payloads.
+    pub(crate) fn visit_compatible_factors<'lane, E>(
+        congruence: &ProjectionCongruence,
+        factors: impl IntoIterator<Item = &'lane Self>,
+        observe: impl FnMut(Predicate) -> Result<Option<bool>, E>,
+        mut visit: impl FnMut(&[Literal], &[ReturningFactor<'lane>]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut fronts = Vec::new();
+        Self::visit_compatible_leaves(congruence, factors, observe, |path, leaves| {
+            if let [lane] = leaves {
+                return visit(path, &[lane.returning_factor()]);
+            }
+            fronts.clear();
+            fronts.extend(leaves.iter().map(|lane| lane.returning_factor()));
+            visit(path, &fronts)
+        })
+    }
+
+    fn returning_factor(&self) -> ReturningFactor<'_> {
+        match self {
+            Self::Returning(product) => ReturningFactor::Snapshot(product),
+            Self::Ordered(factor) => ReturningFactor::Ordered(factor),
+            _ => unreachable!("returning lane front"),
+        }
     }
 
     /// Visit the feasible returning paths of borrowed factors without joining their posts.
@@ -632,7 +758,7 @@ impl Lane {
         };
         match self {
             Self::Bottom => Ok(()),
-            Self::Returning(_) => visit(path, &[self]),
+            Self::Returning(_) | Self::Ordered(_) => visit(path, &[self]),
             Self::Decision(test) => {
                 let observation = observe(test.predicate)?;
                 let implied = facts.meaning(test.predicate);
@@ -659,6 +785,15 @@ impl Lane {
     pub(crate) fn union(&self, other: &Self) -> Self {
         if self.is_conjunction() || other.is_conjunction() {
             return self.union_conjunction(other);
+        }
+        match (self, other) {
+            (Self::Ordered(_), Self::Bottom) => return self.clone(),
+            (Self::Bottom, Self::Ordered(_)) => return other.clone(),
+            (Self::Ordered(_), Self::Ordered(_)) if self == other => return self.clone(),
+            (Self::Ordered(_), _) | (_, Self::Ordered(_)) => {
+                panic!("cannot widen a frozen ordered factor")
+            }
+            _ => {}
         }
         #[cfg(test)]
         if normalisation_tests::use_legacy_walk() {
@@ -786,7 +921,7 @@ impl Lane {
     fn invert_reach(&self) -> Self {
         match self {
             Self::Bottom => Self::Returning(Product::default()),
-            Self::Returning(_) => Self::Bottom,
+            Self::Returning(_) | Self::Ordered(_) => Self::Bottom,
             Self::Decision(test) => Self::Decision(Arc::new(Decision {
                 predicate: test.predicate,
                 no: test.no.invert_reach(),
@@ -796,17 +931,27 @@ impl Lane {
         }
     }
 
-    /// Substitution can connect previously independent factors. Install their
-    /// simultaneous rows under the same coherent, ordered guard path.
+    /// Build a snapshot-only joint decision. Mixed transfers must use
+    /// `visit_compatible_factors` without flattening away their streams.
     pub(crate) fn compose_joint(lanes: &[&Self]) -> Self {
         if let [lane] = lanes
             && !lane.is_conjunction()
         {
+            assert!(
+                !matches!(lane, Self::Ordered(_)),
+                "snapshot-only joint composition"
+            );
             return (*lane).clone();
         }
         let mut factors = Vec::new();
         for lane in lanes {
-            lane.visit_factors(|factor| factors.push(factor));
+            lane.visit_factors(|factor| {
+                assert!(
+                    !matches!(factor, Self::Ordered(_)),
+                    "snapshot-only joint composition"
+                );
+                factors.push(factor);
+            });
         }
         DecisionCursor::new(factors)
             .compose(&mut Vec::new(), &mut BTreeSet::new())
@@ -815,15 +960,45 @@ impl Lane {
 
     /// Metadata can inspect borrowed local leaves without constructing joint
     /// rows or traversing all their returning paths.
-    pub(crate) fn visit_products<'lane, E>(
+    pub(crate) fn visit_returning_factors<'lane, E>(
         &'lane self,
-        mut visit: impl FnMut(bool, &'lane Product) -> Result<(), E>,
+        mut visit: impl FnMut(bool, ReturningFactor<'lane>) -> Result<(), E>,
     ) -> Result<(), E> {
         self.visit_nodes(
             &mut visit,
             |_, _| Ok(()),
-            |visit, guarded, product| visit(guarded, product),
+            |visit, guarded, front| visit(guarded, front),
         )
+    }
+
+    /// An admitted outcome can carry ordered effects only at its factor level.
+    pub(crate) fn contains_ordered(&self) -> bool {
+        self.factors()
+            .iter()
+            .any(|lane| matches!(lane, Self::Ordered(_)))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn visit_products<'lane, E>(
+        &'lane self,
+        mut visit: impl FnMut(bool, &'lane Product) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.visit_returning_factors(|guarded, front| match front {
+            ReturningFactor::Snapshot(product) => visit(guarded, product),
+            ReturningFactor::Ordered(_) => panic!("snapshot-only metadata walk"),
+        })
+    }
+
+    /// Visit each physical decision node once, without evaluating guards or posts.
+    pub(crate) fn visit_guard_predicates(&self, mut visit: impl FnMut(Predicate)) {
+        let _: Result<(), std::convert::Infallible> = self.visit_nodes(
+            &mut visit,
+            |visit, predicate| {
+                visit(predicate);
+                Ok(())
+            },
+            |_, _, _| Ok(()),
+        );
     }
 
     pub(crate) fn visit_entry_ports(&self, mut visit: impl FnMut(PortId)) {
@@ -833,13 +1008,27 @@ impl Lane {
                 test.visit_ports(visit);
                 Ok(())
             },
-            |visit, _, product| {
-                for post in product
-                    .components()
-                    .iter()
-                    .flat_map(|component| &component.alternatives)
-                {
-                    post.visit_entry_ports(true, visit);
+            |visit, _, front| {
+                match front {
+                    ReturningFactor::Snapshot(product) => {
+                        for post in product
+                            .components()
+                            .iter()
+                            .flat_map(|component| &component.alternatives)
+                        {
+                            post.visit_entry_ports(true, visit);
+                        }
+                    }
+                    ReturningFactor::Ordered(factor) => {
+                        for &port in &*factor.stream().steps {
+                            if let super::EntryPort::Edge(holder, _) =
+                                factor.descriptor.ports[port.0 as usize]
+                            {
+                                visit(holder);
+                            }
+                            visit(port);
+                        }
+                    }
                 }
                 Ok(())
             },
@@ -849,14 +1038,7 @@ impl Lane {
     #[cfg(test)]
     pub(crate) fn decision_count(&self) -> usize {
         let mut count = 0;
-        let _: Result<(), std::convert::Infallible> = self.visit_nodes(
-            &mut count,
-            |count, _| {
-                *count += 1;
-                Ok(())
-            },
-            |_, _, _| Ok(()),
-        );
+        self.visit_guard_predicates(|_| count += 1);
         count
     }
 
@@ -864,7 +1046,7 @@ impl Lane {
         &'lane self,
         state: &mut S,
         mut test: impl FnMut(&mut S, Predicate) -> Result<(), E>,
-        mut leaf: impl FnMut(&mut S, bool, &'lane Product) -> Result<(), E>,
+        mut leaf: impl FnMut(&mut S, bool, ReturningFactor<'lane>) -> Result<(), E>,
     ) -> Result<(), E> {
         #[derive(Default)]
         struct Seen {
@@ -879,11 +1061,13 @@ impl Lane {
             seen: &mut Seen,
             state: &mut S,
             test: &mut impl FnMut(&mut S, Predicate) -> Result<(), E>,
-            leaf: &mut impl FnMut(&mut S, bool, &'lane Product) -> Result<(), E>,
+            leaf: &mut impl FnMut(&mut S, bool, ReturningFactor<'lane>) -> Result<(), E>,
         ) -> Result<(), E> {
             match lane {
                 Lane::Bottom => Ok(()),
-                Lane::Returning(product) => leaf(state, guarded, product),
+                Lane::Returning(_) | Lane::Ordered(_) => {
+                    leaf(state, guarded, lane.returning_factor())
+                }
                 Lane::Decision(decision) => {
                     if seen.decisions.insert(Arc::as_ptr(decision)) {
                         test(state, decision.predicate)?;
@@ -912,7 +1096,7 @@ impl Lane {
 
         match self {
             Self::Bottom => Ok(()),
-            Self::Returning(product) => leaf(state, false, product),
+            Self::Returning(_) | Self::Ordered(_) => leaf(state, false, self.returning_factor()),
             _ => walk(
                 self,
                 false,
@@ -994,6 +1178,13 @@ impl Lane {
                             .cloned()
                             .collect(),
                     )))
+                }
+            }
+            Self::Ordered(factor) => {
+                if supports.binary_search(&factor.stream().support).is_ok() {
+                    Some(self.clone())
+                } else {
+                    Some(Self::Returning(Product::default()))
                 }
             }
             Self::Decision(test) => {
@@ -1635,7 +1826,9 @@ fn finish_sharing(root: &Arc<Decision>, work: &mut SnapshotWork) -> (Lane, usize
             Lane::Decision(_) => {
                 FinishedChild::Decision(finished.expect("finished decision child").id)
             }
-            Lane::ReachPrefix(_) | Lane::Conjunction(_) => unreachable!("flat snapshot lane"),
+            Lane::ReachPrefix(_) | Lane::Conjunction(_) | Lane::Ordered(_) => {
+                unreachable!("flat snapshot lane")
+            }
         }
     }
 
@@ -2038,8 +2231,12 @@ impl<'lane> DecisionCursor<'lane> {
             return Some(Lane::Bottom);
         }
         let Some(test) = self.head() else {
-            return Product::compose(self.lanes.iter().filter_map(|lane| lane.product()))
-                .map(Lane::Returning);
+            return Product::compose(
+                self.lanes
+                    .iter()
+                    .map(|lane| lane.product().expect("snapshot-only joint composition")),
+            )
+            .map(Lane::Returning);
         };
         if let Some(yes) = GuardFacts::under(path).meaning(test) {
             return self.in_arm(test, yes, |arm| arm.compose(path, shared));
@@ -2183,12 +2380,32 @@ pub(super) fn align_factors(
                 }
                 Ok(())
             },
-            |(own, routes), _, product| {
-                if ports.is_some() {
-                    for component in product.components() {
-                        own(FactorKey::Support(component.support));
-                        for post in &component.alternatives {
-                            visit_post(own, routes, post);
+            |(own, routes), _, front| {
+                if let Some(ports) = ports {
+                    match front {
+                        ReturningFactor::Snapshot(product) => {
+                            for component in product.components() {
+                                own(FactorKey::Support(component.support));
+                                for post in &component.alternatives {
+                                    visit_post(own, routes, post);
+                                }
+                            }
+                        }
+                        ReturningFactor::Ordered(factor) => {
+                            let stream = factor.stream();
+                            own(FactorKey::Support(stream.support));
+                            for &port in stream.steps.iter() {
+                                visit_port(port, own);
+                                if let Some(EntryPort::Edge(holder, selector)) =
+                                    ports.get(port.0 as usize)
+                                {
+                                    routes.holders.insert(*holder);
+                                    own(FactorKey::Location(OutputPort::Cell(CellPort::Edge(
+                                        ObjectRef::Entry(*holder),
+                                        *selector,
+                                    ))));
+                                }
+                            }
                         }
                     }
                 }
@@ -2288,10 +2505,83 @@ fn contains_factored(
     let mut path = Vec::new();
     groups.iter().all(|group| {
         let (lower, upper) = group.split_at(sides(group));
+        if group
+            .iter()
+            .any(|&index| matches!(factors[index], Lane::Ordered(_)))
+        {
+            return contains_ordered_group(members(group), lower.len(), congruence);
+        }
         compose(upper)
             .zip(compose(lower))
             .is_some_and(|(upper, lower)| lane_contains(&upper, &lower, congruence, &mut path))
     })
+}
+
+fn contains_ordered_group(
+    mut cursor: DecisionCursor<'_>,
+    lower_count: usize,
+    congruence: &ProjectionCongruence,
+) -> bool {
+    fn collect<'a>(fronts: &[&'a Lane], components: &mut Vec<&'a Component>) -> bool {
+        components.clear();
+        for &lane in fronts {
+            if matches!(lane, Lane::Bottom) {
+                return false;
+            }
+            if let ReturningFactor::Snapshot(product) = lane.returning_factor() {
+                components.extend(product.components());
+            }
+        }
+        components.sort_unstable_by_key(|component| component.support);
+        true
+    }
+
+    fn streams<'a>(fronts: &[&'a Lane]) -> impl Iterator<Item = &'a OrderedFactor> {
+        fronts.iter().filter_map(|&lane| match lane {
+            Lane::Ordered(factor) => Some(factor.as_ref()),
+            _ => None,
+        })
+    }
+
+    fn sorted_streams<'a>(fronts: &[&'a Lane]) -> Vec<&'a OrderedFactor> {
+        let mut ordered: Vec<_> = streams(fronts).collect();
+        ordered.sort_unstable_by_key(|factor| factor.stream().support);
+        ordered
+    }
+
+    // Ordered streams are fixed fronts, independent of the cursor's tests.
+    // Most transfers list them in the same order; only reconcile orientation
+    // if the factor lists differ.
+    let (lower, upper) = cursor.lanes.split_at(lower_count);
+    if !streams(lower).eq(streams(upper)) && sorted_streams(lower) != sorted_streams(upper) {
+        return false;
+    }
+
+    let mut upper_components = Vec::new();
+    let mut lower_components = Vec::new();
+    cursor
+        .walk(
+            congruence,
+            lower_count,
+            &mut Vec::new(),
+            &mut |_| Ok(None),
+            &mut |_, fronts, _| {
+                #[cfg(feature = "benchmark_counters")]
+                increment_frontend_counter(FrontendCounter::BorrowOrderedContainmentBranches);
+                let (lower, upper) = fronts.split_at(lower_count);
+                if !collect(upper, &mut upper_components) {
+                    return Err(());
+                }
+                collect(lower, &mut lower_components);
+                contains_components(
+                    upper_components.iter().copied(),
+                    lower_components.iter().copied(),
+                )
+                .then_some(())
+                .ok_or(())
+            },
+        )
+        .is_ok()
 }
 
 fn permission_covers<'a>(

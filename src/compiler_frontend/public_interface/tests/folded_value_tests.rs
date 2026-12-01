@@ -1179,6 +1179,7 @@ fn provider_with_nested_graph(
         declarations,
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 

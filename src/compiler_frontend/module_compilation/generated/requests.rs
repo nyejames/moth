@@ -264,6 +264,7 @@ pub(crate) fn install_generated_request_contracts<'a>(
                 local_path: request.instance_path,
             },
             summary,
+            ordered_descriptor: None,
             return_contract,
         };
 

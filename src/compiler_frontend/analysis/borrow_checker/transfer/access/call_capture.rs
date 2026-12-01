@@ -46,6 +46,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use typed::lane::ReturningFactor;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) enum BoundaryChoice {
@@ -662,7 +663,12 @@ pub(super) fn with_call_match<R>(
     let mut needs_layout = false;
     let mut retained = BTreeMap::new();
     if !reach_only {
-        lane.visit_products(|guarded, product| {
+        lane.visit_returning_factors(|guarded, front| {
+            let ReturningFactor::Snapshot(product) = front else {
+                // A scalar stream captures predecessor cells, not a retained
+                // object, result view or reachable graph.
+                return Ok(());
+            };
             for component in selected_components(product, selection) {
                 let isolate_results = !sparse && (component.alternatives.len() > 1 || guarded);
                 for post in &component.alternatives {

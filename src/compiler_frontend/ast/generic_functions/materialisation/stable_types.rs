@@ -304,7 +304,7 @@ impl StableNominalBinding {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) enum StableFunctionTarget {
     Imported(OriginFunctionId),
     Generated(GeneratedFunctionIdentity),

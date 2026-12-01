@@ -39,11 +39,13 @@ use crate::compiler_frontend::public_call_summary::CallField;
 use crate::compiler_frontend::public_call_summary::typed::{
     EntryPort, PortId, SupportId,
     guard::{Predicate, ProjectionCongruence},
+    lane::OrderedDescriptor,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A HIR revision owns these coordinates. Published contracts use the typed
 /// ports, not the local, operation or block IDs of the producer.
@@ -64,7 +66,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct SparseFunction
     pub(super) operations_by_support: BTreeMap<(SupportId, BlockId), Box<[usize]>>,
     pub(super) call_components: BTreeMap<(SupportId, BlockId), BTreeMap<usize, Vec<SupportId>>>,
     pub(super) reach_supports: BTreeMap<OrderKey, SupportId>,
-    pub(super) linear: Option<LinearReplay>,
+    pub(super) replay: SparseReplayPlan,
     #[cfg(test)]
     pub(super) conditional_supports: BTreeSet<SupportId>,
     #[cfg(test)]
@@ -92,6 +94,22 @@ pub(super) struct LinearReplay {
     pub(super) projected_calls: BTreeMap<usize, Rc<[SupportId]>>,
     pub(super) pure: BTreeSet<SupportId>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum SparseReplayPlan {
+    Ordinary,
+    Linear(LinearReplay),
+    Ordered(Rc<OrderedReplay>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct OrderedReplay {
+    pub(super) linear: Option<LinearReplay>,
+    pub(super) descriptor: Arc<OrderedDescriptor>,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<SparseReplayPlan>() == size_of::<Option<LinearReplay>>());
 
 /// Transfer coordinates are unchanged when a callee's structural envelope widens.
 #[derive(Debug)]
@@ -684,6 +702,12 @@ impl<'a> Snapshot<'a> {
         let &(site, input) = definitions[..end].last()?;
         (site.operation.0 == before.0 && site.successor.is_none())
             .then_some(ReachingDefinition::Input(site, input))
+    }
+
+    pub(super) fn uses_entry_binding(&self, local: LocalId, before: IndexedSite) -> bool {
+        self.definitions
+            .get(&local)
+            .is_none_or(|definitions| Self::statement_writer(definitions, before).is_none())
     }
 
     /// A local continues backwards only through block entries not masked by a
@@ -1310,6 +1334,36 @@ impl SparseFunction {
             .any(|&id| remap.get(id) != Some(id))
     }
 
+    pub(super) fn linear(&self) -> Option<&LinearReplay> {
+        match &self.replay {
+            SparseReplayPlan::Ordinary => None,
+            SparseReplayPlan::Linear(linear) => Some(linear),
+            SparseReplayPlan::Ordered(ordered) => ordered.linear.as_ref(),
+        }
+    }
+
+    pub(in super::super) fn ordered_descriptor(&self) -> Option<&Arc<OrderedDescriptor>> {
+        match &self.replay {
+            SparseReplayPlan::Ordered(ordered) => Some(&ordered.descriptor),
+            _ => None,
+        }
+    }
+
+    pub(in super::super) fn retain_ordered_revision(&mut self, previous: &Self) {
+        if let (SparseReplayPlan::Ordered(before), SparseReplayPlan::Ordered(after)) =
+            (&previous.replay, &self.replay)
+            && before == after
+            && before
+                .descriptor
+                .helpers
+                .iter()
+                .zip(&after.descriptor.helpers)
+                .all(|(before, after)| Arc::ptr_eq(before, after))
+        {
+            self.replay = SparseReplayPlan::Ordered(Rc::clone(before));
+        }
+    }
+
     pub(in super::super) fn same_canonical_schema(&self, other: &Self) -> bool {
         fn sites<'a, T>(
             index: &SparseFunction,
@@ -1336,7 +1390,7 @@ impl SparseFunction {
             && self.callees() == other.callees()
             && self.call_routes == other.call_routes
             && self.reach_supports == other.reach_supports
-            && self.linear == other.linear
+            && self.replay == other.replay
             && self.total == other.total
             && self.dependencies_acyclic == other.dependencies_acyclic
             && self.structural_call_reach == other.structural_call_reach
@@ -1471,27 +1525,33 @@ impl SparseFunction {
             }
             builder.collect_roots();
             builder.collect_stores();
-            let index = builder.finish(Rc::clone(transfer), dependencies_acyclic);
+            let mut index = builder.finish(Rc::clone(transfer), dependencies_acyclic);
             let id = snapshot.function.id;
             let entry = indices.entry(id);
             let previous = match &entry {
                 Entry::Occupied(entry) => Some(entry.get()),
                 Entry::Vacant(_) => None,
             };
+            if let Some(previous) = previous {
+                index.retain_ordered_revision(previous);
+            }
             #[cfg(test)]
-            let index = {
-                let mut index = index;
+            {
                 // Work evidence includes previous builds, not just the final reduced graph.
                 index.counts += previous.map_or(snapshot.counts, |old| old.counts);
-                index
-            };
+            }
             let changed = previous.is_none_or(|old| {
                 old.envelope != index.envelope
                     || old.boundary_sources != index.boundary_sources
                     || old.observations != index.observations
                     // Callers project result rows by the callee's exact support ordinal.
                     || old.result_supports != index.result_supports
-                    || old.linear != index.linear
+                    || old.replay != index.replay
+                    || match (old.ordered_descriptor(), index.ordered_descriptor()) {
+                        (None, None) => false,
+                        (Some(before), Some(after)) => !Arc::ptr_eq(before, after),
+                        _ => true,
+                    }
                     || old.total != index.total
                     || old.dependencies_acyclic != index.dependencies_acyclic
             });

@@ -42,6 +42,8 @@ use crate::compiler_frontend::hir::module::HirChoice;
 use crate::compiler_frontend::hir::statements::CallOperandSiteId;
 use crate::compiler_frontend::hir::structs::HirStruct;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
+#[cfg(feature = "benchmark_counters")]
+use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_call_summary::typed::guard::{
     Guard, GuardFacts, Literal, ProjectionCongruence,
@@ -54,7 +56,7 @@ use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
@@ -1032,6 +1034,40 @@ pub(super) type PermissionSink<'a> =
 pub(super) struct SparseExecution<'a> {
     pub entry: Option<&'a ReplayEntry<'a>>,
     pub permissions: Option<&'a PermissionEntries>,
+    pub ordered: Option<&'a OrderedCapture<'a>>,
+}
+
+/// Qualified-only scratch. The normal assignment's permission sink supplies
+/// the resolved predecessor coordinate at each executed statement.
+pub(super) struct OrderedCapture<'a> {
+    pub positions: &'a [usize],
+    pub steps: &'a [PortId],
+    pub visited: Cell<usize>,
+}
+
+impl OrderedCapture<'_> {
+    fn record(
+        &self,
+        diagnostics: &BorrowDiagnostics<'_>,
+        position: usize,
+        targets: &BTreeSet<PermissionTarget>,
+    ) -> Result<(), BorrowCheckError> {
+        #[cfg(feature = "benchmark_counters")]
+        add_frontend_counter(FrontendCounter::BorrowOrderedExtractionStages, 1);
+        let next = self.visited.get();
+        if self.positions.get(next) != Some(&position)
+            || targets.len() != 1
+            || !targets.contains(&PermissionTarget::Cell(self.steps[next]))
+        {
+            return Err(diagnostics.internal_error(
+                "Certified scalar store disagrees with executed predecessor authority",
+            ));
+        }
+        self.visited.set(next + 1);
+        #[cfg(feature = "benchmark_counters")]
+        add_frontend_counter(FrontendCounter::BorrowOrderedExtractionSteps, 1);
+        Ok(())
+    }
 }
 
 #[inline]
@@ -1184,6 +1220,7 @@ pub(super) fn transfer_sparse_block<R: ReplayCondition>(
     entry: R::Entry<'_>,
     permission_entries: Option<&PermissionEntries>,
     permissions: &mut SparsePermissions,
+    ordered: Option<&OrderedCapture<'_>>,
 ) -> Result<InlineVec<(ReplayState<R>, InvokeTransfer)>, BorrowCheckError> {
     if view.scheduled_positions.is_empty() && view.structural_calls.is_empty() {
         let positions = view
@@ -1199,6 +1236,7 @@ pub(super) fn transfer_sparse_block<R: ReplayCondition>(
             entry,
             permission_entries,
             permissions,
+            ordered,
             positions,
         );
     }
@@ -1226,6 +1264,7 @@ pub(super) fn transfer_sparse_block<R: ReplayCondition>(
         entry,
         permission_entries,
         permissions,
+        ordered,
         positions,
     )
 }
@@ -1240,6 +1279,7 @@ fn transfer_sparse_positions<R: ReplayCondition>(
     entry: R::Entry<'_>,
     permission_entries: Option<&PermissionEntries>,
     permissions: &mut SparsePermissions,
+    ordered: Option<&OrderedCapture<'_>>,
     positions: impl Iterator<Item = (usize, bool)>,
 ) -> Result<InlineVec<(ReplayState<R>, InvokeTransfer)>, BorrowCheckError> {
     assert_eq!(block.statements.len(), view.statement_orders.len());
@@ -1279,6 +1319,9 @@ fn transfer_sparse_positions<R: ReplayCondition>(
             transfer.event_entry = projection;
             transfer.permissions = permission_entries.map(|entries| (entries, &mut targets));
             transfer_statement_operation(&mut transfer, statement)?;
+            if let Some(ordered) = ordered {
+                ordered.record(&context.diagnostics, position, &targets)?;
+            }
             if view.replay.is_some() {
                 effects.record(projection, reach.event_reach(), targets, &mut stats)?;
             } else {

@@ -1005,6 +1005,7 @@ fn never_call_records_the_never_contract_for_an_imported_target() {
     ast.imported_functions_by_local_path.insert(
         exit_path,
         AstImportedFunctionContract {
+            ordered_descriptor: None,
             target: SourceFunctionTarget::Imported {
                 origin: origin.clone(),
                 local_path: exit_path,
@@ -1090,6 +1091,7 @@ fn never_call_records_the_never_contract_for_a_generated_target() {
     ast.imported_functions_by_local_path.insert(
         exit_path,
         AstImportedFunctionContract {
+            ordered_descriptor: None,
             target: SourceFunctionTarget::Generated {
                 identity: identity.clone(),
                 local_path: exit_path,

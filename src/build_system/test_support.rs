@@ -114,5 +114,6 @@ fn test_public_interface(module_index: usize) -> PublicSemanticInterface {
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }

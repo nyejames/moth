@@ -30,6 +30,7 @@ mod types;
 
 pub(crate) use error::BorrowCheckError;
 use metadata::BorrowMetadataCache;
+pub(crate) use return_alias::hir_call_allocation_layout;
 #[cfg(test)]
 pub(crate) use return_alias::{snapshot_quotient_for_test, with_snapshot_terms_for_test};
 #[cfg(feature = "detailed_timers")]
@@ -71,9 +72,95 @@ use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
+use crate::compiler_frontend::semantic_identity::GeneratedFunctionIdentity;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use rustc_hash::{FxHashMap, FxHashSet};
+
+/// Proof about a resolved materialised body, independent of the delivered
+/// call summary. Only an empty, unconditional ordinary void path qualifies.
+pub(crate) fn final_hir_void_helper(
+    module: &HirModule,
+    id: crate::compiler_frontend::hir::ids::FunctionId,
+) -> bool {
+    use crate::compiler_frontend::hir::terminators::HirTerminator;
+
+    let Some(function) = module.functions.iter().find(|function| function.id == id) else {
+        return false;
+    };
+    if !function
+        .return_contract
+        .ordinary()
+        .is_some_and(|returns| returns.success().is_empty() && returns.error().is_none())
+    {
+        return false;
+    }
+    let mut next = function.entry;
+    for _ in 0..module.blocks.len() {
+        let Some(block) = module.block(next) else {
+            return false;
+        };
+        if !block.statements.is_empty() {
+            return false;
+        }
+        match &block.terminator {
+            HirTerminator::Return(values) => return module.expressions.values(*values).is_empty(),
+            HirTerminator::Jump { target, args } if args.is_empty() => next = *target,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// A no-allocation prefilter for staging. The structural index proves typed
+/// routes, support closure and exact authority before freezing a descriptor.
+pub(crate) fn may_order_scalar(
+    module: &HirModule,
+    function: &crate::compiler_frontend::hir::functions::HirFunction,
+    entry: &crate::compiler_frontend::hir::blocks::HirBlock,
+    mut helper_proved: impl FnMut(&GeneratedFunctionIdentity) -> bool,
+) -> bool {
+    use crate::compiler_frontend::external_packages::CallTarget;
+    use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
+    use crate::compiler_frontend::hir::terminators::HirTerminator;
+
+    let HirTerminator::Return(values) = entry.terminator else {
+        return false;
+    };
+    if !function
+        .return_contract
+        .ordinary()
+        .is_some_and(|returns| returns.error().is_none())
+        || !module
+            .expressions
+            .values(values)
+            .iter()
+            .all(|&value| return_alias::independent_scalar_literal(&module.expressions, value))
+    {
+        return false;
+    }
+    let mut writes = 0;
+    for statement in &entry.statements {
+        match &statement.kind {
+            HirStatementKind::Write {
+                target: HirWriteTarget::AssignPlace(place),
+                value,
+            } if !place.projections.is_empty()
+                && function.params.contains(&place.root)
+                && return_alias::independent_scalar_literal(&module.expressions, *value) =>
+            {
+                writes += 1;
+            }
+            HirStatementKind::Call {
+                target: CallTarget::Generated(identity),
+                results,
+                ..
+            } if writes == 0 && results.is_empty() && helper_proved(identity) => {}
+            _ => return false,
+        }
+    }
+    writes >= 2
+}
 
 #[cfg(test)]
 pub(in crate::compiler_frontend) fn check_borrows(

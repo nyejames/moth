@@ -28,11 +28,32 @@ use crate::compiler_frontend::public_call_summary::typed::{
     CellPort, Coverage, EntryPort, ExportPort, ObjectRef, OpaqueDestination, OutputPort, PortId,
     ScalarSource, TypedCallAllocationFacts, ValueSource,
     guard::{IdentityKind, Predicate, ProjectionCongruence},
-    lane::Lane,
+    lane::{Lane, ReturningFactor},
 };
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallParameterAccess,
 };
+
+fn visit_selected_factors(
+    lane: &Lane,
+    congruence: &ProjectionCongruence,
+    observe: impl FnMut(Predicate) -> Result<Option<bool>, InfrastructureFailure>,
+    mut visit: impl FnMut(ReturningFactor<'_>),
+) -> Result<(), InfrastructureFailure> {
+    if lane.contains_ordered() {
+        Lane::visit_compatible_factors(congruence, [lane], observe, |_, fronts| {
+            for front in fronts {
+                visit(*front);
+            }
+            Ok(())
+        })
+    } else {
+        lane.visit_compatible(congruence, observe, |_, product| {
+            visit(ReturningFactor::Snapshot(product));
+            Ok(())
+        })
+    }
+}
 
 pub(super) fn typed_lane_has_opaque_stores(
     lane: &Lane,
@@ -47,7 +68,21 @@ pub(super) fn typed_lane_has_opaque_stores(
         }
     };
     let mut refused = false;
-    lane.visit_compatible(congruence, observe, |_, product| {
+    visit_selected_factors(lane, congruence, observe, |front| {
+        let product = match front {
+            ReturningFactor::Snapshot(product) => product,
+            ReturningFactor::Ordered(ordered) => {
+                refused |= ordered.stream().steps.iter().any(|port| {
+                    let EntryPort::Edge(holder, selector) =
+                        ordered.descriptor.ports[port.0 as usize]
+                    else {
+                        unreachable!("an admitted scalar stream names entry edges");
+                    };
+                    !represents_cell(&CellPort::Edge(ObjectRef::Entry(holder), selector))
+                });
+                return;
+            }
+        };
         refused |= product
             .components()
             .iter()
@@ -82,7 +117,6 @@ pub(super) fn typed_lane_has_opaque_stores(
                             },
                         })
             });
-        Ok(())
     })?;
     Ok(refused)
 }
@@ -170,6 +204,81 @@ fn typed_store_refusal_is_limited_to_selected_guard_and_outcome() {
             );
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn ordered_store_observer_refuses_only_reached_unrepresented_edges() {
+    use crate::compiler_frontend::hir::ids::FunctionId;
+    use crate::compiler_frontend::public_call_summary::typed::{
+        SupportId,
+        guard::Guard,
+        lane::{OrderedDescriptor, OrderedFactor, OrderedProvider, OrderedStream, Product},
+    };
+    use std::sync::Arc;
+
+    let holder = PortId(0);
+    let step = PortId(1);
+    let selector = CallField::Field(0);
+    let ports = [
+        EntryPort::Value {
+            parameter: 0,
+            path: Box::new([]),
+        },
+        EntryPort::Edge(holder, selector),
+    ];
+    let congruence = ProjectionCongruence::new(&ports);
+    let ordered = Lane::Ordered(Arc::new(OrderedFactor {
+        descriptor: Arc::new(OrderedDescriptor {
+            provider: OrderedProvider::Local(FunctionId(0)),
+            support_count: 1,
+            ports: ports.into(),
+            streams: Box::new([OrderedStream {
+                support: SupportId(0),
+                steps: Box::new([step, step]),
+                permissions: Box::new([]),
+            }]),
+            snapshot_cells: Box::new([]),
+            result_supports: Box::new([]),
+            helpers: Box::new([]),
+        }),
+        stream: 0,
+    }));
+    let writable = Predicate::Writable(holder);
+    let reach = Lane::guarded(Guard::new([(writable, true)]).unwrap(), Product::default());
+    let facts = TypedCallAllocationFacts {
+        success: Lane::compose_supports(vec![ordered, reach]),
+        support_count: 1,
+        error: Lane::Returning(Product::default()),
+        ..Default::default()
+    };
+    let cell = CellPort::Edge(ObjectRef::Entry(holder), selector);
+    for (error, truth, represented, expected) in [
+        (false, Some(true), false, true),
+        (false, Some(true), true, false),
+        (false, Some(false), false, false),
+        (false, None, false, true),
+        (true, Some(true), false, false),
+    ] {
+        assert_eq!(
+            typed_lane_has_opaque_stores(
+                facts.lane(error),
+                &congruence,
+                |_| Ok(truth),
+                |actual| {
+                    assert_eq!(actual, &cell);
+                    represented
+                }
+            )
+            .unwrap(),
+            expected
+        );
+    }
+    let reach_only = facts.success.project_components(&[], |_| true).unwrap();
+    assert!(
+        !typed_lane_has_opaque_stores(&reach_only, &congruence, |_| Ok(Some(true)), |_| false)
+            .unwrap()
+    );
 }
 
 impl<'a> FunctionProblemBuilder<'a> {
@@ -407,7 +516,11 @@ fn lane_root_provenance(
     let mut fresh = false;
     let mut unknown = false;
     let mut indices = Vec::new();
-    lane.visit_compatible(congruence, observe, |_, product| {
+    visit_selected_factors(lane, congruence, observe, |front| {
+        let ReturningFactor::Snapshot(product) = front else {
+            // Independent result values, if any, are separate snapshot rows.
+            return;
+        };
         for post in product
             .components()
             .iter()
@@ -442,7 +555,6 @@ fn lane_root_provenance(
                 }
             }
         }
-        Ok(())
     })?;
     Ok(if !unknown && fresh && indices.is_empty() {
         CallResultProvenance::Fresh

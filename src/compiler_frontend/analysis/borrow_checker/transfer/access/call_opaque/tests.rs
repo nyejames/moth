@@ -1406,9 +1406,12 @@ probe |item ~Pair|:
             );
         }
         let before = input.state.clone();
-        let mut matched =
+        let matched =
                 crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_match::match_call_actuals(&input, &entries, typed::guard::ProjectionCongruence::empty(), &[ty], &[], &lane, false)
                     .unwrap();
+        let crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::CapturedLane::Matched(mut matched) = matched else {
+            panic!("a snapshot lane must use the plain mandatory matcher");
+        };
         assert_eq!(matched.len(), 1);
         let mut components = matched.pop().unwrap().components;
         assert_eq!(components.len(), 1);

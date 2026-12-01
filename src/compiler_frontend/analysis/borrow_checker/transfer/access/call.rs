@@ -40,7 +40,7 @@ use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTermin
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::public_call_summary::typed::TypedCallAllocationFacts;
-use crate::compiler_frontend::public_call_summary::typed::lane::Lane;
+use crate::compiler_frontend::public_call_summary::typed::lane::{Lane, ReturningFactor};
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -550,7 +550,11 @@ fn transfer_typed_user_call(
             slots[parameter] = true;
         };
         for lane in std::iter::once(&facts.success).chain(error.iter().map(|_| &facts.error)) {
-            lane.visit_products(|_, product| {
+            lane.visit_returning_factors(|_, front| {
+                let ReturningFactor::Snapshot(product) = front else {
+                    // Independent scalars retain no source or loan.
+                    return Ok(());
+                };
                 for post in product
                     .components()
                     .iter()
@@ -798,12 +802,12 @@ fn capture_typed_user_lane(
             &facts.ports,
         );
     let post = match_call_actuals(input, entries, &congruence, parameters, &types, lane, error)?;
-    if post.is_empty() {
+    if post.is_unreachable() {
         return Ok(None);
     }
     let destinations = capture_call_destinations(input, destinations)?;
     Ok(Some(CapturedCallBatch {
-        post: CapturedLane::Matched(post),
+        post,
         destinations,
         checkpoints: Vec::new(),
         member_reads: Demand::default(),

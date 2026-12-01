@@ -58,6 +58,7 @@ use crate::compiler_frontend::headers::module_symbols::{GenericDeclarationKind, 
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 #[cfg(test)]
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_interface::{
     ConcreteCallSummaryRecord, PublicDeclarationRecord, PublicEvidenceRecord,
 };
@@ -95,6 +96,7 @@ pub(crate) struct ModuleMaterialisationContext {
     /// These precede AST evidence projection. Generic templates have no base summary, and
     /// ordinary file visibility does not determine which evidence contracts must be retained.
     pub(super) concrete_call_summaries: Box<[ConcreteCallSummaryRecord]>,
+    pub(super) ordered_call_descriptors: FxHashMap<StableFunctionTarget, Arc<OrderedDescriptor>>,
     pub(super) semantic_closure: StableSemanticClosure,
     pub(super) artefacts: Box<[GenericTemplateArtefact]>,
     /// Retained const function bodies published for cross-module compile-time execution.
@@ -263,6 +265,15 @@ impl ModuleMaterialisationContext {
                 }
                 _ => None,
             })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn private_callable_descriptor(
+        &self,
+        identity: &ModulePrivateExecutableIdentity,
+    ) -> Option<&Arc<OrderedDescriptor>> {
+        self.ordered_call_descriptors
+            .get(&StableFunctionTarget::ModulePrivate(identity.clone()))
     }
 
     /// Materialise the exact template row selected by the boundary publication index.
@@ -706,6 +717,14 @@ impl GenericTemplateArtefact {
             environment
                 .imported_call_summaries_by_origin
                 .insert(record.origin.clone(), record.summary.clone());
+            if let Some(descriptor) = context
+                .ordered_call_descriptors
+                .get(&StableFunctionTarget::Imported(record.origin.clone()))
+            {
+                environment
+                    .imported_ordered_descriptors
+                    .insert(record.origin.clone(), descriptor.clone());
+            }
         }
         for callable in &self.callables {
             let local_path = callable.local_path;
@@ -719,6 +738,11 @@ impl GenericTemplateArtefact {
             environment
                 .imported_call_summaries_by_origin
                 .insert(origin.clone(), callable.summary.clone());
+            if let Some(descriptor) = context.ordered_call_descriptors.get(&callable.target) {
+                environment
+                    .imported_ordered_descriptors
+                    .insert(origin.clone(), descriptor.clone());
+            }
             environment
                 .imported_functions_by_local_path
                 .insert(local_path, ImportedFunctionContract { target });
@@ -850,6 +874,7 @@ impl GenericTemplateArtefact {
                 continue;
             }
             callable.install_requester_callable(
+                context.ordered_call_descriptors.get(&callable.target),
                 environment,
                 services,
                 self,
@@ -1066,6 +1091,10 @@ impl GenericTemplateArtefact {
                             "Concrete receiver method has no retained call summary",
                         )
                     })?,
+                    ordered_descriptor: context
+                        .ordered_call_descriptors
+                        .get(&method.target)
+                        .cloned(),
                     return_contract: signature.return_contract.clone(),
                 },
             );
@@ -1811,9 +1840,11 @@ impl StableFunctionSignature {
 
 impl super::stable_types::StableCallableBinding {
     /// Reconstruct one concrete callable's canonical signature, including folded defaults.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn materialise_requester_contract<N: MaterialisationNominalSource>(
         &self,
         local_path: PathId,
+        ordered_descriptor: Option<&Arc<OrderedDescriptor>>,
         environment: &mut AstModuleEnvironment,
         services: &mut GeneratedValueMaterialisationServices<'_>,
         nominal_source: &N,
@@ -1866,14 +1897,17 @@ impl super::stable_types::StableCallableBinding {
         Ok(AstImportedFunctionContract {
             target: self.target.materialise(local_path),
             summary: self.summary.clone(),
+            ordered_descriptor: ordered_descriptor.cloned(),
             return_contract: contract_returns,
         })
     }
 
     /// Materialise this callable into a generated environment and register its contract as
     /// imported. The artefact callable loop and private evidence both install through here.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn install_requester_callable<N: MaterialisationNominalSource>(
         &self,
+        ordered_descriptor: Option<&Arc<OrderedDescriptor>>,
         environment: &mut AstModuleEnvironment,
         services: &mut GeneratedValueMaterialisationServices<'_>,
         nominal_source: &N,
@@ -1882,6 +1916,7 @@ impl super::stable_types::StableCallableBinding {
     ) -> Result<(), PreparedFailure> {
         let contract = self.materialise_requester_contract(
             self.local_path,
+            ordered_descriptor,
             environment,
             services,
             nominal_source,

@@ -515,9 +515,10 @@ fn local_normalisation_visits_less_of_width_shaped_transfers() {
             }
             write!(source, "h{i} ~Holder").unwrap();
         }
-        source.push_str("|:\n");
+        // This measures snapshot normalisation, not the ordered literal path.
+        source.push_str(", value I32|:\n");
         for i in 0..width {
-            writeln!(source, "    ~h{i}.n = {i}").unwrap();
+            writeln!(source, "    ~h{i}.n = value").unwrap();
         }
         source.push_str("    return\n;\n");
         let fixture = PreparedHirFixture::new(&source);

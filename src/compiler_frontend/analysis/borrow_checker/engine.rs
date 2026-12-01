@@ -1269,6 +1269,7 @@ impl<'a> BorrowChecker<'a> {
                 entry_projection,
                 execution.permissions,
                 replay,
+                execution.ordered,
             )
         } else {
             self.evaluate_sparse_replay::<()>(
@@ -1279,6 +1280,7 @@ impl<'a> BorrowChecker<'a> {
                 (),
                 execution.permissions,
                 replay,
+                execution.ordered,
             )
         }
     }
@@ -1293,6 +1295,7 @@ impl<'a> BorrowChecker<'a> {
         entry_projection: R::Entry<'_>,
         permission_entries: Option<&PermissionEntries>,
         replay: Option<super::transfer::SparseReplayOverrides<'_>>,
+        ordered: Option<&super::transfer::OrderedCapture<'_>>,
     ) -> Result<SparseEvaluation, BorrowCheckError> {
         use super::transfer::transfer_sparse_block;
 
@@ -1356,6 +1359,7 @@ impl<'a> BorrowChecker<'a> {
                     entry_projection,
                     permission_entries,
                     &mut result.permissions,
+                    ordered,
                 )? {
                     if matches!(
                         block.terminator,

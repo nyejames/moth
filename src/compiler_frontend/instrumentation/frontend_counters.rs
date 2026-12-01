@@ -240,6 +240,50 @@ pub(crate) enum FrontendCounter {
     #[cfg(feature = "benchmark_counters")]
     BorrowSnapshotQuotientFallbacks,
     #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedCandidateOperations,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedRefusedShape,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedRefusedHelper,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedRefusedIncidence,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedRefusedRoute,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedAcceptedSupports,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedRouteComparisons,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedRemovedExtractionPairs,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedRetainedExtractionPairs,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedExtractionSteps,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedExtractionStages,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedExtractionSeeds,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedExtractionBranches,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedAdmissionSteps,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedValidationBranches,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedContainmentBranches,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedMatcherBranches,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedMatcherSteps,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedReceiverSteps,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedReceiverPreimages,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedReceiverRekeys,
+    #[cfg(feature = "benchmark_counters")]
+    BorrowOrderedReceiverReceipts,
+    #[cfg(feature = "benchmark_counters")]
     BorrowSnapshotOfferedPosts,
     #[cfg(feature = "benchmark_counters")]
     BorrowSnapshotSingletons,
@@ -615,6 +659,28 @@ mod detailed {
     static BORROW_SNAPSHOT_QUOTIENT_CLASSES: AtomicUsize = AtomicUsize::new(0);
     static BORROW_SNAPSHOT_QUOTIENT_REPLAYS_AVOIDED: AtomicUsize = AtomicUsize::new(0);
     static BORROW_SNAPSHOT_QUOTIENT_FALLBACKS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_CANDIDATE_OPERATIONS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_REFUSED_SHAPE: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_REFUSED_HELPER: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_REFUSED_INCIDENCE: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_REFUSED_ROUTE: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_ACCEPTED_SUPPORTS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_ROUTE_COMPARISONS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_REMOVED_EXTRACTION_PAIRS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_RETAINED_EXTRACTION_PAIRS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_EXTRACTION_STEPS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_EXTRACTION_STAGES: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_EXTRACTION_SEEDS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_EXTRACTION_BRANCHES: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_ADMISSION_STEPS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_VALIDATION_BRANCHES: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_CONTAINMENT_BRANCHES: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_MATCHER_BRANCHES: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_MATCHER_STEPS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_RECEIVER_STEPS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_RECEIVER_PREIMAGES: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_RECEIVER_REKEYS: AtomicUsize = AtomicUsize::new(0);
+    static BORROW_ORDERED_RECEIVER_RECEIPTS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_SNAPSHOT_OFFERED_POSTS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_SNAPSHOT_SINGLETONS: AtomicUsize = AtomicUsize::new(0);
     static BORROW_SNAPSHOT_INSERTIONS: AtomicUsize = AtomicUsize::new(0);
@@ -966,6 +1032,28 @@ mod detailed {
             FrontendCounter::BorrowSnapshotQuotientClasses,
             FrontendCounter::BorrowSnapshotQuotientReplaysAvoided,
             FrontendCounter::BorrowSnapshotQuotientFallbacks,
+            FrontendCounter::BorrowOrderedCandidateOperations,
+            FrontendCounter::BorrowOrderedRefusedShape,
+            FrontendCounter::BorrowOrderedRefusedHelper,
+            FrontendCounter::BorrowOrderedRefusedIncidence,
+            FrontendCounter::BorrowOrderedRefusedRoute,
+            FrontendCounter::BorrowOrderedAcceptedSupports,
+            FrontendCounter::BorrowOrderedRouteComparisons,
+            FrontendCounter::BorrowOrderedRemovedExtractionPairs,
+            FrontendCounter::BorrowOrderedRetainedExtractionPairs,
+            FrontendCounter::BorrowOrderedExtractionSteps,
+            FrontendCounter::BorrowOrderedExtractionStages,
+            FrontendCounter::BorrowOrderedExtractionSeeds,
+            FrontendCounter::BorrowOrderedExtractionBranches,
+            FrontendCounter::BorrowOrderedAdmissionSteps,
+            FrontendCounter::BorrowOrderedValidationBranches,
+            FrontendCounter::BorrowOrderedContainmentBranches,
+            FrontendCounter::BorrowOrderedMatcherBranches,
+            FrontendCounter::BorrowOrderedMatcherSteps,
+            FrontendCounter::BorrowOrderedReceiverSteps,
+            FrontendCounter::BorrowOrderedReceiverPreimages,
+            FrontendCounter::BorrowOrderedReceiverRekeys,
+            FrontendCounter::BorrowOrderedReceiverReceipts,
             FrontendCounter::BorrowSnapshotOfferedPosts,
             FrontendCounter::BorrowSnapshotSingletons,
             FrontendCounter::BorrowSnapshotInsertions,
@@ -1363,6 +1451,36 @@ mod detailed {
                 &BORROW_SNAPSHOT_QUOTIENT_REPLAYS_AVOIDED
             }
             FrontendCounter::BorrowSnapshotQuotientFallbacks => &BORROW_SNAPSHOT_QUOTIENT_FALLBACKS,
+            FrontendCounter::BorrowOrderedCandidateOperations => {
+                &BORROW_ORDERED_CANDIDATE_OPERATIONS
+            }
+            FrontendCounter::BorrowOrderedRefusedShape => &BORROW_ORDERED_REFUSED_SHAPE,
+            FrontendCounter::BorrowOrderedRefusedHelper => &BORROW_ORDERED_REFUSED_HELPER,
+            FrontendCounter::BorrowOrderedRefusedIncidence => &BORROW_ORDERED_REFUSED_INCIDENCE,
+            FrontendCounter::BorrowOrderedRefusedRoute => &BORROW_ORDERED_REFUSED_ROUTE,
+            FrontendCounter::BorrowOrderedAcceptedSupports => &BORROW_ORDERED_ACCEPTED_SUPPORTS,
+            FrontendCounter::BorrowOrderedRouteComparisons => &BORROW_ORDERED_ROUTE_COMPARISONS,
+            FrontendCounter::BorrowOrderedRemovedExtractionPairs => {
+                &BORROW_ORDERED_REMOVED_EXTRACTION_PAIRS
+            }
+            FrontendCounter::BorrowOrderedRetainedExtractionPairs => {
+                &BORROW_ORDERED_RETAINED_EXTRACTION_PAIRS
+            }
+            FrontendCounter::BorrowOrderedExtractionSteps => &BORROW_ORDERED_EXTRACTION_STEPS,
+            FrontendCounter::BorrowOrderedExtractionStages => &BORROW_ORDERED_EXTRACTION_STAGES,
+            FrontendCounter::BorrowOrderedExtractionSeeds => &BORROW_ORDERED_EXTRACTION_SEEDS,
+            FrontendCounter::BorrowOrderedExtractionBranches => &BORROW_ORDERED_EXTRACTION_BRANCHES,
+            FrontendCounter::BorrowOrderedAdmissionSteps => &BORROW_ORDERED_ADMISSION_STEPS,
+            FrontendCounter::BorrowOrderedValidationBranches => &BORROW_ORDERED_VALIDATION_BRANCHES,
+            FrontendCounter::BorrowOrderedContainmentBranches => {
+                &BORROW_ORDERED_CONTAINMENT_BRANCHES
+            }
+            FrontendCounter::BorrowOrderedMatcherBranches => &BORROW_ORDERED_MATCHER_BRANCHES,
+            FrontendCounter::BorrowOrderedMatcherSteps => &BORROW_ORDERED_MATCHER_STEPS,
+            FrontendCounter::BorrowOrderedReceiverSteps => &BORROW_ORDERED_RECEIVER_STEPS,
+            FrontendCounter::BorrowOrderedReceiverPreimages => &BORROW_ORDERED_RECEIVER_PREIMAGES,
+            FrontendCounter::BorrowOrderedReceiverRekeys => &BORROW_ORDERED_RECEIVER_REKEYS,
+            FrontendCounter::BorrowOrderedReceiverReceipts => &BORROW_ORDERED_RECEIVER_RECEIPTS,
             FrontendCounter::BorrowSnapshotOfferedPosts => &BORROW_SNAPSHOT_OFFERED_POSTS,
             FrontendCounter::BorrowSnapshotSingletons => &BORROW_SNAPSHOT_SINGLETONS,
             FrontendCounter::BorrowSnapshotInsertions => &BORROW_SNAPSHOT_INSERTIONS,
@@ -1886,6 +2004,40 @@ mod detailed {
             FrontendCounter::BorrowSnapshotQuotientFallbacks => {
                 "borrow_snapshot_quotient_fallbacks"
             }
+            FrontendCounter::BorrowOrderedCandidateOperations => {
+                "borrow_ordered_candidate_operations"
+            }
+            FrontendCounter::BorrowOrderedRefusedShape => "borrow_ordered_refused_shape",
+            FrontendCounter::BorrowOrderedRefusedHelper => "borrow_ordered_refused_helper",
+            FrontendCounter::BorrowOrderedRefusedIncidence => "borrow_ordered_refused_incidence",
+            FrontendCounter::BorrowOrderedRefusedRoute => "borrow_ordered_refused_route",
+            FrontendCounter::BorrowOrderedAcceptedSupports => "borrow_ordered_accepted_supports",
+            FrontendCounter::BorrowOrderedRouteComparisons => "borrow_ordered_route_comparisons",
+            FrontendCounter::BorrowOrderedRemovedExtractionPairs => {
+                "borrow_ordered_removed_extraction_pairs"
+            }
+            FrontendCounter::BorrowOrderedRetainedExtractionPairs => {
+                "borrow_ordered_retained_extraction_pairs"
+            }
+            FrontendCounter::BorrowOrderedExtractionSteps => "borrow_ordered_extraction_steps",
+            FrontendCounter::BorrowOrderedExtractionStages => "borrow_ordered_extraction_stages",
+            FrontendCounter::BorrowOrderedExtractionSeeds => "borrow_ordered_extraction_seeds",
+            FrontendCounter::BorrowOrderedExtractionBranches => {
+                "borrow_ordered_extraction_branches"
+            }
+            FrontendCounter::BorrowOrderedAdmissionSteps => "borrow_ordered_admission_steps",
+            FrontendCounter::BorrowOrderedValidationBranches => {
+                "borrow_ordered_validation_branches"
+            }
+            FrontendCounter::BorrowOrderedContainmentBranches => {
+                "borrow_ordered_containment_branches"
+            }
+            FrontendCounter::BorrowOrderedMatcherBranches => "borrow_ordered_matcher_branches",
+            FrontendCounter::BorrowOrderedMatcherSteps => "borrow_ordered_matcher_steps",
+            FrontendCounter::BorrowOrderedReceiverSteps => "borrow_ordered_receiver_steps",
+            FrontendCounter::BorrowOrderedReceiverPreimages => "borrow_ordered_receiver_preimages",
+            FrontendCounter::BorrowOrderedReceiverRekeys => "borrow_ordered_receiver_rekeys",
+            FrontendCounter::BorrowOrderedReceiverReceipts => "borrow_ordered_receiver_receipts",
             FrontendCounter::BorrowSnapshotOfferedPosts => "borrow_snapshot_offered_posts",
             FrontendCounter::BorrowSnapshotSingletons => "borrow_snapshot_singletons",
             FrontendCounter::BorrowSnapshotInsertions => "borrow_snapshot_insertions",

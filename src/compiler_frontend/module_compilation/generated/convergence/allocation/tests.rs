@@ -7,8 +7,8 @@ use super::super::{
     infer_builtin_failure_summaries,
 };
 use super::{
-    AllocationFunction, AllocationGraph, publish_allocation_row, reset_final_call_metadata,
-    stabilize_final_call_metadata,
+    AllocationFunction, AllocationGraph, AllocationLayouts, publish_allocation_row,
+    reset_final_call_metadata, stabilize_final_call_metadata,
 };
 use crate::compiler_frontend::CompilerFrontend;
 use crate::compiler_frontend::analysis::borrow_checker::{
@@ -135,6 +135,7 @@ fn generated_row_preflights_the_transaction_and_all_mirrors_before_notifying() {
             &mut transaction,
             &model,
             &graph,
+            &AllocationLayouts::fixture(&fixture),
             source,
         );
         if rejected {
@@ -292,6 +293,7 @@ fn publication_checks_one_candidate_and_every_receiver() {
                 &mut transaction,
                 &model,
                 &graph,
+                &AllocationLayouts::fixture(&fixture),
                 source,
             );
             if let Some(message) = rejection {
@@ -467,6 +469,7 @@ fn guarded_bottom_publication_installs_without_notifying_mirrors() {
                 &mut transaction,
                 &model,
                 &graph,
+                &AllocationLayouts::fixture(&fixture),
                 source,
             )
             .unwrap_or_else(|error| panic!("{label}: {}", error.message));
@@ -1009,6 +1012,7 @@ fn assert_generated_writer_delivery(base_first: bool, delivery: WriterDelivery) 
             &mut transaction,
             &model,
             &graph,
+            &AllocationLayouts::fixture(&fixture),
             source,
         )
         .expect("the first extracted row is admitted before publishing");

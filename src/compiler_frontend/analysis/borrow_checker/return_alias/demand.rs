@@ -4,15 +4,18 @@
 #[path = "tests/demand.rs"]
 mod tests;
 
+use super::super::may_order_scalar;
 use super::super::metadata::{
     collect_terminator_loaded_locals, for_each_statement_read, for_each_terminator_read,
 };
+#[cfg(feature = "benchmark_counters")]
+use super::independent_scalar_literal;
 #[cfg(any(test, feature = "benchmark_counters"))]
 use super::index::IndexCounts;
 use super::index::{
     CallContinuation, CallRoute, DefinitionSite, EntryObservations, IndexedCall, IndexedSite,
-    Input, LinearReplay, ReachingDefinition, ReachingWriters, Snapshot, SparseCfg, SparseFunction,
-    SparseTransferIndex,
+    Input, LinearReplay, OrderedReplay, ReachingDefinition, ReachingWriters, Snapshot, SparseCfg,
+    SparseFunction, SparseReplayPlan, SparseTransferIndex,
 };
 use super::is_heap;
 use crate::compiler_frontend::analysis::borrow_checker::state::SmallSet;
@@ -42,9 +45,12 @@ use crate::compiler_frontend::hir::statements::{
     CallOperandSiteId, HirStatementKind, HirWriteTarget,
 };
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
+#[cfg(feature = "benchmark_counters")]
+use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::public_call_summary::typed::{
-    EntryPort, PortId, ReachKind, SupportId,
+    EntryPort, PermissionRequirement, PermissionTarget, PortId, ReachKind, SupportId,
     guard::{IdentityKind, Predicate, ProjectionCongruence},
+    lane::{OrderedDescriptor, OrderedProvider, OrderedStream},
 };
 use crate::compiler_frontend::public_call_summary::{CallField, PublicCallParameterAccess};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -52,6 +58,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Bound::{Included, Unbounded};
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub(super) type TypedRoutes = BTreeMap<TypeId, Vec<Box<[CallField]>>>;
 
@@ -1584,6 +1591,14 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
     pub(super) fn collect_roots(&mut self) {
         let expressions = &self.checker.module.expressions;
         for &(site, place, source) in &self.snapshot.writes {
+            #[cfg(feature = "benchmark_counters")]
+            if !place.projections.is_empty()
+                && self.parameter_indices.contains_key(&place.root)
+                && matches!(source, Some(Input::Value(value))
+                    if independent_scalar_literal(expressions, value))
+            {
+                add_frontend_counter(FrontendCounter::BorrowOrderedCandidateOperations, 1);
+            }
             let node = self.site(site);
             let retargets = whole_write_can_retarget(place, source, expressions);
             let kind = if retargets {
@@ -2501,9 +2516,171 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
     }
 
+    /// Prove a closed, straight-line scalar region before suppression of any
+    /// writer pairs. Named intermediate cells hold allocations; no scalar
+    /// edit changes those identities, and nothing reads the replaced cells.
+    fn ordered_scalar_candidates(&self) -> Option<Vec<(IndexedSite, PortId)>> {
+        if !self
+            .written_selectors
+            .values()
+            .any(|writers| writers.len() > 1)
+        {
+            return None;
+        }
+        let module = self.checker.module;
+        let function = self.snapshot.function;
+        let block = &module.blocks[self.checker.block_index_by_id[&function.entry]];
+        let mut inbound = false;
+        self.transfer
+            .visit_predecessor_edges(function.entry, |_, _| inbound = true);
+        if inbound || self.snapshot.blocks.as_slice() != [function.entry] {
+            #[cfg(feature = "benchmark_counters")]
+            add_frontend_counter(FrontendCounter::BorrowOrderedRefusedShape, 1);
+            return None;
+        }
+        if self.snapshot.calls.iter().any(|call| {
+            matches!(call.target, CallTarget::Generated(identity)
+                if !module.ordered_void_helpers.contains_key(identity.as_ref()))
+        }) {
+            #[cfg(feature = "benchmark_counters")]
+            add_frontend_counter(FrontendCounter::BorrowOrderedRefusedHelper, 1);
+            return None;
+        }
+        if !may_order_scalar(module, function, block, |identity| {
+            module.ordered_void_helpers.contains_key(identity)
+        }) || self.snapshot.calls.iter().any(|call| {
+            self.call_operand_schedule(call)
+                .is_some_and(|site| site.stages().next().is_some())
+        }) {
+            #[cfg(feature = "benchmark_counters")]
+            add_frontend_counter(FrontendCounter::BorrowOrderedRefusedShape, 1);
+            return None;
+        }
+        let parameters = &self.checker.public_call_summaries[&function.id].parameters;
+        let expressions = &module.expressions;
+        // The helper still runs with its original operands. Admit only
+        // unstaged whole shared formal loads, with no type/route incidence
+        // connecting a helper operand to a writer's allocation.
+        for (position, call) in self.snapshot.calls.iter().enumerate() {
+            for (operand, &actual) in call.args.iter().enumerate() {
+                let safe = !self.call_contracts[position].is_mutable(operand)
+                    && matches!(expressions.expression(actual).kind, HirExpressionKind::Load(place)
+                        if place.projections.is_empty()
+                            && self.parameter_indices.get(&place.root).is_some_and(|&parameter|
+                                parameters[parameter].access == PublicCallParameterAccess::Shared))
+                    && self.call_inputs[&position][operand].keys().all(|ty| {
+                        #[cfg(feature = "benchmark_counters")]
+                        add_frontend_counter(FrontendCounter::BorrowOrderedRouteComparisons, 1);
+                        !self.holders_by_type.contains_key(ty)
+                    });
+                if !safe {
+                    #[cfg(feature = "benchmark_counters")]
+                    add_frontend_counter(FrontendCounter::BorrowOrderedRefusedIncidence, 1);
+                    return None;
+                }
+            }
+        }
+        // With only scalar stores, a written selector cannot be a receiver
+        // prefix. Nevertheless use the demand owner's full incidence, not
+        // path spelling alone, to exclude any non-writer observations.
+        for (key, writers) in &self.written_selectors {
+            let holders = &self.selector_index[key];
+            #[cfg(feature = "benchmark_counters")]
+            add_frontend_counter(
+                FrontendCounter::BorrowOrderedRouteComparisons,
+                holders.len(),
+            );
+            // Cross-formal nested equality can change authority: the
+            // validation seed marks those shared allocations read-only.
+            // Whole mutable roots are exclusive at the ABI instead.
+            let mut nested_formal = None;
+            let shares_nested_authority = writers.iter().any(|&port| {
+                matches!(&self.ports[port.0 as usize], EntryPort::Value { parameter, path }
+                    if !path.is_empty() && nested_formal.replace(*parameter).is_some_and(|first| first != *parameter))
+            });
+            if shares_nested_authority || !holders.keys().eq(writers) {
+                #[cfg(feature = "benchmark_counters")]
+                add_frontend_counter(FrontendCounter::BorrowOrderedRefusedIncidence, 1);
+                return None;
+            }
+        }
+        let routes = self
+            .snapshot
+            .writes
+            .iter()
+            .map(|&(site, place, source)| {
+                let parameter = *self.parameter_indices.get(&place.root)?;
+                if parameters[parameter].access != PublicCallParameterAccess::Mutable
+                    || !self.snapshot.uses_entry_binding(place.root, site)
+                {
+                    return None;
+                }
+                let Some(Input::Value(value)) = source else {
+                    return None;
+                };
+                let place = self.place_path(place, &[]);
+                let (&field, prefix) = place.path.split_last()?;
+                let mut ty = self.checker.local_types[&place.local];
+                for &selector in place.path.as_ref() {
+                    #[cfg(feature = "benchmark_counters")]
+                    add_frontend_counter(FrontendCounter::BorrowOrderedRouteComparisons, 1);
+                    if !matches!(selector, CallField::Field(_))
+                        || !is_heap(self.checker, ty).ok()?
+                    {
+                        return None;
+                    }
+                    ty = selector.type_child(ty, self.checker.type_environment)?;
+                }
+                if ty != expressions.expression(value).ty || is_heap(self.checker, ty).ok()? {
+                    return None;
+                }
+                let holder = *self.port_index.get(&EntryPort::Value {
+                    parameter,
+                    path: prefix.into(),
+                })?;
+                let edge = *self.port_index.get(&EntryPort::Edge(holder, field))?;
+                Some((site, edge))
+            })
+            .collect::<Option<Vec<_>>>();
+        #[cfg(feature = "benchmark_counters")]
+        if routes.is_none() {
+            add_frontend_counter(FrontendCounter::BorrowOrderedRefusedRoute, 1);
+        }
+        routes
+    }
+
+    fn ordered_provider(&self) -> OrderedProvider {
+        let module = self.checker.module;
+        let id = self.snapshot.function.id;
+        if let Some((key, _)) = module
+            .function_ids_by_generated
+            .iter()
+            .find(|(_, value)| **value == id)
+        {
+            OrderedProvider::Generated(key.clone())
+        } else if let Some((key, _)) = module
+            .function_ids_by_origin
+            .iter()
+            .find(|(_, value)| **value == id)
+        {
+            OrderedProvider::Public(key.clone())
+        } else if let Some((key, _)) = module
+            .function_ids_by_private_origin
+            .iter()
+            .find(|(_, value)| **value == id)
+        {
+            OrderedProvider::Private(key.clone())
+        } else {
+            OrderedProvider::Local(id)
+        }
+    }
+
     // These incidences conservatively couple supports. Admitting a resolved
     // presentation uses the transfer's typed footprint overlap, not these buckets.
-    fn connect_compatibility(&mut self) -> (Vec<Predicate>, Vec<Predicate>) {
+    fn connect_compatibility(
+        &mut self,
+        ordered: bool,
+    ) -> (Vec<Predicate>, Vec<Predicate>, Vec<PortId>) {
         let mut guards = BTreeSet::new();
         let mut reach_holders = BTreeMap::<usize, BTreeSet<(TypeId, PortId)>>::new();
         for (group, ty, port) in std::mem::take(&mut self.guard_candidates) {
@@ -2537,6 +2714,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             }
         }
         let call_guards = guards.iter().copied().collect();
+        let mut ordered_holders = Vec::new();
         for (ty, mut terminals) in std::mem::take(&mut self.terminals_by_type) {
             if let Some(edges) = self.edges_by_value_type.get(&ty) {
                 for (&edge, incidences) in edges {
@@ -2590,6 +2768,17 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     count_index_work!(self.counts.support_candidates += 1);
                     self.supports.couple(holder_node, site);
                 }
+            }
+            if ordered {
+                // The couplings above still own the entire support. Only
+                // the writer-snapshot extraction pairs cease to be needed.
+                ordered_holders.push(first);
+                #[cfg(feature = "benchmark_counters")]
+                add_frontend_counter(
+                    FrontendCounter::BorrowOrderedRemovedExtractionPairs,
+                    writers.len() * (holders.len() - 1) / 2,
+                );
+                continue;
             }
             for &writer in writers {
                 for &other in holders.keys() {
@@ -2650,7 +2839,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 }
             }
         }
-        (guards.into_iter().collect(), call_guards)
+        (guards.into_iter().collect(), call_guards, ordered_holders)
     }
 
     // A mutable entry root needs exclusive access to its referent. Another
@@ -3014,6 +3203,8 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         &mut self,
         guards: &mut [Predicate],
         validation_guards: &mut [Predicate],
+        ordered_writes: &mut [(IndexedSite, PortId)],
+        ordered_holders: &mut [PortId],
     ) {
         if self.ports.windows(2).all(|ports| ports[0] < ports[1]) {
             return;
@@ -3042,6 +3233,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         self.port_nodes = indexed.iter().map(|(old, _)| old_nodes[*old]).collect();
         self.ports = indexed.into_iter().map(|(_, port)| port).collect();
         let map = |port: PortId| ids[port.0 as usize];
+        for (_, port) in ordered_writes {
+            *port = map(*port);
+        }
+        for port in ordered_holders {
+            *port = map(*port);
+        }
         for guard in guards.iter_mut().chain(validation_guards.iter_mut()) {
             let Predicate::Equal(kind, left, right) = *guard else {
                 unreachable!("structural guards observe allocation equality");
@@ -3060,6 +3257,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
     ) -> SparseFunction {
         let boundary_sources = self.collect_result_sources();
         self.drain_demands();
+        let mut ordered_writes = self.ordered_scalar_candidates();
+        if ordered_writes.is_some() && !self.snapshot.calls.is_empty() {
+            // Keep an independently owned reach/operand support for the
+            // proved void helper; its checks still run in normal sparse replay.
+            self.linear = true;
+        }
         #[cfg(test)]
         let mut conditional = Vec::new();
         if self.linear {
@@ -3077,7 +3280,13 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         let sparse_nodes = self.supports.0.len();
         let mut validation_supports =
             (!self.snapshot.function.params.is_empty()).then(|| self.supports.clone());
-        let (mut guards, call_guards) = self.connect_compatibility();
+        let (mut guards, call_guards, mut ordered_holders) =
+            self.connect_compatibility(ordered_writes.is_some());
+        #[cfg(feature = "benchmark_counters")]
+        add_frontend_counter(
+            FrontendCounter::BorrowOrderedRetainedExtractionPairs,
+            guards.len(),
+        );
         let mut validation_guards = Vec::new();
         if let Some(validation_supports) = &mut validation_supports {
             std::mem::swap(validation_supports, &mut self.supports);
@@ -3105,7 +3314,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 )
             }));
         }
-        self.canonicalize_ports(&mut guards, &mut validation_guards);
+        self.canonicalize_ports(
+            &mut guards,
+            &mut validation_guards,
+            ordered_writes.as_deref_mut().unwrap_or_default(),
+            &mut ordered_holders,
+        );
         validation_guards.dedup();
         let linear_contracts = self.linear.then(|| {
             let parameters = &self.checker.public_call_summaries[&self.snapshot.function.id].parameters;
@@ -3338,7 +3552,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     // operand's acquisition and coupled on caller incidence.
                     (positions == [*site]
                         && projected.is_some_and(|callee| {
-                            let plan = callee.linear.as_ref().expect("projected linear callee");
+                            let plan = callee.linear().expect("projected linear callee");
                             selected.iter().all(|id| plan.pure.contains(id))
                                 && callee
                                     .envelope
@@ -3444,6 +3658,71 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 .identities
                 .push(predicate);
         }
+        let ordered = ordered_writes.and_then(|writes| {
+            let selected: BTreeSet<_> = ordered_holders
+                .into_iter()
+                .map(|port| port_supports[port.0 as usize])
+                .collect();
+            if selected.is_empty() {
+                return None;
+            }
+            let mut by_support = BTreeMap::<_, Vec<_>>::new();
+            let mut snapshot_cells = Vec::new();
+            for (_, port) in writes {
+                let support = port_supports[port.0 as usize];
+                if selected.contains(&support) {
+                    by_support.entry(support).or_default().push(port);
+                } else {
+                    snapshot_cells.push((support, port));
+                }
+            }
+            snapshot_cells.sort_unstable();
+            snapshot_cells.dedup();
+            #[cfg(feature = "benchmark_counters")]
+            add_frontend_counter(
+                FrontendCounter::BorrowOrderedAcceptedSupports,
+                by_support.len(),
+            );
+            let mut streams = Vec::with_capacity(by_support.len());
+            for (support, steps) in by_support {
+                let mut permissions: Vec<_> = steps
+                    .iter()
+                    .copied()
+                    .map(|port| PermissionRequirement {
+                        target: PermissionTarget::Cell(port),
+                        guard: Default::default(),
+                        prefix: None,
+                    })
+                    .collect();
+                permissions.sort_unstable();
+                permissions.dedup();
+                streams.push(OrderedStream {
+                    support,
+                    steps: steps.into_boxed_slice(),
+                    permissions: permissions.into_boxed_slice(),
+                });
+            }
+            let helpers = self
+                .snapshot
+                .calls
+                .iter()
+                .map(|call| {
+                    let CallTarget::Generated(identity) = call.target else {
+                        unreachable!("ordered eligibility proves every helper")
+                    };
+                    Arc::clone(&self.checker.module.ordered_void_helpers[identity.as_ref()])
+                })
+                .collect();
+            Some(Arc::new(OrderedDescriptor {
+                provider: self.ordered_provider(),
+                ports: self.ports.clone().into_boxed_slice(),
+                support_count,
+                streams: streams.into_boxed_slice(),
+                snapshot_cells: snapshot_cells.into_boxed_slice(),
+                result_supports: result_supports.values().copied().collect(),
+                helpers,
+            }))
+        });
         let call_routes = self
             .snapshot
             .calls
@@ -3483,7 +3762,13 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 .collect(),
             call_components,
             reach_supports,
-            linear,
+            replay: match (ordered, linear) {
+                (Some(descriptor), linear) => {
+                    SparseReplayPlan::Ordered(Rc::new(OrderedReplay { linear, descriptor }))
+                }
+                (None, Some(linear)) => SparseReplayPlan::Linear(linear),
+                (None, None) => SparseReplayPlan::Ordinary,
+            },
             #[cfg(test)]
             conditional_supports,
             #[cfg(test)]
@@ -3504,7 +3789,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             return None;
         };
         let callee = self.callees.get(target)?;
-        if !self.linear || callee.linear.is_none() {
+        if !self.linear || callee.linear().is_none() {
             return None;
         }
         let staged = self

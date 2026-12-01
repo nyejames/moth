@@ -322,7 +322,9 @@ impl UncertainLocations {
                         })
                     })
             }
-            CapturedEdit::RouteCell { .. } | CapturedEdit::RouteFamily { .. } => false,
+            CapturedEdit::RouteCell { .. }
+            | CapturedEdit::RouteFamily { .. }
+            | CapturedEdit::OrderedScalar(_) => false,
         });
         if !edits_match {
             return false;

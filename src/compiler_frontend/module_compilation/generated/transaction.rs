@@ -16,8 +16,10 @@ use crate::compiler_frontend::module_compilation::generated::artefacts::{
 };
 use crate::compiler_frontend::module_compilation::generated::known::KnownGeneratedFunctions;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::semantic_identity::GeneratedFunctionIdentity;
 use crate::compiler_frontend::source::SourceSpan;
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -220,6 +222,34 @@ impl<'a> GeneratedFunctionTransaction<'a> {
             .and_then(|id| self.completed_records.get(id.index()))
             .map(|record| &record.summary)
             .or_else(|| self.known.summary(identity))
+    }
+
+    pub(super) fn known_functions(&self) -> KnownGeneratedFunctions<'a> {
+        self.known
+    }
+
+    pub(super) fn ordered_descriptor(
+        &self,
+        identity: &GeneratedFunctionIdentity,
+    ) -> Option<&Arc<OrderedDescriptor>> {
+        self.summary_record(identity)?.ordered_descriptor()
+    }
+
+    pub(super) fn summary_record(
+        &self,
+        identity: &GeneratedFunctionIdentity,
+    ) -> Option<&CompletedGeneratedFunction> {
+        self.completed_record(identity)
+            .or_else(|| self.known.record(identity))
+    }
+
+    fn completed_record(
+        &self,
+        identity: &GeneratedFunctionIdentity,
+    ) -> Option<&CompletedGeneratedFunction> {
+        self.completed_by_identity
+            .get(identity)
+            .and_then(|id| self.completed_records.get(id.index()))
     }
 
     pub(crate) fn completed_link_facts(

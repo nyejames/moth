@@ -53,13 +53,14 @@ use crate::compiler_frontend::public_call_summary::typed::lane::SnapshotTiming;
 use crate::compiler_frontend::public_call_summary::typed::{
     EntryPort, PortId, SupportId,
     guard::{Guard, GuardFacts, Literal, Predicate, ProjectionCongruence, Role},
-    lane::{Component, Product, SnapshotLane},
+    lane::{Component, Lane, OrderedFactor, OrderedStream, Product, SnapshotLane},
 };
 use crate::compiler_frontend::public_call_summary::{CallField, PublicCallParameterAccess, typed};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 const UNPROJECTABLE_CALL_PREREQUISITE: &str =
     "Executed permission has an unprojectable call prerequisite";
@@ -251,7 +252,7 @@ fn emit_permission_guards(
     requirements: &mut BTreeSet<typed::PermissionRequirement>,
     targets: BTreeSet<typed::PermissionTarget>,
     guards: &[Guard],
-    prefix: Option<typed::lane::Lane>,
+    prefix: Option<Lane>,
 ) {
     let (last, earlier) = guards.split_last().expect("one or more feasible leaves");
     for target in targets {
@@ -456,13 +457,32 @@ impl SparseFunction {
         let mut permissions = BTreeSet::new();
         let mut roles = Vec::new();
         for &support in &self.replay_supports {
+            // Ordered admission requires at least two literal writes; G1's
+            // relay proof requires a body consisting of a single call.
+            if let Some(ordered) = self.ordered_descriptor()
+                && let Ok(stream) = ordered
+                    .streams
+                    .binary_search_by_key(&support, |stream| stream.support)
+            {
+                self.evaluate_ordered(
+                    checker,
+                    function,
+                    &ordered.streams[stream],
+                    &mut permissions,
+                )?;
+                lanes[0].push(Lane::Ordered(Arc::new(OrderedFactor {
+                    descriptor: Arc::clone(ordered),
+                    stream,
+                })));
+                lanes[1].push(Lane::Bottom);
+                continue;
+            }
             let observations = self.observations.get(&support);
             let wrappers = observations.map_or(&[][..], |entry| entry.wrappers.as_slice());
             let mut identities = observations.map_or(&[][..], |entry| entry.identities.as_slice());
             let mut scoped_values = ScopedValuePorts::new();
             let prepared = self
-                .linear
-                .as_ref()
+                .linear()
                 .map(|plan| {
                     self.prepare_linear_calls(
                         checker,
@@ -581,6 +601,7 @@ impl SparseFunction {
                             entry: replay_entry.as_ref(),
                             permissions: (!permission_entries.is_empty())
                                 .then_some(&permission_entries),
+                            ordered: None,
                         };
                         let replay = prepared.as_ref().map(|projected_calls| {
                             transfer::SparseReplayOverrides {
@@ -879,6 +900,106 @@ impl SparseFunction {
             may_retain: may_retain.into_iter().collect(),
             permissions: permissions.into_iter().collect(),
         })
+    }
+
+    fn evaluate_ordered(
+        &self,
+        checker: &BorrowChecker<'_>,
+        function: &HirFunction,
+        stream: &OrderedStream,
+        permissions: &mut BTreeSet<typed::PermissionRequirement>,
+    ) -> Result<(), BorrowCheckError> {
+        let context = checker.transfer_context(function.id);
+        let incompatible = || {
+            context.diagnostics.internal_error(
+                "Certified scalar stream did not execute as a closed ordered support",
+            )
+        };
+        if self
+            .observations
+            .get(&stream.support)
+            .is_some_and(|observations| {
+                !observations.identities.is_empty() || !observations.wrappers.is_empty()
+            })
+        {
+            return Err(incompatible());
+        }
+        let projection = self.project_entry(checker, function, stream.support, &[])?;
+        let projected = &projection.layout;
+        let view = projected.block_view(function.entry);
+        let positions = view.statement_positions;
+        if positions.len() != stream.steps.len()
+            || !view.structural_calls.is_empty()
+            || !view.scheduled_positions.is_empty()
+        {
+            return Err(incompatible());
+        }
+        #[cfg(feature = "benchmark_counters")]
+        {
+            add_frontend_counter(FrontendCounter::BorrowEntryGuardPresentations, 1);
+            add_frontend_counter(FrontendCounter::BorrowOrderedExtractionSeeds, 1);
+        }
+        let (entry, entries) =
+            self.seed_support(checker, function, &projection, &GuardFacts::default())?;
+        let (permission_entries, _) =
+            self.event_entries(&context, function, projected, &entry, &entries, true, None)?;
+        let capture = transfer::OrderedCapture {
+            positions,
+            steps: &stream.steps,
+            visited: std::cell::Cell::new(0),
+        };
+        let result = checker.evaluate_sparse_support(
+            &context,
+            function,
+            entry,
+            projected,
+            transfer::SparseExecution {
+                permissions: Some(&permission_entries),
+                ordered: Some(&capture),
+                entry: None,
+            },
+            None,
+        )?;
+        let mut exits = result
+            .exits
+            .into_iter()
+            .flat_map(|(block, states)| states.into_iter().map(move |_| block));
+        let first = exits.next();
+        let remaining = exits.count();
+        #[cfg(feature = "benchmark_counters")]
+        add_frontend_counter(
+            FrontendCounter::BorrowOrderedExtractionBranches,
+            usize::from(first.is_some()) + remaining,
+        );
+        if capture.visited.get() != stream.steps.len()
+            || !result.retained.is_empty()
+            || first != Some(function.entry)
+            || remaining != 0
+        {
+            return Err(incompatible());
+        }
+        let mut evidence = result.permissions.into_iter();
+        let (key, targets) = evidence.next().ok_or_else(incompatible)?;
+        if evidence.next().is_some()
+            || key.foreign.is_some()
+            || !matches!(key.local, ReplayReach::Any)
+            || !targets.iter().eq(stream
+                .permissions
+                .iter()
+                .map(|requirement| &requirement.target))
+        {
+            return Err(incompatible());
+        }
+        permissions.extend(
+            targets
+                .into_iter()
+                .map(|target| typed::PermissionRequirement {
+                    target,
+                    guard: Guard::default(),
+                    prefix: None,
+                }),
+        );
+        Ok(())
     }
 
     fn prepare_linear_calls(
@@ -1485,7 +1606,7 @@ impl SparseFunction {
                 }
             }
         }
-        if let Some(plan) = &self.linear {
+        if let Some(plan) = self.linear() {
             if let Some(calls) = plan.calls.get(&support) {
                 let block = coordinates
                     .acyclic_entry
@@ -1742,7 +1863,7 @@ impl ProjectedSupport<'_> {
         let count = orders.statements.len();
         let selected_terminator = positions.last() == Some(&count);
         let scheduled =
-            if self.function.linear.is_some() || coordinates.scheduled_positions.is_empty() {
+            if self.function.linear().is_some() || coordinates.scheduled_positions.is_empty() {
                 &[][..]
             } else {
                 coordinates
@@ -1779,8 +1900,7 @@ impl ProjectedSupport<'_> {
             scheduled_terminator,
             structural_calls: self
                 .function
-                .linear
-                .as_ref()
+                .linear()
                 .map_or(orders.structural_calls.as_ref(), |linear| {
                     linear.calls.get(&self.support).map_or(&[][..], Box::as_ref)
                 }),

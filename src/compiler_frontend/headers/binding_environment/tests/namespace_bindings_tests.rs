@@ -2032,6 +2032,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
             requirement_mappings: Vec::new(),
         }],
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     let beta_origin = StableModuleOriginIdentity::from_portable_path(
         StablePackageIdentity::project_local("beta"),
@@ -2066,6 +2067,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
             requirement_mappings: Vec::new(),
         }],
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     // Different requirement mappings claim the same canonical evidence identity.
     second_provider.reusable_evidence[0]
@@ -2199,6 +2201,7 @@ fn constant_provider(prefix: &str, names: &[&str]) -> PublicSemanticInterface {
             requirement_mappings: Vec::new(),
         }],
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -2232,6 +2235,7 @@ fn alias_provider(prefix: &str, name: &str) -> PublicSemanticInterface {
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -2263,6 +2267,7 @@ fn trait_provider(prefix: &str, name: &str) -> PublicSemanticInterface {
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -2310,6 +2315,7 @@ fn struct_provider_with_receiver_method() -> PublicSemanticInterface {
             }),
         }],
         reusable_evidence: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
         concrete_call_summaries: vec![ConcreteCallSummaryRecord {
             origin: method_origin,
             summary: PublicCallSummary {
@@ -2403,6 +2409,7 @@ fn binding_provider_with_members(
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 

@@ -46,7 +46,6 @@ use crate::compiler_frontend::hir::failure_facts::{
     HirBuiltinFailureBoundary, HirBuiltinFailureContributor, HirBuiltinFailureSource,
     HirFunctionFailureFacts,
 };
-use crate::compiler_frontend::hir::functions::HirFunctionReturnContract;
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::private_failure_lane::{
     PrivateFailureLaneReceipt, install_private_failure_lanes,
@@ -63,17 +62,18 @@ use crate::compiler_frontend::module_compilation::context::ModuleCompilationCont
 use crate::compiler_frontend::module_compilation::external_imports::{
     collect_external_import_candidates_for_packages, collect_external_import_package_ids,
 };
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_call_summary::{
     PublicCallMutationEffect, PublicCallSummary, PublicCallSummaryTransition,
-    validate_public_call_summary_transition,
+    validate_public_call_summary_transition_with_ordered,
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
 };
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use allocation::{
-    AllocationGraph, preflight_allocation_input, reset_final_call_metadata,
-    stabilize_final_call_metadata,
+    AllocationGraph, CommittedInputLayouts, preflight_allocation_input_with_ordered,
+    reset_final_call_metadata, stabilize_final_call_metadata,
 };
 
 use crate::compiler_frontend::hir::ids::FunctionId;
@@ -593,6 +593,7 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
     #[cfg(feature = "detailed_timers")]
     let generated_borrow_timing = borrow_timing.map(BorrowTiming::for_generated_recheck);
     let projection_registry = std::sync::Arc::clone(compiler.external_package_registry);
+    let known = generated_transaction.known_functions();
     let base_public_origins = hir_module
         .function_ids_by_origin
         .keys()
@@ -710,21 +711,37 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
                     &borrow_analysis,
                 )
                 .map_err(PreparedFailure::from)?;
-                let hir = match convergence_model.node(owner).expect("receipt owner") {
-                    ConvergenceNode::BaseModule => &mut *hir_module,
-                    ConvergenceNode::Generated(identity) => {
-                        &mut generated_transaction
-                            .sidecar_mut(identity)
-                            .module
-                            .executable
-                            .hir
-                    }
-                };
-                install_convergence_summaries(
+                let (hir, links, types, projection) =
+                    match convergence_model.node(owner).expect("receipt owner") {
+                        ConvergenceNode::BaseModule => (
+                            &mut *hir_module,
+                            &*function_link_facts,
+                            &*type_environment,
+                            Some(base_projection),
+                        ),
+                        ConvergenceNode::Generated(identity) => {
+                            let module = &mut generated_transaction.sidecar_mut(identity).module;
+                            (
+                                &mut module.executable.hir,
+                                &module.link_facts.functions,
+                                &module.executable.type_environment,
+                                None,
+                            )
+                        }
+                    };
+                install_convergence_summaries_with_ordered(
                     hir,
                     &inputs.generated,
                     &inputs.active_public,
                     &inputs.module_private,
+                    &inputs.ordered,
+                    Some(CommittedInputLayouts {
+                        known,
+                        links,
+                        types,
+                        base_projection: projection,
+                        registry: &projection_registry,
+                    }),
                 )
                 .map_err(PreparedFailure::from)?;
             }
@@ -768,11 +785,19 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
 
         match node {
             ConvergenceNode::BaseModule => {
-                let input_changes = install_convergence_summaries(
+                let input_changes = install_convergence_summaries_with_ordered(
                     hir_module,
                     &direct_summaries.generated,
                     &direct_summaries.active_public,
                     &direct_summaries.module_private,
+                    &direct_summaries.ordered,
+                    Some(CommittedInputLayouts {
+                        known,
+                        links: function_link_facts,
+                        types: type_environment,
+                        base_projection: Some(base_projection),
+                        registry: &projection_registry,
+                    }),
                 )
                 .map_err(PreparedFailure::from)?;
                 let Some(visit) = BorrowVisit::select(phase, first_visit, &input_changes) else {
@@ -804,10 +829,11 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
                 let Some(previous_summaries) = previous_summaries else {
                     continue;
                 };
-                let summary_changes = base_summary_changes(
+                let summary_changes = base_summary_changes_with_ordered(
                     hir_module,
                     &previous_summaries,
                     &borrow_analysis.analysis.public_call_summaries,
+                    |id| borrow_analysis.metadata.ordered_descriptor(id),
                 )
                 .map_err(PreparedFailure::from)?;
                 if !summary_changes.is_empty() {
@@ -827,11 +853,19 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
                 let summary = {
                     let (sidecar, sidecar_warnings) =
                         generated_transaction.sidecar_and_warnings_mut(identity);
-                    let input_changes = install_convergence_summaries(
+                    let input_changes = install_convergence_summaries_with_ordered(
                         &mut sidecar.module.executable.hir,
                         &direct_summaries.generated,
                         &direct_summaries.active_public,
                         &direct_summaries.module_private,
+                        &direct_summaries.ordered,
+                        Some(CommittedInputLayouts {
+                            known,
+                            links: &sidecar.module.link_facts.functions,
+                            types: &sidecar.module.executable.type_environment,
+                            base_projection: None,
+                            registry: &projection_registry,
+                        }),
                     )
                     .map_err(PreparedFailure::from)?;
                     let Some(visit) = BorrowVisit::select(phase, first_visit, &input_changes)
@@ -1061,6 +1095,16 @@ fn retain_live_call_summaries(hir: &mut HirModule, link_facts: &HirModuleLinkFac
         .retain(|identity, _| live_private.contains(identity));
     hir.generated_call_summaries
         .retain(|identity, _| live_generated.contains(identity));
+    hir.ordered_call_descriptors
+        .retain(|target, _| match target {
+            CallTarget::CrossModule(origin) => live_imported.contains(origin),
+            CallTarget::ModulePrivate(identity) => live_private.contains(identity),
+            CallTarget::Generated(identity) => live_generated.contains(identity.as_ref()),
+            CallTarget::Local(_) | CallTarget::External(_) => false,
+        });
+    hir.ordered_void_helpers.retain(|identity, _| {
+        live_generated.contains(identity) || hir.function_ids_by_generated.contains_key(identity)
+    });
 }
 
 fn reachable_generated_sidecars(
@@ -1301,6 +1345,7 @@ pub(crate) struct DirectConvergenceSummaries {
     pub(crate) generated: Vec<(GeneratedFunctionIdentity, PublicCallSummary)>,
     pub(crate) active_public: Vec<(OriginFunctionId, PublicCallSummary)>,
     pub(crate) module_private: Vec<(ModulePrivateExecutableIdentity, PublicCallSummary)>,
+    ordered: FxHashMap<CallTarget, Arc<OrderedDescriptor>>,
 }
 
 pub(crate) fn direct_convergence_summaries(
@@ -1316,21 +1361,25 @@ pub(crate) fn direct_convergence_summaries(
             "convergence model is missing generated callees for node {node_id:?}"
         )
     });
+    let mut ordered = FxHashMap::default();
     let generated_summaries = generated_callees
         .iter()
         .map(|identity| {
-            transaction
-                .summary(identity)
-                .cloned()
-                .ok_or_else(|| {
-                    crate::compiler_bug!(
-                        CompilerStage::ProjectBuildAssembly,
-                        "convergence node {node_id:?} has no exact generated summary for {identity:?}"
-                    )
-                })
-                .map(|summary| (identity.clone(), summary))
+            let record = transaction.summary_record(identity).unwrap_or_else(|| {
+                crate::compiler_bug!(
+                    CompilerStage::ProjectBuildAssembly,
+                    "convergence node {node_id:?} has no exact generated summary for {identity:?}"
+                )
+            });
+            if let Some(descriptor) = record.ordered_descriptor() {
+                ordered.insert(
+                    CallTarget::Generated(Box::new(identity.clone())),
+                    descriptor.clone(),
+                );
+            }
+            (identity.clone(), record.summary.clone())
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect();
 
     let active_public_callees = model.active_public_callees(node_id).unwrap_or_else(|| {
         crate::compiler_bug!(
@@ -1351,6 +1400,12 @@ pub(crate) fn direct_convergence_summaries(
                         "active base public origin {origin:?} has no HIR function identity"
                     )
                 });
+            if let Some(descriptor) = base_borrow_analysis
+                .metadata
+                .ordered_descriptor(function_id)
+            {
+                ordered.insert(CallTarget::CrossModule(origin.clone()), descriptor.clone());
+            }
             let summary = base_borrow_analysis
                 .analysis
                 .public_call_summaries
@@ -1385,6 +1440,15 @@ pub(crate) fn direct_convergence_summaries(
                         "active base private identity {identity:?} has no HIR function identity"
                     )
                 });
+            if let Some(descriptor) = base_borrow_analysis
+                .metadata
+                .ordered_descriptor(function_id)
+            {
+                ordered.insert(
+                    CallTarget::ModulePrivate(identity.clone()),
+                    descriptor.clone(),
+                );
+            }
             let summary = base_borrow_analysis
                 .analysis
                 .public_call_summaries
@@ -1404,6 +1468,7 @@ pub(crate) fn direct_convergence_summaries(
         generated: generated_summaries,
         active_public: active_public_summaries,
         module_private: private_summaries,
+        ordered,
     })
 }
 
@@ -1424,37 +1489,104 @@ impl CallInputChanges {
 
 /// Install exact inputs for the two analyses that consume the call contract. Escape bits are
 /// installed too, but only failure inference reads them before lane delivery is rewritten.
+#[cfg(test)]
 fn install_convergence_summaries(
     hir: &mut HirModule,
     generated_summaries: &[(GeneratedFunctionIdentity, PublicCallSummary)],
     active_public_summaries: &[(OriginFunctionId, PublicCallSummary)],
     private_summaries: &[(ModulePrivateExecutableIdentity, PublicCallSummary)],
 ) -> Result<CallInputChanges, InfrastructureFailure> {
+    install_convergence_summaries_with_ordered(
+        hir,
+        generated_summaries,
+        active_public_summaries,
+        private_summaries,
+        &FxHashMap::default(),
+        None,
+    )
+}
+
+fn install_convergence_summaries_with_ordered(
+    hir: &mut HirModule,
+    generated_summaries: &[(GeneratedFunctionIdentity, PublicCallSummary)],
+    active_public_summaries: &[(OriginFunctionId, PublicCallSummary)],
+    private_summaries: &[(ModulePrivateExecutableIdentity, PublicCallSummary)],
+    ordered: &FxHashMap<CallTarget, Arc<OrderedDescriptor>>,
+    committed: Option<CommittedInputLayouts<'_>>,
+) -> Result<CallInputChanges, InfrastructureFailure> {
     // Resolve all retained copies before writing any input in this delivery.
+    let check_revision = !ordered.is_empty() || !hir.ordered_call_descriptors.is_empty();
+    let validate = |previous: Option<&PublicCallSummary>,
+                    summary: &PublicCallSummary,
+                    target: &dyn Fn() -> CallTarget| {
+        if !check_revision {
+            return preflight_allocation_input_with_ordered(previous, summary, None, || {
+                hir.call_result_contracts.get(&target())
+            });
+        }
+        let target = target();
+        let expected = ordered.get(&target);
+        if expected.is_some_and(|descriptor| !descriptor.provider.matches_target(&target)) {
+            return Err(
+                crate::compiler_frontend::public_call_summary::allocation_error(
+                    "ordered descriptor belongs to a different stable provider",
+                ),
+            );
+        }
+        allocation::preflight_ordered_revision(
+            hir.ordered_call_descriptors.get(&target),
+            expected,
+        )?;
+        let contract = || hir.call_result_contracts.get(&target);
+        if let (Some(committed), Some(descriptor), CallTarget::Generated(identity)) =
+            (&committed, expected, &target)
+        {
+            let contract = contract();
+            let changed = preflight_allocation_input_with_ordered(
+                previous,
+                summary,
+                Some(descriptor),
+                || contract,
+            )?;
+            committed.preflight(hir, &target, identity, contract)?;
+            Ok(changed)
+        } else {
+            preflight_allocation_input_with_ordered(previous, summary, expected, contract)
+        }
+    };
     preflight_call_inputs(
         &hir.generated_call_summaries,
         generated_summaries,
-        |identity| {
-            hir.call_result_contracts
-                .get(&CallTarget::Generated(Box::new(identity.clone())))
+        |previous, summary, identity| {
+            validate(previous, summary, &|| {
+                CallTarget::Generated(Box::new(identity.clone()))
+            })
         },
     )?;
     preflight_call_inputs(
         &hir.imported_call_summaries,
         active_public_summaries,
-        |origin| {
-            hir.call_result_contracts
-                .get(&CallTarget::CrossModule(origin.clone()))
+        |previous, summary, origin| {
+            validate(previous, summary, &|| {
+                CallTarget::CrossModule(origin.clone())
+            })
         },
     )?;
     preflight_call_inputs(
         &hir.module_private_call_summaries,
         private_summaries,
-        |identity| {
-            hir.call_result_contracts
-                .get(&CallTarget::ModulePrivate(identity.clone()))
+        |previous, summary, identity| {
+            validate(previous, summary, &|| {
+                CallTarget::ModulePrivate(identity.clone())
+            })
         },
     )?;
+    for (target, descriptor) in ordered {
+        if !hir.ordered_call_descriptors.contains_key(target) {
+            hir.ordered_call_descriptors
+                .insert(target.clone(), descriptor.clone());
+        }
+    }
     let mut changes = CallInputChanges::default();
     // Keep latent and validation-only inputs until link pruning. The lists contain only
     // direct generated dependencies and active-base origins; fixed provider leaves stay put.
@@ -1476,14 +1608,18 @@ fn install_convergence_summaries(
     Ok(changes)
 }
 
-fn preflight_call_inputs<'a, K: Eq + std::hash::Hash>(
+fn preflight_call_inputs<K: Eq + std::hash::Hash>(
     installed: &FxHashMap<K, PublicCallSummary>,
     incoming: &[(K, PublicCallSummary)],
-    contract: impl Fn(&K) -> Option<&'a HirFunctionReturnContract>,
+    validate: impl Fn(
+        Option<&PublicCallSummary>,
+        &PublicCallSummary,
+        &K,
+    ) -> Result<bool, InfrastructureFailure>,
 ) -> Result<(), InfrastructureFailure> {
     for (target, summary) in incoming {
         // An uninstalled input is pending at the destination, not already validated there.
-        preflight_allocation_input(installed.get(target), summary, || contract(target))?;
+        validate(installed.get(target), summary, target)?;
     }
     Ok(())
 }
@@ -1985,10 +2121,20 @@ fn validate_builtin_failure_boundaries(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn base_summary_changes(
     hir: &HirModule,
     previous: &FxHashMap<FunctionId, PublicCallSummary>,
     next: &FxHashMap<FunctionId, PublicCallSummary>,
+) -> Result<BaseSummaryChanges, InfrastructureFailure> {
+    base_summary_changes_with_ordered(hir, previous, next, |_| None)
+}
+
+fn base_summary_changes_with_ordered<'a>(
+    hir: &HirModule,
+    previous: &FxHashMap<FunctionId, PublicCallSummary>,
+    next: &FxHashMap<FunctionId, PublicCallSummary>,
+    expected: impl Fn(FunctionId) -> Option<&'a Arc<OrderedDescriptor>>,
 ) -> Result<BaseSummaryChanges, InfrastructureFailure> {
     let mut widened_functions = FxHashSet::default();
     for function in &hir.functions {
@@ -2006,8 +2152,11 @@ pub(crate) fn base_summary_changes(
                 function.id
             )
         });
-        if validate_public_call_summary_transition(previous_summary, next_summary)?
-            == PublicCallSummaryTransition::Widened
+        if validate_public_call_summary_transition_with_ordered(
+            previous_summary,
+            next_summary,
+            expected(function.id),
+        )? == PublicCallSummaryTransition::Widened
         {
             widened_functions.insert(function.id);
         }
@@ -2111,7 +2260,11 @@ pub(crate) fn update_generated_summary(
         )
     });
     add_frontend_counter(FrontendCounter::ConvergenceSummaryComparisons, 1);
-    let transition = validate_public_call_summary_transition(current, &summary)?;
+    let transition = validate_public_call_summary_transition_with_ordered(
+        current,
+        &summary,
+        transaction.ordered_descriptor(identity),
+    )?;
     if transition != PublicCallSummaryTransition::Widened {
         return Ok(false);
     }
@@ -2198,11 +2351,16 @@ pub(in crate::compiler_frontend) fn install_exact_concrete_call_summaries(
                 )
             });
         add_frontend_counter(FrontendCounter::ConvergenceSummaryComparisons, 1);
-        let transition = validate_public_call_summary_transition(&contract.summary, exact_summary)?;
+        let expected = borrow_analysis.metadata.ordered_descriptor(function_id);
+        let transition = validate_public_call_summary_transition_with_ordered(
+            &contract.summary,
+            exact_summary,
+            expected,
+        )?;
         if transition == PublicCallSummaryTransition::Widened {
             add_frontend_counter(FrontendCounter::ConvergenceSummaryChanges, 1);
             let local_path = contract.local_path;
-            context.update_callable_summary(&local_path, exact_summary);
+            context.update_callable_summary(&local_path, exact_summary, expected);
         }
     }
     Ok(())

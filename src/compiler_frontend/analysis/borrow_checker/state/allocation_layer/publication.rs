@@ -879,9 +879,52 @@ impl BorrowState {
         }
     }
 
-    fn publish_write(&mut self, write: &TypedWrite) -> StoreReceipt {
-        let TypedWrite {
+    /// Reuse a typed write's payload and policy with a pre-captured projected target.
+    pub(in super::super::super) fn publish_projected_store_at(
+        &mut self,
+        operation: &TypedStore,
+        addresses: &AddressSet,
+        entry_to_exit: &mut StoreReceipt,
+    ) {
+        let TypedStore::Write(write) = operation else {
+            unreachable!("a projected replacement is a cell write");
+        };
+        debug_assert!(
+            addresses
+                .cells()
+                .iter()
+                .all(|cell| matches!(cell, CellId::Projected(..)))
+        );
+        self.publish_write_at(
+            write,
             addresses,
+            entry_to_exit,
+            #[cfg(feature = "benchmark_counters")]
+            true,
+        );
+    }
+
+    fn publish_write(&mut self, write: &TypedWrite) -> StoreReceipt {
+        let mut receipt = StoreReceipt::default();
+        self.publish_write_at(
+            write,
+            &write.addresses,
+            &mut receipt,
+            #[cfg(feature = "benchmark_counters")]
+            false,
+        );
+        receipt
+    }
+
+    fn publish_write_at(
+        &mut self,
+        write: &TypedWrite,
+        addresses: &AddressSet,
+        receipt: &mut StoreReceipt,
+        #[cfg(feature = "benchmark_counters")] count_ordered_preimages: bool,
+    ) {
+        let TypedWrite {
+            addresses: _,
             value,
             replace,
             distinct_occurrence,
@@ -903,9 +946,15 @@ impl BorrowState {
         let values = value.values.as_slice();
         let views = value.views.as_slice();
         let alternatives = value.alternatives.as_slice();
-        let mut receipt = StoreReceipt::default();
         let overlaps = self.overlapping_projected_cells(cells);
         if !alternatives.is_empty() || !self.layer.contents.is_empty() {
+            #[cfg(feature = "benchmark_counters")]
+            if count_ordered_preimages {
+                add_frontend_counter(
+                    FrontendCounter::BorrowOrderedReceiverPreimages,
+                    cells.len() + overlaps.len(),
+                );
+            }
             for &cell in cells.iter().chain(&overlaps) {
                 self.publish_cell_contents(
                     cell,
@@ -916,7 +965,7 @@ impl BorrowState {
                     } else {
                         CellPublication::Join
                     },
-                    Some(&mut receipt),
+                    Some(&mut *receipt),
                 );
             }
         }
@@ -978,7 +1027,6 @@ impl BorrowState {
                 self.record_observation(entry);
             }
         }
-        receipt
     }
 
     fn publish_cell_contents(

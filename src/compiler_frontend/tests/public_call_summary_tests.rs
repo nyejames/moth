@@ -571,6 +571,7 @@ fn typed_shallow_validation_rejects_an_invalid_edge_before_an_unavailable_provid
         PublicSemanticInterface::close_from_local(
             LocalPublicInterface {
                 draft: draft.clone(),
+                ordered_call_descriptors: Vec::new(),
                 concrete_call_summaries: vec![ConcreteCallSummaryRecord {
                     origin: origin.clone(),
                     summary: summary(

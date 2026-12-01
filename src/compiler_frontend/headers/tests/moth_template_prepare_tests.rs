@@ -453,6 +453,7 @@ fn empty_core_prelude_interface(package_prefix: &str) -> PublicSemanticInterface
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -537,6 +538,7 @@ fn constant_core_prelude_interface(
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -2049,6 +2051,7 @@ fn cross_package_constant_reexport_does_not_enter_the_flat_prelude() {
         declarations: vec![reexported_declaration],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     css_interface
         .validate_for_publication()
@@ -2124,6 +2127,7 @@ fn same_package_constant_reexport_enters_the_flat_prelude() {
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     css_interface
         .validate_for_publication()

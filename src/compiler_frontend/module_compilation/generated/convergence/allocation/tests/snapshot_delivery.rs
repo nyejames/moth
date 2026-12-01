@@ -1,11 +1,18 @@
+use super::super::super::{
+    direct_convergence_summaries, install_convergence_summaries_with_ordered,
+};
+use super::super::{
+    AllocationLayouts, CommittedInputLayouts, commit_staged_allocation, reset_final_call_metadata,
+};
 use super::{
     AllocationFunction, AllocationGraph, BorrowCheckReport, ConvergenceModel, ConvergenceNode,
-    DiagnosticBag, FunctionId, FunctionReturnAliasSummary, GeneratedFunctionTransaction,
-    GeneratedRequestEntry, GeneratedRequestFacts, HirModule, HirStatementKind, PreparedHirFixture,
-    PublicCallSummaryTransition, PublishedBoundary, cold_fixture_metadata,
-    collect_module_function_link_facts, drive_fixture_final_allocations, fixture_function,
-    generated_identity, publish_allocation_row, seed_call_summaries, solve_fixture_metadata,
-    stabilize_call_metadata, test_module, validate_public_call_summary_transition,
+    ConvergenceNodeId, DiagnosticBag, FunctionId, FunctionReturnAliasSummary,
+    GeneratedFunctionTransaction, GeneratedRequestEntry, GeneratedRequestFacts, HirModule,
+    HirStatementKind, PreparedHirFixture, PublicCallSummaryTransition, PublishedBoundary,
+    cold_fixture_metadata, collect_module_function_link_facts, drive_fixture_final_allocations,
+    fixture_function, generated_identity, publish_allocation_row, seed_call_summaries,
+    solve_fixture_metadata, stabilize_call_metadata, test_module,
+    validate_public_call_summary_transition,
 };
 use crate::compiler_frontend::analysis::borrow_checker::{
     check_borrows_attributed, snapshot_quotient_for_test,
@@ -20,17 +27,24 @@ use crate::compiler_frontend::compiler_messages::diagnostics::test_support::comp
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticPlace, InvalidMutableAccessReason, PreparedFailure,
 };
+use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::external_packages::CallTarget;
+use crate::compiler_frontend::hir::functions::HirFunctionReturnContract;
+use crate::compiler_frontend::hir::private_failure_lane::PrivateFailureLaneReceipt;
 use crate::compiler_frontend::module_compilation::GeneratedFunctionSidecar;
 use crate::compiler_frontend::public_call_summary::typed::{
     BindingPost, CellPort, CellPost, EntryPort, ObjectRef, PathAccess, Permission,
     PermissionTarget, PortId, Post, RetainedRoute, SupportId, TypedCallAllocationFacts,
     ValueSource,
     guard::{Guard, IdentityKind, Predicate, Role},
-    lane::{Component, Lane, Product, with_reference_snapshot_fold},
+    lane::{
+        Component, Lane, OrderedDescriptor, OrderedFactor, OrderedProvider, Product,
+        with_reference_snapshot_fold,
+    },
 };
 use crate::compiler_frontend::public_call_summary::{CallField, PublicCallSummary};
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::tests::hir_fixture_support::ImportedCallFixture;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -526,6 +540,7 @@ fn run_delivery(
             &mut transaction,
             &model,
             &graph,
+            &AllocationLayouts::fixture(fixture),
             source,
         )
         .expect("ordinary generated publication admits the extracted witness");
@@ -547,6 +562,7 @@ fn run_delivery(
                 &mut transaction,
                 &model,
                 &graph,
+                &AllocationLayouts::fixture(fixture),
                 mirror_source,
             )
             .unwrap();
@@ -602,6 +618,7 @@ fn run_delivery(
             &mut transaction,
             &model,
             &graph,
+            &AllocationLayouts::fixture(fixture),
             source,
         )
         .expect("identical retained redelivery must be admitted without notification");
@@ -1262,6 +1279,7 @@ fn run_quotient_delivery(
             &mut transaction,
             &model,
             &graph,
+            &AllocationLayouts::fixture(fixture),
             source,
         )
         .expect("the generated root and both caller copies must admit the row");
@@ -1317,6 +1335,7 @@ fn run_quotient_delivery(
                 &mut transaction,
                 &model,
                 &graph,
+                &AllocationLayouts::fixture(fixture),
                 mirror_source,
             )?;
             Ok(())
@@ -1578,4 +1597,936 @@ fn snapshot_quotient_generated_sparse_error_and_returned_loan() {
             assert_quotient_diagnostic(&warm, source, "~vv.push(1)", 2);
         }
     }
+}
+
+const ORDERED_SOURCE: &str = r#"
+Leaf = |n I32|
+Pair = |left Leaf, right Leaf|
+writer |pair ~Pair| -> I32:
+    ~pair.right.n = 17
+    ~pair.left.n = 23
+    return 1
+;
+projected |pair ~Pair| -> I32:
+    return writer(~pair)
+;
+scheduled |pair ~Pair| -> I32:
+    unused = writer(~pair)
+    return 5
+;
+"#;
+
+#[test]
+fn ordered_delivery_rolls_back_last_latent_mirror_and_reuses_generated_publication() {
+    let fixture = PreparedHirFixture::new(ORDERED_SOURCE);
+    let writer = fixture_function(&fixture, "writer");
+    let projected = fixture_function(&fixture, "projected");
+    let scheduled = fixture_function(&fixture, "scheduled");
+    let identity = generated_identity("ordered_writer");
+    let target = CallTarget::Generated(Box::new(identity.clone()));
+
+    let mut provider = test_module();
+    let executable = &mut provider.executable;
+    executable.hir = fixture.hir.hir_module.clone();
+    executable
+        .hir
+        .functions
+        .retain(|function| function.id == writer);
+    executable.hir.start_function = None;
+    executable
+        .hir
+        .function_ids_by_generated
+        .insert(identity.clone(), writer);
+    executable.type_environment = fixture.hir.type_environment.clone();
+    let returns = executable.hir.functions[0].return_contract.clone();
+    let function = &executable.hir.functions[0];
+    let pair = executable
+        .hir
+        .block(function.entry)
+        .unwrap()
+        .locals
+        .iter()
+        .find(|local| local.id == function.params[0])
+        .unwrap()
+        .ty;
+    let allocation_result =
+        HirFunctionReturnContract::returns(CallableReturnShape::from_slots([pair], None));
+    assert_eq!(
+        returns.ordinary().unwrap().success().len(),
+        allocation_result.ordinary().unwrap().success().len(),
+    );
+    provider.link_facts.functions = collect_module_function_link_facts(&executable.hir).unwrap();
+    executable.borrow_analysis =
+        seed_call_summaries(&executable.hir, &fixture.paths, &fixture.strings).unwrap();
+    let declaration = executable.borrow_analysis.analysis.public_call_summaries[&writer].clone();
+    let solved = cold_fixture_metadata(&fixture, &executable.hir);
+    let expected = solved
+        .metadata
+        .ordered_descriptor(writer)
+        .expect("qualified provider")
+        .clone();
+    let row = solved.analysis.public_call_summaries[&writer].clone();
+    let mut bad_latent = declaration.clone();
+    bad_latent.parameters.clear();
+
+    let mut base = fixture.hir.hir_module.clone();
+    base.functions.retain(|function| function.id != writer);
+    for statement in base
+        .blocks
+        .iter_mut()
+        .flat_map(|block| &mut block.statements)
+    {
+        if let HirStatementKind::Call { target: call, .. } = &mut statement.kind
+            && *call == CallTarget::Local(writer)
+        {
+            *call = target.clone();
+        }
+    }
+    base.call_result_contracts.insert(target.clone(), returns);
+    base.generated_call_summaries
+        .insert(identity.clone(), declaration.clone());
+    let base_links = collect_module_function_link_facts(&base).unwrap();
+    let mut report = seed_call_summaries(&base, &fixture.paths, &fixture.strings).unwrap();
+    solve_fixture_metadata(&fixture, &base, &mut report);
+    assert!(pending(&report).is_empty());
+
+    let empty = PublishedBoundary::empty();
+    let mut transaction = GeneratedFunctionTransaction::new(empty.view());
+    let request = transaction.register_requests([GeneratedRequestFacts {
+        identity: identity.clone(),
+        display_name: "ordered_writer".to_owned(),
+        call_span: None,
+    }])[0];
+    assert_eq!(
+        transaction.enter(request),
+        GeneratedRequestEntry::Materialise
+    );
+    transaction.complete(
+        request,
+        declaration.clone(),
+        GeneratedFunctionSidecar::new(identity.clone(), provider),
+        DiagnosticBag::new(),
+    );
+    let model = ConvergenceModel::from_link_facts(&base_links, transaction.completed_link_facts());
+    let graph = AllocationGraph::new(&base, &base_links, &transaction, &model);
+    let owner = model
+        .node_id(&ConvergenceNode::Generated(Box::new(identity.clone())))
+        .unwrap();
+    let source = AllocationFunction(owner, writer);
+    assert_eq!(
+        graph.inputs(source).count(),
+        1,
+        "the provider self-copy is latent"
+    );
+    let before = report.clone();
+    let provider_before = transaction
+        .sidecar(&identity)
+        .module
+        .executable
+        .borrow_analysis
+        .clone();
+    for (latent, contract, incompatibility) in [
+        (bad_latent, None, "parameter declaration"),
+        (
+            declaration.clone(),
+            Some(allocation_result.clone()),
+            "result declaration layout",
+        ),
+    ] {
+        let provider = &mut transaction.sidecar_mut(&identity).module.executable;
+        provider
+            .hir
+            .generated_call_summaries
+            .insert(identity.clone(), latent.clone());
+        if let Some(contract) = &contract {
+            provider
+                .hir
+                .call_result_contracts
+                .insert(target.clone(), contract.clone());
+        }
+
+        let Err(super::PreparedFailure::Infrastructure(errors)) = drive_fixture_final_allocations(
+            &fixture,
+            &mut base,
+            &mut transaction,
+            &mut report,
+            &model,
+            &graph,
+        ) else {
+            panic!("the last latent {incompatibility} must reject the staged handoff");
+        };
+        assert!(
+            errors.primary.message.contains(incompatibility),
+            "{}",
+            errors.primary.message
+        );
+        assert_eq!(
+            report.analysis.public_call_summaries,
+            before.analysis.public_call_summaries
+        );
+        assert_eq!(pending(&report), pending(&before));
+        for function in &base.functions {
+            assert!(
+                report
+                    .metadata
+                    .has_same_canonical_schema(&before.metadata, function.id)
+            );
+            assert_eq!(
+                report.metadata.visit_count(function.id),
+                before.metadata.visit_count(function.id)
+            );
+        }
+        assert!(base.ordered_call_descriptors.is_empty());
+        assert_eq!(base.generated_call_summaries[&identity], declaration);
+        assert_eq!(transaction.summary(&identity), Some(&declaration));
+
+        let provider = &transaction.sidecar(&identity).module.executable;
+        let after = &provider.borrow_analysis;
+        assert_eq!(provider.hir.generated_call_summaries[&identity], latent);
+        assert_eq!(
+            provider.hir.call_result_contracts.get(&target),
+            contract.as_ref()
+        );
+        assert!(provider.hir.ordered_call_descriptors.is_empty());
+        assert_eq!(
+            after.analysis.public_call_summaries,
+            provider_before.analysis.public_call_summaries
+        );
+        assert!(after.metadata.ordered_descriptor(writer).is_none());
+        assert!(
+            !after
+                .metadata
+                .has_same_canonical_schema(&solved.metadata, writer)
+        );
+        assert_eq!(pending(after), pending(&provider_before));
+        assert_eq!(
+            after.metadata.visit_count(writer),
+            provider_before.metadata.visit_count(writer)
+        );
+    }
+    transaction
+        .sidecar_mut(&identity)
+        .module
+        .executable
+        .hir
+        .call_result_contracts
+        .remove(&target);
+
+    let layouts = AllocationLayouts::fixture(&fixture);
+    let mut staged_descriptor_only = solved.clone();
+    staged_descriptor_only
+        .analysis
+        .public_call_summaries
+        .insert(writer, declaration.clone());
+    commit_staged_allocation(
+        &mut base,
+        &mut report,
+        &mut transaction,
+        &model,
+        &graph,
+        &layouts,
+        owner,
+        staged_descriptor_only,
+        &[],
+    )
+    .expect("independent descriptor installs while root and mirrors are pending");
+    assert!(Arc::ptr_eq(
+        &base.ordered_call_descriptors[&target],
+        &expected
+    ));
+    assert_eq!(base.generated_call_summaries[&identity], declaration);
+    assert_eq!(transaction.summary(&identity), Some(&declaration));
+    assert!(pending(&report).is_empty());
+    let provider = &transaction.sidecar(&identity).module.executable;
+    assert!(Arc::ptr_eq(
+        &provider.hir.ordered_call_descriptors[&target],
+        &expected
+    ));
+    assert!(pending(&provider.borrow_analysis).is_empty());
+
+    commit_staged_allocation(
+        &mut base,
+        &mut report,
+        &mut transaction,
+        &model,
+        &graph,
+        &layouts,
+        owner,
+        solved,
+        &[(writer, true)],
+    )
+    .expect("known delivery accepts the same revision at every receiver");
+    assert_eq!(transaction.summary(&identity), Some(&row));
+    assert_eq!(base.generated_call_summaries[&identity], row);
+    let provider = &transaction.sidecar(&identity).module.executable;
+    assert_eq!(provider.hir.generated_call_summaries[&identity], row);
+    assert!(
+        pending(&provider.borrow_analysis).is_empty(),
+        "latent self-copy must not wake work"
+    );
+    assert!(report.metadata.pending().contains(&projected));
+    assert!(report.metadata.pending().contains(&scheduled));
+    solve_fixture_metadata(&fixture, &base, &mut report);
+    validate(&fixture, &base, &report).expect("ordered projected and schedule-only calls validate");
+    let cold = cold_fixture_metadata(&fixture, &base);
+    assert_eq!(
+        report.analysis.public_call_summaries,
+        cold.analysis.public_call_summaries
+    );
+    publish_allocation_row(
+        &mut base,
+        &mut report,
+        &mut transaction,
+        &model,
+        &graph,
+        &layouts,
+        source,
+    )
+    .unwrap();
+    assert!(
+        pending(&report).is_empty(),
+        "unchanged delivery cannot requeue either caller"
+    );
+
+    transaction
+        .sidecar_mut(&identity)
+        .module
+        .executable
+        .hir
+        .expressions
+        .freeze();
+    let (delta, _) = transaction.finish();
+    let mut records = delta.into_records();
+    let completed = records.pop().unwrap();
+    let known =
+        PublishedBoundary::with_sidecar(completed.identity, completed.summary, completed.sidecar);
+    let later = GeneratedFunctionTransaction::new(known.view());
+    let model = ConvergenceModel::from_link_facts(&base_links, later.completed_link_facts());
+    base.generated_call_summaries.remove(&identity);
+    base.ordered_call_descriptors.clear();
+    let mut later_report = seed_call_summaries(&base, &fixture.paths, &fixture.strings).unwrap();
+    let inputs =
+        direct_convergence_summaries(&model, ConvergenceNodeId(0), &later, &base, &later_report)
+            .unwrap();
+    assert!(
+        Arc::ptr_eq(&inputs.ordered[&target], &expected),
+        "known lookup preserves custody"
+    );
+    let projection = fixture.type_projection();
+    let committed_layouts = || CommittedInputLayouts {
+        known: later.known_functions(),
+        links: &base_links,
+        types: &fixture.hir.type_environment,
+        base_projection: Some(&projection),
+        registry: &fixture.packages,
+    };
+    let matching_result = base
+        .call_result_contracts
+        .insert(target.clone(), allocation_result)
+        .expect("generated receiver result declaration");
+    let generated_before = base.generated_call_summaries.clone();
+    let imported_before = base.imported_call_summaries.clone();
+    let private_before = base.module_private_call_summaries.clone();
+    let error = install_convergence_summaries_with_ordered(
+        &mut base,
+        &inputs.generated,
+        &inputs.active_public,
+        &inputs.module_private,
+        &inputs.ordered,
+        Some(committed_layouts()),
+    )
+    .expect_err("committed scalar cannot be installed at an allocation result receiver");
+    assert!(
+        error.message.contains("result declaration layout"),
+        "{error:?}"
+    );
+    assert_eq!(base.generated_call_summaries, generated_before);
+    assert_eq!(base.imported_call_summaries, imported_before);
+    assert_eq!(base.module_private_call_summaries, private_before);
+    assert!(base.ordered_call_descriptors.is_empty());
+    assert_eq!(later.summary(&identity), Some(&row));
+    base.call_result_contracts
+        .insert(target.clone(), matching_result);
+
+    install_convergence_summaries_with_ordered(
+        &mut base,
+        &inputs.generated,
+        &inputs.active_public,
+        &inputs.module_private,
+        &inputs.ordered,
+        Some(committed_layouts()),
+    )
+    .unwrap();
+    assert_eq!(base.generated_call_summaries[&identity], row);
+    assert!(Arc::ptr_eq(
+        &base.ordered_call_descriptors[&target],
+        &expected
+    ));
+    solve_fixture_metadata(&fixture, &base, &mut later_report);
+    validate(&fixture, &base, &later_report).expect("the later receiver applies the published row");
+    assert_eq!(
+        later_report.analysis.public_call_summaries,
+        report.analysis.public_call_summaries
+    );
+}
+
+fn rebind_ordered_row(
+    row: &PublicCallSummary,
+    descriptor: &Arc<OrderedDescriptor>,
+    stream: Option<usize>,
+) -> PublicCallSummary {
+    let mut row = row.clone();
+    let FunctionReturnAliasSummary::Known(facts) = &mut row.return_alias else {
+        panic!("known row required");
+    };
+    facts.success = Lane::compose_supports(
+        facts
+            .success
+            .factors()
+            .iter()
+            .map(|lane| match lane {
+                Lane::Ordered(factor) => Lane::Ordered(Arc::new(OrderedFactor {
+                    descriptor: descriptor.clone(),
+                    stream: stream.unwrap_or(factor.stream),
+                })),
+                lane => lane.clone(),
+            })
+            .collect(),
+    );
+    row
+}
+
+#[test]
+fn imported_ordered_custody_is_independent_of_the_summary_row() {
+    let donor = ImportedCallFixture::new(
+        r#"
+$export
+Leaf = |n I32|
+$export
+Pair = |left Leaf, right Leaf|
+$export
+writer |pair ~Pair| -> I32:
+    ~pair.right.n = 17
+    ~pair.left.n = 23
+    return 1
+;
+"#,
+    );
+    let writer = fixture_function(&donor.donor, "writer");
+    let report = cold_fixture_metadata(&donor.donor, &donor.donor.hir);
+    let expected = report
+        .metadata
+        .ordered_descriptor(writer)
+        .expect("qualified public provider");
+    let row = &report.analysis.public_call_summaries[&writer];
+    let relay = donor.lower_relay_with_ordered(
+        writer,
+        row.clone(),
+        r#"
+@donor Pair, writer
+relay |pair ~Pair| -> I32:
+    return writer(~pair)
+;
+"#,
+        Some(expected),
+    );
+    let OrderedProvider::Public(origin) = &expected.provider else {
+        panic!("public HIR origin owns this authority");
+    };
+    let target = CallTarget::CrossModule(origin.clone());
+    assert!(Arc::ptr_eq(
+        &relay.hir.ordered_call_descriptors[&target],
+        expected
+    ));
+    let relay_report = cold_fixture_metadata(&relay, &relay.hir);
+    validate(&relay, &relay.hir, &relay_report).expect("imported ordered row validates in caller");
+
+    let previous = &relay.hir.imported_call_summaries[origin];
+    let admits = |candidate: &PublicCallSummary, descriptor: Option<&Arc<OrderedDescriptor>>| {
+        super::super::preflight_allocation_input_with_ordered(
+            Some(previous),
+            candidate,
+            descriptor,
+            || relay.hir.call_result_contracts.get(&target),
+        )
+    };
+    assert!(!admits(row, Some(expected)).unwrap());
+    assert!(admits(row, None).is_err(), "a row is not its own authority");
+    let stale = Arc::new((**expected).clone());
+    let stale_row = rebind_ordered_row(row, &stale, None);
+    assert_eq!(
+        &stale_row, row,
+        "canonical equality must not hide stale revision"
+    );
+    assert!(admits(&stale_row, Some(expected)).is_err());
+
+    // Both facades are internally consistent and publish the same origin and
+    // canonical row. The consumer must preserve the exact provider revision.
+    {
+        use crate::compiler_frontend::public_interface::{
+            LocalPublicInterface, ProviderDependencyKind, PublicInterfaceDraft,
+            PublicSemanticInterface, SourceProviderDependency, SourceProviderDependencySet,
+        };
+        use crate::compiler_frontend::semantic_identity::{
+            ExportBinding, ModuleRootRole, PublicExportRoute, StableModuleOriginIdentity,
+            StablePackageIdentity,
+        };
+        use crate::compiler_frontend::source::SourceId;
+        use crate::compiler_frontend::symbols::identity::DependencyShellId;
+
+        let close = |name: &str, providers: &[&PublicSemanticInterface]| {
+            let module_origin = StableModuleOriginIdentity::from_portable_path(
+                StablePackageIdentity::project_local("ordered_facades"),
+                format!("{name}/@mod.moth"),
+                ModuleRootRole::Normal,
+            );
+            let export_bindings = providers[0]
+                .export_bindings
+                .iter()
+                .map(|binding| {
+                    ExportBinding::new(
+                        module_origin.clone(),
+                        binding.route().clone(),
+                        binding.public_name().to_owned(),
+                        binding.origin().clone(),
+                    )
+                })
+                .collect();
+            let dependencies = SourceProviderDependencySet::new(
+                providers
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &interface)| SourceProviderDependency {
+                        kind: ProviderDependencyKind::Authored {
+                            shell: DependencyShellId::new(SourceId::from_index(index), 0),
+                            route: PublicExportRoute::ROOT,
+                        },
+                        interface,
+                    })
+                    .collect(),
+            )?;
+            PublicSemanticInterface::close_from_local(
+                LocalPublicInterface {
+                    draft: PublicInterfaceDraft {
+                        module_origin,
+                        export_bindings,
+                        export_diagnostic_provenance: Vec::new(),
+                        binding_exports: Vec::new(),
+                        declarations: Vec::new(),
+                        reusable_evidence: Vec::new(),
+                    },
+                    concrete_call_summaries: Vec::new(),
+                    ordered_call_descriptors: Vec::new(),
+                },
+                &dependencies,
+                &donor.donor.packages,
+            )
+        };
+        let provider = donor.publish_donor(writer, row.clone(), Some(expected));
+        let stale_provider = donor.publish_donor(writer, stale_row.clone(), Some(&stale));
+        let first = close("first", &[&provider]).unwrap();
+        let second = close("second", &[&provider]).unwrap();
+        let bad_second = close("second", &[&stale_provider]).unwrap();
+        let consumer = close("consumer", &[&first, &second]).unwrap();
+        assert!(Arc::ptr_eq(
+            consumer.ordered_call_descriptor(origin).unwrap(),
+            expected,
+        ));
+        for providers in [[&first, &bad_second], [&bad_second, &first]] {
+            let failure = close("consumer", &providers)
+                .expect_err("duplicate-origin re-exports must agree on the provider revision");
+            assert!(
+                failure
+                    .message
+                    .contains("disagree on concrete call summary")
+            );
+        }
+        let failure = close("consumer", &[&second, &bad_second])
+            .expect_err("same-module deduplication cannot hide a stale revision");
+        assert!(
+            failure
+                .message
+                .contains("disagrees with an equal-origin provider interface")
+        );
+    }
+
+    let wrong_position = rebind_ordered_row(row, expected, Some(expected.streams.len()));
+    assert!(admits(&wrong_position, Some(expected)).is_err());
+    let mut invalid_routes = (**expected).clone();
+    invalid_routes.streams[0].steps[0] = PortId(u32::MAX);
+    let invalid_routes = Arc::new(invalid_routes);
+    let invalid_row = rebind_ordered_row(row, &invalid_routes, None);
+    assert!(
+        super::super::preflight_allocation_input_with_ordered(
+            None,
+            &invalid_row,
+            Some(&invalid_routes),
+            || relay.hir.call_result_contracts.get(&target),
+        )
+        .expect_err("authored coordinate must resolve before first-row admission")
+        .message
+        .contains("route")
+    );
+
+    let mut wrong_outcome = row.clone();
+    let FunctionReturnAliasSummary::Known(facts) = &mut wrong_outcome.return_alias else {
+        unreachable!()
+    };
+    facts.error = Lane::Returning(Product::default());
+    assert!(admits(&wrong_outcome, Some(expected)).is_err());
+
+    for replacement in [Lane::Bottom, Lane::Returning(Product::default())] {
+        let mut substituted = row.clone();
+        let FunctionReturnAliasSummary::Known(facts) = &mut substituted.return_alias else {
+            unreachable!()
+        };
+        facts.success = replacement;
+        assert!(admits(&substituted, Some(expected)).is_err());
+    }
+    let mut missing_permission = row.clone();
+    let FunctionReturnAliasSummary::Known(facts) = &mut missing_permission.return_alias else {
+        unreachable!()
+    };
+    facts.permissions.remove(0);
+    assert!(admits(&missing_permission, Some(expected)).is_err());
+
+    let mut foreign_descriptor = (**expected).clone();
+    foreign_descriptor.provider =
+        OrderedProvider::Generated(generated_identity("same_abi_foreign"));
+    let foreign_descriptor = Arc::new(foreign_descriptor);
+    let foreign = rebind_ordered_row(row, &foreign_descriptor, None);
+    let ordered = FxHashMap::from_iter([(target, foreign_descriptor)]);
+    assert!(
+        install_convergence_summaries_with_ordered(
+            &mut HirModule::new(),
+            &[],
+            &[(origin.clone(), foreign)],
+            &[],
+            &ordered,
+            None,
+        )
+        .is_err(),
+        "a row and descriptor moved together do not own the imported key"
+    );
+}
+
+#[test]
+fn resolved_generated_helper_proof_resets_the_reverse_structural_closure() {
+    check_generated_helper_delivery(false);
+}
+
+#[test]
+fn helper_only_scope_allocates_no_proof_but_later_writer_resolves_committed_hir() {
+    check_generated_helper_delivery(true);
+}
+
+fn check_generated_helper_delivery(commit_before_demand: bool) {
+    let fixture = PreparedHirFixture::new(
+        r#"
+Tag = |n I32|
+Leaf = |n I32|
+Pair = |left Leaf, right Leaf|
+gate |a Tag, b Tag|:
+    return
+;
+ordinary |a Tag, b Tag|:
+    gate(a, b)
+    return
+;
+writer |a Tag, b Tag, pair ~Pair| -> I32:
+    gate(a, b)
+    ~pair.right.n = 17
+    ~pair.left.n = 23
+    return 1
+;
+relay |a Tag, b Tag, pair ~Pair| -> I32:
+    return writer(a, b, ~pair)
+;
+"#,
+    );
+    let gate = fixture_function(&fixture, "gate");
+    let ordinary = fixture_function(&fixture, "ordinary");
+    let writer = fixture_function(&fixture, "writer");
+    let relay = fixture_function(&fixture, "relay");
+    let identity = generated_identity("ordered_gate");
+    let target = CallTarget::Generated(Box::new(identity.clone()));
+
+    let mut provider = test_module();
+    let executable = &mut provider.executable;
+    executable.hir = fixture.hir.hir_module.clone();
+    executable
+        .hir
+        .functions
+        .retain(|function| function.id == gate);
+    executable.hir.start_function = None;
+    executable
+        .hir
+        .function_ids_by_generated
+        .insert(identity.clone(), gate);
+    executable.type_environment = fixture.hir.type_environment.clone();
+    let returns = executable.hir.functions[0].return_contract.clone();
+    provider.link_facts.functions = collect_module_function_link_facts(&executable.hir).unwrap();
+    executable.borrow_analysis = cold_fixture_metadata(&fixture, &executable.hir);
+    let gate_row = executable.borrow_analysis.analysis.public_call_summaries[&gate].clone();
+
+    let mut base = fixture.hir.hir_module.clone();
+    base.functions.retain(|function| function.id != gate);
+    for statement in base
+        .blocks
+        .iter_mut()
+        .flat_map(|block| &mut block.statements)
+    {
+        if let HirStatementKind::Call { target: call, .. } = &mut statement.kind
+            && *call == CallTarget::Local(gate)
+        {
+            *call = target.clone();
+        }
+    }
+    base.call_result_contracts.insert(target, returns);
+    base.generated_call_summaries
+        .insert(identity.clone(), gate_row.clone());
+    let base_links = collect_module_function_link_facts(&base).unwrap();
+    let mut report = cold_fixture_metadata(&fixture, &base);
+    assert!(
+        report.metadata.ordered_descriptor(writer).is_none(),
+        "a favourable row is not a helper proof"
+    );
+
+    let empty = PublishedBoundary::empty();
+    let known;
+    let mut transaction = GeneratedFunctionTransaction::new(empty.view());
+    let request = transaction.register_requests([GeneratedRequestFacts {
+        identity: identity.clone(),
+        display_name: "ordered_gate".to_owned(),
+        call_span: None,
+    }])[0];
+    transaction.enter(request);
+    transaction.complete(
+        request,
+        gate_row,
+        GeneratedFunctionSidecar::new(identity.clone(), provider),
+        DiagnosticBag::new(),
+    );
+    if commit_before_demand {
+        let mut helper_only = base.clone();
+        helper_only.start_function = None;
+        helper_only
+            .functions
+            .retain(|function| function.id == ordinary);
+        let links = collect_module_function_link_facts(&helper_only).unwrap();
+        assert!(links.direct_call_targets().any(|target| {
+            matches!(target, CallTarget::Generated(target) if target.as_ref() == &identity)
+        }));
+        let mut helper_only_report = cold_fixture_metadata(&fixture, &helper_only);
+        let model = ConvergenceModel::from_link_facts(&links, transaction.completed_link_facts());
+        let graph = AllocationGraph::new(&helper_only, &links, &transaction, &model);
+        reset_final_call_metadata(
+            &mut helper_only,
+            &mut transaction,
+            &mut helper_only_report,
+            &model,
+            &graph,
+            &graph,
+            &[
+                PrivateFailureLaneReceipt::default(),
+                PrivateFailureLaneReceipt::default(),
+            ],
+        );
+        assert_eq!(helper_only.ordered_void_helpers.capacity(), 0);
+        let provider = &mut transaction.sidecar_mut(&identity).module.executable.hir;
+        assert_eq!(provider.ordered_void_helpers.capacity(), 0);
+        provider.expressions.freeze();
+        let (delta, _) = transaction.finish();
+        let completed = delta.into_records().pop().unwrap();
+        known = PublishedBoundary::with_sidecar(
+            completed.identity,
+            completed.summary,
+            completed.sidecar,
+        );
+        transaction = GeneratedFunctionTransaction::new(known.view());
+    }
+    let model = ConvergenceModel::from_link_facts(&base_links, transaction.completed_link_facts());
+    let old = AllocationGraph::new(&base, &base_links, &transaction, &model);
+    let final_graph = AllocationGraph::new(&base, &base_links, &transaction, &model);
+    let receipts = (0..model.node_count())
+        .map(|_| PrivateFailureLaneReceipt::default())
+        .collect::<Vec<_>>();
+    reset_final_call_metadata(
+        &mut base,
+        &mut transaction,
+        &mut report,
+        &model,
+        &old,
+        &final_graph,
+        &receipts,
+    );
+    let proof = base.ordered_void_helpers[&identity].clone();
+    assert!(report.metadata.pending().contains(&writer));
+    assert!(report.metadata.pending().contains(&relay));
+    assert_eq!(
+        report.analysis.public_call_summaries[&relay].return_alias,
+        FunctionReturnAliasSummary::Pending
+    );
+    drive_fixture_final_allocations(
+        &fixture,
+        &mut base,
+        &mut transaction,
+        &mut report,
+        &model,
+        &final_graph,
+    )
+    .expect("the final proof is present before the structural index freezes");
+    let descriptor = report
+        .metadata
+        .ordered_descriptor(writer)
+        .expect("the proved helper admits the writer");
+    assert!(Arc::ptr_eq(&descriptor.helpers[0], &proof));
+    reset_final_call_metadata(
+        &mut base,
+        &mut transaction,
+        &mut report,
+        &model,
+        &final_graph,
+        &final_graph,
+        &receipts,
+    );
+    assert!(Arc::ptr_eq(&base.ordered_void_helpers[&identity], &proof));
+    assert!(!report.metadata.pending().contains(&writer));
+    if commit_before_demand {
+        assert!(
+            transaction
+                .summary_record(&identity)
+                .unwrap()
+                .ordered_void_helper()
+                .is_none()
+        );
+        return;
+    }
+
+    assert!(Arc::ptr_eq(
+        transaction
+            .summary_record(&identity)
+            .unwrap()
+            .ordered_void_helper()
+            .unwrap(),
+        &proof,
+    ));
+    let provider = &mut transaction.sidecar_mut(&identity).module.executable.hir;
+    let entry = provider.functions[0].entry;
+    let entry_block = provider
+        .blocks
+        .iter_mut()
+        .find(|block| block.id == entry)
+        .unwrap();
+    let returning = std::mem::replace(
+        &mut entry_block.terminator,
+        crate::compiler_frontend::hir::terminators::HirTerminator::Jump {
+            target: entry,
+            args: Vec::new(),
+        },
+    );
+    reset_final_call_metadata(
+        &mut base,
+        &mut transaction,
+        &mut report,
+        &model,
+        &final_graph,
+        &final_graph,
+        &receipts,
+    );
+    assert!(!base.ordered_void_helpers.contains_key(&identity));
+    assert!(report.metadata.pending().contains(&writer));
+    assert!(report.metadata.pending().contains(&relay));
+    let provider = &mut transaction.sidecar_mut(&identity).module.executable.hir;
+    provider
+        .blocks
+        .iter_mut()
+        .find(|block| block.id == entry)
+        .unwrap()
+        .terminator = returning;
+    reset_final_call_metadata(
+        &mut base,
+        &mut transaction,
+        &mut report,
+        &model,
+        &final_graph,
+        &final_graph,
+        &receipts,
+    );
+    let revised = &base.ordered_void_helpers[&identity];
+    assert!(!Arc::ptr_eq(revised, &proof));
+    assert!(Arc::ptr_eq(
+        transaction
+            .summary_record(&identity)
+            .unwrap()
+            .ordered_void_helper()
+            .unwrap(),
+        revised,
+    ));
+}
+
+#[test]
+fn ordered_ingress_rejects_a_joint_diagonal_replacement() {
+    let fixture = PreparedHirFixture::new(ORDERED_SOURCE);
+    let writer = fixture_function(&fixture, "writer");
+    let report = cold_fixture_metadata(&fixture, &fixture.hir);
+    let descriptor = report
+        .metadata
+        .ordered_descriptor(writer)
+        .expect("writer qualifies");
+    let original = &report.analysis.public_call_summaries[&writer];
+    let mut diagonal = original.clone();
+    let mut off_diagonal = diagonal.clone();
+
+    let steps = descriptor.streams[0].steps.as_ref();
+    let [first, second] = steps else {
+        panic!("the authored writer has two scalar stores");
+    };
+    let holder = |step: PortId| match descriptor.ports[step.0 as usize] {
+        EntryPort::Edge(holder, _) => holder,
+        _ => panic!("each scalar store targets a named edge"),
+    };
+    let (left, right) = (holder(*first), holder(*second));
+    assert_ne!(left, right);
+    let collide = Predicate::Equal(IdentityKind::Allocation, left.min(right), left.max(right));
+    let writable = Predicate::Writable(descriptor.streams[0].steps[0]);
+    for (row, agree) in [(&mut diagonal, true), (&mut off_diagonal, false)] {
+        let FunctionReturnAliasSummary::Known(facts) = &mut row.return_alias else {
+            unreachable!()
+        };
+        let mut factors = facts.success.factors().to_vec();
+        let result = factors
+            .iter_mut()
+            .find(|lane| matches!(lane, Lane::Returning(_)))
+            .expect("a snapshot sibling owns the scalar result");
+        let Lane::Returning(product) = result else {
+            unreachable!()
+        };
+        let arm = |shared| {
+            Lane::guarded(
+                Guard::new([(collide, shared), (writable, shared == agree)]).unwrap(),
+                product.clone(),
+            )
+        };
+        *result = arm(false).union(&arm(true));
+        facts.success = Lane::compose_supports(factors);
+    }
+    let preflight = |previous: Option<&PublicCallSummary>, candidate: &PublicCallSummary| {
+        super::super::preflight_allocation_input_with_ordered(
+            previous,
+            candidate,
+            Some(descriptor),
+            || None,
+        )
+    };
+    assert!(preflight(None, original).is_ok());
+    for row in [&diagonal, &off_diagonal] {
+        let failure = preflight(None, row).expect_err("a first row cannot narrow certified reach");
+        assert!(failure.message.contains("suppresses certified success"));
+    }
+    // Neither diagonal contains the other, even though each marginal can return.
+    let diagonal = diagonal.return_alias.facts().unwrap();
+    let off_diagonal = off_diagonal.return_alias.facts().unwrap();
+    assert!(!diagonal.contains_transfer(off_diagonal));
+    assert!(!off_diagonal.contains_transfer(diagonal));
 }

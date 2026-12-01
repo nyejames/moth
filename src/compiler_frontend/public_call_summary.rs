@@ -16,8 +16,10 @@ use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
 use crate::compiler_frontend::hir::module::HirChoice;
 use crate::compiler_frontend::hir::structs::HirStruct;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
+use std::sync::Arc;
 
 use self::typed::TypedCallAllocationFacts;
+use self::typed::lane::OrderedDescriptor;
 pub(crate) mod typed;
 
 /// The source-level access contract for one function parameter.
@@ -265,6 +267,12 @@ pub(crate) struct PublicCallSummary {
     pub may_fail: bool,
 }
 
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    assert!(size_of::<FunctionReturnAliasSummary>() == 8);
+    assert!(size_of::<PublicCallSummary>() == 40);
+};
+
 impl PublicCallSummary {
     /// Invalidate body-derived borrow facts without discarding declaration or failure facts.
     pub(crate) fn reset_graph_payload(&mut self) {
@@ -322,12 +330,22 @@ pub(crate) fn validate_public_call_parameter_contract(
 /// WHY: convergence must make progress through one explicit finite order. Silently accepting a
 ///      narrowing or incomparable transition would make scheduling order observable and hide an
 ///      error in the summary producer.
+#[cfg(test)]
 pub(in crate::compiler_frontend) fn validate_public_call_summary_transition(
     previous: &PublicCallSummary,
     next: &PublicCallSummary,
 ) -> Result<PublicCallSummaryTransition, InfrastructureFailure> {
+    validate_public_call_summary_transition_with_ordered(previous, next, None)
+}
+
+pub(crate) fn validate_public_call_summary_transition_with_ordered(
+    previous: &PublicCallSummary,
+    next: &PublicCallSummary,
+    expected: Option<&Arc<OrderedDescriptor>>,
+) -> Result<PublicCallSummaryTransition, InfrastructureFailure> {
     let effects_widened = validate_call_effect_transition(previous, next)?;
-    let transfer = validate_call_allocation_transition(Some(previous), next, None)?;
+    let transfer =
+        validate_call_allocation_transition_with_ordered(Some(previous), next, None, expected)?;
     Ok(if effects_widened {
         PublicCallSummaryTransition::Widened
     } else {
@@ -444,10 +462,20 @@ fn validate_parameter_summary(
 ///
 /// The retained declaration supplies parameter access. Where the caller has the
 /// declaration's outcome arities, use them rather than inferring them from the rows.
+#[cfg(test)]
 pub(crate) fn validate_call_allocation_transition(
     previous: Option<&PublicCallSummary>,
     next: &PublicCallSummary,
     declared_outcomes: Option<(Option<usize>, bool)>,
+) -> Result<PublicCallSummaryTransition, InfrastructureFailure> {
+    validate_call_allocation_transition_with_ordered(previous, next, declared_outcomes, None)
+}
+
+pub(crate) fn validate_call_allocation_transition_with_ordered(
+    previous: Option<&PublicCallSummary>,
+    next: &PublicCallSummary,
+    declared_outcomes: Option<(Option<usize>, bool)>,
+    expected: Option<&Arc<OrderedDescriptor>>,
 ) -> Result<PublicCallSummaryTransition, InfrastructureFailure> {
     increment_frontend_counter(FrontendCounter::BorrowAllocationPreflights);
     let facts = next.return_alias.facts();
@@ -469,7 +497,8 @@ pub(crate) fn validate_call_allocation_transition(
     } else {
         declared_outcomes
     };
-    CallAllocationAdmission::new(&next.parameters, facts, declared_outcomes)?.transition(previous)
+    CallAllocationAdmission::new_with_ordered(&next.parameters, facts, declared_outcomes, expected)?
+        .transition(previous)
 }
 
 #[inline]
@@ -508,16 +537,30 @@ pub(in crate::compiler_frontend) fn allocation_outcomes(
 pub(crate) struct CallAllocationAdmission<'a> {
     parameters: &'a [PublicCallParameterSummary],
     facts: Option<&'a TypedCallAllocationFacts>,
+    expected: Option<&'a Arc<OrderedDescriptor>>,
 }
 
 impl<'a> CallAllocationAdmission<'a> {
+    #[cfg(test)]
     pub(crate) fn new(
         parameters: &'a [PublicCallParameterSummary],
         facts: Option<&'a TypedCallAllocationFacts>,
         declared_outcomes: Option<(Option<usize>, bool)>,
     ) -> Result<Self, InfrastructureFailure> {
+        Self::new_with_ordered(parameters, facts, declared_outcomes, None)
+    }
+
+    pub(crate) fn new_with_ordered(
+        parameters: &'a [PublicCallParameterSummary],
+        facts: Option<&'a TypedCallAllocationFacts>,
+        declared_outcomes: Option<(Option<usize>, bool)>,
+        expected: Option<&'a Arc<OrderedDescriptor>>,
+    ) -> Result<Self, InfrastructureFailure> {
         if let Some(facts) = facts {
             let (success_slots, error_slot) = declared_outcomes.unwrap_or_else(|| {
+                if let Some(expected) = expected {
+                    return (Some(expected.result_supports.len()), false);
+                }
                 (
                     Some(facts.success.result_extent()),
                     facts.error.can_return(),
@@ -525,10 +568,21 @@ impl<'a> CallAllocationAdmission<'a> {
             });
             increment_frontend_counter(FrontendCounter::BorrowAllocationAdmissions);
             with_parameter_access(parameters, |access| {
-                facts.validate(&facts.shape(access, success_slots, error_slot))
+                facts.validate_with_ordered(
+                    &facts.shape(access, success_slots, error_slot),
+                    expected,
+                )
+            })?;
+        } else if let Some(expected) = expected {
+            with_parameter_access(parameters, |access| {
+                expected.validate_pending(access, declared_outcomes)
             })?;
         }
-        Ok(Self { parameters, facts })
+        Ok(Self {
+            parameters,
+            facts,
+            expected,
+        })
     }
 
     pub(crate) fn has_transfer(&self) -> bool {
@@ -555,6 +609,9 @@ impl<'a> CallAllocationAdmission<'a> {
         } else {
             None
         };
+        if let (Some(before), Some(expected)) = (before, self.expected) {
+            before.validate_ordered_binding(expected)?;
+        }
         if before == self.facts {
             return Ok(PublicCallSummaryTransition::Unchanged);
         }

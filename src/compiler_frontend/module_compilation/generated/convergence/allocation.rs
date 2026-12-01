@@ -3,30 +3,39 @@
 #[cfg(test)]
 mod tests;
 
-use super::{
-    ConvergenceModel, ConvergenceNode, ConvergenceNodeId, direct_callers_by_target,
-    generated_root_summary,
-};
+use super::{ConvergenceModel, ConvergenceNode, ConvergenceNodeId, direct_callers_by_target};
 use crate::compiler_frontend::CompilerFrontend;
-use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
+use crate::compiler_frontend::analysis::borrow_checker::{
+    BorrowCheckReport, final_hir_void_helper, hir_call_allocation_layout, may_order_scalar,
+};
 #[cfg(feature = "detailed_timers")]
 use crate::compiler_frontend::analysis::borrow_checker::{BorrowTiming, BorrowTimingOwner};
-use crate::compiler_frontend::canonical_type_identity::CanonicalTypeProjectionContext;
+use crate::compiler_frontend::ast::generic_functions::registered_type_projection;
+use crate::compiler_frontend::canonical_type_identity::{
+    CanonicalTypeProjectionContext, project_type_id_to_canonical_identity,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, PreparedFailure};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::external_packages::CallTarget;
+use crate::compiler_frontend::external_packages::{CallTarget, ExternalPackageRegistry};
 use crate::compiler_frontend::hir::functions::HirFunctionReturnContract;
-use crate::compiler_frontend::hir::ids::FunctionId;
+use crate::compiler_frontend::hir::ids::{FunctionId, HirValueId};
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::private_failure_lane::PrivateFailureLaneReceipt;
 use crate::compiler_frontend::hir::reachability::HirModuleLinkFacts;
+use crate::compiler_frontend::hir::statements::HirStatementKind;
+use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
+use crate::compiler_frontend::hir::utils::for_each_terminator_target;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
+use crate::compiler_frontend::module_compilation::generated::known::KnownGeneratedFunctions;
 use crate::compiler_frontend::module_compilation::generated::transaction::GeneratedFunctionTransaction;
 use crate::compiler_frontend::module_compilation::stages::stabilize_call_metadata;
+use crate::compiler_frontend::public_call_summary::typed::TypedCallAllocationFacts;
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_call_summary::{
-    CallAllocationAdmission, PublicCallSummary, PublicCallSummaryTransition, allocation_outcomes,
-    validate_call_allocation_transition, validate_call_effect_transition,
+    CallAllocationAdmission, FunctionReturnAliasSummary, PublicCallSummary,
+    PublicCallSummaryTransition, allocation_error, allocation_outcomes,
+    validate_call_allocation_transition_with_ordered, validate_call_effect_transition,
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
@@ -34,6 +43,8 @@ use crate::compiler_frontend::semantic_identity::{
 use crate::compiler_frontend::source::FrozenIdentityHandle;
 use crate::timed_stage_attributed;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -203,6 +214,22 @@ fn allocation_owner_mut<'a>(
     }
 }
 
+fn allocation_owner<'a>(
+    hir: &'a HirModule,
+    report: &'a BorrowCheckReport,
+    transaction: &'a GeneratedFunctionTransaction<'_>,
+    model: &ConvergenceModel,
+    owner: ConvergenceNodeId,
+) -> (&'a HirModule, &'a BorrowCheckReport) {
+    match model.node(owner).expect("allocation owner") {
+        ConvergenceNode::BaseModule => (hir, report),
+        ConvergenceNode::Generated(identity) => {
+            let executable = &transaction.sidecar(identity).module.executable;
+            (&executable.hir, &executable.borrow_analysis)
+        }
+    }
+}
+
 fn installed_allocation_input<'a>(
     hir: &'a HirModule,
     target: &CallTarget,
@@ -227,6 +254,162 @@ fn installed_allocation_input_mut<'a>(
     }
 }
 
+/// Resolve only helper prefixes of potential final scalar writers. A locally
+/// materialised revision is published by the provider; a committed provider
+/// without a token can instead be proved from its immutable final HIR.
+fn install_final_helper_proofs(
+    hir: &mut HirModule,
+    transaction: &mut GeneratedFunctionTransaction<'_>,
+    model: &ConvergenceModel,
+    receipts: &[PrivateFailureLaneReceipt],
+    mut dirty: impl FnMut(AllocationFunction),
+) {
+    use crate::compiler_frontend::hir::statements::HirStatementKind::Call;
+
+    let mut resolved = FxHashMap::<GeneratedFunctionIdentity, Option<Arc<()>>>::default();
+    let mut had_self_proof = false;
+    for owner in model.all_node_ids() {
+        let node = model.node(owner).expect("helper receiver");
+        let (receiver, self_identity) = match node {
+            ConvergenceNode::BaseModule => (&*hir, None),
+            ConvergenceNode::Generated(identity) => (
+                &transaction.sidecar(identity).module.executable.hir,
+                Some(identity.as_ref()),
+            ),
+        };
+        if receiver.ordered_void_helpers.is_empty()
+            && receiver.generated_call_summaries.is_empty()
+            && model
+                .generated_callees(owner)
+                .expect("helper receiver callees")
+                .is_empty()
+        {
+            continue;
+        }
+        let mut proofs = FxHashMap::default();
+        for function in &receiver.functions {
+            let Some(entry) = receiver.block(function.entry) else {
+                continue;
+            };
+            // One prefix call plus two writes is the minimum candidate. Do not
+            // resolve a prefix until the rest of the candidate syntax passes.
+            if entry.statements.len() < 3
+                || !matches!(
+                    entry.statements[0].kind,
+                    Call {
+                        target: CallTarget::Generated(_),
+                        ..
+                    }
+                )
+                || !may_order_scalar(receiver, function, entry, |_| true)
+            {
+                continue;
+            }
+            let mut had_prefix = true;
+            let mut has_prefix = true;
+            let mut changed = false;
+            for statement in &entry.statements {
+                let Call {
+                    target: CallTarget::Generated(identity),
+                    ..
+                } = &statement.kind
+                else {
+                    break;
+                };
+                let identity = identity.as_ref();
+                let current = receiver.ordered_void_helpers.get(identity);
+                if !resolved.contains_key(identity) {
+                    let expected =
+                        resolve_final_helper_proof(transaction, model, receipts, identity, current);
+                    resolved.insert(identity.clone(), expected);
+                }
+                let expected = resolved[identity].as_ref();
+                had_prefix &= current.is_some();
+                has_prefix &= expected.is_some();
+                changed |= match (current, expected) {
+                    (Some(current), Some(expected)) => !Arc::ptr_eq(current, expected),
+                    (None, None) => false,
+                    _ => true,
+                };
+                if let Some(expected) = expected
+                    && !proofs.contains_key(identity)
+                {
+                    proofs.insert(identity.clone(), expected.clone());
+                }
+            }
+            if changed && (had_prefix || has_prefix) {
+                dirty(AllocationFunction(owner, function.id));
+            }
+        }
+        if proofs.is_empty() && receiver.ordered_void_helpers.is_empty() {
+            continue;
+        }
+        let receiver = match node {
+            ConvergenceNode::BaseModule => &mut *hir,
+            ConvergenceNode::Generated(identity) => {
+                &mut transaction.sidecar_mut(identity).module.executable.hir
+            }
+        };
+        // Keep the previous self proof available while other receivers resolve
+        // their inputs. It is replaced only after the demand scan is complete.
+        if let Some(identity) = self_identity
+            && let Some((identity, proof)) = receiver.ordered_void_helpers.remove_entry(identity)
+        {
+            had_self_proof = true;
+            proofs.insert(identity, proof);
+        }
+        receiver.ordered_void_helpers = proofs;
+    }
+    if resolved.is_empty() && !had_self_proof {
+        return;
+    }
+    for (_, identity) in model.generated_nodes() {
+        let proofs = &mut transaction
+            .sidecar_mut(identity)
+            .module
+            .executable
+            .hir
+            .ordered_void_helpers;
+        if let Some((identity, Some(proof))) = resolved.remove_entry(identity) {
+            proofs.insert(identity, proof);
+        } else {
+            proofs.remove(identity);
+        }
+    }
+}
+
+fn resolve_final_helper_proof(
+    transaction: &GeneratedFunctionTransaction<'_>,
+    model: &ConvergenceModel,
+    receipts: &[PrivateFailureLaneReceipt],
+    identity: &GeneratedFunctionIdentity,
+    current: Option<&Arc<()>>,
+) -> Option<Arc<()>> {
+    let record = transaction.summary_record(identity)?;
+    let published = record.ordered_void_helper();
+    let local = model.ids_by_generated.get(identity);
+    if local.is_none()
+        && let Some(published) = published
+    {
+        return Some(published.clone());
+    }
+    let provider = &record.sidecar.module.executable.hir;
+    let &id = provider.function_ids_by_generated.get(identity)?;
+    if !final_hir_void_helper(provider, id) {
+        return None;
+    }
+    let previous = match local {
+        // The committed boundary is immutable throughout this transaction.
+        None => current,
+        Some(owner) => published.filter(|_| {
+            !receipts[owner.index()]
+                .changed_functions()
+                .any(|changed| changed == id)
+        }),
+    };
+    Some(previous.cloned().unwrap_or_else(|| Arc::new(())))
+}
+
 pub(super) fn reset_final_call_metadata(
     hir: &mut HirModule,
     transaction: &mut GeneratedFunctionTransaction<'_>,
@@ -246,6 +429,11 @@ pub(super) fn reset_final_call_metadata(
             }
         }
     }
+    install_final_helper_proofs(hir, transaction, model, receipts, |source| {
+        if dirty[source.0.index()].insert(source.1) {
+            pending.push(source);
+        }
+    });
     while let Some(source) = pending.pop() {
         for caller in final_edges
             .callers(source)
@@ -279,14 +467,24 @@ pub(super) fn reset_final_call_metadata(
                 .is_some_and(|id| dirty[0].contains(id))
         };
         let dirty_generated = |identity: &GeneratedFunctionIdentity| dirty_roots.contains(identity);
+        let clear_ordered = |descriptors: &mut FxHashMap<CallTarget, Arc<OrderedDescriptor>>| {
+            descriptors.retain(|target, _| !match target {
+                CallTarget::CrossModule(origin) => dirty_public(origin),
+                CallTarget::ModulePrivate(identity) => dirty_private(identity),
+                CallTarget::Generated(identity) => dirty_generated(identity),
+                CallTarget::Local(_) | CallTarget::External(_) => false,
+            });
+        };
         reset_matching_inputs(&mut hir.imported_call_summaries, dirty_public);
         reset_matching_inputs(&mut hir.module_private_call_summaries, dirty_private);
         reset_matching_inputs(&mut hir.generated_call_summaries, dirty_generated);
+        clear_ordered(&mut hir.ordered_call_descriptors);
         for (_, identity) in model.generated_nodes() {
             let caller_hir = &mut transaction.sidecar_mut(identity).module.executable.hir;
             reset_matching_inputs(&mut caller_hir.imported_call_summaries, dirty_public);
             reset_matching_inputs(&mut caller_hir.module_private_call_summaries, dirty_private);
             reset_matching_inputs(&mut caller_hir.generated_call_summaries, dirty_generated);
+            clear_ordered(&mut caller_hir.ordered_call_descriptors);
         }
     }
     reset_module_call_metadata(hir, report, &dirty[0], &receipts[0]);
@@ -326,57 +524,481 @@ fn reset_module_call_metadata(
     }
 }
 
-pub(super) fn preflight_allocation_input<'a>(
+pub(super) fn preflight_allocation_input_with_ordered<'a>(
     previous: Option<&PublicCallSummary>,
     next: &PublicCallSummary,
+    expected: Option<&Arc<OrderedDescriptor>>,
     contract: impl FnOnce() -> Option<&'a HirFunctionReturnContract>,
-) -> Result<(), InfrastructureFailure> {
-    let outcomes = if next.return_alias.facts().is_some() {
+) -> Result<bool, InfrastructureFailure> {
+    let outcomes = if expected.is_some() || next.return_alias.facts().is_some() {
         contract().map(allocation_outcomes)
     } else {
         None
     };
-    validate_call_allocation_transition(previous, next, outcomes)?;
+    Ok(
+        validate_call_allocation_transition_with_ordered(previous, next, outcomes, expected)?
+            == PublicCallSummaryTransition::Widened,
+    )
+}
+
+pub(super) fn preflight_ordered_revision(
+    installed: Option<&Arc<OrderedDescriptor>>,
+    expected: Option<&Arc<OrderedDescriptor>>,
+) -> Result<(), InfrastructureFailure> {
+    if let Some(installed) = installed
+        && !expected.is_some_and(|expected| Arc::ptr_eq(installed, expected))
+    {
+        return Err(allocation_error(
+            "ordered descriptor revision changed without an allocation epoch reset",
+        ));
+    }
     Ok(())
 }
 
+struct MirrorReplacement<'a> {
+    owner: ConvergenceNodeId,
+    target: Cow<'a, CallTarget>,
+    install_descriptor: bool,
+    notify: &'a [FunctionId],
+}
+
+#[derive(Default)]
+struct AllocationDelivery<'a> {
+    root: Option<(&'a GeneratedFunctionIdentity, PublicCallSummary)>,
+    descriptor: Option<Arc<OrderedDescriptor>>,
+    alias: Option<FunctionReturnAliasSummary>,
+    earlier_replacements: Vec<MirrorReplacement<'a>>,
+    last_replacement: Option<MirrorReplacement<'a>>,
+}
+
+impl<'a> AllocationDelivery<'a> {
+    fn replace(&mut self, replacement: MirrorReplacement<'a>) {
+        if let Some(earlier) = self.last_replacement.replace(replacement) {
+            self.earlier_replacements.push(earlier);
+        }
+    }
+
+    fn commit(
+        mut self,
+        hir: &mut HirModule,
+        report: &mut BorrowCheckReport,
+        transaction: &mut GeneratedFunctionTransaction<'_>,
+        model: &ConvergenceModel,
+    ) {
+        self.commit_replacements(hir, report, transaction, model);
+        self.notify_callers(hir, report, transaction, model);
+    }
+
+    fn commit_replacements(
+        &mut self,
+        hir: &mut HirModule,
+        report: &mut BorrowCheckReport,
+        transaction: &mut GeneratedFunctionTransaction<'_>,
+        model: &ConvergenceModel,
+    ) {
+        if let Some((identity, summary)) = self.root.take() {
+            *transaction.summary_mut(identity) = summary;
+        }
+        for (replacement, last) in self
+            .earlier_replacements
+            .iter()
+            .map(|replacement| (replacement, false))
+            .chain(
+                self.last_replacement
+                    .as_ref()
+                    .map(|replacement| (replacement, true)),
+            )
+        {
+            let (caller_hir, _) =
+                allocation_owner_mut(hir, report, transaction, model, replacement.owner);
+            if replacement.install_descriptor {
+                caller_hir.ordered_call_descriptors.insert(
+                    replacement.target.as_ref().clone(),
+                    self.descriptor
+                        .as_ref()
+                        .expect("preflighted descriptor")
+                        .clone(),
+                );
+            }
+            if let Some(next) = self.alias.as_ref() {
+                let installed = installed_allocation_input_mut(caller_hir, &replacement.target)
+                    .expect("preflighted allocation input");
+                if last {
+                    installed.return_alias = self.alias.take().expect("last replacement row");
+                } else {
+                    installed.return_alias.clone_from(next);
+                }
+            }
+        }
+    }
+
+    fn notify_callers(
+        self,
+        hir: &mut HirModule,
+        report: &mut BorrowCheckReport,
+        transaction: &mut GeneratedFunctionTransaction<'_>,
+        model: &ConvergenceModel,
+    ) {
+        for replacement in self
+            .earlier_replacements
+            .into_iter()
+            .chain(self.last_replacement)
+        {
+            if !replacement.notify.is_empty() {
+                let (_, caller_report) =
+                    allocation_owner_mut(hir, report, transaction, model, replacement.owner);
+                caller_report
+                    .metadata
+                    .refresh_inputs(replacement.notify.iter().copied());
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct AllocationLayoutOwner<'a> {
+    types: &'a TypeEnvironment,
+    projection: CanonicalTypeProjectionContext<'a>,
+}
+
+impl<'a> AllocationLayoutOwner<'a> {
+    fn registered(types: &'a TypeEnvironment, registry: &'a ExternalPackageRegistry) -> Self {
+        Self {
+            types,
+            projection: registered_type_projection(types, registry),
+        }
+    }
+}
+
+pub(super) struct CommittedInputLayouts<'a> {
+    pub(super) known: KnownGeneratedFunctions<'a>,
+    pub(super) links: &'a HirModuleLinkFacts,
+    pub(super) types: &'a TypeEnvironment,
+    pub(super) base_projection: Option<&'a CanonicalTypeProjectionContext<'a>>,
+    pub(super) registry: &'a ExternalPackageRegistry,
+}
+
+impl CommittedInputLayouts<'_> {
+    pub(super) fn preflight(
+        &self,
+        hir: &HirModule,
+        target: &CallTarget,
+        identity: &GeneratedFunctionIdentity,
+        contract: Option<&HirFunctionReturnContract>,
+    ) -> Result<(), InfrastructureFailure> {
+        // Newly completed providers deliver through the allocation graph. Committed
+        // providers are immutable leaves of that graph, with their own HIR and types.
+        let Some(record) = self.known.record(identity) else {
+            return Ok(());
+        };
+        let mut callers: Vec<_> = self.links.direct_generated_callers(identity).collect();
+        if contract.is_none() && callers.is_empty() {
+            return Ok(());
+        }
+        callers.sort_unstable_by_key(|caller| caller.0);
+        callers.dedup();
+
+        let executable = &record.sidecar.module.executable;
+        let provider_hir = &executable.hir;
+        let root = provider_hir.function_ids_by_generated[identity];
+        let provider_return = &provider_hir
+            .functions
+            .iter()
+            .find(|function| function.id == root)
+            .expect("committed generated provider declaration")
+            .return_contract;
+        let receiver = AllocationLayoutOwner {
+            types: self.types,
+            projection: self
+                .base_projection
+                .copied()
+                .unwrap_or_else(|| registered_type_projection(self.types, self.registry)),
+        };
+        preflight_ordered_receiver_layout(
+            hir,
+            target,
+            &callers,
+            (contract, receiver),
+            (
+                provider_return,
+                AllocationLayoutOwner::registered(&executable.type_environment, self.registry),
+            ),
+            false,
+            &record.summary,
+        )
+    }
+}
+
+struct AllocationLayouts<'a> {
+    base: AllocationLayoutOwner<'a>,
+    registry: &'a ExternalPackageRegistry,
+}
+
+impl AllocationLayouts<'_> {
+    fn owner<'a>(
+        &'a self,
+        transaction: &'a GeneratedFunctionTransaction<'_>,
+        model: &ConvergenceModel,
+        owner: ConvergenceNodeId,
+    ) -> AllocationLayoutOwner<'a> {
+        match model.node(owner).expect("allocation layout owner") {
+            ConvergenceNode::BaseModule => self.base,
+            ConvergenceNode::Generated(identity) => {
+                let types = &transaction
+                    .sidecar(identity)
+                    .module
+                    .executable
+                    .type_environment;
+                AllocationLayoutOwner::registered(types, self.registry)
+            }
+        }
+    }
+}
+
+fn preflight_ordered_result_declaration(
+    (receiver, receiver_layout): (&HirFunctionReturnContract, AllocationLayoutOwner<'_>),
+    (provider, provider_layout): (&HirFunctionReturnContract, AllocationLayoutOwner<'_>),
+) -> Result<(), InfrastructureFailure> {
+    let matches = if std::ptr::eq(receiver_layout.types, provider_layout.types) {
+        receiver == provider
+    } else if let (Some(receiver), Some(provider)) = (receiver.ordinary(), provider.ordinary())
+        && receiver.success().len() == provider.success().len()
+        && receiver.is_fallible() == provider.is_fallible()
+    {
+        let mut matches = true;
+        for (receiver, provider) in receiver
+            .success()
+            .iter()
+            .copied()
+            .chain(receiver.error())
+            .zip(provider.success().iter().copied().chain(provider.error()))
+        {
+            if project_type_id_to_canonical_identity(
+                receiver,
+                receiver_layout.types,
+                &receiver_layout.projection,
+            )? != project_type_id_to_canonical_identity(
+                provider,
+                provider_layout.types,
+                &provider_layout.projection,
+            )? {
+                matches = false;
+                break;
+            }
+        }
+        matches
+    } else {
+        false
+    };
+    if !matches {
+        return Err(allocation_error(
+            "incompatible ordered mirror result declaration layout",
+        ));
+    }
+    Ok(())
+}
+
+fn preflight_ordered_receiver_layout(
+    hir: &HirModule,
+    target: &CallTarget,
+    callers: &[FunctionId],
+    (contract, receiver): (
+        Option<&HirFunctionReturnContract>,
+        AllocationLayoutOwner<'_>,
+    ),
+    provider: (&HirFunctionReturnContract, AllocationLayoutOwner<'_>),
+    same_owner: bool,
+    summary: &PublicCallSummary,
+) -> Result<(), InfrastructureFailure> {
+    if let Some(contract) = contract {
+        preflight_ordered_result_declaration((contract, receiver), provider)?;
+    }
+    // Without a call site, the retained return declaration (if any) and the
+    // independently checked provider own the available layout.
+    if !callers.is_empty() {
+        let contract = contract
+            .or_else(|| same_owner.then_some(provider.0))
+            .ok_or_else(|| allocation_error("ordered mirror has no result declaration"))?;
+        if let Some(facts) = summary.return_alias.facts() {
+            preflight_ordered_call_sites(
+                hir,
+                target,
+                callers,
+                contract,
+                receiver,
+                facts,
+                summary.parameters.len(),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn preflight_ordered_call_sites(
+    hir: &HirModule,
+    target: &CallTarget,
+    callers: &[FunctionId],
+    contract: &HirFunctionReturnContract,
+    owner: AllocationLayoutOwner<'_>,
+    facts: &TypedCallAllocationFacts,
+    parameter_count: usize,
+) -> Result<(), InfrastructureFailure> {
+    let mut first_args: Option<&[HirValueId]> = None;
+    let arg_type = |arg: &HirValueId| Some(hir.expressions.expression(*arg).ty);
+    let mut pending: Vec<_> = hir
+        .functions
+        .iter()
+        .filter(|function| {
+            callers
+                .binary_search_by_key(&function.id.0, |id| id.0)
+                .is_ok()
+        })
+        .map(|function| function.entry)
+        .collect();
+    let mut visited = FxHashSet::default();
+    while let Some(block) = pending.pop() {
+        if !visited.insert(block) {
+            continue;
+        }
+        let block = hir
+            .block(block)
+            .ok_or_else(|| allocation_error("ordered mirror call site has no HIR block"))?;
+        for_each_terminator_target(&block.terminator, |next| pending.push(next));
+        for statement in &block.statements {
+            let HirStatementKind::Call {
+                target: call, args, ..
+            } = &statement.kind
+            else {
+                continue;
+            };
+            if call != target {
+                continue;
+            }
+            let args = hir.expressions.values(*args);
+            if args.len() != parameter_count {
+                return Err(allocation_error(
+                    "ordered mirror call argument count changed",
+                ));
+            }
+            if first_args
+                .is_some_and(|first| first.iter().map(arg_type).eq(args.iter().map(arg_type)))
+            {
+                continue;
+            }
+            facts.validate_layout_after_shape(&hir_call_allocation_layout(
+                owner.types,
+                contract,
+                args.iter().map(arg_type),
+                |ty| project_type_id_to_canonical_identity(ty, owner.types, &owner.projection).ok(),
+            ))?;
+            first_args.get_or_insert(args);
+        }
+        match &block.terminator {
+            HirTerminator::Invoke {
+                operation: HirFallibleOperation::Call { target: call, .. },
+                ..
+            }
+            | HirTerminator::NeverCall { target: call, .. }
+                if call == target =>
+            {
+                return Err(allocation_error(
+                    "ordered mirror has a non-ordinary call site",
+                ));
+            }
+            _ => {}
+        }
+    }
+    if first_args.is_none() {
+        return Err(allocation_error(
+            "ordered mirror has no executable call site",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+impl<'a> AllocationLayouts<'a> {
+    fn fixture(
+        fixture: &'a crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture,
+    ) -> Self {
+        Self {
+            base: AllocationLayoutOwner {
+                types: &fixture.hir.type_environment,
+                projection: fixture.type_projection(),
+            },
+            registry: &fixture.packages,
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 fn publish_allocation_row(
     hir: &mut HirModule,
     report: &mut BorrowCheckReport,
     transaction: &mut GeneratedFunctionTransaction<'_>,
     model: &ConvergenceModel,
     graph: &AllocationGraph,
+    layouts: &AllocationLayouts<'_>,
     source: AllocationFunction,
 ) -> Result<(), InfrastructureFailure> {
+    let delivery = preflight_allocation_row(
+        hir,
+        report,
+        transaction,
+        model,
+        graph,
+        layouts,
+        source,
+        None,
+    )?;
+    delivery.commit(hir, report, transaction, model);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn preflight_allocation_row<'a>(
+    hir: &HirModule,
+    report: &BorrowCheckReport,
+    transaction: &GeneratedFunctionTransaction<'_>,
+    model: &'a ConvergenceModel,
+    graph: &'a AllocationGraph,
+    layouts: &AllocationLayouts<'_>,
+    source: AllocationFunction,
+    staged: Option<&BorrowCheckReport>,
+) -> Result<AllocationDelivery<'a>, InfrastructureFailure> {
     let AllocationFunction(owner, id) = source;
-    let (provider_hir, summary, root) = match model.node(owner).expect("allocation provider") {
-        ConvergenceNode::BaseModule => (&*hir, &report.analysis.public_call_summaries[&id], None),
+    let provider_owner = owner;
+    let (provider_hir, provider_report) = allocation_owner(hir, report, transaction, model, owner);
+    let root = match model.node(owner).expect("allocation provider") {
+        ConvergenceNode::BaseModule => None,
         ConvergenceNode::Generated(identity) => {
-            let module = &transaction.sidecar(identity).module;
-            let provider_hir = &module.executable.hir;
             if provider_hir.function_ids_by_generated[identity.as_ref()] != id {
-                return Ok(());
+                return Ok(AllocationDelivery::default());
             }
-            (
-                provider_hir,
-                generated_root_summary(identity, module),
-                Some(identity.as_ref()),
-            )
+            Some(identity.as_ref())
         }
     };
-    let mut provider_outcomes = None;
-    let mut provider_outcomes = || {
-        *provider_outcomes.get_or_insert_with(|| {
-            allocation_outcomes(
-                &provider_hir
-                    .functions
-                    .iter()
-                    .find(|function| function.id == id)
-                    .expect("allocated provider declaration")
-                    .return_contract,
-            )
+    let provider_report = staged.unwrap_or(provider_report);
+    let summary = &provider_report.analysis.public_call_summaries[&id];
+    let expected = provider_report.metadata.ordered_descriptor(id);
+    let mut delivery = AllocationDelivery {
+        descriptor: expected.cloned(),
+        ..AllocationDelivery::default()
+    };
+    let provider_signature = OnceCell::new();
+    let provider_signature = || {
+        *provider_signature.get_or_init(|| {
+            let contract = &provider_hir
+                .functions
+                .iter()
+                .find(|function| function.id == id)
+                .expect("allocated provider declaration")
+                .return_contract;
+            (contract, allocation_outcomes(contract))
         })
     };
+    let provider_outcomes = || provider_signature().1;
     // A batch checks candidate shape once per ABI view, but always
     // compares every retained row before changing the root or a mirror.
     let mut admitted = Vec::new();
@@ -387,10 +1009,11 @@ fn publish_allocation_row(
     let mut preflight = |previous: &PublicCallSummary, outcomes, is_mirror| {
         increment_frontend_counter(FrontendCounter::BorrowAllocationPreflights);
         let admit = || {
-            CallAllocationAdmission::new(
+            CallAllocationAdmission::new_with_ordered(
                 &summary.parameters,
                 summary.return_alias.facts(),
                 Some(outcomes),
+                expected,
             )
         };
         let (first_outcomes, first) = match &first_admitted {
@@ -417,15 +1040,27 @@ fn publish_allocation_row(
                 || *first_transfer.get_or_insert_with(|| candidate.has_transfer()));
         Ok::<_, InfrastructureFailure>((changed, notify))
     };
-    let root_change = if let Some(identity) = root {
+    if let Some(identity) = root {
+        if expected.is_some_and(|descriptor| {
+            !descriptor
+                .provider
+                .matches_target(&CallTarget::Generated(Box::new(identity.clone())))
+        }) {
+            return Err(allocation_error(
+                "ordered descriptor belongs to a different generated root",
+            ));
+        }
         let previous = transaction
             .summary(identity)
             .expect("completed allocation root");
         let (allocation_changed, _) = preflight(previous, provider_outcomes(), false)?;
-        validate_call_effect_transition(previous, summary)? || allocation_changed
-    } else {
-        false
-    };
+        if validate_call_effect_transition(previous, summary)? || allocation_changed {
+            delivery.root = Some((identity, summary.clone()));
+        }
+    } else if expected.is_some() {
+        // The staged local row was checked in the checker against its compiled layout.
+        preflight(summary, provider_outcomes(), false)?;
+    }
 
     // Graph input keys identify the provider, not just the port count. Epoch reset cleared
     // every affected copy via the old and new edges before any provider could emit here.
@@ -433,49 +1068,134 @@ fn publish_allocation_row(
         .stable_inputs
         .get(&source)
         .map_or(&[][..], Vec::as_slice);
-    let mut last_replacement = None;
-    let mut earlier_replacements = Vec::new();
-    for (index, input) in inputs.iter().enumerate() {
-        let caller_hir = match model.node(input.owner).expect("allocation input owner") {
-            ConvergenceNode::BaseModule => &*hir,
-            ConvergenceNode::Generated(identity) => {
-                &transaction.sidecar(identity).module.executable.hir
-            }
-        };
-        let previous = installed_allocation_input(caller_hir, &input.target)
+    let mut preflight_mirror = |owner, target: Cow<'a, CallTarget>, callers: &'a [FunctionId]| {
+        let (caller_hir, _) = allocation_owner(hir, report, transaction, model, owner);
+        let previous = installed_allocation_input(caller_hir, &target)
             .expect("stable allocation input is installed");
-        let outcomes = caller_hir
-            .call_result_contracts
-            .get(&input.target)
-            .map_or_else(&mut provider_outcomes, allocation_outcomes);
-        let (changed, notify) = preflight(previous, outcomes, true)?;
-        if changed && let Some(earlier) = last_replacement.replace((index, notify)) {
-            earlier_replacements.push(earlier);
+        let installed = caller_hir.ordered_call_descriptors.get(target.as_ref());
+        preflight_ordered_revision(installed, expected)?;
+        if expected.is_some_and(|descriptor| !descriptor.provider.matches_target(&target)) {
+            return Err(allocation_error(
+                "ordered descriptor belongs to a different stable provider",
+            ));
+        }
+        let contract = caller_hir.call_result_contracts.get(target.as_ref());
+        let outcomes = contract.map_or_else(provider_outcomes, allocation_outcomes);
+        let (changed, notify) = preflight(previous, outcomes, !callers.is_empty())?;
+        if expected.is_some() && (contract.is_some() || !callers.is_empty()) {
+            let receiver = layouts.owner(transaction, model, owner);
+            let provider = if owner == provider_owner {
+                receiver
+            } else {
+                layouts.owner(transaction, model, provider_owner)
+            };
+            preflight_ordered_receiver_layout(
+                caller_hir,
+                &target,
+                callers,
+                (contract, receiver),
+                (provider_signature().0, provider),
+                owner == provider_owner,
+                summary,
+            )?;
+        }
+        let install_descriptor = expected.is_some() && installed.is_none();
+        if changed || install_descriptor {
+            delivery.replace(MirrorReplacement {
+                owner,
+                target,
+                install_descriptor,
+                notify: if notify { callers } else { &[] },
+            });
+        }
+        Ok::<_, InfrastructureFailure>(())
+    };
+    for input in inputs {
+        preflight_mirror(input.owner, Cow::Borrowed(&input.target), &input.callers)?;
+    }
+    if expected.is_some() {
+        // The executable graph is intentionally not the retained-key inventory.
+        for caller in model.all_node_ids() {
+            let (caller_hir, _) = allocation_owner(hir, report, transaction, model, caller);
+            let mut latent = |target: CallTarget| {
+                if !inputs
+                    .iter()
+                    .any(|input| input.owner == caller && input.target == target)
+                {
+                    preflight_mirror(caller, Cow::Owned(target), &[])?;
+                }
+                Ok::<_, InfrastructureFailure>(())
+            };
+            if let Some(identity) = root {
+                if caller_hir.generated_call_summaries.contains_key(identity) {
+                    latent(CallTarget::Generated(Box::new(identity.clone())))?;
+                }
+            } else {
+                for origin in caller_hir.imported_call_summaries.keys() {
+                    if hir.function_ids_by_origin.get(origin) == Some(&id) {
+                        latent(CallTarget::CrossModule(origin.clone()))?;
+                    }
+                }
+                for identity in caller_hir.module_private_call_summaries.keys() {
+                    if hir.function_ids_by_private_origin.get(identity) == Some(&id) {
+                        latent(CallTarget::ModulePrivate(identity.clone()))?;
+                    }
+                }
+            }
         }
     }
+    if delivery.last_replacement.is_some() {
+        delivery.alias = Some(summary.return_alias.clone());
+    }
+    Ok(delivery)
+}
 
-    let next_root = root_change.then(|| summary.clone());
-    let mut next_alias = last_replacement.map(|_| summary.return_alias.clone());
-    if let Some(summary) = next_root {
-        *transaction.summary_mut(root.expect("changed transaction root")) = summary;
+#[allow(clippy::too_many_arguments)]
+fn commit_staged_allocation(
+    hir: &mut HirModule,
+    report: &mut BorrowCheckReport,
+    transaction: &mut GeneratedFunctionTransaction<'_>,
+    model: &ConvergenceModel,
+    graph: &AllocationGraph,
+    layouts: &AllocationLayouts<'_>,
+    owner: ConvergenceNodeId,
+    staged: BorrowCheckReport,
+    changed: &[(FunctionId, bool)],
+) -> Result<(), InfrastructureFailure> {
+    let (_, committed) = allocation_owner(hir, report, transaction, model, owner);
+    let preflight = |id| {
+        preflight_allocation_row(
+            hir,
+            report,
+            transaction,
+            model,
+            graph,
+            layouts,
+            AllocationFunction(owner, id),
+            Some(&staged),
+        )
+    };
+    let mut batch = Vec::new();
+    for &(id, _) in changed {
+        batch.push(preflight(id)?);
     }
-    for (index, notify) in earlier_replacements.into_iter().chain(last_replacement) {
-        let input = &inputs[index];
-        let (caller_hir, caller_report) =
-            allocation_owner_mut(hir, report, transaction, model, input.owner);
-        let installed = installed_allocation_input_mut(caller_hir, &input.target)
-            .expect("preflighted allocation input");
-        let next = next_alias.as_ref().expect("replacement allocation row");
-        if last_replacement.is_some_and(|(last, _)| index == last) {
-            installed.return_alias = next_alias.take().expect("last replacement allocation row");
-        } else {
-            installed.return_alias.clone_from(next);
+    // Index refresh can freeze a descriptor ahead of its semantic scope. Install
+    // the independent authority now, while its row is still Pending.
+    for id in staged.metadata.ordered_descriptors() {
+        if committed.metadata.ordered_descriptor(id).is_none()
+            && !changed.iter().any(|&(changed, _)| changed == id)
+        {
+            batch.push(preflight(id)?);
         }
-        if notify {
-            caller_report
-                .metadata
-                .refresh_inputs(input.callers.iter().copied());
-        }
+    }
+    let (_, committed) = allocation_owner_mut(hir, report, transaction, model, owner);
+    committed.metadata = staged.metadata;
+    committed.analysis.public_call_summaries = staged.analysis.public_call_summaries;
+    for delivery in &mut batch {
+        delivery.commit_replacements(hir, report, transaction, model);
+    }
+    for delivery in batch {
+        delivery.notify_callers(hir, report, transaction, model);
     }
     Ok(())
 }
@@ -496,7 +1216,17 @@ pub(super) fn stabilize_final_call_metadata(
     #[cfg(feature = "detailed_timers")]
     let borrow_timing =
         BorrowTiming::when_detailed(BorrowTimingOwner::BaseConverge, timing_context);
-    if model.node_count() == 1 && graph.stable_inputs.is_empty() {
+    if model.node_count() == 1
+        && graph.stable_inputs.is_empty()
+        && !hir
+            .imported_call_summaries
+            .keys()
+            .any(|key| hir.function_ids_by_origin.contains_key(key))
+        && !hir
+            .module_private_call_summaries
+            .keys()
+            .any(|key| hir.function_ids_by_private_origin.contains_key(key))
+    {
         return timed_stage_attributed!(
             crate::timing::TimingMetric::FrontendBorrowConverge,
             timing_context,
@@ -534,6 +1264,13 @@ pub(super) fn stabilize_final_call_metadata(
     }
     let mut components = graph.dependency_components(roots);
     let registry = Arc::clone(compiler.external_package_registry);
+    let layouts = AllocationLayouts {
+        base: AllocationLayoutOwner {
+            types,
+            projection: *base_projection,
+        },
+        registry: &registry,
+    };
     while let Some(mut component) = components.pop_front() {
         // Consecutive acyclic work in one module can share a checker. A stable self-module
         // edge needs an installed-input handoff, so do not batch past its source.
@@ -563,6 +1300,24 @@ pub(super) fn stabilize_final_call_metadata(
         loop {
             for (owner, scope) in &scopes {
                 let node = model.node(*owner).expect("allocation scope owner");
+                let (provider_hir, committed) =
+                    allocation_owner(hir, report, transaction, model, *owner);
+                // The plain path never copies the report. A prospective ordered publication
+                // stays checker-local until every installed key's preflight has succeeded.
+                let mut staged = committed
+                    .metadata
+                    .needs_ordered_stage(provider_hir, scope)
+                    .then(|| {
+                        let mut staged = BorrowCheckReport {
+                            metadata: committed.metadata.clone(),
+                            ..BorrowCheckReport::default()
+                        };
+                        staged
+                            .analysis
+                            .public_call_summaries
+                            .clone_from(&committed.analysis.public_call_summaries);
+                        staged
+                    });
                 let changed = match node {
                     ConvergenceNode::BaseModule => timed_stage_attributed!(
                         crate::timing::TimingMetric::FrontendBorrowConverge,
@@ -574,7 +1329,7 @@ pub(super) fn stabilize_final_call_metadata(
                             warnings,
                             None,
                             base_projection,
-                            report,
+                            staged.as_mut().unwrap_or(report),
                             Some(scope),
                             #[cfg(feature = "detailed_timers")]
                             borrow_timing,
@@ -598,7 +1353,7 @@ pub(super) fn stabilize_final_call_metadata(
                                         warnings,
                                         Some(&source_owner),
                                         projection,
-                                        &mut executable.borrow_analysis,
+                                        staged.as_mut().unwrap_or(&mut executable.borrow_analysis),
                                         Some(scope),
                                         #[cfg(feature = "detailed_timers")]
                                         generated_borrow_timing,
@@ -608,17 +1363,36 @@ pub(super) fn stabilize_final_call_metadata(
                         )?
                     }
                 };
-                for (id, notify) in changed {
-                    // Accept the root and stable mirrors before waking any outgoing local caller.
-                    publish_allocation_row(
+                let had_stage = staged.is_some();
+                if let Some(staged) = staged {
+                    commit_staged_allocation(
                         hir,
                         report,
                         transaction,
                         model,
                         graph,
-                        AllocationFunction(*owner, id),
+                        &layouts,
+                        *owner,
+                        staged,
+                        &changed,
                     )
                     .map_err(PreparedFailure::from)?;
+                }
+                for (id, notify) in changed {
+                    if !had_stage {
+                        let delivery = preflight_allocation_row(
+                            hir,
+                            report,
+                            transaction,
+                            model,
+                            graph,
+                            &layouts,
+                            AllocationFunction(*owner, id),
+                            None,
+                        )
+                        .map_err(PreparedFailure::from)?;
+                        delivery.commit(hir, report, transaction, model);
+                    }
                     if notify {
                         let (provider_hir, provider_report) =
                             allocation_owner_mut(hir, report, transaction, model, *owner);
