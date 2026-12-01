@@ -457,7 +457,7 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
                 roles("Item is DISPLAY_TEXT", "DISPLAY_TEXT", "type.trait");
                 roles("display |This,", "display", "function.method");
                 roles("display |this Label,", "display", "function.method");
-                roles("this.title", "this", "variable.builtin");
+                roles("this.title", "this", "variable", "variable.builtin");
                 roles("display |this Label,", "this", "variable.builtin");
                 roles("item.display(", "display", "function.method.call", "variable.member");
                 roles("render type Item", "render", "function");
