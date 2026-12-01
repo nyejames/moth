@@ -552,6 +552,159 @@ fn executed_matcher_permission_waits_for_the_complete_incoming_prerequisite() {
 }
 
 #[test]
+fn entry_permission_prefix_rejection_preserves_admission_order() {
+    use super::{CallerMatch, ReadOnlyAccess, Restriction, scan_entry_permissions};
+    use crate::compiler_frontend::analysis::borrow_checker::engine::BorrowChecker;
+    use crate::compiler_frontend::public_call_summary::PublicCallParameterAccess;
+    use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
+    use typed::{
+        EntryPort, PermissionRequirement, PermissionTarget, PortId, TypedCallAllocationFacts,
+        guard::{Guard, Predicate, ProjectionCongruence, Role},
+        lane::{Lane, Product},
+    };
+
+    let fixture =
+        PreparedHirFixture::new("probe |priya ~I32, rob ~I32, emmy ~I32|:\n    return\n;");
+    let module = &fixture.hir;
+    let projection = fixture.type_projection();
+    let checker = BorrowChecker::new(
+        module,
+        &module.type_environment,
+        &fixture.packages,
+        &fixture.paths,
+        &fixture.strings,
+    )
+    .with_type_projection(&projection);
+    let probe = module
+        .functions
+        .iter()
+        .find(|function| function.params.len() == 3)
+        .unwrap();
+    let context = checker.transfer_context(probe.id);
+    let state = BorrowState::new_uninitialized(3);
+    let ports = [
+        EntryPort::Wrapper(0),
+        EntryPort::Terminal(0),
+        EntryPort::Terminal(1),
+        EntryPort::Terminal(2),
+    ];
+    let congruence = ProjectionCongruence::new(&ports);
+    let mut actuals = [0, 0, 1, 2].map(|index| EntryCapture {
+        ty: Some(TypeId(0)),
+        address: Some(
+            AddressSet::from_cells(
+                [CellId::Slot(WrapperId::current(index))],
+                Coverage::Complete,
+            )
+            .with_singleton_proof(),
+        ),
+        writable: Some(true),
+        ..Default::default()
+    });
+    actuals[0].role = Some(Role::Slot);
+    actuals[1].writable = None;
+    actuals[3].address = None;
+
+    let role = (Predicate::Role(PortId(0), Role::Slot), true);
+    // The first opposing observation follows an unknown one.
+    let unknown = (Predicate::Writable(PortId(1)), true);
+    let writable = Predicate::Writable(PortId(2));
+    let prerequisite = (Predicate::Writable(PortId(3)), true);
+    let rejected = Guard::new([role, unknown, (writable, false)]).unwrap();
+    let feasible = Guard::new([role, unknown, (writable, true)]).unwrap();
+    let extended_rejection = Guard::new([role, unknown, (writable, false), prerequisite]).unwrap();
+    let prerequisite = Lane::guarded(Guard::new([prerequisite]).unwrap(), Product::default());
+    let cell = |index, guard, prefix| PermissionRequirement {
+        target: PermissionTarget::Cell(PortId(index)),
+        guard,
+        prefix,
+    };
+    let contract = TypedCallAllocationFacts {
+        ports: ports.to_vec(),
+        permissions: vec![
+            cell(1, rejected.clone(), None),
+            cell(
+                1,
+                rejected.clone(),
+                Some(Lane::Returning(Product::default())),
+            ),
+            cell(1, extended_rejection, None),
+            cell(1, feasible.clone(), None),
+            cell(2, rejected, None),
+            cell(2, feasible.clone(), Some(prerequisite)),
+            cell(3, feasible, None),
+        ],
+        ..Default::default()
+    };
+    contract
+        .validate(&contract.shape(&[PublicCallParameterAccess::Mutable; 3], None, false))
+        .unwrap();
+    let requirements = &contract.permissions;
+
+    let check = |actuals: &[EntryCapture], requirements: &[PermissionRequirement]| {
+        let matched = CallerMatch {
+            state: &state,
+            context: &context,
+            actuals,
+            retained: Default::default(),
+            result_types: &[],
+            local_mutable: &[true; 3],
+            reach: None,
+            congruence: &congruence,
+        };
+        let skipped = scan_entry_permissions::<true>(&matched, &ports, requirements)
+            .map_err(|error| format!("{error:?}"));
+        let unskipped = scan_entry_permissions::<false>(&matched, &ports, requirements)
+            .map_err(|error| format!("{error:?}"));
+        assert_eq!(skipped, unskipped);
+        skipped
+    };
+
+    #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+    {
+        use crate::compiler_frontend::instrumentation::{
+            FrontendCounter, capture_counters_for_test, frontend_counter_test_values,
+            lock_counter_test, reset_frontend_counters,
+        };
+        let (_lock, _capture) = (lock_counter_test(), capture_counters_for_test());
+        reset_frontend_counters();
+        assert_eq!(check(&actuals, &requirements[..6]), Ok(true));
+        assert_eq!(
+            frontend_counter_test_values(&[
+                FrontendCounter::BorrowEntryPermissionClausesScanned,
+                FrontendCounter::BorrowEntryPermissionClausesSkipped,
+            ]),
+            [4, 2],
+        );
+        // This two-row scan pays for the unsuccessful successor probe.
+        reset_frontend_counters();
+        assert_eq!(check(&actuals, &requirements[4..6]), Ok(true));
+        assert_eq!(
+            frontend_counter_test_values(&[
+                FrontendCounter::BorrowEntryPermissionClausesScanned,
+                FrontendCounter::BorrowEntryPermissionClausesSkipped,
+            ]),
+            [2, 0],
+        );
+    }
+    #[cfg(not(all(feature = "benchmark_counters", feature = "timers")))]
+    assert_eq!(check(&actuals, &requirements[..6]), Ok(true));
+
+    let error = check(&actuals, requirements).unwrap_err();
+    assert!(
+        error.contains("typed call capture is missing a required observation"),
+        "{error}",
+    );
+    actuals[2].authority.cell = Some(Restriction {
+        kind: ReadOnlyAccess::Inherited,
+        source: Some(1),
+    });
+    assert_eq!(check(&actuals, requirements), Ok(false));
+    actuals[3].writable = Some(false);
+    assert_eq!(check(&actuals, requirements), Err(error));
+}
+
+#[test]
 fn one_named_cell_has_one_partial_payload_in_every_call_lane() {
     use typed::{
         PortId,

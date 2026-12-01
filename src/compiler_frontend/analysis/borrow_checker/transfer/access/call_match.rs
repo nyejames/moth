@@ -436,23 +436,72 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn entry_contract_adm
         reach: None,
         congruence,
     };
+    scan_entry_permissions::<true>(&matched, &facts.ports, &facts.permissions)
+}
+
+fn scan_entry_permissions<const SKIP_REJECTED: bool>(
+    matched: &CallerMatch<'_, '_>,
+    ports: &[typed::EntryPort],
+    mut remaining: &[typed::PermissionRequirement],
+) -> Result<bool, BorrowCheckError> {
     let mut layout = None;
-    for requirement in &facts.permissions {
+    #[cfg(feature = "benchmark_counters")]
+    let (mut scanned, mut skipped) = (0, 0);
+    let result = loop {
+        let Some((requirement, tail)) = remaining.split_first() else {
+            break Ok(true);
+        };
+        remaining = tail;
+        #[cfg(feature = "benchmark_counters")]
+        {
+            scanned += 1;
+        }
         let mut restricted = false;
-        visit_permission_restrictions(
-            &matched,
-            &facts.ports,
+        let rejected = match visit_permission_restrictions(
+            matched,
+            ports,
             requirement,
             &mut layout,
             &mut None,
             None,
             |_, _, _| restricted = true,
-        )?;
+        ) {
+            Ok(rejected) => rejected,
+            Err(error) => break Err(error),
+        };
         if restricted {
-            return Ok(false);
+            break Ok(false);
         }
+        if SKIP_REJECTED && let Some(mismatch) = rejected {
+            // Admitted requirements are ordered by (target, guard, prerequisite).
+            // Rows sharing this exact literal prefix make the same read-only
+            // observations and return before refinement or permission recording.
+            let rejected = &requirement.guard.literals()[..=mismatch];
+            let shares_prefix = |next: &typed::PermissionRequirement| {
+                next.target == requirement.target && next.guard.literals().starts_with(rejected)
+            };
+            if remaining.first().is_some_and(shares_prefix) {
+                let count = 1 + remaining[1..].partition_point(shares_prefix);
+                remaining = &remaining[count..];
+                #[cfg(feature = "benchmark_counters")]
+                {
+                    skipped += count;
+                }
+            }
+        }
+    };
+    #[cfg(feature = "benchmark_counters")]
+    if SKIP_REJECTED {
+        add_frontend_counter(
+            FrontendCounter::BorrowEntryPermissionClausesScanned,
+            scanned,
+        );
+        add_frontend_counter(
+            FrontendCounter::BorrowEntryPermissionClausesSkipped,
+            skipped,
+        );
     }
-    Ok(true)
+    result
 }
 
 struct PermissionRecording<'a, 'entry> {
@@ -469,7 +518,7 @@ fn visit_permission_restrictions(
     permissions: &mut PermissionSink<'_>,
     mut recording: Option<&mut PermissionRecording<'_, '_>>,
     mut restricted: impl FnMut(typed::PortId, Option<usize>, Restriction),
-) -> Result<(), BorrowCheckError> {
+) -> Result<Option<usize>, BorrowCheckError> {
     use super::operands::{record_cells, record_projected_holder, record_referents};
     use typed::PermissionTarget;
     let replay = recording.as_ref().and_then(|record| record.replay);
@@ -564,11 +613,11 @@ fn visit_permission_presentations<I: MatchInput, E: From<InfrastructureFailure>>
     requirement: &typed::PermissionRequirement,
     replay: Option<&ReplayEntry<'_>>,
     mut visit: impl FnMut(&GuardPresentation<'_, I>, ReplayReach) -> Result<(), E>,
-) -> Result<(), E> {
+) -> Result<Option<usize>, E> {
     let guard = requirement.guard.literals();
-    for &(predicate, truth) in guard {
+    for (index, &(predicate, truth)) in guard.iter().enumerate() {
         if observe_typed_guard(input, predicate)?.is_some_and(|actual| actual != truth) {
-            return Ok(());
+            return Ok(Some(index));
         }
     }
     let Some(prefix) = &requirement.prefix else {
@@ -580,7 +629,7 @@ fn visit_permission_presentations<I: MatchInput, E: From<InfrastructureFailure>>
             };
             visit(&presentation, reach)?;
         }
-        return Ok(());
+        return Ok(None);
     };
 
     let local =
@@ -592,14 +641,14 @@ fn visit_permission_presentations<I: MatchInput, E: From<InfrastructureFailure>>
     for group in &groups[1..] {
         if let Some(replay) = replay {
             let Some(reach) = project_matching_reach(input, replay, group, false, None)? else {
-                return Ok(());
+                return Ok(None);
             };
             foreign = replay.extend(&foreign, reach);
             if matches!(foreign, ReplayReach::Condition(typed::lane::Lane::Bottom)) {
-                return Ok(());
+                return Ok(None);
             }
         } else if !returns_in_presentation(input, group, false, None)? {
-            return Ok(());
+            return Ok(None);
         }
     }
     // A permission presentation refines the actual's authority. Drop absorbed
@@ -621,7 +670,8 @@ fn visit_permission_presentations<I: MatchInput, E: From<InfrastructureFailure>>
             }
             Ok(())
         },
-    )
+    )?;
+    Ok(None)
 }
 
 fn joint_guard_group<'a>(group: &[&'a typed::lane::Lane]) -> Cow<'a, typed::lane::Lane> {
