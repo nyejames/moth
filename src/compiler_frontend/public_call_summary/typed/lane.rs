@@ -291,6 +291,12 @@ pub(crate) struct OrderedDescriptor {
     pub helpers: Box<[Arc<()>]>,
 }
 
+impl OrderedDescriptor {
+    pub(crate) fn is_write_only(&self) -> bool {
+        self.snapshot_cells.is_empty() && self.result_supports.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct OrderedStream {
     pub support: SupportId,

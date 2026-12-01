@@ -15,7 +15,7 @@ use super::{
     validate_public_call_summary_transition,
 };
 use crate::compiler_frontend::analysis::borrow_checker::{
-    check_borrows_attributed, snapshot_quotient_for_test,
+    check_borrows_attributed, final_hir_void_helper, snapshot_quotient_for_test,
     summarize_call_allocations_with_projection, with_snapshot_terms_for_test,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
@@ -1615,6 +1615,496 @@ scheduled |pair ~Pair| -> I32:
     return 5
 ;
 "#;
+
+const ORDERED_FORWARDING_SOURCE: &str = r#"
+Leaf = |n I32|
+Pair = |left Leaf, right Leaf|
+Tag = |n I32|
+gate |tag Tag|:
+    return
+;
+writer |pair ~Pair, tag Tag|:
+    gate(tag)
+    ~pair.right.n = 17
+    ~pair.left.n = 23
+;
+forward |tag Tag, pair ~Pair|:
+    writer(~pair, tag)
+;
+local_forward |tag Tag, pair ~Pair|:
+    forward(tag, ~pair)
+;
+outer |tag Tag, pair ~Pair|:
+    forward(tag, ~pair)
+;
+observe |tag Tag, pair ~Pair| -> I32:
+    outer(tag, ~pair)
+    return pair.left.n
+;
+one ~= Leaf(0)
+same ~= Pair(one, one)
+apart ~= Pair(Leaf(0), Leaf(0))
+first = observe(Tag(0), ~same)
+second = observe(Tag(0), ~apart)
+~[:[first + second]]
+"#;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ForwardingDelivery {
+    Snapshot,
+    AuthorityFirst,
+    IndexFirst,
+}
+
+fn run_ordered_forwarding_delivery(
+    fixture: &PreparedHirFixture,
+    delivery: ForwardingDelivery,
+) -> [BorrowCheckReport; 3] {
+    use crate::compiler_frontend::semantic_identity::{
+        GeneratedFunctionIdentity, ModulePrivateExecutableCategory, ModulePrivateExecutableIdentity,
+    };
+
+    let prove_gate = delivery != ForwardingDelivery::Snapshot;
+    let [gate, writer, forward, local_forward, outer, observe] = [
+        "gate",
+        "writer",
+        "forward",
+        "local_forward",
+        "outer",
+        "observe",
+    ]
+    .map(|name| fixture_function(fixture, name));
+    let start = fixture.hir.start_function.unwrap();
+    let select = |functions: &[FunctionId]| {
+        let mut hir = fixture.hir.hir_module.clone();
+        hir.functions
+            .retain(|function| functions.contains(&function.id));
+        hir.start_function = functions.contains(&start).then_some(start);
+        hir
+    };
+    let function = |id| {
+        fixture
+            .hir
+            .functions
+            .iter()
+            .find(|function| function.id == id)
+            .unwrap()
+    };
+    let retarget = |hir: &mut HirModule, caller, callee, target: &CallTarget| {
+        let entry = function(caller).entry;
+        let block = hir
+            .blocks
+            .iter_mut()
+            .find(|block| block.id == entry)
+            .unwrap();
+        let called = block
+            .statements
+            .iter_mut()
+            .find_map(|statement| match &mut statement.kind {
+                HirStatementKind::Call { target, .. } if *target == CallTarget::Local(callee) => {
+                    Some(target)
+                }
+                _ => None,
+            })
+            .expect("authored call");
+        *called = target.clone();
+        hir.call_result_contracts
+            .insert(target.clone(), function(callee).return_contract.clone());
+    };
+    let seed =
+        |hir: &HirModule| seed_call_summaries(hir, &fixture.paths, &fixture.strings).unwrap();
+    let [gate_key, writer_key, outer_key] =
+        ["forward_gate", "forward_writer", "forward_consumer"].map(generated_identity);
+    let [gate_target, writer_target, outer_target] = [&gate_key, &writer_key, &outer_key]
+        .map(|key| CallTarget::Generated(Box::new(key.clone())));
+    let forward_key = ModulePrivateExecutableIdentity::new(
+        writer_key.declaration().module_origin().clone(),
+        "@entry.moth".to_owned(),
+        ModulePrivateExecutableCategory::FreeFunction,
+        "forward".to_owned(),
+        None,
+    );
+    let forward_target = CallTarget::ModulePrivate(forward_key.clone());
+
+    let make_sidecar = |mut hir: HirModule, id, key: &GeneratedFunctionIdentity| {
+        hir.function_ids_by_generated.insert(key.clone(), id);
+        let mut module = test_module();
+        module.link_facts.functions = collect_module_function_link_facts(&hir).unwrap();
+        module.executable.borrow_analysis = seed(&hir);
+        module.executable.hir = hir;
+        module.executable.type_environment = fixture.hir.type_environment.clone();
+        module
+    };
+    let mut writer_hir = select(&[writer]);
+    retarget(&mut writer_hir, writer, gate, &gate_target);
+    let mut base = select(&[gate, forward, local_forward, observe, start]);
+    base.function_ids_by_private_origin
+        .insert(forward_key.clone(), forward);
+    let mut report = seed(&base);
+    // The no-op helper is real in both runs; only its independent proof differs.
+    let gate_hir = select(&[gate]);
+    writer_hir.generated_call_summaries.insert(
+        gate_key.clone(),
+        cold_fixture_metadata(fixture, &gate_hir)
+            .analysis
+            .public_call_summaries[&gate]
+            .clone(),
+    );
+    if prove_gate {
+        assert!(final_hir_void_helper(&gate_hir, gate));
+        writer_hir
+            .ordered_void_helpers
+            .insert(gate_key, Arc::new(()));
+    }
+    let provider = make_sidecar(writer_hir, writer, &writer_key);
+    let mut consumer_hir = select(&[outer]);
+    retarget(&mut consumer_hir, outer, forward, &forward_target);
+    consumer_hir.module_private_call_summaries.insert(
+        forward_key.clone(),
+        report.analysis.public_call_summaries[&forward].clone(),
+    );
+    let consumer = make_sidecar(consumer_hir, outer, &outer_key);
+    for (id, key, target, module) in [
+        (writer, &writer_key, &writer_target, &provider),
+        (outer, &outer_key, &outer_target, &consumer),
+    ] {
+        let caller = if id == writer { forward } else { observe };
+        retarget(&mut base, caller, id, target);
+        base.generated_call_summaries.insert(
+            key.clone(),
+            module
+                .executable
+                .borrow_analysis
+                .analysis
+                .public_call_summaries[&id]
+                .clone(),
+        );
+    }
+    let empty = PublishedBoundary::empty();
+    let mut transaction = GeneratedFunctionTransaction::new(empty.view());
+    for (id, key, module) in [
+        (writer, &writer_key, provider),
+        (outer, &outer_key, consumer),
+    ] {
+        let request = transaction.register_requests([GeneratedRequestFacts {
+            identity: key.clone(),
+            display_name: key.declaration().defining_name().to_owned(),
+            call_span: None,
+        }])[0];
+        assert_eq!(
+            transaction.enter(request),
+            GeneratedRequestEntry::Materialise
+        );
+        let declaration = module
+            .executable
+            .borrow_analysis
+            .analysis
+            .public_call_summaries[&id]
+            .clone();
+        transaction.complete(
+            request,
+            declaration,
+            GeneratedFunctionSidecar::new(key.clone(), module),
+            DiagnosticBag::new(),
+        );
+    }
+    let links = collect_module_function_link_facts(&base).unwrap();
+    let model = ConvergenceModel::from_link_facts(&links, transaction.completed_link_facts());
+    let graph = AllocationGraph::new(&base, &links, &transaction, &model);
+    let writer_owner = model
+        .node_id(&ConvergenceNode::Generated(Box::new(writer_key.clone())))
+        .unwrap();
+    let base_owner = ConvergenceNodeId(0);
+    let layouts = AllocationLayouts::fixture(fixture);
+    let scope = FxHashSet::from_iter([gate]);
+    let solve_unrelated = |base: &HirModule, report: &mut BorrowCheckReport| {
+        let changed = stabilize_call_metadata(
+            base,
+            &fixture.hir.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+            &fixture.type_projection(),
+            report,
+            Some(&scope),
+        )
+        .unwrap();
+        for id in [forward, local_forward] {
+            assert!(!changed.iter().any(|&(changed, _)| changed == id));
+            assert_eq!(
+                report.analysis.public_call_summaries[&id].return_alias,
+                FunctionReturnAliasSummary::Pending,
+            );
+        }
+        changed
+    };
+    if delivery == ForwardingDelivery::IndexFirst {
+        assert!(!report.metadata.needs_ordered_stage(&base, &scope));
+        solve_unrelated(&base, &mut report);
+        assert!(report.metadata.ordered_descriptor(forward).is_none());
+        assert!(report.metadata.ordered_descriptor(local_forward).is_none());
+    }
+    if prove_gate {
+        let provider = &mut transaction.sidecar_mut(&writer_key).module.executable;
+        solve_fixture_metadata(fixture, &provider.hir, &mut provider.borrow_analysis);
+        publish_allocation_row(
+            &mut base,
+            &mut report,
+            &mut transaction,
+            &model,
+            &graph,
+            &layouts,
+            AllocationFunction(writer_owner, writer),
+        )
+        .unwrap();
+    }
+    if delivery == ForwardingDelivery::AuthorityFirst {
+        // An unrelated scope must stage the descriptor before the forwarder runs.
+        assert!(report.metadata.ordered_descriptor(forward).is_none());
+        assert!(report.metadata.needs_ordered_stage(&base, &scope));
+        let mut staged = report.clone();
+        let changed = solve_unrelated(&base, &mut staged);
+        let frozen = staged.metadata.ordered_descriptor(forward).unwrap().clone();
+        commit_staged_allocation(
+            &mut base,
+            &mut report,
+            &mut transaction,
+            &model,
+            &graph,
+            &layouts,
+            base_owner,
+            staged,
+            &changed,
+        )
+        .unwrap();
+        let consumer = &transaction.sidecar(&outer_key).module.executable;
+        assert_eq!(
+            consumer.hir.module_private_call_summaries[&forward_key].return_alias,
+            FunctionReturnAliasSummary::Pending,
+        );
+        assert!(Arc::ptr_eq(
+            &consumer.hir.ordered_call_descriptors[&forward_target],
+            &frozen
+        ));
+    }
+
+    drive_fixture_final_allocations(
+        fixture,
+        &mut base,
+        &mut transaction,
+        &mut report,
+        &model,
+        &graph,
+    )
+    .expect("writer, base forwarder and consumer converge across their real stable inputs");
+    let provider = &transaction.sidecar(&writer_key).module.executable;
+    let consumer = &transaction.sidecar(&outer_key).module.executable;
+    for (hir, report, function, target, parameter) in [
+        (&base, &provider.borrow_analysis, writer, &writer_target, 0),
+        (&consumer.hir, &report, forward, &forward_target, 1),
+        (&base, &consumer.borrow_analysis, outer, &outer_target, 1),
+    ] {
+        let summary = &report.analysis.public_call_summaries[&function];
+        assert_eq!(
+            super::super::installed_allocation_input(hir, target)
+                .unwrap()
+                .return_alias,
+            summary.return_alias
+        );
+        let row = summary.return_alias.facts().unwrap();
+        if prove_gate {
+            let descriptor = report.metadata.ordered_descriptor(function).unwrap();
+            assert!(descriptor.provider.matches_target(target));
+            assert!(Arc::ptr_eq(
+                &hir.ordered_call_descriptors[target],
+                descriptor
+            ));
+            assert_published_scalar_stream(row, descriptor, parameter);
+        } else {
+            assert!(report.metadata.ordered_descriptor(function).is_none());
+            assert!(!hir.ordered_call_descriptors.contains_key(target));
+            assert!(row.success.can_return());
+            assert!(!row.success.contains_ordered());
+        }
+    }
+    let local_row = report.analysis.public_call_summaries[&local_forward]
+        .return_alias
+        .facts()
+        .unwrap();
+    if prove_gate {
+        let descriptor = report.metadata.ordered_descriptor(local_forward).unwrap();
+        assert_published_scalar_stream(local_row, descriptor, 1);
+    } else {
+        assert!(!local_row.success.contains_ordered());
+    }
+    for id in [forward, local_forward] {
+        assert_eq!(report.metadata.visit_count(id), 1, "first settled row");
+    }
+    let consumer_before = consumer.borrow_analysis.analysis.public_call_summaries[&outer].clone();
+    publish_allocation_row(
+        &mut base,
+        &mut report,
+        &mut transaction,
+        &model,
+        &graph,
+        &layouts,
+        AllocationFunction(base_owner, forward),
+    )
+    .unwrap();
+    let consumer = &transaction.sidecar(&outer_key).module.executable;
+    assert!(consumer.borrow_analysis.metadata.pending().is_empty());
+    assert_eq!(
+        consumer.borrow_analysis.analysis.public_call_summaries[&outer],
+        consumer_before
+    );
+
+    let provider = &transaction.sidecar(&writer_key).module.executable;
+    [
+        (&base, &report),
+        (&provider.hir, &provider.borrow_analysis),
+        (&consumer.hir, &consumer.borrow_analysis),
+    ]
+    .map(|(hir, published)| {
+        let runtime = validate(fixture, hir, published).expect("published replay validates");
+        let cold = validate(fixture, hir, &cold_fixture_metadata(fixture, hir))
+            .expect("cold replay validates");
+        assert_same_runtime_borrows(&runtime, &cold);
+        runtime
+    })
+}
+
+fn assert_same_runtime_borrows(actual: &BorrowCheckReport, expected: &BorrowCheckReport) {
+    let (actual, expected) = (&actual.analysis, &expected.analysis);
+    // Ordered and snapshot replay can check different numbers of conflicts.
+    assert_eq!(actual.statement_facts.len(), expected.statement_facts.len());
+    for (id, fact) in &actual.statement_facts {
+        let other = &expected.statement_facts[id];
+        assert_eq!(fact.shared_roots, other.shared_roots, "statement {id:?}");
+        assert_eq!(fact.mutable_roots, other.mutable_roots, "statement {id:?}");
+        assert_eq!(fact.written_roots, other.written_roots, "statement {id:?}");
+    }
+    assert_eq!(
+        actual.terminator_facts.len(),
+        expected.terminator_facts.len()
+    );
+    for (id, fact) in &actual.terminator_facts {
+        let other = &expected.terminator_facts[id];
+        assert_eq!(fact.shared_roots, other.shared_roots, "terminator {id:?}");
+        assert_eq!(fact.mutable_roots, other.mutable_roots, "terminator {id:?}");
+    }
+    assert_eq!(actual.value_facts, expected.value_facts);
+}
+
+fn assert_published_scalar_stream(
+    row: &TypedCallAllocationFacts,
+    descriptor: &Arc<OrderedDescriptor>,
+    parameter: usize,
+) {
+    let [Lane::Ordered(factor)] = row.success.factors() else {
+        panic!("write-only publication is a single ordered scalar replacement stream");
+    };
+    assert!(Arc::ptr_eq(&factor.descriptor, descriptor));
+    row.validate_ordered_binding(descriptor).unwrap();
+    let stream = factor.stream();
+    let steps = stream.steps.iter().map(|port| {
+        let EntryPort::Edge(holder, field) = row.ports[port.0 as usize] else {
+            panic!("the ordered replacement must target a cell");
+        };
+        let EntryPort::Value { parameter, path } = &row.ports[holder.0 as usize] else {
+            panic!("the destination holder must be a formal's value");
+        };
+        (*parameter, path.as_ref(), field)
+    });
+    assert!(steps.eq([
+        (parameter, &[CallField::Field(1)][..], CallField::Field(0)),
+        (parameter, &[CallField::Field(0)][..], CallField::Field(0)),
+    ]));
+    assert_eq!(row.permissions, stream.permissions.as_ref());
+    for &step in &*stream.steps {
+        assert!(row.permissions.iter().any(|requirement| {
+            requirement.target == PermissionTarget::Cell(step)
+                && requirement.guard == Guard::default()
+                && requirement.prefix.is_none()
+        }));
+    }
+}
+
+#[test]
+fn ordered_forwarding_two_hop_delivery_matches_ordinary_replay() {
+    use crate::compiler_frontend::public_call_summary::typed::{ScalarSource, ValueRef};
+
+    let fixture = PreparedHirFixture::new(ORDERED_FORWARDING_SOURCE);
+    let observer = fixture_function(&fixture, "observe");
+    let ordinary = run_ordered_forwarding_delivery(&fixture, ForwardingDelivery::Snapshot);
+    let published = run_ordered_forwarding_delivery(&fixture, ForwardingDelivery::AuthorityFirst);
+    for (ordinary, published) in ordinary.iter().zip(&published) {
+        assert_same_runtime_borrows(published, ordinary);
+    }
+    let [ordinary, published] = [&ordinary[0], &published[0]].map(|report| {
+        report.analysis.public_call_summaries[&observer]
+            .return_alias
+            .facts()
+            .unwrap()
+    });
+    assert!(!ordinary.success.contains_ordered() && !published.success.contains_ordered());
+    assert!(ordinary.contains_transfer(published) && published.contains_transfer(ordinary));
+    for equal in [true, false] {
+        let product = published
+            .success
+            .for_presentation(|predicate| matches!(predicate, Predicate::Equal(..)) && equal)
+            .expect("both same-formal presentations return");
+        let mut targets = Vec::new();
+        for component in product.components() {
+            let [post] = component.alternatives.as_slice() else {
+                panic!("the presentation has one exact post per support");
+            };
+            for (cell, edit) in &post.cells {
+                let CellPort::Edge(ObjectRef::Entry(holder), CallField::Field(0)) = cell else {
+                    panic!("the observer writes only Leaf.n");
+                };
+                let EntryPort::Value { parameter: 1, path } = &published.ports[holder.0 as usize]
+                else {
+                    panic!("the observer writes through its pair formal");
+                };
+                let [CallField::Field(field)] = path.as_ref() else {
+                    panic!("the holder is a single named Pair field");
+                };
+                targets.push(*field);
+                assert_eq!(
+                    edit,
+                    &CellPost::Replace(vec![Some(ValueRef {
+                        source: ValueSource::Scalar(ScalarSource::Independent),
+                        access: PathAccess::default(),
+                        dependencies: Vec::new(),
+                    })]),
+                );
+            }
+        }
+        targets.sort_unstable();
+        if equal {
+            // Equality permits either route to name the one shared cell.
+            assert!(matches!(targets.as_slice(), [0 | 1]));
+        } else {
+            assert_eq!(targets, [0, 1]);
+        }
+    }
+}
+
+#[test]
+fn ordered_forwarding_delivery_uses_snapshot_when_input_is_unavailable() {
+    let fixture = PreparedHirFixture::new(ORDERED_FORWARDING_SOURCE);
+    run_ordered_forwarding_delivery(&fixture, ForwardingDelivery::Snapshot);
+}
+
+#[test]
+fn ordered_forwarding_delivery_rebuilds_provisional_indices_on_first_authority() {
+    let fixture = PreparedHirFixture::new(ORDERED_FORWARDING_SOURCE);
+    let ready = run_ordered_forwarding_delivery(&fixture, ForwardingDelivery::AuthorityFirst);
+    let late = run_ordered_forwarding_delivery(&fixture, ForwardingDelivery::IndexFirst);
+    for (ready, late) in ready.iter().zip(&late) {
+        assert_same_runtime_borrows(late, ready);
+    }
+}
 
 #[test]
 fn ordered_delivery_rolls_back_last_latent_mirror_and_reuses_generated_publication() {

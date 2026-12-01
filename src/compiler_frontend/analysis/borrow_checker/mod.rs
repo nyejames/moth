@@ -162,6 +162,37 @@ pub(crate) fn may_order_scalar(
     writes >= 2
 }
 
+/// The final HIR shape of a scalar forwarding candidate. The index still has
+/// to prove argument substitution and independent custody of its callee.
+fn scalar_forward_target<'a>(
+    module: &HirModule,
+    function: &crate::compiler_frontend::hir::functions::HirFunction,
+    entry: &'a crate::compiler_frontend::hir::blocks::HirBlock,
+) -> Option<&'a crate::compiler_frontend::external_packages::CallTarget> {
+    use crate::compiler_frontend::hir::statements::HirStatementKind;
+    use crate::compiler_frontend::hir::terminators::HirTerminator;
+
+    let [statement] = entry.statements.as_slice() else {
+        return None;
+    };
+    let HirStatementKind::Call {
+        target, results, ..
+    } = &statement.kind
+    else {
+        return None;
+    };
+    let HirTerminator::Return(values) = entry.terminator else {
+        return None;
+    };
+    (results.is_empty()
+        && module.expressions.values(values).is_empty()
+        && function
+            .return_contract
+            .ordinary()
+            .is_some_and(|returns| returns.success().is_empty() && returns.error().is_none()))
+    .then_some(target)
+}
+
 #[cfg(test)]
 pub(in crate::compiler_frontend) fn check_borrows(
     module: &HirModule,

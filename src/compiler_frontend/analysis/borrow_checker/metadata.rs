@@ -156,16 +156,54 @@ impl BorrowMetadataCache {
         }
     }
 
+    /// A different scope may have indexed these callers before the stable
+    /// input settled. Only Pending rows can still choose a different schema.
+    pub(crate) fn refresh_forwarding_indices(
+        &mut self,
+        module: &HirModule,
+        summaries: &FxHashMap<FunctionId, PublicCallSummary>,
+        target: &CallTarget,
+        callers: &[FunctionId],
+    ) {
+        let pending = |id| {
+            matches!(
+                summaries[&id].return_alias,
+                FunctionReturnAliasSummary::Pending
+            )
+        };
+        let provisional: Vec<_> = callers
+            .iter()
+            .copied()
+            .filter(|id| {
+                if !pending(*id)
+                    || self
+                        .indices
+                        .get(id)
+                        .is_none_or(|index| index.ordered_descriptor().is_some())
+                {
+                    return false;
+                }
+                let function = &module.functions[self.bodies[id].position];
+                module.block(function.entry).is_some_and(|entry| {
+                    super::scalar_forward_target(module, function, entry) == Some(target)
+                })
+            })
+            .collect();
+        self.invalidate_bodies(module, provisional, pending);
+    }
+
+    /// Drop selected indexes and their accepted local reverse closure.
+    /// The predicate may reset each body on an epoch change.
     pub(super) fn invalidate_bodies(
         &mut self,
         module: &HirModule,
         functions: impl IntoIterator<Item = FunctionId>,
-        mut reset_payload: impl FnMut(FunctionId),
+        mut invalidate: impl FnMut(FunctionId) -> bool,
     ) {
         let mut pending: Vec<_> = functions.into_iter().collect();
         let mut seen = FxHashSet::default();
         while let Some(id) = pending.pop() {
-            if !seen.insert(id) {
+            if !seen.insert(id) || !invalidate(id) {
                 continue;
             }
             // Read the old reverse edges before dropping this body's outgoing edges.
@@ -179,7 +217,6 @@ impl BorrowMetadataCache {
             let body = &self.bodies[&id];
             self.unindexed.insert(body.position);
             self.pending.insert(id);
-            reset_payload(id);
             if let Some(index) = self.indices.remove(&id) {
                 remove_reverse_callers(&mut self.callers, body.position, index.callees());
             }
@@ -223,7 +260,15 @@ impl BorrowMetadataCache {
                 module.block(function.entry).is_some_and(|entry| {
                     super::may_order_scalar(module, function, entry, |identity| {
                         module.ordered_void_helpers.contains_key(identity)
-                    })
+                    }) || super::scalar_forward_target(module, function, entry).is_some_and(
+                        |target| {
+                            let descriptor = match target {
+                                CallTarget::Local(id) => self.ordered_descriptor(*id),
+                                target => module.ordered_call_descriptors.get(target),
+                            };
+                            descriptor.is_some_and(|descriptor| descriptor.is_write_only())
+                        },
+                    )
                 })
             })
     }
@@ -361,23 +406,23 @@ impl BorrowMetadataCache {
                 remapped.insert(id, index);
             }
         }
-        let result = SparseFunction::build_sparse_for(
+        let result = SparseFunction::rebuild_sparse_for(
             checker,
             rebuilding.iter().copied(),
             &mut self.indices,
+            &remapped,
         )
         .and_then(|()| {
             for &position in rebuilding {
                 let id = checker.module.functions[position].id;
                 if let Some(old) = remapped.get(&id) {
-                    let rebuilt = self.indices.get_mut(&id).expect("rebuilt metadata index");
+                    let rebuilt = self.indices.get(&id).expect("rebuilt metadata index");
                     if !old.same_canonical_schema(rebuilt) {
                         return Err(checker.diagnostics.internal_error(format!(
                             "Block remap changed the borrow metadata schema for function '{}'",
                             checker.diagnostics.function_name(id)
                         )));
                     }
-                    rebuilt.retain_ordered_revision(old);
                 }
             }
             Ok(())
@@ -667,9 +712,14 @@ impl<'a> BorrowChecker<'a> {
         while let Some(position) = queue.pop_front() {
             queued.remove(&position);
             let function = &self.module.functions[position];
-            on_visit(function.id);
             let previous = &self.public_call_summaries[&function.id];
             let index = &indices[&function.id];
+            if index.awaiting_ordered_callee(self) {
+                // A local structural candidate may be indexed before its row.
+                // Its existing reverse edge will requeue it when the row settles.
+                continue;
+            }
+            on_visit(function.id);
             let facts = {
                 #[cfg(any(feature = "detailed_timers", feature = "benchmark_counters"))]
                 let first = track_extractions

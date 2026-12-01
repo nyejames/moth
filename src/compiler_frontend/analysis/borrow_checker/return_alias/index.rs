@@ -106,7 +106,20 @@ pub(super) enum SparseReplayPlan {
 pub(super) struct OrderedReplay {
     pub(super) linear: Option<LinearReplay>,
     pub(super) descriptor: Arc<OrderedDescriptor>,
+    pub(super) forwarded: Option<ForwardedScalar>,
 }
+
+/// Keep the exact callee revision, not a structurally equal replacement.
+#[derive(Debug)]
+pub(super) struct ForwardedScalar(pub(super) Arc<OrderedDescriptor>);
+
+impl PartialEq for ForwardedScalar {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for ForwardedScalar {}
 
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<SparseReplayPlan>() == size_of::<Option<LinearReplay>>());
@@ -1349,6 +1362,24 @@ impl SparseFunction {
         }
     }
 
+    pub(super) fn ordered_callee(&self) -> Option<(&CallTarget, &Arc<OrderedDescriptor>)> {
+        let SparseReplayPlan::Ordered(ordered) = &self.replay else {
+            return None;
+        };
+        let forwarded = ordered.forwarded.as_ref()?;
+        Some((&self.call_routes[0].target, &forwarded.0))
+    }
+
+    pub(in super::super) fn awaiting_ordered_callee(&self, checker: &BorrowChecker<'_>) -> bool {
+        self.ordered_callee().is_some_and(|(target, _)| {
+            matches!(target, CallTarget::Local(_))
+                && checker
+                    .call_signatures()
+                    .summary(target)
+                    .is_some_and(|summary| summary.return_alias.facts().is_none())
+        })
+    }
+
     pub(in super::super) fn retain_ordered_revision(&mut self, previous: &Self) {
         if let (SparseReplayPlan::Ordered(before), SparseReplayPlan::Ordered(after)) =
             (&previous.replay, &self.replay)
@@ -1410,10 +1441,29 @@ impl SparseFunction {
         Ok(indices)
     }
 
+    #[cfg(test)]
     pub(in crate::compiler_frontend::analysis::borrow_checker) fn build_sparse_for(
         checker: &BorrowChecker<'_>,
         positions: impl IntoIterator<Item = usize>,
         indices: &mut FxHashMap<FunctionId, Self>,
+    ) -> Result<(), BorrowCheckError> {
+        Self::build_indices(checker, positions, indices, None)
+    }
+
+    pub(in super::super) fn rebuild_sparse_for(
+        checker: &BorrowChecker<'_>,
+        positions: impl IntoIterator<Item = usize>,
+        indices: &mut FxHashMap<FunctionId, Self>,
+        remapped: &FxHashMap<FunctionId, Self>,
+    ) -> Result<(), BorrowCheckError> {
+        Self::build_indices(checker, positions, indices, Some(remapped))
+    }
+
+    fn build_indices(
+        checker: &BorrowChecker<'_>,
+        positions: impl IntoIterator<Item = usize>,
+        indices: &mut FxHashMap<FunctionId, Self>,
+        remapped: Option<&FxHashMap<FunctionId, Self>>,
     ) -> Result<(), BorrowCheckError> {
         let mut fields = FxHashMap::default();
         let mut declaration_routes = FxHashMap::default();
@@ -1493,7 +1543,7 @@ impl SparseFunction {
                 &mut declaration_routes,
                 transfer,
             );
-            builder.collect_call_roots()?;
+            let forwarded = builder.collect_call_roots(dependencies_acyclic)?;
             if builder.has_call_guards && snapshot.blocks.len() == 1 && dependencies_acyclic {
                 let block =
                     &checker.module.blocks[checker.block_index_by_id[&snapshot.function.entry]];
@@ -1524,15 +1574,17 @@ impl SparseFunction {
                     });
             }
             builder.collect_roots();
-            builder.collect_stores();
-            let mut index = builder.finish(Rc::clone(transfer), dependencies_acyclic);
+            if forwarded.is_none() {
+                builder.collect_stores();
+            }
+            let mut index = builder.finish(Rc::clone(transfer), dependencies_acyclic, forwarded);
             let id = snapshot.function.id;
             let entry = indices.entry(id);
             let previous = match &entry {
                 Entry::Occupied(entry) => Some(entry.get()),
                 Entry::Vacant(_) => None,
             };
-            if let Some(previous) = previous {
+            if let Some(previous) = previous.or_else(|| remapped?.get(&id)) {
                 index.retain_ordered_revision(previous);
             }
             #[cfg(test)]

@@ -4,8 +4,8 @@
 mod tests;
 
 use super::super::call_publication::{
-    CapturedCallBatch, CapturedDestination, CapturedPost, apply_captured_call_batch_from,
-    weaken_product_collisions,
+    CapturedCallBatch, CapturedDestination, CapturedEdit, CapturedPost,
+    apply_captured_call_batch_from, weaken_product_collisions,
 };
 use super::super::facts::Demand;
 use super::super::{BorrowTransferContext, InlineVec, OperationView, ReplayCondition};
@@ -165,6 +165,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn replay_sparse_call
     order: OrderKey,
     state: Rc<BorrowState>,
     entry: R::Entry<'_>,
+    forwarded_steps: Option<&std::cell::Cell<usize>>,
     mut deliver: impl FnMut(Rc<BorrowState>, R),
     #[cfg(feature = "detailed_timers")] timing: Option<
         crate::compiler_frontend::analysis::borrow_checker::transfer::BorrowTiming,
@@ -185,6 +186,17 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn replay_sparse_call
                 Rc::make_mut(&mut branch).close_call_operand_sites(exits);
             }
             if !outcomes.is_empty() || !destinations.is_empty() || has_effects(&tuple.posts) {
+                let steps = forwarded_steps.map(|_| {
+                    tuple
+                        .posts
+                        .iter()
+                        .flat_map(|post| &post.edits)
+                        .map(|edit| match edit {
+                            CapturedEdit::OrderedScalar(stream) => stream.steps.len(),
+                            _ => 0,
+                        })
+                        .sum::<usize>()
+                });
                 apply_captured_call_batch_from(
                     view,
                     Cow::Owned(CapturedCallBatch {
@@ -200,6 +212,11 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn replay_sparse_call
                     #[cfg(feature = "detailed_timers")]
                     timing,
                 )?;
+                if let Some((counter, steps)) = forwarded_steps.zip(steps) {
+                    counter.set(counter.get() + steps);
+                    #[cfg(feature = "benchmark_counters")]
+                    add_frontend_counter(FrontendCounter::BorrowOrderedExtractionSteps, steps);
+                }
             }
             Ok((branch, tuple.reach))
         };

@@ -4,18 +4,18 @@
 #[path = "tests/demand.rs"]
 mod tests;
 
-use super::super::may_order_scalar;
 use super::super::metadata::{
     collect_terminator_loaded_locals, for_each_statement_read, for_each_terminator_read,
 };
+use super::super::{may_order_scalar, scalar_forward_target};
 #[cfg(feature = "benchmark_counters")]
 use super::independent_scalar_literal;
 #[cfg(any(test, feature = "benchmark_counters"))]
 use super::index::IndexCounts;
 use super::index::{
-    CallContinuation, CallRoute, DefinitionSite, EntryObservations, IndexedCall, IndexedSite,
-    Input, LinearReplay, OrderedReplay, ReachingDefinition, ReachingWriters, Snapshot, SparseCfg,
-    SparseFunction, SparseReplayPlan, SparseTransferIndex,
+    CallContinuation, CallRoute, DefinitionSite, EntryObservations, ForwardedScalar, IndexedCall,
+    IndexedSite, Input, LinearReplay, OrderedReplay, ReachingDefinition, ReachingWriters, Snapshot,
+    SparseCfg, SparseFunction, SparseReplayPlan, SparseTransferIndex,
 };
 use super::is_heap;
 use crate::compiler_frontend::analysis::borrow_checker::state::SmallSet;
@@ -369,6 +369,32 @@ struct LocalDemand {
     node: usize,
     id: usize,
     first: IndexedSite,
+}
+
+pub(super) struct ForwardedCall<'a> {
+    descriptor: &'a Arc<OrderedDescriptor>,
+    formals: InlineVec<usize>,
+}
+
+impl ForwardedCall<'_> {
+    fn cells(&self) -> impl Iterator<Item = (PortId, usize, &[CallField], CallField)> {
+        self.descriptor.streams.iter().flat_map(|stream| {
+            stream.permissions.iter().map(|permission| {
+                let PermissionTarget::Cell(port) = permission.target else {
+                    unreachable!("certified ordered permission is a cell");
+                };
+                let EntryPort::Edge(holder, field) = self.descriptor.ports[port.0 as usize] else {
+                    unreachable!("certified ordered destination is an edge");
+                };
+                let EntryPort::Value { parameter, path } =
+                    &self.descriptor.ports[holder.0 as usize]
+                else {
+                    unreachable!("certified ordered edge has a formal-relative holder");
+                };
+                (port, self.formals[*parameter], path.as_ref(), field)
+            })
+        })
+    }
 }
 
 pub(super) struct DemandBuilder<'a, 'module> {
@@ -2358,59 +2384,21 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         Ok(())
     }
 
-    pub(super) fn collect_call_roots(&mut self) -> Result<(), BorrowCheckError> {
+    pub(super) fn collect_call_roots(
+        &mut self,
+        dependencies_acyclic: bool,
+    ) -> Result<Option<ForwardedCall<'a>>, BorrowCheckError> {
         self.collect_call_contracts()?;
+        if let Some(forwarded) = self.ordered_forwarding(dependencies_acyclic) {
+            self.collect_forwarded_roots(&forwarded)?;
+            return Ok(Some(forwarded));
+        }
         let checker = self.checker;
         let expressions = &checker.module.expressions;
         for (position, call) in self.snapshot.calls.iter().enumerate() {
             if let CallTarget::Local(target) = call.target {
                 if let Some(callee) = self.callees.get(target) {
-                    // Project an entire callee component into an actual support.
-                    // Independently certified callee effects are not all joined
-                    // just because they occur at one call site.
-                    let mut nodes = FxHashMap::default();
-                    for ((parameter, path, kind), &support) in &callee.envelope {
-                        let Some(&actual) = call.args.get(*parameter) else {
-                            return Err(self
-                                .checker
-                                .diagnostics
-                                .internal_error("Sparse call argument is missing"));
-                        };
-                        let node = *nodes.entry(support).or_insert_with(|| {
-                            let node = self.site(call.site);
-                            self.call_components.push((call.site, support, node));
-                            node
-                        });
-                        self.demand_value(actual, path, *kind, node, call.site);
-                    }
-                    for (&support, observations) in &callee.observations {
-                        let Some(&node) = nodes.get(&support) else {
-                            continue;
-                        };
-                        for &predicate in &observations.identities {
-                            let Predicate::Equal(IdentityKind::Allocation, left, right) = predicate
-                            else {
-                                unreachable!("structural guards observe allocation equality");
-                            };
-                            let pair = (self.guard_group(), self.guard_group());
-                            self.projected_guard_pairs.push(pair);
-                            self.has_call_guards = true;
-                            for (port, group) in [(left, pair.0), (right, pair.1)] {
-                                let EntryPort::Value { parameter, path } =
-                                    &callee.ports[port.0 as usize]
-                                else {
-                                    unreachable!("allocation predicate requires a value port");
-                                };
-                                self.demand_value(
-                                    call.args[*parameter],
-                                    path,
-                                    DemandKind::Guard(group),
-                                    node,
-                                    call.site,
-                                );
-                            }
-                        }
-                    }
+                    self.project_local_call_roots(call, callee, FxHashMap::default())?;
                 }
                 continue;
             }
@@ -2501,7 +2489,188 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 }
             }
         }
+        Ok(None)
+    }
+
+    fn project_local_call_roots(
+        &mut self,
+        call: &IndexedCall<'_>,
+        callee: &SparseFunction,
+        mut nodes: FxHashMap<SupportId, usize>,
+    ) -> Result<(), BorrowCheckError> {
+        // Preserve each independently certified callee component unless the
+        // caller has already chosen an owner for its ordered effects.
+        for ((parameter, path, kind), &support) in &callee.envelope {
+            let Some(&actual) = call.args.get(*parameter) else {
+                return Err(self
+                    .checker
+                    .diagnostics
+                    .internal_error("Sparse call argument is missing"));
+            };
+            let node = *nodes.entry(support).or_insert_with(|| {
+                let node = self.site(call.site);
+                self.call_components.push((call.site, support, node));
+                node
+            });
+            self.demand_value(actual, path, *kind, node, call.site);
+        }
+        for (&support, observations) in &callee.observations {
+            if let Some(&node) = nodes.get(&support) {
+                for &predicate in &observations.identities {
+                    self.project_local_call_guard(call, callee, node, predicate);
+                }
+            }
+        }
         Ok(())
+    }
+
+    fn project_local_call_guard(
+        &mut self,
+        call: &IndexedCall<'_>,
+        callee: &SparseFunction,
+        node: usize,
+        predicate: Predicate,
+    ) {
+        let Predicate::Equal(IdentityKind::Allocation, left, right) = predicate else {
+            unreachable!("structural guards observe allocation equality");
+        };
+        let pair = (self.guard_group(), self.guard_group());
+        self.projected_guard_pairs.push(pair);
+        self.has_call_guards = true;
+        for (port, group) in [(left, pair.0), (right, pair.1)] {
+            let EntryPort::Value { parameter, path } = &callee.ports[port.0 as usize] else {
+                unreachable!("allocation predicate requires a value port");
+            };
+            self.demand_value(
+                call.args[*parameter],
+                path,
+                DemandKind::Guard(group),
+                node,
+                call.site,
+            );
+        }
+    }
+
+    fn ordered_forwarding(&self, acyclic: bool) -> Option<ForwardedCall<'a>> {
+        let [call] = self.snapshot.calls.as_slice() else {
+            return None;
+        };
+        let function = self.snapshot.function;
+        if !acyclic || self.snapshot.blocks.as_slice() != [function.entry] {
+            return None;
+        }
+        let module = self.checker.module;
+        let entry = &module.blocks[self.checker.block_index_by_id[&function.entry]];
+        scalar_forward_target(module, function, entry)?;
+        if self
+            .call_operand_schedule(call)
+            .is_some_and(|site| site.stages().next().is_some())
+        {
+            return None;
+        }
+
+        let summary = self.checker.call_signatures().summary(call.target)?;
+        let descriptor = match call.target {
+            CallTarget::Local(id) => self.callees.get(id)?.ordered_descriptor()?,
+            target => {
+                let descriptor = module.ordered_call_descriptors.get(target)?;
+                if !descriptor.provider.matches_target(target) {
+                    return None;
+                }
+                summary.return_alias.facts()?;
+                descriptor
+            }
+        };
+        if !descriptor.is_write_only()
+            || summary
+                .return_alias
+                .facts()
+                .is_some_and(|facts| facts.validate_ordered_binding(descriptor).is_err())
+        {
+            return None;
+        }
+
+        let parameters = &self.checker.public_call_summaries[&function.id].parameters;
+        let mut seen = vec![false; parameters.len()];
+        let mut formals = InlineVec::Empty;
+        for (&actual, callee) in call.args.iter().zip(&summary.parameters) {
+            let expression = module.expressions.expression(actual);
+            let HirExpressionKind::Load(place) = expression.kind else {
+                return None;
+            };
+            let &formal = self.parameter_indices.get(&place.root)?;
+            if !place.projections.is_empty()
+                || parameters[formal].access != callee.access
+                || std::mem::replace(&mut seen[formal], true)
+            {
+                return None;
+            }
+            formals.push(formal);
+        }
+        Some(ForwardedCall {
+            descriptor,
+            formals,
+        })
+    }
+
+    fn collect_forwarded_roots(
+        &mut self,
+        forwarded: &ForwardedCall<'_>,
+    ) -> Result<(), BorrowCheckError> {
+        let call = &self.snapshot.calls[0];
+        // One real call acquires all operands together. Its pure streams
+        // write distinct cells across supports and share that one predecessor.
+        let node = self.site(call.site);
+        for stream in &*forwarded.descriptor.streams {
+            self.call_components.push((call.site, stream.support, node));
+        }
+        if let CallTarget::Local(target) = call.target {
+            let callee = &self.callees[target];
+            let ordered_nodes = forwarded
+                .descriptor
+                .streams
+                .iter()
+                .map(|stream| (stream.support, node))
+                .collect();
+            self.project_local_call_roots(call, callee, ordered_nodes)?;
+        } else {
+            for &actual in call.args {
+                let route = self.supports.insert();
+                self.demand_value(actual, &[], DemandKind::Route, route, call.site);
+            }
+            for (_, formal, holder, field) in forwarded.cells() {
+                let place = IndexedPlace {
+                    local: self.snapshot.function.params[formal],
+                    path: join_selectors(holder, &[field]),
+                };
+                self.demand_place(place, DemandKind::Cell, node, call.site);
+            }
+        }
+        Ok(())
+    }
+
+    fn forwarded_scalar_candidates(
+        &self,
+        forwarded: &ForwardedCall<'_>,
+    ) -> Vec<(IndexedSite, PortId)> {
+        let site = self.snapshot.calls[0].site;
+        let projected: FxHashMap<_, _> = forwarded
+            .cells()
+            .map(|(port, parameter, path, field)| {
+                let holder = self.port_index[&EntryPort::Value {
+                    parameter,
+                    path: path.into(),
+                }];
+                (port, self.port_index[&EntryPort::Edge(holder, field)])
+            })
+            .collect();
+        forwarded
+            .descriptor
+            .streams
+            .iter()
+            .flat_map(|stream| &*stream.steps)
+            .map(|port| (site, projected[port]))
+            .collect()
     }
 
     fn observe(&mut self, observation: Observation, node: usize, before: IndexedSite) {
@@ -2680,6 +2849,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
     fn connect_compatibility(
         &mut self,
         ordered: bool,
+        forwarded: bool,
     ) -> (Vec<Predicate>, Vec<Predicate>, Vec<PortId>) {
         let mut guards = BTreeSet::new();
         let mut reach_holders = BTreeMap::<usize, BTreeSet<(TypeId, PortId)>>::new();
@@ -2713,7 +2883,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 }
             }
         }
-        let call_guards = guards.iter().copied().collect();
+        let mut call_guards: Vec<_> = guards.iter().copied().collect();
         let mut ordered_holders = Vec::new();
         for (ty, mut terminals) in std::mem::take(&mut self.terminals_by_type) {
             if let Some(edges) = self.edges_by_value_type.get(&ty) {
@@ -2778,6 +2948,33 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     FrontendCounter::BorrowOrderedRemovedExtractionPairs,
                     writers.len() * (holders.len() - 1) / 2,
                 );
+                if forwarded {
+                    // True alias alternatives between nested holders of one
+                    // formal still belong to mandatory validation. Never
+                    // form pairs between the ABI-exclusive root formals.
+                    let mut nested = BTreeMap::<_, InlineVec<PortId>>::new();
+                    for &holder in holders.keys() {
+                        if let EntryPort::Value { parameter, path } = &self.ports[holder.0 as usize]
+                            && !path.is_empty()
+                        {
+                            nested
+                                .entry(*parameter)
+                                .or_insert(InlineVec::Empty)
+                                .push(holder);
+                        }
+                    }
+                    for holders in nested.into_values() {
+                        for (index, &first) in holders.iter().enumerate() {
+                            for &second in &holders[index + 1..] {
+                                let guard =
+                                    Predicate::Equal(IdentityKind::Allocation, first, second);
+                                if guards.insert(guard) {
+                                    call_guards.push(guard);
+                                }
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             for &writer in writers {
@@ -3254,11 +3451,16 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         mut self,
         transfer: Rc<SparseTransferIndex>,
         dependencies_acyclic: bool,
+        forwarded: Option<ForwardedCall<'_>>,
     ) -> SparseFunction {
         let boundary_sources = self.collect_result_sources();
         self.drain_demands();
-        let mut ordered_writes = self.ordered_scalar_candidates();
-        if ordered_writes.is_some() && !self.snapshot.calls.is_empty() {
+        let mut ordered_writes = if let Some(forwarded) = &forwarded {
+            Some(self.forwarded_scalar_candidates(forwarded))
+        } else {
+            self.ordered_scalar_candidates()
+        };
+        if forwarded.is_none() && ordered_writes.is_some() && !self.snapshot.calls.is_empty() {
             // Keep an independently owned reach/operand support for the
             // proved void helper; its checks still run in normal sparse replay.
             self.linear = true;
@@ -3281,12 +3483,14 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         let mut validation_supports =
             (!self.snapshot.function.params.is_empty()).then(|| self.supports.clone());
         let (mut guards, call_guards, mut ordered_holders) =
-            self.connect_compatibility(ordered_writes.is_some());
+            self.connect_compatibility(ordered_writes.is_some(), forwarded.is_some());
         #[cfg(feature = "benchmark_counters")]
-        add_frontend_counter(
-            FrontendCounter::BorrowOrderedRetainedExtractionPairs,
-            guards.len(),
-        );
+        if forwarded.is_none() {
+            add_frontend_counter(
+                FrontendCounter::BorrowOrderedRetainedExtractionPairs,
+                guards.len(),
+            );
+        }
         let mut validation_guards = Vec::new();
         if let Some(validation_supports) = &mut validation_supports {
             std::mem::swap(validation_supports, &mut self.supports);
@@ -3586,6 +3790,29 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 ports_by_support[support.0 as usize].push(holder);
             }
         }
+        let forwarded_support = forwarded.as_ref().map(|_| {
+            let writes = ordered_writes.as_ref().expect("projected ordered steps");
+            let support = port_supports[writes[0].1.0 as usize];
+            debug_assert!(
+                writes
+                    .iter()
+                    .all(|&(_, port)| port_supports[port.0 as usize] == support)
+            );
+            // The real call replays once over a single predecessor. Seed
+            // its untouched operands without coupling their owning supports.
+            let ports = &mut ports_by_support[support.0 as usize];
+            ports.extend(
+                self.ports
+                    .iter()
+                    .zip(&self.port_nodes)
+                    .enumerate()
+                    .filter_map(|(index, (port, &node))| {
+                        (node < sparse_nodes && matches!(port, EntryPort::Value { .. }))
+                            .then_some(PortId(index as u32))
+                    }),
+            );
+            support
+        });
         for ports in &mut ports_by_support {
             ports.sort_unstable();
             ports.dedup();
@@ -3613,7 +3840,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                         && self.callees.get(callee).is_some_and(|callee| callee.total))
         });
         let mut demanded = vec![false; support_count];
-        if structural_call_reach && linear.is_none() {
+        if let Some(support) = forwarded_support {
+            demanded[support.0 as usize] = true;
+        } else if structural_call_reach && linear.is_none() {
             for (demanded, ports) in demanded.iter_mut().zip(&ports_by_support) {
                 *demanded = !ports.is_empty();
             }
@@ -3659,10 +3888,13 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 .push(predicate);
         }
         let ordered = ordered_writes.and_then(|writes| {
-            let selected: BTreeSet<_> = ordered_holders
+            let mut selected: BTreeSet<_> = ordered_holders
                 .into_iter()
                 .map(|port| port_supports[port.0 as usize])
                 .collect();
+            if let Some(support) = forwarded_support {
+                selected.insert(support);
+            }
             if selected.is_empty() {
                 return None;
             }
@@ -3702,17 +3934,20 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     permissions: permissions.into_boxed_slice(),
                 });
             }
-            let helpers = self
-                .snapshot
-                .calls
-                .iter()
-                .map(|call| {
-                    let CallTarget::Generated(identity) = call.target else {
-                        unreachable!("ordered eligibility proves every helper")
-                    };
-                    Arc::clone(&self.checker.module.ordered_void_helpers[identity.as_ref()])
-                })
-                .collect();
+            let helpers = if forwarded.is_some() {
+                Box::<[Arc<()>]>::default()
+            } else {
+                self.snapshot
+                    .calls
+                    .iter()
+                    .map(|call| {
+                        let CallTarget::Generated(identity) = call.target else {
+                            unreachable!("ordered eligibility proves every helper")
+                        };
+                        Arc::clone(&self.checker.module.ordered_void_helpers[identity.as_ref()])
+                    })
+                    .collect()
+            };
             Some(Arc::new(OrderedDescriptor {
                 provider: self.ordered_provider(),
                 ports: self.ports.clone().into_boxed_slice(),
@@ -3763,9 +3998,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             call_components,
             reach_supports,
             replay: match (ordered, linear) {
-                (Some(descriptor), linear) => {
-                    SparseReplayPlan::Ordered(Rc::new(OrderedReplay { linear, descriptor }))
-                }
+                (Some(descriptor), linear) => SparseReplayPlan::Ordered(Rc::new(OrderedReplay {
+                    linear,
+                    descriptor,
+                    forwarded: forwarded
+                        .map(|forwarded| ForwardedScalar(Arc::clone(forwarded.descriptor))),
+                })),
                 (None, Some(linear)) => SparseReplayPlan::Linear(linear),
                 (None, None) => SparseReplayPlan::Ordinary,
             },

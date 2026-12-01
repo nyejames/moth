@@ -1043,6 +1043,7 @@ pub(super) struct OrderedCapture<'a> {
     pub positions: &'a [usize],
     pub steps: &'a [PortId],
     pub visited: Cell<usize>,
+    pub forwarded: bool,
 }
 
 impl OrderedCapture<'_> {
@@ -1054,6 +1055,9 @@ impl OrderedCapture<'_> {
     ) -> Result<(), BorrowCheckError> {
         #[cfg(feature = "benchmark_counters")]
         add_frontend_counter(FrontendCounter::BorrowOrderedExtractionStages, 1);
+        if self.forwarded {
+            return Ok(());
+        }
         let next = self.visited.get();
         if self.positions.get(next) != Some(&position)
             || targets.len() != 1
@@ -1347,6 +1351,9 @@ fn transfer_sparse_positions<R: ReplayCondition>(
                         order,
                         state,
                         entry,
+                        ordered
+                            .filter(|capture| capture.forwarded)
+                            .map(|capture| &capture.visited),
                         |state, continuation| {
                             let reach = reach.extend(entry, continuation);
                             if view.replay.is_some() {

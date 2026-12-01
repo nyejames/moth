@@ -37,6 +37,7 @@ impl BorrowCheckReport {
                 .get_mut(&id)
                 .expect("seeded declaration")
                 .reset_graph_payload();
+            true
         });
     }
 

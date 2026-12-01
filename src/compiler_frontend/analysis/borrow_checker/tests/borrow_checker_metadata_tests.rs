@@ -1133,6 +1133,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
                     layout.terminator_order_or_unknown(block.id),
                     Rc::clone(&state.state),
                     (),
+                    None,
                     |branch, _| incoming.push(branch),
                     #[cfg(feature = "detailed_timers")]
                     None,

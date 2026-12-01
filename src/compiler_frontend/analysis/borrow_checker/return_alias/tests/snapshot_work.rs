@@ -285,7 +285,6 @@ fn ordered_scalar_archive_work() {
 fn ordered_scalar_forwarding_work() {
     use crate::compiler_frontend::analysis::borrow_checker::final_hir_void_helper;
     use crate::compiler_frontend::analysis::borrow_checker::return_alias::index::SparseFunction;
-    use rustc_hash::FxHashMap;
     use std::sync::Arc;
 
     let _lock = lock_counter_test();
@@ -307,19 +306,35 @@ fn ordered_scalar_forwarding_work() {
             write!(formals, ", h{index} ~Holder").unwrap();
             write!(actuals, ", ~h{index}").unwrap();
         }
+        let mut reversed = String::from("a, b");
+        for index in (0..width).rev() {
+            write!(reversed, ", ~h{index}").unwrap();
+        }
+        // Both forwarders deliberately precede their providers in source order.
+        writeln!(source, "outer |{formals}|:\n    forward({reversed})\n;").unwrap();
+        writeln!(source, "forward |{formals}|:\n    writer({actuals})\n;").unwrap();
         writeln!(source, "writer |{formals}|:\n    gate(a, b)").unwrap();
         for index in 0..width {
             writeln!(source, "    ~h{index}.n = {index}").unwrap();
         }
-        writeln!(source, ";\nforward |{formals}|:\n    writer({actuals})\n;").unwrap();
+        source.push_str(";\n");
+        let owners = ["writer", "forward", "outer"];
+        let observers = ["observe_writer", "observe_forward", "observe_outer"];
+        for (owner, observer) in owners.into_iter().zip(observers) {
+            writeln!(
+                source,
+                "{observer} |{formals}| -> I32:\n    {owner}({actuals})\n    return h0.n\n;"
+            )
+            .unwrap();
+        }
         for index in 0..width {
             writeln!(source, "v{index} ~= Holder(0)").unwrap();
         }
-        source.push_str("forward(Tag(1), Tag(2)");
+        source.push_str("outer(Tag(1), Tag(2)");
         for index in 0..width {
             write!(source, ", ~v{index}").unwrap();
         }
-        source.push_str(")\n");
+        source.push_str(")\n~[:[v0.n]]\n");
         let mut fixture = ResultFixture::new(&source);
         let (gate, row) = {
             let mut checker = fixture.checker();
@@ -336,18 +351,19 @@ fn ordered_scalar_forwarding_work() {
             .insert(identity.clone(), row);
         let measure = |fixture: &ResultFixture| {
             let mut checker = fixture.checker();
-            checker.build_public_call_summaries().unwrap();
-            let mut indices = FxHashMap::default();
-            ["writer", "forward"].map(|name| {
+            let prior = checker.build_public_call_summaries().unwrap();
+            let mut indices = rustc_hash::FxHashMap::default();
+            owners.map(|name| {
                 let owner = named_function(&checker, name);
                 let position = checker
                     .module
                     .functions
                     .iter()
-                    .position(|f| f.id == owner.id)
+                    .position(|function| function.id == owner.id)
                     .unwrap();
                 reset_frontend_counters();
-                SparseFunction::build_sparse_for(&checker, [position], &mut indices).unwrap();
+                SparseFunction::rebuild_sparse_for(&checker, [position], &mut indices, &prior)
+                    .unwrap();
                 let facts = indices[&owner.id]
                     .evaluate_canonical(&checker, owner)
                     .unwrap();
@@ -356,32 +372,14 @@ fn ordered_scalar_forwarding_work() {
             })
         };
         let baseline = fixture.checker().run_cold().unwrap();
-        let [(_, old_writer), (old_forward_facts, old_forward)] = measure(&fixture);
+        let before = measure(&fixture);
         fixture
             .0
             .hir
             .ordered_void_helpers
             .insert(identity, Arc::new(()));
         let candidate = fixture.checker().run_cold().unwrap();
-        let [
-            (new_writer_facts, new_writer),
-            (new_forward_facts, new_forward),
-        ] = measure(&fixture);
-        assert!(
-            new_writer_facts
-                .success
-                .factors()
-                .iter()
-                .any(|factor| matches!(factor, Lane::Ordered(_))),
-            "writer qualifies"
-        );
-        assert!(new_writer[0] < old_writer[0], "writer presentations");
-        assert_eq!(new_writer[3], 1, "one physical ordered seed");
-        assert!(new_forward[0] <= old_forward[0], "forwarder presentations");
-        assert!(
-            new_forward[1] <= old_forward[1],
-            "forwarder extraction pairs"
-        );
+        let after = measure(&fixture);
         assert_eq!(
             baseline.analysis.statement_facts,
             candidate.analysis.statement_facts
@@ -394,7 +392,47 @@ fn ordered_scalar_forwarding_work() {
             baseline.analysis.value_facts,
             candidate.analysis.value_facts
         );
-        assert!(new_forward_facts.contains_transfer(&old_forward_facts));
-        assert!(old_forward_facts.contains_transfer(&new_forward_facts));
+        let checker = fixture.checker();
+        for ((name, observer), ((old_row, old), (new_row, new))) in owners
+            .into_iter()
+            .zip(observers)
+            .zip(before.into_iter().zip(after))
+        {
+            assert!(new_row.success.contains_ordered(), "{name} must qualify");
+            assert!(
+                !old_row.success.contains_ordered(),
+                "{name} reference must use snapshots"
+            );
+            assert!(
+                new[0] < old[0] && new[0] <= 1,
+                "{name}/{width} presentations: {old:?} -> {new:?}"
+            );
+            assert!(
+                new[1] < old[1] && new[1] <= 1,
+                "{name}/{width} retained extraction pairs: {old:?} -> {new:?}"
+            );
+            if name != "writer" {
+                assert_eq!(&new[..2], &[0, 0], "{name}/{width} has no snapshot replay");
+            }
+            assert_eq!(new[2], width * (width - 1) / 2, "{name} removed pairs");
+            assert_eq!(new[3], 1, "{name} physical seeds");
+            assert_eq!(new[4], width, "{name} physical steps");
+            let observer = named_function(&checker, observer).id;
+            let [old_observed, new_observed] = [&baseline, &candidate].map(|report| {
+                report.analysis.public_call_summaries[&observer]
+                    .return_alias
+                    .facts()
+                    .unwrap()
+            });
+            assert!(!new_observed.success.contains_ordered());
+            assert!(
+                new_observed.contains_transfer(old_observed),
+                "{name} covers observed effects"
+            );
+            assert!(
+                old_observed.contains_transfer(new_observed),
+                "{name} exposes no new effects"
+            );
+        }
     }
 }

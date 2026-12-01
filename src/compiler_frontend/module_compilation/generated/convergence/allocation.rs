@@ -639,17 +639,29 @@ impl<'a> AllocationDelivery<'a> {
         transaction: &mut GeneratedFunctionTransaction<'_>,
         model: &ConvergenceModel,
     ) {
+        let write_only = self
+            .descriptor
+            .as_ref()
+            .is_some_and(|descriptor| descriptor.is_write_only());
         for replacement in self
             .earlier_replacements
             .into_iter()
             .chain(self.last_replacement)
         {
             if !replacement.notify.is_empty() {
-                let (_, caller_report) =
+                let (caller_hir, caller_report) =
                     allocation_owner_mut(hir, report, transaction, model, replacement.owner);
                 caller_report
                     .metadata
                     .refresh_inputs(replacement.notify.iter().copied());
+                if write_only {
+                    caller_report.metadata.refresh_forwarding_indices(
+                        caller_hir,
+                        &caller_report.analysis.public_call_summaries,
+                        replacement.target.as_ref(),
+                        replacement.notify,
+                    );
+                }
             }
         }
     }

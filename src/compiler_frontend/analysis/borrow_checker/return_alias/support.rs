@@ -457,8 +457,7 @@ impl SparseFunction {
         let mut permissions = BTreeSet::new();
         let mut roles = Vec::new();
         for &support in &self.replay_supports {
-            // Ordered admission requires at least two literal writes; G1's
-            // relay proof requires a body consisting of a single call.
+            // Certified streams bypass snapshot accumulation and G1 replay.
             if let Some(ordered) = self.ordered_descriptor()
                 && let Ok(stream) = ordered
                     .streams
@@ -915,11 +914,13 @@ impl SparseFunction {
                 "Certified scalar stream did not execute as a closed ordered support",
             )
         };
+        let forwarded = self.ordered_callee();
         if self
             .observations
             .get(&stream.support)
             .is_some_and(|observations| {
-                !observations.identities.is_empty() || !observations.wrappers.is_empty()
+                !observations.wrappers.is_empty()
+                    || forwarded.is_none() && !observations.identities.is_empty()
             })
         {
             return Err(incompatible());
@@ -928,10 +929,18 @@ impl SparseFunction {
         let projected = &projection.layout;
         let view = projected.block_view(function.entry);
         let positions = view.statement_positions;
-        if positions.len() != stream.steps.len()
-            || !view.structural_calls.is_empty()
-            || !view.scheduled_positions.is_empty()
-        {
+        let shape_matches = if let Some((target, expected)) = forwarded {
+            checker
+                .call_signatures()
+                .summary(target)
+                .and_then(|summary| summary.return_alias.facts())
+                .ok_or_else(incompatible)?
+                .validate_ordered_binding(expected)?;
+            positions == [0] && view.structural_calls == [0]
+        } else {
+            positions.len() == stream.steps.len() && view.structural_calls.is_empty()
+        };
+        if !shape_matches || !view.scheduled_positions.is_empty() {
             return Err(incompatible());
         }
         #[cfg(feature = "benchmark_counters")]
@@ -947,6 +956,7 @@ impl SparseFunction {
             positions,
             steps: &stream.steps,
             visited: std::cell::Cell::new(0),
+            forwarded: forwarded.is_some(),
         };
         let result = checker.evaluate_sparse_support(
             &context,

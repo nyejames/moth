@@ -1544,6 +1544,7 @@ impl<'a> BorrowChecker<'a> {
                     source.order,
                     state,
                     entry,
+                    None,
                     |state, continuation| {
                         deliver(state, reach.extend(entry, continuation));
                     },

@@ -178,7 +178,7 @@ impl TypedCallAllocationFacts {
 
     /// Custody is independent of canonical row equality. Also run this on
     /// retained rows before the transition equality fast path.
-    pub(in crate::compiler_frontend::public_call_summary) fn validate_ordered_binding(
+    pub(crate) fn validate_ordered_binding(
         &self,
         expected: &Arc<OrderedDescriptor>,
     ) -> Result<(), InfrastructureFailure> {

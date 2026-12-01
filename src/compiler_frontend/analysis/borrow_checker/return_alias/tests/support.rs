@@ -483,6 +483,527 @@ relay |priya Tag, rob Tag, left ~Holder, right ~Holder| -> I32:
 }
 
 #[test]
+fn ordered_scalar_forwarding_refuses_a_different_body_or_operand() {
+    let fixture = ResultFixture::new(
+        r#"Holder = |n I32|
+Pair = |left Holder, right Holder|
+Marker = |tag I32|
+writer |priya ~Holder, rob ~Holder|:
+    ~priya.n = 17
+    ~rob.n = 23
+;
+mixed_writer |priya ~Holder, rob ~Holder, marker ~Marker|:
+    ~priya.n = 17
+    ~rob.n = 23
+    ~marker.tag = 29
+;
+read_writer |priya ~Holder, rob ~Holder|:
+    ~priya.n = 17
+    ~rob.n = priya.n
+;
+plain |priya ~Holder, rob ~Holder|:
+    read_writer(~priya, ~rob)
+;
+direct |priya ~Holder, rob ~Holder|:
+    writer(~rob, ~priya)
+;
+projected |pair ~Pair|:
+    writer(~pair.left, ~pair.right)
+;
+duplicate |priya ~Holder|:
+    writer(~priya, ~priya)
+;
+extra |priya ~Holder, rob ~Holder|:
+    writer(~priya, ~rob)
+    ~rob.n = 29
+;
+conditional |priya ~Holder, rob ~Holder, run Bool|:
+    if run:
+        writer(~priya, ~rob)
+    ;
+;
+mixed |priya ~Holder, rob ~Holder, marker ~Marker|:
+    mixed_writer(~priya, ~rob, ~marker)
+;
+recursive |priya ~Holder, rob ~Holder|:
+    cycle(~priya, ~rob)
+;
+cycle |priya ~Holder, rob ~Holder|:
+    recursive(~priya, ~rob)
+;
+"#,
+    );
+    let (checker, indices) = fixture.indexed();
+    let index = |name| &indices[&named_function(&checker, name).id];
+    let ordered = index("direct")
+        .ordered_descriptor()
+        .expect("reordered formals qualify");
+    let [stream] = ordered.streams.as_ref() else {
+        panic!("the call has one projected stream");
+    };
+    assert_eq!(
+        stream
+            .steps
+            .iter()
+            .map(|port| port.parameter(&ordered.ports))
+            .collect::<Vec<_>>(),
+        [1, 0],
+    );
+    assert!(index("writer").ordered_descriptor().is_some());
+    assert!(
+        !index("mixed_writer")
+            .ordered_descriptor()
+            .unwrap()
+            .snapshot_cells
+            .is_empty()
+    );
+    for name in [
+        "projected",
+        "duplicate",
+        "extra",
+        "conditional",
+        "mixed",
+        "recursive",
+        "cycle",
+        "read_writer",
+        "plain",
+    ] {
+        assert!(
+            index(name).ordered_descriptor().is_none(),
+            "{name} stays on the snapshot path"
+        );
+    }
+}
+
+#[test]
+fn ordered_scalar_forwarding_requires_equal_formal_access() {
+    use crate::compiler_frontend::public_call_summary::PublicCallParameterAccess;
+
+    let fixture = ResultFixture::new(
+        r#"Leaf = |n I32|
+Pair = |left Leaf, right Leaf|
+Tag = |n I32|
+writer |pair ~Pair, tag Tag|:
+    ~pair.right.n = 17
+    ~pair.left.n = 23
+;
+matching |pair ~Pair, tag Tag|:
+    writer(~pair, tag)
+;
+narrowing |pair ~Pair, tag ~Tag|:
+    writer(~pair, tag)
+;
+"#,
+    );
+    let (checker, indices) = fixture.indexed();
+    let [writer, matching, narrowing] =
+        ["writer", "matching", "narrowing"].map(|name| named_function(&checker, name).id);
+    let parameters = |id| &checker.public_call_summaries[&id].parameters;
+    assert_eq!(parameters(matching), parameters(writer));
+    assert_eq!(parameters(narrowing)[0], parameters(writer)[0]);
+    assert_eq!(
+        parameters(writer)[1].access,
+        PublicCallParameterAccess::Shared
+    );
+    assert_eq!(
+        parameters(narrowing)[1].access,
+        PublicCallParameterAccess::Mutable
+    );
+    assert!(indices[&matching].ordered_descriptor().is_some());
+    assert!(indices[&narrowing].ordered_descriptor().is_none());
+}
+
+#[test]
+fn ordered_scalar_forwarding_refuses_a_bound_foreign_provider() {
+    let mut fixture = ResultFixture::new(
+        r#"Leaf = |n I32|
+Pair = |left Leaf, right Leaf|
+writer |pair ~Pair|:
+    ~pair.right.n = 17
+    ~pair.left.n = 23
+;
+forward |pair ~Pair|:
+    writer(~pair)
+;
+"#,
+    );
+    let (writer, descriptor, row) = {
+        let (checker, indices) = fixture.indexed();
+        let writer = named_function(&checker, "writer");
+        let forward = named_function(&checker, "forward");
+        assert!(indices[&forward.id].ordered_descriptor().is_some());
+        let index = &indices[&writer.id];
+        let descriptor = index.ordered_descriptor().unwrap().clone();
+        let mut row = checker.public_call_summaries[&writer.id].clone();
+        row.return_alias = FunctionReturnAliasSummary::Known(Box::new(
+            index.evaluate_canonical(&checker, writer).unwrap(),
+        ));
+        (writer.id, descriptor, row)
+    };
+    let identity = use_generated_call(&mut fixture, writer);
+    let target = CallTarget::Generated(Box::new(identity.clone()));
+    assert!(!descriptor.provider.matches_target(&target));
+    assert!(descriptor.snapshot_cells.is_empty() && descriptor.result_supports.is_empty());
+    row.return_alias
+        .facts()
+        .unwrap()
+        .validate_ordered_binding(&descriptor)
+        .unwrap();
+    fixture.0.hir.generated_call_summaries.insert(identity, row);
+    fixture
+        .0
+        .hir
+        .ordered_call_descriptors
+        .insert(target, descriptor);
+    let (checker, indices) = fixture.indexed();
+    let forward = named_function(&checker, "forward");
+    assert!(indices[&forward.id].ordered_descriptor().is_none());
+}
+
+#[test]
+fn ordered_scalar_forwarding_refuses_even_an_unused_result_support() {
+    for (result, returning) in [("", ""), (" -> I32", "    return 1\n")] {
+        let mut fixture = ResultFixture::new(&format!(
+            r#"Leaf = |n I32|
+Pair = |left Leaf, right Leaf|
+writer |pair ~Pair|{result}:
+    ~pair.right.n = 17
+    ~pair.left.n = 23
+{returning};
+forward |pair ~Pair|:
+    writer(~pair)
+;
+"#,
+        ));
+        let entry = named_function(&fixture.checker(), "forward").entry;
+        let entry = fixture
+            .0
+            .hir
+            .blocks
+            .iter_mut()
+            .find(|block| block.id == entry)
+            .unwrap();
+        // An ignored expression result lowers to a temporary and its use.
+        // Remove both from the dispatch so the callee's result support is the
+        // only remaining barrier to forwarding.
+        entry
+            .statements
+            .retain(|statement| !matches!(statement.kind, HirStatementKind::Expr(_)));
+        let [call] = entry.statements.as_mut_slice() else {
+            panic!("forward has only the call");
+        };
+        let HirStatementKind::Call { results, .. } = &mut call.kind else {
+            panic!("forward dispatch is a call");
+        };
+        results.clear();
+        let (checker, indices) = fixture.indexed();
+        let index = |name| &indices[&named_function(&checker, name).id];
+        let descriptor = index("writer")
+            .ordered_descriptor()
+            .expect("ordered writer");
+        assert!(descriptor.snapshot_cells.is_empty());
+        assert_eq!(descriptor.result_supports.is_empty(), result.is_empty());
+        assert_eq!(
+            index("forward").ordered_descriptor().is_some(),
+            result.is_empty()
+        );
+    }
+}
+
+#[test]
+fn ordered_scalar_forwarding_refuses_a_staged_dispatch() {
+    use crate::compiler_frontend::hir::hir_side_table::CallOperandDispatch;
+
+    let mut fixture = ResultFixture::new(
+        r#"Leaf = |n I32|
+Pair = |left Leaf, right Leaf|
+writer |left ~Pair, right ~Pair|:
+    ~left.right.n = 17
+    ~left.left.n = 23
+;
+forward |left ~Pair, right ~Pair|:
+    writer(right = ~right, left = ~left)
+;
+"#,
+    );
+    let entry = named_function(&fixture.checker(), "forward").entry;
+    let entry = fixture
+        .0
+        .hir
+        .blocks
+        .iter_mut()
+        .find(|block| block.id == entry)
+        .unwrap();
+    // Dropping the reservation but retaining its schedule isolates the schedule
+    // check from the independent single-statement check. Never replay this HIR.
+    let [reservation, call] = entry.statements.as_slice() else {
+        panic!("the reordered whole operands have one reservation and a dispatch");
+    };
+    assert!(matches!(
+        reservation.kind,
+        HirStatementKind::ReserveCallOperand { .. }
+    ));
+    let dispatch = CallOperandDispatch::Statement(call.id);
+    entry.statements.remove(0);
+    let schedule = fixture.0.hir.side_table.call_operands();
+    let site = schedule
+        .site(schedule.at_dispatch(dispatch).unwrap())
+        .unwrap();
+    assert!(site.stages().next().is_some());
+    let qualifies = |fixture: &ResultFixture| {
+        let (checker, indices) = fixture.indexed();
+        let writer = named_function(&checker, "writer");
+        let forward = named_function(&checker, "forward");
+        assert!(indices[&writer.id].ordered_descriptor().is_some());
+        indices[&forward.id].ordered_descriptor().is_some()
+    };
+    assert!(!qualifies(&fixture));
+    *fixture.0.hir.side_table.call_operands_mut() = Default::default();
+    assert!(qualifies(&fixture), "the dispatch otherwise qualifies");
+}
+
+#[test]
+fn ordered_scalar_forwarding_requires_known_stable_custody() {
+    use std::sync::Arc;
+
+    let mut fixture = ResultFixture::new(
+        r#"Holder = |n I32|
+writer |priya ~Holder, rob ~Holder|:
+    ~priya.n = 17
+    ~rob.n = 23
+;
+forward |priya ~Holder, rob ~Holder|:
+    writer(~priya, ~rob)
+;
+priya ~= Holder(1)
+rob ~= Holder(2)
+forward(~priya, ~rob)
+"#,
+    );
+    let (writer, pending) = {
+        let (checker, _) = fixture.indexed();
+        let writer = named_function(&checker, "writer").id;
+        (writer, checker.public_call_summaries[&writer].clone())
+    };
+    let identity = use_generated_call(&mut fixture, writer);
+    let target = CallTarget::Generated(Box::new(identity.clone()));
+    fixture
+        .0
+        .hir
+        .function_ids_by_generated
+        .insert(identity.clone(), writer);
+    fixture
+        .0
+        .hir
+        .generated_call_summaries
+        .insert(identity.clone(), pending);
+    let (descriptor, row) = {
+        let (checker, indices) = fixture.indexed();
+        let writer = named_function(&checker, "writer");
+        let index = &indices[&writer.id];
+        let descriptor = Arc::clone(index.ordered_descriptor().unwrap());
+        let mut row = checker.public_call_summaries[&writer.id].clone();
+        row.return_alias = FunctionReturnAliasSummary::Known(Box::new(
+            index.evaluate_canonical(&checker, writer).unwrap(),
+        ));
+        (descriptor, row)
+    };
+    assert!(descriptor.provider.matches_target(&target));
+    let qualifies = |fixture: &ResultFixture| {
+        let (checker, indices) = fixture.indexed();
+        indices[&named_function(&checker, "forward").id]
+            .ordered_descriptor()
+            .is_some()
+    };
+    fixture
+        .0
+        .hir
+        .ordered_call_descriptors
+        .insert(target.clone(), Arc::clone(&descriptor));
+    assert!(
+        !qualifies(&fixture),
+        "descriptor-only Pending is not stable custody"
+    );
+
+    fixture.0.hir.generated_call_summaries.insert(identity, row);
+    fixture.0.hir.ordered_call_descriptors.remove(&target);
+    assert!(
+        !qualifies(&fixture),
+        "a retained row cannot author structural evidence"
+    );
+    fixture
+        .0
+        .hir
+        .ordered_call_descriptors
+        .insert(target.clone(), Arc::new((*descriptor).clone()));
+    assert!(
+        !qualifies(&fixture),
+        "structural equality does not establish custody"
+    );
+
+    fixture
+        .0
+        .hir
+        .ordered_call_descriptors
+        .insert(target, descriptor);
+    assert!(qualifies(&fixture));
+    fixture.checker().run_cold().unwrap();
+}
+
+#[test]
+fn ordered_scalar_forwarding_transfers_every_pure_stream() {
+    let fixture = ResultFixture::new(
+        r#"Holder = |n I32|
+Marker = |tag I32|
+writer |priya ~Holder, rob ~Holder, emmy ~Marker, huw ~Marker|:
+    ~priya.n = 17
+    ~huw.tag = 29
+    ~rob.n = 23
+    ~emmy.tag = 31
+;
+forward |priya ~Holder, rob ~Holder, emmy ~Marker, huw ~Marker|:
+    writer(~rob, ~priya, ~huw, ~emmy)
+;
+"#,
+    );
+    fixture.with_results(|function, checker| {
+        let streams = |name| {
+            facts(checker, function(name))
+                .success
+                .factors()
+                .iter()
+                .filter_map(|factor| match factor {
+                    Lane::Ordered(factor) => Some(factor.stream().steps.len()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(streams("writer"), [2, 2]);
+        assert_eq!(streams("forward"), [4]);
+    });
+}
+
+#[test]
+fn ordered_scalar_forwarding_preserves_observed_aliases_and_order() {
+    use std::sync::Arc;
+
+    let mut fixture = ResultFixture::new(
+        r#"Tag = |tag I32|
+Leaf = |n I32|
+Pair = |left Leaf, right Leaf|
+gate |priya Tag, rob Tag|:
+    return
+;
+writer |priya Tag, rob Tag, pair ~Pair|:
+    gate(priya, rob)
+    ~pair.right.n = 17
+    ~pair.left.n = 23
+;
+forward |priya Tag, rob Tag, pair ~Pair|:
+    writer(priya, rob, ~pair)
+;
+outer |priya Tag, rob Tag, pair ~Pair|:
+    forward(rob, priya, ~pair)
+;
+observe_writer |priya Tag, rob Tag, pair ~Pair| -> I32:
+    writer(priya, rob, ~pair)
+    return pair.left.n
+;
+observe_forward |priya Tag, rob Tag, pair ~Pair| -> I32:
+    forward(priya, rob, ~pair)
+    return pair.left.n
+;
+observe_outer |priya Tag, rob Tag, pair ~Pair| -> I32:
+    outer(priya, rob, ~pair)
+    return pair.left.n
+;
+one ~= Leaf(0)
+same ~= Pair(one, one)
+apart ~= Pair(Leaf(0), Leaf(0))
+first = observe_outer(Tag(0), Tag(1), ~same)
+second = observe_outer(Tag(0), Tag(1), ~apart)
+~[:[first + second]]
+"#,
+    );
+    let (gate, summary) = {
+        let mut checker = fixture.checker();
+        checker.build_public_call_summaries().unwrap();
+        let gate = named_function(&checker, "gate").id;
+        (gate, checker.public_call_summaries[&gate].clone())
+    };
+    assert!(
+        crate::compiler_frontend::analysis::borrow_checker::final_hir_void_helper(
+            &fixture.0.hir,
+            gate,
+        )
+    );
+    let gate = use_generated_call(&mut fixture, gate);
+    fixture
+        .0
+        .hir
+        .generated_call_summaries
+        .insert(gate.clone(), summary);
+    let old = fixture.checker().run_cold().unwrap();
+    fixture
+        .0
+        .hir
+        .ordered_void_helpers
+        .insert(gate, Arc::new(()));
+    let new = fixture.checker().run_cold().unwrap();
+    assert_eq!(old.analysis.statement_facts, new.analysis.statement_facts);
+    assert_eq!(old.analysis.terminator_facts, new.analysis.terminator_facts);
+    assert_eq!(old.analysis.value_facts, new.analysis.value_facts);
+    let checker = fixture.checker();
+    for name in ["writer", "forward", "outer"] {
+        let id = named_function(&checker, name).id;
+        let row = new.analysis.public_call_summaries[&id]
+            .return_alias
+            .facts()
+            .unwrap();
+        let [Lane::Ordered(factor)] = row.success.factors() else {
+            panic!("{name} does not forward the certified scalar stream");
+        };
+        let steps = &factor.stream().steps;
+        assert_eq!(steps.len(), 2);
+        assert!(
+            steps[0] > steps[1],
+            "{name} preserves authored right-before-left order"
+        );
+    }
+    for name in ["observe_writer", "observe_forward", "observe_outer"] {
+        let id = named_function(&checker, name).id;
+        let [old, new] = [&old, &new].map(|report| {
+            report.analysis.public_call_summaries[&id]
+                .return_alias
+                .facts()
+                .unwrap()
+        });
+        assert!(!new.success.contains_ordered());
+        assert!(
+            new.contains_transfer(old) && old.contains_transfer(new),
+            "{name}"
+        );
+        for (equal, expected_cells) in [(false, 2), (true, 1)] {
+            let product = new
+                .success
+                .for_presentation(|predicate| {
+                    matches!(predicate, typed::guard::Predicate::Equal(..)) && equal
+                })
+                .unwrap();
+            let count: usize = product
+                .components()
+                .iter()
+                .map(|component| {
+                    assert_eq!(component.alternatives.len(), 1);
+                    component.alternatives[0].cells.len()
+                })
+                .sum();
+            assert_eq!(count, expected_cells, "{name}: equality {equal}");
+        }
+    }
+}
+
+#[test]
 fn same_winner_store_twin_keeps_simultaneous_storage_alternatives() {
     let fixture = ResultFixture::new(
         r#"Leaf = |n I32|
