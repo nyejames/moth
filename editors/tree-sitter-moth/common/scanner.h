@@ -55,6 +55,12 @@ static bool is_line_ending(int32_t ch) {
     return ch == '\r' || ch == '\n';
 }
 
+static void advance_horizontal_whitespace(TSLexer *lexer) {
+    while (is_whitespace(lexer->lookahead) && !is_line_ending(lexer->lookahead)) {
+        lexer->advance(lexer, false);
+    }
+}
+
 static bool possible_label_char(int32_t ch) {
     return ch == '_' || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
            (ch >= '0' && ch <= '9') || (ch >= 0x80 && !is_whitespace(ch));
@@ -124,12 +130,6 @@ static bool match_word(TSLexer *lexer, const char *word) {
 static bool starts_branch_header(TSLexer *lexer) {
     const int32_t ch = lexer->lookahead;
     return (ch == 'c' && match_word(lexer, "case")) || (ch == 'e' && match_word(lexer, "else"));
-}
-
-static void advance_horizontal_whitespace(TSLexer *lexer) {
-    while (is_whitespace(lexer->lookahead) && !is_line_ending(lexer->lookahead)) {
-        lexer->advance(lexer, false);
-    }
 }
 
 static void advance_line_comment(TSLexer *lexer) {
@@ -261,18 +261,13 @@ static bool scan_statement_break(TSLexer *lexer, const bool *valid, bool recover
 
 // Recovery only: the ordinary lexer still owns identifier validity.
 static bool next_line_starts_binding(TSLexer *lexer) {
-    const bool cr = lexer->lookahead == '\r';
-    lexer->advance(lexer, false);
-    if (cr && lexer->lookahead == '\n') lexer->advance(lexer, false);
-    while (is_whitespace(lexer->lookahead) && !is_line_ending(lexer->lookahead)) {
-        lexer->advance(lexer, false);
-    }
+    advance_line_ending(lexer);
+    advance_horizontal_whitespace(lexer);
     if (!possible_label_char(lexer->lookahead)) return false;
     do lexer->advance(lexer, false);
     while (possible_label_char(lexer->lookahead));
     if (!is_whitespace(lexer->lookahead) || is_line_ending(lexer->lookahead)) return false;
-    do lexer->advance(lexer, false);
-    while (is_whitespace(lexer->lookahead) && !is_line_ending(lexer->lookahead));
+    advance_horizontal_whitespace(lexer);
     if (lexer->lookahead != '=') return false;
     lexer->advance(lexer, false);
     if (!is_whitespace(lexer->lookahead)) return false;
@@ -318,9 +313,7 @@ static bool scan_symbolic_operator(TSLexer *lexer, const bool *valid, bool horiz
     if (!valid[STATEMENT_BREAK]) return finish_spaced_operator(lexer, symbol);
     lexer->mark_end(lexer);
     if (!is_whitespace(lexer->lookahead)) return false;
-    while (is_whitespace(lexer->lookahead) && !is_line_ending(lexer->lookahead)) {
-        lexer->advance(lexer, false);
-    }
+    advance_horizontal_whitespace(lexer);
     if (is_line_ending(lexer->lookahead) && next_line_starts_binding(lexer)) return false;
     lexer->result_symbol = symbol;
     return true;
@@ -365,9 +358,7 @@ static bool scan_type_comma(TSLexer *lexer) {
     lexer->mark_end(lexer);
     // Do not commit a delimiter-free list to another item before an `=`.
     // On a trailing multi-bind comma this would consume the next statement.
-    while (is_whitespace(lexer->lookahead) && !is_line_ending(lexer->lookahead)) {
-        lexer->advance(lexer, false);
-    }
+    advance_horizontal_whitespace(lexer);
     if (lexer->lookahead == '=') return false;
     if (!lexer->eof(lexer)) lexer->advance(lexer, false);
     lexer->result_symbol = TYPE_COMMA;
@@ -494,9 +485,7 @@ static bool scan_inline_branch_gap(TSLexer *lexer, const char *keyword) {
 static bool scan_match_is(TSLexer *lexer) {
     lexer->advance(lexer, false);
     lexer->mark_end(lexer);
-    while (is_whitespace(lexer->lookahead) && !is_line_ending(lexer->lookahead)) {
-        lexer->advance(lexer, false);
-    }
+    advance_horizontal_whitespace(lexer);
     if (lexer->lookahead != '{') return false;
     lexer->advance(lexer, false);
     lexer->result_symbol = MATCH_IS;

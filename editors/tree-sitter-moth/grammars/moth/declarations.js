@@ -41,6 +41,10 @@ const memberType = ($, type) => seq(
 );
 const defaultValue = $ => optional(seq(assign($), $._inline_gap,
     field("default", choice($._value, alias($._constant_cast_catch, $.catch_expression)))));
+// Parameters and struct fields share type qualifiers and defaults but keep distinct syntax nodes.
+const parameterOrStructField = $ => seq(
+    field("name", $._nonreceiver_name), memberType($, $._type), defaultValue($),
+);
 
 function memberTail($, member) {
     const lineBreaks = repeat($._statement_break);
@@ -76,9 +80,7 @@ const declarationRules = {
     ),
     _immediate_pipe: _ => token.immediate("|"),
     _method_parameters: $ => receiverParameters($, $.receiver_parameter, $.parameter),
-    parameter: $ => seq(
-        field("name", $._nonreceiver_name), memberType($, $._type), defaultValue($),
-    ),
+    parameter: parameterOrStructField,
     _nonreceiver_name: $ => alias($._nonreceiver_identifier, $.identifier),
     _nonreceiver_identifier: _ => typeWord(nonreceiverIdentifier),
     receiver_parameter: $ => seq(field("name", typeWord("this")), memberType($, $._type)),
@@ -90,9 +92,7 @@ const declarationRules = {
     ),
     _empty_fields: $ => seq(pipeOpen($), "|"),
     field_list: $ => seq(pipeOpen($), $.field_declaration, memberTail($, $.field_declaration)),
-    field_declaration: $ => seq(
-        field("name", $._nonreceiver_name), memberType($, $._type), defaultValue($),
-    ),
+    field_declaration: parameterOrStructField,
     choice_declaration: $ => seq(
         field("name", $.identifier),
         optional(seq($._binding_type_gap, field("generics", $.generic_parameters))),
