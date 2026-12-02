@@ -762,6 +762,22 @@ Neither investigation alone provides a credible route to the targets.
 second solver or structural interpreter. This proposal doesn't activate
 broader Boracle research.
 
+### Proposed milestone: ordered append
+
+**Status:** Proposed only. B2 doesn't commission it. The owner deferred
+M3.3b S3 on 2026-12-02 after a bounded exact round, and its width-12/16
+append probes are presented as UNMET at B2 acceptance. See the
+[BC-06 ordered append limitation](./production-borrow-checker-bc06-redesign.md#ordered-append-limitation).
+
+**Scope.** Give certified ordered streams a representation of the caller's
+allocation-equality outcomes. Each outcome keeps S2's collision result,
+exported entry-family coordinate and caller-space reach. The representation
+stays bounded by steps and distinct receivers rather than partitions. Start
+from the preserved S3 patch and its controls. Exit only with exact
+graph and net-receipt parity against ordinary replay at both receivers,
+including nonsingular equal arms and mandatory marginal parents. No
+matcher-contract, runtime or published-summary semantics change.
+
 ## Open work - Boracle and the production handoff
 
 Keep reference-solver findings and downstream production relevance separate. Boracle's accepted research results belong in its permanent reference/oracle authorities. This tracker owns the decision to investigate, promote or reject their **production** implications and the practical tooling/issues that must be resolved.

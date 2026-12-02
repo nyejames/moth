@@ -1210,6 +1210,70 @@ there. Neither the targets nor the formal release guard change. The
 [proposed future milestone](./production-borrow-checker.md#proposed-milestone-generated-relay-performance)
 doesn't commission work during B2.
 
+### Ordered append limitation
+
+**What landed.** M3.3b certifies ordered write streams in place of the
+exponential writer–holder replay. S1 (`5727fd768`) covers scalar
+replacements. S1b (`33ddc23a1`) covers write-only forwarders. S2
+(`322c1646a`) covers fresh stores. S2 cuts the w8 one- and two-hop
+forwarder check from 706.53 and 1,415.56 ms to 5.54 and 5.50 ms. W16
+finishes in 6.01 and 6.21 ms. Evidence:
+`tmp/bc06-review/b2x/closeout/cliff/m33b-s2-measure.md`.
+
+**What didn't land.** Growable `push` keeps the ordinary replay. On the S2
+release binary (r9c) the archived append families measure:
+
+| Family | Check w6 (ms) | Check w8 (ms) | Check w12 |
+| --- | ---: | ---: | --- |
+| `append_literal` | 39.69 | 2,154.54 | over the 60 s cap |
+| `append_staged` | 63.30 | 3,774.49 | over the 60 s cap |
+| `projected_push` | 66.35 | 3,893.56 | over the 60 s cap |
+
+Peak RSS reaches 50–80 MiB at w8. Each family has one single-run sample per
+width. These figures record the cliff and aren't paired timings.
+
+**Why S3 stopped.** S3 removed the replay on every audited archive cohort.
+At w2/4/6 the retained extraction pairs fell from 2/7/16 to 1/1/1 and the
+presentations from 204–406 at w6 to 1–2. The ordinary path stayed
+byte-identical. Three implementation audits then found cases where the
+certified stream published different effects from S2's ordinary snapshot.
+Every case needed receivers whose equality the caller can't settle:
+
+- partial coverage
+- repeated or aliased pushes
+- routed collections sharing backing storage
+- two fields backed by one nonsingular allocation
+- marginal parent combinations in mandatory matching
+
+The ordinary snapshot carries an allocation-equality lane. Its equal and
+apart arms decide collision weakening, the exported entry-family coordinate
+and caller-space reach. A certified ordered factor has no such lane, and
+certification replaces the snapshot rows rather than keeping them as a
+fallback. Rebuilding that partition at receive time would bring back the
+deferred Bell replay that M3.3b exists to remove. Refusing certification for
+every provider shape that might receive ambiguous actuals would refuse all
+three archived cohorts. The owner chose one bounded exact round with deferral
+as the fallback. That round couldn't reproduce the general equal arm, so
+append stays ordinary.
+
+**Preserved work.** The full S3 patch applies to `322c1646a`. Find it with
+its plan, audits, counters and deviations in
+`tmp/bc06-review/b2x/closeout/m3/s3-append-deferred/README.md`.
+
+**B2 acceptance.** The width-12/16 append and projected-append relay probes
+are **UNMET**. The reference band is 10–42 ms, against S2 runs that pass the
+60 s cap (`tmp/bc06-closeout-handover.md`, §4.1). Present them at B2
+acceptance next to the generated-relay targets, with this evidence and the
+owner's deferral. The scalar, fresh-store, map-set and mixed-final-read
+probes keep their own M3 measurements.
+
+**Future work.** A later milestone needs a representation of
+allocation-equality outcomes that an ordered stream can carry. Each outcome
+has to keep its exported family coordinate and reach. It also has to stay
+bounded by steps and distinct receivers rather than by partitions. This
+tracker doesn't commission that work. Neither the formal release guard nor
+the C4 gate changes.
+
 ### B2 resume stop
 
 **Correctness gate failed.** `tmp/bc06-review/b2/whole_param_replacement/@entry.moth`
