@@ -21,8 +21,8 @@ use crate::compiler_frontend::ast::const_eval::ConstantFoldError;
 use crate::compiler_frontend::ast::const_values::store::{ConstValueId, ConstValuePayload};
 use crate::compiler_frontend::ast::expressions::expression_rewrite::rewrite_expression_children;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView, LogicalOperator,
-    PlaceProjectionView, ResolvedCallableTarget,
+    AstExpressionBuilder, ExprId, ExpressionOp, ExpressionOperationView, ExpressionView,
+    LogicalOperator, OccurrenceFacts, PlaceProjectionView, ResolvedCallableTarget, SuccessShape,
 };
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -587,13 +587,37 @@ impl RewriteWalk<'_, '_> {
         if !self.mode.folds_auxiliary()
             && let Some(projected) = self.root_substitution(&view)?
         {
-            let replacement = expression_with_value(
-                self.interpreter.builder,
-                projected.value,
-                projected.type_id,
+            let metadata = self
+                .interpreter
+                .constants
+                .metadata(projected.value)
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::ConstantEvaluation,
+                        "Explicit constant substitution refers to missing value metadata",
+                    )
+                })?;
+            // This path bypasses child completion. Preserve dependencies on the replacement
+            // occurrence before a consumer such as TIR treats bare constant text as a literal.
+            let stored = &metadata.synthetic_interface_provenance;
+            let authored = view.occurrence_facts();
+            let mut input = self.interpreter.builder.completed_input(
+                ExpressionOp::Constant(projected.value),
+                SuccessShape::One(projected.type_id),
                 projected.span,
                 projected.value_mode,
             )?;
+            input.occurrence = if stored.is_empty() {
+                authored.cloned()
+            } else {
+                Some(OccurrenceFacts {
+                    provenance: authored
+                        .filter(|facts| !facts.provenance.is_empty())
+                        .map_or_else(|| stored.clone(), |facts| stored.union(&facts.provenance)),
+                    diagnostic_spelling: authored.and_then(|facts| facts.diagnostic_spelling),
+                })
+            };
+            let replacement = self.interpreter.builder.append_completed(input)?.id();
             self.results.push((expression, replacement));
             return Ok(());
         }
