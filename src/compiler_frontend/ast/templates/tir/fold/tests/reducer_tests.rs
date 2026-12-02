@@ -4,7 +4,9 @@
 //! constructing a complete TIR template.
 
 use super::*;
-use crate::compiler_frontend::ast::const_values::store::ConstExecutionMeter;
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstAttemptCounters, ConstExecutionMeter,
+};
 use crate::compiler_frontend::ast::templates::template_folding::{
     TemplateOutputMeter, TemplateWorkBudget,
 };
