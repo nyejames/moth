@@ -295,10 +295,19 @@ pub(super) fn stage_result_provenance(
     Ok(())
 }
 
+/// Copy and freeze check every live node, including scalar leaves. A memo hit
+/// must check the longest remaining path from this occurrence of the root.
+#[derive(Clone, Copy)]
+struct Subtree<T> {
+    root: T,
+    /// Edges to the deepest descendant, or zero for a node without children.
+    height: usize,
+}
+
 /// Allocation identities are local to one ordered publication transaction.
 #[derive(Default)]
 struct FreezeMemo {
-    allocations: FxHashMap<AllocationId, (ConstValueId, ConstValueId)>,
+    allocations: FxHashMap<AllocationId, (ConstValueId, Subtree<ConstValueId>)>,
     occurrences: FxHashMap<(AllocationId, ConstValueId), ConstValueId>,
     scratch_bytes: usize,
 }
@@ -310,21 +319,30 @@ fn freeze_staged(
     value: LiveValue,
     depth: usize,
     memo: &mut FreezeMemo,
-) -> Result<ConstValueId, ConstantFoldError> {
+) -> Result<Subtree<ConstValueId>, ConstantFoldError> {
     let budget = &mut *publication.execution;
     budget.step()?;
     check_depth(depth, budget.span)?;
     let Some(allocation) = value.allocation else {
-        return Ok(value.shape);
+        return Ok(Subtree {
+            root: value.shape,
+            height: 0,
+        });
     };
-    if let Some(&(definition, shape)) = memo.allocations.get(&allocation) {
+    if let Some(&(shape, definition)) = memo.allocations.get(&allocation) {
+        check_depth(depth + definition.height, budget.span)?;
         if shape == value.shape {
             return Ok(definition);
         }
         if let Some(&id) = memo.occurrences.get(&(allocation, value.shape)) {
-            return Ok(id);
+            return Ok(Subtree {
+                root: id,
+                ..definition
+            });
         }
-        let definition_payload = candidate.payload(definition).ok_or_else(value_invariant)?;
+        let definition_payload = candidate
+            .payload(definition.root)
+            .ok_or_else(value_invariant)?;
         let occurrence_payload = candidate.payload(value.shape).ok_or_else(value_invariant)?;
         if std::mem::discriminant(definition_payload) != std::mem::discriminant(occurrence_payload)
         {
@@ -343,9 +361,12 @@ fn freeze_staged(
         let metadata = metadata.clone();
         budget.reserve_table_scratch(&mut memo.occurrences, &mut memo.scratch_bytes)?;
         candidate.reserve_staged_row(publication)?;
-        let id = candidate.insert_shared_occurrence(metadata, definition)?;
+        let id = candidate.insert_shared_occurrence(metadata, definition.root)?;
         memo.occurrences.insert((allocation, value.shape), id);
-        return Ok(id);
+        return Ok(Subtree {
+            root: id,
+            ..definition
+        });
     }
     let payload = candidate.payload(value.shape).ok_or_else(value_invariant)?;
     let collection = matches!(payload, ConstValuePayload::Collection(_));
@@ -361,15 +382,11 @@ fn freeze_staged(
         publication.charge_scratch(child_bytes)?;
     }
     let mut children = Vec::with_capacity(count);
+    let mut height = 0;
     for child in storage.children(allocation) {
-        children.push(freeze_staged(
-            candidate,
-            storage,
-            publication,
-            child,
-            depth + 1,
-            memo,
-        )?);
+        let child = freeze_staged(candidate, storage, publication, child, depth + 1, memo)?;
+        height = height.max(child.height + 1);
+        children.push(child.root);
     }
     let budget = &mut *publication.execution;
     let payload = candidate.payload(value.shape).ok_or_else(value_invariant)?;
@@ -408,9 +425,12 @@ fn freeze_staged(
     candidate.reserve_staged_row(publication)?;
     let definition = candidate.insert_value(metadata, payload)?;
     candidate.mark_shared_allocation(definition)?;
-    memo.allocations
-        .insert(allocation, (definition, value.shape));
-    Ok(definition)
+    let frozen = Subtree {
+        root: definition,
+        height,
+    };
+    memo.allocations.insert(allocation, (value.shape, frozen));
+    Ok(frozen)
 }
 
 fn expanded_child_count(payload: &ConstValuePayload) -> usize {
@@ -749,29 +769,33 @@ impl ConstInterpreter<'_> {
         let result = self.copy_at(value, 0, &mut copies, &mut memo_bytes);
         drop(copies);
         self.budget.release_memory_bytes(memo_bytes);
-        result
+        result.map(|copy| copy.root)
     }
 
     fn copy_at(
         &mut self,
         value: LiveValue,
         depth: usize,
-        copies: &mut FxHashMap<AllocationId, LiveValue>,
+        copies: &mut FxHashMap<AllocationId, Subtree<LiveValue>>,
         memo_bytes: &mut usize,
-    ) -> Result<LiveValue, ConstantFoldError> {
+    ) -> Result<Subtree<LiveValue>, ConstantFoldError> {
         self.budget.step()?;
         check_depth(depth, self.budget.span)?;
         self.validate_live_value(value, self.budget.span)?;
         let Some(allocation) = value.allocation else {
-            return Ok(LiveValue::leaf(value.shape, Permission::Writable));
+            return Ok(Subtree {
+                root: LiveValue::leaf(value.shape, Permission::Writable),
+                height: 0,
+            });
         };
-        if let Some(&copy) = copies.get(&allocation) {
-            let mut copy = copy;
-            copy.shape = value.shape;
+        if let Some(mut copy) = copies.get(&allocation).copied() {
+            check_depth(depth + copy.height, self.budget.span)?;
+            copy.root.shape = value.shape;
             return Ok(copy);
         }
         let count = self.state.storage.children(allocation).len();
         let mut children = ScratchVec::with_capacity(count, self.budget)?;
+        let mut height = 0;
         for index in 0..count {
             let child = self
                 .state
@@ -779,13 +803,16 @@ impl ConstInterpreter<'_> {
                 .children(allocation)
                 .nth(index)
                 .ok_or_else(value_invariant)?;
-            children.push_reserved(self.copy_at(child, depth + 1, copies, memo_bytes)?);
+            let child = self.copy_at(child, depth + 1, copies, memo_bytes)?;
+            height = height.max(child.height + 1);
+            children.push_reserved(child.root);
         }
         self.budget.reserve_table_scratch(copies, memo_bytes)?;
         let copy =
             self.state
                 .storage
                 .allocate(value.shape, children.iter().copied(), self.budget)?;
+        let copy = Subtree { root: copy, height };
         copies.insert(allocation, copy);
         Ok(copy)
     }
@@ -860,9 +887,9 @@ impl ConstInterpreter<'_> {
                     let mut memo = FreezeMemo::default();
                     let frozen = (|| {
                         for &value in values {
-                            let root =
+                            let frozen =
                                 freeze_staged(candidate, storage, budget, value, 0, &mut memo)?;
-                            roots.push(root, budget.execution)?;
+                            roots.push(frozen.root, budget.execution)?;
                         }
                         Ok::<_, ConstantFoldError>(())
                     })();

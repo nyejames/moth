@@ -625,7 +625,7 @@ fn const_copy_releases_scratch_and_preserves_dag_storage() {
     // After copying the three descendants, the root needs the fourth memo entry.
     // Both table backings and the root's pending children must fit during growth.
     let memo_bytes = |buckets: usize| {
-        (buckets * std::mem::size_of::<(AllocationId, LiveValue)>()).next_multiple_of(16)
+        (buckets * std::mem::size_of::<(AllocationId, (LiveValue, usize))>()).next_multiple_of(16)
             + buckets
             + 16
     };
@@ -718,6 +718,95 @@ fn const_freeze_groups_slots_and_keeps_distinct_allocations_distinct() {
     );
     assert_eq!(constants.shared_allocation(roots[3]), Some(roots[0]));
     assert!(constants.owned_payload(roots[3]).is_none());
+}
+
+#[test]
+fn copy_and_freeze_check_depth_through_memoised_children() {
+    use super::budget::MAX_PROJECTION_DEPTH;
+    use super::storage::Permission;
+
+    let span = inline_span(12, 4);
+    for deepest_leaf in [MAX_PROJECTION_DEPTH, MAX_PROJECTION_DEPTH + 1] {
+        let mut constants = ConstValueStore::default();
+        let leaf = constants
+            .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(true), None)
+            .expect("scalar leaf");
+        let shape = constants
+            .insert_resolved(
+                builtin_type_ids::BOOL,
+                ConstValuePayload::Collection(vec![]),
+                None,
+            )
+            .expect("collection shape");
+        let mut budget = ExecutionBudget::new(constants.execution_meter());
+        budget.span = Some(span);
+        let mut state = ExecutionState::default();
+        let mut child = LiveValue::leaf(leaf, Permission::ReadOnly);
+        let mut branches = Vec::new();
+        // Each branch contains its predecessor. The root visits them from shortest
+        // to longest, so every longer branch reaches a cached subtree one edge deeper.
+        for _ in 1..deepest_leaf {
+            child = state
+                .storage
+                .allocate(shape, [child].into_iter(), &mut budget)
+                .unwrap();
+            branches.push(child);
+        }
+        let root = state
+            .storage
+            .allocate(shape, branches.into_iter(), &mut budget)
+            .unwrap();
+        let mut builder = AstExpressionBuilder::new().expect("builder");
+        let mut strings = StringTable::new();
+        let scope = empty_module_scope();
+        let paths = PathInternerFork::empty();
+        let types = TypeEnvironment::default();
+        let executables = FxHashMap::default();
+        let mut services = ConstExecutionServices {
+            builder: &mut builder,
+            constants: &mut constants,
+            executables: &executables,
+            scope: &scope,
+            string_table: &mut strings,
+            types: &types,
+            path_fork: &paths,
+        };
+        let mut interpreter = services.interpreter(&mut budget, &mut state);
+        let copy = interpreter.copy_live_value(root);
+        let before = interpreter.constants.value_count();
+        let before_bytes = interpreter.budget.retained_memory_bytes();
+        let before_slots = interpreter.budget.retained_values;
+        let frozen = interpreter.freeze_live_values(&[root], None);
+        if deepest_leaf == MAX_PROJECTION_DEPTH {
+            assert_ne!(
+                copy.expect("copy at the depth limit").allocation,
+                root.allocation
+            );
+            assert_eq!(frozen.expect("freeze at the depth limit").len(), 1);
+        } else {
+            let refused_at_limit = |error| {
+                matches!(
+                    error,
+                    Some(ConstantFoldError::Budget(exhaustion))
+                        if exhaustion.unit == ConstBudgetUnit::ProjectionLevels
+                            && exhaustion.limit == MAX_PROJECTION_DEPTH as u64
+                            && exhaustion.span == Some(span)
+                )
+            };
+            assert_eq!(
+                (refused_at_limit(copy.err()), refused_at_limit(frozen.err())),
+                (true, true),
+                "copy and freeze must check the scalar leaf reached through the memo"
+            );
+            assert_eq!(
+                interpreter.constants.value_count(),
+                before,
+                "failed freeze published rows"
+            );
+            assert_eq!(interpreter.budget.retained_memory_bytes(), before_bytes);
+            assert_eq!(interpreter.budget.retained_values, before_slots);
+        }
+    }
 }
 
 #[test]
