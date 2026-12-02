@@ -762,21 +762,24 @@ Neither investigation alone provides a credible route to the targets.
 second solver or structural interpreter. This proposal doesn't activate
 broader Boracle research.
 
-### Proposed milestone: ordered append
+### Proposed milestone: ordered allocation-equality outcomes
 
-**Status:** Proposed only. B2 doesn't commission it. The owner deferred
-M3.3b S3 on 2026-12-02 after a bounded exact round, and its width-12/16
-append probes are presented as UNMET at B2 acceptance. See the
-[BC-06 ordered append limitation](./production-borrow-checker-bc06-redesign.md#ordered-append-limitation).
+**Status:** Proposed only. B2 doesn't commission it. On 2026-12-02 the
+owner closed M3 with M3.3b S3 (append), M3.4 (map-set fallible prefixes)
+and M3.5 (mixed final read) deferred. Their width-12/16 probes go to B2
+acceptance as UNMET. See the
+[BC-06 ordered allocation-equality limitation](./production-borrow-checker-bc06-redesign.md#ordered-allocation-equality-limitation).
 
 **Scope.** Give certified ordered streams a representation of the caller's
-allocation-equality outcomes. Each outcome keeps S2's collision result,
-exported entry-family coordinate and caller-space reach. The representation
-stays bounded by steps and distinct receivers rather than partitions. Start
-from the preserved S3 patch and its controls. Exit only with exact
-graph and net-receipt parity against ordinary replay at both receivers,
-including nonsingular equal arms and mandatory marginal parents. No
-matcher-contract, runtime or published-summary semantics change.
+allocation-equality outcomes. Each outcome keeps S2's exported entry-family
+coordinate, collision weakening, read winner and caller-space reach. It
+also keeps each receiver's coverage and mandatory marginal semantics. The
+representation stays bounded by steps and distinct receivers rather than
+partitions. Start from the preserved S3 patch and its controls and from the
+M3.4 and M3.5 feasibility gates. Exit only with exact graph and net-receipt
+parity against ordinary replay at both receivers. That includes
+nonsingular equal arms and marginal parent combinations. No matcher-contract,
+runtime or published-summary semantics change.
 
 ## Open work - Boracle and the production handoff
 
