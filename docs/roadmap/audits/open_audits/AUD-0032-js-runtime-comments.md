@@ -42,6 +42,7 @@ Read as context to verify non-local claims (not audited):
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - `mod.rs:9-10` and the group table list choice helpers as a prelude group although `emitter.rs:164-166` emits them after user functions on demand, and `numeric.rs:937` emits a top-level `const __moth_binary_float_view` that the module and `emit_runtime_prelude` docs omit.
 
 #### Evidence
 
@@ -84,6 +85,7 @@ AUD-0031-F01, AUD-0032-F02.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - `errors.rs:3-5` and `:38-43` describe hidden-context propagation helpers whose four functions have no callers anywhere outside `errors.rs`.
 
 #### Evidence
 
@@ -125,12 +127,13 @@ AUD-0031-F01, AUD-0032-F01.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed with correction - the `__moth_value_to_string` caller is `IO_WRITE_JS` at `package_bindings/core/io.rs:16`, not line 113; the overclaiming header and missing consumer are as described.
 
 #### Evidence
 
 `src/backends/js/runtime/strings.rs:3-5`: "WHAT: canonical runtime handling for Moth `String` values and value-to-string conversion. WHY: generic output formatting has a distinct contract from typed String operations and must preserve the existing nullish and map-display behavior."
 
-The module emits one helper, `__moth_value_to_string` (`strings.rs:11-28`). Its only caller in the repository is `__moth_io_write` in `@core/io` (`package_bindings/core/io.rs:113`). Typed `String` casts live in `casts.rs` (`__moth_cast_*_to_string`), and template and string operations are lowered elsewhere. `emit_runtime_string_helpers` has no doc comment, so the header is the only explanation.
+The module emits one helper, `__moth_value_to_string` (`strings.rs:11-28`). Its only caller in the repository is `__moth_io_write` in `@core/io` (`IO_WRITE_JS`, `package_bindings/core/io.rs:16`). Typed `String` casts live in `casts.rs` (`__moth_cast_*_to_string`), and template and string operations are lowered elsewhere. `emit_runtime_string_helpers` has no doc comment, so the header is the only explanation.
 
 #### Counter-explanation tested
 
@@ -165,6 +168,7 @@ None.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - no fast multiply helper exists; fast multiply is inline `__moth_fast_int_wrap(Math.imul(..))` at `numeric_carrier.rs:941`, so the `numeric.rs:577-579` comment points at a non-existent helper.
 
 #### Evidence
 
@@ -205,6 +209,7 @@ None.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - the `numeric_carrier.rs:1052-1054` clause "only its delivery differed before this owner" records history, not a current constraint; low impact.
 
 #### Evidence
 
@@ -259,3 +264,11 @@ None.
 - Static inspection only. Emission order claims were verified by reading `emitter.rs`, not by generating output.
 - Comments in out-of-area callers (`emitter.rs`, `js_statement.rs` and others) were read only to verify claims and are not covered.
 - The incidental progress-matrix inaccuracy (`@entry.moth:705`) is documentation, not this kind, and is reported to the coordinator as a lead.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened every cited comment and the code it describes in `runtime/{mod,errors,strings,numeric}.rs`, `numeric_carrier.rs`, `package_bindings/core/io.rs` and `emitter.rs::lower_module`; grepped the repository for `__moth_value_to_string`, the error-context helpers and any fast multiply helper; checked bug reports, open findings and active plans.
+- Result: 4 confirmed (F01, F02, F04, F05), 1 confirmed with correction (F03: caller line number), 0 rejected.
+- Additional correction not tied to a finding: the IO ordering note cited under `Checked and clean` as `io.rs:115` is at `core/io.rs:18`.
+- Limitation: static verification only. No builds, tests or generated-JS inspection were run.
