@@ -14,24 +14,28 @@ use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchArm, MatchPattern, PatternValue, RelationalPatternOp,
 };
 use crate::compiler_frontend::compiler_errors::{CompilationOutcome, InfrastructureFailureKind};
-use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::InvalidMatchGuardReason;
-use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::compiler_messages::compiler_bug::CompilerBugReport;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::InvalidMatchGuardView;
-use crate::compiler_frontend::compiler_messages::diagnostics::test_support::finish_prepared_batch;
+use crate::compiler_frontend::compiler_messages::diagnostics::test_support::{
+    compact_bag_for_test, finish_prepared_batch,
+};
+use crate::compiler_frontend::compiler_messages::{
+    CompilerStage, DiagnosticBag, InvalidMatchGuardReason, PreparedFailure,
+};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::datatypes::{CallableReturnShape, FunctionReturnContract};
 use crate::compiler_frontend::declaration_syntax::choice::{ChoiceVariant, ChoiceVariantPayload};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::expressions::{
     HirExpressionKind, HirVariantCarrier, OPTION_SOME_VARIANT_INDEX, ValueKind,
 };
 use crate::compiler_frontend::hir::ids::ChoiceId;
 use crate::compiler_frontend::hir::patterns::HirPattern;
-use crate::compiler_frontend::hir::statements::HirStatementKind;
+use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
 use crate::compiler_frontend::hir::terminators::HirTerminator;
+use crate::compiler_frontend::hir::utils::collect_structural_blocks;
 use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
@@ -41,7 +45,8 @@ use crate::compiler_frontend::tests::ast_fixture_support::{
     reference_expr_with_type_id,
 };
 
-use crate::compiler_frontend::hir::hir_builder::validate_module_for_tests;
+use crate::compiler_frontend::hir::hir_builder::{HirBuilder, validate_module_for_tests};
+use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
 use crate::compiler_frontend::tests::type_id_fixture_support::{
     HirTestChoiceDefinition, assert_no_placeholder_terminators, build_ast_with_choices,
     build_ast_with_registered_types, choice_type_id, lower_ast,
@@ -797,6 +802,188 @@ fn match_guard_rejects_lowering_when_guard_emits_prelude_statements() {
         view.reason_key(),
         Some("invalid_match_guard.side_effecting_prelude")
     );
+}
+
+const GRAPH_GUARD_EFFECT_SOURCE: &str = include_str!(
+    "../../../../tests/cases/const_runtime_graph_guard_effect_rejected/input/@entry.moth"
+);
+const GRAPH_GUARD_CHOICE_SOURCE: &str = include_str!(
+    "../../../../tests/cases/const_runtime_graph_guard_choice_success/input/@entry.moth"
+);
+
+#[test]
+fn graph_only_guard_rejects_nested_call_without_publishing_its_prelude() {
+    let source = GRAPH_GUARD_EFFECT_SOURCE.replace("if effect(make())", "if not effect(make())");
+    assert_graph_guard_rejection_leaves_hit_block_unemitted(&source);
+}
+
+#[test]
+fn graph_only_guard_rejects_unregistered_definition_without_publishing_its_prelude() {
+    let source = GRAPH_GUARD_CHOICE_SOURCE
+        .replace("judge |", "PairHolder = |pair Pair|\n\njudge |")
+        // Projection from a runtime constructor needs a temporary that the folded graph does
+        // not own. The `make()` operand still contributes a genuine folded-graph definition.
+        .replace(
+            "candidate is make()",
+            "PairHolder(candidate).pair is make()",
+        );
+    assert_graph_guard_rejection_leaves_hit_block_unemitted(&source);
+}
+
+fn assert_graph_guard_rejection_leaves_hit_block_unemitted(source: &str) {
+    let (mut ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
+    let (judge, signature, body) = ast
+        .nodes
+        .iter()
+        .find_map(|node| match &node.kind {
+            NodeKind::Function(name, signature, body)
+                if path_fork
+                    .component(*name)
+                    .is_some_and(|component| string_table.resolve(component) == "judge") =>
+            {
+                Some((*name, signature, body))
+            }
+            _ => None,
+        })
+        .expect("guard fixture should declare judge");
+
+    let mut builder = HirBuilder::new(
+        &mut string_table,
+        &mut path_fork,
+        std::mem::take(&mut ast.type_environment),
+        Default::default(),
+        Default::default(),
+    );
+    builder.module_const_values = std::mem::take(&mut ast.const_values);
+    builder.prepare_hir_declarations(&ast).unwrap();
+    builder.lower_module_constants();
+    let function = builder.functions_by_name[&judge];
+    builder.enter_function(function).unwrap();
+    let region = builder.current_region_or_error().unwrap();
+    for (index, parameter) in signature.parameters.iter().enumerate() {
+        let id = crate::compiler_frontend::hir::ids::LocalId(u32::try_from(index).unwrap());
+        let ty = builder.lower_type_id(parameter.type_id).unwrap();
+        builder.test_register_local_in_block(
+            crate::compiler_frontend::hir::blocks::HirLocal {
+                id,
+                ty,
+                mutable: parameter.value_mode.is_mutable(),
+                region,
+                span: parameter.binding_span,
+            },
+            parameter.id,
+        );
+        builder
+            .function_mut_by_id_or_error(function)
+            .unwrap()
+            .params
+            .push(id);
+    }
+    let error = builder
+        .lower_statement_sequence(&ast.expressions, body)
+        .expect_err("a graph-only guard cannot publish unrelated statements");
+    let HirConstructionFailure::Diagnosed(draft) = error else {
+        panic!("expected guard diagnostic, got {error:?}");
+    };
+    let diagnostics = compact_bag_for_test(DiagnosticBag::from(draft), None);
+    let diagnostic = diagnostics.first().unwrap();
+    assert_eq!(diagnostic.descriptor().code, "MOTH-RULE-0088");
+    assert_eq!(
+        diagnostic.reason_key(),
+        Some("invalid_match_guard.side_effecting_prelude"),
+    );
+
+    let entry = builder.function_by_id_or_error(function).unwrap().entry;
+    let dispatch = builder.block_by_id_or_error(entry).unwrap();
+    let HirTerminator::Match { arms, .. } = &dispatch.terminator else {
+        panic!("the pattern must dispatch before attempting the graph-only guard");
+    };
+    let active = builder.current_block_id_or_error().unwrap();
+    assert_eq!(arms[0].body, active);
+    assert!(arms[0].guard.is_none());
+    let block = builder.block_by_id_or_error(active).unwrap();
+    assert!(
+        block.statements.is_empty(),
+        "rejected statements escaped the guard buffer"
+    );
+    assert!(matches!(block.terminator, HirTerminator::Uninitialized));
+}
+
+#[test]
+fn graph_only_guard_defines_its_folded_value_once_on_the_pattern_hit_edge() {
+    let (ast, mut path_fork, mut string_table) = parse_single_file_ast(GRAPH_GUARD_CHOICE_SOURCE);
+    let (module, _) = lower_ast(
+        ast,
+        &mut string_table,
+        &mut path_fork,
+        &ExternalPackageRegistry::new(),
+    )
+    .expect("structural choice equality is a pure guard");
+    let judge = module
+        .functions
+        .iter()
+        .find(|function| {
+            module
+                .side_table
+                .function_name_path(function.id)
+                .and_then(|path| path_fork.component(path))
+                .is_some_and(|component| string_table.resolve(component) == "judge")
+        })
+        .expect("guard fixture should lower judge");
+    let dispatch = module.block(judge.entry).unwrap();
+    let HirTerminator::Match { arms, .. } = &dispatch.terminator else {
+        panic!("judge must dispatch on the pattern before evaluating its guard");
+    };
+    let [hit, miss] = arms.as_slice() else {
+        panic!("expected one pattern and its fallback");
+    };
+    assert!(matches!(
+        hit.pattern,
+        HirPattern::ChoiceVariant {
+            variant_index: 1,
+            ..
+        }
+    ));
+    assert!(hit.guard.is_none());
+    assert!(matches!(miss.pattern, HirPattern::Wildcard));
+
+    let guard_block = module.block(hit.body).unwrap();
+    assert!(matches!(
+        guard_block.terminator,
+        HirTerminator::If { else_block, .. } if else_block == miss.body
+    ));
+    assert!(!collect_structural_blocks(&module, miss.body).contains(&hit.body));
+
+    let mut definition_blocks = Vec::new();
+    for block in &module.blocks {
+        for statement in &block.statements {
+            let HirStatementKind::Write {
+                target: HirWriteTarget::DefineLocal(_),
+                value,
+            } = statement.kind
+            else {
+                continue;
+            };
+            let HirExpressionKind::VariantConstruct { fields, .. } =
+                module.expressions.expression(value).kind
+            else {
+                continue;
+            };
+            if module
+                .expressions
+                .variant_fields(fields)
+                .iter()
+                .any(|field| {
+                    field
+                        .name
+                        .is_some_and(|name| string_table.resolve(name) == "stamp")
+                })
+            {
+                definition_blocks.push(block.id);
+            }
+        }
+    }
+    assert_eq!(definition_blocks, [hit.body]);
 }
 
 #[test]

@@ -18,6 +18,7 @@
 //! carries source diagnostics when authored input exceeds a compact HIR store capacity; other
 //! source failures are emitted by AST or earlier stages.
 
+use crate::compiler_frontend::ast::const_values::store::ConstValueId;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ArgumentListView, CallView, CastFacts, CollectionCall, ExpressionListView,
     ExpressionOperationView, ExpressionView, FieldListView, HandlingRecord, MapCall, MapListView,
@@ -27,6 +28,9 @@ use crate::compiler_frontend::ast::expressions::expression_types::{
     CastHandling, FallibleExpressionHandling, ResolvedCastEvidence,
 };
 use crate::compiler_frontend::ast::expressions::failure_facts::FailureDisposition;
+use crate::compiler_frontend::ast::statements::value_production::expression_build::{
+    constant_result_block_slots, validate_result_slots,
+};
 use crate::compiler_frontend::ast::statements::value_production::types::{
     ValueBlock, ValueCatchBlock, optional_cast_catch_target,
 };
@@ -397,11 +401,7 @@ impl<'a> HirBuilder<'a> {
             } => self.lower_choice_expression(expr, tag, fields, Some(future_input)),
 
             ExpressionOperationView::Constant(value) => {
-                let value = self.lower_const_store_expression(value, &expr.span())?;
-                Ok(LoweredExpression {
-                    prelude: Vec::new(),
-                    value,
-                })
+                self.lower_const_store_expression(value, &expr.span())
             }
             ExpressionOperationView::Cast { source, facts } => self.lower_cast_expression(
                 source,
@@ -910,16 +910,54 @@ impl<'a> HirBuilder<'a> {
         }
     }
 
+    /// Inspect only constants that would be materialised when lowering this formerly inline guard.
+    pub(super) fn match_guard_needs_graph_definitions(
+        &self,
+        guard: ExpressionView<'_>,
+    ) -> Result<bool, HirConstructionFailure> {
+        use ExpressionOperationView as Operation;
+
+        let mut pending = Vec::new();
+        let mut next = Some(guard);
+        while let Some(node) = next.take().or_else(|| pending.pop()) {
+            let (node, field_root) = if matches!(node.operation(), Operation::FieldAccess { .. }) {
+                self.const_field_chain_materialisation(node)?
+            } else {
+                (node, None)
+            };
+            let root = field_root.or_else(|| match node.operation() {
+                Operation::Constant(root) => Some(root),
+                Operation::Reference(name) => self.match_guard_constant_binding(name),
+                Operation::Copy(place) => self.match_guard_constant_binding(place.metadata().root),
+                _ => None,
+            });
+            if let Some(root) = root
+                && self
+                    .module_const_values
+                    .value_graph_needs_definitions(root)?
+            {
+                return Ok(true);
+            }
+            if field_root.is_none() {
+                node.visit_children(|child| pending.push(child));
+            }
+        }
+        Ok(false)
+    }
+
+    fn match_guard_constant_binding(&self, name: PathId) -> Option<ConstValueId> {
+        if self.locals_by_name.contains_key(&name) {
+            return None;
+        }
+        self.module_constants_by_name.get(&name).copied()
+    }
+
     // -------------------------
     //  Value-Block Lowering
     // -------------------------
 
-    /// Lowers a value-producing control-flow block into CFG statements.
-    ///
-    /// WHAT: dispatches on the value-block kind (currently only `If`) and builds the
-    ///       prelude statements + result value needed by the expression lowering contract.
-    /// WHY: value blocks are expressions that build control flow; they must return a
-    ///      `LoweredExpression` so the caller can emit their prelude and use their value.
+    /// Lower a value block in its evaluating control-flow region, or directly return the
+    /// ordered roots of a compiler-made folded result graph.
     pub(super) fn lower_value_block(
         &mut self,
         block: &ValueBlock,
@@ -930,6 +968,18 @@ impl<'a> HirBuilder<'a> {
         match block {
             ValueBlock::If(value_if) => {
                 self.lower_value_block_if(owner.store(), value_if, span, result_type_ids)
+            }
+            ValueBlock::LexicalScope(scope) if scope.folded_result => {
+                let rows = constant_result_block_slots(owner)?.ok_or_else(|| {
+                    InfrastructureFailure::hir_transformation(
+                        "Marked folded value block has no constant result rows",
+                    )
+                })?;
+                let roots = rows.collect::<Result<Vec<_>, _>>()?;
+                validate_result_slots(result_type_ids, roots.iter().copied(), |id| {
+                    self.module_const_values.metadata(id).map(|row| row.type_id)
+                })?;
+                self.lower_const_store_expressions(&roots, span)
             }
             ValueBlock::LexicalScope(value_lexical_scope) => self.lower_value_lexical_scope(
                 owner.store(),
@@ -1483,6 +1533,7 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         statement: HirStatement,
     ) -> Result<(), HirConstructionFailure> {
+        self.reject_direct_match_guard_emission()?;
         let block = self.current_block_id_or_error()?;
         self.note_emitted_call_operand_statement(block, &statement)?;
         self.block_mut_by_id_or_error(block)?

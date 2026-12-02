@@ -32,6 +32,7 @@ use crate::compiler_frontend::analysis::borrow_checker::transfer::call_semantics
     BorrowedCall, CallReturns,
 };
 use crate::compiler_frontend::analysis::borrow_checker::{BorrowCheckError, BorrowChecker};
+use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalReturnAlias};
@@ -1245,6 +1246,10 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         match self.checker.module.expressions.expression(value).kind {
             HirExpressionKind::Load(place) => ValuePredecessor::Load(self.place_path(place, tail)),
             HirExpressionKind::Copy(place) => ValuePredecessor::Copy(place),
+            HirExpressionKind::Cast {
+                source,
+                policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
+            } => ValuePredecessor::Selected(source, tail.into()),
             HirExpressionKind::VariantPayloadGet {
                 source,
                 variant_index,

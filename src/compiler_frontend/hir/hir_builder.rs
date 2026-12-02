@@ -17,12 +17,16 @@
 use crate::compiler_frontend::arena::FrontendArenaCapacityEstimate;
 use crate::compiler_frontend::ast::ast_nodes::AstNode;
 use crate::compiler_frontend::ast::const_values::store::{ConstValueId, ConstValueStore};
-use crate::compiler_frontend::ast::expressions::expression_store::{ExprId, ExpressionStore};
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    ExprId, ExpressionStore, ExpressionView,
+};
 use crate::compiler_frontend::ast::generic_functions::registered_type_projection;
 use crate::compiler_frontend::ast::{Ast, AstImportedFunctionContract, can_root_ordered_formal};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::{DiagnosticBag, PreparedFailure};
+use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
+use crate::compiler_frontend::compiler_messages::{
+    CompilerStage, DiagnosticBag, InvalidMatchGuardReason, PreparedFailure,
+};
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -37,6 +41,7 @@ use crate::compiler_frontend::hir::failure_facts::{
     HirFastUseProvenance, HirSkippedSourceEvidence,
 };
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionOriginLookup};
+use crate::compiler_frontend::hir::hir_expression::LoweredExpression;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::hir::hir_side_table::CallOperandStageKind;
 use crate::compiler_frontend::hir::hir_side_table::{
@@ -250,6 +255,12 @@ pub(crate) use hir_builder_test_support::{
     fixture_resource, register_local, runtime_template_expression, setup_builder,
     validate_module_for_tests,
 };
+
+struct MatchGuardGraphPrelude {
+    span: Option<SourceSpan>,
+    definitions: Vec<HirNodeId>,
+}
+
 // -------------------
 // HIR Builder Context
 // -------------------
@@ -347,6 +358,7 @@ pub struct HirBuilder<'a> {
     current_function: Option<FunctionId>,
     current_block: Option<BlockId>,
     current_region: Option<RegionId>,
+    match_guard_graph_prelude: Option<MatchGuardGraphPrelude>,
     pub(super) loop_targets: Vec<LoopTargets>,
     // Lexical prefixes define destinations; emitted prefixes also include starts buffered
     // in statements that were lowered before the enclosing call needed to materialise.
@@ -571,6 +583,7 @@ impl<'a> HirBuilder<'a> {
             current_function: None,
             current_block: None,
             current_region: None,
+            match_guard_graph_prelude: None,
             loop_targets: vec![],
             open_call_operand_sites: CallOperandSites::default(),
             block_call_operand_sites: FxHashMap::default(),
@@ -1378,6 +1391,57 @@ impl<'a> HirBuilder<'a> {
         }
 
         result
+    }
+
+    /// Lower a graph-only match guard without publishing statements or terminators.
+    pub(super) fn lower_graph_match_guard_non_emitting(
+        &mut self,
+        guard: ExpressionView<'_>,
+    ) -> Result<LoweredExpression, HirConstructionFailure> {
+        // Only guards that do not need nested CFG lowering reach this boundary.
+        debug_assert!(self.match_guard_graph_prelude.is_none());
+        self.match_guard_graph_prelude = Some(MatchGuardGraphPrelude {
+            span: guard.span(),
+            definitions: Vec::new(),
+        });
+        let lowered = self.lower_expression(guard);
+        let prelude = self
+            .match_guard_graph_prelude
+            .take()
+            .expect("graph-only guard owns its lowering boundary");
+        let lowered = lowered?;
+        // Graph definitions are registered in the same dependency and evaluation order as
+        // the buffered prelude. An unrelated statement cannot acquire a registered ID.
+        if !lowered
+            .prelude
+            .iter()
+            .map(|statement| statement.id)
+            .eq(prelude.definitions)
+        {
+            return Err(Self::side_effecting_match_guard(prelude.span));
+        }
+        Ok(lowered)
+    }
+
+    pub(super) fn record_match_guard_graph_definition(&mut self, id: HirNodeId) {
+        if let Some(prelude) = &mut self.match_guard_graph_prelude {
+            prelude.definitions.push(id);
+        }
+    }
+
+    pub(super) fn reject_direct_match_guard_emission(&self) -> Result<(), HirConstructionFailure> {
+        if let Some(prelude) = &self.match_guard_graph_prelude {
+            return Err(Self::side_effecting_match_guard(prelude.span));
+        }
+        Ok(())
+    }
+
+    fn side_effecting_match_guard(span: Option<SourceSpan>) -> HirConstructionFailure {
+        choices_control_flow::invalid_match_guard(
+            InvalidMatchGuardReason::SideEffectingPrelude,
+            span,
+        )
+        .into()
     }
 
     pub(crate) fn set_current_block(

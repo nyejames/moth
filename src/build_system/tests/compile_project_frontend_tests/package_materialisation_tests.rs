@@ -1643,6 +1643,48 @@ fn live_fallback_map_demand_is_visible_to_the_published_probe() {
 }
 
 #[test]
+fn folded_join_links_the_generated_identity_to_its_runtime_sidecar() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/cases/const_runtime_generated_identity_disjoint_success/input/@entry.moth"
+    ));
+    let frontend = super::super::create_project_modules_tests::successful_compilation_value(
+        compile_single_page_project(source),
+    );
+    assert!(frontend.project.diagnosed.is_empty());
+    assert!(frontend.project.blocked.is_empty());
+    let target = frontend
+        .project
+        .successful_module_views()
+        .flat_map(|module| module.link_facts.functions.direct_call_targets())
+        .find_map(|target| match target {
+            CallTarget::Generated(identity)
+                if identity.declaration().defining_name() == "identity" =>
+            {
+                Some(identity)
+            }
+            _ => None,
+        })
+        .expect("the runtime consumer must link its generated identity");
+    let sidecar = frontend
+        .project
+        .generated
+        .sidecars()
+        .find(|sidecar| &sidecar.identity == target.as_ref())
+        .expect("the generated consumer target must have a compiled sidecar");
+    assert!(
+        sidecar
+            .module
+            .executable
+            .hir
+            .function_ids_by_generated
+            .contains_key(target.as_ref()),
+        "the linked sidecar must supply the exact generated runtime target"
+    );
+}
+
+#[test]
 fn pruned_catch_handler_publishes_no_materialisation_request_or_sidecar() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     // Reuse the integration scenario, but inspect publication: emitted helper absence alone

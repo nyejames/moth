@@ -24,7 +24,7 @@ use super::{
     storage::{LiveBinding, LiveValue, Permission},
     values::{
         attach_live_provenance, expression_with_value, hard_limit_error, retain_scratch,
-        scalar_result_ast_bytes, template_error, unsupported_error, validate_result_slots,
+        scalar_result_ast_bytes, template_error, unsupported_error,
     },
 };
 use crate::compiler_frontend::ast::ast_nodes::{LoopBindings, MultiBindTargetKind, RangeLoopSpec};
@@ -39,7 +39,9 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionOperationView, PlaceId, SuccessShape,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
-use crate::compiler_frontend::ast::statements::value_production::expression_build::constant_result_block_slots;
+use crate::compiler_frontend::ast::statements::value_production::expression_build::{
+    constant_result_block_slots, validate_result_slots,
+};
 use crate::compiler_frontend::ast::statements::value_production::types::{
     ValueBlock, optional_cast_catch_target,
 };

@@ -513,7 +513,9 @@ fn wasm_supports_runtime_cast(runtime_cast: &ReachableRuntimeCastUse) -> bool {
                     )
                 )
         }
-        BuiltinCastPolicyId::ByteToU8 | BuiltinCastPolicyId::U8ToByte => true,
+        BuiltinCastPolicyId::ByteToU8
+        | BuiltinCastPolicyId::U8ToByte
+        | BuiltinCastPolicyId::FoldedCollectionCapacityErasure => true,
         _ => false,
     }
 }

@@ -32,6 +32,7 @@ use crate::compiler_frontend::analysis::borrow_checker::transfer::{
     BorrowTransferContext, OperationView,
 };
 use crate::compiler_frontend::analysis::borrow_checker::types::LocalMode;
+use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::ReadOnlyAccess;
 use crate::compiler_frontend::hir::expression_store::{HirExpressionStore, HirProjection};
 use crate::compiler_frontend::hir::expressions::{
@@ -258,7 +259,11 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn visit_retained_loc
         HirExpressionKind::Load(place) if expression.value_kind != ValueKind::Const => {
             visit(place.root);
         }
-        HirExpressionKind::VariantPayloadGet { source, .. } => {
+        HirExpressionKind::VariantPayloadGet { source, .. }
+        | HirExpressionKind::Cast {
+            source,
+            policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
+        } => {
             visit_retained_locals(expressions, *source, visit);
         }
         kind if kind.is_aggregate_construction() => {
@@ -346,6 +351,10 @@ fn needs_allocation_facts(
         HirExpressionKind::VariantPayloadGet { source, .. } => Ok((state.has_value_alternatives()
             || is_heap_value(context, expression_id)?)
             && needs_allocation_facts(context, state, *source)?),
+        HirExpressionKind::Cast {
+            source,
+            policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
+        } => needs_allocation_facts(context, state, *source),
         kind if is_option_none(kind) => Ok(true),
         kind if kind.is_aggregate_construction() => {
             visit_construction_children(context.expressions, kind, |_, child| {
@@ -392,6 +401,10 @@ pub(super) fn stored_values(
         HirExpressionKind::Load(place) if expression.value_kind != ValueKind::Const => {
             Ok(stored_place(values, state, place, !heap))
         }
+        HirExpressionKind::Cast {
+            source,
+            policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
+        } => stored_values(values, state, *source, explicit_fresh),
         HirExpressionKind::VariantPayloadGet {
             source,
             variant_index,
@@ -791,6 +804,10 @@ pub(super) fn capture_slot_value(
             }
             capture.detachments = CapturedDetachments::from_load(values, state, value);
         }
+        HirExpressionKind::Cast {
+            source,
+            policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
+        } => return capture_slot_value(values, state, *source, replacing),
         HirExpressionKind::VariantPayloadGet { .. }
             if !state.layer_is_empty()
                 || values.materialise_contents && is_heap_value(values.context, value)? =>

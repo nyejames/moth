@@ -30,6 +30,7 @@ use crate::compiler_frontend::hir::ids::{FunctionId, HirNodeId, HirValueId, Loca
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::reachability::{statement_call_target, terminator_call_target};
 use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind};
+use crate::compiler_frontend::module_compilation::generated::install_generated_request_contracts;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_interface::{
@@ -116,6 +117,8 @@ impl PreparedHirFixture {
             public_interface_projection_input,
             materialisation_context,
             module_resources,
+            deferred_generic_requests,
+            assertion_validation_generic_requests,
             ..
         } = build;
         let mut declaring =
@@ -187,6 +190,18 @@ impl PreparedHirFixture {
                 &paths,
             )
             .expect("fixture nominal identities should install before lowering");
+        let context = declaring.context();
+        install_generated_request_contracts(
+            deferred_generic_requests
+                .iter()
+                .chain(&assertion_validation_generic_requests),
+            context,
+            context.generic_function_templates(),
+            &packages,
+            &paths,
+            &mut ast,
+        )
+        .expect("fixture generic call contracts should install before lowering");
         drop(resources);
 
         // A prepared fixture may stand in for a generated owner. Put the captured

@@ -31,6 +31,7 @@ use crate::compiler_frontend::analysis::borrow_checker::transfer::{
     BlockTransferStats, BorrowTransferContext, OperationView, ValidationSink,
 };
 use crate::compiler_frontend::analysis::borrow_checker::types::StatementBorrowFact;
+use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_side_table::CallOperandDispatch;
@@ -112,6 +113,10 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn direct_value_root_
             DirectValueRoots::Empty
         }
         HirExpressionKind::Load(place) => DirectValueRoots::Load(*place),
+        HirExpressionKind::Cast {
+            source,
+            policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
+        } => direct_value_root_source(expressions, *source),
         _ => DirectValueRoots::Unspecified,
     }
 }

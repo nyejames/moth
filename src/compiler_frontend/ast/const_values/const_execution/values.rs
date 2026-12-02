@@ -30,7 +30,9 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, CoercionOperation, ExprId, ExpressionOperationView, ExpressionRow,
     ExpressionView, OccurrenceFacts, SuccessShape,
 };
-use crate::compiler_frontend::ast::statements::value_production::expression_build::commit_constant_result_block;
+use crate::compiler_frontend::ast::statements::value_production::expression_build::{
+    commit_constant_result_block, validate_result_slots,
+};
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -1152,40 +1154,16 @@ pub(super) fn validate_call_results(
     slots: &[LiveValue],
 ) -> Result<(), ConstantFoldError> {
     if call_types != return_types {
-        return Err(result_signature_mismatch());
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::ConstantEvaluation,
+            "const function result slots disagreed with its call signature",
+        )
+        .into());
     }
     validate_result_slots(call_types, slots.iter().map(|value| value.shape), |id| {
         constants.metadata(id).map(|metadata| metadata.type_id)
-    })
-}
-
-/// Validate live, decoded or staged roots against the same ordered result contract.
-pub(super) fn validate_result_slots(
-    expected_types: &[TypeId],
-    slots: impl ExactSizeIterator<Item = ConstValueId>,
-    mut stored_type: impl FnMut(ConstValueId) -> Option<TypeId>,
-) -> Result<(), ConstantFoldError> {
-    if expected_types.len() != slots.len() {
-        return Err(result_signature_mismatch());
-    }
-    for (id, &expected) in slots.zip(expected_types) {
-        if stored_type(id) != Some(expected) {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::ConstantEvaluation,
-                "const function returned a value whose stored type disagreed with its result slot",
-            )
-            .into());
-        }
-    }
+    })?;
     Ok(())
-}
-
-fn result_signature_mismatch() -> ConstantFoldError {
-    InfrastructureFailure::internal(
-        CompilerStage::ConstantEvaluation,
-        "const function result slots disagreed with its call signature",
-    )
-    .into()
 }
 
 /// One scalar row, or that row plus the provenance-bearing replacement and side facts.

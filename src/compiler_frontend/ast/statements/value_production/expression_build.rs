@@ -13,6 +13,7 @@ use crate::compiler_frontend::ast::statements::value_production::types::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::value_mode::ValueMode;
@@ -146,6 +147,29 @@ fn folded_result_block_mismatch() -> InfrastructureFailure {
         CompilerStage::ConstantEvaluation,
         "Folded call result rows disagree with the call's ordered success types.",
     )
+}
+
+/// Validate live, decoded or staged roots against the same ordered result contract.
+pub(crate) fn validate_result_slots(
+    expected_types: &[TypeId],
+    slots: impl ExactSizeIterator<Item = ConstValueId>,
+    mut stored_type: impl FnMut(ConstValueId) -> Option<TypeId>,
+) -> Result<(), InfrastructureFailure> {
+    if expected_types.len() != slots.len() {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::ConstantEvaluation,
+            "const function result slots disagreed with its call signature",
+        ));
+    }
+    for (id, &expected) in slots.zip(expected_types) {
+        if stored_type(id) != Some(expected) {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "const function returned a value whose stored type disagreed with its result slot",
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(in crate::compiler_frontend::ast::statements::value_production) fn build_value_if_expression(

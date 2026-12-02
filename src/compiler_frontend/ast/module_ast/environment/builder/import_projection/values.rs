@@ -8,6 +8,7 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork}
 
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstValueField, ConstValueMetadata,
+    try_visit_payload_children,
 };
 use crate::compiler_frontend::ast::const_values::{
     ConstValueId, ConstValuePayload, ConstValueStore, ConstValueStoreError,
@@ -15,6 +16,7 @@ use crate::compiler_frontend::ast::const_values::{
 use crate::compiler_frontend::ast::expressions::expression_types::{
     ConstRecordState, ConstValueKind,
 };
+use crate::compiler_frontend::builtins::casts::targets::is_folded_collection_capacity_erasure;
 use crate::compiler_frontend::datatypes::definitions::{
     ChoiceVariantPayloadDefinition, FieldDefinition,
 };
@@ -32,6 +34,8 @@ use crate::compiler_frontend::synthetic_interface_provenance::{
     SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity, SyntheticInterfaceProvenance,
 };
 use crate::compiler_frontend::value_mode::ValueMode;
+use rustc_hash::FxHashSet;
+
 /// Services needed to invert one stable folded value into a fresh AST environment.
 ///
 /// WHAT: keeps canonical-type interning, path interning and the active type environment explicit
@@ -398,6 +402,13 @@ fn const_store_error_into_infrastructure_failure(
     }
 }
 
+#[derive(Default)]
+struct ImportedAllocations {
+    // A reserved index is None until its definition has completed.
+    definitions: Vec<Option<ConstValueId>>,
+    has_capacity_erasure: bool,
+}
+
 fn import_folded_value<M: FoldedValueMaterialiser>(
     materialiser: &mut M,
     folded: &PublicFoldedValue,
@@ -407,7 +418,8 @@ fn import_folded_value<M: FoldedValueMaterialiser>(
     span: Option<SourceSpan>,
     root: ImportedRootMetadata,
 ) -> Result<ConstValueId, ConstValueStoreError> {
-    import_folded_occurrence(
+    let mut allocations = ImportedAllocations::default();
+    let id = import_folded_occurrence(
         materialiser,
         folded,
         expected_type_id,
@@ -415,8 +427,73 @@ fn import_folded_value<M: FoldedValueMaterialiser>(
         string_table,
         span,
         root,
-        &mut Vec::new(),
-    )
+        &mut allocations,
+    )?;
+    if allocations.has_capacity_erasure {
+        validate_imported_collection_views::<M>(const_values, materialiser.type_environment(), id)?;
+    }
+    Ok(id)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum CollectionView {
+    Exposed,
+    Erased,
+}
+
+/// A growable view must not invalidate a fixed view's capacity by growing the same backing
+/// storage. Check value edges before exposing the decoded root, not before each runtime read.
+fn validate_imported_collection_views<M: FoldedValueMaterialiser>(
+    const_values: &ConstValueStore,
+    types: &TypeEnvironment,
+    root: ConstValueId,
+) -> Result<(), ConstValueStoreError> {
+    use CollectionView::{Erased, Exposed};
+
+    let missing =
+        || InfrastructureFailure::internal(M::IMPORT_STAGE, "Imported collection view is missing");
+    let mut pending = vec![(root, Exposed)];
+    let mut seen = FxHashSet::default();
+    while let Some((id, view)) = pending.pop() {
+        let id = const_values.shared_allocation(id).unwrap_or(id);
+        if !seen.insert((id, view)) {
+            continue;
+        }
+        match const_values.payload(id).ok_or_else(missing)? {
+            ConstValuePayload::Coerced(inner) => {
+                let ty = const_values.metadata(id).ok_or_else(missing)?.type_id;
+                let inner_ty = const_values.metadata(*inner).ok_or_else(missing)?.type_id;
+                // A transparent wrapper keeps its incoming view. A real erasure hides only
+                // this backing allocation, not any collections stored in its elements.
+                let inner_view = if is_folded_collection_capacity_erasure(types, inner_ty, ty) {
+                    Erased
+                } else {
+                    view
+                };
+                pending.push((*inner, inner_view));
+            }
+            payload => {
+                let other_view = match view {
+                    Exposed => Erased,
+                    Erased => Exposed,
+                };
+                if matches!(payload, ConstValuePayload::Collection(_))
+                    && seen.contains(&(id, other_view))
+                {
+                    return Err(InfrastructureFailure::internal(
+                        M::IMPORT_STAGE,
+                        "Imported folded graph exposes fixed and growable views of one collection",
+                    )
+                    .into());
+                }
+                try_visit_payload_children(payload, |child| {
+                    pending.push((child, Exposed));
+                    Ok::<_, ConstValueStoreError>(())
+                })?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `None` reserves the first authored index before decoding its payload. Only completed slots may
@@ -433,7 +510,7 @@ fn import_folded_occurrence<M: FoldedValueMaterialiser>(
     string_table: &mut StringTable,
     span: Option<SourceSpan>,
     mut root: ImportedRootMetadata,
-    allocations: &mut Vec<Option<ConstValueId>>,
+    allocations: &mut ImportedAllocations,
 ) -> Result<ConstValueId, ConstValueStoreError> {
     let node = |value_kind: ConstValueKind| ConstValueMetadata {
         type_id: expected_type_id,
@@ -447,7 +524,7 @@ fn import_folded_occurrence<M: FoldedValueMaterialiser>(
 
     match folded {
         PublicFoldedValue::AllocationDefinition { index, definition } => {
-            if *index != allocations.len() {
+            if *index != allocations.definitions.len() {
                 return Err(InfrastructureFailure::internal(
                     M::IMPORT_STAGE,
                     "Imported allocation definitions must have consecutive authored indices",
@@ -463,7 +540,7 @@ fn import_folded_occurrence<M: FoldedValueMaterialiser>(
                 )
                 .into());
             }
-            allocations.push(None);
+            allocations.definitions.push(None);
             root.synthetic_interface_provenance
                 .merge(&definition.provenance);
             let id = import_folded_occurrence(
@@ -477,11 +554,11 @@ fn import_folded_occurrence<M: FoldedValueMaterialiser>(
                 allocations,
             )?;
             const_values.mark_imported_allocation(id)?;
-            allocations[*index] = Some(id);
+            allocations.definitions[*index] = Some(id);
             Ok(id)
         }
         PublicFoldedValue::AllocationReference { index, provenance } => {
-            let id = allocations.get(*index).copied().flatten().ok_or_else(|| {
+            let id = allocations.definitions.get(*index).copied().flatten().ok_or_else(|| {
                 InfrastructureFailure::internal(
                     M::IMPORT_STAGE,
                     "Imported allocation reference does not name a completed definition in this root",
@@ -501,6 +578,19 @@ fn import_folded_occurrence<M: FoldedValueMaterialiser>(
             provenance,
         } => {
             let inner_type = materialiser.intern_canonical_type(inner_type, string_table)?;
+            if inner_type != expected_type_id {
+                let types = materialiser.type_environment();
+                if types.is_collection(inner_type) || types.is_collection(expected_type_id) {
+                    if !is_folded_collection_capacity_erasure(types, inner_type, expected_type_id) {
+                        return Err(InfrastructureFailure::internal(
+                            M::IMPORT_STAGE,
+                            "Imported folded coercion cannot change collection type except to erase capacity",
+                        )
+                        .into());
+                    }
+                    allocations.has_capacity_erasure = true;
+                }
+            }
             let mut metadata = node(ConstValueKind::Composite);
             metadata.synthetic_interface_provenance.merge(provenance);
             let inner = import_folded_occurrence(
@@ -826,7 +916,7 @@ fn import_named_fields<M: FoldedValueMaterialiser>(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     span: Option<SourceSpan>,
-    allocations: &mut Vec<Option<ConstValueId>>,
+    allocations: &mut ImportedAllocations,
 ) -> Result<Vec<ConstValueField>, ConstValueStoreError> {
     if fields.len() != definitions.len() {
         return Err(InfrastructureFailure::internal(M::IMPORT_STAGE,
