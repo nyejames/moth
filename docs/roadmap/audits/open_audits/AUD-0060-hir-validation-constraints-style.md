@@ -95,7 +95,7 @@ AUD-0059-F07 (the float helpers that call it). AUD-0060-F02 (the same helper's u
 - `blocks.rs:723-729` (`validate_numeric_result_local`): `require_local_id` then `"result local has no registered type"`.
 - `blocks.rs:762-797` (`Jump` arm): `require_local_in_function` for source and destination, then two multi-line `ok_or_else` chains for their types. About 24 of the arm's 60 lines are unreachable error construction.
 - `expressions.rs:777-781` (`resolve_place_type`): the place root was already required by `require_local_for_anchor` in both callers (`expressions.rs:539`, `758`).
-- `expressions.rs:791-815`: the field owner is read from `field_owner`, then `require_field_owned_by(field, owner)` re-checks that the same map yields the same owner, which is a tautology except for the id-existence checks. Then `struct_types.get(owner)` and `field_types.get(field)` re-test entries that `collect_definition_ids` inserts together with `field_ids` (`definitions.rs:68-79`).
+- `expressions.rs:791-815`: the field owner is read from `field_owner`, then `require_field_owned_by(field, owner)` re-checks that the same map yields the same owner, which is a tautology except for the id-existence checks. Then `struct_types.get(owner)` and `field_types.get(field)` re-test entries that `collect_definition_ids` inserts together with `field_ids` (`definitions.rs:58-79`).
 
 #### Counter-explanation tested
 
