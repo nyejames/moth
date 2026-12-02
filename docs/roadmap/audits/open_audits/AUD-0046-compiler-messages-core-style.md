@@ -41,6 +41,7 @@ Read as caller or context evidence (not audited):
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - draft.rs:271-299 spells crate::...::source::SourceId and the InfrastructureFailure path four times each although both are imported at draft.rs:20 and :29, and prepared.rs:41-46 and schema.rs:41-42 fully qualify PathId, against style-guide.mtf line 64.
 
 #### Evidence
 
@@ -81,6 +82,7 @@ None.
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - unpaired_path_table_component_index (compiler_errors.rs:112-147) is the only PathTable/StringTable code in a module documented as infrastructure-failure aggregation, and its sole caller is the single-use validate_path_table_pairing in prepared_batch.rs:59-79.
 
 #### Evidence
 
@@ -120,6 +122,7 @@ None.
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - draft.rs:831-882 is the only in-file test module in the area, two of its cases duplicate boundary_conversion_tests.rs:1199-1227, and testing.mtf requires tests outside production files.
 
 #### Evidence
 
@@ -158,8 +161,9 @@ None.
 
 ### AUD-0046-F04: `stop_line` enumerates every flag combination by hand
 
-- State: `candidate`
+- State: `rejected`
 - Kind: `Style`
+- Verification: rejected (2026-12, independent verifier) - the eight-arm match over three flags is exhaustive, compiler-checked and keeps every user-visible string greppable; the only current cost is that renaming a reason touches four adjacent literals in one function, the 16-arm growth argument rests on a hypothetical fourth reason, and the cited boolean-heavy rule targets API shape, not a private presentation table, so this is preference below the Style evidence bar.
 
 #### Evidence
 
@@ -196,8 +200,9 @@ None.
 
 ### AUD-0046-F05: The empty accumulator state is written out four times
 
-- State: `candidate`
+- State: `rejected`
 - Kind: `Style`
+- Verification: rejected (2026-12, independent verifier) - only three of the four sites are empty literals (429-435 seeds diagnostics, sources and paths), a missing field in a struct literal is a compile error so the claimed drift risk cannot occur silently, and repeating a five-field literal three times is a preference rather than a concrete reading cost; the unexplained `StringTable::new()` versus `empty_unallocated()` difference is passed on as a separate lead.
 
 #### Evidence
 
@@ -240,6 +245,7 @@ None.
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - the whole-enum allow at compiler_stage.rs:7-10 claims some variants never raise compiler_bug!, but every variant has production constructors and only Timing (timers) and Unknown (test_compiler_bug, lib.rs:88-92) are feature-gated, and no code maps a foreign panic payload to Unknown as its doc comment says.
 
 #### Evidence
 
@@ -278,8 +284,9 @@ None.
 
 ### AUD-0046-F07: `remap_draft` builds and swaps a throwaway capacity draft
 
-- State: `candidate`
+- State: `rejected`
 - Kind: `Style`
+- Verification: rejected (2026-12, independent verifier) - the three-line swap is correct and leaves a valid capacity draft in place, the proposed mem::replace version differs only by skipping one cheap capacity_span() call on the placeholder, and no reader is misled about behaviour, so the finding is a stylistic preference below the evidence bar.
 
 #### Evidence
 
@@ -332,3 +339,10 @@ None.
 - `diagnostics/families/**`, `reasons.rs`, `reason_keys.rs`, `render/**` and tests were out of scope.
 - No clippy, rustfmt or build was run, so lint findings rest on reading and text search.
 - Duplicated-logic observations in the same files (label tables, primary-label walks, capture mapping, macro arms) are owned by AUD-0045 and deliberately not repeated here.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened every cited path and line range for F01-F07, checked the quoted style-guide and testing-guide rules, re-ran whole-repo searches for `unpaired_path_table_component_index`, `validate_path_table_pairing`, `stop_line`, in-file `mod tests` modules under `compiler_messages/`, every `CompilerStage` variant's production constructors and the `BoundaryAccumulatorState` literals.
+- Result: 4 confirmed (F01, F02, F03, F06), 0 corrected, 3 rejected (F04, F05, F07) as preference below the Style evidence bar.
+- Limitation: static verification only. No builds, clippy, rustfmt or tests were run.

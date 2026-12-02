@@ -44,6 +44,7 @@ Read as caller or context evidence (not audited):
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - schema.rs:208-296 and 297-370 carry identical matchers and identical band assertion, FamilyRow, view struct and FamilyView expansions; only the generated arm adds the constructor at 282-295.
 
 #### Evidence
 
@@ -84,6 +85,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - labels.rs:89-130 hand-numbers 38 constants on a u8 newtype, carries_data matches raw 4|8|11|15, and both name() and LabelWord::message need catch-all compiler_bug! arms; name() is used only by the two compaction.rs panics.
 
 #### Evidence
 
@@ -126,17 +128,18 @@ AUD-0045-F04 touches the same label types but has an independent fix.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed with correction - the six sites and the unreachable Err arm for the four `|| None` callers check out; the evidence now lists the third spelling in source_discovery_error.rs (`PreparedFailure::Infrastructure(error.into())`) and the capture_html_diagnostic reference count wording.
 
 #### Evidence
 
 - `PreparedFailure::capture_diagnosed` at `src/compiler_frontend/compiler_messages/diagnostic_bag.rs:111-126` owns "capture a bag into a batch and map a capture failure into the infrastructure lane" for local-domain batches only.
-- No equivalent exists for `PreparedDiagnosticBatch::capture_from_root_string_table` (`prepared_batch.rs:171-192`), so callers repeat `capture_from_root_string_table(...)` followed by `Ok => PreparedFailure::Diagnosed, Err => PreparedFailure::from` in two spellings (`match` or `.map(...).unwrap_or_else(...)`):
+- No equivalent exists for `PreparedDiagnosticBatch::capture_from_root_string_table` (`prepared_batch.rs:171-192`), so callers repeat `capture_from_root_string_table(...)` followed by `Ok => PreparedFailure::Diagnosed, Err => PreparedFailure::from` in three spellings (`match`, `.map(...).unwrap_or_else(...)`, or `Err(error) => PreparedFailure::Infrastructure(error.into())` in `source_discovery_error.rs`):
   - `src/build_system/build.rs:243-251`
   - `src/build_system/project_config.rs:83-93`
   - `src/projects/settings.rs:313-320`
   - `src/build_system/output/manifest.rs:947-954`
   - `src/build_system/create_project_modules/source_discovery_error.rs:142-150`
-  - `src/projects/html_project/diagnostics.rs:164-171` (`capture_html_diagnostic`, itself a local wrapper with 12 call references)
+  - `src/projects/html_project/diagnostics.rs:164-171` (`capture_html_diagnostic`, itself a local wrapper with 12 references besides its definition)
 - The first four pass `None` for the environment and `|| None` for the path table. `capture_from_root_string_table` can fail only in `validate_path_table_pairing` (`prepared_batch.rs:59-79`), which `attach_required_path_rows` (110-125) calls only when the path-table closure returns `Some`. With `|| None` the `Err` arm at those four sites can never run.
 - `src/compiler_frontend/single_source_compilation/moth_template.rs:765` also calls the root capture but builds a warning batch, not a failure, so it is not part of this pattern.
 
@@ -172,6 +175,7 @@ AUD-0041 (build-config redundancy) records the caller-side view; this finding is
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - every cited walk (capture_types, three rebase passes, assert_captured, assert_label_roles, plan, write, remap_ids) repeats its secondary-label body for primary_label, and only families/constraints.rs and families/templates.rs use a primary label.
 
 #### Evidence
 
@@ -216,12 +220,13 @@ AUD-0045-F02 (same file group, independent fix).
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed with correction - StoredPlace is a one-to-one copy of DiagnosticPlace and every render/borrow.rs reader converts back; the claim that codec tests are the only other users was wrong, as about ten test files call .diagnostic_place(), so evidence and fix scope now list them.
 
 #### Evidence
 
 - `src/compiler_frontend/compiler_messages/diagnostics/facts.rs:581-597` defines `StoredPlace { Unknown, Local(StringId), Path(PathId) }` and `StoredPlace::diagnostic_place`, a one-to-one conversion to `DiagnosticPlace { Local(StringId), Path(PathId), Unknown }` (`reasons.rs:278-283`).
 - `PlaceFact` (600-642) and `OptPlaceFact` (647-679) take `DiagnosticPlace` as `Draft` and return `StoredPlace` as `Durable`.
-- Every production reader immediately converts back: `render/borrow.rs:60, 63, 105, 108, 148, 152, 213`. The only other uses are codec assertions in `diagnostics/tests/codec_tests.rs:185-194, 1244`.
+- Every production reader immediately converts back: `render/borrow.rs:60, 63, 105, 108, 148, 152, 213`. The other uses are tests: codec assertions in `diagnostics/tests/codec_tests.rs:185-194, 1244`, and `.diagnostic_place()` conversions in `diagnostics/tests/remap_tests.rs`, `render/tests/family_render_tests.rs`, four borrow-checker test files and `generated/convergence/allocation/tests/snapshot_delivery.rs`.
 
 #### Counter-explanation tested
 
@@ -241,7 +246,7 @@ Non-authorising. Derive `Copy` on `DiagnosticPlace`, set `Durable = DiagnosticPl
 
 #### Fix scope and preserved invariants
 
-`facts.rs`, `reasons.rs` (one derive), `render/borrow.rs` (render auditor's area) and codec tests. Preserve the place word layout, the distinct absent marker of `OptPlaceFact` and decoding rejection of invalid tags.
+`facts.rs`, `reasons.rs` (one derive), `render/borrow.rs` (render auditor's area), codec tests and the test files above that call `.diagnostic_place()`. Preserve the place word layout, the distinct absent marker of `OptPlaceFact` and decoding rejection of invalid tags.
 
 #### Required validation
 
@@ -255,6 +260,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - append_prepared (387-393) only forwards to append_prepared_inner, whose other caller (352) is on another BoundaryAccumulator and could call append_prepared; format_bug_parts has format_compiler_bug_report as its sole caller.
 
 #### Evidence
 
@@ -293,6 +299,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - report.rs:117-144 restates the 14 DiagnosticStoreMemoryMetrics fields and report.rs:360-373 sums them with fourteen hand-written += lines, both under the same test/data_layout_memory_probe gate.
 
 #### Evidence
 
@@ -349,3 +356,10 @@ None.
 - `trait_keyword_diagnostics.rs` (reserved `must`/`This` parse helpers) and the token payload-class lists in `diagnostic_token.rs` were read but excluded from findings: the syntax migration rewrites trait keyword parsing and token payload classes.
 - `diagnostics/families/**`, `reasons.rs`, `reason_keys.rs`, `render/**` and tests were out of scope and read only as caller evidence.
 - No builds, tests or macro expansion were run. "No caller" claims rely on text search. Implicit `From`/`Into` conversions, in particular `impl From<DiagnosticDraft> for PreparedFailure` (`diagnostic_bag.rs:179-188`), could not be traced to callers, so that impl is neither filed as dead nor cleared.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened every cited path and line range for F01-F07 in the current tree (production code unchanged from `4d054da6`), re-ran whole-repo text searches for `capture_from_root_string_table`, `capture_html_diagnostic`, `StoredPlace`, `.diagnostic_place()`, `append_prepared_inner`, `format_bug_parts` and `LabelMessageCode::name`, and checked `docs/bug-reports.md`, the open-findings index and the sweep exclusions for overlap.
+- Result: 5 confirmed (F01, F02, F04, F06, F07), 2 confirmed with correction (F03, F05), 0 rejected.
+- Limitation: static verification only. No builds, tests or macro expansion were run.
