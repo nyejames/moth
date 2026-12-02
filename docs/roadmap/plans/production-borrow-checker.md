@@ -6,7 +6,7 @@ The accepted source language and memory semantics remain authoritative in `docs/
 
 ## Current handoff
 
-**Status:** B2 is the accepted [BC-06 checkpoint](./production-borrow-checker-bc06-redesign.md#resume-point) on `014c2fad4`. All correctness gates hold; the release guard passed 18/18 on three consecutive quiet-machine runs and int64 matches B1. Generated-relay performance targets are unmet (deferral proposed, owner decides). Shared C4 runtime lowering stays disabled pending its own gate.
+**Status:** B2 is the accepted [BC-06 checkpoint](./production-borrow-checker-bc06-redesign.md#resume-point) on `014c2fad4`. All correctness gates hold; the release guard passed 18/18 on three consecutive quiet-machine runs and int64 matches B1. Generated-relay performance targets are unmet (deferral proposed, owner decides). C4 now uses the production checker for shared folded runtime graphs.
 
 The [Stage 5 architecture review](./production-borrow-checker-bc06-redesign.md#stage-5-architecture-review)
 separates the authored-order HIR fix from the typed transfer it needs.
@@ -15,11 +15,10 @@ unchanged B1 transfer cannot accept the scalar sibling and complete
 multi-target controls. The older numerical limits below do not apply
 to B2's required cap-free convergence.
 
-**Next action:** Implement C4 shared runtime HIR lowering per the
-redesign companion's implementation sequence. It owns the two remaining
-`runtime_call_{fresh_box_forward,identity_fields}_rejected` failures.
-After C4, C5 measures the archived heavy workloads under the shared
-lowering.
+**C4 handoff:** The original `runtime_call_{fresh_box_forward,identity_fields}_rejected`
+fixtures now report `MOTH-BORROW-0007` at the authored push. The ordinary
+controls keep their verdicts. C5 measures the archived workloads under the
+shared lowering before Phase 5 resumes.
 
 The October inventory below records `AUDITED_MAIN` at
 `36156b40849eecad12e69b8d4e62388672a1ecff`, the starting point of

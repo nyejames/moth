@@ -26,6 +26,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
 use crate::compiler_frontend::compiler_messages::render::terminal::format_terminal_locations_for_test;
+use crate::compiler_frontend::hir::expressions::HirExpressionKind;
+use crate::compiler_frontend::hir::statements::HirWriteTarget;
+use crate::compiler_frontend::module_compilation::Module;
 use crate::compiler_frontend::public_interface::{
     PublicDeclarationSemantics, PublicFunctionCategory, PublicSemanticInterface,
 };
@@ -34,6 +37,7 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::source::ForcedSourceSnapshotLimitGuard;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
+use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 use std::cell::RefCell;
 use std::convert::Infallible;
 
@@ -3897,15 +3901,85 @@ fn build_const_graph_project(
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct ConstGraphInterfaces {
+struct ConstGraphHandoff {
     provider: PublicSemanticInterface,
     consumer: PublicSemanticInterface,
+    whole_runtime_shares_child: bool,
 }
 
 /// Inspect the real frontend handoff, then run the ordinary HTML builder on it.
 struct ConstGraphCaptureBuilder {
     html: RegisteredPackagesHtmlBuilder,
-    interfaces: RefCell<Option<ConstGraphInterfaces>>,
+    handoff: RefCell<Option<ConstGraphHandoff>>,
+}
+
+/// Inspect the runtime materialisation of `whole = graph`, not the independent `make()` call.
+fn whole_runtime_shares_child(module: &Module, strings: &StringTable) -> bool {
+    let executable = &module.executable;
+    let hir = &executable.hir;
+    let whole = hir
+        .blocks
+        .iter()
+        .flat_map(|block| &block.locals)
+        .find(|local| {
+            hir.side_table
+                .local_name_path(local.id)
+                .and_then(|path| executable.path_table.component(path))
+                .is_some_and(|name| strings.resolve(name) == "whole")
+        })
+        .expect("the whole imported graph must have a runtime binding");
+    let initializer = |id| {
+        let mut values = hir
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter_map(|statement| match statement.kind {
+                HirStatementKind::Write {
+                    target: HirWriteTarget::DefineLocal(local),
+                    value,
+                } if local == id => Some(hir.expressions.expression(value)),
+                _ => None,
+            });
+        let value = values.next().expect("expected one runtime initializer");
+        assert!(values.next().is_none(), "initializer must be unique");
+        value
+    };
+    let HirExpressionKind::Collection(rows) = initializer(whole.id).kind else {
+        panic!("the whole import must initialize a collection");
+    };
+    let [left, right] = hir.expressions.values(rows) else {
+        panic!("the whole import must have two child collections");
+    };
+    let assert_child_payload = |rows| {
+        let [item] = hir.expressions.values(rows) else {
+            panic!("each child must be a singleton collection");
+        };
+        let HirExpressionKind::FixedScalar(value) = hir.expressions.expression(*item).kind else {
+            panic!("each child must contain the authored I32 literal");
+        };
+        assert_eq!(Some(value), FixedScalarValue::signed(FixedScalar::I32, 1));
+    };
+    match (
+        &hir.expressions.expression(*left).kind,
+        &hir.expressions.expression(*right).kind,
+    ) {
+        (HirExpressionKind::Load(first), HirExpressionKind::Load(second)) => {
+            assert_eq!(first, second, "both edges must load the same allocation");
+            assert!(first.projections.is_empty());
+            let HirExpressionKind::Collection(rows) = initializer(first.root).kind else {
+                panic!("the shared child must be initialized as a collection");
+            };
+            assert_child_payload(rows);
+            true
+        }
+        (HirExpressionKind::Collection(first), HirExpressionKind::Collection(second)) => {
+            assert_ne!(left, right, "each inline child must initialize separately");
+            assert_child_payload(*first);
+            assert_child_payload(*second);
+            false
+        }
+        _ => panic!("expected one shared child or two independent inline children"),
+    }
 }
 
 impl BackendBuilder for ConstGraphCaptureBuilder {
@@ -4024,9 +4098,10 @@ impl BackendBuilder for ConstGraphCaptureBuilder {
                     .ends_with("consumer")
             })
             .expect("the graph consumer must publish its folded observation");
-        *self.interfaces.borrow_mut() = Some(ConstGraphInterfaces {
+        *self.handoff.borrow_mut() = Some(ConstGraphHandoff {
             provider: interface.clone(),
             consumer: consumer.clone(),
+            whole_runtime_shares_child: whole_runtime_shares_child(entry.module, context.strings()),
         });
         self.html
             .build_backend(compilation, config, profile, flags, context)
@@ -4070,7 +4145,7 @@ fn registered_package_const_graph_sharing_changes_the_contract_and_both_consumer
     let package = tempfile::tempdir().expect("should create a registered package root");
     let builder = ConstGraphCaptureBuilder {
         html: const_graph_package_builder(package.path()),
-        interfaces: RefCell::new(None),
+        handoff: RefCell::new(None),
     };
 
     // The consumer sources and the provider's authored public declarations never change. Editing
@@ -4120,12 +4195,24 @@ graph #= collect()
                         format!("folded={expected} callable={expected} outer=2"),
                         "the same consumer must observe the current allocation graph under {flags:?}"
                     );
-                    builder.interfaces.take().expect("the real builder must receive both facades")
+                    builder
+                        .handoff
+                        .take()
+                        .expect("the real builder must receive both facades and the runtime binding")
                 });
-                assert_eq!(debug, release, "build profile must not change the interfaces");
+                assert_eq!(
+                    debug, release,
+                    "build profile must not change interfaces or runtime graph topology"
+                );
                 debug
             },
         );
+    assert!(shared.whole_runtime_shares_child);
+    assert!(!distinct.whole_runtime_shares_child);
+    assert_eq!(
+        distinct.whole_runtime_shares_child,
+        shifted.whole_runtime_shares_child
+    );
 
     assert_only_exported_fold_changes(&shared.provider, &distinct.provider, "forms", "graph");
     assert_only_exported_fold_changes(&shared.consumer, &distinct.consumer, "measure", "observed");
