@@ -28,7 +28,7 @@ Context read but not audited:
 
 - `src/backends/js/numeric_carrier.rs`: the `classify` error returns and `fixed_literal`.
 - `src/compiler_frontend/hir/{utils,patterns,module,statements}.rs`, for helper and type shapes.
-- Tests as caller evidence: `src/backends/js/tests/{support,symbols,emission_policy}.rs`. All four `JsEmitter::new` call sites were checked by grep.
+- Tests as caller evidence: `src/backends/js/tests/{support,symbols,emission_policy}.rs`. All five `JsEmitter::new` call sites (one production, four tests) were checked by grep.
 
 ## Authorities read
 
@@ -49,6 +49,7 @@ Context read but not audited:
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - `choose_control_flow_strategy` maps every `Err(_)` to `Dispatcher` (line 165), the shape rejections are `InfrastructureFailure::internal` values, and `emit_structured_if`/`emit_structured_invoke` propagate the same values with `?`.
 
 #### Evidence
 
@@ -94,6 +95,7 @@ None.
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed with correction - the `emitter.rs:192-217` entry wrapper contains no `?`, so it is a hand-paired but non-fallible block; there are five `JsEmitter::new` call sites, not four. The core claim (non-returning `with_indent`, dead error-path unwinding in the consuming dispatcher) holds.
 
 #### Evidence
 
@@ -102,9 +104,9 @@ None.
   - `js_function.rs:48-66` (an early `?` at 50-54 and 63 skips the decrement)
   - `js_function.rs:327-334`, `403-413`, `457-459` and `572-581`
   - `js_statement.rs:456-460`, `551-562` and `1142-1151`
-  - `emitter.rs:192-217` (four nested levels)
+- `emitter.rs:192-217` (four nested levels) also pairs `indent` by hand, although that block contains no `?` and could already use the current `with_indent`.
 - `src/backends/js/js_statement.rs:1046-1068` is the only place that restores indentation on error (`self.indent -= 2` and `-= 3` before returning). It uses explicit `match` and `if let Err` blocks instead of `?`.
-- The restoration has no effect. `lower_module(mut self)` (`emitter.rs:126`) consumes the emitter, and every error discards it. None of the four `JsEmitter::new` callers (`emitter.rs:41`, `tests/{support,symbols,emission_policy,number_runtime}.rs`) reuses an emitter after an error.
+- The restoration has no effect. `lower_module(mut self)` (`emitter.rs:126`) consumes the emitter, and every error discards it. None of the five `JsEmitter::new` call sites (`emitter.rs:41`, `tests/{support,symbols,emission_policy,number_runtime}.rs`) reuses an emitter after an error.
 
 #### Counter-explanation tested
 
@@ -138,6 +140,7 @@ None.
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - `lower_module` inlines the 50-line start invocation and repeats the `function_name_by_id` lookup with its own message instead of the checked `function_name` in `lookups.rs:19-32`.
 
 #### Evidence
 
@@ -177,6 +180,7 @@ AUD-0030-F02 (the inline wrapper is one of the hand-indented blocks).
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - after `i32::try_from` succeeds, `FixedScalarValue::signed(I32, ..)` (`crates/moth-lexical/src/numeric/fixed_scalar.rs:164`) and `fixed_literal` for an exact I32 carrier cannot fail, so two of the three identical error arms are unreachable.
 
 #### Evidence
 
@@ -230,3 +234,10 @@ None.
 - Static inspection only. No `cargo clippy`, `rustfmt` or test run.
 - `runtime/**`, `package_bindings/**`, `numeric_carrier.rs` and `tests/**` are excluded by assignment.
 - `RouteConstruct` lowering (Wire/Route) was excluded under the syntax-migration exclusion.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened every cited location in `js_function.rs`, `js_statement.rs`, `emitter.rs`, `output.rs`, `lookups.rs`, `js_expr.rs` and `numeric_carrier.rs`, plus `FixedScalarValue::signed` in `crates/moth-lexical`; grepped `src/backends/js/tests` for emitter construction and indentation use; checked bug reports, open findings and active plans for overlap.
+- Result: 3 confirmed (F01, F03, F04), 1 confirmed with correction (F02), 0 rejected.
+- Limitation: static verification only. No builds, clippy or tests were run.

@@ -52,6 +52,7 @@ Context read but not audited:
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `lower_expression_for_use` routes three of four contexts to `lower_concrete_value`, `lower_moth_return_value` repeats its arms verbatim, and grep finds only the cited callers.
 
 #### Evidence
 
@@ -99,6 +100,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - every `assign_unique_identifier` input comes from `build_symbol_raw` (`b_`/`moth_` prefixes), `sanitize_identifier` never returns an empty string and already forces a valid first character, and the cited test asserts the unprefixed `moth_for_fn0`.
 
 #### Evidence
 
@@ -140,6 +142,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the map-use and cast-policy walkers enumerate identical per-variant operand sets (differing only at `MapOp`/`CastOp` leaves) and HIR offers no statement or terminator operand visitor.
 
 #### Evidence
 
@@ -184,6 +187,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the three helper-call renderings are duplicated at the cited lines and the `"binary-float validation"` versus `"ValidateFloat"` label drift is present.
 
 #### Evidence
 
@@ -225,6 +229,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `current_function` is read only by the two return terminators, each re-scans `hir.functions` with divergent `compiler_bug!` text, and the caller already holds `emission.function: &'hir HirFunction`.
 
 #### Evidence
 
@@ -264,6 +269,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `escape_js_char` repeats `escape_js_string`'s match arms exactly and has one caller at `js_expr.rs:70`.
 
 #### Evidence
 
@@ -315,3 +321,10 @@ None.
 - `runtime/**`, `package_bindings/**`, `numeric_carrier.rs` and `tests/**` are excluded by assignment. `numeric_carrier.rs` was read only for signatures.
 - `RouteConstruct` lowering (Wire/Route) was excluded under the syntax-migration exclusion.
 - F03's proposed HIR-owned visitor would also touch `src/backends/backend_feature_validation.rs`, which is outside this area. That file's copy was read only as comparison evidence.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened every cited `path:line` in `value_use.rs`, `js_expr.rs`, `js_statement.rs`, `js_function.rs`, `emitter.rs`, `symbols.rs`, `identifiers.rs` and `backend_feature_validation.rs`; grepped `src`, `crates` and `xtask` (including `src/backends/js/tests`) for every claimed caller; checked `docs/bug-reports.md`, the open-findings index, closed reports and active plans for overlap.
+- Result: 6 confirmed (F01-F06), 0 corrected, 0 rejected.
+- Limitation: static verification only. No builds, tests or emitted-output diffs were run, so byte-identical-output claims remain reading-based.
