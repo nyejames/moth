@@ -332,7 +332,7 @@ AUD-0041-F01.
 
 #### Evidence
 
-- `src/projects/check.rs:270-272` (`normalize_entry_path`), `src/projects/boracle.rs:70` and `src/benchmarking/frontend.rs:631` each apply `if path.trim().is_empty() { "." } else { path }` immediately before `check_if_valid_path` (`src/build_system/path_validation.rs:8-27`).
+- `src/projects/check.rs:270-272` (`normalize_entry_path`), `src/projects/boracle.rs:70` and `src/benchmarking/frontend.rs:631` each apply `if path.trim().is_empty() { "." } else { path }` immediately before `check_if_valid_path` (`src/build_system/path_validation.rs:11-30`).
 - `build_project` (`src/build_system/build.rs:2118`) calls `check_if_valid_path` without this defaulting. `src/projects/dev_server/server.rs:195-204` substitutes `current_dir()` instead.
 
 #### Counter-explanation tested
