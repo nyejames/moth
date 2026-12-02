@@ -50,6 +50,7 @@ Context read but not audited:
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `validate_wasm_unsupported_shapes` records every reachable `VariantConstruct` (`backend_feature_validation.rs:1366-1377`) and the only exempt assertion carriers never reach `lower_expression`, so the I64 tag arm at `expr.rs:144-158` has no validated caller.
 
 #### Evidence
 
@@ -90,6 +91,7 @@ None.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `validate_terminator` (`hir/validation/blocks.rs:748-806`) enforces target existence, destination-in-target-block, no duplicates and equal types, and `validate_hir_module` runs unconditionally at the end of HIR construction.
 
 #### Evidence
 
@@ -135,6 +137,7 @@ AUD-0033-F08 (the target-block scan is one of three block lookups).
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed with correction - two unit tests (not one) observe the failure (`lowering_tests.rs:2913` and `:3427`); `ExternalWasmLowering::HostFunction` is never constructed, `WasmHostFunction` has only `AssertionFailed`, and the HTML builder is the sole Wasm lowering path after `validate_hir_external_package_support`.
 
 #### Evidence
 
@@ -142,7 +145,7 @@ AUD-0033-F08 (the target-block scan is one of three block lookups).
 - Its callers are therefore fail-only: the pre-scan in `register_required_host_imports` (`imports.rs:28-37`) and `resolve_host_call_import` (`imports.rs:54-70`), reached from `lower_call_callee`'s `CallTarget::External` arm (`stmt.rs:233-237`).
 - `WasmHostFunction` has a single variant, `AssertionFailed` (`src/backends/wasm/runtime/imports.rs:4-6`), so there is no external mapping to return.
 - `validate_hir_external_package_support` (`src/backends/external_package_validation.rs:39-77`) rejects any reachable external call without `lowerings.wasm`. `ExternalWasmLowering` (`src/compiler_frontend/external_packages/definitions.rs:82-86`, marked placeholder) is never constructed outside its definition. The HTML builder runs this validation for the module and every linked module before lowering (`html_project_builder.rs:576-601`, `627-645`), and production uses `Selected` lowering of reachable blocks only (`src/projects/html_project/wasm/request.rs:47`).
-- The only observer is the unvalidated unit test near `lowering_tests.rs:3460-3500`, which asserts the error text.
+- The only observers are two unvalidated unit tests that assert the failure: `rejects_unsupported_host_call_with_diagnostic` (`lowering_tests.rs:2913-2969`) and `io_console_functions_are_unsupported_in_wasm` (`lowering_tests.rs:3427-3500`).
 
 #### Counter-explanation tested
 
@@ -176,6 +179,7 @@ None.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the six inline destination-resolve-and-carrier-check copies and the operand carrier checks are present at the cited lines with the same failure lane.
 
 #### Evidence
 
@@ -221,6 +225,7 @@ AUD-0033-F05, AUD-0033-F06.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the three Binary16 `compiler_bug!` carrier matches, the two total matches, the two tuple patterns in `expr.rs` and the private `float_carrier` in `lir/instructions.rs:75-84` all restate the `lower_type_to_abi` table.
 
 #### Evidence
 
@@ -264,6 +269,7 @@ AUD-0033-F04.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `alloc_block` inserts the same push index into `block_map` and `block_index_by_id`, `alloc_local` mirrors `lir_function.locals` in `local_type_by_id`/`next_local_id`, and no other code in the area pushes to those vectors.
 
 #### Evidence
 
@@ -304,6 +310,7 @@ AUD-0033-F04.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `prefer_move` is set true only for `Load`, read only by `lower_assignment`, and emission handles `Copy` and `Move` identically (`emit/instructions.rs:74`); no other LIR consumer matches `Move`.
 
 #### Evidence
 
@@ -343,6 +350,7 @@ None.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - block lookup by linear scan exists three times (`function.rs:243-260`, `exports.rs:85-94`, `terminator.rs:166-176`) and `collect_local_type_map` runs twice per function (`function.rs:66-70` and `:127`).
 
 #### Evidence
 
@@ -382,10 +390,11 @@ AUD-0033-F02.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed with correction - the predicate is duplicated as described, but `support.rs` is scoped to numeric capability predicates, so the fix either widens that module's stated scope or uses another shared owner.
 
 #### Evidence
 
-`expr.rs:229-246` and `is_empty_string_collection` (`expr.rs:1014-1038`) decide whether a collection literal lowers or hits `compiler_bug!`. `backend_feature_validation.rs:1385-1394` computes the same predicate inline to decide `NonEmptyCollections`. `src/backends/wasm/support.rs:1-11` exists to give such capability predicates one owner shared by validation and lowering, and states the drift risk.
+`expr.rs:229-246` and `is_empty_string_collection` (`expr.rs:1014-1038`) decide whether a collection literal lowers or hits `compiler_bug!`. `backend_feature_validation.rs:1385-1394` computes the same predicate inline to decide `NonEmptyCollections`. `src/backends/wasm/support.rs:1-11` exists to give HTML-Wasm numeric capability predicates one owner shared by validation and lowering, and states the drift risk. Its header scopes it to numeric predicates, so hosting this collection predicate widens that scope.
 
 #### Counter-explanation tested
 
@@ -433,3 +442,10 @@ None.
 - `HirExpressionKind::RouteConstruct` handling (`expr.rs:161-164`) is Wire/Route-only and excluded by the sweep's syntax-migration rule.
 - Flat-block shape (`alloc_block` placeholder terminators, `Jump`/`Branch`) and `collect_reachable_blocks` local discovery are planned Phase 6/10 removals and were not judged as redundancy.
 - No builds, tests or probes ran. Dead-path claims (F01, F03) rest on validator and builder ordering read at this revision.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened every cited location in `hir_to_lir/{expr,stmt,terminator,imports,context,function,exports}.rs`, `lir/instructions.rs`, `emit/instructions.rs`, `support.rs`, `backend_feature_validation.rs`, `external_package_validation.rs`, `external_packages/definitions.rs`, `hir/validation/blocks.rs` and `hir_builder.rs`; grepped `src` for `prefer_move`, `WasmLirStmt::Move`, `ExternalWasmLowering`, `validate_hir_external_package_support` and the Wasm lowering entry points; checked the queued Wasm plan, bug reports and open findings.
+- Result: 7 confirmed (F01, F02, F04, F05, F06, F07, F08), 2 confirmed with correction (F03: observing tests; F09: `support.rs` scope), 0 rejected.
+- Limitation: static verification only. No builds, tests or Wasm emission were run.

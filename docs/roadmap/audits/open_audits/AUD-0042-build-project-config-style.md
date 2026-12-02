@@ -39,6 +39,7 @@ Read as caller or context evidence (not audited): `src/build_system/output/{writ
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - `build.rs` is 2351 lines with link assembly and command orchestration as separable halves that share only `ProjectCompilation`.
 
 #### Evidence
 
@@ -78,6 +79,7 @@ AUD-0042-F02, AUD-0041-F01.
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - `from_successful_boundaries` runs about 300 lines and assigns generated names through a closure that mutably captures `all_generated_function_names` (`build.rs:349-364`).
 
 #### Evidence
 
@@ -117,6 +119,7 @@ AUD-0041-F01, AUD-0042-F01.
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - `SyntheticProjectContextPlan` is a four-tuple alias (`build.rs:1125-1130`) destructured positionally at `1017-1026` beside the named `FacadeRootPlan`.
 
 #### Evidence
 
@@ -156,6 +159,7 @@ None.
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - `boundary_module_at` mixes `?` and `compiler_bug!` while callers `.expect` it at `297-298` and `637-638` and propagate it at `1030`, `1057` and `1278`.
 
 #### Evidence
 
@@ -195,6 +199,7 @@ None.
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - `discovery_stops` is assigned before six returns and missed on the missing-output-settings return (`build.rs:2229-2235`), and the reports match is repeated three times.
 
 #### Evidence
 
@@ -234,6 +239,7 @@ AUD-0041-F05.
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - three of `utils.rs`'s four helpers are used only by `output/` (plus `file_error` in `html_project/path_policy.rs`), and `mod.rs` has no child map and a misleading "Public Modules" banner.
 
 #### Evidence
 
@@ -273,6 +279,7 @@ None.
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - after the guard at `project_config.rs:134`, the `is_dir()` tests at `163`, `204`, `573` and `600` are always true in production, and `validate_directory_output_settings_if_needed` has one caller.
 
 #### Evidence
 
@@ -312,6 +319,7 @@ None.
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - `GeneratedFunctionIdentity`, `PublicDeclarationRecord` and even `CompilerStage` are imported yet qualified inline at the cited lines, and the symbol-map type is spelled out about a dozen times.
 
 #### Evidence
 
@@ -365,3 +373,10 @@ AUD-0042-F01.
 - Const-execution limit application in `validation.rs` was excluded from findings by the sweep's const exclusion.
 - Test files (`validation_tests.rs`, `src/build_system/tests/**`) and `test_support.rs` were read only as caller evidence.
 - `src/projects/settings.rs` (`Config`) is outside the area.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Re-checked: the cited functions, types and lines in `build.rs`, `project_config.rs`, `utils.rs`, `mod.rs`, `validation.rs` and `resource_unions.rs`, and every `utils` import, against the style guide sections each finding cites.
+- Result: 8 confirmed, 0 corrected, 0 rejected. All eight remain open candidates.
+- Static verification only: cited lines were re-read and callers checked by repository-wide `grep` over `src`, `crates`, `xtask` and tests; no builds, tests or lints were run, so reachability and equivalence claims remain unexecuted.

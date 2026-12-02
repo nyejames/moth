@@ -51,6 +51,7 @@ Producer and consumer context read but not audited:
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the HTML request builder uses `..WasmBackendRequest::default()`, the eight flags are set only by two test fixtures, and no code reads the four emit-level texts or `lir_text`/`runtime_layout_text`; the queued Wasm plan does not own this plumbing.
 
 #### Evidence
 
@@ -93,6 +94,7 @@ AUD-0035-F02 (same request object), AUD-0036-F01 (comments describing this plumb
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - no producer sets any `WasmTargetFeatures` field, three are rejected when true and two are read only by the debug dump; plan Phase 11A explicitly rejects a second backend feature registry.
 
 #### Evidence
 
@@ -134,6 +136,7 @@ AUD-0035-F01.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed with correction - the append bodies at `helpers.rs:212-325` and `:327-445` differ only in the handle load and local constants, and the layout offsets are restated as described; added that plan Phase 6 ("Generate runtime helper functions through structured Wasm LIR") will rewrite these helper bodies, so the consolidation should be sequenced with or folded into that phase, while the single-owner layout offsets remain a valid requirement.
 
 #### Evidence
 
@@ -171,8 +174,9 @@ AUD-0035-F07 (helper-index lookup duplication).
 
 ### AUD-0035-F04: Emission reconstructs each function's entry block that HIR already owns
 
-- State: `candidate`
+- State: `rejected`
 - Kind: `redundancy`
+- Verification: rejected (2026-12, independent verifier) - `determine_entry_block` is called only from `emit_lir_function`'s dispatcher-loop prologue (`emit/functions.rs:62-75`) over the flat `WasmLirBlock` model, and both "dispatcher-loop emission code" and the "`WasmLirBlock` flat block model" are listed under `Old owners and paths to remove` in the queued Wasm plan (Phase 6/10), which this report's own baseline says it does not re-file. Adding a LIR entry field now would be throwaway work, because a structured body-tree LIR has no entry-block id. The possible wrong-entry fallback for a loop-header entry block is a correctness lead for `docs/bug-reports.md`, not a Redundancy finding.
 
 #### Evidence
 
@@ -211,6 +215,7 @@ AUD-0033 (producer side, `hir_to_lir`).
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `RetainHandle`, `ConstStaticPtr`, `ConstLength`, `WasmLocalRole::StaticPtr` and `Length` have no production producer (only a hand-built emit test constructs the two `Const*` variants) and no plan or doc names them.
 
 #### Evidence
 
@@ -251,6 +256,7 @@ AUD-0036-F02 (dead-code justification comments).
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - every `WasmMemoryPlan` in `src` is `Default`, `max_pages` is always `None` so the `sections.rs:153-160` check cannot fire, and `heap_base_strategy` is read only by the two debug dumps.
 
 #### Evidence
 
@@ -289,6 +295,7 @@ AUD-0035-F01 (debug dumps are the only readers of `heap_base_strategy`).
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `exports.rs:100-110` and `instructions.rs:1654-1666` are identical, `checked_float.rs:10` already imports the `pub(super)` copy, and the inline lookups in `helpers.rs` and `float_format.rs` carry their own messages.
 
 #### Evidence
 
@@ -327,6 +334,7 @@ AUD-0035-F03.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `Copy` and `Move` share one emitter arm (`emit/instructions.rs:74-79`), no other LIR consumer distinguishes them, and the only producer is the `prefer_move` hint from AUD-0033-F07 (fix together; not a separate root cause).
 
 #### Evidence
 
@@ -381,3 +389,11 @@ AUD-0033-F07 (producer hint, fix together). AUD-0035-F05 (same reserved-ownershi
 - The ported numerical algorithm bodies in `float_format.rs` (Ryu f32/f64 and rounding, roughly lines 305-1490 and 1600-1890, plus the renderers from 2235 to the end), `float_power.rs` (lines 80-1206), `float_remainder.rs` (lines 50-270) and `binary16.rs` (lines 60-293) were not line-audited for internal duplication. Coverage is therefore `partial`.
 - `hir_to_lir/**` and the test modules were read only as producer and caller evidence.
 - No performance is claimed for F01's unconditional debug-string construction: it is unmeasured structural cleanup.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened every cited location in `request.rs`, `result.rs`, `debug.rs`, `backend.rs`, `lir/{instructions,types,function,module}.rs`, `runtime/memory.rs`, `emit/{functions,helpers,exports,instructions,sections,module,float_format,checked_float}.rs` and `projects/html_project/wasm/{request,artifacts}.rs`; grepped `src`, `crates`, `xtask` and `docs` for each debug flag and output, each reserved variant and role, `WasmMemoryPlan` fields and `helper_index`; read the queued Wasm plan Phases 6-11 and `Old owners and paths to remove`; checked bug reports and open findings.
+- Result: 6 confirmed (F01, F02, F05, F06, F07, F08), 1 confirmed with correction (F03: Phase 6 helper-generation overlap), 1 rejected (F04: plan-owned dispatcher-loop and flat-block code).
+- Open findings remain, so the report stays in `open_audits/`.
+- Limitation: static verification only. No builds, tests or Wasm emission were run, and the partial-coverage ported algorithm bodies were not re-read.

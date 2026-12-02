@@ -44,6 +44,7 @@ Context read but not audited: `src/backends/wasm/backend.rs`, `src/backends/wasm
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed (2026-12, independent verifier) - the `Eq` and `Ne` arms (`expr.rs:648-711`) differ only in three variant names, and the ordered arm re-matches `op` with an impossible `_ => compiler_bug!` arm while `scalar_comparison_op` already maps the same family.
 
 #### Evidence
 
@@ -85,6 +86,7 @@ None.
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed (2026-12, independent verifier) - `lower_expression` spans `expr.rs:37-308` with the 84-line `FixedScalar` decoder inlined at `47-130`, while the cast arm already delegates to named helpers.
 
 #### Evidence
 
@@ -122,6 +124,7 @@ AUD-0033-F01 (variant arm), AUD-0033-F07 (`prefer_move`).
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed (2026-12, independent verifier) - `synthesize_export_wrappers` performs resolution, F16 canonicalisation and assembly in one loop body and mints local ids by hand three times.
 
 #### Evidence
 
@@ -159,6 +162,7 @@ AUD-0033-F08 (entry-block and parameter-type lookups in this function).
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed (2026-12, independent verifier) - `block_by_id_or_error` ties its result to `&WasmLirLoweringContext` although `hir_module` is a `&'a HirModule` copied out elsewhere, so the per-block clone at `function.rs:76-80` and the function clones at `module.rs:86-91` are avoidable borrows.
 
 #### Evidence
 
@@ -197,6 +201,7 @@ AUD-0033-F08.
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed (2026-12, independent verifier) - `stmt.rs:152-167` repacks named `RangeCandidate` fields into same-typed positional arrays that four functions destructure by position.
 
 #### Evidence
 
@@ -234,10 +239,11 @@ None.
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed with correction - the listed sites number thirteen, not twelve; the style guide's `Imports` rule is explicit and `TypeId` is already imported at `expr.rs:16`.
 
 #### Evidence
 
-Twelve inline crate paths in signatures and bodies:
+Thirteen inline crate paths in signatures and bodies:
 
 - `context.rs:123` (`WasmFunctionLinkage::Internal`)
 - `module.rs:28` (`WasmLirModule` return type)
@@ -291,3 +297,10 @@ None.
 - `RouteConstruct` handling (`expr.rs:161-164`) is Wire/Route-only and excluded by the sweep's syntax-migration rule.
 - Flat-block allocation and `Jump`/`Branch` terminators (plan Phase 6) and the `AllFunctions` path (plan Phase 10) were read for context but not judged.
 - Duplicated ownership, dead paths and parallel state are filed under AUD-0033 rather than here.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened every cited location in `hir_to_lir/{expr,stmt,exports,function,module,context,terminator}.rs` and the style guide `Imports` rule; checked the borrow lifetimes behind F04, the queued Wasm plan, bug reports and open findings.
+- Result: 5 confirmed (F01-F05), 1 confirmed with correction (F06: site count), 0 rejected.
+- Limitation: static verification only. No builds, clippy or tests were run.

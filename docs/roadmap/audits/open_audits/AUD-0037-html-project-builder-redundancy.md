@@ -53,6 +53,7 @@ Read as callee or caller context, not audited:
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - every builder output (page, Wasm companions, compiled artefacts, runtime modules via the same `runtime_module_output_path`) is reserved in `HtmlResourceOutputPlan` under `OutputPathIdentity` before `emit_planned_resource_outputs` runs, so its exact-`PathBuf` re-check (`html_project_builder.rs:781-806`) cannot fire in production and its only exercising test builds an unreserved `output_paths` state.
 
 #### Evidence
 
@@ -107,6 +108,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed with correction (2026-12, independent verifier) - the projection and the mixed `module.executable` / `compile_input` reads in `js_path.rs:148`, `170` are as described; corrected the test evidence, since `tests/js_path_tests.rs` never constructs `HtmlModuleCompileInput` (only `wasm/tests/artifacts_tests.rs:41` and `:157` do).
 
 #### Evidence
 
@@ -116,7 +118,7 @@ None.
 - `HtmlJsCompileInput` (`js_path.rs:97-125`) re-carries `module`, `external_imports`, `linked_modules` and all four name maps from `ProjectEntry` one-to-one, plus `compile_input`, `route` and `structural_url_renderer`.
 - `route` and `structural_url_renderer` sit in the context, then travel beside `compile_input` to both paths (`html_project_builder.rs:714-735`).
 
-The JS path therefore reads one module through two routes. It takes `hir_module`, `type_environment`, `reachability` and `numeric_proofs` from `compile_input` but `resource_table` and `path_table` from `module.executable` (`js_path.rs:147-148`, `js_path.rs:164-171`), although `compile_input.resource_table` and `compile_input.path_table` hold the same values. Tests do not need the projection either: both `wasm/tests/artifacts_tests.rs:41-63` and `tests/js_path_tests.rs` build it from a real `Module`.
+The JS path therefore reads one module through two routes. It takes `hir_module`, `type_environment`, `reachability` and `numeric_proofs` from `compile_input` but `resource_table` and `path_table` from `module.executable` (`js_path.rs:147-148`, `js_path.rs:164-171`), although `compile_input.resource_table` and `compile_input.path_table` hold the same values. Tests do not need the projection either: its only test constructors, `wasm/tests/artifacts_tests.rs:41-63` and `:157`, build it from a real `Module`. `tests/js_path_tests.rs` does not construct it.
 
 #### Counter-explanation tested
 
@@ -154,6 +156,7 @@ AUD-0038-F03 (the inline fully qualified name-map types in `HtmlJsCompileInput` 
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed with correction (2026-12, independent verifier) - `plan_wasm_output_from_route` is the only constructor, always returns `Some`, is called twice per Wasm entry (`html_project_builder.rs:227`, `wasm/artifacts.rs:112`) and forces the `expect` at `wasm/artifacts.rs:188-191`; corrected the fix scope, because `tests/output_plan_tests.rs` has no Wasm-plan test today, so Wasm placement is pinned only by `wasm::tests::artifacts_tests`.
 
 #### Evidence
 
@@ -182,7 +185,7 @@ Non-authorising. Make the three paths non-optional, drop the empty-base branch a
 
 #### Fix scope and preserved invariants
 
-`output_plan.rs`, `html_project_builder.rs`, `wasm/artifacts.rs` and `tests/output_plan_tests.rs`. Preserve exact output paths for root and nested routes in both build modes.
+`output_plan.rs`, `html_project_builder.rs` and `wasm/artifacts.rs`. `tests/output_plan_tests.rs` currently has no `plan_wasm_output_from_route` test, so root and nested Wasm placement is pinned only by `wasm::tests::artifacts_tests`. Preserve exact output paths for root and nested routes in both build modes.
 
 #### Required validation
 
@@ -196,6 +199,7 @@ AUD-0037-F04 (the same Wasm result handoff).
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `CompiledHtmlWasmModule::debug` has no reader besides the `let _debug` binding at `html_project_builder.rs:880`; the toggles print inside `compile_html_module_wasm` before the field is set.
 
 #### Evidence
 
@@ -236,6 +240,7 @@ AUD-0037-F03.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the seven names are listed at `html_project_builder.rs:444-452` and matched as literals in `html_slot_plan.rs:82-136`, with unmatched names reaching the internal failure at `:137-145`; low impact as stated.
 
 #### Evidence
 
@@ -292,3 +297,10 @@ None.
 - Static inspection only. No deletion was compiled and no tests were run.
 - Subdirectories `moth_template/`, `external_js/`, `wasm/` and `binding_packages/` were read only where they are direct callees. F03 and F04 name fixes that touch `wasm/artifacts.rs` because the root cause crosses that boundary.
 - No syntax-migration or const-execution code is in this area. `html_slot_plan.rs` consumes folded-value pieces, which are stable semantics, so nothing was excluded.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Re-checked: every cited location in `html_project_builder.rs`, `resource_output_plan.rs`, `compile_input.rs`, `js_path.rs`, `output_plan.rs`, `html_slot_plan.rs`, `diagnostics.rs`, and the callees `wasm/artifacts.rs` and `external_js/runtime_glue/{paths,runtime_modules}.rs`; test callers of `emit_planned_resource_outputs`, `HtmlModuleCompileInput` and `plan_wasm_output_from_route`; active plans (Wasm, runtime title, contextual constants) for overlap; `docs/bug-reports.md` and earlier audits for duplicates.
+- Result: 3 confirmed (F01, F04, F05), 2 confirmed with correction (F02, F03), 0 rejected. All five remain open candidates.
+- Static verification only: cited lines were re-read and callers checked by repository-wide `grep` over `src`, `crates`, `xtask` and tests; no builds, tests or lints were run, so reachability and equivalence claims remain unexecuted.

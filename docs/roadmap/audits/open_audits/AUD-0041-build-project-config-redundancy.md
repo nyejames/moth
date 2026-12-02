@@ -52,6 +52,7 @@ Read as caller or context evidence (not audited):
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the entry walk at `build.rs:424-504` and `collect_facade_reachability` at `1259-1360` share worklist, owner maps, the three resolve-and-enqueue blocks and failure lane; the only semantic difference is the facade project-context rejection at `1283-1288`.
 
 #### Evidence
 
@@ -93,6 +94,7 @@ AUD-0041-F07 (owner maps rebuilt for the same walk). AUD-0042-F02 (style of the 
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - config compiler failures freeze early through `finalize_compiler_diagnostic_failure` while every other config failure freezes in `BootstrapFailure::into_diagnostic_reports`, and the two disagree on a source-owner finish failure (`project_config.rs:66-77` drops the diagnosed batch, `build.rs:1808-1812` keeps it).
 
 #### Evidence
 
@@ -133,6 +135,7 @@ AUD-0041-F05 (the same freeze sequence duplicated for output failures).
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `apply_defaults_without_config` re-applies the single-owner, omitted-default and missing-required rules of `validate_and_apply_config_declarations` with an interleaved diagnostic order.
 
 #### Evidence
 
@@ -172,6 +175,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `is_retired_flat_config_key` rejects helper names that `build-system-design.md` (`Self-contained @config.moth`) allows as private helpers, the `entry_root` arm exists only under the `Preserve` project schema, and no plan owns either as a named migration bridge.
 
 #### Evidence
 
@@ -213,6 +217,7 @@ None. Depends on triage of the project record open/closed conflict lead.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the `Err` arm of `finish_output` (`build.rs:1947-1961`) performs the same discard, append, attach and freeze steps as `finalize_backend_failure`; `BuildResult` has no `Drop` impl blocking the partial move.
 
 #### Evidence
 
@@ -251,11 +256,12 @@ AUD-0041-F02.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed with correction (2026-12, independent verifier) - `validate_value`, `push_shape_failure` and `config_diagnostic` forward as described; corrected the doc attribution, since the "span-aware twin" wording is on `push_spanned_shape_failure` (`validation.rs:699`), not on `push_shape_failure`.
 
 #### Evidence
 
 - `validate_value` (`src/build_system/project_config/validation.rs:723-732`) only calls `validate_value_with_span(..., None)`. It has one production caller (`validate_field_default`, 1050) and one test caller (`tests/validation_tests.rs:179`).
-- `push_shape_failure` (`validation.rs:1073-1084`) is `push_spanned_shape_failure(..., None)` (`703-715` computes `field_span.or(diagnostics.span)`). Its own doc calls the other the "span-aware twin". It has one production caller (1065) and one test caller (`tests/validation_tests.rs:184`).
+- `push_shape_failure` (`validation.rs:1073-1084`) is `push_spanned_shape_failure(..., None)` (`703-715` computes `field_span.or(diagnostics.span)`). The doc on `push_spanned_shape_failure` (`validation.rs:699`) calls itself the "span-aware twin" of this helper. It has one production caller (1065) and one test caller (`tests/validation_tests.rs:184`).
 - `config_diagnostic` (`validation.rs:1314-1320`) forwards its three arguments unchanged to `project_config::invalid_config_reason`, while the same file also calls `project_config::invalid_config_reason` directly (1533, 1562). So readers meet two names for one constructor.
 
 #### Counter-explanation tested
@@ -290,6 +296,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `build_execution_owner_maps` runs in construction (`build.rs:301`) and again in `selected_export_call_sources` (`:1617`) over the same retained boundaries; no speedup is claimed.
 
 #### Evidence
 
@@ -329,6 +336,7 @@ AUD-0041-F01.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the identical empty-path defaulting sits at `check.rs:270-272`, `boracle.rs:70` and `benchmarking/frontend.rs:631`, while `build_project` and the dev server diverge.
 
 #### Evidence
 
@@ -384,3 +392,10 @@ None.
 - `src/build_system/test_support.rs` and `src/build_system/project_config/tests/validation_tests.rs` were used as caller evidence only and not audited for redundancy.
 - `src/projects/settings.rs` (`Config`, `BuilderSettings`) is outside the area and was not audited, though config application writes to it.
 - MON grammar and `crates/moth-mon` are excluded. No MON-reading path was found in this area.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Re-checked: the cited ranges in `build.rs`, `project_config.rs` and `project_config/validation.rs`; the three empty-path callers, `builder_surface/definition.rs` project schema and the `config_plain_*` cases; failure-enum variant producers and consumers by repository search; `build-system-design.md` (`Project bootstrap`, `Project record`) and `project-config.mtf` for F04; `docs/bug-reports.md` and the roadmap for duplicates or owning plans (none).
+- Result: 7 confirmed (F01, F02, F03, F04, F05, F07, F08), 1 confirmed with correction (F06), 0 rejected. All eight remain open candidates.
+- Static verification only: cited lines were re-read and callers checked by repository-wide `grep` over `src`, `crates`, `xtask` and tests; no builds, tests or lints were run, so reachability and equivalence claims remain unexecuted.

@@ -48,6 +48,7 @@ Context read but not audited: `src/compiler_frontend/ast/templates/styles/escape
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed with correction (2026-12, independent verifier) - `last_build_messages_summary` has one production write (`build_loop.rs:567`) and no production reader (`state` is a private module); corrected the caller claim, since `format_compiler_messages` also has a direct test caller (`tests/error_page_tests.rs:65`) that the fix must rehome.
 
 #### Evidence
 
@@ -56,7 +57,7 @@ Context read but not audited: `src/compiler_frontend/ast/templates/styles/escape
 - Production computes the value on every cycle solely to store it:
   - `format_warning_titles` (`build_loop.rs:343-349`) has one caller, `build_loop.rs:498`.
   - The four-way `match` building `diagnostics_summary` (`build_loop.rs:496-513`).
-  - The failure branch calls `error_page::format_compiler_messages` and appends the stop line (`build_loop.rs:524-528`). `format_compiler_messages` (`error_page.rs:193-202`) has no other caller.
+  - The failure branch calls `error_page::format_compiler_messages` and appends the stop line (`build_loop.rs:524-528`). `format_compiler_messages` (`error_page.rs:193-202`) has no other production caller. Its direct test in `tests/error_page_tests.rs:65` would move or go with it.
   - The compiler-bug branch threads `details` into the same tuple slot (`build_loop.rs:545-556`).
 - The terminal output a user sees comes from separate code: `print_diagnostic_reports` and the stop line in `server.rs:71-92` and `build_loop.rs:624-651`.
 
@@ -92,6 +93,7 @@ AUD-0039-F07 (duplicated cycle reporting in the same function family).
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the two watcher predicates differ only in the final-component flag source, and `relative_path_has_hidden_component` re-spells the `_` rule owned by `path_normalization.rs:13-37`.
 
 #### Evidence
 
@@ -132,6 +134,7 @@ AUD-0040-F01 (the doc comment on `path_enters_hidden_directory` is false).
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `error_page::escape_html` performs the same five replacements as `push_escaped_html_text`, which `document_shell.rs:9` already imports from the projects layer.
 
 #### Evidence
 
@@ -172,13 +175,14 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed with correction (2026-12, independent verifier) - capture already proves containment and file-ness and `parse_native_relative_path` already rejects the lexical cases, so `is_known_entry` adds only the `.html` test plus a live-disk re-read; corrected the test claim, since `is_known_entry` has direct tests (`tests/static_files_tests.rs:51`, `62`, `113`) that the fix must rehome.
 
 #### Evidence
 
 - `src/projects/dev_server/build_loop.rs:771-858` `capture_served_artifacts` publishes only keys whose canonical file or symlink target lies inside the canonical output root.
 - `src/projects/dev_server/static_files.rs:96-114` `validated_html_entries` maps each captured key through `parse_native_relative_path(..).portable_spelling()`. That function (`src/build_system/output/output_path.rs:225-249`, `91-122`, `186-193`) already rejects empty strings, empty, `.` and `..` segments, backslashes and control characters including NUL.
 - It then calls `is_known_entry` (`static_files.rs:73-94`) on the result. `is_known_entry` repeats the same lexical rejections (`'\\'`, `'\0'`, empty, `.` and `..` segments), rebuilds the path, canonicalises the output root again for every key, canonicalises the page and checks `page.is_file()` on disk.
-- `is_known_entry` is `pub` but has one caller (`static_files.rs:110`) and no direct test references.
+- `is_known_entry` is `pub` but has one production caller (`static_files.rs:110`). Its direct tests (`tests/static_files_tests.rs:51`, `62`, `113`) would need rehoming onto `validated_html_entries`.
 - The only check `is_known_entry` adds that the capture and `parse_native_relative_path` have not already established is the `.html` extension test.
 
 #### Counter-explanation tested
@@ -213,6 +217,7 @@ The bug-report entry `Dev server snapshot containment checks and reads symlink t
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed with correction (2026-12, independent verifier) - the limits and titles are spelled separately in `http.rs:28`, `465-487`, `510-514` and `dev_client.rs:53-57`, `107-119`; corrected the test-link wording, since tests pin each side with its own values but no test links the two.
 
 #### Evidence
 
@@ -227,7 +232,7 @@ The server must validate untrusted input independently, so a client-side bound c
 
 #### Violated contract or cost
 
-One protocol fact has two unconnected owners. A change requires coordinated edits across a Rust constant table and an embedded JavaScript string, with no compiler or test link between them unless a test pins both.
+One protocol fact has two unconnected owners. A change requires coordinated edits across a Rust constant table and an embedded JavaScript string, with no compiler or test link between them. Tests pin each side separately (`tests/dev_client_tests.rs:175-179` and the title checks at `127` and `153` for the client, `tests/runtime_report_tests.rs:471-487`, `519` and `695-699` for the server), but none ties one side's value to the other's.
 
 #### Root owner
 
@@ -253,6 +258,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed with correction (2026-12, independent verifier) - the duplicated fallback page, duplicated HTML predicate, unreachable redirect arm, constant redirect status and unreachable route-helper branches are as described (an all-slash path other than `/` fails `decode_request_path` as an empty segment); corrected the `resolve_relative_path` caller lines.
 
 #### Evidence
 
@@ -268,7 +274,7 @@ In `src/projects/dev_server/static_files.rs`:
 - `page_base_from_index_alias` special-cases `"/index.html"` (`static_files.rs:370-372`), which the following `strip_suffix` plus empty check already maps to `"/"` (`static_files.rs:374-377`).
 - `page_base_from_request_path` (`static_files.rs:382-393`) handles `"/"` and an empty trimmed path. Its only caller (`static_files.rs:332`) runs after `"/"` has returned (`static_files.rs:273`). `decode_request_path` rejects any all-slash path other than `"/"` as an empty segment (`static_files.rs:178`), so both branches are unreachable.
 - `directory_url` (`static_files.rs:448-454`) is identical to `site_local_canonical_page_url(page_base, PageUrlStyle::TrailingSlash)` (`static_files.rs:426-435`).
-- `resolve_relative_path` returns `Result<PathBuf, ResolvedRequest>`, but its error is always `InvalidPath` and every caller discards it (`Err(_)`, `static_files.rs:283`, `293`, `320`, `336`, `366`, `86`). Its final `starts_with(output_dir)` check (`static_files.rs:480-483`) cannot fail after joining only `Component::Normal` parts.
+- `resolve_relative_path` returns `Result<PathBuf, ResolvedRequest>`, but its error is always `InvalidPath` and every caller discards it (`Err(_)` or `.ok()`/`let ... else`, at `static_files.rs:86`, `277`, `291`, `334` and through `resolve_request_file_path` at `366`, whose own caller at `318` discards it again). Its final `starts_with(output_dir)` check (`static_files.rs:480-483`) cannot fail after joining only `Component::Normal` parts.
 
 #### Counter-explanation tested
 
@@ -302,6 +308,7 @@ AUD-0040-F04 (missing contract on `resolve_request_with_file_exists`).
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `server.rs:71-100` and `build_loop.rs:624-659` repeat the same post-cycle sequence (frozen warnings, output warnings, stop line, timing) with different status wording.
 
 #### Evidence
 
@@ -340,6 +347,7 @@ AUD-0039-F01.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the only production read (`http.rs:699`) sits behind the failed-build HTML return, so `last_build_ok` is true there and both counters were last set together by a successful publication (`build_loop.rs:565`, `581`).
 
 #### Evidence
 
@@ -379,6 +387,7 @@ AUD-0040-F05 (the generation fields are undocumented).
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `dev_server_project_root` duplicates `resolve_dev_runtime_paths`' root rule, `canonical_output_dir` equals `canonical_if_exists`, the canonical-parent fallback repeats three times in `watch.rs`, and `dev_server_error` only forwards from `build_loop.rs` for four `server.rs` callers.
 
 #### Evidence
 
@@ -438,3 +447,10 @@ None.
 - No builds, tests or dead-code lints were run, so unreachability claims rely on reading control flow and repository-wide search.
 - Test files were read only as caller evidence. Test-side duplication was not audited.
 - The out-of-area escaper copy in `src/compiler_frontend/compiler_messages/render/dev_server.rs` is cited as context only.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Re-checked: every cited production line in `state.rs`, `build_loop.rs`, `server.rs`, `http.rs`, `static_files.rs`, `watch.rs`, `error_page.rs` and `dev_client.rs`; the canonical owners `path_normalization.rs` and `escape_html.rs`; test references for each "unused" or "no test" claim under `src/projects/dev_server/tests/`; `docs/bug-reports.md` (the symlink-containment entry does not overlap) and the roadmap for active dev-server plans (none).
+- Result: 5 confirmed (F02, F03, F07, F08, F09), 4 confirmed with correction (F01, F04, F05, F06), 0 rejected. All nine remain open candidates.
+- Static verification only: cited lines were re-read and callers checked by repository-wide `grep` over `src`, `crates`, `xtask` and tests; no builds, tests or lints were run, so reachability and equivalence claims remain unexecuted.

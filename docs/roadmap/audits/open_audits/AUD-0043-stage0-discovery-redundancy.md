@@ -59,6 +59,7 @@ Read as consumer or producer context, not audited:
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - eight sites in `source_tree_index.rs` repeat the exact body of `capture_structure_diagnostic`, the two `AliasedModuleRootFiles` builders differ only in argument ownership, and the root-marker rejection block appears twice in `discover_for_boundary`.
 
 #### Evidence
 
@@ -112,6 +113,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `DependencyPolicy` has one variant, `DependencyPolicyAction` maps one-to-one onto `StructuralProviderAction`, both `DiscoveryWalkOutcome` variants map to `None`, the entry slice only ever holds one path and `CollectedReachableInputs` copies `ReachableTraversalOutcome` field for field.
 
 #### Evidence
 
@@ -166,6 +168,7 @@ AUD-0044-F05 (stale policy wording follows this structure). F03 touches the same
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `finalize_failed_discovery` re-implements `into_failure`, three sites spell out `discovery_finalization_error`, and the `get_by_canonical_path` branch at `:53-69` is dead because every `files` entry is registered at construction and the earlier sort `expect`s it.
 
 #### Evidence
 
@@ -206,6 +209,7 @@ F02.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the two scan wrappers differ only in the preparation call, and both pass `&Some(project_path_resolver.clone())` to parameters whose only use is `.as_ref()`; `ProjectPathResolver` derives `Clone` over owned paths, maps and tables.
 
 #### Evidence
 
@@ -247,6 +251,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `unrooted_source_indices` and `stats` are stored on every index but read only by `#[cfg(test)]` accessors (`source_tree_index.rs:1417-1420`, `1435-1438`).
 
 #### Evidence
 
@@ -288,6 +293,7 @@ F07.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the serial and parallel loaders share an identical read closure and both re-sort input that is already ascending (production builds `input_index` from `enumerate`, and rayon's indexed `collect` preserves order).
 
 #### Evidence
 
@@ -328,6 +334,7 @@ AUD-0044-F02 (comments on the same threshold).
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `ClassifiedSource` has exactly `SourceRecord`'s fields and is copied field by field in `build_source_inventory`; the report already marks the `SourceInventory` part as weak.
 
 #### Evidence
 
@@ -381,3 +388,10 @@ F05.
 - Inline `#[cfg(test)]` modules and the `src/build_system/tests/**` files were read only as caller evidence and not audited.
 - Retained dependency-path and clause-kind shapes may change under the planned syntax migration. No finding depends on syntax-shape handling.
 - `source_preparation.rs`, `module_inventory.rs` and `project_structure_diagnostics.rs` belong to neighbouring areas and were read only where they own a fix boundary named above.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Re-checked: every cited range in `source_tree_index.rs`, `discovery_traversal.rs`, `discovery_finalization.rs`, `discovery_missing_source_load.rs`, `source_discovery.rs` and `source_discovery_error.rs`, plus the fix-boundary signatures in `source_preparation.rs`, `project_structure_diagnostics.rs` and `path_resolution.rs`; production and test callers of each named item; `docs/bug-reports.md` (the single-file namespace and registered-root entries do not overlap) and closed AUD-0002.
+- Result: 7 confirmed, 0 corrected, 0 rejected. All seven remain open candidates.
+- Static verification only: cited lines were re-read and callers checked by repository-wide `grep` over `src`, `crates`, `xtask` and tests; no builds, tests or lints were run, so reachability and equivalence claims remain unexecuted.

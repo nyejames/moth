@@ -57,6 +57,7 @@ Context read to verify claims, not audited:
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed (2026-12, independent verifier) - module records are pushed for any present root including entry-only (`source_tree_index.rs:1094-1121`) and ownership uses the nearest record, so the three "normal or support root" comments are false, and the dangling "The" at `:2041` is present.
 
 #### Evidence
 
@@ -103,6 +104,7 @@ None.
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed (2026-12, independent verifier) - `load_missing_sources` has one production caller (`discovery_finalization.rs:484`), reached only from the synthetic traversal, while the threshold comments speak of projects and modules.
 
 #### Evidence
 
@@ -144,6 +146,7 @@ AUD-0043-F06 (same loader, structural duplication).
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed (2026-12, independent verifier) - `source_package_discovery.rs:40-42` says each index owns dense `SourceId`s, contradicting `SourceRecordIndex`'s own doc (`source_tree_index.rs:270-273`).
 
 #### Evidence
 
@@ -185,6 +188,7 @@ None.
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed (2026-12, independent verifier) - `source_discovery.rs` mounts seven `#[path]` children that neither its header nor `mod.rs` names, and both `mod.rs:23` and the `source_loading.rs` header still say only "raw file I/O".
 
 #### Evidence
 
@@ -225,6 +229,7 @@ None.
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed (2026-12, independent verifier) - the header and `DependencyPolicy`/`DependencyPolicyAction` docs describe a shared, customisable BFS that only the synthetic lane runs with one policy; correctly sequenced after AUD-0043-F02.
 
 #### Evidence
 
@@ -264,6 +269,7 @@ AUD-0043-F02. Sequence after it.
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed (2026-12, independent verifier) - the doc on `SyntheticDependencyResolution` opens with a resolver paragraph belonging to the undocumented `resolve_via_filesystem`, and `eligible_single_file_entry` claims to mirror itself (it is the single-file scan's classifier).
 
 #### Evidence
 
@@ -303,6 +309,7 @@ None.
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed (2026-12, independent verifier) - the header says discovery fails "in two different ways" while `SourceDiscoveryError` has four variants, `Premerge` among them; low impact as stated.
 
 #### Evidence
 
@@ -352,3 +359,10 @@ None.
 - Inline `#[cfg(test)]` modules and `src/build_system/tests/**` were not audited for comments.
 - User-facing message text inside `InfrastructureFailure` strings (for example `source_loading.rs:407`) is diagnostic wording, not code commentary, and was not assessed.
 - Retained dependency-path and clause shapes may change under the syntax migration. No finding depends on syntax-shape handling.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Re-checked: each cited comment and the code it describes in `source_tree_index.rs`, `source_discovery.rs`, `discovery_missing_source_load.rs`, `source_package_discovery.rs`, `source_loading.rs`, `discovery_traversal.rs`, `source_discovery_error.rs` and `create_project_modules/mod.rs`, plus closed AUD-0002-F05 for overlap.
+- Result: 7 confirmed, 0 corrected, 0 rejected. All seven remain open candidates.
+- Static verification only: cited lines were re-read and callers checked by repository-wide `grep` over `src`, `crates`, `xtask` and tests; no builds, tests or lints were run, so reachability and equivalence claims remain unexecuted.

@@ -52,6 +52,7 @@ Read as callee or caller context, not audited:
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed with correction (2026-12, independent verifier) - the four validate-and-capture blocks are at `html_project_builder.rs:584-695` as cited; corrected the argument count, since four (not five) of `capture_module_diagnostic`'s six arguments come from the module view.
 
 #### Evidence
 
@@ -61,7 +62,7 @@ Read as callee or caller context, not audited:
 - The same two blocks again for each linked module (`627-670`).
 - The call-target gate (`674-695`).
 
-Each block opens `backend_context.diagnostic_strings()`, calls one validator and then maps the error through a six-argument `capture_module_diagnostic` call. Five of those six arguments are fields of the same module view (`&X.executable.hir`, `X.source_domain`, `&X.executable.type_environment`, `&X.executable.path_table`). The `BackendFeatureValidationInput` literal is also spelled three times.
+Each block opens `backend_context.diagnostic_strings()`, calls one validator and then maps the error through a six-argument `capture_module_diagnostic` call. Four of those six arguments are fields of the same module view (`&X.executable.hir`, `X.source_domain`, `&X.executable.type_environment`, `&X.executable.path_table`). The `BackendFeatureValidationInput` literal is also spelled three times.
 
 To see that the entry and linked branches do the same thing, a reader has to compare about 90 lines field by field. The module does already have the right shape for this: `first_authored_spans` in `resource_output_plan.rs:501-516` iterates the entry view and linked views as one list.
 
@@ -98,6 +99,7 @@ AUD-0038-F04 (the capture helper chain), AUD-0037-F02 (per-entry records).
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - `build_backend` spans `html_project_builder.rs:146-402` with ten `diagnostic_strings()` blocks at the cited lines, the homepage rule split across three places and the commented `(PathBuf, usize)` tuple.
 
 #### Evidence
 
@@ -145,6 +147,7 @@ AUD-0037-F01 (removes part of the resource-emission step), AUD-0038-F01.
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - `js_path.rs:101-119` spells the three maps with `std::collections::HashMap` and full identity paths although `HashMap` is imported at `:40` and used unqualified at `:79`.
 
 #### Evidence
 
@@ -182,6 +185,7 @@ AUD-0037-F02.
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - eight of nine `capture_html_diagnostic` calls pass `None, || None`, `html_config_diagnostic` wraps an immediately called closure for two callers, and `generated_source_identity_handle` hides a non-empty test in `keys().next().map(..)`.
 
 #### Evidence
 
@@ -222,6 +226,7 @@ AUD-0038-F01.
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - `parse_required_string` returns the default when absent and takes a positional `reject_empty` flag at four call sites, only `html_lang` passing `true` (`document_config.rs:48-112`).
 
 #### Evidence
 
@@ -272,3 +277,10 @@ None.
 - Static inspection only. Clippy and rustfmt were not run.
 - Subdirectories were read only as callees. Style issues seen there (the inline paths in `build.rs`, the `expect` calls in `wasm/artifacts.rs`) are reported as leads or under AUD-0037, not as coverage.
 - No syntax-migration or const-execution code is present in this area, so nothing was excluded.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Re-checked: `compile_one_module`, `build_backend`, the module-diagnostic helper chain, every `capture_html_diagnostic` call site, `HtmlJsCompileInput` imports and `document_config.rs` against the style guide sections each finding cites.
+- Result: 4 confirmed (F02, F03, F04, F05), 1 confirmed with correction (F01), 0 rejected. All five remain open candidates.
+- Static verification only: cited lines were re-read and callers checked by repository-wide `grep` over `src`, `crates`, `xtask` and tests; no builds, tests or lints were run, so reachability and equivalence claims remain unexecuted.

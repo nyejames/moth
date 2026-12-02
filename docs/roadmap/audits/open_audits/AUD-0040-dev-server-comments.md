@@ -48,6 +48,7 @@ Context read but not audited: `src/compiler_frontend/paths/path_normalization.rs
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed (2026-12, independent verifier) - the doc at `watch.rs:148-155` claims an extension heuristic while the code uses `path.is_dir()` and the inline comment at `:157-159` states the real trade-off.
 
 #### Evidence
 
@@ -89,6 +90,7 @@ AUD-0039-F02 (the predicate duplicates the source-discovery rule, so a consolida
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed (2026-12, independent verifier) - `mod.rs:3-10` omits `static_files` and attributes deduplication to `state`, which only declares `RuntimeReports`/`RuntimeReportKey`; the dedup, bound and stale reset run in `http.rs:430-456`.
 
 #### Evidence
 
@@ -130,6 +132,7 @@ None.
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed (2026-12, independent verifier) - `publish_build_outcome` reads the next version and origin under one lock and publishes under a second; the only production callers are the initial build and the single watch thread spawned afterwards, and no comment records that precondition.
 
 #### Evidence
 
@@ -170,6 +173,7 @@ None.
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed (2026-12, independent verifier) - the routing doc sits on the `#[cfg(test)]` `resolve_request` wrapper, while production `resolve_request_with_file_exists` is undocumented and its sole caller (`http.rs:585-596`) answers `file_exists` from `served_artifacts`.
 
 #### Evidence
 
@@ -208,6 +212,7 @@ AUD-0039-F06.
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed (2026-12, independent verifier) - `BuildState` has no struct doc and the generation, output-root and status fields have no docs separating latest-attempt from last-known-good state.
 
 #### Evidence
 
@@ -250,6 +255,7 @@ AUD-0039-F01, AUD-0039-F08.
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed (2026-12, independent verifier) - `run_builds_until_stable` compares watch revisions, fingerprints exist only in the polling backend, and `build_loop.rs:708` silently absorbs revisions accumulated during a capped run.
 
 #### Evidence
 
@@ -287,8 +293,9 @@ None.
 
 ### AUD-0040-F07: Repeated narration beside self-describing `expect` calls
 
-- State: `candidate`
+- State: `rejected`
 - Kind: `Comments`
+- Verification: rejected (2026-12, independent verifier) - the style guide (`No user-input panics`) requires every invariant-backed `expect` to carry a locally evident reason *and a comment as to why*; the three comments at `http.rs:500`, `523`, `533` satisfy that rule, so deleting them would contradict the owning standard, and the remaining cost is preference-level.
 
 #### Evidence
 
@@ -341,3 +348,10 @@ None.
 - Test-file comments were not audited.
 - The embedded JavaScript was reviewed for comment accuracy only, not for behaviour.
 - No builds or tests were run. All claims come from reading the code.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Re-checked: each cited comment and the code it describes in `watch.rs`, `mod.rs`, `state.rs`, `build_loop.rs`, `server.rs`, `http.rs` and `static_files.rs`, against the style guide comment rules and `build-system-design.md` dev publication contract.
+- Result: 6 confirmed (F01-F06), 0 corrected, 1 rejected (F07: its fix conflicts with the style guide's comment requirement for invariant-backed `expect`). F01-F06 remain open candidates.
+- Static verification only: cited lines were re-read and callers checked by repository-wide `grep` over `src`, `crates`, `xtask` and tests; no builds, tests or lints were run, so reachability and equivalence claims remain unexecuted.
