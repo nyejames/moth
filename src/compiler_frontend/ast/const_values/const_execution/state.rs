@@ -29,6 +29,7 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 #[derive(Default)]
 pub(super) struct FrameBindings {
     names: FxHashMap<PathId, Option<LiveBinding>>,
+    active: usize,
     charge: Option<ConstMemoryCharge>,
 }
 
@@ -37,26 +38,28 @@ impl FrameBindings {
         self.names.get(path)?.as_ref()
     }
 
-    pub(super) fn keys(&self) -> impl Iterator<Item = PathId> + '_ {
-        self.names
-            .iter()
-            .filter_map(|(&path, binding)| binding.as_ref().map(|_| path))
+    /// Only live names participate in preparation; cleared overlays still own their table keys.
+    pub(super) fn sorted_paths(
+        &self,
+        budget: &mut ExecutionBudget,
+    ) -> Result<ScratchVec<PathId>, ConstantFoldError> {
+        let mut paths = ScratchVec::with_capacity(self.active, budget)?;
+        for (&path, binding) in &self.names {
+            if binding.is_some() {
+                paths.push_reserved(path);
+            }
+        }
+        paths.sort_unstable();
+        Ok(paths)
     }
 
-    pub(super) fn key_capacity(&self) -> usize {
-        self.names.len()
-    }
-
-    pub(super) fn insert(
+    /// Preflight backing before the caller allocates a cell or acquires an alias for the name.
+    pub(super) fn prepare(
         &mut self,
         path: PathId,
-        binding: LiveBinding,
         budget: &mut ExecutionBudget,
-    ) -> Result<Option<LiveBinding>, ConstantFoldError> {
-        if self.names.len() == self.names.capacity() {
-            if let Some(entry) = self.names.get_mut(&path) {
-                return Ok(entry.replace(binding));
-            }
+    ) -> Result<PreparedFrameBinding<'_>, ConstantFoldError> {
+        if self.names.len() == self.names.capacity() && !self.names.contains_key(&path) {
             let mut held = self.charge.as_ref().map_or(0, ConstMemoryCharge::bytes);
             budget.reserve_table_scratch(&mut self.names, &mut held)?;
             if let Some(charge) = &mut self.charge {
@@ -65,12 +68,38 @@ impl FrameBindings {
                 self.charge = Some(budget.memory_charge(held));
             }
         }
-        Ok(self.names.insert(path, Some(binding)).flatten())
+        Ok(PreparedFrameBinding { frame: self, path })
     }
 
     /// Restore an authored name after a temporary shadow or update an already bound slot.
     pub(super) fn restore(&mut self, path: PathId, binding: Option<LiveBinding>) {
-        *self.names.get_mut(&path).expect("previously inserted name") = binding;
+        let entry = self.names.get_mut(&path).expect("previously inserted name");
+        debug_assert!(entry.is_some());
+        self.active -= usize::from(binding.is_none());
+        *entry = binding;
+    }
+}
+
+/// A name whose publication cannot grow the table or refuse after allocating its live binding.
+pub(super) struct PreparedFrameBinding<'a> {
+    frame: &'a mut FrameBindings,
+    path: PathId,
+}
+
+impl PreparedFrameBinding<'_> {
+    pub(super) fn install(self, binding: LiveBinding) -> Option<LiveBinding> {
+        let names = &mut self.frame.names;
+        // At capacity, preparation either grew the table or proved this name already exists.
+        let previous = if names.len() == names.capacity() {
+            names
+                .get_mut(&self.path)
+                .expect("prepared name in full frame")
+                .replace(binding)
+        } else {
+            names.insert(self.path, Some(binding)).flatten()
+        };
+        self.frame.active += usize::from(previous.is_none());
+        previous
     }
 }
 

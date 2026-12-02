@@ -16,9 +16,9 @@ use crate::compiler_frontend::ast::const_eval::{
 };
 use crate::compiler_frontend::ast::const_values::store::{
     ConstAttemptCounters, ConstMemoryCharge, ConstStringPiece, ConstValue, ConstValueField,
-    ConstValueStoreError,
 };
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::hash::Hash;
@@ -234,14 +234,14 @@ impl ExecutionBudget {
         meter.retained_memory_bytes += bytes;
     }
 
-    /// Preflight one direct append before allocating it. The append must push exactly one row
-    /// on success and leave the store unchanged on error.
-    pub(super) fn append_checked_value(
+    /// Check the whole peak before an occurrence copy can allocate or grow its destination.
+    pub(super) fn append_checked_occurrence(
         &mut self,
         constants: &mut ConstValueStore,
         string_table: &StringTable,
         (mut bytes, mut slots): (usize, usize),
-        append: impl FnOnce(&mut ConstValueStore) -> Result<ConstValueId, ConstValueStoreError>,
+        source: ConstValueId,
+        provenance: &SyntheticInterfaceProvenance,
     ) -> Result<ConstValueId, ConstantFoldError> {
         let index = constants.value_count();
         let (start, end) = self.charged_values.unwrap_or((index, index));
@@ -256,13 +256,16 @@ impl ExecutionBudget {
         }
 
         let (attempt_credit, total_credit) = constants.next_row_spare_credit(&self.attempt);
+        let growth = constants.next_row_growth();
+        let retained = bytes.saturating_add(growth.map_or(0, |plan| plan.spare_bytes));
+        let peak = retained.saturating_add(growth.map_or(0, |plan| plan.overlap_bytes));
         let attempt_slots = self.retained_values.saturating_add(slots);
         let total_slots = {
             let meter = self.meter.borrow();
             Self::check_memory_bytes(
                 &meter,
-                (self.retained_memory_bytes() - attempt_credit).saturating_add(bytes),
-                (meter.retained_memory_bytes - total_credit).saturating_add(bytes),
+                (self.retained_memory_bytes() - attempt_credit).saturating_add(peak),
+                (meter.retained_memory_bytes - total_credit).saturating_add(peak),
                 self.span,
             )?;
             let total_slots = meter.retained_values.saturating_add(slots);
@@ -270,13 +273,18 @@ impl ExecutionBudget {
             total_slots
         };
 
-        let value = append(constants)?;
+        let value = constants.append_checked_occurrence(source, provenance, growth)?;
         debug_assert_eq!(value.index(), index);
-        // The push has released the credited spare bytes from their original owner.
-        let mut meter = self.meter.borrow_mut();
-        self.add_memory_bytes(&mut meter, bytes);
+        // Old backing has dropped, and the push already released any reused spare.
+        {
+            let mut meter = self.meter.borrow_mut();
+            self.add_memory_bytes(&mut meter, retained);
+            meter.retained_values = total_slots;
+        }
+        if let Some(growth) = growth {
+            constants.track_row_spare(self.memory_charge(growth.spare_bytes));
+        }
         self.retained_values = attempt_slots;
-        meter.retained_values = total_slots;
         self.charged_values = Some((start, index + 1));
         Ok(value)
     }

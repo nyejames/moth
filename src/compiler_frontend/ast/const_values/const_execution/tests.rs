@@ -532,6 +532,125 @@ fn shared_result_validator_refuses_invalid_live_and_staged_slots_without_publish
 }
 
 #[test]
+fn const_copy_releases_scratch_and_preserves_dag_storage() {
+    use super::storage::{AllocationId, Permission};
+
+    let span = inline_span(12, 4);
+    let mut types = TypeEnvironment::default();
+    let inner_type = types.intern_collection(builtin_type_ids::BOOL, None);
+    let branch_type = types.intern_collection(inner_type, None);
+    let root_type = types.intern_collection(branch_type, None);
+    let mut constants = ConstValueStore::default();
+    let inner_shape = constants
+        .insert_resolved(inner_type, ConstValuePayload::Collection(vec![]), None)
+        .expect("empty inner collection");
+    let branch_payload = ConstValuePayload::Collection(vec![inner_shape; 2]);
+    let branch_shape = constants
+        .insert_resolved(branch_type, branch_payload.clone(), None)
+        .expect("branch shape");
+    let occurrence_shape = constants
+        .insert_resolved(branch_type, branch_payload, Some(span))
+        .expect("separate occurrence shape");
+    let root_shape = constants
+        .insert_resolved(
+            root_type,
+            ConstValuePayload::Collection(vec![branch_shape, occurrence_shape]),
+            None,
+        )
+        .expect("root shape");
+    let meter = constants.execution_meter();
+    let mut budget = ExecutionBudget::new(meter.clone());
+    let mut state = ExecutionState::default();
+    let [first, second] = std::array::from_fn(|_| {
+        state
+            .storage
+            .allocate(inner_shape, std::iter::empty(), &mut budget)
+            .expect("distinct empty inner allocation")
+    });
+    let branch = state
+        .storage
+        .allocate(branch_shape, [first, second].into_iter(), &mut budget)
+        .expect("branch allocation");
+    let descendant_bytes = budget.retained_memory_bytes();
+    let descendant_values = budget.retained_values;
+    let mut occurrence = branch;
+    occurrence.shape = occurrence_shape;
+    let mut root = state
+        .storage
+        .allocate(root_shape, [branch, occurrence].into_iter(), &mut budget)
+        .expect("root allocation");
+    root.permission = Permission::ReadOnly;
+    let graph_bytes = budget.retained_memory_bytes();
+    let graph_values = budget.retained_values;
+
+    let mut builder = AstExpressionBuilder::new().expect("builder");
+    let mut strings = StringTable::new();
+    let scope = empty_module_scope();
+    let paths = PathInternerFork::empty();
+    let executables = FxHashMap::default();
+    let mut services = ConstExecutionServices {
+        builder: &mut builder,
+        constants: &mut constants,
+        executables: &executables,
+        scope: &scope,
+        string_table: &mut strings,
+        types: &types,
+        path_fork: &paths,
+    };
+    let mut interpreter = services.interpreter(&mut budget, &mut state);
+    let filler = MAX_RETAINED_VALUES - 2 * graph_values;
+    interpreter
+        .budget
+        .retain_values(filler, None)
+        .expect("leave room for only the copied graph's retained values");
+    let copy = interpreter
+        .copy_live_value(root)
+        .expect("copy fits exactly");
+    assert_eq!(interpreter.budget.retained_memory_bytes(), 2 * graph_bytes);
+    assert_eq!(interpreter.budget.retained_values, MAX_RETAINED_VALUES);
+    assert_eq!(meter.borrow().retained_memory_bytes, 2 * graph_bytes);
+    assert_eq!(meter.borrow().retained_values, MAX_RETAINED_VALUES);
+    assert_ne!(copy.allocation, root.allocation);
+    assert_eq!(copy.permission, Permission::Writable);
+    let mut children = interpreter.state.storage.children(copy.allocation.unwrap());
+    let left = children.next().unwrap();
+    let right = children.next().unwrap();
+    assert_ne!(left.allocation, branch.allocation);
+    assert_eq!(left.allocation, right.allocation);
+    assert_eq!(left.shape, branch_shape);
+    assert_eq!(right.shape, occurrence_shape);
+    drop(children);
+    interpreter.budget.release_values(filler);
+
+    // After copying the three descendants, the root needs the fourth memo entry.
+    // Both table backings and the root's pending children must fit during growth.
+    let memo_bytes = |buckets: usize| {
+        (buckets * std::mem::size_of::<(AllocationId, LiveValue)>()).next_multiple_of(16)
+            + buckets
+            + 16
+    };
+    let retained_bytes = 2 * graph_bytes + descendant_bytes;
+    let retained_values = 2 * graph_values + descendant_values;
+    let limit =
+        retained_bytes + 2 * std::mem::size_of::<LiveValue>() + memo_bytes(4) + memo_bytes(8) - 1;
+    meter.borrow_mut().limits.max_attempt_memory_bytes = limit;
+    interpreter.budget.span = Some(span);
+    assert!(matches!(
+        interpreter.copy_live_value(root),
+        Err(ConstantFoldError::Budget(exhaustion))
+            if exhaustion.unit == ConstBudgetUnit::Mib
+                && exhaustion.limit == limit as u64
+                && exhaustion.span == Some(span)
+    ));
+    // The successful descendant allocations stay live; neither scratch backing nor the
+    // root whose memo reservation failed should have a retained charge.
+    assert_eq!(interpreter.budget.retained_memory_bytes(), retained_bytes);
+    assert_eq!(interpreter.budget.retained_values, retained_values);
+    assert_eq!(meter.borrow().retained_memory_bytes, retained_bytes);
+    assert_eq!(meter.borrow().retained_values, retained_values);
+}
+
+#[test]
 fn const_freeze_groups_slots_and_keeps_distinct_allocations_distinct() {
     use super::storage::Permission;
 

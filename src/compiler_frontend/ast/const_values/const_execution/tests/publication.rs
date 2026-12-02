@@ -394,9 +394,40 @@ fn promotion_reuses_accounted_spare_across_attempts() -> Result<(), ConstantFold
         );
         charge_new_value_text(&store, &strings, covered_start, budget)?;
         assert_eq!(ledger(&store, budget), charged);
+        set_limits(usize::MAX, usize::MAX);
+        assert_eq!(append(&mut store, budget)?.index(), 3);
+        assert!(store.next_row_growth().is_some(), "the destination is full");
+        let full = ledger(&store, budget);
+        // Four old rows overlap eight new rows. Four of the new rows replace
+        // already charged live rows, so the active peak increment is eight rows.
+        let growth_peak = 8 * row + extra;
+        let attempt_peak = full.2 + growth_peak;
+        let total_peak = full.5 + growth_peak;
+        for (attempt, total, limit) in [
+            (attempt_peak - 1, total_peak, attempt_peak - 1),
+            (attempt_peak, total_peak - 1, total_peak - 1),
+        ] {
+            set_limits(attempt, total);
+            assert!(matches!(
+                append(&mut store, budget),
+                Err(ConstantFoldError::Budget(exhaustion))
+                    if exhaustion.unit == ConstBudgetUnit::Mib && exhaustion.limit == limit as u64
+            ));
+            assert!(store.next_row_growth().is_some());
+            assert_eq!(ledger(&store, budget), full);
+        }
+        set_limits(attempt_peak, total_peak);
+        assert_eq!(append(&mut store, budget)?.index(), 4);
+        let grown = ledger(&store, budget);
+        assert_eq!(grown.1, Some((covered_start, 5)));
+        assert_eq!(grown.2, full.2 + 4 * row + extra);
+        assert_eq!(grown.3, full.3 + 1);
+        assert_eq!(grown.4, if same_attempt { grown.2 } else { full.4 });
+        assert_eq!(grown.5, full.5 + 4 * row + extra);
+        assert_eq!(grown.6, full.6 + 1);
         drop(store);
-        assert_eq!(owner_counters.memory_bytes.get(), owner_fit - row);
-        assert_eq!(meter.borrow().retained_memory_bytes, total_fit - row);
+        assert_eq!(budget.retained_memory_bytes(), grown.2 - 3 * row);
+        assert_eq!(meter.borrow().retained_memory_bytes, grown.5 - 3 * row);
     }
     Ok(())
 }
@@ -531,21 +562,41 @@ fn read_only_callee_bindings_release_their_backing_between_calls() {
         )
         .expect("inline read-only parameter");
     let overlay = PathId::try_from_index(1).expect("template binding");
+    let nested_overlay = PathId::try_from_index(2).expect("nested template binding");
     let before = budget.retained_memory_bytes();
     for _ in 0..16 {
         let mut bindings = FrameBindings::default();
         bindings
-            .insert(PathId::ROOT, parameter, &mut budget)
-            .expect("callee frame");
+            .prepare(PathId::ROOT, &mut budget)
+            .expect("callee frame")
+            .install(parameter);
         let retained = budget.retained_memory_bytes();
         meter.borrow_mut().limits.max_attempt_memory_bytes = retained;
         let previous = bindings
-            .insert(overlay, parameter, &mut budget)
-            .expect("spare bucket");
+            .prepare(overlay, &mut budget)
+            .expect("spare bucket")
+            .install(parameter);
         assert!(bindings.get(&overlay).is_some());
+        let nested_previous = bindings
+            .prepare(nested_overlay, &mut budget)
+            .expect("last spare bucket")
+            .install(parameter);
+        let shadowed = bindings
+            .prepare(PathId::ROOT, &mut budget)
+            .expect("shadow an existing name in the full table")
+            .install(parameter);
+        bindings.restore(PathId::ROOT, shadowed);
+        bindings.restore(nested_overlay, nested_previous);
+        assert_eq!(budget.retained_memory_bytes(), retained);
         bindings.restore(overlay, previous);
         assert!(bindings.get(&overlay).is_none());
-        assert!(bindings.keys().eq([PathId::ROOT]));
+        meter.borrow_mut().limits.max_attempt_memory_bytes =
+            retained + std::mem::size_of::<PathId>();
+        let paths = bindings
+            .sorted_paths(&mut budget)
+            .expect("only the active path fits after the overlay exits");
+        assert_eq!(&*paths, &[PathId::ROOT]);
+        drop(paths);
         drop(bindings);
         assert_eq!(budget.retained_memory_bytes(), before);
         assert_eq!(meter.borrow().retained_memory_bytes, before);

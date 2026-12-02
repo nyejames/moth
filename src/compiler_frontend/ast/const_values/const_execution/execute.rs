@@ -35,7 +35,7 @@ use crate::compiler_frontend::ast::const_eval::{
     OwnedConstCallSite,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringValue, ConstValuePayload, ConstValueStore,
+    ConstStringValue, ConstValueId, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionOperationView, PlaceId, SuccessShape,
@@ -411,9 +411,10 @@ impl ConstInterpreter<'_> {
             if !target.permission.is_writable() {
                 return Err(self.mutable_access_error(root, span));
             }
+            let entry = bindings.prepare(path, self.budget)?;
             let site = self.access_site(span);
             let alias = self.state.storage.acquire_alias(place, site, self.budget)?;
-            bindings.insert(path, alias, self.budget)?;
+            entry.install(alias);
         } else if let Some(value) = self.evaluate_expression(expression, bindings)? {
             self.budget.span = span;
             self.bind_slot(bindings, path, value, permission)?;
@@ -1437,22 +1438,17 @@ impl ConstInterpreter<'_> {
             TemplateTirPhase::Composed,
             reference.context,
         )?;
-        let preparation = self.budget.with_scratch(|budget, scratch| {
-            let capacity = bindings.key_capacity();
-            budget.charge_scratch(scratch, capacity * std::mem::size_of::<PathId>())?;
-            let mut bound_paths = Vec::with_capacity(capacity);
-            bound_paths.extend(bindings.keys());
-            bound_paths.sort_unstable();
-            Ok(prepare_tir_view_with_source_scope_and_bindings(
-                &tir_view,
-                self.builder,
-                self.constants,
-                TemplatePreparationMode::ConstRequired,
-                self.scope,
-                &bound_paths,
-                Some(self.executables),
-            )?)
-        })?;
+        let bound_paths = bindings.sorted_paths(self.budget)?;
+        let preparation = prepare_tir_view_with_source_scope_and_bindings(
+            &tir_view,
+            self.builder,
+            self.constants,
+            TemplatePreparationMode::ConstRequired,
+            self.scope,
+            &bound_paths,
+            Some(self.executables),
+        )?;
+        drop(bound_paths);
         if !matches!(preparation.outcome, TemplatePreparationOutcome::Foldable)
             || matches!(
                 preparation.facts.final_value_kind,
@@ -1567,17 +1563,31 @@ impl ExecutorSiteRewriter<'_> {
         let mut saved = Vec::new();
         let mut scratch = 0;
         let result = (|| {
+            enum Source {
+                Folded(ConstValueId, Option<SourceSpan>),
+                Live(LiveBinding),
+            }
             for binding in bindings {
-                let slot = match &binding.value {
+                let source = match &binding.value {
                     TemplateBindingValue::Folded(expression) => {
-                        let ExpressionOperationView::Constant(shape) =
-                            interpreter.builder.view(*expression)?.operation()
-                        else {
+                        let view = interpreter.builder.view(*expression)?;
+                        let ExpressionOperationView::Constant(shape) = view.operation() else {
                             continue;
                         };
+                        Source::Folded(shape, view.span())
+                    }
+                    TemplateBindingValue::Live(item) => Source::Live(item.binding),
+                };
+                interpreter
+                    .budget
+                    .reserve_scratch(&mut saved, 1, &mut scratch)?;
+                let entry = self
+                    .live_bindings
+                    .prepare(binding.path, interpreter.budget)?;
+                let slot = match source {
+                    Source::Folded(shape, span) => {
                         let value = interpreter.materialize_value(shape, Permission::ReadOnly)?;
-                        let site =
-                            interpreter.access_site(interpreter.builder.view(*expression)?.span());
+                        let site = interpreter.access_site(span);
                         interpreter.state.storage.bind_slot(
                             value,
                             Permission::ReadOnly,
@@ -1585,14 +1595,9 @@ impl ExecutorSiteRewriter<'_> {
                             interpreter.budget,
                         )?
                     }
-                    TemplateBindingValue::Live(item) => item.binding,
+                    Source::Live(binding) => binding,
                 };
-                interpreter
-                    .budget
-                    .reserve_scratch(&mut saved, 1, &mut scratch)?;
-                let previous = self
-                    .live_bindings
-                    .insert(binding.path, slot, interpreter.budget)?;
+                let previous = entry.install(slot);
                 saved.push((binding.path, previous));
             }
             action(&mut interpreter, self.live_bindings)
@@ -1890,7 +1895,6 @@ mod result_accounting_tests {
     use crate::compiler_frontend::ast::const_values::const_execution::tests::{
         empty_module_scope, inline_span, returning,
     };
-    use crate::compiler_frontend::ast::const_values::store::ConstValueId;
     use crate::compiler_frontend::ast::expressions::expression_store::{
         AstExpressionBuilder, ExpressionRow, OccurrenceFacts,
     };
@@ -1901,6 +1905,54 @@ mod result_accounting_tests {
     use crate::compiler_frontend::synthetic_interface_provenance::{
         SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity,
     };
+
+    #[test]
+    fn refused_frame_growth_does_not_allocate_a_writable_binding() {
+        use super::super::storage::LiveStorage;
+
+        let mut constants = ConstValueStore::default();
+        let shape = constants
+            .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(true), None)
+            .expect("scalar");
+        let value = LiveValue::leaf(shape, Permission::Writable);
+        let mut cell_budget = ExecutionBudget::new(ConstValueStore::default().execution_meter());
+        LiveStorage::default()
+            .bind_slot(
+                value,
+                Permission::Writable,
+                Default::default(),
+                &mut cell_budget,
+            )
+            .expect("size a writable slot without a frame");
+        let meter = constants.execution_meter();
+        meter.borrow_mut().limits.max_attempt_memory_bytes = cell_budget.retained_memory_bytes();
+        let mut budget = ExecutionBudget::new(meter.clone());
+        let mut builder = AstExpressionBuilder::new().expect("builder");
+        let mut state = ExecutionState::default();
+        let mut bindings = FrameBindings::default();
+        let mut services = ConstExecutionServices {
+            builder: &mut builder,
+            constants: &mut constants,
+            executables: &FxHashMap::default(),
+            scope: &empty_module_scope(),
+            string_table: &mut StringTable::new(),
+            types: &TypeEnvironment::default(),
+            path_fork: &PathInternerFork::empty(),
+        };
+        let refusal = services
+            .interpreter(&mut budget, &mut state)
+            .install_binding(&mut bindings, PathId::ROOT, value, Permission::Writable);
+        assert!(matches!(
+            refusal,
+            Err(ConstantFoldError::Budget(exhaustion))
+                if exhaustion.category == ConstBudgetCategory::Memory
+        ));
+        assert!(bindings.get(&PathId::ROOT).is_none());
+        assert_eq!(budget.retained_values, 0);
+        assert_eq!(budget.retained_memory_bytes(), 0);
+        assert_eq!(meter.borrow().retained_values, 0);
+        assert_eq!(meter.borrow().retained_memory_bytes, 0);
+    }
 
     #[test]
     fn selected_template_scalar_publication_retains_only_ast_rows() {

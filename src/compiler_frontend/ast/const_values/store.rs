@@ -473,7 +473,7 @@ pub(crate) struct ConstValueStore {
     rows: Vec<ConstValueRow>,
     values_by_path: FxHashMap<PathId, ConstValueId>,
     execution_meter: Rc<RefCell<ConstExecutionMeter>>,
-    // Only spare charged by budgeted promotion; occupied rows are charged separately.
+    // Only spare charged by budgeted publication; occupied rows are charged separately.
     row_spare: Option<ConstMemoryCharge>,
 }
 
@@ -959,6 +959,14 @@ fn staged_row_capacity(capacity: usize, required: usize) -> usize {
     required.max(capacity.saturating_mul(2)).max(4)
 }
 
+/// Destination geometry shared by staged publication and a metered direct append.
+#[derive(Clone, Copy)]
+pub(crate) struct ConstRowDestination {
+    target: usize,
+    pub(crate) spare_bytes: usize,
+    pub(crate) overlap_bytes: usize,
+}
+
 impl ConstValueStore {
     /// Install the configured work and memory allowances for this module.
     pub(crate) fn set_const_execution_limits(&mut self, limits: ConstExecutionLimits) {
@@ -1082,28 +1090,17 @@ impl ConstValueStore {
         let required = checked_const_value_index(prefix_len, live_count, anchor)
             .map_err(|error| E::from(ConstValueStoreError::from(error)))?
             as usize;
-        let capacity = self.values.capacity();
-        let target = if required > capacity {
-            staged_row_capacity(capacity, required)
-        } else {
-            capacity
-        };
+        let destination = self.row_destination(required);
         let row_bytes = std::mem::size_of::<ConstValue>();
         let staged_bytes = values.capacity() * row_bytes;
-        let overlap = if required > capacity {
-            capacity * row_bytes
-        } else {
-            0
-        };
+        let overlap = destination.overlap_bytes;
         budget.prepare_destination(
             &mut self.row_spare,
             live_count * row_bytes,
-            (target - required) * row_bytes,
+            destination.spare_bytes,
             overlap,
         )?;
-        if required > capacity {
-            self.values.reserve_exact(target - prefix_len);
-            debug_assert_eq!(self.values.capacity(), target);
+        if self.reserve_row_destination(destination) {
             budget.release_scratch(overlap);
         }
         for (index, mut value) in values.into_iter().enumerate() {
@@ -1217,6 +1214,47 @@ impl ConstValueStore {
             ));
         }
         Ok(())
+    }
+
+    fn row_destination(&self, required: usize) -> ConstRowDestination {
+        let capacity = self.values.capacity();
+        let growing = required > capacity;
+        let target = if growing {
+            staged_row_capacity(capacity, required)
+        } else {
+            capacity
+        };
+        let row = std::mem::size_of::<ConstValue>();
+        ConstRowDestination {
+            target,
+            spare_bytes: (target - required) * row,
+            overlap_bytes: if growing { capacity * row } else { 0 },
+        }
+    }
+
+    pub(crate) fn next_row_growth(&self) -> Option<ConstRowDestination> {
+        (self.values.len() == self.values.capacity())
+            .then(|| self.row_destination(self.values.len() + 1))
+    }
+
+    fn reserve_row_destination(&mut self, destination: ConstRowDestination) -> bool {
+        if destination.target == self.values.capacity() {
+            return false;
+        }
+        self.values
+            .reserve_exact(destination.target - self.values.len());
+        debug_assert_eq!(self.values.capacity(), destination.target);
+        true
+    }
+
+    /// Give newly grown spare capacity the same owning ledger as staged promotion.
+    pub(crate) fn track_row_spare(&mut self, charge: ConstMemoryCharge) {
+        debug_assert!(
+            self.row_spare
+                .as_ref()
+                .is_none_or(|spare| spare.bytes() == 0)
+        );
+        self.row_spare = Some(charge);
     }
 
     fn spare_bytes_after_push(values: &Vec<ConstValue>, spare: &ConstMemoryCharge) -> usize {
@@ -1379,22 +1417,35 @@ impl ConstValueStore {
         self.with_value_provenance(
             id,
             expression.occurrence_facts().map(|facts| &facts.provenance),
+            None,
         )
     }
 
     /// Carry combined occurrence dependencies on a result with no replacement expression.
+    #[cfg(test)]
     pub(crate) fn with_synthetic_interface_provenance(
         &mut self,
         id: ConstValueId,
         provenance: &SyntheticInterfaceProvenance,
     ) -> Result<ConstValueId, ConstValueStoreError> {
-        self.with_value_provenance(id, Some(provenance))
+        self.with_value_provenance(id, Some(provenance), None)
+    }
+
+    /// Publish the checked direct occurrence, with destination growth already budgeted.
+    pub(crate) fn append_checked_occurrence(
+        &mut self,
+        id: ConstValueId,
+        provenance: &SyntheticInterfaceProvenance,
+        destination: Option<ConstRowDestination>,
+    ) -> Result<ConstValueId, ConstValueStoreError> {
+        self.with_value_provenance(id, Some(provenance), destination)
     }
 
     fn with_value_provenance(
         &mut self,
         id: ConstValueId,
         provenance: Option<&SyntheticInterfaceProvenance>,
+        destination: Option<ConstRowDestination>,
     ) -> Result<ConstValueId, ConstValueStoreError> {
         let Some(stored) = self.value(id) else {
             return Err(InfrastructureFailure::internal(
@@ -1406,23 +1457,21 @@ impl ConstValueStore {
         let Some(metadata) = occurrence_copy(stored, provenance) else {
             return Ok(id);
         };
-        if let Some(definition) = stored.shared_allocation {
-            let index = checked_const_value_index(self.values.len(), 0, metadata.span)?;
-            let id = ConstValueId(index);
-            self.push_value(ConstValue {
-                metadata,
-                payload: None,
-                shared_allocation: Some(definition),
-            });
-            Ok(id)
-        } else {
-            let payload = stored
-                .payload
-                .as_ref()
-                .expect("ordinary value owns its payload")
-                .clone();
-            self.insert_value(metadata, payload)
+        let index = checked_const_value_index(self.values.len(), 0, metadata.span)?;
+        let payload = stored.payload_for_occurrence_copy();
+        if let Some(payload) = payload {
+            validate_payload_children(payload, |child| self.value(child).is_some())?;
         }
+        let row = ConstValue {
+            metadata,
+            payload: payload.cloned(),
+            shared_allocation: stored.shared_allocation,
+        };
+        if let Some(destination) = destination {
+            self.reserve_row_destination(destination);
+        }
+        self.push_value(row);
+        Ok(ConstValueId(index))
     }
 
     /// Finalisation reads bound edges directly. Ordinary constant occurrences reuse content.

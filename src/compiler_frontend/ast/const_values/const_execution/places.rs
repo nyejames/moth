@@ -120,32 +120,34 @@ pub(super) fn fallible_handler_error_binding(
 }
 
 impl ConstInterpreter<'_> {
-    /// Builds the caught `Error` record that a handler error binding refers to.
-    fn caught_error_value(
+    /// Construct and bind the caught `Error` only after reserving its frame name.
+    fn bind_caught_error(
         &mut self,
+        path: PathId,
+        bindings: &mut FrameBindings,
         code: BuiltinErrorCode,
         message: Option<String>,
         span: Option<SourceSpan>,
-    ) -> Result<Option<ConstValueId>, ConstantFoldError> {
+    ) -> Result<(), ConstantFoldError> {
         let error_name = self.string_table.intern("Error");
         let Some(reference) = self.scope.get_reference(&error_name) else {
-            return Ok(None);
+            return Ok(());
         };
         let error_type = match reference {
             ScopeDeclarationRef::Local { declaration, .. } => declaration.type_id,
             ScopeDeclarationRef::Shared(declaration) => declaration.type_id,
-            _ => return Ok(None),
+            _ => return Ok(()),
         };
         let code_name = self.string_table.intern("code");
         let Some(code_field) = self.types.field_for(error_type, code_name, self.path_fork) else {
-            return Ok(None);
+            return Ok(());
         };
         let message_name = self.string_table.intern("message");
         let Some(message_field) = self
             .types
             .field_for(error_type, message_name, self.path_fork)
         else {
-            return Ok(None);
+            return Ok(());
         };
         let scalar = moth_lexical::numeric::fixed_scalar::FixedScalarValue::unsigned(
             moth_lexical::numeric::fixed_scalar::FixedScalar::U32,
@@ -154,6 +156,8 @@ impl ConstInterpreter<'_> {
         .ok_or_else(|| {
             unsupported_error(labels::COLLECTION_ERROR_VALUE, span, self.string_table)
         })?;
+        self.budget.span = span;
+        let entry = bindings.prepare(path, self.budget)?;
         let code_value = self.constants.insert_resolved(
             code_field.type_id,
             ConstValuePayload::FixedScalar(scalar),
@@ -168,7 +172,7 @@ impl ConstInterpreter<'_> {
             ConstValuePayload::String(ConstStringValue::Text(message)),
             span,
         )?;
-        Ok(Some(self.constants.insert_resolved(
+        let error = self.constants.insert_resolved(
             error_type,
             ConstValuePayload::Record(vec![
                 ConstValueField {
@@ -181,7 +185,15 @@ impl ConstInterpreter<'_> {
                 },
             ]),
             span,
-        )?))
+        )?;
+        let value = self.materialize_value(error, Permission::ReadOnly)?;
+        let site = self.access_site(span);
+        let binding =
+            self.state
+                .storage
+                .bind_slot(value, Permission::ReadOnly, site, self.budget)?;
+        entry.install(binding);
+        Ok(())
     }
 
     fn execute_collection_handler(
@@ -205,16 +217,8 @@ impl ConstInterpreter<'_> {
             return Ok(());
         };
         let value_count = self.constants.value_count();
-        if let Some(error_binding) = active.error_binding
-            && let Some(error) = self.caught_error_value(error_code, message, span)?
-        {
-            let value = self.materialize_value(error, Permission::ReadOnly)?;
-            let site = self.access_site(span);
-            let binding =
-                self.state
-                    .storage
-                    .bind_slot(value, Permission::ReadOnly, site, self.budget)?;
-            bindings.insert(error_binding, binding, self.budget)?;
+        if let Some(error_binding) = active.error_binding {
+            self.bind_caught_error(error_binding, bindings, error_code, message, span)?;
         }
         // Handler execution is isolated: it cannot re-enter itself.
         let outcome = self.execute_handler_body(&handler_body, bindings)?;

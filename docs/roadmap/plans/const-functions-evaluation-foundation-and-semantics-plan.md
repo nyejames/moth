@@ -949,10 +949,14 @@ measurement and simplification results are below.
 
 Both original 20,000-iteration workloads compile at the unchanged 16 MiB
 const execution default and render `660026` in emitted release JavaScript.
-Frame name tables charge their backing while live and release it at frame
-exit. The marked decoder validates all slots before thawing the shared
-graph, meters occurrence provenance and publishes its added rows atomically.
-HIR uses the existing constant-path index instead of building a duplicate.
+Frame names reserve table backing before allocating a live binding and
+release it at frame exit. Template preparation charges only active names.
+Direct provenance appends check destination overlap before growing and
+charge the new spare capacity to the attempt that owns it. Graph copies
+release temporary child vectors and lookup tables on success and refusal.
+The marked decoder validates all slots before thawing the shared graph,
+meters occurrence provenance and publishes added rows atomically. HIR
+uses the existing constant-path index instead of building a duplicate.
 
 One warm-up and 15 alternating `moth check` runs per applicable binary and
 workload, from matched release builds with `timers,benchmark_counters` and
@@ -961,25 +965,25 @@ ms / peak process RSS bytes. The independent checkpoint is `bf8a9e6b9a`.
 
 | Workload | Retained pre-generational | Independent checkpoint | C5 |
 | --- | ---: | ---: | ---: |
-| Two single-result calls per iteration | 32 / 49.12 / 26,001,408 | 31 / 69.53 / 31,752,192 | 31 / 72.41 / 35,045,376 |
-| One two-result call per iteration | 30 / 37.42 / 26,083,328 | 29 / 59.95 / 31,719,424 | 29 / 60.54 / 34,930,688 |
-| Shared alias and projection writes | — | 45 / 18.76 / 19,316,736 | 45 / 19.69 / 21,495,808 |
-| Shared graph copy | — | 43 / 19.31 / 21,823,488 | 43 / 20.00 / 24,330,240 |
-| No-const ordinary control | 28 / 13.08 / 16,957,440 | 28 / 13.31 / 17,137,664 | 28 / 13.91 / 20,742,144 |
+| Two single-result calls per iteration | 32 / 57.66 / 26,148,864 | 31 / 79.49 / 31,834,112 | 31 / 86.22 / 35,045,376 |
+| One two-result call per iteration | 30 / 44.57 / 26,132,480 | 29 / 69.20 / 31,801,344 | 29 / 71.52 / 35,012,608 |
+| Shared alias and projection writes | — | 45 / 22.43 / 19,070,976 | 45 / 21.58 / 21,610,496 |
+| Shared graph copy | — | 43 / 23.60 / 22,102,016 | 43 / 23.88 / 24,592,384 |
+| No-const ordinary control | 28 / 16.46 / 17,022,976 | 28 / 16.23 / 17,203,200 | 28 / 17.02 / 20,709,376 |
 
 The retained binary predates the two graph workloads and was not sampled
 for them. Expression counts and capacities match the independent checkpoint.
 The ordinary control shows the largest absolute RSS increase over that
-checkpoint (+3,604,480 bytes). The C5 executable also has a larger Mach-O
+checkpoint (+3,506,176 bytes). The C5 executable also has a larger Mach-O
 `__TEXT` segment; neither observation assigns resident bytes to the const
 store. No new speed threshold is inferred from these runs.
 
-`just validate` passed (8,559 tests in the Moth workspace lane, 4,173
-integration cases, clean docs and audits). Focused checks passed 204 Rust
-tests and eight CLI cases, plus 50 counter-enabled const execution tests and
-12 Boracle-feature folded transport tests. The replacement cases cover
-immutable parameters, executed stale accesses, and preserved shared identity
-in const execution and runtime lowering.
+After the final review fixes, `just validate` passed (8,561 tests in the
+Moth workspace lane, 4,173 integration cases, clean docs and audits).
+Focused const execution passed 52 tests each with default features,
+`timers,benchmark_counters` and `boracle`; profile parity passed seven.
+The replacement cases cover immutable parameters, executed stale accesses
+and shared identity in const execution and runtime lowering.
 
 #### Earlier linked prototype (historical)
 

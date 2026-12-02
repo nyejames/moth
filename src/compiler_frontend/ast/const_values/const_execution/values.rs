@@ -123,14 +123,6 @@ fn value_invariant() -> ConstantFoldError {
     .into()
 }
 
-pub(super) fn retain_scratch<T>(
-    budget: &mut super::budget::ExecutionBudget,
-    count: usize,
-) -> Result<(), ConstantFoldError> {
-    budget.retain_values(count, budget.span)?;
-    budget.retain_memory_bytes(count.saturating_mul(std::mem::size_of::<T>()), budget.span)
-}
-
 fn check_depth(depth: usize, span: Option<SourceSpan>) -> Result<(), ConstantFoldError> {
     if depth > MAX_PROJECTION_DEPTH {
         return Err(hard_limit_error(
@@ -363,7 +355,8 @@ fn freeze_staged(
     }
     let child_bytes = count.saturating_mul(std::mem::size_of::<ConstValueId>());
     if collection {
-        retain_scratch::<ConstValueId>(budget, count)?;
+        budget.retain_values(count, budget.span)?;
+        budget.retain_memory_bytes(child_bytes, budget.span)?;
     } else {
         publication.charge_scratch(child_bytes)?;
     }
@@ -524,12 +517,13 @@ impl ConstInterpreter<'_> {
         value: LiveValue,
         permission: Permission,
     ) -> Result<(), ConstantFoldError> {
+        let entry = bindings.prepare(path, self.budget)?;
         let site = self.access_site(self.budget.span);
         let binding = self
             .state
             .storage
             .bind_slot(value, permission, site, self.budget)?;
-        bindings.insert(path, binding, self.budget)?;
+        entry.install(binding);
         Ok(())
     }
 
@@ -750,7 +744,12 @@ impl ConstInterpreter<'_> {
         &mut self,
         value: LiveValue,
     ) -> Result<LiveValue, ConstantFoldError> {
-        self.copy_at(value, 0, &mut FxHashMap::default())
+        let mut copies = FxHashMap::default();
+        let mut memo_bytes = 0;
+        let result = self.copy_at(value, 0, &mut copies, &mut memo_bytes);
+        drop(copies);
+        self.budget.release_memory_bytes(memo_bytes);
+        result
     }
 
     fn copy_at(
@@ -758,6 +757,7 @@ impl ConstInterpreter<'_> {
         value: LiveValue,
         depth: usize,
         copies: &mut FxHashMap<AllocationId, LiveValue>,
+        memo_bytes: &mut usize,
     ) -> Result<LiveValue, ConstantFoldError> {
         self.budget.step()?;
         check_depth(depth, self.budget.span)?;
@@ -771,8 +771,7 @@ impl ConstInterpreter<'_> {
             return Ok(copy);
         }
         let count = self.state.storage.children(allocation).len();
-        retain_scratch::<LiveValue>(self.budget, count)?;
-        let mut children = Vec::with_capacity(count);
+        let mut children = ScratchVec::with_capacity(count, self.budget)?;
         for index in 0..count {
             let child = self
                 .state
@@ -780,13 +779,13 @@ impl ConstInterpreter<'_> {
                 .children(allocation)
                 .nth(index)
                 .ok_or_else(value_invariant)?;
-            children.push(self.copy_at(child, depth + 1, copies)?);
+            children.push_reserved(self.copy_at(child, depth + 1, copies, memo_bytes)?);
         }
-        let copy = self
-            .state
-            .storage
-            .allocate(value.shape, children.into_iter(), self.budget)?;
-        retain_scratch::<(AllocationId, LiveValue)>(self.budget, 1)?;
+        self.budget.reserve_table_scratch(copies, memo_bytes)?;
+        let copy =
+            self.state
+                .storage
+                .allocate(value.shape, children.iter().copied(), self.budget)?;
         copies.insert(allocation, copy);
         Ok(copy)
     }
@@ -1049,9 +1048,7 @@ pub(super) fn attach_live_provenance(
         .saturating_add(payload_bytes)
         .saturating_add(previous.union_allocation_bytes(provenance));
     let slots = payload_slots.saturating_add(1);
-    budget.append_checked_value(constants, string_table, (bytes, slots), |constants| {
-        constants.with_synthetic_interface_provenance(value, provenance)
-    })
+    budget.append_checked_occurrence(constants, string_table, (bytes, slots), value, provenance)
 }
 
 impl ConstInterpreter<'_> {
