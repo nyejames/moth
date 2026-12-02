@@ -51,7 +51,7 @@ Context read but not audited: `src/compiler_frontend/ast/templates/styles/escape
 
 #### Evidence
 
-- `src/projects/dev_server/state.rs:103` declares `BuildState::last_build_messages_summary`, initialised at `state.rs:117`.
+- `src/projects/dev_server/state.rs:39` declares `BuildState::last_build_messages_summary`, initialised at `state.rs:53`.
 - `src/projects/dev_server/build_loop.rs:567` is the only production write. Nothing in production reads it: no HTTP route, SSE event, terminal print or error page consults the field. Repository search finds reads only in `src/projects/dev_server/tests/build_loop_tests.rs` (for example lines 210, 719, 811, 1094, 1887, 2150) and a write in `tests/runtime_report_tests.rs:56`.
 - Production computes the value on every cycle solely to store it:
   - `format_warning_titles` (`build_loop.rs:343-349`) has one caller, `build_loop.rs:498`.
@@ -217,13 +217,13 @@ The bug-report entry `Dev server snapshot containment checks and reads symlink t
 #### Evidence
 
 - Server validator: `src/projects/dev_server/http.rs:28` (`MAX_REPORT_BODY_BYTES = 16 * 1024`) and `http.rs:465-487`, which uses literal limits (invocation `<= 64`, entry `<= 1024`, message `<= 4096`, source file `<= 1024`).
-- Injected client: `src/projects/dev_server/dev_client.rs:246` (`text(metadata.entry, 1024)`, `text(message, 4096)`), `dev_client.rs:250` (`text(file, 1024)`) and `dev_client.rs:258` (`> 16384`) repeat the same numbers as JavaScript literals.
-- Category titles are spelled twice: `http.rs:510-514` (`"Entry Error"`, `"Assertion Failure"`, `"Unexpected Startup Fault"`) and `dev_client.rs:192-196`.
-- `dev_client_snippet` already serialises a `metadata` object from Rust into the script (`dev_client.rs:162-171`), so a channel for passing server-owned values exists.
+- Injected client: `src/projects/dev_server/dev_client.rs:107` (`text(metadata.entry, 1024)`, `text(message, 4096)`), `dev_client.rs:111` (`text(file, 1024)`) and `dev_client.rs:119` (`> 16384`) repeat the same numbers as JavaScript literals.
+- Category titles are spelled twice: `http.rs:510-514` (`"Entry Error"`, `"Assertion Failure"`, `"Unexpected Startup Fault"`) and `dev_client.rs:53-57`.
+- `dev_client_snippet` already serialises a `metadata` object from Rust into the script (`dev_client.rs:23-32`), so a channel for passing server-owned values exists.
 
 #### Counter-explanation tested
 
-The server must validate untrusted input independently, so a client-side bound cannot replace it. That is true, but the finding is about the source of the numbers, not the existence of two checks. If the server limit is tightened and the client literal is not, the client sends bodies the server rejects with 400. The client swallows fetch failures (`dev_client.rs:264-266`), so the terminal report is lost silently. That contradicts the build-system rule to "Report in the affected browser and the server terminal".
+The server must validate untrusted input independently, so a client-side bound cannot replace it. That is true, but the finding is about the source of the numbers, not the existence of two checks. If the server limit is tightened and the client literal is not, the client sends bodies the server rejects with 400. The client swallows fetch failures (`dev_client.rs:125-127`), so the terminal report is lost silently. That contradicts the build-system rule to "Report in the affected browser and the server terminal".
 
 #### Violated contract or cost
 
@@ -343,7 +343,7 @@ AUD-0039-F01.
 
 #### Evidence
 
-- `src/projects/dev_server/state.rs:101` declares `served_artifacts_version`. It is set only at `build_loop.rs:581`, together with `last_build_version = version` (`build_loop.rs:565`) and only when `build_ok`.
+- `src/projects/dev_server/state.rs:37` declares `served_artifacts_version`. It is set only at `build_loop.rs:581`, together with `last_build_version = version` (`build_loop.rs:565`) and only when `build_ok`.
 - Its only production read is `http.rs:699`, inside the HTML injection branch. That branch requires an HTML response (`http.rs:675-676`). Every HTML response with `!last_build_ok` has already returned the failure page through `should_serve_failed_build_html` (`http.rs:650-660`), so `last_build_ok` is true at the read. The last publication was then a success, which set both fields to the same `version`. Both start at 0.
 - Remaining readers are tests (`build_loop_tests.rs:1803`, `1850`, `1886`, `runtime_report_tests.rs:53`, `191-192`).
 
