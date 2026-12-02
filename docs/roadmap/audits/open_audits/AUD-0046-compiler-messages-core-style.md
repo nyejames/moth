@@ -164,7 +164,7 @@ None.
 #### Evidence
 
 - `src/compiler_frontend/compiler_messages/discovery_stops.rs:42-62`: `DiagnosticDiscoveryStops::stop_line` matches the tuple of three `contains` booleans against all eight combinations and writes out each joined phrase ("module error limit, AST recovery work guard and project scheduling cutoff", "module error limit and AST recovery work guard", ...).
-- Callers: terminal and dev-server report owners (by search), so the wording is user-visible and shared.
+- Production callers: `src/builder/error.rs`, `src/projects/dev_server/build_loop.rs`, `error_page.rs` and `server.rs` (by search), so the wording is user-visible and shared across the builder SDK error text and the dev server.
 
 #### Counter-explanation tested
 
