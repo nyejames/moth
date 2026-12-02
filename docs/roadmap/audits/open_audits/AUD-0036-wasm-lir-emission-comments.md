@@ -49,11 +49,12 @@ Context read but not audited, used to check the claims comments make:
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed with correction - besides tests, `backend.rs:80` reads `result.lir_module` to drive emission; no HTML or diagnostic code reads it. The `target_features` and `emit/mod.rs:43` claims are false as described.
 
 #### Evidence
 
 - `src/backends/wasm/request.rs:17-18`: `target_features` is "Feature toggles for planned Wasm emission/runtime behavior. WHY: lets lowering plan for capabilities before binary emission exists." Binary emission exists (`emit/module.rs`), and HIR-to-LIR lowering never reads `target_features`. Only `backend.rs::validate_feature_flags` and the debug dump read it (repo-wide search).
-- `src/backends/wasm/result.rs:10-12`: `lir_module` is "always returned ... WHY: diagnostics, debug output, and HTML/Wasm integration still need direct LIR access." The HTML integration (`src/projects/html_project/wasm/artifacts.rs:140-205`) reads only `wasm_bytes` and two debug strings. No project or diagnostic code reads `lir_module`. Only tests do.
+- `src/backends/wasm/result.rs:10-12`: `lir_module` is "always returned ... WHY: diagnostics, debug output, and HTML/Wasm integration still need direct LIR access." The HTML integration (`src/projects/html_project/wasm/artifacts.rs:140-205`) reads only `wasm_bytes` and two debug strings. No project or diagnostic code reads `lir_module`. Apart from tests, its only reader is the backend's own emission step (`backend.rs:80`), which does not need it on the returned result.
 - `src/backends/wasm/emit/mod.rs:43`: `WasmEmitResult::debug_outputs` is "Text diagnostics controlled by backend debug flags." `emit/module.rs:136-146` builds all three texts unconditionally. The flags only decide whether `backend.rs:83-95` copies them afterwards.
 
 #### Counter-explanation tested
@@ -88,6 +89,7 @@ AUD-0035-F01, AUD-0035-F02.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - `LoadScalar`/`StoreScalar` have no producer outside tests and `stride` has no non-test caller, while the three "Reserved for ..." allowances name no plan or owner.
 
 #### Evidence
 
@@ -128,6 +130,7 @@ AUD-0035-F05.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - signatures come from native success slots (`hir_to_lir/function.rs:140-149`), `abi_to_val_type` rejects `Void`, and `emit/functions.rs:168-171` silently maps `Void` locals to `i32`.
 
 #### Evidence
 
@@ -168,6 +171,7 @@ None.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - `possible_drop` appears only in this comment, `Release` is always exported as `moth_release` (`HtmlWasmHelperExports::all_enabled`, called from `js_bootstrap.rs:55`), and both helpers emit a bare `return`.
 
 #### Evidence
 
@@ -207,6 +211,7 @@ AUD-0035-F03 (string layout ownership).
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - `IntEq`/`IntNe` and `Ordered*` carry no doc comments and `emit_ordered_compare` uses signed integer opcodes, so the Char-only constraint lives only in the producer.
 
 #### Evidence
 
@@ -245,6 +250,7 @@ AUD-0035 `Checked and clean` (comparison families).
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - `emit_string_from_float` and its renderers carry no comments linking the hand-encoded thresholds and signed-zero branch to `crates/moth-lexical/src/numeric/format.rs`.
 
 #### Evidence
 
@@ -287,6 +293,7 @@ AUD-0035-F03 (direct handle-layout write).
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - `D5` is defined nowhere under `docs/`; it entered with commit `86f88031` and survives only here and in one test comment.
 
 #### Evidence
 
@@ -325,6 +332,7 @@ The same label in a test is reported as an incidental lead, outside this area.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - `emit/mod.rs:1-6` names only the numeric files and omits the plan-then-sections flow, helper synthesis (`helpers.rs`, `vec_helpers.rs`, `float_format.rs`), `names.rs` and `types.rs`.
 
 #### Evidence
 
@@ -366,6 +374,7 @@ AUD-0035-F02 (bulk-memory assumption currently documented on an inert flag).
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - the duplicated WHAT/WHY pairs, history line and restating comment are present, and `lir/instructions.rs:3-4` names the wrong stage for the target-contract gate; only the stage misnaming carries real cost, the rest is low-impact noise.
 
 #### Evidence
 
@@ -421,3 +430,10 @@ None.
 - Instruction sequences between comments in `float_format.rs` (Ryu bodies roughly lines 305-1490 and 1600-1890, renderers from 2235 on), `float_power.rs`, `float_remainder.rs` and `binary16.rs` were not line-read, so missing-intent gaps inside those algorithm bodies were not assessed. Coverage is therefore `partial`.
 - `hir_to_lir/**` and the test modules were read only to verify claims.
 - Comments on plan-owned deletions (dispatcher loop, `moth_start`, helper-export booleans, `names.rs` placeholder) were not filed.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened every cited comment and the code it describes in `request.rs`, `result.rs`, `backend.rs`, `support.rs`, `lir/{instructions,types}.rs`, `runtime/{memory,strings}.rs`, `emit/{mod,module,functions,types,helpers,instructions,float_format}.rs`, `hir_to_lir/function.rs`, `projects/html_project/wasm/{export_plan,js_bootstrap}.rs` and `crates/moth-lexical/src/numeric/format.rs`; grepped the repository for `lir_module`, `target_features`, `possible_drop`, `moth_release`, `D5` and the scalar storage variants; checked the queued Wasm plan, bug reports and open findings.
+- Result: 8 confirmed (F02-F09), 1 confirmed with correction (F01: `lir_module` reader), 0 rejected.
+- Limitation: static verification only. No builds or tests were run, and the partial-coverage algorithm bodies were not re-read.
