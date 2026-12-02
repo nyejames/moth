@@ -57,8 +57,8 @@ recoverable from Git.
 **Decision:** The owner approved this sequence as the direction for a future
 dedicated plan. Retain the individual plans as evidence. This decision opens no
 package, changes no reference verdict and sets no production acceptance
-requirement. After BC-06 and the const shared-graph publication foundation
-stabilise, re-anchor the cases against merged HIR and the normalized event owners.
+requirement. B2 and C4 established the checker and shared publication baseline.
+A future investigation needs fresh cases against merged HIR and the normalized event owners.
 Use that evidence to write the new owning plan before activation.
 
 **Evidence:** The [BC-06 reference record](../../../developer-docs/memory-management/boracle/boracle-reference-solver.mtf#bc-06-evidence-cells-referents-and-call-outcomes)
@@ -120,8 +120,8 @@ owns const-inspired invalidation, isolation and narrow mutation effects.
 The [projected reservation goal](./boracle-call-summary-and-deferred-exclusive-access-plan.md#phase-4-inactive-research-goal-projected-two-phase-reservation)
 tests a narrower question about activation at dispatch and feeds findings
 into this broader inquiry. The BC-06 closeout doesn't implement projected
-reservation. Broader Boracle implementation stays inactive and waits for
-BC-06, const publication and the necessary representation improvements.
+reservation. Broader Boracle implementation stays inactive pending the
+necessary representation improvements and separate activation.
 
 ### Inactive research evidence: generated-relay access obligations
 

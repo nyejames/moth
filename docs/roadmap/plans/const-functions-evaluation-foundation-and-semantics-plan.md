@@ -12,7 +12,7 @@
 
 **Status:** Foundation Phases A–C, Phases 0–4 and const live-execution checkpoints C1–C5 are complete. C4 preserves shared allocation identity through runtime publication and supported folded imports. C5 verified the integrated path at unchanged limits.
 **Approved C1 decisions:** Retain read-only stored referents and publish owned graphs that preserve observable allocation sharing. Fresh runtime materialisation uses ordinary runtime receiving and access rules.
-**Next phase:** Immutable const receiver methods (Phase 5), not started here. The ordinary [BC-06 checker gate](./production-borrow-checker-bc06-redesign.md#resume-point) passed on `014c2fad4`. `just validate-full` remains the merge-readiness gate.
+**Current work:** Verify shared-subtree depth and live-arena growth accounting at the existing C5 limits. Phase 5 then adds local and imported immutable const receiver methods together. The [accepted runtime checker](./production-borrow-checker-bc06-redesign.md#resume-point) on `014c2fad4` supports this work. Its generated-relay performance targets remain unmet and unwaived. The owner deferred ordered width-12/16 work. Phase 5 includes neither optimisation. `just validate-full` remains the merge-readiness gate.
 
 ## Global constraints
 
@@ -82,7 +82,7 @@ Keep the ordinary language's exclusions, such as tuple values, macros and operat
 - Explicit test compilation is a semantic input. Debug/release are optimisation and instrumentation profiles, not source semantics.
 - A declaration with no calls still receives its normal static eligibility/type checks. Its parameterised body need not execute. Dynamic access failures are checked only on executed paths, including when a previously unused function or branch first executes. This is an accepted source contract, not an incomplete static proof.
 
-## Current repository map and architectural evidence
+## Repository map at the start of the foundation work
 
 - **Profile propagation:** `src/build_system/create_project_modules/{mod,compilation}.rs`, `src/compiler_frontend/{mod,pipeline}.rs`, `module_compilation/{context,service}.rs`, `ast/module_ast/{build_context,scope_context,emission,environment,finalization}/` and `ast/generic_functions/materialisation/` currently carry `FrontendBuildProfile`. Only the release-call finalizer needs a semantic profile decision. Remove the propagation chain and its test-only defaults without altering build-owned `BuildProfile` for physical variants.
 - **Premature rewrite:** `ast/module_ast/finalization/finalizer.rs::rewrite_release_calls` calls `ast/const_values/const_execution/rewrite.rs`. `eligibility.rs` prepares transitive ordinary candidates; `rewrite.rs` shares `RewriteWalk` and `ConstInterpreter` with required const calls. Release-specific state also appears in `const_execution/{state,mod,budget}.rs`, AST/HIR proof ledgers and diagnostic `ReleaseBudgetScope` rendering.
@@ -924,9 +924,8 @@ build-service parity tests covered a source package's shared graph, an
 unresolved site-root string, type-level evaluation and a private donor
 access diagnostic. The independent JavaScript `copy` fix (`fc974cd84d`)
 preserves sharing across records, maps and nested collections. The docs
-check passed and a release docs build produced 95 files. These checks do not
-close the runtime provenance gate. `just validate` remains the integrated C5
-gate.
+check passed and a release docs build produced 95 files. These prototype checks preceded the runtime cutover and the integrated C5
+validation recorded below.
 
 **Accepted runtime cutover.** `ae421e9984` lowers shared const graphs to
 runtime locals; `84ef697ca6` verifies the site and import ledger and
@@ -991,8 +990,8 @@ The first generational/publication candidate hit `MOTH-RULE-0053` at the
 unchanged 16 MiB default on both historical 20,000-iteration workloads.
 Each workload produces about 100,000 immutable scalar rows; the live
 interpreter also allocated read-only holder cells and kept charging
-already dropped callee binding maps. Check the same sources after removing
-that overhead, rather than raising the limit or accepting partial results.
+already dropped callee binding maps. The repeat used the same sources and
+the original limit after the storage and frame corrections.
 
 The independent scalar-binding change (`bf8a9e6b9a`) keeps existing cell or
 projection witnesses without allocating read-only scalar holder cells. The
@@ -1064,7 +1063,7 @@ Targeted checks passed: 341 const Rust tests, 131 const integration checks and b
 of the ordinary optional cast recovery case. `just validate` passed, including 3,856
 integration checks and the docs build. `just validate-full` remains a merge-readiness gate.
 
-These are historical checkpoint results. They verify the independent corrections, not the newly accepted generational access model. C1-C5 must supply new verification.
+These results predate generational access validation. The [C5 checkpoint](#c5-checkpoint-verification-and-simplification) records the subsequent integrated checks.
 
 ## Phase 5: Support immutable const receiver methods
 

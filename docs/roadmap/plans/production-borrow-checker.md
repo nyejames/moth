@@ -6,7 +6,7 @@ The accepted source language and memory semantics remain authoritative in `docs/
 
 ## Current handoff
 
-**Status:** B2 is the accepted [BC-06 checkpoint](./production-borrow-checker-bc06-redesign.md#resume-point) on `014c2fad4`. All correctness gates hold; the release guard passed 18/18 on three consecutive quiet-machine runs and int64 matches B1. Generated-relay performance targets are unmet (deferral proposed, owner decides). C4 now uses the production checker for shared folded runtime graphs.
+**Status:** B2 is the accepted [BC-06 checkpoint](./production-borrow-checker-bc06-redesign.md#resume-point) on `014c2fad4`. All correctness gates hold; the release guard passed 18/18 on three consecutive quiet-machine runs and int64 matches B1. Generated-relay performance targets remain unmet and unwaived. The owner deferred ordered width-12/16 work. C4 now uses the production checker for shared folded runtime graphs.
 
 The [Stage 5 architecture review](./production-borrow-checker-bc06-redesign.md#stage-5-architecture-review)
 separates the authored-order HIR fix from the typed transfer it needs.
@@ -18,8 +18,9 @@ to B2's required cap-free convergence.
 **C4 handoff:** The original `runtime_call_{fresh_box_forward,identity_fields}_rejected`
 fixtures now report `MOTH-BORROW-0007` at the authored push. The ordinary
 controls keep their verdicts. The [C5 verification](./const-functions-evaluation-foundation-and-semantics-plan.md#c5-checkpoint-verification-and-simplification)
-passed at unchanged limits. Phase 5 immutable const receiver methods are
-separate.
+passed at unchanged limits. Phase 5 uses the accepted checker for runtime
+consumers of folded results. Both borrow optimisation proposals remain
+uncommissioned.
 
 The October inventory below records `AUDITED_MAIN` at
 `36156b40849eecad12e69b8d4e62388672a1ecff`, the starting point of
@@ -338,8 +339,8 @@ contract.
    no-alias controls, branches, shared graphs, long call chains, recursive
    SCCs, sibling loops and private-failure convergence. Set the
    performance guard from the baseline before cutover. Review deletion,
-   data ownership and any lost precision. Resume C4 only after the
-   correctness, precision and performance gates pass. Reserve
+   data ownership and any lost precision. The [accepted B2 handoff](#current-handoff)
+   records the release guard, the remaining performance limitations and the C4 cutover. Reserve
    `just validate-full` for final merge readiness.
 
 Boracle informs the design, not the acceptance decision. Its typed origin relations separate identity, containment, copy and explicit unknown. Its operational oracle uses concrete generations, slot/alias transitions and directed edges, but bounded executions don't prove loop safety. The existing reference unions some possible origins. Its proposed relational refinement, generations and richer call/store summaries remain research. The known terminal shared-alias disagreement and unsupported unknown call/collection cases limit differential evidence. Keep the oracle independent and leave new last-use rules, projected two-phase reservation, richer index predicates and downstream lifetime work out of this checkpoint.
@@ -690,7 +691,7 @@ A confirmed problem accepts the **need to investigate and fix** it, not the firs
 | `BC-03` | Confirmed, implementation open | High | Avoid unnecessary whole-module `check_borrows` in changed private-failure-lane refreshes. First prove affected-function and caller-summary invalidation, side-table replacement and deterministic report publication. Preserve the existing `Unchanged` fast path and ensure generated sidecar convergence is not bypassed. |
 | `BC-04` | Confirmed, implementation open | High | Replace repeated recursive `reaches_function` searches with a single deterministic iterative SCC/recursion classification. Include long acyclic chains, self recursion and mutually recursive SCCs. Do not independently promote recursive result precision. |
 | `BC-05` | Investigate, unmeasured | Medium | Measure repeated function cloning in `finalize_public_call_summary_effects_to_fixed_point` (`self.module.functions[function_index].clone()` each iteration) and full-state equality cost. Prefer borrowing/reuse before extra caches. Avoid adding a parallel call-graph owner without evidence. |
-| `BC-06` | B1 accepted, capture and rewrite gated | Blocks const C4 | Review the revised typed-cell proof and capture integration sequence in the redesign companion. No research activation or downstream lifetime work. |
+| `BC-06` | B2 accepted on `014c2fad4` | Runtime foundation for const publication | C4 uses the accepted checker. Generated-relay targets remain unmet and unwaived. The owner deferred ordered width-12/16 work. Both performance proposals need separate approval. |
 | `BC-07` | Known capability gap, gated | Later | Complete solver-independent future/last-use and affine-transfer facts required by lifetime analysis, including loop final-iteration and detached stored-result cases. Missing optional transfer never becomes a rejection. Lifetime topology, retained-edge proofs and REC retain their own downstream ownership. |
 | `BC-08` | Evidence needed | Later | Investigate broad borrow-fact compaction only after measuring fact-table cost independently of lattice cloning. Keep immutable facts outside HIR and do not merge unrelated parser/statement layouts into this effort. |
 | `BC-09` | Untriaged | Later | Reassess use of folded private-constant HIR metadata in borrow analysis and temporary-local reduction after the typed-expression foundation and its reductions merge. It was a deferred compiler follow-up, not evidence of a current bug or an accepted optimiser. |
@@ -712,8 +713,8 @@ Revisit the current writes into the shared borrow report and summary convergence
 
 ### Proposed milestone: generated-relay performance
 
-**Status:** Proposed only. B2 doesn't commission it. The owner decides
-whether to defer the unmet relay targets separately at B2 acceptance. Any
+**Status:** Proposed only. The targets remain unmet and unwaived following
+B2 acceptance. Any
 later work needs its own approval and a fresh baseline. See the
 [BC-06 release measurements and limitation](./production-borrow-checker-bc06-redesign.md#generated-relay-performance-limitation).
 
@@ -767,8 +768,8 @@ broader Boracle research.
 
 **Status:** Proposed only. B2 doesn't commission it. On 2026-12-02 the
 owner closed M3 with M3.3b S3 (append), M3.4 (map-set fallible prefixes)
-and M3.5 (mixed final read) deferred. Their width-12/16 probes go to B2
-acceptance as UNMET. See the
+and M3.5 (mixed final read) deferred. Their width-12/16 probes remained
+unmet at B2 acceptance. See the
 [BC-06 ordered allocation-equality limitation](./production-borrow-checker-bc06-redesign.md#ordered-allocation-equality-limitation).
 
 **Scope.** Give certified ordered streams a representation of the caller's
@@ -799,17 +800,16 @@ Keep reference-solver findings and downstream production relevance separate. Bor
 
 The [inactive post-BC-06 Boracle proposal](./boracle-next-research-plans/README.md#inactive-proposal-consolidate-packages-36-after-bc-06-and-const-publication)
 puts independent event extraction for evidenced cell, projection and
-outcome gaps ahead of broad refinement. Re-anchor the evidence after
-BC-06 and the const publication foundation stabilise. `BR-04` stays
-inactive. Do not pass production borrow verdicts to Boracle.
+outcome gaps ahead of broad refinement. Any activated investigation needs fresh
+evidence from the accepted checker and shared const publication. `BR-04`
+stays inactive. Do not pass production borrow verdicts to Boracle.
 
 The owner also approved an inactive exploratory goal:
 [more permissive universal runtime access semantics](./boracle-next-research-plans/README.md#inactive-exploratory-goal-more-permissive-universal-runtime-access-semantics).
 The existing call-summary and group-aware stability plans own the inquiry,
 including [whether two-phase reservation can extend to projections](./boracle-next-research-plans/boracle-call-summary-and-deferred-exclusive-access-plan.md#phase-4-inactive-research-goal-projected-two-phase-reservation).
-The inquiry waits for BC-06, const publication and the necessary Boracle
-representation work. The BC-06 closeout doesn't implement projected
-reservation, and broader Boracle implementation stays inactive.
+The inquiry still needs Boracle representation work and separate activation.
+The BC-06 closeout preserves the existing projected reservation rules.
 
 For the older replay failures, the historical reproducer was `cargo run --features boracle -- boracle <source> --dump problem`. Its result was tied to an earlier source corpus. Do not claim those exact failures persist on a later branch without rerunning it. Resolve the reference acceptance gap before using that case as supporting evidence for a production precision change. The `BR-01` counterexample is a **known reference-model issue** and must remain visible to the differential campaign until resolved. A bounded oracle is not a replacement for a proof of universal correctness.
 
