@@ -16,7 +16,8 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::ast::Ast;
 use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationValue, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringValue, ConstValueGraphVisit, ConstValueId, ConstValueMetadata, ConstValueVisit,
+    ConstStringValue, ConstValueGraphVisit, ConstValueId, ConstValueMetadata, ConstValueStore,
+    ConstValueVisit,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionStore;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
@@ -95,23 +96,15 @@ impl<'a> HirBuilder<'a> {
         self.validate_entry_presence(ast)
     }
 
-    // WHAT: registers folded AST module constants in the HIR lookup used by expression lowering.
-    // WHY: module constants stay compile-time data owned by the const store, so HIR only needs
-    // the path-to-value bindings that constant references resolve through.
-    pub(crate) fn lower_module_constants(&mut self) {
-        self.module_constants_by_name.clear();
-        for (path, id) in self.module_const_values.path_value_bindings() {
-            self.module_constants_by_name.insert(*path, id);
-        }
-    }
-
     /// Lower one folded value as its own runtime materialisation.
     pub(crate) fn lower_const_store_expression(
         &mut self,
         value_id: ConstValueId,
         span: &Option<SourceSpan>,
     ) -> Result<LoweredExpression, HirConstructionFailure> {
-        let store = std::mem::take(&mut self.module_const_values);
+        let placeholder =
+            ConstValueStore::with_execution_meter(self.module_const_values.execution_meter());
+        let store = std::mem::replace(&mut self.module_const_values, placeholder);
         let mut graph = ConstGraphLowering::default();
         let value = store.fold_value_graph(value_id, &mut |metadata, event| {
             self.lower_const_graph_node(&mut graph, span, metadata, event)
@@ -135,7 +128,9 @@ impl<'a> HirBuilder<'a> {
                 values: Vec::new(),
             });
         }
-        let store = std::mem::take(&mut self.module_const_values);
+        let placeholder =
+            ConstValueStore::with_execution_meter(self.module_const_values.execution_meter());
+        let store = std::mem::replace(&mut self.module_const_values, placeholder);
         let mut graph = ConstGraphLowering::default();
         let mut values = Vec::with_capacity(roots.len());
         let result = store
@@ -747,7 +742,11 @@ impl<'a> HirBuilder<'a> {
             .map(|id| expressions.view(id))
             .transpose()?;
         if initializer.is_some_and(|initializer| initializer.is_const_record_value()) {
-            if !self.module_constants_by_name.contains_key(&variable.id) {
+            if self
+                .module_const_values
+                .value_for_path(&variable.id)
+                .is_none()
+            {
                 return Err(InfrastructureFailure::hir_transformation(format!(
                         "HIR invariant: body-local const record '{}' reached HIR without a folded store binding",
                         self.symbol_name_for_diagnostics(&variable.id)

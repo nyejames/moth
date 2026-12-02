@@ -17,8 +17,9 @@ to B2's required cap-free convergence.
 
 **C4 handoff:** The original `runtime_call_{fresh_box_forward,identity_fields}_rejected`
 fixtures now report `MOTH-BORROW-0007` at the authored push. The ordinary
-controls keep their verdicts. C5 measures the archived workloads under the
-shared lowering before Phase 5 resumes.
+controls keep their verdicts. The [C5 verification](./const-functions-evaluation-foundation-and-semantics-plan.md#c5-checkpoint-verification-and-simplification)
+passed at unchanged limits. Phase 5 immutable const receiver methods are
+separate.
 
 The October inventory below records `AUDITED_MAIN` at
 `36156b40849eecad12e69b8d4e62388672a1ecff`, the starting point of

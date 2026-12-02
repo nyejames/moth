@@ -16,7 +16,7 @@
 
 use crate::compiler_frontend::arena::FrontendArenaCapacityEstimate;
 use crate::compiler_frontend::ast::ast_nodes::AstNode;
-use crate::compiler_frontend::ast::const_values::store::{ConstValueId, ConstValueStore};
+use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionStore, ExpressionView,
 };
@@ -345,7 +345,6 @@ pub struct HirBuilder<'a> {
         ChoiceId,
     >,
     pub(super) fields_by_struct_and_name: FxHashMap<(StructId, PathId), FieldId>,
-    pub(super) module_constants_by_name: FxHashMap<PathId, ConstValueId>,
     pub(super) module_const_values: ConstValueStore,
 
     // === Fast ID -> arena index maps ===
@@ -572,7 +571,6 @@ impl<'a> HirBuilder<'a> {
             generic_structs_by_key: FxHashMap::default(),
             generic_choices_by_key: FxHashMap::default(),
             fields_by_struct_and_name: FxHashMap::default(),
-            module_constants_by_name: FxHashMap::default(),
             module_const_values: ConstValueStore::default(),
 
             block_index_by_id: FxHashMap::default(),
@@ -838,13 +836,10 @@ impl<'a> HirBuilder<'a> {
             return Err(self.lower_error_messages(error));
         }
 
-        // 2. Register module-level constants for expression lowering.
-        self.lower_module_constants();
-
-        // 3. Resolve documentation fragments
+        // 2. Resolve documentation fragments
         self.resolve_doc_fragments(&ast);
 
-        // 4. Lower AST nodes to HIR expressions/statements
+        // 3. Lower AST nodes to HIR expressions/statements
         for node in &ast.nodes {
             if let Err(error) = self.process_ast_node(&ast.expressions, node) {
                 return Err(self.lower_error_messages(error));

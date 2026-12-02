@@ -10,10 +10,9 @@
 
 **Spec and permanent authorities:** `docs/compiler-design-overview.md` (Stage 4, typed expression ownership, result slots and const execution), `docs/docs/functions/function-declarations.mtf`, `docs/docs/functions/returns-and-multiple-values.mtf`, `docs/docs/structs/receiver-methods.mtf`, `docs/docs/constants/constant-folding.mtf`, `docs/docs/directives/constraints.mtf`, `docs/docs/loops/collection-loops.mtf`, `docs/developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf`, the canonical pattern references and `docs/docs/design-scope/deferred-and-outside-scope.mtf`. The accepted decisions below supersede the old V1 restrictions only for the features explicitly approved here. Transfer enduring decisions into their canonical owners as implementation lands.
 
-**Status:** Foundation Phases A-C, Phases 0-4 and const live-execution checkpoints C1-C3 are complete. C4 preserves shared allocation identity through runtime publication and supported folded imports.
-**Current slice:** C5 integrated verification and simplification. Immutable const receiver methods remain Phase 5.
+**Status:** Foundation Phases A–C, Phases 0–4 and const live-execution checkpoints C1–C5 are complete. C4 preserves shared allocation identity through runtime publication and supported folded imports. C5 verified the integrated path at unchanged limits.
 **Approved C1 decisions:** Retain read-only stored referents and publish owned graphs that preserve observable allocation sharing. Fresh runtime materialisation uses ordinary runtime receiving and access rules.
-**Next action:** Measure the archived C5 workloads under the unchanged limits and complete integrated verification before Phase 5. The ordinary [BC-06 checker gate](./production-borrow-checker-bc06-redesign.md#resume-point) passed on `014c2fad4`.
+**Next phase:** Immutable const receiver methods (Phase 5), not started here. The ordinary [BC-06 checker gate](./production-borrow-checker-bc06-redesign.md#resume-point) passed on `014c2fad4`. `just validate-full` remains the merge-readiness gate.
 
 ## Global constraints
 
@@ -939,15 +938,50 @@ lanes pass the authored and generated joins, matched-arm guard controls
 and exact HTML-JS output in both Moth profiles. HTML-Wasm renders `7/3`
 for the scalar slots and rejects the non-empty collection graph at the
 original capability boundary. `just validate` passed 4,173 integration
-cases; `just boracle` passed the independent checker lane. C5 remains the
-integrated const measurement and simplification gate.
+cases; `just boracle` passed the independent checker lane. The integrated
+measurement and simplification results are below.
 
 ### C5. Checkpoint verification and simplification
 
-- [ ] Repeat the existing 20,000-iteration scalar and multi-result workloads against the independent checkpoint. Add alias/projection-heavy shared-child, write and copy workloads. Record expression census, time and RSS and bounded live-storage/edge/projection accounting if needed. Attribute growth to real work, not alias holders or unnecessary frozen intermediates. Keep the ordinary no-const control. Do not invent a performance gate from one noisy run.
-- [ ] Review code size, duplicated representation, unmetered work, stage boundaries and dead helpers/tests. No const HIR, static solver, event loop, speculative evaluator, allocator framework, GC, reference-count registry or future-exclusivity scaffolding. Reuse the current frame, value operation and TIR owners.
-- [ ] Update progress for implemented support, retain canonical design and retire the const-access bug report only when replacement reproductions pass. Keep independent reports/audit records accurate. Run affected Rust and integration tests, relevant feature lanes and `just validate` at the checkpoint. Record exact evidence, perform the Slice review and commit independently. `just validate-full` remains the final merge-readiness gate.
-- [ ] Resume Phase 5 only after C1-C5, all observable contract decisions and integrated checkpoint validation are complete. The owner-approved generational model is final for this slice. Raise only specific unresolved observable contracts, not the superseded question of whether to use runtime borrow checking.
+- [x] Repeat the archived scalar, multi-result, alias/projection, graph-copy and no-const workloads against the applicable comparators.
+- [x] Review duplicate indexes, unmetered storage and stage boundaries. Keep the current frame, value and TIR owners.
+- [x] Pass focused Rust and integration checks, relevant feature lanes and `just validate`; retire the superseded const-access report without closing separate runtime borrow reports.
+
+Both original 20,000-iteration workloads compile at the unchanged 16 MiB
+const execution default and render `660026` in emitted release JavaScript.
+Frame name tables charge their backing while live and release it at frame
+exit. The marked decoder validates all slots before thawing the shared
+graph, meters occurrence provenance and publishes its added rows atomically.
+HIR uses the existing constant-path index instead of building a duplicate.
+
+One warm-up and 15 alternating `moth check` runs per applicable binary and
+workload, from matched release builds with `timers,benchmark_counters` and
+`MOTH_COUNTERS=summary`. Cells show main-module expression rows / median wall
+ms / peak process RSS bytes. The independent checkpoint is `bf8a9e6b9a`.
+
+| Workload | Retained pre-generational | Independent checkpoint | C5 |
+| --- | ---: | ---: | ---: |
+| Two single-result calls per iteration | 32 / 49.12 / 26,001,408 | 31 / 69.53 / 31,752,192 | 31 / 72.41 / 35,045,376 |
+| One two-result call per iteration | 30 / 37.42 / 26,083,328 | 29 / 59.95 / 31,719,424 | 29 / 60.54 / 34,930,688 |
+| Shared alias and projection writes | — | 45 / 18.76 / 19,316,736 | 45 / 19.69 / 21,495,808 |
+| Shared graph copy | — | 43 / 19.31 / 21,823,488 | 43 / 20.00 / 24,330,240 |
+| No-const ordinary control | 28 / 13.08 / 16,957,440 | 28 / 13.31 / 17,137,664 | 28 / 13.91 / 20,742,144 |
+
+The retained binary predates the two graph workloads and was not sampled
+for them. Expression counts and capacities match the independent checkpoint.
+The ordinary control shows the largest absolute RSS increase over that
+checkpoint (+3,604,480 bytes). The C5 executable also has a larger Mach-O
+`__TEXT` segment; neither observation assigns resident bytes to the const
+store. No new speed threshold is inferred from these runs.
+
+`just validate` passed (8,559 tests in the Moth workspace lane, 4,173
+integration cases, clean docs and audits). Focused checks passed 204 Rust
+tests and eight CLI cases, plus 50 counter-enabled const execution tests and
+12 Boracle-feature folded transport tests. The replacement cases cover
+immutable parameters, executed stale accesses, and preserved shared identity
+in const execution and runtime lowering.
+
+#### Earlier linked prototype (historical)
 
 The first generational/publication candidate hit `MOTH-RULE-0053` at the
 unchanged 16 MiB default on both historical 20,000-iteration workloads.
@@ -959,9 +993,9 @@ that overhead, rather than raising the limit or accepting partial results.
 The independent scalar-binding change (`bf8a9e6b9a`) keeps existing cell or
 projection witnesses without allocating read-only scalar holder cells. The
 linked prototype also stops charging discarded frame binding maps. Both
-recorded workloads now compile under the same 16 MiB default and each
-renders `660026` from emitted release JavaScript. This is candidate evidence,
-not final C5 verification.
+prototype workloads compiled under the same 16 MiB default and each rendered
+`660026` from emitted release JavaScript. The table below does not describe
+the accepted C5 binary.
 
 Matched release counter builds, `MOTH_COUNTERS=summary`, one warm-up and
 15 `moth check` runs per binary and workload. Rows count the main module's
@@ -977,10 +1011,9 @@ counter executable, not the historical column below.
 | Shared graph copy | — | 43 / 20.60 / 22,052,864 |
 | No-const ordinary control | 28 / 13.99 / 16,973,824 | 28 / 13.31 / 17,350,656 |
 
-The const workloads remain flat in expression rows but cost more time and
-memory than the retained baseline. Re-measure after the publication and
-budget fixes. Do not raise the existing const limits to make the
-checkpoint pass.
+The prototype's const workloads remained flat in expression rows but cost
+more time and memory than the retained baseline. The accepted measurement
+above uses the integrated publication and budget fixes.
 
 ### Independent corrections
 

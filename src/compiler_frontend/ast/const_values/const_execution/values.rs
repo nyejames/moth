@@ -8,12 +8,11 @@ use super::{
     ProjectedConstant, ResolvedPlaceProjection,
     budget::{
         ExecutionBudget, MAX_PROJECTION_DEPTH, ScratchVec, charge_new_value_text,
-        register_precharged_value, value_own_allocation,
+        occurrence_payload_allocation, register_precharged_value,
     },
     state::{ConstInterpreter, FrameBindings},
     storage::{
-        AccessSite, AllocationId, LiveBinding, LivePlace, LiveStorage, LiveValue, Permission,
-        StorageError,
+        AccessSite, AllocationId, LivePlace, LiveStorage, LiveValue, Permission, StorageError,
     },
 };
 use crate::compiler_frontend::ast::ast_nodes::AstNode;
@@ -245,6 +244,65 @@ impl StagedRoots for ScratchVec<ConstValueId> {
     }
 }
 
+impl StagedRoots for &mut [ConstValueId] {
+    fn roots(&self) -> &[ConstValueId] {
+        self
+    }
+
+    fn roots_mut(&mut self) -> &mut [ConstValueId] {
+        self
+    }
+}
+
+/// Install occurrence-only copies as one transaction, reusing the decoder's root backing.
+pub(super) fn stage_result_provenance(
+    constants: &mut ConstValueStore,
+    string_table: &StringTable,
+    budget: &mut ExecutionBudget,
+    roots: &mut [ConstValueId],
+    provenance: &SyntheticInterfaceProvenance,
+) -> Result<(), ConstantFoldError> {
+    let start = constants.value_count();
+    let before_bytes = budget.retained_memory_bytes();
+    let before_slots = budget.retained_values;
+    let result = budget.with_scratch(|execution, scratch| {
+        let mut publication = PublicationBudget { execution, scratch };
+        constants.stage_values_with_budget(&mut publication, |candidate, publication| {
+            let mut changed = false;
+            for root in roots.iter_mut() {
+                let stored = candidate.value(*root).ok_or_else(value_invariant)?;
+                let previous = &stored.metadata.synthetic_interface_provenance;
+                if provenance.is_subset_of(previous) {
+                    continue;
+                }
+                let union_bytes = previous.union_allocation_bytes(provenance);
+                let (payload_bytes, payload_slots) = stored
+                    .payload_for_occurrence_copy()
+                    .map_or((0, 0), occurrence_payload_allocation);
+                candidate.reserve_staged_row(publication)?;
+                let budget = &mut *publication.execution;
+                budget
+                    .retain_memory_bytes(payload_bytes.saturating_add(union_bytes), budget.span)?;
+                budget.retain_values(payload_slots.saturating_add(1), budget.span)?;
+                *root = candidate.with_completed_root_provenance(*root, provenance)?;
+                changed = true;
+            }
+            Ok(changed.then_some(roots))
+        })
+    });
+    if let Err(error) = result {
+        // Scratch is already released; the root buffer is still owned by the caller.
+        budget.release_memory_bytes(budget.retained_memory_bytes() - before_bytes);
+        budget.release_values(budget.retained_values - before_slots);
+        return Err(error);
+    }
+    // The decoder already charged the preceding suffix before thawing.
+    for index in start..constants.value_count() {
+        register_precharged_value(constants, string_table, index, budget)?;
+    }
+    Ok(())
+}
+
 /// Allocation identities are local to one ordered publication transaction.
 #[derive(Default)]
 struct FreezeMemo {
@@ -466,15 +524,12 @@ impl ConstInterpreter<'_> {
         value: LiveValue,
         permission: Permission,
     ) -> Result<(), ConstantFoldError> {
-        if !bindings.contains_key(&path) {
-            retain_scratch::<(PathId, LiveBinding)>(self.budget, 1)?;
-        }
         let site = self.access_site(self.budget.span);
         let binding = self
             .state
             .storage
             .bind_slot(value, permission, site, self.budget)?;
-        bindings.insert(path, binding);
+        bindings.insert(path, binding, self.budget)?;
         Ok(())
     }
 
@@ -982,31 +1037,21 @@ pub(super) fn attach_live_provenance(
     if provenance.is_empty() {
         return Ok(value);
     }
-    let metadata = constants.metadata(value).ok_or_else(value_invariant)?;
-    if provenance.is_subset_of(&metadata.synthetic_interface_provenance) {
+    let stored = constants.value(value).ok_or_else(value_invariant)?;
+    let previous = &stored.metadata.synthetic_interface_provenance;
+    if provenance.is_subset_of(previous) {
         return Ok(value);
     }
-    let (bytes, slots) = if constants.shared_allocation(value).is_some() {
-        (
-            std::mem::size_of::<ConstValue>().saturating_add(
-                metadata
-                    .synthetic_interface_provenance
-                    .owned_allocation_bytes(),
-            ),
-            1,
-        )
-    } else {
-        value_own_allocation(constants, string_table, value)
-    };
-    budget.retain_memory_bytes(
-        bytes.saturating_add(provenance.owned_allocation_bytes()),
-        budget.span,
-    )?;
-    budget.retain_values(slots, budget.span)?;
-    let index = constants.value_count();
-    let value = constants.with_synthetic_interface_provenance(value, provenance)?;
-    register_precharged_value(constants, string_table, index, budget)?;
-    Ok(value)
+    let (payload_bytes, payload_slots) = stored
+        .payload_for_occurrence_copy()
+        .map_or((0, 0), occurrence_payload_allocation);
+    let bytes = std::mem::size_of::<ConstValue>()
+        .saturating_add(payload_bytes)
+        .saturating_add(previous.union_allocation_bytes(provenance));
+    let slots = payload_slots.saturating_add(1);
+    budget.append_checked_value(constants, string_table, (bytes, slots), |constants| {
+        constants.with_synthetic_interface_provenance(value, provenance)
+    })
 }
 
 impl ConstInterpreter<'_> {

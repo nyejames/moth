@@ -13,7 +13,8 @@ use super::budget::{ExecutionBudget, ScratchVec};
 use super::instructions::ConstInstruction;
 use super::storage::{LiveBinding, LiveStorage, LiveValue};
 use super::{ConstFunctionExecutable, ExprId, FxHashMap, PathId, Rc};
-use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
+use crate::compiler_frontend::ast::const_eval::ConstantFoldError;
+use crate::compiler_frontend::ast::const_values::store::{ConstMemoryCharge, ConstValueStore};
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -22,9 +23,56 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 
 /// Interpreted names bound in one function frame or handler body.
 ///
-/// Static paths select names within one frame. The selected binding designates
-/// actual storage shared by every frame of the attempt.
-pub(super) type FrameBindings = FxHashMap<PathId, LiveBinding>;
+/// Names designate storage shared across the attempt, but this lookup backing is scratch owned
+/// by the frame. Template scopes may clear an entry without deleting its authored path, keeping
+/// the hash table insert-only so growth can preflight both backings.
+#[derive(Default)]
+pub(super) struct FrameBindings {
+    names: FxHashMap<PathId, Option<LiveBinding>>,
+    charge: Option<ConstMemoryCharge>,
+}
+
+impl FrameBindings {
+    pub(super) fn get(&self, path: &PathId) -> Option<&LiveBinding> {
+        self.names.get(path)?.as_ref()
+    }
+
+    pub(super) fn keys(&self) -> impl Iterator<Item = PathId> + '_ {
+        self.names
+            .iter()
+            .filter_map(|(&path, binding)| binding.as_ref().map(|_| path))
+    }
+
+    pub(super) fn key_capacity(&self) -> usize {
+        self.names.len()
+    }
+
+    pub(super) fn insert(
+        &mut self,
+        path: PathId,
+        binding: LiveBinding,
+        budget: &mut ExecutionBudget,
+    ) -> Result<Option<LiveBinding>, ConstantFoldError> {
+        if self.names.len() == self.names.capacity() {
+            if let Some(entry) = self.names.get_mut(&path) {
+                return Ok(entry.replace(binding));
+            }
+            let mut held = self.charge.as_ref().map_or(0, ConstMemoryCharge::bytes);
+            budget.reserve_table_scratch(&mut self.names, &mut held)?;
+            if let Some(charge) = &mut self.charge {
+                charge.set_bytes(held);
+            } else {
+                self.charge = Some(budget.memory_charge(held));
+            }
+        }
+        Ok(self.names.insert(path, Some(binding)).flatten())
+    }
+
+    /// Restore an authored name after a temporary shadow or update an already bound slot.
+    pub(super) fn restore(&mut self, path: PathId, binding: Option<LiveBinding>) {
+        *self.names.get_mut(&path).expect("previously inserted name") = binding;
+    }
+}
 
 /// Borrowed compiler services required by one const-execution attempt.
 ///

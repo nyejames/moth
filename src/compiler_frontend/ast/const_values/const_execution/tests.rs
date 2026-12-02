@@ -61,7 +61,7 @@ pub(super) fn empty_module_scope() -> ScopeContext {
 }
 
 /// A short authored span at `offset`, distinguishable from the empty source-start span.
-fn inline_span(offset: u32, length: u32) -> SourceSpan {
+pub(super) fn inline_span(offset: u32, length: u32) -> SourceSpan {
     SourceSpan::new(
         SourceId::COMPILATION_ROOT,
         LocalSpan::exact_inline(offset, length).expect("a short authored span is inline-encodable"),
@@ -273,20 +273,54 @@ fn source_folded_results_decode_in_order_and_single_result_stays_bare() {
         ));
         let mut budget = ExecutionBudget::new(services.constants.execution_meter());
         let mut state = ExecutionState::default();
+        let receiver = returning(instructions, slots);
+        let prior_rows = services.constants.value_count();
+        let prior_values = meter.borrow().retained_values;
+        // One annotated scalar fits; the second must refuse without publishing the first.
+        let fill = MAX_RETAINED_VALUES - 1;
+        budget
+            .retain_values(fill, None)
+            .expect("leave one retained slot");
+        let refusal = services
+            .interpreter(&mut budget, &mut state)
+            .execute_body(None, &receiver, FrameBindings::default())
+            .expect_err("both annotated scalars need retained slots");
+        assert!(matches!(
+            refusal,
+            ConstantFoldError::Budget(exhaustion)
+                if exhaustion.unit == ConstBudgetUnit::RetainedValues
+        ));
+        assert_eq!(services.constants.value_count(), prior_rows);
+        assert_eq!(budget.retained_values, fill);
+        assert_eq!(budget.retained_memory_bytes(), 0);
+        assert_eq!(meter.borrow().retained_values, prior_values + fill);
+        assert_eq!(meter.borrow().retained_memory_bytes, before + ast_bytes);
+        budget.release_values(fill);
+
         let decoded = services
             .interpreter(&mut budget, &mut state)
-            .execute_body(
-                None,
-                &returning(instructions, slots),
-                FrameBindings::default(),
-            )
+            .execute_body(None, &receiver, FrameBindings::default())
             .expect("decode and thaw source result carrier");
         assert_eq!(decoded.len(), 2);
-        assert_eq!(
-            budget.retained_memory_bytes(),
-            2 * std::mem::size_of::<LiveValue>(),
-            "only the delivered live slots still have backing"
-        );
+        assert_eq!(services.constants.value_count(), prior_rows + decoded.len());
+        let retained_row_bytes: usize = decoded
+            .iter()
+            .zip(slots)
+            .map(|(value, &expected)| {
+                let metadata = services
+                    .constants
+                    .metadata(value.shape)
+                    .expect("decoded row");
+                assert_eq!(metadata.type_id, expected);
+                assert!(
+                    metadata
+                        .synthetic_interface_provenance
+                        .source_config_member_names()
+                        .eq(["offset"])
+                );
+                value_own_allocation(services.constants, services.string_table, value.shape).0
+            })
+            .sum();
         assert!(matches!(
             services.constants.payload(decoded[0].shape),
             Some(ConstValuePayload::FixedScalar(value)) if *value == seven
@@ -295,9 +329,19 @@ fn source_folded_results_decode_in_order_and_single_result_stays_bare() {
             services.constants.payload(decoded[1].shape),
             Some(ConstValuePayload::Bool(true))
         ));
+        let before_drop = budget.retained_memory_bytes();
         drop(decoded);
-        assert_eq!(budget.retained_memory_bytes(), 0);
-        assert_eq!(meter.borrow().retained_memory_bytes, before + ast_bytes);
+        assert_eq!(
+            before_drop - budget.retained_memory_bytes(),
+            2 * std::mem::size_of::<LiveValue>(),
+            "dropping the delivered live slots releases only their vector backing"
+        );
+        // The two initial scalar rows and these two new rows fill the existing destination.
+        assert_eq!(budget.retained_memory_bytes(), retained_row_bytes);
+        assert_eq!(
+            meter.borrow().retained_memory_bytes,
+            before + ast_bytes + retained_row_bytes
+        );
     }
 }
 

@@ -16,6 +16,7 @@ use crate::compiler_frontend::ast::const_eval::{
 };
 use crate::compiler_frontend::ast::const_values::store::{
     ConstAttemptCounters, ConstMemoryCharge, ConstStringPiece, ConstValue, ConstValueField,
+    ConstValueStoreError,
 };
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use rustc_hash::FxHashMap;
@@ -110,6 +111,17 @@ impl ExecutionBudget {
         let attempt = self.retained_values.saturating_add(count);
         let mut meter = self.meter.borrow_mut();
         let total = meter.retained_values.saturating_add(count);
+        Self::check_retained_values(attempt, total, span)?;
+        self.retained_values = attempt;
+        meter.retained_values = total;
+        Ok(())
+    }
+
+    fn check_retained_values(
+        attempt: usize,
+        total: usize,
+        span: Option<SourceSpan>,
+    ) -> Result<(), ConstantFoldError> {
         if attempt > MAX_RETAINED_VALUES {
             return Err(hard_limit_error(
                 span,
@@ -127,8 +139,6 @@ impl ExecutionBudget {
                 None,
             ));
         }
-        self.retained_values = attempt;
-        meter.retained_values = total;
         Ok(())
     }
 
@@ -217,11 +227,58 @@ impl ExecutionBudget {
         Ok(())
     }
 
-    fn add_memory_bytes(&mut self, bytes: usize) {
+    fn add_memory_bytes(&self, meter: &mut ConstExecutionMeter, bytes: usize) {
         self.attempt
             .memory_bytes
             .set(self.retained_memory_bytes() + bytes);
-        self.meter.borrow_mut().retained_memory_bytes += bytes;
+        meter.retained_memory_bytes += bytes;
+    }
+
+    /// Preflight one direct append before allocating it. The append must push exactly one row
+    /// on success and leave the store unchanged on error.
+    pub(super) fn append_checked_value(
+        &mut self,
+        constants: &mut ConstValueStore,
+        string_table: &StringTable,
+        (mut bytes, mut slots): (usize, usize),
+        append: impl FnOnce(&mut ConstValueStore) -> Result<ConstValueId, ConstValueStoreError>,
+    ) -> Result<ConstValueId, ConstantFoldError> {
+        let index = constants.value_count();
+        let (start, end) = self.charged_values.unwrap_or((index, index));
+        debug_assert!(end <= index);
+        for pending in end..index {
+            let value = constants
+                .value_id_at(pending)
+                .expect("existing constant row");
+            let (row_bytes, row_slots) = value_own_allocation(constants, string_table, value);
+            bytes = bytes.saturating_add(row_bytes);
+            slots = slots.saturating_add(row_slots);
+        }
+
+        let (attempt_credit, total_credit) = constants.next_row_spare_credit(&self.attempt);
+        let attempt_slots = self.retained_values.saturating_add(slots);
+        let total_slots = {
+            let meter = self.meter.borrow();
+            Self::check_memory_bytes(
+                &meter,
+                (self.retained_memory_bytes() - attempt_credit).saturating_add(bytes),
+                (meter.retained_memory_bytes - total_credit).saturating_add(bytes),
+                self.span,
+            )?;
+            let total_slots = meter.retained_values.saturating_add(slots);
+            Self::check_retained_values(attempt_slots, total_slots, self.span)?;
+            total_slots
+        };
+
+        let value = append(constants)?;
+        debug_assert_eq!(value.index(), index);
+        // The push has released the credited spare bytes from their original owner.
+        let mut meter = self.meter.borrow_mut();
+        self.add_memory_bytes(&mut meter, bytes);
+        self.retained_values = attempt_slots;
+        meter.retained_values = total_slots;
+        self.charged_values = Some((start, index + 1));
+        Ok(value)
     }
 
     pub(super) fn prepare_destination(
@@ -250,7 +307,7 @@ impl ExecutionBudget {
             )?;
         }
         drop(previous_spare.take());
-        self.add_memory_bytes(peak);
+        self.add_memory_bytes(&mut self.meter.borrow_mut(), peak);
         *scratch += overlap_bytes;
         if spare_bytes != 0 {
             *previous_spare = Some(self.memory_charge(spare_bytes));
@@ -258,7 +315,7 @@ impl ExecutionBudget {
         Ok(())
     }
 
-    fn memory_charge(&self, charged_bytes: usize) -> ConstMemoryCharge {
+    pub(super) fn memory_charge(&self, charged_bytes: usize) -> ConstMemoryCharge {
         ConstMemoryCharge::new(&self.meter, &self.attempt, charged_bytes)
     }
 
@@ -588,7 +645,19 @@ pub(super) fn value_own_allocation(
     let Some(payload) = constants.owned_payload(value) else {
         return (row_bytes, 1);
     };
-    let (owned_bytes, string_pieces) = match payload {
+    let (owned_bytes, payload_slots) = value_payload_allocation(payload, string_table);
+    (
+        row_bytes.saturating_add(owned_bytes),
+        payload_slots.saturating_add(1),
+    )
+}
+
+/// Account for new work: text and inline child links count even though they are not heap backing.
+fn value_payload_allocation(
+    payload: &ConstValuePayload,
+    string_table: &StringTable,
+) -> (usize, usize) {
+    match payload {
         ConstValuePayload::String(string) => (
             string_bytes(string, string_table)
                 .saturating_add(string_pieces(string) * std::mem::size_of::<ConstStringPiece>()),
@@ -619,11 +688,39 @@ pub(super) fn value_own_allocation(
         | ConstValuePayload::Bool(_)
         | ConstValuePayload::Char(_)
         | ConstValuePayload::OptionNone => (0, 0),
-    };
-    (
-        row_bytes.saturating_add(owned_bytes),
-        string_pieces.saturating_add(1),
-    )
+    }
+}
+
+/// Cloning an occurrence reuses interned text and inline child links but retains structural slots.
+pub(super) fn occurrence_payload_allocation(payload: &ConstValuePayload) -> (usize, usize) {
+    fn folded_pieces(string: &ConstStringValue) -> (usize, usize) {
+        let pieces = string_pieces(string);
+        (pieces * std::mem::size_of::<ConstStringPiece>(), pieces)
+    }
+
+    match payload {
+        ConstValuePayload::String(string) => folded_pieces(string),
+        ConstValuePayload::Template { template, folded } => {
+            let (bytes, slots) = folded.as_ref().map_or((0, 0), folded_pieces);
+            (
+                bytes.saturating_add(template.cloned_allocation_bytes()),
+                slots,
+            )
+        }
+        ConstValuePayload::Collection(items) => {
+            (std::mem::size_of_val(items.as_slice()), items.len())
+        }
+        ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => {
+            (std::mem::size_of_val(fields.as_slice()), fields.len())
+        }
+        ConstValuePayload::Range { .. } => (0, 2),
+        ConstValuePayload::Coerced(_) | ConstValuePayload::OptionSome(_) => (0, 1),
+        ConstValuePayload::Number(_)
+        | ConstValuePayload::FixedScalar(_)
+        | ConstValuePayload::Bool(_)
+        | ConstValuePayload::Char(_)
+        | ConstValuePayload::OptionNone => (0, 0),
+    }
 }
 
 pub(super) fn string_pieces(string: &ConstStringValue) -> usize {

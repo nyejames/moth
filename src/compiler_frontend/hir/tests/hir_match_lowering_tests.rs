@@ -856,7 +856,6 @@ fn assert_graph_guard_rejection_leaves_hit_block_unemitted(source: &str) {
     );
     builder.module_const_values = std::mem::take(&mut ast.const_values);
     builder.prepare_hir_declarations(&ast).unwrap();
-    builder.lower_module_constants();
     let function = builder.functions_by_name[&judge];
     builder.enter_function(function).unwrap();
     let region = builder.current_region_or_error().unwrap();

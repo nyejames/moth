@@ -248,6 +248,11 @@ fn stage_values_budget_failure_in_later_slot_drops_staged_capacity() {
 
 #[test]
 fn promotion_reuses_accounted_spare_across_attempts() -> Result<(), ConstantFoldError> {
+    use super::super::budget::MAX_RETAINED_VALUES;
+    use crate::compiler_frontend::synthetic_interface_provenance::{
+        SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity,
+    };
+
     let mut store = ConstValueStore::default();
     let meter = store.execution_meter();
     let row = std::mem::size_of::<ConstValue>();
@@ -292,7 +297,186 @@ fn promotion_reuses_accounted_spare_across_attempts() -> Result<(), ConstantFold
     drop(store);
     assert_eq!(second.retained_memory_bytes(), row);
     assert_eq!(meter.borrow().retained_memory_bytes, 2 * row);
+
+    let strings = StringTable::new();
+    let provenance = SyntheticInterfaceProvenance::single(SyntheticInterfaceMemberIdentity::new(
+        SyntheticInterfaceClass::ProjectContext,
+        "source-config",
+        "offset",
+    ));
+    let extra = provenance.owned_allocation_bytes();
+    for same_attempt in [true, false] {
+        let mut store = ConstValueStore::default();
+        let meter = store.execution_meter();
+        let mut owner = ExecutionBudget::new(meter.clone());
+        promote(&mut store, &mut owner)?;
+        owner.retain_values(1, None)?;
+        register_precharged_value(&store, &strings, 0, &mut owner)?;
+        // The raw append is a gap in the owning attempt, but a pre-existing row
+        // in a new attempt. In both cases it leaves two funded spare slots.
+        let source = store.insert_value(metadata(), ConstValuePayload::Bool(false))?;
+        let owner_counters = owner.attempt.clone();
+        let mut fresh = ExecutionBudget::new(meter.clone());
+        let budget = if same_attempt { &mut owner } else { &mut fresh };
+        let attempt_fit = if same_attempt { 4 * row } else { row } + extra;
+        let total_fit = (3 + usize::from(same_attempt)) * row + extra;
+        let set_limits = |attempt, total| {
+            let mut meter = meter.borrow_mut();
+            meter.limits.max_attempt_memory_bytes = attempt;
+            meter.limits.max_total_memory_bytes = total;
+        };
+        let append = |store: &mut ConstValueStore, budget: &mut ExecutionBudget| {
+            attach_live_provenance(store, &strings, budget, source, &provenance)
+        };
+        let ledger = |store: &ConstValueStore, budget: &ExecutionBudget| {
+            let meter = meter.borrow();
+            (
+                store.value_count(),
+                budget.charged_values,
+                budget.retained_memory_bytes(),
+                budget.retained_values,
+                owner_counters.memory_bytes.get(),
+                meter.retained_memory_bytes,
+                meter.retained_values,
+            )
+        };
+
+        let before = ledger(&store, budget);
+        for (attempt, total, short) in [
+            (attempt_fit - 1, total_fit, attempt_fit - 1),
+            (attempt_fit, total_fit - 1, total_fit - 1),
+        ] {
+            set_limits(attempt, total);
+            assert!(matches!(
+                append(&mut store, budget),
+                Err(ConstantFoldError::Budget(exhaustion))
+                    if exhaustion.unit == ConstBudgetUnit::Mib && exhaustion.limit == short as u64
+            ));
+            assert_eq!(ledger(&store, budget), before);
+        }
+
+        set_limits(attempt_fit, total_fit);
+        let fill = MAX_RETAINED_VALUES - budget.retained_values;
+        budget.retain_values(fill, None)?;
+        let before_refusal = ledger(&store, budget);
+        assert!(matches!(
+            append(&mut store, budget),
+            Err(ConstantFoldError::Budget(exhaustion))
+                if exhaustion.unit == ConstBudgetUnit::RetainedValues
+        ));
+        assert_eq!(ledger(&store, budget), before_refusal);
+        budget.release_values(fill);
+
+        let attached = append(&mut store, budget)?;
+        assert_eq!(attached.index(), 2);
+        assert_eq!(
+            store
+                .metadata(attached)
+                .unwrap()
+                .synthetic_interface_provenance,
+            provenance
+        );
+        let added_slots = 1 + usize::from(same_attempt);
+        let owner_fit = if same_attempt { attempt_fit } else { 2 * row };
+        let covered_start = if same_attempt { 0 } else { 2 };
+        let charged = ledger(&store, budget);
+        assert_eq!(
+            charged,
+            (
+                3,
+                Some((covered_start, 3)),
+                attempt_fit,
+                before.3 + added_slots,
+                owner_fit,
+                total_fit,
+                before.6 + added_slots
+            )
+        );
+        charge_new_value_text(&store, &strings, covered_start, budget)?;
+        assert_eq!(ledger(&store, budget), charged);
+        drop(store);
+        assert_eq!(owner_counters.memory_bytes.get(), owner_fit - row);
+        assert_eq!(meter.borrow().retained_memory_bytes, total_fit - row);
+    }
     Ok(())
+}
+
+#[test]
+fn staged_annotation_charges_owned_template_text_but_not_interned_text() {
+    use crate::compiler_frontend::ast::const_values::store::ConstStringValue;
+    use crate::compiler_frontend::folded_value::{
+        OwnedFoldedString, PublicConstTemplate, PublicConstTemplateKind, PublicConstTemplatePiece,
+    };
+    use crate::compiler_frontend::synthetic_interface_provenance::{
+        SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity,
+    };
+
+    let text = "abc123".repeat(1024);
+    let mut strings = StringTable::new();
+    let interned = strings.intern(&text);
+    let provenance = SyntheticInterfaceProvenance::single(SyntheticInterfaceMemberIdentity::new(
+        SyntheticInterfaceClass::ProjectContext,
+        "source-config",
+        "title",
+    ));
+    let mut store = ConstValueStore::default();
+    let mut plain = [store
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::String(ConstStringValue::Text(interned)),
+            None,
+        )
+        .expect("interned string")];
+    let mut template = [store
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::Template {
+                template: PublicConstTemplate {
+                    kind: PublicConstTemplateKind::Wrapper,
+                    pieces: vec![PublicConstTemplatePiece::Text(OwnedFoldedString::Text(
+                        text,
+                    ))],
+                    conditional_child_wrappers: Vec::new(),
+                },
+                folded: None,
+            },
+            None,
+        )
+        .expect("owned template")];
+    let meter = store.execution_meter();
+    meter.borrow_mut().limits.max_attempt_memory_bytes = 2048;
+    let mut budget = ExecutionBudget::new(meter.clone());
+    stage_result_provenance(&mut store, &strings, &mut budget, &mut plain, &provenance)
+        .expect("only the interned string ID is copied");
+    assert!(matches!(
+        store.payload(plain[0]),
+        Some(ConstValuePayload::String(ConstStringValue::Text(id))) if *id == interned
+    ));
+    assert_eq!(
+        store
+            .metadata(plain[0])
+            .expect("new occurrence")
+            .synthetic_interface_provenance,
+        provenance
+    );
+    let before = (
+        store.value_count(),
+        budget.retained_memory_bytes(),
+        budget.retained_values,
+    );
+    assert!(matches!(
+        stage_result_provenance(&mut store, &strings, &mut budget, &mut template, &provenance),
+        Err(ConstantFoldError::Budget(exhaustion)) if exhaustion.category == ConstBudgetCategory::Memory
+    ));
+    assert_eq!(
+        (
+            store.value_count(),
+            budget.retained_memory_bytes(),
+            budget.retained_values
+        ),
+        before
+    );
+    assert_eq!(meter.borrow().retained_memory_bytes, before.1);
 }
 
 #[test]
@@ -327,4 +511,43 @@ fn hash_table_growth_charges_both_backings_then_releases_the_old_one() {
         .expect("exact table growth peak");
     assert_eq!(budget.retained_memory_bytes(), 0);
     assert_eq!(meter.borrow().retained_memory_bytes, 0);
+}
+
+#[test]
+fn read_only_callee_bindings_release_their_backing_between_calls() {
+    let mut store = ConstValueStore::default();
+    let shape = store
+        .insert_value(metadata(), ConstValuePayload::Bool(true))
+        .expect("scalar parameter");
+    let meter = store.execution_meter();
+    let mut budget = ExecutionBudget::new(meter.clone());
+    let mut storage = LiveStorage::default();
+    let parameter = storage
+        .bind_slot(
+            LiveValue::leaf(shape, Permission::ReadOnly),
+            Permission::ReadOnly,
+            AccessSite::default(),
+            &mut budget,
+        )
+        .expect("inline read-only parameter");
+    let overlay = PathId::try_from_index(1).expect("template binding");
+    let before = budget.retained_memory_bytes();
+    for _ in 0..16 {
+        let mut bindings = FrameBindings::default();
+        bindings
+            .insert(PathId::ROOT, parameter, &mut budget)
+            .expect("callee frame");
+        let retained = budget.retained_memory_bytes();
+        meter.borrow_mut().limits.max_attempt_memory_bytes = retained;
+        let previous = bindings
+            .insert(overlay, parameter, &mut budget)
+            .expect("spare bucket");
+        assert!(bindings.get(&overlay).is_some());
+        bindings.restore(overlay, previous);
+        assert!(bindings.get(&overlay).is_none());
+        assert!(bindings.keys().eq([PathId::ROOT]));
+        drop(bindings);
+        assert_eq!(budget.retained_memory_bytes(), before);
+        assert_eq!(meter.borrow().retained_memory_bytes, before);
+    }
 }

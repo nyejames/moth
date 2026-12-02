@@ -182,10 +182,10 @@ impl ConstValueMetadata {
         if occurrence.is_subset_of(&self.synthetic_interface_provenance) {
             return None;
         }
-        let mut metadata = self.clone();
-        metadata.synthetic_interface_provenance =
-            self.synthetic_interface_provenance.union(occurrence);
-        Some(metadata)
+        Some(Self {
+            synthetic_interface_provenance: self.synthetic_interface_provenance.union(occurrence),
+            ..*self
+        })
     }
 }
 
@@ -269,6 +269,16 @@ pub(crate) struct ConstValue {
     pub(crate) metadata: ConstValueMetadata,
     payload: Option<ConstValuePayload>,
     shared_allocation: Option<ConstValueId>,
+}
+
+impl ConstValue {
+    /// A new occurrence clones only an ordinary owned payload, not a shared allocation.
+    pub(crate) fn payload_for_occurrence_copy(&self) -> Option<&ConstValuePayload> {
+        if self.shared_allocation.is_some() {
+            return None;
+        }
+        self.payload.as_ref()
+    }
 }
 
 /// Borrowed postorder shape passed to public and HIR consumers.
@@ -1209,14 +1219,27 @@ impl ConstValueStore {
         Ok(())
     }
 
+    fn spare_bytes_after_push(values: &Vec<ConstValue>, spare: &ConstMemoryCharge) -> usize {
+        let remaining = values.capacity().saturating_sub(values.len() + 1);
+        spare
+            .bytes()
+            .min(remaining * std::mem::size_of::<ConstValue>())
+    }
+
+    /// Already charged bytes the next direct append will release (attempt, aggregate).
+    pub(crate) fn next_row_spare_credit(
+        &self,
+        attempt: &Rc<ConstAttemptCounters>,
+    ) -> (usize, usize) {
+        self.row_spare.as_ref().map_or((0, 0), |spare| {
+            let total = spare.bytes() - Self::spare_bytes_after_push(&self.values, spare);
+            (total.min(spare.attempt_bytes(attempt)), total)
+        })
+    }
+
     fn push_value(&mut self, value: ConstValue) {
         if let Some(spare) = &mut self.row_spare {
-            let remaining = self.values.capacity().saturating_sub(self.values.len() + 1);
-            spare.release_to(
-                spare
-                    .bytes()
-                    .min(remaining * std::mem::size_of::<ConstValue>()),
-            );
+            spare.release_to(Self::spare_bytes_after_push(&self.values, spare));
         }
         self.values.push(value);
     }
@@ -1728,11 +1751,6 @@ impl ConstValueStore {
             Some(ConstValuePayload::Bool(value)) => Some(*value),
             _ => None,
         }
-    }
-
-    /// Every path binding in the store, including body-local const records.
-    pub(crate) fn path_value_bindings(&self) -> impl Iterator<Item = (&PathId, ConstValueId)> {
-        self.values_by_path.iter().map(|(path, id)| (path, *id))
     }
 
     /// Iterate module-constant rows as complete borrowed views.

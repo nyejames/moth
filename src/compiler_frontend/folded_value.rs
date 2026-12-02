@@ -26,7 +26,9 @@ use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 use crate::compiler_frontend::datatypes::number::NumberValue;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
-use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
+use crate::compiler_frontend::paths::resource_identity::{
+    StableResourceOriginId, StableResourceOwnerId,
+};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
@@ -378,6 +380,78 @@ pub(crate) struct PublicConstTemplateSlot {
     pub(crate) applied_child_wrappers: Vec<PublicConstTemplate>,
     pub(crate) child_wrappers: Vec<PublicConstTemplate>,
     pub(crate) skip_parent_child_wrappers: bool,
+}
+
+impl PublicConstTemplate {
+    /// Heap copied when an occurrence retains an independent projection of this template.
+    pub(crate) fn cloned_allocation_bytes(&self) -> usize {
+        let kind_bytes = match &self.kind {
+            PublicConstTemplateKind::Wrapper => 0,
+            PublicConstTemplateKind::SlotInsert(key) => slot_key_bytes(key),
+        };
+        kind_bytes
+            .saturating_add(cloned_slice_bytes(&self.pieces, template_piece_bytes))
+            .saturating_add(cloned_slice_bytes(
+                &self.conditional_child_wrappers,
+                Self::cloned_allocation_bytes,
+            ))
+    }
+}
+
+fn cloned_slice_bytes<T>(items: &[T], allocation: impl Fn(&T) -> usize) -> usize {
+    items
+        .iter()
+        .fold(std::mem::size_of_val(items), |bytes, item| {
+            bytes.saturating_add(allocation(item))
+        })
+}
+
+fn slot_key_bytes(key: &PublicTemplateSlotKey) -> usize {
+    match key {
+        PublicTemplateSlotKey::Named(name) => name.len(),
+        PublicTemplateSlotKey::Default | PublicTemplateSlotKey::Positional(_) => 0,
+    }
+}
+
+fn template_piece_bytes(piece: &PublicConstTemplatePiece) -> usize {
+    match piece {
+        PublicConstTemplatePiece::Text(string) => folded_string_bytes(string),
+        PublicConstTemplatePiece::SuppliedGuard { key, body } => {
+            slot_key_bytes(key).saturating_add(cloned_slice_bytes(body, template_piece_bytes))
+        }
+        PublicConstTemplatePiece::Slot(slot) => slot_key_bytes(&slot.key)
+            .saturating_add(slot.default.as_ref().map_or(0, folded_string_bytes))
+            .saturating_add(slot.default_provenance.cloned_allocation_bytes())
+            .saturating_add(cloned_slice_bytes(
+                &slot.applied_child_wrappers,
+                PublicConstTemplate::cloned_allocation_bytes,
+            ))
+            .saturating_add(cloned_slice_bytes(
+                &slot.child_wrappers,
+                PublicConstTemplate::cloned_allocation_bytes,
+            )),
+    }
+}
+
+fn folded_string_bytes(string: &OwnedFoldedString) -> usize {
+    match string {
+        OwnedFoldedString::Text(text) => text.len(),
+        OwnedFoldedString::Pieces(pieces) => cloned_slice_bytes(pieces, |piece| match piece {
+            OwnedFoldedStringPiece::Text(text) => text.len(),
+            OwnedFoldedStringPiece::SiteRoot => 0,
+            OwnedFoldedStringPiece::Resource(origin) => {
+                let owner_bytes = match origin.owner() {
+                    StableResourceOwnerId::Module(module) => {
+                        module.package().name().len() + module.logical_module_path().len()
+                    }
+                    StableResourceOwnerId::Provider(provider) => {
+                        provider.package().name().len() + provider.provider_kind().len()
+                    }
+                };
+                owner_bytes.saturating_add(origin.logical_path().as_str().len())
+            }
+        }),
+    }
 }
 
 // ===========================================================================

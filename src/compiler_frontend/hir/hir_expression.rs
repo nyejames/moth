@@ -949,7 +949,7 @@ impl<'a> HirBuilder<'a> {
         if self.locals_by_name.contains_key(&name) {
             return None;
         }
-        self.module_constants_by_name.get(&name).copied()
+        self.module_const_values.value_for_path(&name)
     }
 
     // -------------------------

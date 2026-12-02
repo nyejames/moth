@@ -20,8 +20,8 @@ use crate::compiler_frontend::ast::const_values::store::{
     ConstStringValue, ConstValueField, ConstValueId, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOperationView, PlaceId, PlaceProjectionView,
-    SuccessShape,
+    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView, PlaceId,
+    PlaceProjectionView, SuccessShape,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::FallibleHandling;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeDeclarationRef;
@@ -50,14 +50,18 @@ pub(super) fn unwrap_fallible_expression(
     mut expression: ExprId,
     builder: &AstExpressionBuilder,
 ) -> Result<ExprId, ConstantFoldError> {
-    loop {
-        match builder.view(expression)?.operation() {
-            ExpressionOperationView::HandleFallible { value, .. } => expression = value.id(),
-            ExpressionOperationView::ValueBlock(ValueBlock::Catch(block)) => {
-                expression = block.handled_value;
-            }
-            _ => return Ok(expression),
-        }
+    while let Some(inner) = successful_inner_expression(builder.view(expression)?) {
+        expression = inner;
+    }
+    Ok(expression)
+}
+
+/// The protected value of a fallible wrapper, excluding its failure branch.
+pub(super) fn successful_inner_expression(view: ExpressionView<'_>) -> Option<ExprId> {
+    match view.operation() {
+        ExpressionOperationView::HandleFallible { value, .. } => Some(value.id()),
+        ExpressionOperationView::ValueBlock(ValueBlock::Catch(block)) => Some(block.handled_value),
+        _ => None,
     }
 }
 
@@ -210,7 +214,7 @@ impl ConstInterpreter<'_> {
                 self.state
                     .storage
                     .bind_slot(value, Permission::ReadOnly, site, self.budget)?;
-            bindings.insert(error_binding, binding);
+            bindings.insert(error_binding, binding, self.budget)?;
         }
         // Handler execution is isolated: it cannot re-enter itself.
         let outcome = self.execute_handler_body(&handler_body, bindings)?;

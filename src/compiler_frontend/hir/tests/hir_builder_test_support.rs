@@ -300,7 +300,6 @@ impl<'a> HirBuilder<'a> {
         self.module_const_values
             .bind_module_constant(name, value)
             .expect("fixture module constant must have a unique binding");
-        self.module_constants_by_name.insert(name, value);
     }
 
     pub(crate) fn test_register_nominal_struct_type(

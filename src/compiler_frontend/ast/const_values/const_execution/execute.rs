@@ -15,7 +15,9 @@ use super::{
     },
     instructions::{ConstInstruction, ConstInstructionKind, ConstMatchArm, ValueReceiver},
     labels,
-    places::{fallible_handler_error_binding, unwrap_fallible_expression},
+    places::{
+        fallible_handler_error_binding, successful_inner_expression, unwrap_fallible_expression,
+    },
     rewrite::RewriteOutput,
     state::{
         ActiveHandler, ConstExecutionServices, ConstInterpreter, ExecutionState, FrameBindings,
@@ -23,8 +25,8 @@ use super::{
     },
     storage::{LiveBinding, LiveValue, Permission},
     values::{
-        attach_live_provenance, expression_with_value, hard_limit_error, retain_scratch,
-        scalar_result_ast_bytes, template_error, unsupported_error,
+        attach_live_provenance, expression_with_value, hard_limit_error, scalar_result_ast_bytes,
+        stage_result_provenance, template_error, unsupported_error,
     },
 };
 use crate::compiler_frontend::ast::ast_nodes::{LoopBindings, MultiBindTargetKind, RangeLoopSpec};
@@ -70,6 +72,7 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork}
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
+use std::borrow::Cow;
 use std::rc::Rc;
 
 /// One suspended loop or program frame in the iterative interpreter.
@@ -408,12 +411,9 @@ impl ConstInterpreter<'_> {
             if !target.permission.is_writable() {
                 return Err(self.mutable_access_error(root, span));
             }
-            if !bindings.contains_key(&path) {
-                retain_scratch::<(PathId, LiveBinding)>(self.budget, 1)?;
-            }
             let site = self.access_site(span);
             let alias = self.state.storage.acquire_alias(place, site, self.budget)?;
-            bindings.insert(path, alias);
+            bindings.insert(path, alias, self.budget)?;
         } else if let Some(value) = self.evaluate_expression(expression, bindings)? {
             self.budget.span = span;
             self.bind_slot(bindings, path, value, permission)?;
@@ -455,7 +455,7 @@ impl ConstInterpreter<'_> {
                 .storage
                 .rebind_to_place(target, source, site, self.budget)?
             {
-                bindings.insert(root, LiveBinding::Alias(target));
+                bindings.restore(root, Some(LiveBinding::Alias(target)));
             }
             return Ok(());
         }
@@ -1149,6 +1149,7 @@ impl ConstInterpreter<'_> {
             )
             .into());
         }
+        self.budget.span = original.span();
         let mut slots = ScratchVec::with_capacity(rows.len(), self.budget)?;
         for row in rows {
             slots.push(row?, self.budget)?;
@@ -1156,7 +1157,53 @@ impl ConstInterpreter<'_> {
         validate_result_slots(expected, slots.iter().copied(), |id| {
             self.constants.metadata(id).map(|metadata| metadata.type_id)
         })?;
-        Ok(Some(self.materialize_result_slots(slots.iter().copied())?))
+        let mut values = self.materialize_result_slots(slots.iter().copied())?;
+        if values.is_empty() {
+            return Ok(Some(values));
+        }
+
+        // Direct call delivery also applies the producer's call-wide evaluation facts to each
+        // slot. Follow the successful wrapper spine, without visiting handlers or rewalking slots.
+        self.budget.with_scratch(|budget, held| {
+            let mut view = self.builder.view(rewritten)?;
+            let empty = SyntheticInterfaceProvenance::empty();
+            let mut provenance = Cow::Borrowed(&empty);
+            loop {
+                if let Some(facts) = view.occurrence_facts() {
+                    let incoming = &facts.provenance;
+                    let old_bytes = *held;
+                    if provenance.is_subset_of(incoming) {
+                        provenance = Cow::Borrowed(incoming);
+                        *held = 0;
+                        budget.release_memory_bytes(old_bytes);
+                    } else if !incoming.is_subset_of(&provenance) {
+                        // The previous union remains live until the new one has been created.
+                        budget.charge_scratch(held, provenance.union_allocation_bytes(incoming))?;
+                        provenance = Cow::Owned(provenance.union(incoming));
+                        *held -= old_bytes;
+                        budget.release_memory_bytes(old_bytes);
+                    }
+                }
+                let Some(inner) = successful_inner_expression(view) else {
+                    break;
+                };
+                view = self.builder.view(inner)?;
+            }
+            if !provenance.is_empty() {
+                stage_result_provenance(
+                    self.constants,
+                    self.string_table,
+                    budget,
+                    &mut slots,
+                    &provenance,
+                )?;
+                for (value, &shape) in values.iter_mut().zip(slots.iter()) {
+                    value.shape = shape;
+                }
+            }
+            Ok(())
+        })?;
+        Ok(Some(values))
     }
 
     /// Evaluate one typed expression to a constant value, consuming inherited recovery once.
@@ -1391,8 +1438,10 @@ impl ConstInterpreter<'_> {
             reference.context,
         )?;
         let preparation = self.budget.with_scratch(|budget, scratch| {
-            budget.charge_scratch(scratch, bindings.len() * std::mem::size_of::<PathId>())?;
-            let mut bound_paths = bindings.keys().copied().collect::<Vec<_>>();
+            let capacity = bindings.key_capacity();
+            budget.charge_scratch(scratch, capacity * std::mem::size_of::<PathId>())?;
+            let mut bound_paths = Vec::with_capacity(capacity);
+            bound_paths.extend(bindings.keys());
             bound_paths.sort_unstable();
             Ok(prepare_tir_view_with_source_scope_and_bindings(
                 &tir_view,
@@ -1541,17 +1590,16 @@ impl ExecutorSiteRewriter<'_> {
                 interpreter
                     .budget
                     .reserve_scratch(&mut saved, 1, &mut scratch)?;
-                saved.push((binding.path, self.live_bindings.insert(binding.path, slot)));
+                let previous = self
+                    .live_bindings
+                    .insert(binding.path, slot, interpreter.budget)?;
+                saved.push((binding.path, previous));
             }
             action(&mut interpreter, self.live_bindings)
         })();
         interpreter.budget.span = saved_span;
         for (path, previous) in saved.into_iter().rev() {
-            if let Some(previous) = previous {
-                self.live_bindings.insert(path, previous);
-            } else {
-                self.live_bindings.remove(&path);
-            }
+            self.live_bindings.restore(path, previous);
         }
         interpreter.budget.release_memory_bytes(scratch);
         result
@@ -1840,11 +1888,13 @@ fn attach_call_site_labels(
 mod result_accounting_tests {
     use super::*;
     use crate::compiler_frontend::ast::const_values::const_execution::tests::{
-        empty_module_scope, returning,
+        empty_module_scope, inline_span, returning,
     };
+    use crate::compiler_frontend::ast::const_values::store::ConstValueId;
     use crate::compiler_frontend::ast::expressions::expression_store::{
         AstExpressionBuilder, ExpressionRow, OccurrenceFacts,
     };
+    use crate::compiler_frontend::ast::statements::value_production::expression_build::commit_constant_result_block;
     use crate::compiler_frontend::datatypes::CallableEvaluation;
     use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
     use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -1948,6 +1998,164 @@ mod result_accounting_tests {
                     budget.retained_memory_bytes()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn folded_result_decoder_memory_refusal_uses_producer_span_instead_of_stale_span() {
+        let producer_span = Some(inline_span(24, 3));
+        let mut builder = AstExpressionBuilder::new().expect("builder");
+        let mut constants = ConstValueStore::default();
+        let slots = [true, false].map(|value| {
+            constants
+                .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(value), None)
+                .expect("scalar result")
+        });
+        let call = builder
+            .function_call_with_typed_arguments(
+                PathId::ROOT,
+                Vec::new(),
+                vec![builtin_type_ids::BOOL; slots.len()],
+                producer_span,
+            )
+            .expect("typed producer")
+            .id();
+        let carrier = commit_constant_result_block(&mut builder, call, &slots, PathId::ROOT, None)
+            .expect("marked result carrier")
+            .id();
+        let meter = constants.execution_meter();
+        let ceiling = slots.len() * std::mem::size_of::<ConstValueId>() - 1;
+        meter.borrow_mut().limits.max_attempt_memory_bytes = ceiling;
+        let mut budget = ExecutionBudget::new(meter);
+        budget.span = Some(inline_span(80, 4));
+        let mut state = ExecutionState::default();
+        let mut services = ConstExecutionServices {
+            builder: &mut builder,
+            constants: &mut constants,
+            executables: &FxHashMap::default(),
+            scope: &empty_module_scope(),
+            string_table: &mut StringTable::new(),
+            types: &TypeEnvironment::default(),
+            path_fork: &PathInternerFork::empty(),
+        };
+        // Enter the decoder directly: no frame allocation or earlier charge can refuse first.
+        let error = services
+            .interpreter(&mut budget, &mut state)
+            .evaluate_result_block(carrier, &mut FrameBindings::default())
+            .expect_err("the decoder ID vector exceeds the attempt ceiling by one byte");
+        let ConstantFoldError::Budget(exhaustion) = error else {
+            panic!("expected a decoder memory refusal, got {error:?}");
+        };
+        assert_eq!(exhaustion.category, ConstBudgetCategory::Memory);
+        assert_eq!(exhaustion.span, producer_span);
+        assert_eq!(budget.retained_memory_bytes(), 0);
+    }
+
+    #[test]
+    fn folded_result_decoder_meters_the_live_wrapper_union() {
+        use crate::compiler_frontend::ast::expressions::expression_types::FallibleHandling;
+        use crate::compiler_frontend::ast::statements::value_production::types::ValueCatchBlock;
+
+        let [outer, inner, common] = ["outer", "inner", "common"].map(|member| {
+            SyntheticInterfaceMemberIdentity::new(
+                SyntheticInterfaceClass::ProjectContext,
+                "source-config",
+                member,
+            )
+        });
+        let outer = SyntheticInterfaceProvenance::from_members(vec![outer, common.clone()]);
+        let inner = SyntheticInterfaceProvenance::from_members(vec![inner, common]);
+        let union = outer.union(&inner);
+        assert!(
+            union
+                .source_config_member_names()
+                .eq(["common", "inner", "outer"])
+        );
+        let mut builder = AstExpressionBuilder::new().expect("builder");
+        let mut constants = ConstValueStore::default();
+        let slots = [true, false].map(|value| {
+            let row = constants
+                .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(value), None)
+                .expect("scalar result");
+            constants
+                .with_synthetic_interface_provenance(row, &union)
+                .expect("result already carries all facts")
+        });
+        let result_types = vec![builtin_type_ids::BOOL; slots.len()];
+        let call = builder
+            .function_call_with_typed_arguments(
+                PathId::ROOT,
+                Vec::new(),
+                result_types.clone(),
+                None,
+            )
+            .expect("typed producer")
+            .id();
+        let carrier = commit_constant_result_block(&mut builder, call, &slots, PathId::ROOT, None)
+            .expect("marked carrier");
+        let carrier = builder
+            .with_synthetic_interface_provenance(carrier, inner)
+            .expect("carrier facts")
+            .id();
+        let success = builder
+            .view(carrier)
+            .expect("carrier contract")
+            .success_shape();
+        let wrapper = builder
+            .value_block(
+                ValueBlock::Catch(ValueCatchBlock {
+                    handled_value: carrier,
+                    handler: FallibleHandling::Handler {
+                        error: None,
+                        body: Vec::new(),
+                    },
+                    result_type_ids: result_types,
+                }),
+                None,
+                success,
+                ValueMode::ImmutableOwned,
+            )
+            .expect("successful wrapper");
+        let wrapped = builder
+            .with_synthetic_interface_provenance(wrapper, outer)
+            .expect("wrapper facts")
+            .id();
+        let before = constants.value_count();
+        let meter = constants.execution_meter();
+        let mut budget = ExecutionBudget::new(meter.clone());
+        let mut state = ExecutionState::default();
+        let mut services = ConstExecutionServices {
+            builder: &mut builder,
+            constants: &mut constants,
+            executables: &FxHashMap::default(),
+            scope: &empty_module_scope(),
+            string_table: &mut StringTable::new(),
+            types: &TypeEnvironment::default(),
+            path_fork: &PathInternerFork::empty(),
+        };
+        let peak = slots.len()
+            * (std::mem::size_of::<ConstValueId>() + std::mem::size_of::<LiveValue>())
+            + union.owned_allocation_bytes();
+        for limit in [peak - 1, peak] {
+            meter.borrow_mut().limits.max_attempt_memory_bytes = limit;
+            let result = services
+                .interpreter(&mut budget, &mut state)
+                .evaluate_result_block(wrapped, &mut FrameBindings::default());
+            if limit < peak {
+                assert!(matches!(
+                    result,
+                    Err(ConstantFoldError::Budget(exhaustion))
+                        if exhaustion.category == ConstBudgetCategory::Memory
+                ));
+            } else {
+                let decoded = result
+                    .expect("wrapper union fits exactly")
+                    .expect("success");
+                assert!(decoded.iter().map(|slot| slot.shape).eq(slots));
+            }
+            assert_eq!(services.constants.value_count(), before);
+            assert_eq!(budget.retained_memory_bytes(), 0);
+            assert_eq!(meter.borrow().retained_memory_bytes, 0);
         }
     }
 

@@ -41,9 +41,8 @@ impl<'a> HirBuilder<'a> {
                 (Vec::new(), HirPlace::local(local), ty)
             } else {
                 let value_id = self
-                    .module_constants_by_name
-                    .get(&metadata.root)
-                    .copied()
+                    .module_const_values
+                    .value_for_path(&metadata.root)
                     .ok_or_else(|| {
                         InfrastructureFailure::internal(
                             CompilerStage::HirConstruction,
@@ -300,7 +299,7 @@ impl<'a> HirBuilder<'a> {
         match expression.operation() {
             ExpressionOperationView::Constant(id) => Some(id),
             ExpressionOperationView::Reference(name) => {
-                self.module_constants_by_name.get(&name).copied()
+                self.module_const_values.value_for_path(&name)
             }
             ExpressionOperationView::FieldAccess { base, field } => {
                 let base_value_id = self.const_store_value_for_expression(base)?;
@@ -353,7 +352,7 @@ impl<'a> HirBuilder<'a> {
         name: &PathId,
         span: &Option<SourceSpan>,
     ) -> Result<Option<LoweredExpression>, HirConstructionFailure> {
-        let Some(value_id) = self.module_constants_by_name.get(name).copied() else {
+        let Some(value_id) = self.module_const_values.value_for_path(name) else {
             return Ok(None);
         };
 
