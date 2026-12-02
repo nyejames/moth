@@ -113,6 +113,19 @@ impl SyntheticInterfaceProvenance {
         bytes
     }
 
+    /// Heap storage a clone will own. `Vec` and `String` clones do not copy unused capacity.
+    pub(crate) fn cloned_allocation_bytes(&self) -> usize {
+        let mut bytes = self
+            .members
+            .len()
+            .saturating_mul(std::mem::size_of::<SyntheticInterfaceMemberIdentity>());
+        for member in &self.members {
+            bytes = bytes.saturating_add(member.interface.len());
+            bytes = bytes.saturating_add(member.member.len());
+        }
+        bytes
+    }
+
     /// Construct provenance from a set of member identities.
     ///
     /// Compiler-internal: sorts and deduplicates the members so the value is canonical regardless

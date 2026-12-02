@@ -9,7 +9,7 @@
 //!       interpreter currently doing".
 //! MUST NOT: define instruction semantics, budget limits, value projection or eligibility.
 
-use super::budget::ExecutionBudget;
+use super::budget::{ExecutionBudget, ScratchVec};
 use super::instructions::ConstInstruction;
 use super::storage::{LiveBinding, LiveStorage, LiveValue};
 use super::{ConstFunctionExecutable, ExprId, FxHashMap, PathId, Rc};
@@ -114,8 +114,8 @@ pub(super) struct ExecutionState {
 }
 
 pub(super) enum FrameOutcome {
-    Recovered(Vec<LiveValue>),
-    Return(Vec<LiveValue>),
+    Recovered(ScratchVec<LiveValue>),
+    Return(ScratchVec<LiveValue>),
     Break,
     Continue,
 }

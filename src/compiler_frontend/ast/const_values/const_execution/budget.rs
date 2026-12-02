@@ -15,10 +15,13 @@ use crate::compiler_frontend::ast::const_eval::{
     ConstBudgetCategory, ConstBudgetUnit, ConstantFoldError,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringPiece, ConstValue, ConstValueField,
+    ConstAttemptCounters, ConstMemoryCharge, ConstStringPiece, ConstValue, ConstValueField,
 };
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use std::cell::{Cell, RefCell};
+use rustc_hash::FxHashMap;
+use std::cell::RefCell;
+use std::hash::Hash;
+use std::ops::{Deref, DerefMut};
 
 /// Hard structural bound that configured work limits do not raise.
 pub(super) const MAX_LOOP_ITERATIONS: usize = 1_000_000;
@@ -36,10 +39,8 @@ pub(super) struct ExecutionBudget {
     pub(super) span: Option<SourceSpan>,
     /// Live cells, aggregate edges and folded value slots retained by this attempt.
     pub(super) retained_values: usize,
-    /// Attempt memory, including scratch while it is held.
-    pub(super) retained_memory_bytes: usize,
-    /// Work steps consumed by this attempt, shared with bounded template folds.
-    pub(super) steps: Rc<Cell<usize>>,
+    /// Work steps and live bytes for this attempt, shared with template folds and scratch.
+    pub(super) attempt: Rc<ConstAttemptCounters>,
     /// Contiguous const-value index range charged in this attempt.
     pub(super) charged_values: Option<(usize, usize)>,
     /// Active interpreted function calls with their call sites, outermost first.
@@ -83,8 +84,7 @@ impl ExecutionBudget {
             meter,
             span: None,
             retained_values: 0,
-            retained_memory_bytes: 0,
-            steps: Rc::new(Cell::new(0)),
+            attempt: Rc::new(ConstAttemptCounters::default()),
             charged_values: None,
             call_stack: Vec::new(),
         }
@@ -94,15 +94,11 @@ impl ExecutionBudget {
         &self.meter
     }
 
-    pub(super) fn steps_cell(&self) -> &Rc<Cell<usize>> {
-        &self.steps
-    }
-
     pub(super) fn step(&mut self) -> Result<(), ConstantFoldError> {
         let span = self.span;
         self.meter
             .borrow_mut()
-            .charge_step(&self.steps, span)
+            .charge_step(&self.attempt.steps, span)
             .map_err(ConstantFoldError::Budget)
     }
 
@@ -111,10 +107,10 @@ impl ExecutionBudget {
         count: usize,
         span: Option<SourceSpan>,
     ) -> Result<(), ConstantFoldError> {
-        self.retained_values = self.retained_values.saturating_add(count);
+        let attempt = self.retained_values.saturating_add(count);
         let mut meter = self.meter.borrow_mut();
-        meter.retained_values = meter.retained_values.saturating_add(count);
-        if self.retained_values > MAX_RETAINED_VALUES {
+        let total = meter.retained_values.saturating_add(count);
+        if attempt > MAX_RETAINED_VALUES {
             return Err(hard_limit_error(
                 span,
                 ConstBudgetCategory::Memory,
@@ -122,7 +118,7 @@ impl ExecutionBudget {
                 MAX_RETAINED_VALUES,
             ));
         }
-        if meter.retained_values > MAX_TOTAL_RETAINED_VALUES {
+        if total > MAX_TOTAL_RETAINED_VALUES {
             return Err(limit_error(
                 span,
                 ConstBudgetCategory::Memory,
@@ -131,6 +127,8 @@ impl ExecutionBudget {
                 None,
             ));
         }
+        self.retained_values = attempt;
+        meter.retained_values = total;
         Ok(())
     }
 
@@ -140,7 +138,7 @@ impl ExecutionBudget {
         let attempt_bytes = meter
             .limits
             .max_attempt_memory_bytes
-            .saturating_sub(self.retained_memory_bytes);
+            .saturating_sub(self.retained_memory_bytes());
         let total_bytes = meter
             .limits
             .max_total_memory_bytes
@@ -169,9 +167,13 @@ impl ExecutionBudget {
     pub(super) fn template_work(&self, span: Option<SourceSpan>) -> TemplateWorkBudget {
         TemplateWorkBudget {
             meter: Rc::clone(self.meter()),
-            attempt_steps: Rc::clone(self.steps_cell()),
+            attempt: Rc::clone(&self.attempt),
             span,
         }
+    }
+
+    pub(super) fn retained_memory_bytes(&self) -> usize {
+        self.attempt.memory_bytes.get()
     }
 
     pub(super) fn retain_memory_bytes(
@@ -179,10 +181,22 @@ impl ExecutionBudget {
         bytes: usize,
         span: Option<SourceSpan>,
     ) -> Result<(), ConstantFoldError> {
-        self.retained_memory_bytes = self.retained_memory_bytes.saturating_add(bytes);
         let mut meter = self.meter.borrow_mut();
-        meter.retained_memory_bytes = meter.retained_memory_bytes.saturating_add(bytes);
-        if self.retained_memory_bytes > meter.limits.max_attempt_memory_bytes {
+        let attempt = self.retained_memory_bytes().saturating_add(bytes);
+        let total = meter.retained_memory_bytes.saturating_add(bytes);
+        Self::check_memory_bytes(&meter, attempt, total, span)?;
+        self.attempt.memory_bytes.set(attempt);
+        meter.retained_memory_bytes = total;
+        Ok(())
+    }
+
+    fn check_memory_bytes(
+        meter: &ConstExecutionMeter,
+        attempt: usize,
+        total: usize,
+        span: Option<SourceSpan>,
+    ) -> Result<(), ConstantFoldError> {
+        if attempt > meter.limits.max_attempt_memory_bytes {
             return Err(limit_error(
                 span,
                 ConstBudgetCategory::Memory,
@@ -191,7 +205,7 @@ impl ExecutionBudget {
                 Some("const_memory_limit_mb"),
             ));
         }
-        if meter.retained_memory_bytes > meter.limits.max_total_memory_bytes {
+        if total > meter.limits.max_total_memory_bytes {
             return Err(limit_error(
                 span,
                 ConstBudgetCategory::Memory,
@@ -203,13 +217,61 @@ impl ExecutionBudget {
         Ok(())
     }
 
+    fn add_memory_bytes(&mut self, bytes: usize) {
+        self.attempt
+            .memory_bytes
+            .set(self.retained_memory_bytes() + bytes);
+        self.meter.borrow_mut().retained_memory_bytes += bytes;
+    }
+
+    pub(super) fn prepare_destination(
+        &mut self,
+        previous_spare: &mut Option<ConstMemoryCharge>,
+        live_bytes: usize,
+        spare_bytes: usize,
+        overlap_bytes: usize,
+        scratch: &mut usize,
+    ) -> Result<(), ConstantFoldError> {
+        // Credit the already charged part of the old allocation. Without growth the
+        // new rows fill spare slots; with growth the old backing overlaps in full.
+        let (attempt_credit, total_credit) = previous_spare.as_ref().map_or((0, 0), |spare| {
+            (spare.attempt_bytes(&self.attempt), spare.bytes())
+        });
+        let peak = live_bytes
+            .saturating_add(spare_bytes)
+            .saturating_add(overlap_bytes);
+        {
+            let meter = self.meter.borrow();
+            Self::check_memory_bytes(
+                &meter,
+                (self.retained_memory_bytes() - attempt_credit).saturating_add(peak),
+                (meter.retained_memory_bytes - total_credit).saturating_add(peak),
+                self.span,
+            )?;
+        }
+        drop(previous_spare.take());
+        self.add_memory_bytes(peak);
+        *scratch += overlap_bytes;
+        if spare_bytes != 0 {
+            *previous_spare = Some(self.memory_charge(spare_bytes));
+        }
+        Ok(())
+    }
+
+    fn memory_charge(&self, charged_bytes: usize) -> ConstMemoryCharge {
+        ConstMemoryCharge::new(&self.meter, &self.attempt, charged_bytes)
+    }
+
     pub(super) fn charge_scratch(
         &mut self,
         held: &mut usize,
         bytes: usize,
     ) -> Result<(), ConstantFoldError> {
-        *held += bytes;
-        self.retain_memory_bytes(bytes, self.span)
+        if bytes != 0 {
+            self.retain_memory_bytes(bytes, self.span)?;
+            *held += bytes;
+        }
+        Ok(())
     }
 
     pub(super) fn reserve_scratch<T>(
@@ -221,10 +283,64 @@ impl ExecutionBudget {
         let required = buffer.len() + additional;
         let capacity = buffer.capacity();
         if required > capacity {
-            let target = required.max(4).next_power_of_two();
-            self.charge_scratch(held, (target - capacity) * std::mem::size_of::<T>())?;
+            let target = required.max(capacity.saturating_mul(2)).max(4);
+            let slot = std::mem::size_of::<T>();
+            self.charge_scratch(held, target.saturating_mul(slot))?;
             buffer.reserve_exact(target - buffer.len());
+            debug_assert_eq!(buffer.capacity(), target);
+            let old_bytes = capacity * slot;
+            *held -= old_bytes;
+            self.release_memory_bytes(old_bytes);
         }
+        Ok(())
+    }
+
+    /// Preflight the replacement backing of an insert-only Fx table before growing it.
+    pub(super) fn reserve_table_scratch<K: Eq + Hash, V>(
+        &mut self,
+        table: &mut FxHashMap<K, V>,
+        held: &mut usize,
+    ) -> Result<(), ConstantFoldError> {
+        let len = table.len();
+        if len == table.capacity() {
+            self.grow_table_scratch(table, held)?;
+        }
+        Ok(())
+    }
+
+    #[cold]
+    fn grow_table_scratch<K: Eq + Hash, V>(
+        &mut self,
+        table: &mut FxHashMap<K, V>,
+        held: &mut usize,
+    ) -> Result<(), ConstantFoldError> {
+        // std's SwissTable uses 4 and 8 buckets for the first two allocations,
+        // then powers of two with a 7/8 load bound. These tables never remove entries.
+        let old_capacity = table.capacity();
+        let old_buckets = if old_capacity == 0 {
+            0
+        } else {
+            (old_capacity + 1).next_power_of_two()
+        };
+        let buckets = old_buckets.saturating_mul(2).max(4);
+        let entry = std::mem::size_of::<(K, V)>();
+        // Include the control bytes, trailing group and alignment, bounding the
+        // group at 16 bytes independently of the target's SIMD implementation.
+        let bytes = |buckets: usize| {
+            if buckets == 0 {
+                return 0;
+            }
+            let align = std::mem::align_of::<(K, V)>().max(16);
+            let entries = buckets.saturating_mul(entry);
+            let aligned = entries.saturating_add(align - 1) & !(align - 1);
+            aligned.saturating_add(buckets).saturating_add(16)
+        };
+        self.charge_scratch(held, bytes(buckets))?;
+        table.reserve(1);
+        debug_assert_eq!((table.capacity() + 1).next_power_of_two(), buckets);
+        let old_bytes = bytes(old_buckets);
+        *held -= old_bytes;
+        self.release_memory_bytes(old_bytes);
         Ok(())
     }
 
@@ -240,8 +356,17 @@ impl ExecutionBudget {
 
     pub(super) fn release_memory_bytes(&mut self, bytes: usize) {
         if bytes != 0 {
-            self.retained_memory_bytes -= bytes;
+            self.attempt
+                .memory_bytes
+                .set(self.retained_memory_bytes() - bytes);
             self.meter.borrow_mut().retained_memory_bytes -= bytes;
+        }
+    }
+
+    pub(super) fn release_values(&mut self, count: usize) {
+        if count != 0 {
+            self.retained_values -= count;
+            self.meter.borrow_mut().retained_values -= count;
         }
     }
 
@@ -259,6 +384,116 @@ impl ExecutionBudget {
 
     pub(super) fn leave_call(&mut self) {
         self.call_stack.pop();
+    }
+}
+
+/// Temporary slots (or frames) that carry their existing charge when forwarded.
+/// Field order drops the buffer before releasing the charge on every exit path.
+#[derive(Debug)]
+pub(super) struct ScratchVec<T> {
+    items: Vec<T>,
+    charge: Option<ConstMemoryCharge>,
+}
+
+impl<T> ScratchVec<T> {
+    pub(super) const fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            charge: None,
+        }
+    }
+
+    pub(super) fn with_capacity(
+        capacity: usize,
+        budget: &mut ExecutionBudget,
+    ) -> Result<Self, ConstantFoldError> {
+        let bytes = capacity.saturating_mul(std::mem::size_of::<T>());
+        let charge = if bytes == 0 {
+            None
+        } else {
+            budget.retain_memory_bytes(bytes, budget.span)?;
+            Some(budget.memory_charge(bytes))
+        };
+        let items = Vec::with_capacity(capacity);
+        debug_assert!(std::mem::size_of::<T>() == 0 || items.capacity() == capacity);
+        Ok(Self { items, charge })
+    }
+
+    pub(super) fn from_item(
+        value: T,
+        budget: &mut ExecutionBudget,
+    ) -> Result<Self, ConstantFoldError> {
+        let mut items = Self::with_capacity(1, budget)?;
+        items.push_reserved(value);
+        Ok(items)
+    }
+
+    fn reserve(
+        &mut self,
+        additional: usize,
+        budget: &mut ExecutionBudget,
+    ) -> Result<(), ConstantFoldError> {
+        if additional <= self.items.capacity() - self.items.len() {
+            return Ok(());
+        }
+        let mut held = self.charge.as_ref().map_or(0, ConstMemoryCharge::bytes);
+        budget.reserve_scratch(&mut self.items, additional, &mut held)?;
+        if let Some(charge) = &mut self.charge {
+            charge.set_bytes(held);
+        } else {
+            self.charge = Some(budget.memory_charge(held));
+        }
+        Ok(())
+    }
+
+    pub(super) fn push(
+        &mut self,
+        value: T,
+        budget: &mut ExecutionBudget,
+    ) -> Result<(), ConstantFoldError> {
+        self.reserve(1, budget)?;
+        self.push_reserved(value);
+        Ok(())
+    }
+
+    pub(super) fn push_reserved(&mut self, value: T) {
+        assert!(self.items.len() < self.items.capacity());
+        self.items.push(value);
+    }
+
+    pub(super) fn extend_from_slice(
+        &mut self,
+        values: &[T],
+        budget: &mut ExecutionBudget,
+    ) -> Result<(), ConstantFoldError>
+    where
+        T: Copy,
+    {
+        self.reserve(values.len(), budget)?;
+        self.items.extend_from_slice(values);
+        Ok(())
+    }
+
+    pub(super) fn pop(&mut self) -> Option<T> {
+        self.items.pop()
+    }
+
+    pub(super) fn truncate(&mut self, len: usize) {
+        self.items.truncate(len);
+    }
+}
+
+impl<T> Deref for ScratchVec<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        &self.items
+    }
+}
+
+impl<T> DerefMut for ScratchVec<T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        &mut self.items
     }
 }
 

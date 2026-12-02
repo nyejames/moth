@@ -6,7 +6,9 @@ use super::budget::{
 };
 use super::instructions::{ConstInstruction, ConstInstructionKind};
 use super::rewrite::inherit_replaced_provenance;
-use super::state::{ActiveHandler, ConstExecutionServices, ExecutionState, FrameBindings};
+use super::state::{
+    ActiveHandler, ConstExecutionServices, ExecutionState, FrameBindings, FrameOutcome,
+};
 use super::storage::LiveValue;
 use super::values::validate_call_results;
 use super::*;
@@ -18,7 +20,7 @@ use crate::compiler_frontend::ast::const_values::store::ConstStringPiece;
 use crate::compiler_frontend::ast::expressions::eval_expression::result_type::resolved_operation;
 use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    ExpressionOperationView, PlaceRecord,
+    ExpressionOperationView, ExpressionRow, OccurrenceFacts, PlaceRecord,
 };
 use crate::compiler_frontend::ast::module_ast::environment::declaration_table::TopLevelDeclarationTable;
 use crate::compiler_frontend::ast::module_ast::scope_context::ContextKind;
@@ -47,7 +49,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 /// A module scope with no declarations, enough for preparation and rewrite tests.
-fn empty_module_scope() -> ScopeContext {
+pub(super) fn empty_module_scope() -> ScopeContext {
     ScopeContext::new(
         ContextKind::Module,
         PathId::ROOT,
@@ -136,7 +138,10 @@ fn assert_const_retained_reference_error(source: &str, binding: &str) {
     );
 }
 
-fn returning(instructions: Rc<[ConstInstruction]>, slots: &[TypeId]) -> ConstFunctionExecutable {
+pub(super) fn returning(
+    instructions: Rc<[ConstInstruction]>,
+    slots: &[TypeId],
+) -> ConstFunctionExecutable {
     ConstFunctionExecutable {
         parameters: Vec::new(),
         return_slots: slots.to_vec(),
@@ -148,6 +153,10 @@ fn returning(instructions: Rc<[ConstInstruction]>, slots: &[TypeId]) -> ConstFun
 
 #[test]
 fn source_folded_results_decode_in_order_and_single_result_stays_bare() {
+    use crate::compiler_frontend::synthetic_interface_provenance::{
+        SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity, SyntheticInterfaceProvenance,
+    };
+
     let mut constants = ConstValueStore::default();
     let mut builder = AstExpressionBuilder::new().expect("builder");
     let i32_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
@@ -186,6 +195,24 @@ fn source_folded_results_decode_in_order_and_single_result_stays_bare() {
             )
             .expect("source call")
             .id();
+        let (call, cloned_facts_bytes) = if arity == 2 {
+            let member = SyntheticInterfaceMemberIdentity::new(
+                SyntheticInterfaceClass::ProjectContext,
+                "source-config",
+                "offset",
+            );
+            let provenance =
+                SyntheticInterfaceProvenance::from_members(vec![member.clone(), member]);
+            let cloned = provenance.clone().owned_allocation_bytes();
+            assert!(cloned < provenance.owned_allocation_bytes());
+            let call = builder
+                .with_synthetic_interface_provenance(builder.own(call), provenance)
+                .expect("author a call with deduplicated dependencies")
+                .id();
+            (call, std::mem::size_of::<OccurrenceFacts>() + cloned)
+        } else {
+            (call, 0)
+        };
         let mut services = ConstExecutionServices {
             builder: &mut builder,
             constants: &mut constants,
@@ -195,6 +222,8 @@ fn source_folded_results_decode_in_order_and_single_result_stays_bare() {
             types: &types,
             path_fork: &paths,
         };
+        let meter = services.constants.execution_meter();
+        let before = meter.borrow().retained_memory_bytes;
         let folded = rewrite_required_const_calls(
             ConstExecutionServices {
                 builder: &mut *services.builder,
@@ -207,6 +236,16 @@ fn source_folded_results_decode_in_order_and_single_result_stays_bare() {
         .expect("publish source call results");
         let view = services.builder.view(folded).expect("published expression");
         assert_eq!(view.success_types(), slots);
+        let ast_bytes = if arity == 1 {
+            std::mem::size_of::<ExpressionRow>()
+        } else {
+            3 * std::mem::size_of::<ExpressionRow>()
+                + std::mem::size_of::<ValueBlock>()
+                + std::mem::size_of::<AstNode>()
+                + 2 * (std::mem::size_of::<ExprId>() + std::mem::size_of::<TypeId>())
+                + cloned_facts_bytes
+        };
+        assert_eq!(meter.borrow().retained_memory_bytes - before, ast_bytes);
         if arity == 1 {
             assert!(matches!(
                 view.operation(),
@@ -243,6 +282,11 @@ fn source_folded_results_decode_in_order_and_single_result_stays_bare() {
             )
             .expect("decode and thaw source result carrier");
         assert_eq!(decoded.len(), 2);
+        assert_eq!(
+            budget.retained_memory_bytes(),
+            2 * std::mem::size_of::<LiveValue>(),
+            "only the delivered live slots still have backing"
+        );
         assert!(matches!(
             services.constants.payload(decoded[0].shape),
             Some(ConstValuePayload::FixedScalar(value)) if *value == seven
@@ -251,6 +295,9 @@ fn source_folded_results_decode_in_order_and_single_result_stays_bare() {
             services.constants.payload(decoded[1].shape),
             Some(ConstValuePayload::Bool(true))
         ));
+        drop(decoded);
+        assert_eq!(budget.retained_memory_bytes(), 0);
+        assert_eq!(meter.borrow().retained_memory_bytes, before + ast_bytes);
     }
 }
 
@@ -399,6 +446,8 @@ fn shared_result_validator_refuses_invalid_live_and_staged_slots_without_publish
         types: &types,
         path_fork: &paths,
     };
+    let before_bytes = budget.retained_memory_bytes();
+    let before_values = budget.retained_values;
     for (case, slots) in [
         ("missing", &[collection][..]),
         ("swapped", &[boolean, collection][..]),
@@ -425,6 +474,15 @@ fn shared_result_validator_refuses_invalid_live_and_staged_slots_without_publish
             services.constants.value_count(),
             row_count,
             "{case} published a staged row"
+        );
+        assert_eq!(
+            budget.retained_memory_bytes(),
+            before_bytes,
+            "{case} leaked memory"
+        );
+        assert_eq!(
+            budget.retained_values, before_values,
+            "{case} leaked values"
         );
     }
 }
@@ -556,7 +614,7 @@ fn const_materialisation_shares_slots_but_checks_every_occurrence_depth() {
             path_fork: &paths,
         };
         let mut interpreter = services.interpreter(&mut budget, &mut state);
-        let result = interpreter.materialize_result_slots(roots);
+        let result = interpreter.materialize_result_slots(roots.iter().copied());
         if parent_count == MAX_PROJECTION_DEPTH {
             assert!(matches!(
                 result,
@@ -659,14 +717,22 @@ fn const_freeze_rejects_exponential_occurrences_before_publication() {
             None,
         )
         .expect("collection shape");
-    let mut budget = ExecutionBudget::new(constants.execution_meter());
+    let meter = constants.execution_meter();
+    ExecutionBudget::new(meter.clone())
+        .retain_values(37, None)
+        .expect("earlier attempt spent part of the module allowance");
+    let mut budget = ExecutionBudget::new(meter.clone());
     let mut state = ExecutionState::default();
     let mut value = LiveValue::leaf(leaf, Permission::Writable);
-    for _ in 0..20 {
+    let mut control = value;
+    for depth in 1..usize::BITS {
         value = state
             .storage
             .allocate(shape, [value, value].into_iter(), &mut budget)
             .expect("compact repeated-child graph");
+        if depth == 20 {
+            control = value;
+        }
     }
     let original_count = constants.value_count();
     let mut builder = AstExpressionBuilder::new().expect("builder");
@@ -684,12 +750,26 @@ fn const_freeze_rejects_exponential_occurrences_before_publication() {
         types: &types,
         path_fork: &paths,
     };
-    let error = services
-        .interpreter(&mut budget, &mut state)
-        .freeze_live_values(&[value], None)
-        .expect_err("expanded graph exceeds retained-value limit");
-    assert!(matches!(error, ConstantFoldError::Budget(_)));
-    assert_eq!(constants.value_count(), original_count);
+    let attempt_values = budget.retained_values;
+    let module_values = meter.borrow().retained_values;
+    let before_bytes = budget.retained_memory_bytes();
+    assert_ne!(attempt_values, module_values);
+    for value in [control, value] {
+        let error = services
+            .interpreter(&mut budget, &mut state)
+            .freeze_live_values(&[value], None)
+            .expect_err("expanded graph exceeds retained-value limit");
+        assert!(matches!(
+            error,
+            ConstantFoldError::Budget(exhaustion)
+                if exhaustion.unit == ConstBudgetUnit::RetainedValues
+        ));
+        assert_eq!(services.constants.value_count(), original_count);
+        assert_eq!(budget.retained_values, attempt_values);
+        assert_eq!(meter.borrow().retained_values, module_values);
+        assert_eq!(budget.retained_memory_bytes(), before_bytes);
+        assert_eq!(meter.borrow().retained_memory_bytes, before_bytes);
+    }
 }
 
 #[test]
@@ -809,7 +889,7 @@ fn shared_text_is_charged_once_through_its_owning_row() {
     charge_new_value_text(&constants, &strings, 0, &mut budget)
         .expect("the first charge includes both existing rows");
     assert_eq!(
-        budget.retained_memory_bytes,
+        budget.retained_memory_bytes(),
         string_charge.0 + collection_charge.0
     );
     assert_eq!(budget.retained_values, 4);
@@ -830,7 +910,7 @@ fn shared_text_is_charged_once_through_its_owning_row() {
     charge_new_value_text(&constants, &strings, 0, &mut budget)
         .expect("the later parent row fits without recharging the shared string");
     assert_eq!(
-        budget.retained_memory_bytes,
+        budget.retained_memory_bytes(),
         string_charge.0 + collection_charge.0 + later_collection.0
     );
     assert_eq!(budget.retained_values, 6);
@@ -869,7 +949,7 @@ fn charged_tail_does_not_hide_an_earlier_unseen_value() {
         .expect("register the already charged row");
     charge_new_value_text(&constants, &strings, 0, &mut budget).expect("charge the unseen row");
     let (earlier_bytes, earlier_count) = value_own_allocation(&constants, &strings, string);
-    assert_eq!(budget.retained_memory_bytes, bytes + earlier_bytes);
+    assert_eq!(budget.retained_memory_bytes(), bytes + earlier_bytes);
     assert_eq!(budget.retained_values, count + earlier_count);
 }
 
@@ -937,15 +1017,15 @@ fn template_work_spends_the_executor_step_allowance() {
     let work = budget.template_work(None);
     work.meter
         .borrow_mut()
-        .charge_step(&work.attempt_steps, None)
+        .charge_step(&work.attempt.steps, None)
         .expect("the shared fourth step still fits");
     let refusal = work
         .meter
         .borrow_mut()
-        .charge_step(&work.attempt_steps, None)
+        .charge_step(&work.attempt.steps, None)
         .expect_err("the shared allowance is exhausted at the fifth step");
 
-    assert_eq!(work.attempt_steps.get(), 5);
+    assert_eq!(work.attempt.steps.get(), 5);
     assert_eq!(refusal.category, ConstBudgetCategory::Work);
     assert_eq!(refusal.unit, ConstBudgetUnit::Steps);
     assert_eq!(refusal.limit, 4);
@@ -956,7 +1036,9 @@ fn template_work_spends_the_executor_step_allowance() {
 fn template_output_limits_are_the_remaining_attempt_allowance() {
     let meter = Rc::new(RefCell::new(ConstExecutionMeter::default()));
     let mut budget = ExecutionBudget::new(meter);
-    budget.retained_memory_bytes = 11;
+    budget
+        .retain_memory_bytes(11, None)
+        .expect("charge attempt bytes");
     budget.retained_values = 13;
     let limits = budget.template_output_limits(None);
     assert_eq!(
@@ -978,6 +1060,83 @@ fn call_stack_is_the_call_depth_owner() {
     assert!(budget.enter_call(None, None).is_err());
     budget.leave_call();
     assert_eq!(budget.call_stack.len(), MAX_CALL_DEPTH - 1);
+}
+
+#[test]
+fn const_nested_returns_and_recovery_release_forwarded_slots() {
+    let mut constants = ConstValueStore::default();
+    let mut builder = AstExpressionBuilder::new().expect("builder");
+    let literal = builder
+        .bool(&mut constants, true, None, ValueMode::ImmutableOwned)
+        .expect("result literal")
+        .id();
+    let types = [builtin_type_ids::BOOL; 3];
+    let mut values = vec![literal; types.len()];
+    let mut executables = FxHashMap::default();
+    for index in 1..=12 {
+        let path = PathId::try_from_index(index).expect("nested function");
+        executables.insert(
+            path,
+            returning(
+                Rc::from([ConstInstruction {
+                    kind: ConstInstructionKind::Return(values),
+                    span: None,
+                }]),
+                &types,
+            ),
+        );
+        let call = builder
+            .function_call_with_evaluation_and_typed_arguments(
+                path,
+                CallableEvaluation::Const,
+                vec![],
+                types.to_vec(),
+                None,
+            )
+            .expect("nested call")
+            .id();
+        values = vec![call];
+    }
+    let recovery = Rc::from([ConstInstruction {
+        kind: ConstInstructionKind::Recover(values),
+        span: None,
+    }]);
+    let mut strings = StringTable::new();
+    let scope = empty_module_scope();
+    let environment = TypeEnvironment::default();
+    let paths = PathInternerFork::empty();
+    let meter = constants.execution_meter();
+    meter.borrow_mut().limits.max_attempt_memory_bytes = 8192;
+    meter.borrow_mut().limits.max_total_memory_bytes = 8192;
+    let mut budget = ExecutionBudget::new(meter.clone());
+    let mut state = ExecutionState::default();
+    let mut services = ConstExecutionServices {
+        builder: &mut builder,
+        constants: &mut constants,
+        executables: &executables,
+        scope: &scope,
+        string_table: &mut strings,
+        types: &environment,
+        path_fork: &paths,
+    };
+    let mut interpreter = services.interpreter(&mut budget, &mut state);
+    let mut bindings = FrameBindings::default();
+    for _ in 0..128 {
+        let FrameOutcome::Recovered(slots) = interpreter
+            .execute_handler_body(&recovery, &mut bindings)
+            .expect("forwarding fits the same bounded live-memory budget each time")
+        else {
+            panic!("recovery expected");
+        };
+        let bytes = types.len() * std::mem::size_of::<LiveValue>();
+        assert_eq!(slots.len(), types.len());
+        assert_eq!(interpreter.budget.retained_memory_bytes(), bytes);
+        assert_eq!(meter.borrow().retained_memory_bytes, bytes);
+        drop(slots);
+        assert_eq!(interpreter.budget.retained_memory_bytes(), 0);
+        assert_eq!(meter.borrow().retained_memory_bytes, 0);
+    }
+    assert_eq!(interpreter.constants.value_count(), 1);
 }
 
 /// A hard depth refusal must resolve the primary and every call-chain owner in the source that

@@ -42,7 +42,7 @@ use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::FixedScalarValue;
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 #[cfg(test)]
 #[path = "tests/store_tests.rs"]
@@ -391,13 +391,92 @@ impl ConstExecutionMeter {
     }
 }
 
+/// Shared by the executor, bounded template folds and owned scratch for one attempt.
+#[derive(Debug, Default)]
+pub(crate) struct ConstAttemptCounters {
+    pub(crate) steps: Cell<usize>,
+    pub(crate) memory_bytes: Cell<usize>,
+}
+
+/// Bytes already charged to the module and, while it lives, their originating attempt.
+#[derive(Debug)]
+pub(crate) struct ConstMemoryCharge {
+    meter: Rc<RefCell<ConstExecutionMeter>>,
+    attempt: Weak<ConstAttemptCounters>,
+    bytes: usize,
+}
+
+impl ConstMemoryCharge {
+    pub(crate) fn new(
+        meter: &Rc<RefCell<ConstExecutionMeter>>,
+        attempt: &Rc<ConstAttemptCounters>,
+        bytes: usize,
+    ) -> Self {
+        Self {
+            meter: Rc::clone(meter),
+            attempt: Rc::downgrade(attempt),
+            bytes,
+        }
+    }
+
+    pub(crate) fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    pub(crate) fn attempt_bytes(&self, attempt: &Rc<ConstAttemptCounters>) -> usize {
+        if std::ptr::eq(self.attempt.as_ptr(), Rc::as_ptr(attempt)) {
+            self.bytes
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn set_bytes(&mut self, bytes: usize) {
+        self.bytes = bytes;
+    }
+
+    fn release_to(&mut self, bytes: usize) {
+        let released = self.bytes - bytes;
+        if released != 0 {
+            if let Some(attempt) = self.attempt.upgrade() {
+                attempt
+                    .memory_bytes
+                    .set(attempt.memory_bytes.get() - released);
+            }
+            self.meter.borrow_mut().retained_memory_bytes -= released;
+            self.bytes = bytes;
+        }
+    }
+}
+
+impl Drop for ConstMemoryCharge {
+    fn drop(&mut self) {
+        self.release_to(0);
+    }
+}
+
 /// The one module-local folded-value authority.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct ConstValueStore {
     values: Vec<ConstValue>,
     rows: Vec<ConstValueRow>,
     values_by_path: FxHashMap<PathId, ConstValueId>,
     execution_meter: Rc<RefCell<ConstExecutionMeter>>,
+    // Only spare charged by budgeted promotion; occupied rows are charged separately.
+    row_spare: Option<ConstMemoryCharge>,
+}
+
+impl Clone for ConstValueStore {
+    fn clone(&self) -> Self {
+        Self {
+            values: self.values.clone(),
+            rows: self.rows.clone(),
+            values_by_path: self.values_by_path.clone(),
+            execution_meter: Rc::clone(&self.execution_meter),
+            // Cloning the vector copies only its occupied rows.
+            row_spare: None,
+        }
+    }
 }
 
 /// Producer-local content scratch. Its payload vocabulary is the ordinary constant graph.
@@ -439,6 +518,7 @@ impl ConstValueCandidate<'_> {
             let row_bytes = std::mem::size_of::<ConstValue>();
             budget.charge_scratch(target.saturating_mul(row_bytes))?;
             self.values.reserve_exact(target - self.values.len());
+            debug_assert_eq!(self.values.capacity(), target);
             budget.release_scratch(capacity * row_bytes);
         }
         Ok(())
@@ -802,11 +882,19 @@ impl StagedRoots for Vec<ConstValueId> {
 }
 
 /// Required const evaluation supplies its attempt budget; eager folds do not own one.
-/// The caller releases the remaining scratch when the transaction returns.
+/// On refusal, the caller releases scratch only after all staged buffers have dropped.
 pub(crate) trait StagedValueBudget<E> {
     fn step(&mut self) -> Result<(), E>;
     fn charge_scratch(&mut self, bytes: usize) -> Result<(), E>;
     fn release_scratch(&mut self, bytes: usize);
+
+    fn prepare_destination(
+        &mut self,
+        previous_spare: &mut Option<ConstMemoryCharge>,
+        live_bytes: usize,
+        spare_bytes: usize,
+        overlap_bytes: usize,
+    ) -> Result<(), E>;
 }
 
 impl<E> StagedValueBudget<E> for () {
@@ -819,6 +907,21 @@ impl<E> StagedValueBudget<E> for () {
     }
 
     fn release_scratch(&mut self, _bytes: usize) {}
+
+    fn prepare_destination(
+        &mut self,
+        previous_spare: &mut Option<ConstMemoryCharge>,
+        _live_bytes: usize,
+        spare_bytes: usize,
+        overlap_bytes: usize,
+    ) -> Result<(), E> {
+        if overlap_bytes != 0 {
+            *previous_spare = None;
+        } else if let Some(spare) = previous_spare {
+            spare.release_to(spare.bytes().min(spare_bytes));
+        }
+        Ok(())
+    }
 }
 
 fn staged_row_capacity(capacity: usize, required: usize) -> usize {
@@ -848,6 +951,7 @@ impl ConstValueStore {
             rows: Vec::new(),
             values_by_path: FxHashMap::default(),
             execution_meter,
+            row_spare: None,
         }
     }
 
@@ -898,6 +1002,9 @@ impl ConstValueStore {
                 }
             }
             let Some(anchor) = anchor else {
+                let staged_bytes = candidate.values.capacity() * std::mem::size_of::<ConstValue>();
+                drop(candidate);
+                budget.release_scratch(staged_bytes);
                 return Ok(Some(roots));
             };
             (roots, candidate.values, anchor)
@@ -908,11 +1015,10 @@ impl ConstValueStore {
         // promoted IDs. Each traversal step covers both marking and its subsequent remap.
         const DEAD: ConstValueId = ConstValueId(u32::MAX);
         const LIVE: ConstValueId = ConstValueId(0);
-        budget.charge_scratch(
-            values
-                .len()
-                .saturating_mul(std::mem::size_of::<ConstValueId>()),
-        )?;
+        let remap_bytes = values
+            .len()
+            .saturating_mul(std::mem::size_of::<ConstValueId>());
+        budget.charge_scratch(remap_bytes)?;
         let mut remapped = vec![DEAD; values.len()];
         let mark = |remapped: &mut [ConstValueId], id: ConstValueId| {
             if let Some(index) = id.index().checked_sub(prefix_len) {
@@ -951,17 +1057,23 @@ impl ConstValueStore {
         } else {
             capacity
         };
-        // The occupied prefix and precharged new rows are the logical destination. Charge
-        // spare capacity plus old backing that may overlap the new allocation during growth.
-        let spare = target - required;
-        let overlap = if required > capacity { capacity } else { 0 };
-        let extra_rows = spare.saturating_add(overlap);
-        if extra_rows != 0 {
-            budget.charge_scratch(extra_rows.saturating_mul(std::mem::size_of::<ConstValue>()))?;
-        }
+        let row_bytes = std::mem::size_of::<ConstValue>();
+        let staged_bytes = values.capacity() * row_bytes;
+        let overlap = if required > capacity {
+            capacity * row_bytes
+        } else {
+            0
+        };
+        budget.prepare_destination(
+            &mut self.row_spare,
+            live_count * row_bytes,
+            (target - required) * row_bytes,
+            overlap,
+        )?;
         if required > capacity {
             self.values.reserve_exact(target - prefix_len);
-            budget.release_scratch(overlap * std::mem::size_of::<ConstValue>());
+            debug_assert_eq!(self.values.capacity(), target);
+            budget.release_scratch(overlap);
         }
         for (index, mut value) in values.into_iter().enumerate() {
             if remapped[index] == DEAD {
@@ -987,11 +1099,14 @@ impl ConstValueStore {
             self.values.push(value);
             remapped[index] = id;
         }
+        budget.release_scratch(staged_bytes);
         for root in roots.roots_mut() {
             if root.index() >= prefix_len {
                 *root = remapped[root.index() - prefix_len];
             }
         }
+        drop(remapped);
+        budget.release_scratch(remap_bytes);
         Ok(Some(roots))
     }
 
@@ -1073,6 +1188,18 @@ impl ConstValueStore {
         Ok(())
     }
 
+    fn push_value(&mut self, value: ConstValue) {
+        if let Some(spare) = &mut self.row_spare {
+            let remaining = self.values.capacity().saturating_sub(self.values.len() + 1);
+            spare.release_to(
+                spare
+                    .bytes()
+                    .min(remaining * std::mem::size_of::<ConstValue>()),
+            );
+        }
+        self.values.push(value);
+    }
+
     /// Insert resolved content. Children must already belong to this content graph.
     pub(crate) fn insert_value(
         &mut self,
@@ -1082,7 +1209,7 @@ impl ConstValueStore {
         validate_payload_children(&payload, |id| self.value(id).is_some())?;
         let index = checked_const_value_index(self.values.len(), 0, metadata.span)?;
         let id = ConstValueId(index);
-        self.values.push(ConstValue {
+        self.push_value(ConstValue {
             metadata,
             payload: Some(payload),
             shared_allocation: None,
@@ -1149,7 +1276,7 @@ impl ConstValueStore {
             ..value.metadata
         };
         let id = ConstValueId(checked_const_value_index(self.values.len(), 0, span)?);
-        self.values.push(ConstValue {
+        self.push_value(ConstValue {
             metadata,
             payload: None,
             shared_allocation: Some(definition),
@@ -1238,7 +1365,7 @@ impl ConstValueStore {
         if let Some(definition) = stored.shared_allocation {
             let index = checked_const_value_index(self.values.len(), 0, metadata.span)?;
             let id = ConstValueId(index);
-            self.values.push(ConstValue {
+            self.push_value(ConstValue {
                 metadata,
                 payload: None,
                 shared_allocation: Some(definition),

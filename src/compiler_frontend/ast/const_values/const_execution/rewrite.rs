@@ -7,14 +7,14 @@
 //! MUST NOT: own executable preparation, the executed-frame machine or eligibility policy. It
 //!           invokes those owners and keeps only the AST rewrite transaction.
 
-use super::budget::ExecutionBudget;
+use super::budget::{ExecutionBudget, ScratchVec};
 use super::labels;
 use super::places::unwrap_fallible_expression;
 use super::state::{ConstExecutionServices, ConstInterpreter, ExecutionState, FrameBindings};
 use super::storage::{LiveValue, Permission};
 use super::values::{
-    attach_live_provenance, commit_call_result, constant_index, expression_with_value,
-    project_constant_value, unsupported_error, validate_call_results,
+    attach_live_provenance, call_result_ast_bytes, commit_call_result, constant_index,
+    expression_with_value, project_constant_value, unsupported_error, validate_call_results,
 };
 use super::{ConstFunctionExecutable, ProjectedConstant, ResolvedPlaceProjection};
 use crate::compiler_frontend::ast::const_eval::ConstantFoldError;
@@ -76,7 +76,7 @@ impl RewriteMode {
 pub(super) enum RewriteOutput {
     Expression(ExprId),
     Value(LiveValue),
-    CallResults(Vec<LiveValue>),
+    CallResults(ScratchVec<LiveValue>),
 }
 
 /// One pending rewriter action.
@@ -813,7 +813,7 @@ impl RewriteWalk<'_, '_> {
         expression: ExprId,
         base: usize,
         call: &ConstCallSite,
-    ) -> Result<Option<Vec<LiveValue>>, ConstantFoldError> {
+    ) -> Result<Option<ScratchVec<LiveValue>>, ConstantFoldError> {
         self.interpreter.budget.span = call.span;
         let Some(executable) = self.interpreter.executables.get(&call.path) else {
             return Err(required_call_error(call, self.interpreter.string_table));
@@ -897,9 +897,9 @@ impl RewriteWalk<'_, '_> {
         expression: ExprId,
         base: usize,
         executable: &ConstFunctionExecutable,
-        mut returns: Vec<LiveValue>,
+        mut returns: ScratchVec<LiveValue>,
         mut provenance: SyntheticInterfaceProvenance,
-    ) -> Result<Option<Vec<LiveValue>>, ConstantFoldError> {
+    ) -> Result<Option<ScratchVec<LiveValue>>, ConstantFoldError> {
         let view = self.interpreter.builder.view(expression)?;
         self.interpreter.budget.span = view.span();
         validate_call_results(
@@ -911,7 +911,7 @@ impl RewriteWalk<'_, '_> {
         if let Some(facts) = view.occurrence_facts() {
             provenance.merge(&facts.provenance);
         }
-        for &slot in &returns {
+        for &slot in returns.iter() {
             if let Some(metadata) = self.interpreter.constants.metadata(slot.shape) {
                 provenance.merge(&metadata.synthetic_interface_provenance);
             }
@@ -935,7 +935,7 @@ impl RewriteWalk<'_, '_> {
             }
         }
         if self.mode.folds_auxiliary() {
-            for slot in &mut returns {
+            for slot in returns.iter_mut() {
                 slot.shape = attach_live_provenance(
                     self.interpreter.constants,
                     self.interpreter.string_table,
@@ -950,13 +950,19 @@ impl RewriteWalk<'_, '_> {
             let [value] = returns[..] else {
                 return Err(live_operand_mismatch());
             };
+            drop(returns);
             self.live_results.truncate(base);
             self.push_live_result(value)?;
             return Ok(None);
         }
-        let frozen = self
-            .interpreter
-            .freeze_live_values(&returns, Some(&executable.return_slots))?;
+        let ast_bytes = call_result_ast_bytes(view, returns.len(), &provenance);
+        let frozen = self.interpreter.freeze_result_for_ast(
+            &returns,
+            Some(&executable.return_slots),
+            ast_bytes,
+            0,
+        )?;
+        drop(returns);
         let replacement = commit_call_result(
             self.interpreter.builder,
             expression,
@@ -964,6 +970,7 @@ impl RewriteWalk<'_, '_> {
             self.interpreter.scope.scope,
             provenance,
         )?;
+        drop(frozen);
         self.results.truncate(base);
         self.results.push((expression, replacement));
         Ok(None)

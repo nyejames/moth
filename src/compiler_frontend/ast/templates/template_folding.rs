@@ -12,7 +12,7 @@ use crate::compiler_frontend::ast::const_values::const_execution::{
     TirCollectionCapture, TirLiveItem,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstExecutionMeter, ConstStringValue, ConstValuePayload, ConstValueStore,
+    ConstAttemptCounters, ConstExecutionMeter, ConstStringValue, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
@@ -148,7 +148,7 @@ impl TemplateOutputMeter {
 #[derive(Clone, Debug)]
 pub(crate) struct TemplateWorkBudget {
     pub(crate) meter: Rc<RefCell<ConstExecutionMeter>>,
-    pub(crate) attempt_steps: Rc<Cell<usize>>,
+    pub(crate) attempt: Rc<ConstAttemptCounters>,
     pub(crate) span: Option<SourceSpan>,
 }
 

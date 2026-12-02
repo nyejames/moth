@@ -28,8 +28,8 @@ fn assert_expansion(
                     if exhaustion.unit == ConstBudgetUnit::Steps
             ));
         }
-        assert_eq!(budget.steps.get(), steps);
-        assert_eq!(budget.retained_memory_bytes, 0);
+        assert_eq!(budget.attempt.steps.get(), steps);
+        assert_eq!(budget.retained_memory_bytes(), 0);
         assert_eq!(meter.borrow().retained_memory_bytes, 0);
     }
 }
@@ -105,7 +105,7 @@ fn const_freeze_charges_definition_occurrence_and_owned_edge_once() -> Result<()
         )?;
         let mut occurrence = live;
         occurrence.shape = alternate;
-        let before_bytes = budget.retained_memory_bytes;
+        let before_bytes = budget.retained_memory_bytes();
         budget.retained_values = MAX_RETAINED_VALUES - slots;
         let result = budget.with_scratch(|execution, scratch| {
             let mut publication = PublicationBudget { execution, scratch };
@@ -129,8 +129,8 @@ fn const_freeze_charges_definition_occurrence_and_owned_edge_once() -> Result<()
             assert_eq!(store.shared_allocation(roots[1]), Some(roots[0]));
             assert_eq!(budget.retained_values, MAX_RETAINED_VALUES);
             assert_eq!(
-                budget.retained_memory_bytes - before_bytes,
-                2 * std::mem::size_of::<ConstValue>()
+                budget.retained_memory_bytes() - before_bytes,
+                5 * std::mem::size_of::<ConstValue>()
             );
         } else {
             assert!(matches!(
@@ -175,7 +175,6 @@ fn stage_values_budget_checks_peak_with_and_without_destination_growth() {
             let result = budget.with_scratch(|execution, scratch| {
                 let mut budget = PublicationBudget { execution, scratch };
                 store.stage_values_with_budget(&mut budget, |candidate, budget| {
-                    budget.execution.retain_memory_bytes(row, None)?;
                     candidate.reserve_staged_row(budget)?;
                     let staged =
                         candidate.insert_value(metadata(), ConstValuePayload::Bool(false))?;
@@ -203,8 +202,14 @@ fn stage_values_budget_checks_peak_with_and_without_destination_growth() {
                     Some(ConstValuePayload::Bool(true))
                 ));
             }
-            assert_eq!(budget.retained_memory_bytes, row);
-            assert_eq!(meter.borrow().retained_memory_bytes, row);
+            let spare = if prefix == 4 { 3 } else { 2 };
+            let retained = if allowance == peak {
+                (spare + 1) * row
+            } else {
+                0
+            };
+            assert_eq!(budget.retained_memory_bytes(), retained);
+            assert_eq!(meter.borrow().retained_memory_bytes, retained);
         }
     }
 }
@@ -237,6 +242,89 @@ fn stage_values_budget_failure_in_later_slot_drops_staged_capacity() {
         store.payload(existing[0]),
         Some(ConstValuePayload::Bool(true))
     ));
-    assert_eq!(budget.retained_memory_bytes, 0);
+    assert_eq!(budget.retained_memory_bytes(), 0);
+    assert_eq!(meter.borrow().retained_memory_bytes, 0);
+}
+
+#[test]
+fn promotion_reuses_accounted_spare_across_attempts() -> Result<(), ConstantFoldError> {
+    let mut store = ConstValueStore::default();
+    let meter = store.execution_meter();
+    let row = std::mem::size_of::<ConstValue>();
+    let remap = std::mem::size_of::<ConstValueId>();
+    // No additional capacity is needed for the second result. Its aggregate
+    // peak must match the first, not duplicate some previously charged spare.
+    let peak = 8 * row + remap;
+    meter.borrow_mut().limits.max_total_memory_bytes = peak;
+    let promote = |store: &mut ConstValueStore, attempt: &mut ExecutionBudget| {
+        attempt.with_scratch(|execution, scratch| {
+            let mut budget = PublicationBudget { execution, scratch };
+            store.stage_values_with_budget(&mut budget, |candidate, budget| {
+                candidate.reserve_staged_row(budget)?;
+                Ok(Some(
+                    candidate.insert_value(metadata(), ConstValuePayload::Bool(true))?,
+                ))
+            })
+        })
+    };
+    let mut first = ExecutionBudget::new(meter.clone());
+    promote(&mut store, &mut first)?;
+    assert_eq!(first.retained_memory_bytes(), 4 * row);
+    assert_eq!(meter.borrow().retained_memory_bytes, 4 * row);
+    let mut second = ExecutionBudget::new(meter.clone());
+    meter.borrow_mut().limits.max_total_memory_bytes = peak - 1;
+    assert!(matches!(
+        promote(&mut store, &mut second),
+        Err(ConstantFoldError::Budget(_))
+    ));
+    assert_eq!(store.value_count(), 1);
+    assert_eq!(first.retained_memory_bytes(), 4 * row);
+    assert_eq!(second.retained_memory_bytes(), 0);
+    assert_eq!(meter.borrow().retained_memory_bytes, 4 * row);
+    meter.borrow_mut().limits.max_total_memory_bytes = peak;
+    promote(&mut store, &mut second)?;
+    assert_eq!(store.value_count(), 2);
+    assert_eq!(first.retained_memory_bytes(), row);
+    assert_eq!(second.retained_memory_bytes(), 3 * row);
+    assert_eq!(meter.borrow().retained_memory_bytes, 4 * row);
+    store.insert_value(metadata(), ConstValuePayload::Bool(false))?;
+    assert_eq!(meter.borrow().retained_memory_bytes, 3 * row);
+    drop(store);
+    assert_eq!(second.retained_memory_bytes(), row);
+    assert_eq!(meter.borrow().retained_memory_bytes, 2 * row);
+    Ok(())
+}
+
+#[test]
+fn hash_table_growth_charges_both_backings_then_releases_the_old_one() {
+    let meter = ConstValueStore::default().execution_meter();
+    let mut budget = ExecutionBudget::new(meter.clone());
+    // Four/eight buckets of (u64, u64), each with one control byte and a trailing group.
+    let small = 4 * 17 + 16;
+    let large = 8 * 17 + 16;
+    budget
+        .with_scratch(|budget, held| {
+            let mut table = FxHashMap::<u64, u64>::default();
+            for value in 0..3 {
+                budget.reserve_table_scratch(&mut table, held)?;
+                table.insert(value, value);
+                assert_eq!(budget.retained_memory_bytes(), small);
+            }
+            meter.borrow_mut().limits.max_attempt_memory_bytes = small + large - 1;
+            assert!(matches!(
+                budget.reserve_table_scratch(&mut table, held),
+                Err(ConstantFoldError::Budget(_))
+            ));
+            assert_eq!(table.capacity(), 3);
+            assert_eq!(budget.retained_memory_bytes(), small);
+            meter.borrow_mut().limits.max_attempt_memory_bytes += 1;
+            budget.reserve_table_scratch(&mut table, held)?;
+            assert_eq!(table.capacity(), 7);
+            assert_eq!(budget.retained_memory_bytes(), large);
+            assert_eq!(meter.borrow().retained_memory_bytes, large);
+            Ok(())
+        })
+        .expect("exact table growth peak");
+    assert_eq!(budget.retained_memory_bytes(), 0);
     assert_eq!(meter.borrow().retained_memory_bytes, 0);
 }

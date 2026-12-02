@@ -7,8 +7,8 @@
 use super::{
     ProjectedConstant, ResolvedPlaceProjection,
     budget::{
-        ExecutionBudget, MAX_PROJECTION_DEPTH, charge_new_value_text, register_precharged_value,
-        value_own_allocation,
+        ExecutionBudget, MAX_PROJECTION_DEPTH, ScratchVec, charge_new_value_text,
+        register_precharged_value, value_own_allocation,
     },
     state::{ConstInterpreter, FrameBindings},
     storage::{
@@ -16,19 +16,22 @@ use super::{
         StorageError,
     },
 };
+use crate::compiler_frontend::ast::ast_nodes::AstNode;
 use crate::compiler_frontend::ast::const_eval::{
     ConstBudgetCategory, ConstBudgetExhaustion, ConstBudgetUnit, ConstantFoldError,
     ConstantFoldRefusalReason, ConstantValueFold, FoldRequirement, FoldServices,
     fold_completed_content, fold_value_with_constants,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstValue, ConstValueCandidate, ConstValueField, ConstValueId, ConstValuePayload,
-    ConstValueStore, StagedValueBudget,
+    ConstMemoryCharge, ConstValue, ConstValueCandidate, ConstValueField, ConstValueId,
+    ConstValuePayload, ConstValueStore, StagedRoots, StagedValueBudget,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, CoercionOperation, ExprId, ExpressionOperationView, SuccessShape,
+    AstExpressionBuilder, CoercionOperation, ExprId, ExpressionOperationView, ExpressionRow,
+    ExpressionView, OccurrenceFacts, SuccessShape,
 };
 use crate::compiler_frontend::ast::statements::value_production::expression_build::commit_constant_result_block;
+use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompileTimeEvaluationErrorReason;
@@ -44,7 +47,7 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork}
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::value_mode::ValueMode;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 /// The live allocations for one folded graph evaluation, never shared across evaluations.
 #[derive(Default)]
@@ -212,6 +215,32 @@ impl StagedValueBudget<ConstantFoldError> for PublicationBudget<'_> {
         *self.scratch -= bytes;
         self.execution.release_memory_bytes(bytes);
     }
+
+    fn prepare_destination(
+        &mut self,
+        previous_spare: &mut Option<ConstMemoryCharge>,
+        live_bytes: usize,
+        spare_bytes: usize,
+        overlap_bytes: usize,
+    ) -> Result<(), ConstantFoldError> {
+        self.execution.prepare_destination(
+            previous_spare,
+            live_bytes,
+            spare_bytes,
+            overlap_bytes,
+            self.scratch,
+        )
+    }
+}
+
+impl StagedRoots for ScratchVec<ConstValueId> {
+    fn roots(&self) -> &[ConstValueId] {
+        self
+    }
+
+    fn roots_mut(&mut self) -> &mut [ConstValueId] {
+        self
+    }
 }
 
 /// Allocation identities are local to one ordered publication transaction.
@@ -249,21 +278,18 @@ fn freeze_staged(
         {
             return Err(value_invariant());
         }
-        retain_scratch::<ConstValue>(budget, 1)?;
+        budget.retain_values(1, budget.span)?;
         let metadata = candidate
             .metadata(value.shape)
             .ok_or_else(value_invariant)?;
         budget.retain_memory_bytes(
             metadata
                 .synthetic_interface_provenance
-                .owned_allocation_bytes(),
+                .cloned_allocation_bytes(),
             budget.span,
         )?;
         let metadata = metadata.clone();
-        budget.charge_scratch(
-            &mut memo.scratch_bytes,
-            std::mem::size_of::<((AllocationId, ConstValueId), ConstValueId)>(),
-        )?;
+        budget.reserve_table_scratch(&mut memo.occurrences, &mut memo.scratch_bytes)?;
         candidate.reserve_staged_row(publication)?;
         let id = candidate.insert_shared_occurrence(metadata, definition)?;
         memo.occurrences.insert((allocation, value.shape), id);
@@ -300,7 +326,7 @@ fn freeze_staged(
             .saturating_mul(std::mem::size_of::<ConstValueField>()),
         _ => 0,
     };
-    retain_scratch::<ConstValue>(budget, 1)?;
+    budget.retain_values(1, budget.span)?;
     if !collection {
         budget.retain_values(count, budget.span)?;
     }
@@ -321,14 +347,11 @@ fn freeze_staged(
     budget.retain_memory_bytes(
         metadata
             .synthetic_interface_provenance
-            .owned_allocation_bytes(),
+            .cloned_allocation_bytes(),
         budget.span,
     )?;
     let metadata = metadata.clone();
-    budget.charge_scratch(
-        &mut memo.scratch_bytes,
-        std::mem::size_of::<(AllocationId, (ConstValueId, ConstValueId))>(),
-    )?;
+    budget.reserve_table_scratch(&mut memo.allocations, &mut memo.scratch_bytes)?;
     candidate.reserve_staged_row(publication)?;
     let definition = candidate.insert_value(metadata, payload)?;
     candidate.mark_shared_allocation(definition)?;
@@ -395,7 +418,7 @@ fn expanded_occurrences(
                     }
                 } else {
                     let frame = pending.pop().expect("active definition");
-                    budget.charge_scratch(held, std::mem::size_of::<(ConstValueId, usize)>())?;
+                    budget.reserve_table_scratch(&mut counts, held)?;
                     counts.insert(frame.definition, frame.count);
                     Some(frame.count)
                 };
@@ -563,24 +586,32 @@ impl ConstInterpreter<'_> {
     ) -> Result<LiveValue, ConstantFoldError> {
         let mut graph = Materialisation::default();
         let result = self.materialize_at(shape, permission, 0, &mut graph);
-        self.budget.release_memory_bytes(graph.scratch_bytes);
+        let bytes = graph.scratch_bytes;
+        drop(graph);
+        self.budget.release_memory_bytes(bytes);
         result.map(|materialised| materialised.value)
     }
 
     pub(super) fn materialize_result_slots(
         &mut self,
-        shapes: Vec<ConstValueId>,
-    ) -> Result<Vec<LiveValue>, ConstantFoldError> {
+        shapes: impl ExactSizeIterator<Item = ConstValueId>,
+    ) -> Result<ScratchVec<LiveValue>, ConstantFoldError> {
+        let mut slots = ScratchVec::with_capacity(shapes.len(), self.budget)?;
         let mut graph = Materialisation::default();
-        let result = shapes
-            .into_iter()
-            .map(|shape| {
-                self.materialize_at(shape, Permission::Writable, 0, &mut graph)
-                    .map(|materialised| materialised.value)
-            })
-            .collect();
-        self.budget.release_memory_bytes(graph.scratch_bytes);
-        result
+        let result = (|| {
+            for shape in shapes {
+                let value = self
+                    .materialize_at(shape, Permission::Writable, 0, &mut graph)?
+                    .value;
+                slots.push(value, self.budget)?;
+            }
+            Ok::<_, ConstantFoldError>(())
+        })();
+        let bytes = graph.scratch_bytes;
+        drop(graph);
+        self.budget.release_memory_bytes(bytes);
+        result?;
+        Ok(slots)
     }
 
     fn materialize_at(
@@ -636,6 +667,10 @@ impl ConstInterpreter<'_> {
                 height = height.max(child.compound_height);
                 children.push(child.value);
             }
+            if definition.is_some() {
+                self.budget
+                    .reserve_table_scratch(&mut graph.allocations, &mut graph.scratch_bytes)?;
+            }
             let mut value =
                 self.state
                     .storage
@@ -649,10 +684,6 @@ impl ConstInterpreter<'_> {
         self.budget.release_memory_bytes(child_scratch);
         let result = result?;
         if let Some(definition) = definition {
-            self.budget.charge_scratch(
-                &mut graph.scratch_bytes,
-                std::mem::size_of::<(ConstValueId, Materialised)>(),
-            )?;
             graph.allocations.insert(definition, result);
         }
         Ok(result)
@@ -703,12 +734,28 @@ impl ConstInterpreter<'_> {
         Ok(copy)
     }
 
-    pub(super) fn freeze_live_value(
+    /// Preflight the receiving AST before any result rows can be published to the store.
+    pub(super) fn freeze_result_for_ast(
         &mut self,
-        value: LiveValue,
-    ) -> Result<ConstValueId, ConstantFoldError> {
-        let mut roots = self.freeze_live_values(&[value], None)?;
-        roots.pop().ok_or_else(value_invariant)
+        values: &[LiveValue],
+        expected_types: Option<&[TypeId]>,
+        ast_bytes: usize,
+        extra_values: usize,
+    ) -> Result<ScratchVec<ConstValueId>, ConstantFoldError> {
+        let span = self.budget.span;
+        self.budget.retain_memory_bytes(ast_bytes, span)?;
+        if extra_values != 0
+            && let Err(error) = self.budget.retain_values(extra_values, span)
+        {
+            self.budget.release_memory_bytes(ast_bytes);
+            return Err(error);
+        }
+        let result = self.freeze_live_values(values, expected_types);
+        if result.is_err() {
+            self.budget.release_memory_bytes(ast_bytes);
+            self.budget.release_values(extra_values);
+        }
+        result
     }
 
     /// Validate all slots, then stage and publish their complete graph as one transaction.
@@ -716,22 +763,21 @@ impl ConstInterpreter<'_> {
         &mut self,
         values: &[LiveValue],
         expected_types: Option<&[TypeId]>,
-    ) -> Result<Vec<ConstValueId>, ConstantFoldError> {
+    ) -> Result<ScratchVec<ConstValueId>, ConstantFoldError> {
         let mut held = 0;
         let validation = (|| {
             let mut pending = Vec::new();
             self.budget
                 .reserve_scratch(&mut pending, values.len(), &mut held)?;
             pending.extend_from_slice(values);
-            let mut seen = FxHashSet::default();
+            let mut seen = FxHashMap::default();
             while let Some(value) = pending.pop() {
                 self.validate_live_value(value, self.budget.span)?;
                 if let Some(allocation) = value.allocation
-                    && !seen.contains(&allocation)
+                    && !seen.contains_key(&allocation)
                 {
-                    self.budget
-                        .charge_scratch(&mut held, std::mem::size_of::<AllocationId>())?;
-                    seen.insert(allocation);
+                    self.budget.reserve_table_scratch(&mut seen, &mut held)?;
+                    seen.insert(allocation, ());
                     let children = self.state.storage.children(allocation);
                     self.budget
                         .reserve_scratch(&mut pending, children.len(), &mut held)?;
@@ -748,45 +794,49 @@ impl ConstInterpreter<'_> {
         let start = self.constants.value_count();
         charge_new_value_text(self.constants, self.string_table, start, self.budget)?;
         let storage = &self.state.storage;
-        let roots = self
-            .budget
-            .with_scratch(|execution, scratch| {
-                let mut budget = PublicationBudget { execution, scratch };
-                self.constants
-                    .stage_values_with_budget(&mut budget, |candidate, budget| {
-                        budget.charge_scratch(
-                            values
-                                .len()
-                                .saturating_mul(std::mem::size_of::<ConstValueId>()),
-                        )?;
-                        let mut roots = Vec::with_capacity(values.len());
-                        let mut memo = FreezeMemo::default();
-                        let frozen = (|| {
-                            for &value in values {
-                                roots.push(freeze_staged(
-                                    candidate, storage, budget, value, 0, &mut memo,
-                                )?);
-                            }
-                            Ok::<_, ConstantFoldError>(())
-                        })();
-                        let memo_bytes = memo.scratch_bytes;
-                        drop(memo);
-                        budget.execution.release_memory_bytes(memo_bytes);
-                        frozen?;
-                        if let Some(expected) = expected_types {
-                            validate_result_slots(expected, roots.iter().copied(), |id| {
-                                candidate.metadata(id).map(|metadata| metadata.type_id)
-                            })?;
+        let before_bytes = self.budget.retained_memory_bytes();
+        let before_values = self.budget.retained_values;
+        let roots = self.budget.with_scratch(|execution, scratch| {
+            let mut budget = PublicationBudget { execution, scratch };
+            self.constants
+                .stage_values_with_budget(&mut budget, |candidate, budget| {
+                    let mut roots = ScratchVec::with_capacity(values.len(), budget.execution)?;
+                    let mut memo = FreezeMemo::default();
+                    let frozen = (|| {
+                        for &value in values {
+                            let root =
+                                freeze_staged(candidate, storage, budget, value, 0, &mut memo)?;
+                            roots.push(root, budget.execution)?;
                         }
-                        let occurrences =
-                            expanded_occurrences(candidate, &roots, budget.execution)?;
-                        budget
-                            .execution
-                            .retain_values(occurrences, budget.execution.span)?;
-                        Ok::<_, ConstantFoldError>(Some(roots))
-                    })
-            })?
-            .ok_or_else(value_invariant)?;
+                        Ok::<_, ConstantFoldError>(())
+                    })();
+                    let memo_bytes = memo.scratch_bytes;
+                    drop(memo);
+                    budget.execution.release_memory_bytes(memo_bytes);
+                    frozen?;
+                    if let Some(expected) = expected_types {
+                        validate_result_slots(expected, roots.iter().copied(), |id| {
+                            candidate.metadata(id).map(|metadata| metadata.type_id)
+                        })?;
+                    }
+                    let occurrences = expanded_occurrences(candidate, &roots, budget.execution)?;
+                    budget
+                        .execution
+                        .retain_values(occurrences, budget.execution.span)?;
+                    Ok::<_, ConstantFoldError>(Some(roots))
+                })
+        });
+        let roots = match roots {
+            Ok(roots) => roots.ok_or_else(value_invariant)?,
+            Err(error) => {
+                // Payload/expansion precharges are only retained if promotion succeeds.
+                self.budget
+                    .release_memory_bytes(self.budget.retained_memory_bytes() - before_bytes);
+                self.budget
+                    .release_values(self.budget.retained_values - before_values);
+                return Err(error);
+            }
+        };
         for index in start..self.constants.value_count() {
             register_precharged_value(self.constants, self.string_table, index, self.budget)?;
         }
@@ -1136,6 +1186,44 @@ fn result_signature_mismatch() -> ConstantFoldError {
         "const function result slots disagreed with its call signature",
     )
     .into()
+}
+
+/// One scalar row, or that row plus the provenance-bearing replacement and side facts.
+pub(super) fn scalar_result_ast_bytes(provenance_bytes: Option<usize>) -> usize {
+    let row = std::mem::size_of::<ExpressionRow>();
+    row + provenance_bytes.map_or(0, |bytes| {
+        row + std::mem::size_of::<OccurrenceFacts>() + bytes
+    })
+}
+
+/// Retained rows and owned slot arrays of one folded AST replacement.
+pub(super) fn call_result_ast_bytes(
+    call: ExpressionView<'_>,
+    slots: usize,
+    provenance: &SyntheticInterfaceProvenance,
+) -> usize {
+    if slots == 1 {
+        return scalar_result_ast_bytes(
+            (!provenance.is_empty()).then(|| provenance.owned_allocation_bytes()),
+        );
+    }
+    let row = std::mem::size_of::<ExpressionRow>();
+    let occurrence = std::mem::size_of::<OccurrenceFacts>();
+    let mut bytes = (slots + 1) * row
+        + std::mem::size_of::<ValueBlock>()
+        + slots * (std::mem::size_of::<TypeId>() + std::mem::size_of::<ExprId>());
+    if slots != 0 {
+        bytes += std::mem::size_of::<AstNode>();
+    }
+    if let Some(facts) = call.occurrence_facts() {
+        bytes += occurrence + facts.provenance.cloned_allocation_bytes();
+        if facts.provenance != *provenance {
+            bytes += row + occurrence + provenance.owned_allocation_bytes();
+        }
+    } else if !provenance.is_empty() {
+        bytes += row + occurrence + provenance.owned_allocation_bytes();
+    }
+    bytes
 }
 
 /// Publish checked call results at an actual expression replacement boundary.

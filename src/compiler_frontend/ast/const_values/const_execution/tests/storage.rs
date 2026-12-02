@@ -110,7 +110,7 @@ fn refused_graph_mutation_preserves_contents_and_access() {
         .expect("immutable view of parent");
 
     let limit = meter.borrow().limits.max_attempt_steps;
-    meter.borrow_mut().limits.max_attempt_steps = budget.steps.get();
+    meter.borrow_mut().limits.max_attempt_steps = budget.attempt.steps.get();
     let result = storage.push(child_id, element, AccessSite::default(), &mut budget);
     assert!(matches!(result, Err(ConstantFoldError::Budget(_))));
     meter.borrow_mut().limits.max_attempt_steps = limit;
@@ -223,7 +223,7 @@ fn repeated_retained_projection_is_checked_once_per_observation() {
 
     // Plenty for the source edges and their one shared ancestry, not for
     // re-walking every origin for every incoming edge.
-    budget.steps.set(0);
+    budget.attempt.steps.set(0);
     meter.borrow_mut().limits.max_attempt_steps = 4 * COUNT;
     assert!(storage.validate_value(observed, &mut budget).is_ok());
 }

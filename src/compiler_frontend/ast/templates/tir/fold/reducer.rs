@@ -168,7 +168,7 @@ pub(super) fn charge_template_iteration(
     };
     work.meter
         .borrow_mut()
-        .charge_step(&work.attempt_steps, work.span)
+        .charge_step(&work.attempt.steps, work.span)
         .map_err(TemplateError::Budget)
 }
 
