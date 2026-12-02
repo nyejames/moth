@@ -348,7 +348,7 @@ None.
 
 ## Checked and clean
 
-- **Binding, alias and computed-place helpers** (`bindings.rs`, `aliasing.rs`, `places.rs`): each helper has current callers in `js_statement.rs`, `js_function.rs` and `value_use.rs`. `__moth_field` and `__moth_index` have identical bodies apart from the key name. They were kept as separate entry points because the lowering emits them distinctly, tests pin both (`tests/bindings.rs:958-991`) and `js_expr.rs:232-236` emits them separately and merging would save only a few emitted lines.
+- **Binding, alias and computed-place helpers** (`bindings.rs`, `aliasing.rs`, `places.rs`): each helper has current callers in `js_statement.rs`, `js_function.rs`, `js_expr.rs` and `value_use.rs`. `__moth_field` and `__moth_index` have identical bodies apart from the key name. They were kept separate because `js_expr.rs:232-236` emits them as distinct operations, tests pin both (`tests/bindings.rs:958-991`) and merging would save only a few emitted lines.
 - **Clone and string helpers** (`cloning.rs`, `strings.rs`): the map branch is gated by `emitted_code_uses_maps` in both, which is a real demand distinction. `__moth_value_to_string` is emitted unconditionally though its only caller is `__moth_io_write` (`core/io.rs:113`). This is demand-gating output size, not duplicated ownership, so it is not filed under Redundancy.
 - **Choice equality and assertion helpers**: emitted after functions only on demand (`emitter.rs:164-170`). There is no parallel owner.
 - **Collection inventory**: `collection_javascript_helpers` is the single source for both emission and `first_party_js` inventory. There is no copy.
