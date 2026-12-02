@@ -510,20 +510,20 @@ fn executed_matcher_permission_waits_for_the_complete_incoming_prerequisite() {
                 .is_empty(),
             "exact incoming p rules out a locally unresolved !p",
         );
-        let error = record(&ReplayReach::Unknown).unwrap_err();
-        assert!(
-            format!("{error:?}")
-                .contains("executed permission prerequisite has no caller presentation"),
-            "{error:?}",
+        // An unresolvable incoming reach keeps the permission under its
+        // upper bound instead of erroring: the prerequisite's necessary
+        // lane becomes the recorded condition, broader than a resolved
+        // presentation would narrow it but never dropping the requirement.
+        assert_eq!(
+            record(&ReplayReach::Unknown).unwrap().len(),
+            1,
+            "unresolved incoming keeps the permission under its upper bound",
         );
-        if local_unknown {
-            assert!(
-                record(&ReplayReach::Any).is_err(),
-                "the local unknown is live"
-            );
-        } else {
-            assert_eq!(record(&ReplayReach::Any).unwrap().len(), 1);
-        }
+        assert_eq!(
+            record(&ReplayReach::Any).unwrap().len(),
+            1,
+            "the local unknown keeps the permission under its upper bound",
+        );
     }
 }
 

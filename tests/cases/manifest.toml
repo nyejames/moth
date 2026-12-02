@@ -25065,3 +25065,10 @@ path = "borrow_entry_distinct_exclusive_operands_allowed"
 tags = ["integration", "language", "borrows", "runtime", "functions", "js-backend"]
 contract = "language.borrows.disjoint_heap_children_allow_sibling_mutation"
 role = "boundary"
+
+[[case]]
+id = "runtime_call_slot_field_relay_accepted"
+path = "runtime_call_slot_field_relay_accepted"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.relay_permission_prerequisite_is_conservatively_kept"
+role = "smoke"

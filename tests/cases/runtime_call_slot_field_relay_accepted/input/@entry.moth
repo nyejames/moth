@@ -1,0 +1,8 @@
+Holder = |items {I32}|
+f |b ~{I32}, h ~Holder|:
+    ~b = h.items
+;
+g |b ~{I32}, h ~Holder|:
+    f(~b, ~h)
+;
+io.line("x")
