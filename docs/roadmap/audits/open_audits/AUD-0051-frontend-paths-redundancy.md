@@ -64,7 +64,7 @@ Read as caller or neighbouring-owner evidence, not audited:
 
 The header stage owns dependency-path spelling validation and rejects every relative marker:
 
-- `src/compiler_frontend/headers/dependency_paths.rs:47-56` rejects any `..` component and `:58-70` rejects a leading `.`.
+- `src/compiler_frontend/headers/dependency_paths.rs:48-57` rejects any `..` component and `:60-70` rejects a leading `.`.
 - Every retained dependency path is validated before it exists. The only two `RetainedDependencyPath` constructors are `headers/file_dependency_clauses.rs:223` (after `validate_dependency_path` at `:98`) and `headers/qualified_references.rs:361` (after `validate_dependency_path` at `:355`). `headers/types.rs:2272` and `:2367` re-check retained clauses as internal invariants.
 - The tokenizer only allows `.`/`..` as a leading run (`const_paths/components.rs:160-213`), so no other relative position exists.
 
@@ -118,7 +118,7 @@ AUD-0051-F02 (repeated downstream `..` rejection). AUD-0052-F01 (base-kind vocab
 
 #### Evidence
 
-The owning check is `headers/dependency_paths.rs:47-56` (any `..`) and `:58-70` (leading `.`). It runs for every clause and qualified occurrence (see F01). After it runs, the same rule is checked again by:
+The owning check is `headers/dependency_paths.rs:48-57` (any `..`) and `:60-70` (leading `.`). It runs for every clause and qualified occurrence (see F01). After it runs, the same rule is checked again by:
 
 - `src/compiler_frontend/paths/path_resolution.rs:340-347`, which calls `path_normalization.rs:62-72` `dependency_contains_dotdot` and emits the same `InvalidImportPathReason::ParentDirectorySegment`.
 - `src/build_system/create_project_modules/module_namespace/mod.rs:1797-1824` `reject_invalid_path_components` (any `..`, then leading `.` or `..`). It is called from `resolve_dependency` (`:934`) and `resolve_single_file_package_dependency` (`:1185`), whose input is a `&RetainedDependencyPath`.
