@@ -59,7 +59,7 @@ Read as caller context, not audited:
   - `path_resolution.rs:314` `resolve_dependency_as_compile_time_path` resolves only dependency clauses and emits only import diagnostics.
   - `paths/mod.rs:4` advertises "compile-time path bases (`compile_time_paths`)".
 - `CompileTimePathBase::EntryRoot` is documented "Fell through to the configured `entry_root`" (`compile_time_paths.rs:14-15`). However, `build_system/create_project_modules/discovery_provider_imports.rs:249-258` builds `kind: CompileTimePathBase::EntryRoot` with `root: module_root`, a module-root base, as the comment at `:247-249` explains. The label and the value disagree.
-- `ProjectPathResolver::new_with_module_roots` (`path_resolution.rs:65`) is the only constructor. There is no `new` from which "with module roots" would distinguish it. All 36 call sites use it, 5 of them in production.
+- `ProjectPathResolver::new_with_module_roots` (`path_resolution.rs:65`) is the only constructor. There is no `new` from which "with module roots" would distinguish it. All 36 call sites use it, 5 of them outside test directories.
 
 #### Counter-explanation tested
 
