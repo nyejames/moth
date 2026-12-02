@@ -23,8 +23,8 @@ use super::{
     },
     storage::{LiveBinding, LiveValue, Permission},
     values::{
-        attach_live_provenance, constant_result_block_slots, expression_with_value,
-        hard_limit_error, retain_scratch, template_error, unsupported_error,
+        attach_live_provenance, expression_with_value, hard_limit_error, retain_scratch,
+        template_error, unsupported_error, validate_result_slots,
     },
 };
 use crate::compiler_frontend::ast::ast_nodes::{LoopBindings, MultiBindTargetKind, RangeLoopSpec};
@@ -39,6 +39,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionOperationView, PlaceId, SuccessShape,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
+use crate::compiler_frontend::ast::statements::value_production::expression_build::constant_result_block_slots;
 use crate::compiler_frontend::ast::statements::value_production::types::{
     ValueBlock, optional_cast_catch_target,
 };
@@ -294,7 +295,14 @@ impl ConstInterpreter<'_> {
             ConstInstructionKind::Eval(expression) => {
                 // A collection mutation has at most one slot, so a several-slot statement is a
                 // discarded const call.
-                if self.has_multiple_success_slots(*expression)? {
+                let view = self.builder.view(*expression)?;
+                if matches!(view.success_shape(), SuccessShape::Multiple(_))
+                    || matches!(
+                        view.operation(),
+                        ExpressionOperationView::ValueBlock(ValueBlock::LexicalScope(block))
+                            if block.folded_result
+                    )
+                {
                     self.evaluate_result_block(*expression, bindings)?;
                 } else if !self.execute_collection_mutation(*expression, bindings)? {
                     self.evaluate_expression(*expression, bindings)?;
@@ -1052,17 +1060,32 @@ impl ConstInterpreter<'_> {
             RewriteOutput::Value(_) => return Err(receiver_slot_mismatch()),
             RewriteOutput::Expression(expression) => expression,
         };
-        let produced = unwrap_fallible_expression(rewritten, self.builder)?;
-        let Some(slots) = constant_result_block_slots(self.builder, produced)? else {
+        let original = self.builder.view(expression)?;
+        let replacement = self.builder.view(rewritten)?;
+        let produced = self
+            .builder
+            .view(unwrap_fallible_expression(rewritten, self.builder)?)?;
+        let Some(rows) = constant_result_block_slots(produced)? else {
             return Err(unsupported_error(
                 labels::VALUE_EXPRESSION,
-                self.builder
-                    .view(expression)
-                    .ok()
-                    .and_then(|view| view.span()),
+                original.span(),
                 self.string_table,
             ));
         };
+        // The original typed producer carries the receiver's ordered contract. Compare the
+        // types, not the backing TypeRange IDs, since rewriting can rebuild an equivalent range.
+        let expected = original.success_types();
+        if replacement.success_types() != expected || produced.success_types() != expected {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "const folded result block disagreed with its receiver's success types",
+            )
+            .into());
+        }
+        let slots = rows.collect::<Result<Vec<_>, _>>()?;
+        validate_result_slots(expected, slots.iter().copied(), |id| {
+            self.constants.metadata(id).map(|metadata| metadata.type_id)
+        })?;
         Ok(Some(self.materialize_result_slots(slots)?))
     }
 

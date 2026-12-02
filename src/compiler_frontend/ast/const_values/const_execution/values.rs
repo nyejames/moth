@@ -16,7 +16,6 @@ use super::{
         StorageError,
     },
 };
-use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
 use crate::compiler_frontend::ast::const_eval::{
     ConstBudgetCategory, ConstBudgetExhaustion, ConstBudgetUnit, ConstantFoldError,
     ConstantFoldRefusalReason, ConstantValueFold, FoldRequirement, FoldServices,
@@ -30,7 +29,6 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, CoercionOperation, ExprId, ExpressionOperationView, SuccessShape,
 };
 use crate::compiler_frontend::ast::statements::value_production::expression_build::commit_constant_result_block;
-use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompileTimeEvaluationErrorReason;
@@ -709,7 +707,7 @@ impl ConstInterpreter<'_> {
         &mut self,
         value: LiveValue,
     ) -> Result<ConstValueId, ConstantFoldError> {
-        let mut roots = self.freeze_live_values(&[value])?;
+        let mut roots = self.freeze_live_values(&[value], None)?;
         roots.pop().ok_or_else(value_invariant)
     }
 
@@ -717,6 +715,7 @@ impl ConstInterpreter<'_> {
     pub(super) fn freeze_live_values(
         &mut self,
         values: &[LiveValue],
+        expected_types: Option<&[TypeId]>,
     ) -> Result<Vec<ConstValueId>, ConstantFoldError> {
         let mut held = 0;
         let validation = (|| {
@@ -774,6 +773,11 @@ impl ConstInterpreter<'_> {
                         drop(memo);
                         budget.execution.release_memory_bytes(memo_bytes);
                         frozen?;
+                        if let Some(expected) = expected_types {
+                            validate_result_slots(expected, roots.iter().copied(), |id| {
+                                candidate.metadata(id).map(|metadata| metadata.type_id)
+                            })?;
+                        }
                         let occurrences =
                             expanded_occurrences(candidate, &roots, budget.execution)?;
                         budget
@@ -1097,19 +1101,25 @@ pub(super) fn validate_call_results(
     return_types: &[TypeId],
     slots: &[LiveValue],
 ) -> Result<(), ConstantFoldError> {
-    if call_types != return_types || call_types.len() != slots.len() {
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::ConstantEvaluation,
-            "const function result slots disagreed with its call signature",
-        )
-        .into());
+    if call_types != return_types {
+        return Err(result_signature_mismatch());
     }
-    for (&value, &expected) in slots.iter().zip(call_types) {
-        if constants
-            .metadata(value.shape)
-            .map(|metadata| metadata.type_id)
-            != Some(expected)
-        {
+    validate_result_slots(call_types, slots.iter().map(|value| value.shape), |id| {
+        constants.metadata(id).map(|metadata| metadata.type_id)
+    })
+}
+
+/// Validate live, decoded or staged roots against the same ordered result contract.
+pub(super) fn validate_result_slots(
+    expected_types: &[TypeId],
+    slots: impl ExactSizeIterator<Item = ConstValueId>,
+    mut stored_type: impl FnMut(ConstValueId) -> Option<TypeId>,
+) -> Result<(), ConstantFoldError> {
+    if expected_types.len() != slots.len() {
+        return Err(result_signature_mismatch());
+    }
+    for (id, &expected) in slots.zip(expected_types) {
+        if stored_type(id) != Some(expected) {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::ConstantEvaluation,
                 "const function returned a value whose stored type disagreed with its result slot",
@@ -1118,6 +1128,14 @@ pub(super) fn validate_call_results(
         }
     }
     Ok(())
+}
+
+fn result_signature_mismatch() -> ConstantFoldError {
+    InfrastructureFailure::internal(
+        CompilerStage::ConstantEvaluation,
+        "const function result slots disagreed with its call signature",
+    )
+    .into()
 }
 
 /// Publish checked call results at an actual expression replacement boundary.
@@ -1146,35 +1164,6 @@ pub(super) fn commit_call_result(
     let replacement =
         builder.with_synthetic_interface_provenance(builder.own(replacement), provenance)?;
     Ok(replacement.id())
-}
-
-/// Read an already materialized constant result block, such as a folded Host call.
-pub(super) fn constant_result_block_slots(
-    builder: &AstExpressionBuilder,
-    expression: ExprId,
-) -> Result<Option<Vec<ConstValueId>>, ConstantFoldError> {
-    let ExpressionOperationView::ValueBlock(ValueBlock::LexicalScope(block)) =
-        builder.view(expression)?.operation()
-    else {
-        return Ok(None);
-    };
-    let [
-        AstNode {
-            kind: NodeKind::ThenValue(values),
-            ..
-        },
-    ] = block.body.as_slice()
-    else {
-        return Ok(None);
-    };
-    let mut slots = Vec::with_capacity(values.expressions.len());
-    for &row in &values.expressions {
-        let ExpressionOperationView::Constant(value) = builder.view(row)?.operation() else {
-            return Ok(None);
-        };
-        slots.push(value);
-    }
-    Ok(Some(slots))
 }
 
 #[cfg(test)]

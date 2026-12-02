@@ -8,7 +8,9 @@ use super::instructions::{ConstInstruction, ConstInstructionKind};
 use super::rewrite::inherit_replaced_provenance;
 use super::state::{ActiveHandler, ConstExecutionServices, ExecutionState, FrameBindings};
 use super::storage::LiveValue;
+use super::values::validate_call_results;
 use super::*;
+use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
 use crate::compiler_frontend::ast::const_eval::{
     ConstBudgetCategory, ConstBudgetUnit, ConstantFoldError,
 };
@@ -21,6 +23,10 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::module_ast::environment::declaration_table::TopLevelDeclarationTable;
 use crate::compiler_frontend::ast::module_ast::scope_context::ContextKind;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
+use crate::compiler_frontend::ast::statements::value_production::expression_build::{
+    commit_constant_result_block, constant_result_block_slots,
+};
+use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
     InvalidMutableAccessView, ReadOnlyAccess,
@@ -130,6 +136,299 @@ fn assert_const_retained_reference_error(source: &str, binding: &str) {
     );
 }
 
+fn returning(instructions: Rc<[ConstInstruction]>, slots: &[TypeId]) -> ConstFunctionExecutable {
+    ConstFunctionExecutable {
+        parameters: Vec::new(),
+        return_slots: slots.to_vec(),
+        instructions,
+        handler_bodies: Rc::new(FxHashMap::default()),
+        donor_identity: None,
+    }
+}
+
+#[test]
+fn source_folded_results_decode_in_order_and_single_result_stays_bare() {
+    let mut constants = ConstValueStore::default();
+    let mut builder = AstExpressionBuilder::new().expect("builder");
+    let i32_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
+    let seven = FixedScalarValue::signed(FixedScalar::I32, 7).expect("I32 literal");
+    let i32_result = builder
+        .fixed_scalar(&mut constants, seven, None, ValueMode::ImmutableOwned)
+        .expect("first result")
+        .id();
+    let bool_result = builder
+        .bool(&mut constants, true, None, ValueMode::ImmutableOwned)
+        .expect("second result")
+        .id();
+    let declared = [i32_type, builtin_type_ids::BOOL];
+    let mut strings = StringTable::new();
+    let scope = empty_module_scope();
+    let paths = PathInternerFork::empty();
+    let types = TypeEnvironment::default();
+    let path = PathId::try_from_index(4).expect("callee path");
+    for arity in [1, 2] {
+        let slots = &declared[..arity];
+        let executable = returning(
+            Rc::from([ConstInstruction {
+                kind: ConstInstructionKind::Return([i32_result, bool_result][..arity].to_vec()),
+                span: None,
+            }]),
+            slots,
+        );
+        let executables = FxHashMap::from_iter([(path, executable)]);
+        let call = builder
+            .function_call_with_evaluation_and_typed_arguments(
+                path,
+                CallableEvaluation::Const,
+                vec![],
+                slots.to_vec(),
+                None,
+            )
+            .expect("source call")
+            .id();
+        let mut services = ConstExecutionServices {
+            builder: &mut builder,
+            constants: &mut constants,
+            executables: &executables,
+            scope: &scope,
+            string_table: &mut strings,
+            types: &types,
+            path_fork: &paths,
+        };
+        let folded = rewrite_required_const_calls(
+            ConstExecutionServices {
+                builder: &mut *services.builder,
+                constants: &mut *services.constants,
+                string_table: &mut *services.string_table,
+                ..services
+            },
+            call,
+        )
+        .expect("publish source call results");
+        let view = services.builder.view(folded).expect("published expression");
+        assert_eq!(view.success_types(), slots);
+        if arity == 1 {
+            assert!(matches!(
+                view.operation(),
+                ExpressionOperationView::Constant(_)
+            ));
+            assert!(
+                constant_result_block_slots(view)
+                    .expect("valid scalar")
+                    .is_none()
+            );
+            continue;
+        }
+        let instructions = compile_body(
+            &[AstNode {
+                kind: NodeKind::Return(vec![folded]),
+                span: None,
+                scope: PathId::ROOT,
+            }],
+            services.builder,
+        )
+        .expect("compile the receiving return");
+        assert!(matches!(
+            instructions[0].kind,
+            ConstInstructionKind::Return(_)
+        ));
+        let mut budget = ExecutionBudget::new(services.constants.execution_meter());
+        let mut state = ExecutionState::default();
+        let decoded = services
+            .interpreter(&mut budget, &mut state)
+            .execute_body(
+                None,
+                &returning(instructions, slots),
+                FrameBindings::default(),
+            )
+            .expect("decode and thaw source result carrier");
+        assert_eq!(decoded.len(), 2);
+        assert!(matches!(
+            services.constants.payload(decoded[0].shape),
+            Some(ConstValuePayload::FixedScalar(value)) if *value == seven
+        ));
+        assert!(matches!(
+            services.constants.payload(decoded[1].shape),
+            Some(ConstValuePayload::Bool(true))
+        ));
+    }
+}
+
+#[test]
+fn malformed_folded_result_carriers_refuse_before_thawing_any_slot() {
+    let mut types = TypeEnvironment::default();
+    let collection_type = types.intern_collection(builtin_type_ids::BOOL, None);
+    let expected = [collection_type, builtin_type_ids::BOOL];
+    let mut constants = ConstValueStore::default();
+    let boolean = constants
+        .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(true), None)
+        .expect("boolean slot");
+    let collection = constants
+        .insert_resolved(
+            collection_type,
+            ConstValuePayload::Collection(vec![boolean]),
+            None,
+        )
+        .expect("collection slot");
+    let mut builder = AstExpressionBuilder::new().expect("builder");
+    let call = builder
+        .function_call_with_typed_arguments(PathId::ROOT, vec![], expected.to_vec(), None)
+        .expect("typed result signature")
+        .id();
+    let mut strings = StringTable::new();
+    let scope = empty_module_scope();
+    let paths = PathInternerFork::empty();
+    let executables = FxHashMap::default();
+    for (case, slots, row_order) in [
+        ("missing slot", [collection, boolean], &[0][..]),
+        (
+            "swapped heterogeneous slots",
+            [boolean, collection],
+            &[0, 1][..],
+        ),
+        ("mistyped final slot", [collection, collection], &[0, 1][..]),
+        ("extra slot", [collection, boolean], &[0, 1, 0][..]),
+        ("swapped AST row types", [collection, boolean], &[1, 0][..]),
+    ] {
+        let carrier = commit_constant_result_block(&mut builder, call, &slots, PathId::ROOT, None)
+            .expect("publish type annotations from the call")
+            .id();
+        let carrier = if row_order == [0, 1] {
+            carrier
+        } else {
+            let view = builder.view(carrier).expect("folded carrier");
+            let success = view.success_shape();
+            let ExpressionOperationView::ValueBlock(block) = view.operation() else {
+                panic!("folded carrier");
+            };
+            let ValueBlock::LexicalScope(mut block) = block.clone() else {
+                panic!("lexical carrier");
+            };
+            let NodeKind::ThenValue(values) = &mut block.body[0].kind else {
+                panic!("ordered rows");
+            };
+            values.expressions = row_order
+                .iter()
+                .map(|&index| values.expressions[index])
+                .collect();
+            builder
+                .value_block(
+                    ValueBlock::LexicalScope(block),
+                    None,
+                    success,
+                    ValueMode::ImmutableOwned,
+                )
+                .expect("structurally malformed carrier for decoder refusal")
+                .id()
+        };
+        let mut budget = ExecutionBudget::new(constants.execution_meter());
+        let row_count = constants.value_count();
+        charge_new_value_text(&constants, &strings, 0, &mut budget).expect("account input store");
+        let before_thaw = budget.retained_values;
+        let mut state = ExecutionState::default();
+        let mut services = ConstExecutionServices {
+            builder: &mut builder,
+            constants: &mut constants,
+            executables: &executables,
+            scope: &scope,
+            string_table: &mut strings,
+            types: &types,
+            path_fork: &paths,
+        };
+        let receiver = returning(
+            Rc::from([ConstInstruction {
+                kind: ConstInstructionKind::Return(vec![carrier]),
+                span: None,
+            }]),
+            &expected,
+        );
+        let result = services.interpreter(&mut budget, &mut state).execute_body(
+            None,
+            &receiver,
+            FrameBindings::default(),
+        );
+        assert!(
+            matches!(result, Err(ConstantFoldError::Infrastructure(_))),
+            "{case}: {result:?}"
+        );
+        assert_eq!(
+            budget.retained_values, before_thaw,
+            "{case} allocated a live slot"
+        );
+        assert_eq!(constants.value_count(), row_count, "{case} published a row");
+    }
+}
+
+#[test]
+fn shared_result_validator_refuses_invalid_live_and_staged_slots_without_publishing() {
+    use super::storage::Permission;
+
+    let mut types = TypeEnvironment::default();
+    let collection_type = types.intern_collection(builtin_type_ids::BOOL, None);
+    let expected = [collection_type, builtin_type_ids::BOOL];
+    let mut constants = ConstValueStore::default();
+    let boolean = constants
+        .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(true), None)
+        .expect("boolean slot");
+    let shape = constants
+        .insert_resolved(
+            collection_type,
+            ConstValuePayload::Collection(vec![boolean]),
+            None,
+        )
+        .expect("collection slot");
+    let mut budget = ExecutionBudget::new(constants.execution_meter());
+    let mut state = ExecutionState::default();
+    let boolean = LiveValue::leaf(boolean, Permission::Writable);
+    let collection = state
+        .storage
+        .allocate(shape, [boolean].into_iter(), &mut budget)
+        .expect("live aggregate");
+    let row_count = constants.value_count();
+    let mut builder = AstExpressionBuilder::new().expect("builder");
+    let mut strings = StringTable::new();
+    let scope = empty_module_scope();
+    let paths = PathInternerFork::empty();
+    let executables = FxHashMap::default();
+    let mut services = ConstExecutionServices {
+        builder: &mut builder,
+        constants: &mut constants,
+        executables: &executables,
+        scope: &scope,
+        string_table: &mut strings,
+        types: &types,
+        path_fork: &paths,
+    };
+    for (case, slots) in [
+        ("missing", &[collection][..]),
+        ("swapped", &[boolean, collection][..]),
+        ("mistyped", &[collection, collection][..]),
+        ("extra", &[collection, boolean, boolean][..]),
+    ] {
+        assert!(
+            matches!(
+                validate_call_results(services.constants, &expected, &expected, slots),
+                Err(ConstantFoldError::Infrastructure(_))
+            ),
+            "{case}: invalid live results"
+        );
+        assert!(
+            matches!(
+                services
+                    .interpreter(&mut budget, &mut state)
+                    .freeze_live_values(slots, Some(&expected)),
+                Err(ConstantFoldError::Infrastructure(_))
+            ),
+            "{case}: invalid staged results"
+        );
+        assert_eq!(
+            services.constants.value_count(),
+            row_count,
+            "{case} published a staged row"
+        );
+    }
+}
+
 #[test]
 fn const_freeze_groups_slots_and_keeps_distinct_allocations_distinct() {
     use super::storage::Permission;
@@ -182,7 +481,7 @@ fn const_freeze_groups_slots_and_keeps_distinct_allocations_distinct() {
     };
     let roots = services
         .interpreter(&mut budget, &mut state)
-        .freeze_live_values(&[first, first, second, occurrence])
+        .freeze_live_values(&[first, first, second, occurrence], None)
         .expect("freeze ordered slots");
     assert_eq!(
         roots[0], roots[1],
@@ -331,7 +630,7 @@ fn const_freeze_failure_in_later_slot_preserves_the_existing_store() {
     assert!(
         services
             .interpreter(&mut budget, &mut state)
-            .freeze_live_values(&[first, second])
+            .freeze_live_values(&[first, second], None)
             .is_err()
     );
     assert_eq!(constants.value_count(), original_count);
@@ -387,7 +686,7 @@ fn const_freeze_rejects_exponential_occurrences_before_publication() {
     };
     let error = services
         .interpreter(&mut budget, &mut state)
-        .freeze_live_values(&[value])
+        .freeze_live_values(&[value], None)
         .expect_err("expanded graph exceeds retained-value limit");
     assert!(matches!(error, ConstantFoldError::Budget(_)));
     assert_eq!(constants.value_count(), original_count);

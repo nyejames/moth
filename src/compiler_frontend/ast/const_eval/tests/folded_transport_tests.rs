@@ -23,7 +23,9 @@ use crate::compiler_frontend::ast::module_ast::environment::builder::import_proj
     FoldedValueMaterialiser, materialize_public_folded_value,
 };
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
-use crate::compiler_frontend::ast::statements::value_production::expression_build::commit_constant_result_block;
+use crate::compiler_frontend::ast::statements::value_production::expression_build::{
+    commit_constant_result_block, constant_result_block_slots,
+};
 use crate::compiler_frontend::ast::statements::value_production::types::{
     ProducedValues, ValueLexicalScope,
 };
@@ -164,6 +166,12 @@ fn folded_host_carrier(
         value_mode,
         "carrier should keep the call's value mode"
     );
+    let decoded = constant_result_block_slots(carrier_view)
+        .expect("valid Host carrier")
+        .expect("folded-result origin")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("ordered constant rows");
+    assert_eq!(decoded, results);
     carrier
 }
 
@@ -686,6 +694,7 @@ fn folded_slots_flow_through_a_then_row_into_a_multi_bind() {
                 body: vec![bind_a_and_b, yield_a_and_b],
                 scope: entry,
                 result_type_ids: vec![i32_type, i32_type],
+                folded_result: false,
             }),
             None,
             success,

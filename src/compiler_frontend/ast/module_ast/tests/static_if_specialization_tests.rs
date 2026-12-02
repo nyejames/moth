@@ -3,6 +3,7 @@
 use super::*;
 use crate::compiler_frontend::ast::ast_nodes::IfBranchMetadata;
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionOp;
+use crate::compiler_frontend::ast::statements::value_production::expression_build::constant_result_block_slots;
 use crate::compiler_frontend::ast::statements::value_production::types::ValueLexicalScope;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -52,6 +53,7 @@ fn terminating_value_body_lift_uses_explicit_branch_scope() {
                 body: vec![nested_terminal],
                 scope: branch_scope,
                 result_type_ids: vec![builtin_type_ids::fixed_scalar(FixedScalar::I32)],
+                folded_result: false,
             }),
             span,
         )
@@ -268,6 +270,11 @@ fn selected_value_root_keeps_authored_sibling_immutable() {
     else {
         panic!("selected scoped body");
     };
+    assert!(
+        constant_result_block_slots(builder.view(values[0]).expect("selected root"))
+            .expect("authored scope is not a malformed folded carrier")
+            .is_none()
+    );
     let NodeKind::ThenValue(produced) = &selected.body[0].kind else {
         panic!("produced value");
     };

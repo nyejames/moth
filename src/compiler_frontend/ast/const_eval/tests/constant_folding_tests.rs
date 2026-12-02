@@ -24,7 +24,9 @@ use crate::compiler_frontend::ast::expressions::expression_types::{
 use crate::compiler_frontend::ast::statements::body_expr_stmt::is_expression_statement;
 use crate::compiler_frontend::ast::statements::fallible_handling::wrap_catch_expression;
 use crate::compiler_frontend::ast::statements::value_production::ProducedValues;
-use crate::compiler_frontend::ast::statements::value_production::expression_build::commit_constant_result_block;
+use crate::compiler_frontend::ast::statements::value_production::expression_build::{
+    commit_constant_result_block, constant_result_block_slots,
+};
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastFallibility, BuiltinCastPolicyId,
@@ -4297,6 +4299,10 @@ fn folded_zero_result_host_call_becomes_an_empty_block_that_is_an_expression_sta
         block.body.is_empty(),
         "a zero-result carrier has no rows to produce values"
     );
+    let slots = constant_result_block_slots(f.builder.view(carrier).expect("zero-result carrier"))
+        .expect("valid zero-result carrier")
+        .expect("folded-result origin");
+    assert_eq!(slots.len(), 0);
     assert!(block.result_type_ids.is_empty());
     assert!(
         is_expression_statement(f.builder.view(carrier).expect("carrier should be stored")),

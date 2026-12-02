@@ -402,16 +402,16 @@ pub struct ValueIfBlock {
     pub result_type_ids: Vec<TypeId>,
 }
 
-/// One statically selected value-producing body.
+/// One scoped value-producing body, either a selected authored branch or folded call results.
 ///
-/// WHAT: preserves the authored branch body after Stage 4 removes its known Bool condition.
-/// WHY: HIR still needs the ordinary value-block target for `then` values, but must not receive
-/// a runtime branch or the inactive body.
+/// A selected branch keeps its authored scope and `then` target without a runtime condition.
+/// Only a folded call carrier groups its ordered constants into one materialisation.
 #[derive(Clone, Debug)]
 pub struct ValueLexicalScope {
     pub body: Vec<AstNode>,
     pub scope: PathId,
     pub result_type_ids: Vec<TypeId>,
+    pub(crate) folded_result: bool,
 }
 
 /// Full value-producing match block.

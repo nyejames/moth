@@ -155,8 +155,17 @@ impl ConstInterpreter<'_> {
         bindings: &mut FrameBindings,
     ) -> Result<RewriteOutput, ConstantFoldError> {
         let producer = unwrap_fallible_expression(root, self.builder)?;
-        let direct_producer =
-            RewriteWalk::const_call_site(&self.builder.view(producer)?).map(|_| producer);
+        let producer_view = self.builder.view(producer)?;
+        if matches!(
+            producer_view.operation(),
+            ExpressionOperationView::ValueBlock(ValueBlock::LexicalScope(block))
+                if block.folded_result
+        ) {
+            // The result receiver validates and thaws the whole group. Walking its constant
+            // children here would thaw them independently before that validation can run.
+            return Ok(RewriteOutput::Expression(root));
+        }
+        let direct_producer = RewriteWalk::const_call_site(&producer_view).map(|_| producer);
         self.run_rewrite(
             root,
             RewriteMode::InterpretedBody,
@@ -945,7 +954,9 @@ impl RewriteWalk<'_, '_> {
             self.push_live_result(value)?;
             return Ok(None);
         }
-        let frozen = self.interpreter.freeze_live_values(&returns)?;
+        let frozen = self
+            .interpreter
+            .freeze_live_values(&returns, Some(&executable.return_slots))?;
         let replacement = commit_call_result(
             self.interpreter.builder,
             expression,
