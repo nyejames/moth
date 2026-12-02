@@ -38,11 +38,12 @@ Context read to verify comment claims (not audited): `diagnostics/reasons.rs:171
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed with correction - the mod.rs 'only normal place' claim is contradicted by the reasons.rs prose reached from control_flow.rs:179-183, payload.rs holds 37 renderers and no dispatch, and context.rs holds label prose, caret geometry and family renderers beyond its header; the dispatch citation was corrected from subject.rs:225-232 (file has 89 lines) to subject.rs:80-88.
 
 #### Evidence
 
 - `render/mod.rs:1-5` is the entire module documentation for a 16-file module. Its only structural claim is that render is "the only normal place where those facts become prose". It does not name the files, the flow (`DiagnosticSubject` → schema row `render` fn → `RenderedPayload` → terminal, terse or dev-server view), the separate infrastructure lane (`infrastructure.rs`) or exclusions. The claim is false today. Unit-code fallible-handling prose is written in `diagnostics/reasons.rs:1717-1871` and reached from `render/control_flow.rs:179-183` (see AUD-0047-F01). `mod.rs` itself holds about 1,300 lines of family renderers (`98-1373`), which the header does not mention.
-- `render/payload.rs:1-5` claims the file "owns the primary message and optional guidance for every structured diagnostic payload" through "one dispatch path". Payload.rs holds 37 of 138 renderers. The others live in `mod.rs`, `calls.rs`, `declarations.rs`, `syntax.rs`, `import_config.rs`, `control_flow.rs`, `templates.rs`, `borrow.rs`, `constraints.rs` and `context.rs`. The dispatch path is the schema family row's `render` pointer called from `subject.rs:225-232`, not anything in `payload.rs`.
+- `render/payload.rs:1-5` claims the file "owns the primary message and optional guidance for every structured diagnostic payload" through "one dispatch path". Payload.rs holds 37 of 138 renderers. The others live in `mod.rs`, `calls.rs`, `declarations.rs`, `syntax.rs`, `import_config.rs`, `control_flow.rs`, `templates.rs`, `borrow.rs`, `constraints.rs` and `context.rs`. The dispatch path is the schema family row's `render` pointer called from `DiagnosticSubject::payload` at `subject.rs:80-88`, not anything in `payload.rs`.
 - `render/context.rs:1-6` describes "the render-boundary lookup context plus token/name spelling helpers". The file also owns:
   - label prose for every `DurableLabelMessage` (`270-384`)
   - caret and tab display geometry (`397-497`)
@@ -89,6 +90,7 @@ AUD-0047-F01.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - all four contradictions reproduce: the EOF helper returns two different texts (payload.rs:371-382), token_kind_name has only render/ callers, the Fork variant and with_path_fork are cfg(test) while production uses for_report/with_frozen_identity, and namespace_kind/member_role are read only by test assertions besides the `let _` at declarations.rs:742.
 
 #### Evidence
 
@@ -144,6 +146,7 @@ None.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - 84 renderer doc blocks carry a WHY line and the spot-checked examples (payload.rs:773, mod.rs:1312, import_config.rs:1085, syntax.rs:641/985, control_flow.rs:98, calls.rs:866, payload.rs:226) only name the helper the one-call body invokes or state an unrelated fact.
 
 #### Evidence
 
@@ -211,3 +214,10 @@ AUD-0047-F06.
 - Comments embedded in per-message syntax wording (`render/syntax.rs` prose, template-head and directive messages in `render/mod.rs:428-647`) were excluded by assignment.
 - `render/templates.rs:146-365` (compile-time evaluation prose) belongs to the excluded const work. Its comments were read but not judged against the moving const design.
 - `render/tests/**` was not audited.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened the module headers of `render/mod.rs`, `payload.rs` and `context.rs`, the schema dispatch in `subject.rs`, the four contradicted doc comments in F02 with whole-repo searches for `token_kind_name`, `DiagnosticPathContext::Fork`, `with_path_fork`, `namespace_kind` and `member_role`, and spot-checked the F03 examples plus the count of `WHY:` lines on `render_*` functions.
+- Result: 2 confirmed (F02, F03), 1 confirmed with correction (F01, dispatch line citation), 0 rejected.
+- Limitation: static verification only. No builds or doc generation were run.

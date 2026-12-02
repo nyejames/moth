@@ -40,6 +40,7 @@ Context read but not audited (caller and ownership evidence):
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - unit_reason returns None for exactly the seven data-bearing codes (choices_control_flow.rs:543-549), render/control_flow.rs:182 is the only caller of InvalidFallibleHandlingReason::message, and its seven arms at reasons.rs:1720-1816 carry different, unreachable prose.
 
 #### Evidence
 
@@ -80,6 +81,7 @@ None.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed with correction - the label-line logic (including the identical comment) and severity labels, glyphs and order are duplicated as claimed; the source-frame bullet now states that the geometry primitives are already shared in render/context.rs and only the per-view composition repeats, and the dev-server frame range starts at line 36.
 
 #### Evidence
 
@@ -92,7 +94,7 @@ None.
   - `continue` on any other shape
 
   The only difference is HTML escaping. Both even carry the same comment ("A location-only label carries an empty message...", `terminal.rs:186-187`, `dev_server.rs:240-241`).
-- Source-frame geometry. `terminal.rs:108-130` `terminal_source_frame` and `dev_server.rs:45-88` `render_source_frame` both compute:
+- Source-frame geometry. `terminal.rs:108-130` `terminal_source_frame` and `dev_server.rs:36-88` `render_source_frame` both compose the same frame from shared `render/context.rs` primitives (`display_gutter_width`, `primary_caret_padding`, `primary_underline_length`, `expand_tabs_for_display` are already single-owner). The repeated part is the composition, each view computing:
   - the display line label
   - `display_gutter_width`
   - label padding
@@ -142,10 +144,11 @@ Render tests in `render/tests/` (source snapshot, family render and paths), dev-
 
 AUD-0047-F03 (coordinate conversion is part of the same duplicated layout).
 
-### AUD-0047-F03: One-based coordinate conversion is repeated at seven sites through two identical helpers
+### AUD-0047-F03: One-based coordinate conversion is repeated at six sites through two identical helpers
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed with correction - the two identical i32 helpers and the u32-to-i32 narrowing hold, but there are six call sites (eleven helper calls), not seven; title and cost text corrected.
 
 #### Evidence
 
@@ -165,7 +168,7 @@ The `i32` signature might serve a caller with negative raw values. Every caller 
 
 #### Violated contract or cost
 
-The one-based display rule for a `DiagnosticPrimaryPosition` lives in seven call expressions instead of on the position. A change such as saturating policy, column base or UTF-16 columns for tooling must be repeated at every site. It also carries a lossy `u32`→`i32` narrowing nobody needs.
+The one-based display rule for a `DiagnosticPrimaryPosition` lives in six call sites (eleven helper calls) instead of on the position. A change such as saturating policy, column base or UTF-16 columns for tooling must be repeated at every site. It also carries a lossy `u32`→`i32` narrowing nobody needs.
 
 #### Root owner
 
@@ -191,6 +194,7 @@ AUD-0047-F02.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - render/dev_server.rs:260-273 escapes the same five characters to the same entities as push_escaped_html_text and is called 14 times in the file; AUD-0039-F03 (verified) owns the projects copy.
 
 #### Evidence
 
@@ -230,15 +234,16 @@ AUD-0039-F03.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed with correction - narrowed to the deferred-feature part: deferred_feature_static_message keeps a dead NamedFeature arm (mod.rs:1184) and DeferredFeatureReason::GenericReceiverMethod has no producer outside its codec; the template-structure, loop-header and generic-parameter parts are inside the syntax-migration exclusion and are now marked as evidence only.
 
 #### Evidence
 
 Several renderers rebuild a full reason enum from the stored code, special-case some codes themselves, and pass the rest to a `*_message` helper that matches on the reason. The helper must then keep arms for cases its only caller never passes.
 
-- `render/mod.rs:372-409`. `invalid_generic_parameter_message` handles `InvalidToken` itself (`383-388`). `invalid_generic_parameter_static_message`, whose only caller is `mod.rs:381`, still carries `InvalidToken { .. } => "Invalid generic parameter token."` (`407`).
+- Out of scope for this sweep (verifier note: generic parameter lists are declaration-header syntax that the migration rewrites; kept as evidence only): `render/mod.rs:372-409`. `invalid_generic_parameter_message` handles `InvalidToken` itself (`383-388`). `invalid_generic_parameter_static_message`, whose only caller is `mod.rs:381`, still carries `InvalidToken { .. } => "Invalid generic parameter token."` (`407`).
 - `render/mod.rs:1156-1216`. `deferred_feature_message` returns early for `NamedFeature` (`1160-1162`). `deferred_feature_static_message`, whose only caller is `mod.rs:1164`, still carries `NamedFeature { .. } => "Deferred feature."` (`1184`).
 - `render/mod.rs:1200-1202` renders `DeferredFeatureReason::GenericReceiverMethod`. No production code constructs that variant (search outside `compiler_messages/` finds only the family codec at `families/names_declarations.rs:395,413`). Its text duplicates the live `InvalidReceiverDeclarationCode::GenericReceiverType` message at `render/declarations.rs:634-637`, which `ast/type_resolution/signatures.rs:357` does produce.
-- `render/templates.rs:452-586` `invalid_template_structure_message` has one caller, `render_invalid_template_structure` (`templates.rs:640`, `658`). That caller intercepts five codes first (`597-653`), yet the helper keeps arms for all five:
+- Out of scope for this sweep (verifier note: template heads/slots and loop-header statement parsing are syntax-migration targets, so the two bullets below are kept as evidence only and are not part of the filed finding): `render/templates.rs:452-586` `invalid_template_structure_message` has one caller, `render_invalid_template_structure` (`templates.rs:640`, `658`). That caller intercepts five codes first (`597-653`), yet the helper keeps arms for all five:
   - two `compiler_bug!` arms (`482-487`, `499-504`)
   - `BuilderRootSlotNotRegistered` static text (`573-575`) that differs from the live message at `674-676`
   - `InvalidMarkdownSectionMarker` and `DuplicateMarkdownSectionMarker` text (`576-581`) that is copied verbatim at `626` and `633`
@@ -268,7 +273,7 @@ Non-authorising. Have each renderer match on the stored code, or pass the helper
 
 #### Fix scope and preserved invariants
 
-`render/mod.rs`, `render/templates.rs`, `render/syntax.rs`, plus `reasons.rs` and `families/names_declarations.rs` for the variant deletion. Reachable messages and stable codes for live reasons stay unchanged. Retiring a stable code must follow the schema's stable-code rules (codes are not repurposed).
+In-scope after verification: `render/mod.rs` (`deferred_feature_static_message` dead `NamedFeature` arm and the `GenericReceiverMethod` arm), plus `reasons.rs`, `reason_keys.rs` and `families/names_declarations.rs` for the variant deletion. The `render/templates.rs`, `render/syntax.rs` and generic-parameter parts are deferred until after the syntax migration. Reachable messages and stable codes for live reasons stay unchanged. Retiring a stable code must follow the schema's stable-code rules (codes are not repurposed).
 
 #### Required validation
 
@@ -282,6 +287,7 @@ AUD-0047-F06.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - a structural re-count found 72 of 133 family renderers that only wrap a *_message call with empty guidance (report says 73 of 136), 49 of 82 pub(crate) *_message helpers have one production reference, none is used outside render/, and guidance: Vec::new() appears 125 times.
 
 #### Evidence
 
@@ -332,6 +338,7 @@ AUD-0048-F03 (the boilerplate doc comments on these forwarders). AUD-0047-F05.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - special_file_name_from_path splits rendered display text on '/' while the message hard-codes @config.moth, every producer has already established the config target from typed data, and the extensionless-key producer in module_namespace/mod.rs:970-979 can reach the vague 'special file' fallback.
 
 #### Evidence
 
@@ -393,3 +400,10 @@ None.
 - Excluded because of the syntax migration (lead only): `render/mod.rs:632-638` hard-codes a "Known directives include ..." guidance list. The style-directive registry already produces a supported-directive list for the unknown-directive family (`style_directives/registry.rs:50-67`, consumed via `tokenizer/lexer.rs:1639` and `render/syntax.rs:288-305`). These are two lists of directive names that can drift. The registry and directive specs are migration targets, so this is reported as an incidental lead to recheck after migration.
 - `render/templates.rs` compile-time evaluation prose (`146-365`) belongs to the const work and was read only for structure.
 - `render/tests/**` was not audited.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened every cited path and line range for F01-F07, re-ran whole-repo searches for `InvalidFallibleHandlingReason::message` and `unit_reason`, `display_line_number`/`display_column_number`, `escape_html`, `GenericReceiverMethod`, `special_file_name_from_path` and its five producers, and re-counted the renderer forwarders and `*_message` helper references with a structural script. Checked AUD-0039-F03 and AUD-0045-F05 for overlap and the sweep's syntax-migration exclusions.
+- Result: 4 confirmed (F01, F04, F06, F07), 3 confirmed with correction (F02, F03, F05; F05 narrowed to its deferred-feature part because the template, loop-header and generic-parameter parts fall inside the syntax-migration exclusion), 0 rejected.
+- Limitation: static verification only. No builds or tests were run, and the forwarder counts come from a text-pattern script, not compiler output.

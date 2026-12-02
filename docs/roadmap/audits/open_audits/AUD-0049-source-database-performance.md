@@ -72,6 +72,7 @@ Caller evidence read but not audited:
 
 - State: `candidate`
 - Kind: `performance` (structural, unmeasured)
+- Verification: confirmed (2026-12, independent verifier) - portable_sort_key (database.rs:1705-1708) is read only by the sorted constructor's sort (293-300), while append_ordered_logical_rows (354-363) and insert (798-807) read only logical.path, the single-file fallback root is rebuilt per row, and try_intern_filesystem_path rejects non-UTF-8 with the same full logical path that map_path_intern_error maps to the same error; recorded correctly as unmeasured structural cleanup.
 
 #### Evidence
 
@@ -223,3 +224,10 @@ None.
   owners and were read only at the handoff.
 - Test files under `source/tests/` and `test_support.rs` were treated as caller evidence and not
   audited for performance.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened `database.rs` registration code (`logical_source_path`, `LogicalSourcePath`, `logical_rows_for_registration_index`, the sorted and ordered constructors, `append_ordered_logical_rows`, `insert`, `map_path_intern_error`), `symbols/path_interner/builder.rs::try_intern_filesystem_path`, and the production callers in `compilation.rs:1546`, `compilation.rs:3064` and `source_preparation.rs:62,139`.
+- Result: 1 confirmed (F01), 0 corrected, 0 rejected.
+- Limitation: static verification only. No builds, tests, benchmarks or memory probes were run, so the finding stays unmeasured structural cleanup.
