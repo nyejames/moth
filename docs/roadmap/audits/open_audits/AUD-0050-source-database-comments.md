@@ -57,6 +57,7 @@ Context read to verify comment claims, not audited:
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - the late-bound-owner paragraph sits on FrozenSitePathDisplay (frozen_identity.rs:31-44) while FrozenIdentityHandle (46-57) has no type doc, and the compilation-root paragraph opens the SourceDatabaseBuilder doc (database.rs:1028-1030) instead of documenting compilation_root_slot; the tokenizer never names FrozenIdentityHandle.
 
 #### Evidence
 
@@ -118,6 +119,7 @@ None.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - id.rs:1, 8, 33, 43 and 50 call the slot index a source-record index although record.rs:1-5 and database.rs:46-48 separate slots (addressed by SourceId) from the dense loaded-record array.
 
 #### Evidence
 
@@ -178,6 +180,7 @@ None.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - from_parts is cfg(test) (frozen_identity.rs:176-177), yet the module doc (8-18) and from_shared_strings doc (186-190) name it as the creator of the shared allocation; production contexts come only from freeze.rs:56-60 through from_shared_strings and from_frozen_sources.
 
 #### Evidence
 
@@ -236,6 +239,7 @@ None.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - the mod.rs map omits registration and frozen_identity, and mod.rs:14 denies line/column policy that line_index.rs:10-25 and mod.rs:24 assign to this module.
 
 #### Evidence
 
@@ -297,6 +301,7 @@ None.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - record.rs:82 says a read failure is 192 bytes wide, but the stored payload is InfrastructureFailure (database.rs:56), asserted at most 56 bytes at compiler_errors.rs:215.
 
 #### Evidence
 
@@ -345,6 +350,7 @@ None.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed with correction - SourceSpan::resolve_with is the only resolver-taking global span operation and is test-only, resolver_for is cfg(test), no production caller of ExtendedSpanResolver::for_source exists and production goes through byte_range; the mod.rs:12-13 citation was removed because LocalSpan::resolve_with is used by production producers, so that sentence is accurate.
 
 #### Evidence
 
@@ -353,8 +359,6 @@ None.
   another pairing".
 - `span.rs:86-88` (`ExtendedSpanResolver` doc): qualification "through [`Self::for_source`],
   required by every global [`SourceSpan`] operation".
-- `mod.rs:12-13`: "Producers that still hold a live extended-span builder use resolver-taking
-  `*_with` operations."
 - `span.rs:582-583` (compiler-bug text): "global spans require resolver_for(source)".
 
 The only resolver-taking `SourceSpan` operation is `resolve_with`, which carries
@@ -383,7 +387,7 @@ under `cfg(test)`, or might promote `resolve_with` out of dead code instead of u
 
 #### Root owner
 
-`src/compiler_frontend/source/span.rs` (and the matching sentence in `mod.rs`).
+`src/compiler_frontend/source/span.rs`. (Verifier note: `mod.rs:12-13` is accurate, because producers do resolve `LocalSpan`s through `LocalSpan::resolve_with` in production, for example `declaration_syntax/declaration_shell.rs:275-276`, so it is not part of this finding.)
 
 #### Suggested correction
 
@@ -409,12 +413,13 @@ None.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed with correction - line_index.rs:10 still cites '1C1'; the evidence now notes the one other occurrence in benchmarks/frontend-optimization-results.md, which records 1C1 as a landed slice of a retired plan and so supports the finding.
 
 #### Evidence
 
 `src/compiler_frontend/source/line_index.rs:10`: "The line-start slice inherits the 1C1 table
 shape". A repository-wide search of `src/` and `docs/` (`.rs`, `.md`, `.mtf`) finds no other
-occurrence of `1C1`. It reads as a retired plan-slice label. The rest of the sentence (`:10-13`)
+occurrence of `1C1`. The only other use is historical: `benchmarks/frontend-optimization-results.md:3207,3326-3327` records "1C1 (byte cursor and line index)" as a landed slice of a retired plan, which confirms it is a retired plan-slice label. The rest of the sentence (`:10-13`)
 spells out the shape in full.
 
 #### Counter-explanation tested
@@ -452,6 +457,7 @@ None.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - database.rs:440-441 merges two clauses ('while discovery is assembling the closure is complete'), losing the lifetime condition that explains why the path is re-interned by components.
 
 #### Evidence
 
@@ -497,6 +503,7 @@ None.
 
 - State: `candidate`
 - Kind: `comments`
+- Verification: confirmed (2026-12, independent verifier) - record.rs:46-50 and 66-70 expect on u32 conversion with messages that restate the assumption but not the SourceId::try_from_index slot bound (database.rs:867-869) that proves authored input cannot reach them, as style-guide 'No user-input panics' requires.
 
 #### Evidence
 
@@ -589,3 +596,10 @@ None.
   incidental Style lead, not as findings.
 - Comments that describe tokenizer, path-interner or diagnostic-freeze behaviour were checked only
   at the handoff into this module.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened every cited comment and the code it describes in `source/mod.rs`, `id.rs`, `record.rs`, `database.rs`, `span.rs`, `line_index.rs` and `frozen_identity.rs`, plus `compiler_messages/compiler_errors.rs:215` and `compiler_messages/diagnostics/freeze.rs:50-65`. Re-ran whole-repo searches for `from_parts`, `from_shared_strings`, `for_source`, `resolver_for`, `.resolve_with(`, `FrozenIdentityHandle` in the tokenizer and `1C1` (including `benchmarks/` and git history).
+- Result: 7 confirmed (F01, F02, F03, F04, F05, F08, F09), 2 confirmed with correction (F06, F07), 0 rejected.
+- Limitation: static verification only. No builds or rustdoc generation were run.

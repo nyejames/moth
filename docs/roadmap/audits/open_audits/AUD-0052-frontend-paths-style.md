@@ -50,6 +50,7 @@ Read as caller context, not audited:
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed with correction - compile_time_paths.rs holds only the dependency base enum while 'compile-time path' names file values in the diagnostic and AST lanes, and discovery_provider_imports.rs:249-258 labels a module-root base EntryRoot whereas resolve_path_base uses the real entry_root for the same label; the new_with_module_roots call-site count now notes that one of the five non-test-directory callers is in the cfg(test) moth_template module.
 
 #### Evidence
 
@@ -59,7 +60,7 @@ Read as caller context, not audited:
   - `path_resolution.rs:314` `resolve_dependency_as_compile_time_path` resolves only dependency clauses and emits only import diagnostics.
   - `paths/mod.rs:4` advertises "compile-time path bases (`compile_time_paths`)".
 - `CompileTimePathBase::EntryRoot` is documented "Fell through to the configured `entry_root`" (`compile_time_paths.rs:14-15`). However, `build_system/create_project_modules/discovery_provider_imports.rs:249-258` builds `kind: CompileTimePathBase::EntryRoot` with `root: module_root`, a module-root base, as the comment at `:247-249` explains. The label and the value disagree.
-- `ProjectPathResolver::new_with_module_roots` (`path_resolution.rs:65`) is the only constructor. There is no `new` from which "with module roots" would distinguish it. All 36 call sites use it, 5 of them outside test directories.
+- `ProjectPathResolver::new_with_module_roots` (`path_resolution.rs:65`) is the only constructor. There is no `new` from which "with module roots" would distinguish it. All 36 call sites use it. Five sit outside test directories, and one of those (`projects/html_project/moth_template/bundle.rs:125`) is in a `#[cfg(test)]` module, so four are production callers.
 
 #### Counter-explanation tested
 
@@ -94,6 +95,7 @@ AUD-0051-F01 (deletes `RelativeToFile`), AUD-0051-F04 (method layering).
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - paths/mod.rs:3-7 maps eight of ten children (omitting dependency_resolution and path_syntax), and path_normalization.rs mixes hidden-directory policy, dependency candidate enumeration used only by path_resolution.rs, PathId relative predicates and filesystem joins under a header that promises 'public path values' it never returns.
 
 #### Evidence
 
@@ -141,6 +143,7 @@ AUD-0051-F01, AUD-0051-F02, AUD-0051-F03.
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - validate_dependency_boundary only canonicalizes and forwards to a single-caller inner function with an unread _path_fork, validate_dependency_case_sensitivity repeats the same uncommented canonicalize fallback for the same base, and PreparedFileReferenceTable::rebind_source_identity ignores _logical_path passed by its only caller (headers/types.rs:2101).
 
 #### Evidence
 
@@ -195,3 +198,10 @@ AUD-0051-F04.
 - `path_syntax.rs` row construction is tokenizer-driven and may change with the migration. Only the table API was reviewed.
 - Test files were read only as caller evidence. Test style is not covered.
 - No builds, `cargo clippy` or tests were run.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened `paths/mod.rs`, `compile_time_paths.rs`, `path_normalization.rs`, `path_resolution.rs` (`resolve_path_base`, the resolution sequence and constructor), `dependency_resolution.rs` and `file_references.rs`, the `EntryRoot` construction in `discovery_provider_imports.rs`, and searched callers of `new_with_module_roots`, `validate_dependency_boundary`, `validate_dependency_boundary_against_base`, the candidate-enumeration items and every `rebind_source_identity` call.
+- Result: 2 confirmed (F02, F03), 1 confirmed with correction (F01, call-site count), 0 rejected.
+- Limitation: static verification only. No builds, clippy or tests were run.

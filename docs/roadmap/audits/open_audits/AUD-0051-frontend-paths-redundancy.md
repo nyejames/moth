@@ -59,6 +59,7 @@ Read as caller or neighbouring-owner evidence, not audited:
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - both RetainedDependencyPath constructors (file_dependency_clauses.rs:223, qualified_references.rs:361) run validate_dependency_path, which rejects any `..` and a leading `.`, and every production caller of resolve_dependency_to_source_file (discovery_traversal.rs:758, 775, 889) and of join_and_normalize_components (path_resolution.rs:360, discovery_provider_imports.rs:263) receives a retained path or a prefix of one, so the RelativeToFile mode is unreachable outside unit tests.
 
 #### Evidence
 
@@ -115,6 +116,7 @@ AUD-0051-F02 (repeated downstream `..` rejection). AUD-0052-F01 (base-kind vocab
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed with correction - the four re-checks (path_resolution.rs:340-347, reject_invalid_path_components at module_namespace/mod.rs:934 and 1185, and path_contains_dotdot at 1098, a line-for-line copy of dependency_contains_dotdot) all receive header-validated paths; the suggested correction wrongly kept a 'bare-file' check in reject_invalid_path_components, which is itself the header-owned leading `.`/`..` rule, so the correction now deletes the whole function.
 
 #### Evidence
 
@@ -140,11 +142,11 @@ The owning check is `headers/dependency_paths.rs:48-57` (any `..`) and `:60-70` 
 
 #### Suggested correction
 
-Non-authorising. Delete `dependency_contains_dotdot` and its call in `resolve_dependency_as_compile_time_path`. Delete `path_contains_dotdot` and the `..`/`.` branches of `reject_invalid_path_components`, keeping only the checks that have no header owner (bare-file and hidden-directory rejection). If an internal invariant assertion is wanted at Stage 0, use one `compiler_bug!`-lane check, not a second user diagnostic.
+Non-authorising. Delete `dependency_contains_dotdot` and its call in `resolve_dependency_as_compile_time_path`. Delete `path_contains_dotdot` and `reject_invalid_path_components` (verifier correction: that function holds only the `..` check and a leading-`.`/`..` bare-file branch, both already rejected by the header, so nothing in it lacks a header owner; hidden-directory rejection lives separately in `reject_hidden_directory_components` and stays). If an internal invariant assertion is wanted at Stage 0, use one `compiler_bug!`-lane check, not a second user diagnostic.
 
 #### Fix scope and preserved invariants
 
-Preserve the user-facing `.`/`..` diagnostics and their spans, which the header emits with `Some(path_span)` while the downstream copies often emit `None`. Preserve bare-file, hidden-directory and explicit-extension rejection in `module_namespace`.
+Preserve the user-facing `.`/`..` diagnostics and their spans, which the header emits with `Some(path_span)` while the downstream copies often emit `None`. Preserve hidden-directory and explicit-extension rejection in `module_namespace`.
 
 #### Required validation
 
@@ -158,6 +160,7 @@ AUD-0051-F01.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - file_reference_resolution.rs:897-907, module_namespace/mod.rs:1833-1852, output_path.rs:140-146 and output/policy.rs:327-335 each restate starts_with('_') instead of calling the pub(crate) directory_name_is_hidden owner that source_tree_index.rs:174 uses, and the output sites document that they exist to stay hidden from discovery.
 
 #### Evidence
 
@@ -204,6 +207,7 @@ AUD-0039-F02 (dev-server watcher copy of the same rule).
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - resolve_dependency_as_compile_time_path's only production caller (path_resolution.rs:278) discards the base kind, and the 13 other references are all in path_resolution tests.
 
 #### Evidence
 
@@ -244,6 +248,7 @@ AUD-0052-F01 (the method name), AUD-0052-F03 (validation helpers it calls).
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - has_explicit_extension (resource_identity.rs:83-96) applies the same Some(0)|None / dot+1<len rule as explicit_extension (file_references.rs:125-132) to the final component, and resource identity relies on the two agreeing for the diagnostic-versus-infrastructure split.
 
 #### Evidence
 
@@ -285,6 +290,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - push is the only writer of the private targets/by_key fields (no test pokes them), and validate re-proves their pairing with three compiler_bug! passes on every module compile (service.rs:141, 268), leaving class_accepts_outcome as the only check of external input.
 
 #### Evidence
 
@@ -337,3 +343,10 @@ None.
 - `path_syntax.rs` construction (`try_push_*`) is driven by the tokenizer and may be reshaped by the syntax migration. Only its stable table API was audited.
 - No builds or tests were run. Reachability conclusions depend on the traced producers listed in each finding.
 - Neighbouring build-system files were read only where they consume or duplicate `paths` rules. They are not covered for this kind.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened every cited path and line range for F01-F06, traced the `RetainedDependencyPath` constructors and their `validate_dependency_path` calls, every production caller of `resolve_dependency_to_source_file`, `resolve_dependency_as_compile_time_path`, `is_relative_dependency_path`, `join_and_normalize_components` and `resolve_provider_target`, searched for `directory_name_is_hidden` and inline `starts_with('_')` rules, and checked writers of `ResolvedFileReferenceTable` (including its test module).
+- Result: 5 confirmed (F01, F03, F04, F05, F06), 1 confirmed with correction (F02, suggested correction), 0 rejected.
+- Limitation: static verification only. No builds or tests were run. Reachability rests on text search plus the traced producers.
