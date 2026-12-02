@@ -66,14 +66,14 @@ Three doc comments state the ownership rule as "nearest containing normal or sup
 - `source_tree_index.rs:1410-1411` (`owned_source_indices`): "Every recognized compiler source or provider-owned file whose nearest containing normal or support root is this module".
 - `source_tree_index.rs:2038-2039` (`classify_owned_sources`): "classifies every recognized candidate under its nearest containing normal or support root".
 
-The code does something else. `discover_for_boundary` pushes a `DiscoveredModuleRecord` whenever a directory has any root, including an entry-only one (`:1092-1121`). `ModuleIdentityTable::from_records` indexes every record in `by_root_directory` (`module_identity.rs:225-232`). `classify_owned_sources` assigns ownership through `nearest_module_for_directory` (`source_tree_index.rs:2093`), which walks that complete table (`module_identity.rs:280-289`). An entry-only directory therefore owns its helpers. That matches `build-system-design.md` (`Module roots and entry roles`: "An entry-only directory is a valid module", and owned sources are those "whose nearest root is the module").
+The code does something else. `discover_for_boundary` pushes a `DiscoveredModuleRecord` whenever a directory has any root, including an entry-only one (`:1094-1121`). `ModuleIdentityTable::from_records` indexes every record in `by_root_directory` (`module_identity.rs:225-232`). `classify_owned_sources` assigns ownership through `nearest_module_for_directory` (`source_tree_index.rs:2087`), which walks that complete table (`module_identity.rs:280-289`). An entry-only directory therefore owns its helpers. That matches `build-system-design.md` (`Module roots and entry roles`: "An entry-only directory is a valid module", and owned sources are those "whose nearest root is the module").
 
 The same `classify_owned_sources` doc also contains a broken sentence at `:2041-2043`: "Unrooted internal subdirectories stay owned by their nearest ancestor module. The / Recognized candidates with no enclosing module root become ...". A dangling "The" joins two sentences.
 
 #### Counter-explanation tested
 
 - *"Normal or support" might mean "importable surface" rather than ownership.* The sentences describe source classification and the owned-index set, not import authority. The synthetic reserved-root walk (`:2477`) deliberately distinguishes facade claims from entry-only privacy, but that is a separate rule with its own correct comment.
-- *Entry roles might have been folded into "normal" in older terminology.* Current code and design use three distinct roles (`ModuleRootRole::{Normal, Support, Entry}`), and the stats at `:981-987` count them separately.
+- *Entry roles might have been folded into "normal" in older terminology.* Current code and design use three distinct roles (`ModuleRootRole::{Normal, Support, Entry}`), and the stats at `:981-986` count them separately.
 
 #### Violated contract or cost
 
@@ -268,7 +268,7 @@ AUD-0043-F02. Sequence after it.
 #### Evidence
 
 - `discovery_traversal.rs:565-575`. The doc comment on `enum SyntheticDependencyResolution` begins with a paragraph that belongs to a resolver function: "Resolve an ordinary source clause within the bounded synthetic consumer. Registered package clauses have already produced separate provider edges, so this lane only queues consumer-owned source ... A local file below a reserved package root is refused in this lane". The enum's own doc follows at `:570`. The paragraph describes `resolve_via_filesystem` (`:749-787`) together with the reserved-root refusal in `process_reachable_authored_dependency` (`:675-693`). `resolve_via_filesystem` has no doc comment of its own. Rustdoc renders both paragraphs as one description of the enum.
-- `source_tree_index.rs:2287-2289`. `eligible_single_file_entry` "applies the same listed-type, alias and skip-policy rules as the bounded single-file scan". That function *is* the bounded single-file scan's classifier (called from `single_file_namespace_inventory` at `:1197`, `eligible_child_directories` and `reserved_root_directory_claim`). The rules it mirrors are the directory traversal's in `discover_for_boundary` (`:713-725`, `:752-766`), which its own inline comment at `:2302` calls "As in the traversal".
+- `source_tree_index.rs:2287-2289`. `eligible_single_file_entry` "applies the same listed-type, alias and skip-policy rules as the bounded single-file scan". That function *is* the bounded single-file scan's classifier (called from `single_file_namespace_inventory` at `:1197`, `eligible_child_directories` and `reserved_root_directory_claim`). The rules it mirrors are the directory traversal's in `discover_for_boundary` (`:715-725`, `:748-766`), which its own inline comment at `:2300` calls "As in the traversal".
 
 #### Counter-explanation tested
 

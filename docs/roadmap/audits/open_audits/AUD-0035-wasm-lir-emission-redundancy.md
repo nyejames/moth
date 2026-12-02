@@ -323,6 +323,46 @@ No output change.
 
 AUD-0035-F03.
 
+### AUD-0035-F08: The LIR `Copy`/`Move` distinction has no consumer
+
+- State: `candidate`
+- Kind: `redundancy`
+
+#### Evidence
+
+- `src/backends/wasm/lir/instructions.rs:280-288` defines separate `Copy` and `Move` statements. The doc comment says "Explicit copy/move separation keeps ownership-optimization intent visible".
+- The only emitter consumer merges them into one arm with identical `local.get`/`local.set` output (`src/backends/wasm/emit/instructions.rs:74-79`). Its comment admits that ownership-specific semantics are not implemented.
+- `emit/sections.rs::runtime_helper_requirements` and every other emit pass ignore the difference. The only remaining distinction is the unreachable LIR debug dump (AUD-0035-F01).
+- The single producer is `hir_to_lir/stmt.rs:1054-1064`, driven by the `prefer_move` hint that AUD-0033-F07 shows has no other consumer. The only other `Move` construction is a hand-built emit test (`emit_tests.rs:2722`).
+
+#### Counter-explanation tested
+
+The split could carry ownership intent to a later release or drop optimisation. But ownership transitions belong to `ValidatedMemoryPlan` (compiler-design-overview `Backend-facing compiler handoff`: the plan is "the sole authority for ... concrete ownership/count transitions"). A backend-local hint derived from `HirExpressionKind::Load` would be a second, unvalidated owner of that fact, not a seam for it.
+
+#### Violated contract or cost
+
+AGENTS.md: "Keep one owner for each fact and rule" and avoid speculative scaffolding. A whole LIR variant and the producer hint that feeds it change no output.
+
+#### Root owner
+
+`src/backends/wasm/lir/instructions.rs` (the variant). The producer-side hint is owned by AUD-0033-F07.
+
+#### Suggested correction
+
+Non-authorising. Fix together with AUD-0033-F07: delete `WasmLirStmt::Move` and `prefer_move`, so every local transfer lowers to `Copy` (or a renamed `LocalSet`). Delete the hand-built `Move` emit test.
+
+#### Fix scope and preserved invariants
+
+Emitted bytes are unchanged. Future ownership lowering must consume `ValidatedMemoryPlan`.
+
+#### Required validation
+
+Targeted `backends::wasm` lowering and emit tests.
+
+#### Linked findings
+
+AUD-0033-F07 (producer hint, fix together). AUD-0035-F05 (same reserved-ownership pattern).
+
 ## Checked and clean
 
 - **Comparison families.** `IntEq`/`IntNe`, `Ordered{Lt,Le,Gt,Ge}` and `ScalarCompare` look parallel but are distinct. `ScalarCompare` is chosen for numeric and `Byte` operands and carries semantic width and signedness (`hir_to_lir/expr.rs:647-725`). `IntEq`/`IntNe` serve non-numeric carriers such as Bool, Char and choice tags. `Ordered*` serves Char, the only non-numeric ordered type (`operator_policy/comparison.rs` "Characters support full ordering"). This is not redundant. AUD-0036-F05 asks for the distinction to be documented.
