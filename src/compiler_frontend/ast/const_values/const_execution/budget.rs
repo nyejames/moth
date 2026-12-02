@@ -42,6 +42,10 @@ pub(super) struct ExecutionBudget {
     pub(super) retained_values: usize,
     /// Work steps and live bytes for this attempt, shared with template folds and scratch.
     pub(super) attempt: Rc<ConstAttemptCounters>,
+    /// The attempt's live arena is discarded at the rewrite boundary. Published values and
+    /// their destination backing can outlive it in the module store.
+    arena_bytes: usize,
+    arena_values: usize,
     /// Contiguous const-value index range charged in this attempt.
     pub(super) charged_values: Option<(usize, usize)>,
     /// Active interpreted function calls with their call sites, outermost first.
@@ -87,6 +91,8 @@ impl ExecutionBudget {
             retained_values: 0,
             attempt: Rc::new(ConstAttemptCounters::default()),
             charged_values: None,
+            arena_bytes: 0,
+            arena_values: 0,
             call_stack: Vec::new(),
         }
     }
@@ -345,19 +351,94 @@ impl ExecutionBudget {
         additional: usize,
         held: &mut usize,
     ) -> Result<(), ConstantFoldError> {
-        let required = buffer.len() + additional;
-        let capacity = buffer.capacity();
-        if required > capacity {
-            let target = required.max(capacity.saturating_mul(2)).max(4);
-            let slot = std::mem::size_of::<T>();
-            self.charge_scratch(held, target.saturating_mul(slot))?;
-            buffer.reserve_exact(target - buffer.len());
-            debug_assert_eq!(buffer.capacity(), target);
-            let old_bytes = capacity * slot;
-            *held -= old_bytes;
-            self.release_memory_bytes(old_bytes);
+        let required = buffer.len().saturating_add(additional);
+        if required > buffer.capacity() {
+            let target = required.max(buffer.capacity().saturating_mul(2)).max(4);
+            *held += self.grow_vec(buffer, target)?;
         }
         Ok(())
+    }
+
+    /// The old backing can remain allocated while its replacement is being obtained.
+    fn grow_vec<T>(
+        &mut self,
+        buffer: &mut Vec<T>,
+        target: usize,
+    ) -> Result<usize, ConstantFoldError> {
+        let old = buffer.capacity() * size_of::<T>();
+        let new = target.saturating_mul(size_of::<T>());
+        self.retain_memory_bytes(new, self.span)?;
+        buffer.reserve_exact(target - buffer.len());
+        debug_assert_eq!(buffer.capacity(), target);
+        self.release_memory_bytes(old);
+        Ok(new - old)
+    }
+
+    pub(super) fn reserve_arena<T>(
+        &mut self,
+        buffer: &mut Vec<T>,
+        additional: usize,
+    ) -> Result<(), ConstantFoldError> {
+        let required = buffer.len().saturating_add(additional);
+        if required > buffer.capacity() {
+            // Constructors know the full initial edge count. Later pushes grow a full buffer.
+            let target = if buffer.capacity() == 0 {
+                required
+            } else {
+                required.checked_next_power_of_two().unwrap_or(required)
+            };
+            self.arena_bytes += self.grow_vec(buffer, target)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn reserve_arena_table<K: Eq + Hash, V>(
+        &mut self,
+        table: &mut FxHashMap<K, V>,
+    ) -> Result<(), ConstantFoldError> {
+        if table.len() == table.capacity() {
+            self.arena_bytes += self.grow_table(table)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn release_arena_bytes(&mut self, bytes: usize) {
+        self.arena_bytes -= bytes;
+        self.release_memory_bytes(bytes);
+    }
+
+    pub(super) fn check_arena_values(&self, values: usize) -> Result<(), ConstantFoldError> {
+        Self::check_retained_values(
+            self.retained_values.saturating_add(values),
+            self.meter.borrow().retained_values.saturating_add(values),
+            self.span,
+        )
+    }
+
+    /// Reserve logical slots across fallible preparation that may itself construct other
+    /// arena rows. Completed subsidiary work keeps its backing and its own charges.
+    pub(super) fn with_arena_values<T>(
+        &mut self,
+        count: usize,
+        prepare: impl FnOnce(&mut Self) -> Result<T, ConstantFoldError>,
+    ) -> Result<T, ConstantFoldError> {
+        self.retain_arena_values(count)?;
+        let result = prepare(self);
+        if result.is_err() {
+            self.release_arena_values(count);
+        }
+        result
+    }
+
+    pub(super) fn retain_arena_values(&mut self, values: usize) -> Result<(), ConstantFoldError> {
+        self.retain_values(values, self.span)?;
+        self.arena_values += values;
+        Ok(())
+    }
+
+    pub(super) fn release_arena_values(&mut self, values: usize) {
+        self.arena_values -= values;
+        self.release_values(values);
     }
 
     /// Preflight the replacement backing of an insert-only Fx table before growing it.
@@ -368,17 +449,16 @@ impl ExecutionBudget {
     ) -> Result<(), ConstantFoldError> {
         let len = table.len();
         if len == table.capacity() {
-            self.grow_table_scratch(table, held)?;
+            *held += self.grow_table(table)?;
         }
         Ok(())
     }
 
     #[cold]
-    fn grow_table_scratch<K: Eq + Hash, V>(
+    fn grow_table<K: Eq + Hash, V>(
         &mut self,
         table: &mut FxHashMap<K, V>,
-        held: &mut usize,
-    ) -> Result<(), ConstantFoldError> {
+    ) -> Result<usize, ConstantFoldError> {
         // std's SwissTable uses 4 and 8 buckets for the first two allocations,
         // then powers of two with a 7/8 load bound. These tables never remove entries.
         let old_capacity = table.capacity();
@@ -400,13 +480,13 @@ impl ExecutionBudget {
             let aligned = entries.saturating_add(align - 1) & !(align - 1);
             aligned.saturating_add(buckets).saturating_add(16)
         };
-        self.charge_scratch(held, bytes(buckets))?;
+        let new = bytes(buckets);
+        self.retain_memory_bytes(new, self.span)?;
         table.reserve(1);
         debug_assert_eq!((table.capacity() + 1).next_power_of_two(), buckets);
         let old_bytes = bytes(old_buckets);
-        *held -= old_bytes;
         self.release_memory_bytes(old_bytes);
-        Ok(())
+        Ok(new - old_bytes)
     }
 
     pub(super) fn with_scratch<T>(
@@ -449,6 +529,13 @@ impl ExecutionBudget {
 
     pub(super) fn leave_call(&mut self) {
         self.call_stack.pop();
+    }
+}
+
+impl Drop for ExecutionBudget {
+    fn drop(&mut self) {
+        self.release_memory_bytes(self.arena_bytes);
+        self.release_values(self.arena_values);
     }
 }
 

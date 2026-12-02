@@ -14,7 +14,7 @@ use crate::compiler_frontend::compiler_messages::{CompilerStage, InvalidConstAcc
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::value_mode::ValueMode;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::num::NonZeroU32;
 
 #[cfg(test)]
@@ -279,13 +279,19 @@ struct Projection {
 struct ProjectionWalk {
     since: Option<u32>,
     pending: Vec<ProjectionId>,
-    visited: Option<FxHashSet<ProjectionId>>,
+    visited: Option<FxHashMap<ProjectionId, ()>>,
 }
 
 #[derive(Default)]
 struct ContainmentChange {
     removed: Option<(AllocationId, usize)>,
     added: Option<AllocationId>,
+}
+
+impl ContainmentChange {
+    fn slot_delta(&self) -> isize {
+        isize::from(self.added.is_some()) - isize::from(self.removed.is_some())
+    }
 }
 
 impl LiveStorage {
@@ -296,12 +302,8 @@ impl LiveStorage {
         site: AccessSite,
         budget: &mut ExecutionBudget,
     ) -> Result<LiveBinding, ConstantFoldError> {
-        let value = if !permission.is_writable() {
-            self.share(value, site, budget)?
-        } else {
-            value.into_slot()
-        };
         if !permission.is_writable() && value.allocation.is_none() {
+            let value = self.share(value, site, budget)?;
             return Ok(LiveBinding::Slot(LivePlace {
                 location: Location::Scalar(value),
                 permission,
@@ -309,18 +311,25 @@ impl LiveStorage {
                 acquisition: None,
             }));
         }
-        retain::<Cell>(1, budget)?;
-        let cell = CellId(nonzero_index(self.cells.len())?);
-        self.cells.push(Cell {
-            target: CellTarget::Value(value),
-            write: Stamp::default(),
-        });
-        Ok(LiveBinding::Slot(LivePlace {
-            location: Location::Cell(cell),
-            permission,
-            ancestors: None,
-            acquisition: None,
-        }))
+        budget.with_arena_values(1, |budget| {
+            let value = if permission.is_writable() {
+                value.into_slot()
+            } else {
+                self.share(value, site, budget)?
+            };
+            let cell = CellId(nonzero_index(self.cells.len())?);
+            budget.reserve_arena(&mut self.cells, 1)?;
+            self.cells.push(Cell {
+                target: CellTarget::Value(value),
+                write: Stamp::default(),
+            });
+            Ok(LiveBinding::Slot(LivePlace {
+                location: Location::Cell(cell),
+                permission,
+                ancestors: None,
+                acquisition: None,
+            }))
+        })
     }
 
     pub(super) fn acquire_alias(
@@ -381,31 +390,40 @@ impl LiveStorage {
         children: impl ExactSizeIterator<Item = LiveValue>,
         budget: &mut ExecutionBudget,
     ) -> Result<LiveValue, ConstantFoldError> {
-        retain::<Allocation>(1, budget)?;
-        retain::<Edge>(children.len(), budget)?;
+        let slots = children.len().saturating_add(1);
+        budget.check_arena_values(slots)?;
         let allocation = AllocationId(nonzero_index(self.allocations.len())?);
-        let mut edges: Vec<Edge> = Vec::with_capacity(children.len());
+        budget.reserve_arena(&mut self.allocations, 1)?;
+        let mut edges = Vec::new();
+        budget.reserve_arena(&mut edges, children.len())?;
         let mut may_retain_origins = false;
-        for value in children {
-            let link = budget.step().and_then(|()| {
+        let mut parent_count = 0;
+        let linked = (|| {
+            for value in children {
+                budget.step()?;
                 if let Some(child) = value.allocation {
-                    self.add_parent(child, allocation, budget)?;
+                    parent_count += 1;
+                    budget.check_arena_values(slots + parent_count)?;
+                    self.reserve_parent(child, budget)?;
+                    self.allocation_mut(child).parents.push(allocation);
                 }
-                Ok(())
-            });
-            if let Err(error) = link {
-                // This unpublished parent is the last entry for each edge
-                // already linked, including repeated children.
-                for edge in edges {
-                    if let Some(child) = edge.value.allocation {
-                        self.allocation_mut(child).parents.pop();
-                    }
-                }
-                return Err(error);
+                let edge = Edge::new(value);
+                may_retain_origins |= self.retains_origins(edge.value);
+                edges.push(edge);
             }
-            let edge = Edge::new(value);
-            may_retain_origins |= self.retains_origins(edge.value);
-            edges.push(edge);
+            budget.retain_arena_values(slots + parent_count)
+        })();
+        if let Err(error) = linked {
+            // Roll back unpublished links, including repeated children. The child vectors
+            // and allocation arena still own any capacity they gained while preparing.
+            let discarded_bytes = edges.capacity() * size_of::<Edge>();
+            for edge in edges {
+                if let Some(child) = edge.value.allocation {
+                    self.allocation_mut(child).parents.pop();
+                }
+            }
+            budget.release_arena_bytes(discarded_bytes);
+            return Err(error);
         }
         self.allocations.push(Allocation {
             edges,
@@ -500,8 +518,10 @@ impl LiveStorage {
                 {
                     id
                 } else {
-                    retain::<Projection>(1, budget)?;
                     let id = ProjectionId(nonzero_index(self.projections.len())?);
+                    budget.with_arena_values(1, |budget| {
+                        budget.reserve_arena(&mut self.projections, 1)
+                    })?;
                     self.projections.push(projection);
                     self.allocation_mut(location.owner).edges[location.index as usize]
                         .current_projection = Some(id);
@@ -595,8 +615,10 @@ impl LiveStorage {
         {
             return Ok(value);
         }
-        let site = self.site_id(site, budget)?;
-        let recent = site.and_then(|id| self.site(id).last_acquisition);
+        let recent = self
+            .site_ids
+            .get(&site)
+            .and_then(|&id| self.site(id).last_acquisition);
         if let Some(id) = recent {
             let access = self.shared_access(id);
             if access.target == target
@@ -609,8 +631,12 @@ impl LiveStorage {
                 return Ok(value);
             }
         }
-        retain::<SharedAccess>(1, budget)?;
         let id = SharedAccessId(nonzero_index(self.shared.len())?);
+        let site = budget.with_arena_values(1, |budget| {
+            let site = self.site_id(site, budget)?;
+            budget.reserve_arena(&mut self.shared, 1)?;
+            Ok(site)
+        })?;
         self.shared.push(SharedAccess {
             stamp: Stamp {
                 epoch: self.epoch,
@@ -681,6 +707,8 @@ impl LiveStorage {
                 let current = edge.value;
                 let same_allocation =
                     value.allocation.is_some() && value.allocation == current.allocation;
+                let adds_parent = current.allocation.is_none() && value.allocation.is_some();
+                self.check_mutation_slots(usize::from(adds_parent), site, budget)?;
                 if !same_allocation && !self.can_store(location.owner, value, budget)? {
                     return Ok(false);
                 }
@@ -696,16 +724,22 @@ impl LiveStorage {
                     value.allocation,
                     budget,
                 )?;
-                self.mutate(location.owner, site, budget, |storage, stamp| {
-                    let retains_origins = storage.retains_origins(value);
-                    storage.commit_containment(location.owner, change);
-                    let allocation = storage.allocation_mut(location.owner);
-                    allocation.may_retain_origins |= retains_origins;
-                    let edge = &mut allocation.edges[location.index as usize];
-                    edge.revision = revision;
-                    edge.write = stamp;
-                    edge.value = value;
-                })?;
+                self.mutate(
+                    location.owner,
+                    site,
+                    change.slot_delta(),
+                    budget,
+                    |storage, stamp| {
+                        let retains_origins = storage.retains_origins(value);
+                        storage.commit_containment(location.owner, change);
+                        let allocation = storage.allocation_mut(location.owner);
+                        allocation.may_retain_origins |= retains_origins;
+                        let edge = &mut allocation.edges[location.index as usize];
+                        edge.revision = revision;
+                        edge.write = stamp;
+                        edge.value = value;
+                    },
+                )?;
             }
         }
         Ok(true)
@@ -719,26 +753,28 @@ impl LiveStorage {
         budget: &mut ExecutionBudget,
     ) -> Result<bool, ConstantFoldError> {
         let edge = Edge::new(value);
+        self.check_mutation_slots(1 + usize::from(value.allocation.is_some()), site, budget)?;
         if !self.can_store(allocation, value, budget)? {
             return Ok(false);
         }
-        let edges = &mut self.allocation_mut(allocation).edges;
-        if edges.len() == edges.capacity() {
-            let target = (edges.len() + 1).next_power_of_two();
-            retain::<Edge>(target - edges.capacity(), budget)?;
-            edges.reserve_exact(target - edges.len());
-        }
+        budget.reserve_arena(&mut self.allocation_mut(allocation).edges, 1)?;
         let structure = next_revision(self.allocation(allocation).structure)?;
         let change = self.prepare_containment(allocation, None, value.allocation, budget)?;
-        self.mutate(allocation, site, budget, |storage, stamp| {
-            let retains_origins = storage.retains_origins(edge.value);
-            storage.commit_containment(allocation, change);
-            let collection = storage.allocation_mut(allocation);
-            collection.may_retain_origins |= retains_origins;
-            collection.structure = structure;
-            collection.structural_write = stamp;
-            collection.edges.push(edge);
-        })?;
+        self.mutate(
+            allocation,
+            site,
+            change.slot_delta() + 1,
+            budget,
+            |storage, stamp| {
+                let retains_origins = storage.retains_origins(edge.value);
+                storage.commit_containment(allocation, change);
+                let collection = storage.allocation_mut(allocation);
+                collection.may_retain_origins |= retains_origins;
+                collection.structure = structure;
+                collection.structural_write = stamp;
+                collection.edges.push(edge);
+            },
+        )?;
         Ok(true)
     }
 
@@ -755,18 +791,25 @@ impl LiveStorage {
         let Some(edge) = collection.edges.get(index) else {
             return Ok(None);
         };
+        self.check_mutation_slots(0, site, budget)?;
         let structure = next_revision(collection.structure)?;
         for _ in index + 1..collection.edges.len() {
             budget.step()?;
         }
         let change = self.prepare_containment(allocation, edge.value.allocation, None, budget)?;
-        let removed = self.mutate(allocation, site, budget, |storage, stamp| {
-            storage.commit_containment(allocation, change);
-            let collection = storage.allocation_mut(allocation);
-            collection.structure = structure;
-            collection.structural_write = stamp;
-            collection.edges.remove(index).value
-        })?;
+        let removed = self.mutate(
+            allocation,
+            site,
+            change.slot_delta() - 1,
+            budget,
+            |storage, stamp| {
+                storage.commit_containment(allocation, change);
+                let collection = storage.allocation_mut(allocation);
+                collection.structure = structure;
+                collection.structural_write = stamp;
+                collection.edges.remove(index).value
+            },
+        )?;
         Ok(Some(removed))
     }
 
@@ -788,7 +831,7 @@ impl LiveStorage {
         budget.with_scratch(|budget, scratch| {
             let mut projections = ProjectionWalk {
                 since: Some(after),
-                visited: retained.map(|_| FxHashSet::default()),
+                visited: retained.map(|_| FxHashMap::default()),
                 ..ProjectionWalk::default()
             };
             if let Some(write) =
@@ -841,7 +884,7 @@ impl LiveStorage {
         scratch: &mut usize,
     ) -> Result<Option<Stamp>, ConstantFoldError> {
         let mut pending = Vec::new();
-        let mut visited = FxHashSet::default();
+        let mut visited = FxHashMap::default();
         let mut current = Some(allocation);
         while let Some(allocation) = current {
             for value in self.children(allocation) {
@@ -859,10 +902,10 @@ impl LiveStorage {
                 }
                 if let Some(child) = value.allocation
                     && self.allocation(child).may_retain_origins
-                    && !visited.contains(&child)
+                    && !visited.contains_key(&child)
                 {
-                    budget.charge_scratch(scratch, 4 * std::mem::size_of::<AllocationId>())?;
-                    visited.insert(child);
+                    budget.reserve_table_scratch(&mut visited, scratch)?;
+                    visited.insert(child, ());
                     budget.reserve_scratch(&mut pending, 1, scratch)?;
                     pending.push(child);
                 }
@@ -893,11 +936,11 @@ impl LiveStorage {
         while let Some(id) = projection.take().or_else(|| walk.pending.pop()) {
             budget.step()?;
             if let Some(visited) = &mut walk.visited {
-                if visited.contains(&id) {
+                if visited.contains_key(&id) {
                     continue;
                 }
-                budget.charge_scratch(scratch, 4 * std::mem::size_of::<ProjectionId>())?;
-                visited.insert(id);
+                budget.reserve_table_scratch(visited, scratch)?;
+                visited.insert(id, ());
             }
             let row = &self.projections[id.0.get() as usize - 1];
             let write = if let Some(edge) = self.edge(row.edge) {
@@ -920,7 +963,7 @@ impl LiveStorage {
             {
                 // Projection rows point only backwards. The first fork cannot
                 // revisit the preceding linear path.
-                walk.visited.get_or_insert_with(FxHashSet::default);
+                walk.visited.get_or_insert_with(FxHashMap::default);
                 budget.reserve_scratch(&mut walk.pending, 1, scratch)?;
                 walk.pending.push(origin);
             }
@@ -942,17 +985,16 @@ impl LiveStorage {
         // introduce a cyclic const graph or an unbounded traversal.
         budget.with_scratch(|budget, scratch| {
             let mut pending = Vec::new();
-            let mut visited = FxHashSet::default();
+            let mut visited = FxHashMap::default();
             let mut next = Some(child);
             while let Some(allocation) = next {
                 budget.step()?;
                 if allocation == owner {
                     return Ok(false);
                 }
-                if !visited.contains(&allocation) {
-                    // Allow for the hash table's control bytes and spare buckets.
-                    budget.charge_scratch(scratch, 4 * std::mem::size_of::<AllocationId>())?;
-                    visited.insert(allocation);
+                if !visited.contains_key(&allocation) {
+                    budget.reserve_table_scratch(&mut visited, scratch)?;
+                    visited.insert(allocation, ());
                     for value in self.children(allocation) {
                         budget.step()?;
                         if let Some(child) = value.allocation {
@@ -990,15 +1032,29 @@ impl LiveStorage {
         if let Some(&id) = self.site_ids.get(&site) {
             return Ok(Some(id));
         }
-        retain::<AccessSiteRecord>(1, budget)?;
-        retain::<(AccessSite, SiteId)>(1, budget)?;
         let id = SiteId(nonzero_index(self.sites.len())?);
+        budget.with_arena_values(2, |budget| {
+            budget.reserve_arena(&mut self.sites, 1)?;
+            budget.reserve_arena_table(&mut self.site_ids)
+        })?;
         self.sites.push(AccessSiteRecord {
             source: site,
             last_acquisition: None,
         });
         self.site_ids.insert(site, id);
         Ok(Some(id))
+    }
+
+    /// A write may publish a diagnostic site as well as new edge or containment slots.
+    /// Ensure they all fit before traversing the graph or growing an arena buffer.
+    fn check_mutation_slots(
+        &self,
+        added: usize,
+        site: AccessSite,
+        budget: &ExecutionBudget,
+    ) -> Result<(), ConstantFoldError> {
+        let new_site = site.span.is_some() && !self.site_ids.contains_key(&site);
+        budget.check_arena_values(added + 2 * usize::from(new_site))
     }
 
     fn prepare_stamp(
@@ -1012,29 +1068,12 @@ impl LiveStorage {
         })
     }
 
-    fn add_parent(
-        &mut self,
-        child: AllocationId,
-        parent: AllocationId,
-        budget: &mut ExecutionBudget,
-    ) -> Result<(), ConstantFoldError> {
-        self.reserve_parent(child, budget)?;
-        self.allocation_mut(child).parents.push(parent);
-        Ok(())
-    }
-
     fn reserve_parent(
         &mut self,
         child: AllocationId,
         budget: &mut ExecutionBudget,
     ) -> Result<(), ConstantFoldError> {
-        let parents = &mut self.allocation_mut(child).parents;
-        if parents.len() == parents.capacity() {
-            let target = (parents.len() + 1).next_power_of_two();
-            retain::<AllocationId>(target - parents.capacity(), budget)?;
-            parents.reserve_exact(target - parents.len());
-        }
-        Ok(())
+        budget.reserve_arena(&mut self.allocation_mut(child).parents, 1)
     }
 
     fn prepare_containment(
@@ -1083,20 +1122,21 @@ impl LiveStorage {
         &mut self,
         owner: AllocationId,
         site: AccessSite,
+        slot_delta: isize,
         budget: &mut ExecutionBudget,
         commit: impl FnOnce(&mut Self, Stamp) -> T,
     ) -> Result<T, ConstantFoldError> {
         budget.with_scratch(|budget, scratch| {
             let mut ancestors = Vec::new();
-            let mut visited = FxHashSet::default();
+            let mut visited = FxHashMap::default();
             let mut current = owner;
             let mut cursor = 0;
             loop {
                 for &parent in &self.allocation(current).parents {
                     budget.step()?;
-                    if !visited.contains(&parent) {
-                        budget.charge_scratch(scratch, 4 * std::mem::size_of::<AllocationId>())?;
-                        visited.insert(parent);
+                    if !visited.contains_key(&parent) {
+                        budget.reserve_table_scratch(&mut visited, scratch)?;
+                        visited.insert(parent, ());
                         budget.reserve_scratch(&mut ancestors, 1, scratch)?;
                         ancestors.push(parent);
                     }
@@ -1108,6 +1148,11 @@ impl LiveStorage {
                 cursor += 1;
             }
             let stamp = self.prepare_stamp(site, budget)?;
+            if slot_delta > 0 {
+                budget.retain_arena_values(slot_delta as usize)?;
+            } else {
+                budget.release_arena_values(slot_delta.unsigned_abs());
+            }
             let value = commit(self, stamp);
             self.epoch = stamp.epoch;
             let allocation = self.allocation_mut(owner);
@@ -1137,11 +1182,6 @@ impl LiveStorage {
         }
         allocation.edges.get(location.index as usize)
     }
-}
-
-fn retain<T>(count: usize, budget: &mut ExecutionBudget) -> Result<(), ConstantFoldError> {
-    budget.retain_values(count, budget.span)?;
-    budget.retain_memory_bytes(count.saturating_mul(std::mem::size_of::<T>()), budget.span)
 }
 
 fn index(len: usize) -> Result<u32, InfrastructureFailure> {

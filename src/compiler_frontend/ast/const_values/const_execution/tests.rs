@@ -571,7 +571,6 @@ fn const_copy_releases_scratch_and_preserves_dag_storage() {
         .storage
         .allocate(branch_shape, [first, second].into_iter(), &mut budget)
         .expect("branch allocation");
-    let descendant_bytes = budget.retained_memory_bytes();
     let descendant_values = budget.retained_values;
     let mut occurrence = branch;
     occurrence.shape = occurrence_shape;
@@ -580,7 +579,6 @@ fn const_copy_releases_scratch_and_preserves_dag_storage() {
         .allocate(root_shape, [branch, occurrence].into_iter(), &mut budget)
         .expect("root allocation");
     root.permission = Permission::ReadOnly;
-    let graph_bytes = budget.retained_memory_bytes();
     let graph_values = budget.retained_values;
 
     let mut builder = AstExpressionBuilder::new().expect("builder");
@@ -606,9 +604,10 @@ fn const_copy_releases_scratch_and_preserves_dag_storage() {
     let copy = interpreter
         .copy_live_value(root)
         .expect("copy fits exactly");
-    assert_eq!(interpreter.budget.retained_memory_bytes(), 2 * graph_bytes);
+    let backing = interpreter.state.storage.backing_bytes();
+    assert_eq!(interpreter.budget.retained_memory_bytes(), backing);
     assert_eq!(interpreter.budget.retained_values, MAX_RETAINED_VALUES);
-    assert_eq!(meter.borrow().retained_memory_bytes, 2 * graph_bytes);
+    assert_eq!(meter.borrow().retained_memory_bytes, backing);
     assert_eq!(meter.borrow().retained_values, MAX_RETAINED_VALUES);
     assert_ne!(copy.allocation, root.allocation);
     assert_eq!(copy.permission, Permission::Writable);
@@ -629,8 +628,20 @@ fn const_copy_releases_scratch_and_preserves_dag_storage() {
             + buckets
             + 16
     };
-    let retained_bytes = 2 * graph_bytes + descendant_bytes;
-    let retained_values = 2 * graph_values + descendant_values;
+    // Grow the outer allocation vector before measuring the three descendants. Both
+    // their control copy and the refused copy now use spare entries in that vector.
+    interpreter
+        .state
+        .storage
+        .allocate(inner_shape, std::iter::empty(), interpreter.budget)
+        .expect("prepare spare outer arena backing");
+    let before_branch = interpreter.state.storage.backing_bytes();
+    interpreter
+        .copy_live_value(branch)
+        .expect("control subtree copy");
+    let after_branch = interpreter.state.storage.backing_bytes();
+    let retained_bytes = after_branch + (after_branch - before_branch);
+    let retained_values = interpreter.budget.retained_values + descendant_values;
     let limit =
         retained_bytes + 2 * std::mem::size_of::<LiveValue>() + memo_bytes(4) + memo_bytes(8) - 1;
     meter.borrow_mut().limits.max_attempt_memory_bytes = limit;
