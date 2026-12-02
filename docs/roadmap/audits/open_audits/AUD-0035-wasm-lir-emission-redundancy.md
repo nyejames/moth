@@ -334,7 +334,7 @@ AUD-0035-F03.
 
 - State: `candidate`
 - Kind: `redundancy`
-- Verification: confirmed (2026-12, independent verifier) - `Copy` and `Move` share one emitter arm (`emit/instructions.rs:74-79`), no other LIR consumer distinguishes them, and the only producer is the `prefer_move` hint from AUD-0033-F07 (fix together; not a separate root cause).
+- Verification: confirmed (2026-12, independent verifier) - `Copy` and `Move` share one emitter arm (`emit/instructions.rs:74-79`), no other LIR consumer distinguishes them, and the only producer is the `prefer_move` hint from AUD-0033-F07; the LIR variant has a separate owner, so the cross-linked fix is appropriate.
 
 #### Evidence
 

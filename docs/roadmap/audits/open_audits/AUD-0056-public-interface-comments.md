@@ -291,6 +291,6 @@ None.
 
 ## Limitations
 
-- Const-value publication comments are excluded per the brief (`fold_constant_value`, `FoldedValueJoinContext`, folded-default comments in `model.rs:76-85` and `:153-161`, `project_folded_default`). The constant-consumption comment at `direct_projection.rs:300-301` ("Track consumption by store ID") appears to disagree with `fold_constant_value`'s keying by defining path (`:813-814`). It was left to the const branch.
+- Const-value publication comments are excluded per the brief (`fold_constant_value`, `FoldedValueJoinContext`, folded-default comments in `model.rs:76-85` and `:153-161`, `project_folded_default`). The constant-consumption comment at `direct_projection.rs:318-319` ("Track consumption by store ID") appears to disagree with `fold_constant_value`'s keying by defining path (`:811-812`). It was left to the const branch.
 - Coverage is `partial`: `type_projection.rs` (1040-1416), `trait_projection.rs` (330-535), `evidence_projection.rs` (330-440) and `interface_validation.rs` (940-1436) were read for structure, not comment by comment.
 - Static inspection only.
