@@ -49,6 +49,7 @@ Memory documentation was not routed: no finding touches copies, handles or owner
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - a repository-wide grep (excluding audit reports) finds the four helper names only in `errors.rs`, every `__moth_make_error` caller passes `null, null`, and no active plan reinstates error-location propagation.
 
 #### Evidence
 
@@ -97,6 +98,7 @@ AUD-0032-F02 (stale comments describing these helpers).
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed with correction - the existing `error_result_source` use in `core/io.rs` is at line 58, not 155; the duplicate renderings in `numeric.rs:1025-1031`, `maps.rs` (five sites) and the three `casts.rs` cast helpers are as described.
 
 #### Evidence
 
@@ -108,7 +110,7 @@ AUD-0032-F02 (stale comments describing these helpers).
 
 Outside the area, `js_statement.rs:156-160` and `:819-823` format the same call a fifth and sixth way with `{:?}` quoting. That differs from the `"\"{}\""` quoting used inside the area.
 
-`collections.rs:47-51`, `core/io.rs:155` and `core/time.rs:27-28`, `:90` already use `error_result_source`. So the owner exists and is used beside the copies.
+`collections.rs:47-51`, `core/io.rs:58` and `core/time.rs:27-28`, `:90` already use `error_result_source`. So the owner exists and is used beside the copies.
 
 #### Counter-explanation tested
 
@@ -144,6 +146,7 @@ None.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `any()` has one caller (`runtime/mod.rs:213`), every emission in `emit_runtime_numeric_helpers` is gated on its own field, and the six power flags are absent from `any()` but only ever set together with their `*_ops` flag.
 
 #### Evidence
 
@@ -184,6 +187,7 @@ None.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `numeric_scalars()` excludes Dec so Dec conversions bypass `emit_numeric_conversion_helpers`, and `casts.rs:70-101` hand-reproduces `required_helpers` for the two `CheckedNumber*` variants.
 
 #### Evidence
 
@@ -224,16 +228,17 @@ None.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed with correction - corrected the line numbers (`core/mod.rs:64-70` and `:33-40`, `core/io.rs:103` and `:54-67`, `core/random.rs:15-24` and `:26-34`); the duplicated loops and the parallel `TimeJsHelper` type are as described.
 
 #### Evidence
 
-`package_bindings/core/mod.rs:71-77` defines `emit_referenced_core_helpers(&[CoreJsHelper])`, which emits each helper whose name is a referenced runtime function. Only `core/io.rs:200` calls it. The other packages reimplement it:
+`package_bindings/core/mod.rs:64-70` defines `emit_referenced_core_helpers(&[CoreJsHelper])`, which emits each helper whose name is a referenced runtime function. Only `core/io.rs:103` calls it. The other packages reimplement it:
 
 - `core/text.rs:54-60`: `emit_core_text_helpers` is the same loop over `CORE_TEXT_JS_HELPERS`, line for line.
-- `core/random.rs:88-96`: two hand-written `if` blocks over the same names and sources as `CORE_RANDOM_JS_HELPERS` (`random.rs:76-85`), in the reverse order of the inventory array.
-- `core/time.rs:106-109`, `:131-138`: `TimeJsHelper { name: &'static str, source: String }` duplicates `CoreJsHelper { name, source: &'static str }`. `core_javascript_helpers` converts it back into `CoreJsHelper` with `helper.source.as_str()` (`core/mod.rs:40-47`), and `emit_core_time_helpers` repeats the loop because the slice type differs.
+- `core/random.rs:26-34`: two hand-written `if` blocks over the same names and sources as `CORE_RANDOM_JS_HELPERS` (`random.rs:15-24`), in the reverse order of the inventory array.
+- `core/time.rs:106-109`, `:131-138`: `TimeJsHelper { name: &'static str, source: String }` duplicates `CoreJsHelper { name, source: &'static str }`. `core_javascript_helpers` converts it back into `CoreJsHelper` with `helper.source.as_str()` (`core/mod.rs:33-40`), and `emit_core_time_helpers` repeats the loop because the slice type differs.
 
-`core/io.rs:152-165` shows the existing pattern that makes `TimeJsHelper` unnecessary. A `LazyLock<String>` produces a `&'static str` that fits `CoreJsHelper` directly.
+`core/io.rs:54-67` shows the existing pattern that makes `TimeJsHelper` unnecessary. A `LazyLock<String>` produces a `&'static str` that fits `CoreJsHelper` directly.
 
 #### Counter-explanation tested
 
@@ -268,6 +273,7 @@ None.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `__moth_number_parse_error` (`casts.rs:275-280`) and the `invalidFormat`/`outOfRange` closures in `__moth_cast_int` and `__moth_cast_float` build the identical message text.
 
 #### Evidence
 
@@ -312,6 +318,7 @@ AUD-0031-F02 (same error-construction family, independent fix).
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the five collection locals and the map `length_value` are constant text interpolated into otherwise literal templates; impact is low, as the report states.
 
 #### Evidence
 
@@ -366,3 +373,11 @@ None.
 - History before `c4621818` is squashed, so F01 and F07 could not be tied to the commit that removed their callers or variants.
 - Caller files outside the area (`js_statement.rs`, `emitter.rs` and others) were read only to establish callers. Duplication located there (the `js_statement.rs` error-carrier copies in F02) is noted for the `backends.js.lowering` owner and not claimed as coverage.
 - No performance claim is made for any finding.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened every cited location in `runtime/{errors,mod,numeric,casts,maps,collections,places}.rs`, `package_bindings/core/{mod,io,random,text,time}.rs`, `numeric_carrier.rs`, `compiler_frontend/builtins/casts/evidence.rs` and the lowering-side `js_statement.rs` copies; grepped the whole repository (excluding audit reports) for each `__moth_*` helper and `__moth_location`; checked the `Error` progress row, bug reports, open findings and active plans.
+- Result: 5 confirmed (F01, F03, F04, F06, F07), 2 confirmed with correction (F02, F05: line numbers in `package_bindings/core`), 0 rejected.
+- Additional correction not tied to a finding: several `core/io.rs` line numbers under `Checked and clean` are also off (the `__moth_value_to_string` caller is `IO_WRITE_JS` at `core/io.rs:16`, and `INPUT_HELPER_NAMES` is at `core/io.rs:69-85`); the file has 116 lines.
+- Limitation: static verification only. No builds, tests or generated-JS comparisons were run.
