@@ -244,22 +244,10 @@ impl<'a> OrderedFormalAbi<'a> {
             types,
             self.parameter_count(),
             |index| self.parameter(index),
-            |error, slot| {
-                let returns = self.returns?;
-                if error {
-                    (slot == 0).then_some(())?;
-                    returns.error()
-                } else {
-                    returns.success().get(slot).copied()
-                }
-            },
+            self.returns,
             |ty| project_type_id_to_canonical_identity(ty, types, projection).ok(),
         );
-        if let Some(facts) = summary.return_alias.facts() {
-            facts.validate_layout_after_shape(&layout)
-        } else {
-            descriptor.validate_ordered_layout(&layout)
-        }
+        descriptor.validate_ordered_layout(&layout)
     }
 }
 

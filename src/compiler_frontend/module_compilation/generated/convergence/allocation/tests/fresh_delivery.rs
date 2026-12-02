@@ -490,15 +490,14 @@ fn known_fresh_row_checks_receiver_destination_layout() {
     let foreign = Arc::new((*valid).clone());
     let mut stale = facts.clone();
     stale.success = ordered(&foreign);
-    assert_eq!(stale.success.factors().len(), 1);
-    assert!(
-        CallAllocationAdmission::new_with_ordered(
-            &parameters,
-            Some(&stale),
-            OUTCOME,
-            Some(&valid),
-        )
-        .is_err()
+    assert_eq!(facts, stale);
+    let error =
+        CallAllocationAdmission::new_with_ordered(&parameters, Some(&stale), OUTCOME, Some(&valid))
+            .err()
+            .expect("equal facts do not confer ordered authority");
+    assert_eq!(
+        error.message.as_ref(),
+        "public call summary allocation facts: foreign or stale ordered typed call authority",
     );
 }
 

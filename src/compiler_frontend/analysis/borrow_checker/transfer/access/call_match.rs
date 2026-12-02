@@ -2110,6 +2110,21 @@ fn guard_presentation_with_predecessors<'a, I: MatchInput>(
     // Reuse projection and observation feasibility for an observed holder
     // directly; a pairwise equality basis is unnecessary.
     let mut named_ancestry = SmallSet::Empty;
+    fn add_named_ancestors(
+        congruence: &ProjectionCongruence,
+        port: typed::PortId,
+        named_ancestry: &mut SmallSet<typed::PortId>,
+        add_domain: &mut impl FnMut(IdentityPort) -> Result<bool, InfrastructureFailure>,
+    ) -> Result<(), InfrastructureFailure> {
+        let mut result = Ok(());
+        congruence.visit_ancestry(port, |kind, ancestor| {
+            if kind == IdentityKind::Allocation && result.is_ok() {
+                named_ancestry.insert(ancestor);
+                result = add_domain((kind, ancestor)).map(drop);
+            }
+        });
+        result
+    }
     for &(key, _) in fixed {
         add_domain(key)?;
         if key.0 == IdentityKind::Allocation
@@ -2121,28 +2136,24 @@ fn guard_presentation_with_predecessors<'a, I: MatchInput>(
             // choices. If narrowed, their ordinary allocation conditions
             // also restrict the physical predecessor before publication.
             named_ancestry.insert(key.1);
-            let mut added = Ok(());
-            input.congruence().visit_ancestry(key.1, |kind, port| {
-                if kind == IdentityKind::Allocation && added.is_ok() {
-                    named_ancestry.insert(port);
-                    added = add_domain((kind, port)).map(drop);
-                }
-            });
-            added?;
+            add_named_ancestors(
+                input.congruence(),
+                key.1,
+                &mut named_ancestry,
+                &mut add_domain,
+            )?;
         }
     }
     let mut partial_holders = SmallSet::Empty;
     if let Some((named, _)) = &predecessors {
         for &port in named.partial_writes {
             named_ancestry.insert(port);
-            let mut ancestors = Ok(());
-            input.congruence().visit_ancestry(port, |kind, ancestor| {
-                if kind == IdentityKind::Allocation && ancestors.is_ok() {
-                    named_ancestry.insert(ancestor);
-                    ancestors = add_domain((kind, ancestor)).map(drop);
-                }
-            });
-            ancestors?;
+            add_named_ancestors(
+                input.congruence(),
+                port,
+                &mut named_ancestry,
+                &mut add_domain,
+            )?;
             let added = add_domain((IdentityKind::Allocation, port))?;
             partial_holders.insert((port, added));
         }
