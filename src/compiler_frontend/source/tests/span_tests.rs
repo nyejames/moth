@@ -1,6 +1,6 @@
 use super::{
-    ExtendedSpanBuilder, LocalSpan, SourceDatabase, SourceDatabaseBuilder, SourceId,
-    SpanCapacityReason,
+    ExtendedSpanBuilder, FrozenIdentityContext, LocalSpan, SourceDatabase, SourceDatabaseBuilder,
+    SourceId, SpanCapacityReason, SpanResolutionSources,
     span::{SourceSpan, SpanJoinError, span_within},
 };
 
@@ -1187,5 +1187,74 @@ fn span_containment_requires_one_source_even_at_identical_offsets() {
         super::span::inline_span_within(inner, foreign_start, foreign_end),
         Some(false),
         "the database-free helper applies the same source identity check"
+    );
+}
+
+#[test]
+fn donor_span_containment_uses_only_the_declaring_source_domain() {
+    fn source_with_long_token(
+        path: &Path,
+        token_start: u32,
+        strings: &mut StringTable,
+    ) -> (SourceDatabase, SourceSpan) {
+        let mut database = SourceDatabase::build([path], path, None, strings)
+            .expect("the source boundary should build");
+        let source = database
+            .get_by_canonical_path(path)
+            .expect("the source should be registered")
+            .id;
+        let mut text = " ".repeat(6202);
+        text.replace_range(2000..2001, "{");
+        text.replace_range(4000..4001, "}");
+        text.replace_range(
+            token_start as usize..token_start as usize + 1200,
+            &"x".repeat(1200),
+        );
+        text.replace_range(6201..6202, "}");
+        database
+            .retain_text(source, text)
+            .expect("the source snapshot should retain");
+
+        let mut sources = SourceDatabaseBuilder::new(database);
+        let mut builder = sources.split().1.take_span_builder(source);
+        let token = SourceSpan::new(
+            source,
+            LocalSpan::exact(token_start, 1200, &mut builder).expect("long token span"),
+        );
+        sources.retain_span_builder(source, builder);
+        sources.finish_source(source).expect("finish the producer");
+        sources
+            .assemble_finalized_tables()
+            .expect("install the span table");
+        (sources.finish().expect("finish the domain"), token)
+    }
+
+    let donor_path = Path::new("/dependency/declaration.moth");
+    let live_path = Path::new("/project/consumer.moth");
+    let mut donor_strings = StringTable::new();
+    let mut live_strings = StringTable::new();
+    let (donor, donor_token) = source_with_long_token(donor_path, 5000, &mut donor_strings);
+    let (live, live_token) = source_with_long_token(live_path, 2200, &mut live_strings);
+    assert_eq!(
+        donor_token, live_token,
+        "separate domains reuse compact span words"
+    );
+
+    let source = donor_token.source();
+    let mut builder = ExtendedSpanBuilder::new();
+    let start = SourceSpan::new(source, LocalSpan::exact(2000, 1, &mut builder).unwrap());
+    let end = SourceSpan::new(source, LocalSpan::exact(4000, 1, &mut builder).unwrap());
+    let wide_end = SourceSpan::new(source, LocalSpan::exact(6201, 1, &mut builder).unwrap());
+    let donor = FrozenIdentityContext::from_parts(donor_strings, donor);
+    let live_sources = SpanResolutionSources::new(Some(&live), None);
+    let donor_sources = SpanResolutionSources::new(Some(&live), Some(&donor));
+    let fixture_sources = SpanResolutionSources::empty();
+    assert!(live_sources.span_within(live_token, start, end));
+    assert!(donor_sources.span_within(donor_token, start, wide_end));
+    assert!(fixture_sources.span_within(start, start, end));
+    assert!(!fixture_sources.span_within(donor_token, start, wide_end));
+    assert!(
+        !donor_sources.span_within(donor_token, start, end),
+        "the requester token cannot turn a donor-domain miss into a hit",
     );
 }

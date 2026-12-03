@@ -223,12 +223,12 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: `AGENTS.md` and `testing.mtf` place focused tests in the module's test directory.
 - Investigate: move these with a Tests audit rather than case by case.
 
-### `SpanResolutionSources::span_within` may answer from the wrong identity domain
+### Cold generic span checks can run before their source owner is available
 
-- Found: 2026-12 audit sweep (AUD-0049 lead). Unverified correctness suspicion.
-- Where: `src/compiler_frontend/source/span.rs:281-298`, used by `hir/constraint_facts/analysis.rs` and `hir/hir_builder/metadata.rs`.
-- Observed: after the frozen donor domain answers `false`, the same `SourceId` is re-resolved against the live build database and then inline. Source IDs are unique only within one domain, and the `bool` cannot distinguish "owned and not within" from "not owned", so a donor span could be judged against a different file.
-- Investigate: build a sidecar donor span whose `SourceId` collides with a different live source and check whether evidence is wrongly discarded.
+- Found: follow-up to AUD-0049 during the installed-donor span fix. Confirmed by source trace.
+- Where: `generate_hir_with_owner` in `src/compiler_frontend/pipeline.rs` and `ConstraintUniverse::verify` in `src/compiler_frontend/hir/constraint_verification.rs`. The declaring handle can be uninstalled during a cold cross-package build. Stage 0 also assembles final extended-span tables after base semantic compilation.
+- Observed by trace: both callers reduce an uninstalled declaring handle to an absent context, then use the requester's source database. The requester's compact IDs cannot identify the donor's source. A live database can also own a source slot before its extended rows are available.
+- Investigate: supply the exact declaring source resolver and its extended span tables when HIR and constraint checks consume them. Add a cold cross-package control with donor-authored extended spans. The loaded-donor regression proves the resolver honours an owner once supplied.
 
 ### Test-only source helpers are kept alive with lint suppressions
 

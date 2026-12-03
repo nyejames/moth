@@ -276,18 +276,16 @@ impl<'a> SpanResolutionSources<'a> {
 
     /// Whether the authored range covering `start..=end` contains `inner`.
     ///
-    /// Tries the donor domain first, then the live build database, then inline resolution. A
-    /// miss in every owner means the evidence cannot be proven inactive and is therefore kept.
+    /// A supplied frozen declaring domain owns the spans. The same numeric source ID can name an
+    /// unrelated source in the live build database.
     pub(crate) fn span_within(
         &self,
         inner: SourceSpan,
         start: SourceSpan,
         end: SourceSpan,
     ) -> bool {
-        if let Some(frozen) = self.frozen
-            && span_within(inner, start, end, frozen)
-        {
-            return true;
+        if let Some(frozen) = self.frozen {
+            return span_within(inner, start, end, frozen);
         }
         if let Some(live) = self.live
             && span_within(inner, start, end, live)
