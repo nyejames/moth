@@ -375,6 +375,7 @@ fn projected_field_is_slot_insert_helper(
 
 fn projected_field_facts(
     field: ProjectedField,
+    receiver_is_const_record: bool,
     expression_builder: &AstExpressionBuilder,
     const_values: &ConstValueStore,
 ) -> Result<ConstRecordFieldFacts, ExpressionParseError> {
@@ -395,7 +396,11 @@ fn projected_field_facts(
             })?;
             Ok(ConstRecordFieldFacts {
                 type_id: metadata.type_id,
-                is_const_record: metadata.const_record_state == ConstRecordState::ConstRecord,
+                // Imported nominal children can have ordinary stored metadata. The exact record
+                // payload still remains compile-time-only when selected from a const record.
+                is_const_record: metadata.const_record_state == ConstRecordState::ConstRecord
+                    || (receiver_is_const_record
+                        && matches!(const_values.payload(id), Some(ConstValuePayload::Record(_)))),
             })
         }
     }
@@ -527,7 +532,12 @@ fn resolve_field_member(
     {
         insert_use.validate(scope, member_span)?;
         if insert_use == StoredInsertUse::TemplateHead {
-            let facts = projected_field_facts(field, expression_builder, const_values)?;
+            let facts = projected_field_facts(
+                field,
+                receiver_is_const_record,
+                expression_builder,
+                const_values,
+            )?;
             let expression = field.materialise(expression_builder, const_values, member_span)?;
             return Ok(Some(resolved_projected_field(
                 field_name,
@@ -540,7 +550,14 @@ fn resolve_field_member(
         }
     }
     let projected_facts = projected_field
-        .map(|field| projected_field_facts(field, expression_builder, const_values))
+        .map(|field| {
+            projected_field_facts(
+                field,
+                receiver_is_const_record,
+                expression_builder,
+                const_values,
+            )
+        })
         .transpose()?;
     let const_inline_value = if let Some(template_ir_store) = template_ir_store {
         let candidate = projected_field.or_else(|| {
@@ -620,7 +637,14 @@ fn resolve_field_member(
     );
 
     let field_value_is_const_record = const_field_value
-        .map(|field| projected_field_facts(field, expression_builder, const_values))
+        .map(|field| {
+            projected_field_facts(
+                field,
+                receiver_is_const_record,
+                expression_builder,
+                const_values,
+            )
+        })
         .transpose()?
         .is_some_and(|facts| facts.is_const_record);
     let field_type_is_struct = matches!(

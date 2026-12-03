@@ -51,7 +51,11 @@ use crate::compiler_frontend::value_mode::ValueMode;
 ///      default value that the language has not selected.
 pub(super) enum ParsedCopyPlace {
     /// A ready place payload with its concrete type.
-    Ready { place: PlaceId, type_id: TypeId },
+    Ready {
+        place: PlaceId,
+        type_id: TypeId,
+        is_const_record: bool,
+    },
     /// A pending numeric binding reference whose copy completes at the body root.
     PendingNumeric {
         binding: NumericBindingId,
@@ -357,6 +361,7 @@ pub(super) fn parse_copy_place_expression(
                 let copied_view = expression_builder.view_owned(copied_expression)?;
                 let type_id = copied_view.require_single(ValueReceiverContext::ReceiverBase)?;
                 let copied_span = copied_view.span();
+                let is_const_record = copied_view.is_const_record_value();
                 let Some(place) =
                     place_expression_from_expression(expression_builder, copied_expression)?
                 else {
@@ -367,7 +372,11 @@ pub(super) fn parse_copy_place_expression(
                     .into());
                 };
 
-                Ok(ParsedCopyPlace::Ready { place, type_id })
+                Ok(ParsedCopyPlace::Ready {
+                    place,
+                    type_id,
+                    is_const_record,
+                })
             }
         }
 

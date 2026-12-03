@@ -301,7 +301,7 @@ template comment, valid only as a template-body child. Presentation-only roles c
             [: Supported]
             [$md: Broad constant, dependency sorting, template, numeric, const-record, external constant, config and diagnostic coverage. @https://github.com/nyejames/moth/tree/main/tests/cases/numeric_module_constants_generic_identity_runtime (numeric_module_constants_generic_identity_runtime) covers imported exact identities. Constant inference boundary fixtures reject later retyping.]
             [: Frontend]
-            [$md: Constants fully fold and resolve numeric types at their declaration boundary. Later runtime receivers cannot retype them. Numeric folding retains exact types and configuration provenance and diagnoses known failures at the authored operation. Const records remain compile-time field groups, with exported and imported folded records supported. Anonymous const records use named-only entries and permit nested folded records without declaring constructable types. See @../constants (Constants).]
+            [$md: Constants fully fold and resolve numeric types at their declaration boundary. Later runtime receivers cannot retype them. Numeric folding retains exact types and configuration provenance and diagnoses known failures at the authored operation. Const records remain compile-time field groups, with exported and imported folded records supported. An explicit `copy` of an eligible field materialises the selected value independently. Whole const records remain unavailable as runtime values. Anonymous const records use named-only entries and permit nested folded records without declaring constructable types. See @../constants (Constants).]
         ]
 
         [data:

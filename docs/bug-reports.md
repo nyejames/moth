@@ -6,12 +6,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### Copying a projected constant record field reaches HIR as a record place
-
-- Found: stored insert remediation review, 2026-12. Confirmed on the baseline compiler with `moth check`.
-- Observed: with `record #= (portable = "portable")`, `return copy record.portable` in a `String` function reports `MOTH-INFRA-0001` with the cause `const record value does not carry a struct type`. The same field is otherwise readable as a folded value.
-- Investigate: use the folded projection for the explicit copy receiver without making const records runtime places.
-
 ### An empty folded template conditional can lose its project dependency
 
 - Found: stored insert remediation review, 2026-12. Confirmed on the baseline compiler with a dummy project field.

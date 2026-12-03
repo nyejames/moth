@@ -12966,6 +12966,41 @@ contract = "language.constants.const_record_not_runtime_value_rejected"
 role = "boundary"
 
 [[case]]
+id = "const_record_projected_copy_anonymous_rejected"
+path = "const_record_projected_copy_anonymous_rejected"
+tags = ["integration", "constants", "const-records", "diagnostics"]
+contract = "language.constants.const_record_not_runtime_value_rejected"
+role = "boundary"
+
+[[case]]
+id = "const_record_projected_copy_nominal_rejected"
+path = "const_record_projected_copy_nominal_rejected"
+tags = ["integration", "constants", "const-records", "diagnostics"]
+contract = "language.constants.const_record_not_runtime_value_rejected"
+role = "boundary"
+
+[[case]]
+id = "const_record_imported_generic_copy_rejected"
+path = "const_record_imported_generic_copy_rejected"
+tags = ["integration", "constants", "const-records", "diagnostics"]
+contract = "language.constants.const_record_not_runtime_value_rejected"
+role = "boundary"
+
+[[case]]
+id = "const_record_imported_nominal_copy_rejected"
+path = "const_record_imported_nominal_copy_rejected"
+tags = ["integration", "constants", "const-records", "diagnostics"]
+contract = "language.constants.const_record_not_runtime_value_rejected"
+role = "boundary"
+
+[[case]]
+id = "const_record_whole_copy_rejected"
+path = "const_record_whole_copy_rejected"
+tags = ["integration", "constants", "const-records", "diagnostics"]
+contract = "language.constants.const_record_not_runtime_value_rejected"
+role = "boundary"
+
+[[case]]
 id = "web_canvas_namespace_binding"
 path = "web_canvas_namespace_binding"
 tags = ["integration", "external-imports", "web-canvas", "positive", "js-backend"]
