@@ -46,6 +46,7 @@ Caller evidence read but not audited: `src/compiler_frontend/module_compilation/
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the free-origin kind check, runtime-body skip and `ConcreteLocal` selection for functions and receiver methods are written in `local_finalization.rs:78-243`, `interface_validation.rs:796-903` and `interface_closure.rs:911-945`, all on the `service.rs:1033-1044` path. `summaries_by_origin` is only inserted after a successful `expected_origins.insert` of the same origin (`local_finalization.rs:253`), so the branch at `311-321` cannot fire.
 
 #### Evidence
 
@@ -89,6 +90,7 @@ AUD-0055-F02 (same pattern for type-identity walks).
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `visit_declaration_type_identities` (`interface_validation.rs:1473-1551`) and `enqueue_declaration_dependencies` with its helpers (`interface_closure.rs:447-593`) walk the same per-category type identities. Closure adds only trait and generic-bound enqueueing, and the `SourceNominal`/`GenericInstance` selection repeats at `565-583` and `952-970`.
 
 #### Evidence
 
@@ -129,6 +131,7 @@ AUD-0055-F01. Consumers outside this area (`ast/module_ast/environment/builder/i
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed with correction - the three root joins (`type_projection.rs:387-473`, `receiver_projection.rs:123-160`, `direct_projection.rs:478-741`) exist as described, and copy 2 never checks leftovers. The structural-module filter is written against different operands (`module_origin` in copy 2, `binding.exporting_module()` in copies 1 and 3), so the counter-explanation now says that the copies agree only because draft bindings are all exported by this module.
 
 #### Evidence
 
@@ -142,7 +145,7 @@ The seed's `generic_template` flag (`receiver_projection.rs:151`, from `generic_
 
 #### Counter-explanation tested
 
-The callable seed table is consumed by HIR origin seeding and generic metadata (`validated_generic_template_metadata.rs:49-66`), so it needs function roots before declaration projection. That justifies computing seeds first, not a second independent join: the declaration projection could consume the root each seed already matched, or one join could produce `(binding, root)` pairs for all three steps. The filter and dedup rules are identical across copies and have no distinct failure contract.
+The callable seed table is consumed by HIR origin seeding and generic metadata (`validated_generic_template_metadata.rs:49-66`), so it needs function roots before declaration projection. That justifies computing seeds first, not a second independent join: the declaration projection could consume the root each seed already matched, or one join could produce `(binding, root)` pairs for all three steps. The dedup rule is identical across copies and has no distinct failure contract. The structural-module filter is written against `binding.exporting_module()` in copies 1 and 3 but against the seed's `module_origin` in copy 2. These agree only because every draft export binding is exported by this module, which a single join would make explicit.
 
 #### Violated contract or cost
 
@@ -172,6 +175,7 @@ AUD-0055-F04.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the parameter-slot closure and return-contract call are textually identical at `type_projection.rs:888-917` and `receiver_projection.rs:357-392`. `receiver_methods_for_origin` (`direct_projection.rs:785-794`) and `receiver_method_semantics_from_seed` (`receiver_projection.rs:471-494`) look up the same signature twice and clone three vectors, and the two category enums (`model.rs:320-327`, `354-360`) have the same shape.
 
 #### Evidence
 
@@ -211,6 +215,7 @@ AUD-0055-F03.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `reexport_declaration_origin` (`export_projection.rs:1088-1131`) and `free_export_declaration_origin` (`1140-1193`) share identical per-kind arms, the Struct/Choice category mapping recurs at `450-454` and `544-548`, and the nominal and trait origin index builders (`518-581`, `591-640`) are parallel header passes called back to back only at `service.rs:525-546`.
 
 #### Evidence
 
@@ -246,10 +251,11 @@ Export-projection and trait-projection tests, plus project cases that re-export 
 
 None.
 
-### AUD-0055-F06: Closure repeats provider-row resolution six times and keeps a dead provider dedup
+### AUD-0055-F06: Closure repeats provider-row resolution seven times and keeps a dead provider dedup
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed with correction - there are seven resolution sites, not six: four direct-or-provider resolutions (`declaration_at`, `summary_at`, `evidence_at`, the `authority` closure at `329-336`) and three provider-only lookups in `materialize`. The title now says seven. `register` (`dependency_bindings.rs:189-226`) is the only `interfaces` writer and pushes only for a new origin, so `dedup_by` at `interface_closure.rs:75` never removes anything.
 
 #### Evidence
 
@@ -288,6 +294,7 @@ AUD-0056-F04.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - roots are keyed by defining-name component (`trait_projection.rs:131-152`). A fallback hit under the public alias selects a root whose origin names a different defining name, so the origin check at `225-235` always fails. `public_source_nominal_type_origins` and `external_registry` are stored only to rebuild the resolver at `254-262`, which the builder already built at `direct_projection.rs:213-216`.
 
 #### Evidence
 
@@ -327,6 +334,7 @@ AUD-0055-F03.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `PublicEvidenceOwnership` has a single variant. Its only production write is `evidence_projection.rs:557`, and repository-wide search finds no production reader, only the enum, the field, the `mod.rs` re-export and test fixtures. No design document mentions the classification.
 
 #### Evidence
 
@@ -364,6 +372,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the duplicate-checked `declarations_by_origin` construction with `validate_declaration_category` is identical at `interface_validation.rs:56-68` and `192-202`, and the unresolved-`ExternalOpaque` closure is repeated at `103-123` and `125-146` with only the message prefix differing.
 
 #### Evidence
 
@@ -414,3 +423,10 @@ AUD-0055-F02.
 - Const-value publication specifics are excluded per the sweep brief: `fold_constant_value` and `FoldedValueJoinContext` in `direct_projection.rs`, `project_folded_default` and `project_defaults_provenance` in `type_projection.rs`, and folded-value conversion. Findings that pass through folded defaults (F02 and F04) concern only the shared walks and mappings, not const handling.
 - `interface_validation.rs:940-1436` (typed call-path layout adapter for summary validation) and the trait-requirement and evidence-mapping internals of `trait_projection.rs` and `evidence_projection.rs` were read for structure, not line by line.
 - No build or test runs. Dead-path claims (F06 dedup, F07 fallback, F08 field) rest on type-level reasoning and repository-wide search.
+
+## Verification
+
+- Date: 2026-12-03, independent verifier, at the current tree (production code unchanged from `4d054da6`).
+- Re-checked: every cited location for F01-F09 in `local_finalization.rs`, `interface_validation.rs`, `interface_closure.rs`, `dependency_bindings.rs`, `direct_projection.rs`, `receiver_projection.rs`, `type_projection.rs`, `trait_projection.rs`, `export_projection.rs`, `evidence_projection.rs` and `model.rs`, plus the service call sites. Production readers and writers of `PublicEvidenceOwnership`, `interfaces` and the origin-index builders were re-grepped across `src`. No finding falls inside the const-publication or syntax-migration exclusions: export projection consumes `HeaderKind` but does not parse.
+- Result: 7 confirmed, 2 corrected (F03 filter operands, F06 site count), 0 rejected.
+- Limitation: static verification only. Dead-path claims (F01 duplicate-summary branch, F06 dedup, F07 fallback, F08 field) rest on type-level reasoning and search, not on coverage or test runs.

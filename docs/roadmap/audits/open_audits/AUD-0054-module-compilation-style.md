@@ -52,6 +52,7 @@ Context read but not audited: `public_interface/direct_projection.rs` (draft bui
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed (2026-12, independent verifier) - `run_semantic_stages` spans `service.rs:386-1153`, the landmarks are `// 1.` (447), `// 2.` (464), `// 3.` (548), `// 4b.` (757) and `// 6.` (879) with no 4, 5 or 7, and the banner is at `1089-1091`.
 
 #### Evidence
 
@@ -109,6 +110,7 @@ AUD-0053-F01, AUD-0053-F03, AUD-0053-F07.
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed (2026-12, independent verifier) - `Arc`, `FxHashMap` and `PathId` are imported (`service.rs:74`, `81`, `86`) yet spelled in full at `540`, `565` and `1223-1228`. The other cited inline paths (`784`, `793`, `973`, `1027`, `1129`, `materialisation.rs:465`, `constraint_convergence.rs:358`) are present and none is feature-gated.
 
 #### Evidence
 
@@ -151,6 +153,7 @@ AUD-0053-F07 (the `build_ast_with_registered_types` signature carrying the longe
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed (2026-12, independent verifier) - `build_sidecar_nodes`, `build_reverse_edges` and `run_worklist` take `&mut GeneratedFunctionTransaction` and call `sidecar_mut` (`186`, `251`, `288`) only to read HIR and reports. Only `write_back_sidecar_summaries` (`402`) mutates, and the read-only `sidecar` accessor documented at `transaction.rs:264-269` is already used by `constraint_verification.rs:307`, `323`.
 
 #### Evidence
 
@@ -190,10 +193,11 @@ AUD-0053-F06, AUD-0054-F04.
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed with correction - the inline module at `constraint_convergence.rs:489-774` holds four fixture helpers and two tests, not two fixtures. Its tests call only `converge_constraint_summaries`, and it is the only inline `mod tests {` in `module_compilation`.
 
 #### Evidence
 
-`generated/constraint_convergence.rs:489-774` is an inline `#[cfg(test)] mod tests { ... }` holding two HIR-construction fixtures and two tests. It's the only inline test module in `module_compilation`. Every other file in the area wires tests through `#[cfg(test)] #[path = "tests/<name>.rs"] mod tests;`, for example `generated/transaction.rs:473-475`, `generated/never_proofs.rs:140-142` and `generated/provider_materialisations.rs:359-361`. The area already has `generated/tests/constraint_summary_tests.rs` for end-to-end coverage of the same pass.
+`generated/constraint_convergence.rs:489-774` is an inline `#[cfg(test)] mod tests { ... }` holding four fixture helpers (`provider_origin`, `literal_expression`, `summary_with_bits`, `dead_handler_module`) and two tests. It's the only inline test module in `module_compilation`. Every other file in the area wires tests through `#[cfg(test)] #[path = "tests/<name>.rs"] mod tests;`, for example `generated/transaction.rs:473-475`, `generated/never_proofs.rs:140-142` and `generated/provider_materialisations.rs:359-361`. The area already has `generated/tests/constraint_summary_tests.rs` for end-to-end coverage of the same pass.
 
 #### Counter-explanation tested
 
@@ -227,6 +231,7 @@ AUD-0054-F03.
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed (2026-12, independent verifier) - `service.rs:415-442` collects into `Result<Vec<_>, PreparedFailure>` while the only `Err` producer is a diverging `compiler_bug!`. The block reads only `candidate_source_ids`, the source database and the string table, not header syntax, and its sole consumer is at `1109`.
 
 #### Evidence
 
@@ -264,6 +269,7 @@ AUD-0054-F01.
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed (2026-12, independent verifier) - `preparation_anchor_path<'a>(&self, source_files: &'a SourceDatabase) -> Result<&'a Path, _>` borrows only the database (`prepared.rs:144-161`), so the `.to_path_buf()` / `.as_path()` pair at `service.rs:121-124` and `249-252` is unnecessary. This overlaps AUD-0053-F01 by explicit cross-link.
 
 #### Evidence
 
@@ -329,3 +335,10 @@ AUD-0053-F01.
 - **Already covered:** the numeric-proof invocation sites were covered by AUD-0025.
 - **Tests:** test files were read only as caller evidence, except for the placement of the inline module in F04.
 - **No execution:** no builds, `rustfmt` or `clippy` runs.
+
+## Verification
+
+- Date: 2026-12-03, independent verifier, at the current tree (production code unchanged from `4d054da6`).
+- Re-checked: every cited location for F01-F06 in `service.rs`, `prepared.rs`, `generated/{constraint_convergence,transaction,materialisation}.rs` and `hir/constraint_verification.rs`, the `#[path]` test wiring of sibling files, and the import blocks. Exclusions (generated `convergence*`, BC-06 borrow wrappers, const publication) do not cover any finding.
+- Result: 5 confirmed, 1 corrected (F04 fixture count), 0 rejected.
+- Limitation: static verification only. No builds, `rustfmt`, `clippy` or tests were run.

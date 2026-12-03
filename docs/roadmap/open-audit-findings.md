@@ -44,18 +44,6 @@ Unresolved **formal audit** findings only. The evidence and triage decision live
 - [AUD-0062: Style - `build.stage0.compilation`](./audits/open_audits/AUD-0062-stage0-compilation-style.md)
 - [AUD-0063: Redundancy - `crates.lappet`](./audits/open_audits/AUD-0063-lappet-redundancy.md)
 - [AUD-0064: Style - `crates.lappet`](./audits/open_audits/AUD-0064-lappet-style.md)
-- [AUD-0065: Redundancy - `builder_surface`](./audits/open_audits/AUD-0065-builder-surface-redundancy.md)
-- [AUD-0066: Comments - `builder_surface`](./audits/open_audits/AUD-0066-builder-surface-comments.md)
-- [AUD-0067: Redundancy - `timing`](./audits/open_audits/AUD-0067-timing-redundancy.md)
-- [AUD-0068: Comments - `timing`](./audits/open_audits/AUD-0068-timing-comments.md)
-- [AUD-0069: Redundancy - `crates.moth_cli`](./audits/open_audits/AUD-0069-moth-cli-redundancy.md)
-- [AUD-0070: Style - `crates.moth_cli`](./audits/open_audits/AUD-0070-moth-cli-style.md)
-- [AUD-0071: Redundancy - `tests.harness`](./audits/open_audits/AUD-0071-test-harness-redundancy.md)
-- [AUD-0072: Style - `tests.harness`](./audits/open_audits/AUD-0072-test-harness-style.md)
-- [AUD-0073: Redundancy - `xtask.benchmarks`](./audits/open_audits/AUD-0073-xtask-benchmarks-redundancy.md)
-- [AUD-0074: Style - `xtask.benchmarks`](./audits/open_audits/AUD-0074-xtask-benchmarks-style.md)
-- [AUD-0075: Redundancy - `projects.html_project.external_js`](./audits/open_audits/AUD-0075-html-external-js-redundancy.md)
-- [AUD-0076: Comments - `projects.html_project.external_js`](./audits/open_audits/AUD-0076-html-external-js-comments.md)
 
 ## Candidate findings
 

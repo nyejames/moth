@@ -65,6 +65,7 @@ Context read but not audited (caller, producer or owner evidence):
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `service.rs:112-187` and `239-308` repeat the same anchor/entry resolution, payload destructure, `validate()`, origin lookup, `CompilerFrontend::new` and `SemanticStageInputs` literal; `preparation_anchor_path` returns `&'a Path` tied to `source_files` (`prepared.rs:144-161`), so the clone is not required.
 
 #### Evidence
 
@@ -112,6 +113,7 @@ AUD-0054-F06 (the unnecessary anchor-path clone that blocks a borrowed helper). 
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `GeneratedRequestNominalOrigins` (`requests.rs:36-72`) repeats the `TypeEnvironment` resolver in `stable_types.rs:591-610`, the resolver/context trio is built at `requests.rs:181-194` and again at `296-308`, and every caller (two production, three test) passes `X.context().generic_function_templates()` as `templates`.
 
 #### Evidence
 
@@ -151,6 +153,7 @@ None.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `function_origin_seeds` is a filtered copy of the same immutable `callable_seeds` (`direct_projection.rs:241`, `358-365`), and `public_origins_by_path` (`service.rs:685-704`) already rejects any cross-surface conflict, so the branch at `service.rs:815-824` is unreachable.
 
 #### Evidence
 
@@ -190,6 +193,7 @@ AUD-0054-F01.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the identity-then-index lookup with paired `compiler_bug!` is repeated in `sidecar`, `sidecar_mut`, `sidecar_and_warnings_mut` and `summary_mut`; `summary` equals `summary_record(..).map(|r| &r.summary)` because `known.summary` is `known.record(..).map(..)`; the completion scan is identical in `retain_reachable_sidecars` and `finish`.
 
 #### Evidence
 
@@ -231,6 +235,7 @@ None.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the `GeneratedRequestFacts` closure is identical at `service.rs:738-748` and `materialisation.rs:299-309`, the nested loop (`354-372`) repeats the root driver body (`83-101`), and the two `ModuleMaterialisationInput` literals (`217-232`, `236-251`) and two `rebased_for_requester_with` calls differ only in receiver or table source.
 
 #### Evidence
 
@@ -270,6 +275,7 @@ None.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the per-function node loop is duplicated in `build_base_nodes` and `build_sidecar_nodes`, the module-private precedence is written in `target_node` (`77-86`) and `sync_leaf_maps` (`454-463`), and `complete()` is the only `completed_records` writer and panics on a duplicate identity, so the `dedup` is a no-op. The sort must stay because completion order is not identity order.
 
 #### Evidence
 
@@ -311,6 +317,7 @@ AUD-0054-F03 and AUD-0054-F04 (same file).
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `sort_headers` (`service.rs:1199-1205`) is a pure forwarder, `build_ast_with_registered_types` (`1213-1253`) only rebuilds `AstBuildRequest` and drains warnings (with an `Err(failure) => Err(failure)` arm, and sole caller passes `Some(..)` at `564`), `record_borrow_counters` repeats `BorrowAnalysis::total_state_snapshots` (`types.rs:94-99`, already called at `service.rs:1096`), and `ModuleCompilerMetadata` has both `from_hir_lowering` (one caller) and a literal in `materialisation.rs:477-481`.
 
 #### Evidence
 
@@ -370,3 +377,10 @@ AUD-0054-F01, AUD-0054-F02.
 - **Already covered:** the numeric-proof invocations in `service.rs` and `generated/materialisation.rs` were covered by `analysis.numeric_proofs` (AUD-0022) and not re-audited.
 - **Tests:** tests under `module_compilation/tests/` and `generated/tests/` were read only as caller evidence. Test redundancy wasn't audited.
 - **No execution:** no builds, tests or feature-matrix lanes were run, so every "no caller" or "equivalent behaviour" claim rests on whole-repository grep and reading.
+
+## Verification
+
+- Date: 2026-12-03, independent verifier, at the current tree (production code unchanged from `4d054da6`).
+- Re-checked: every cited `path:line` for F01-F07 in `service.rs`, `prepared.rs`, `generated/{requests,transaction,known,materialisation,constraint_convergence}.rs`, `artefact.rs`, `stable_types.rs`, `direct_projection.rs` and `borrow_checker/types.rs`. Callers were re-grepped across `src` (including `frozen_body_tests.rs`), `completed_records` writers were enumerated, and the exclusions (generated `convergence*`, BC-06 borrow wrappers, const publication) were confirmed not to cover any finding.
+- Result: 7 confirmed, 0 corrected, 0 rejected.
+- Limitation: static verification only. No builds, tests or feature lanes were run, so equivalence and reachability claims rest on reading and repository-wide search.

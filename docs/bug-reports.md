@@ -200,3 +200,179 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Where: `src/build_system/output/manifest.rs`: `remove_manifest_tracked_stale_artifacts`, `finalize_output_cleanup`, `write_build_manifest` and `parse_manifest_paths`. The current output batch is checked by portable identity in `writer.rs`, but finalisation combines managed and retained paths using native `PathBuf` equality. The reader rejects duplicate ASCII-case-folded output identities.
 - Observed by trace: on a case-sensitive filesystem, start with a valid HTML dev manifest owning `page.html`. Replace that file with a directory (a stale non-regular node the cleanup must retain), then publish managed files `PAGE.html` and `removed.html` under the same owner. The new destinations are valid and distinct. The old directory is not a current managed path, so cleanup retains `page.html`. Finalisation extends the current path set with it and writes both case spellings, which the next read classifies as `RecoverableWithOwner(InvalidMetadata)`. A third build dropping `removed.html` cannot perform normal stale cleanup and loses that file's tracking when it rewrites the manifest. This violates the build output ownership and portable manifest identity invariant. Existing `failed_stale_deletion_remains_owned_in_next_manifest` and `case_variant_manifest_paths_enter_recoverable_mode_with_owner` in `src/build_system/tests/build_cleanup_tests.rs` test the two sides separately.
 - Investigate: reproduce through the existing writer/cleanup harness on a case-sensitive temporary filesystem, including the third build. Establish the ownership policy for a retained native path whose portable identity conflicts with a new managed path, then enforce it before publishing a self-invalidating manifest. Do not delete a directory, guess that case variants are the same native file or silently drop a retained ownership record. A demonstrated pre-publication rejection or a valid ownership-preserving manifest representation would disprove the faulty trace; current batch-only collision checks do neither. Preserve normal case-only renames where the stale file is successfully removed, foreign-owner rejection and non-regular-node retention.
+
+### JS runtime Error location and trace metadata is never populated
+
+- Found: 2026-12 audit sweep (AUD-0031 lead, confirmed by its verifier). Static trace; not executed.
+- Where: the only setters of `__moth_location` and `__moth_trace` are the four unreferenced helpers in AUD-0031-F01. Readers are `src/backends/js/emitter.rs:203`, `src/projects/html_project/js_path.rs:568` and `src/projects/dev_server/dev_client.rs:143`. `docs/docs/progress/@entry.moth:705` says hidden location/trace metadata remains backend-internal.
+- Observed: generated JS never sets either field, so entry-failure reporting and the dev client always read `null` and runtime failures show no source location. The progress row overstates current behaviour.
+- Investigate: confirm with a fallible-entry HTML-JS probe. Decide whether JS error-location propagation is accepted design, then either populate the field from lowering or remove the readers, the dead helpers and the status claim together.
+
+### Generated functions without a configured name get no JS symbol
+
+- Found: 2026-12 audit sweep (AUD-0029 lead). Unverified.
+- Where: `build_function_symbols` in `src/backends/js/symbols.rs:68-80`.
+- Observed: a generated function with no configured name hits `continue`, while origin and private functions fall back to a synthesised name. The gap only surfaces later as a `function_name` failure. Each function also does a linear `.find` over the identity maps.
+- Investigate: decide whether a missing generated name is a proven-impossible state (`compiler_bug!`) or should follow the same fallback.
+
+### JS structured lowering omits plain `Relational` patterns and silently falls back on non-option scrutinees
+
+- Found: 2026-12 audit sweep (AUD-0029 lead). Unverified.
+- Where: the structured-lowering pattern allow-list in `src/backends/js/js_function.rs:724-733`; `lower_match_arm_condition` in `src/backends/js/js_statement.rs:1285-1288`.
+- Observed: `HirPattern::Relational` is supported by `lower_match_arm_condition` but absent from the allow-list, so those matches always take the dispatcher. Separately, an `OptionValue` arm whose scrutinee is not an option type uses `.unwrap_or(value_type)` instead of treating the state as a broken invariant.
+- Investigate: check whether the omission is intentional, and whether HIR validation guarantees an option scrutinee (then use `compiler_bug!`).
+
+### HTML builder output collisions are compared by exact path
+
+- Found: 2026-12 audit sweep (AUD-0037 lead). Unverified.
+- Where: `build_backend` in `src/projects/html_project/html_project_builder.rs:203` and `:308-327`; `reserve_identity` in `src/projects/html_project/resource_output_plan.rs:234-236`.
+- Observed: duplicate page and artefact detection uses an exact `PathBuf` map, while resource conflicts use the case- and separator-insensitive `OutputPathIdentity`. `reserve_identity` lets colliding builder paths through with `or_insert`.
+- Investigate: whether the output writer or manifest rejects case-colliding builder outputs. If not, reproduce with nested `About/` and `about/` modules. Related: [Retained stale paths can make the next output manifest invalid](#retained-stale-paths-can-make-the-next-output-manifest-invalid).
+
+### The project record schema preserves unknown fields
+
+- Found: 2026-12 audit sweep (AUD-0041 lead; AUD-0041-F04 depends on it). Unverified.
+- Where: `compiler_project_record_schema` in `src/builder_surface/definition.rs:291` uses `UnknownFieldPolicy::Preserve`; unknown fields reach `extra_project_fields` (`src/build_system/project_config/validation.rs:412-420`) and are published through `create_project_modules/config_boundary.rs:347`.
+- Observed: `docs/docs/project-structure/project-config.mtf` and `docs/build-system-design.md` (`Project record`) say arbitrary fields and misspellings are rejected and only predefined fields are published through `@project`.
+- Investigate: author `project #= (name = "x", metadata = "y")` and check acceptance and `@project` visibility, then route the conflict to the canonical owners.
+
+### The HTML resource planner re-walks resource unions to collect spans
+
+- Found: 2026-12 audit sweep (AUD-0041 lead). Redundancy lead outside the audited areas.
+- Where: `src/projects/html_project/resource_output_plan.rs:540-584` against `append_reachable_resource_uses` and `append_const_fragment_resources` in `src/build_system/resource_unions.rs`.
+- Observed: the planner repeats the reachable-use and const-fragment walks because the union stores no spans.
+- Investigate: whether the union should carry the spans its only consumer needs, or the walk should be shared.
+
+### `ExternalWasmLowering` is never constructed
+
+- Found: 2026-12 audit sweep (AUD-0033 lead; linked to AUD-0033-F03).
+- Where: `src/compiler_frontend/external_packages/definitions.rs:82-86` and the Wasm arm of `has_backend_lowering` in `src/backends/external_package_validation.rs:74-76`.
+- Observed: no external function sets `lowerings.wasm`, so Wasm external-package validation rejects every reachable external call and the enum is a placeholder.
+- Investigate: remove the enum with AUD-0033-F03 or keep it explicitly for phase 8 of the queued HTML/Wasm plan.
+
+### The Wasm emitter guesses a function's entry block
+
+- Found: 2026-12 audit sweep (AUD-0035 lead; AUD-0035-F04 was rejected as plan-owned, this correctness concern remains). Unverified.
+- Where: `determine_entry_block` in `src/backends/wasm/emit/functions.rs:200-256`.
+- Observed: LIR has no entry field, so the emitter picks the block with zero predecessors and otherwise the smallest block id. If the HIR entry is a loop header with a back-edge, the fallback may not choose the entry.
+- Investigate: check whether HIR guarantees the entry has no predecessors and the lowest id on both whole-module and selected-block paths, then build a function whose first block is a loop header.
+
+### Dev server serves `.htm` pages a report client that can never report
+
+- Found: 2026-12 audit sweep (AUD-0039 lead). Low impact.
+- Where: `src/projects/dev_server/http.rs:675-702` treats `.htm` as HTML and injects the report-capable client; `is_known_entry` in `src/projects/dev_server/static_files.rs:78-81` admits only `.html`.
+- Observed: runtime reports from `.htm` pages always get 409.
+- Investigate: whether `.htm` should be an entry or receive only the reload client. Separately confirm whether the SSE stream needs `Access-Control-Allow-Origin: *` (`sse.rs:85-91`) when the dev protocol is same-origin.
+
+### Single-file discovery counts local files as source-package clauses
+
+- Found: 2026-12 audit sweep (AUD-0043 lead). Unverified.
+- Where: `src/build_system/create_project_modules/discovery_traversal.rs:716-719`.
+- Observed: the local-source `Queue` arm and the package-surface arm both increment `FrontendCounter::ResolvedSourcePackageClauseCount`.
+- Investigate: the counter's intended meaning, and whether `module_inventory.rs:364`, `:388` and `:428` count consistently.
+
+### Production files carry inline test modules
+
+- Found: 2026-12 audit sweep (AUD-0043, AUD-0046, AUD-0054 and AUD-0060 leads). Test-placement lead.
+- Where: `#[cfg(test)] mod tests` in `src/build_system/create_project_modules/source_discovery.rs` (about 290 lines) and `source_loading.rs`, with `build_project_path_resolver` in `project_roots.rs`. AUD-0046-F03, AUD-0054-F04 and AUD-0060-F05 file the same pattern formally in their areas.
+- Observed: `AGENTS.md` and `testing.mtf` place focused tests in the module's test directory.
+- Investigate: move these with a Tests audit rather than case by case.
+
+### `SpanResolutionSources::span_within` may answer from the wrong identity domain
+
+- Found: 2026-12 audit sweep (AUD-0049 lead). Unverified correctness suspicion.
+- Where: `src/compiler_frontend/source/span.rs:281-298`, used by `hir/constraint_facts/analysis.rs` and `hir/hir_builder/metadata.rs`.
+- Observed: after the frozen donor domain answers `false`, the same `SourceId` is re-resolved against the live build database and then inline. Source IDs are unique only within one domain, and the `bool` cannot distinguish "owned and not within" from "not owned", so a donor span could be judged against a different file.
+- Investigate: build a sidecar donor span whose `SourceId` collides with a different live source and check whether evidence is wrongly discarded.
+
+### Test-only source helpers are kept alive with lint suppressions
+
+- Found: 2026-12 audit sweep (AUD-0049 lead).
+- Where: `LineIndex::line_count` (`src/compiler_frontend/source/line_index.rs:44`) and `SourceSpan::resolve_with` with `ExtendedSpanResolver::for_source` (`src/compiler_frontend/source/span.rs:442-445`).
+- Observed: these are used only by tests but are kept under unexplained `#[allow(dead_code)]` or `pub` rather than `#[cfg(test)]`.
+- Investigate: apply the style guide's `Warnings and lints` rule.
+
+### Diagnostic data-layout authority drifted from the record code
+
+- Found: 2026-12 audit sweep (AUD-0045 lead). Documentation drift.
+- Where: `docs/compiler-data-layout-design.md` (size table, `Extra-data indirection`, `Single diagnostic schema authority`) against `compiler_messages/diagnostics/extras.rs:60-71` and `labels.rs:140-149`.
+- Observed: the authority describes a 28-byte `DiagnosticExtraRecord` without `primary_label` and four universal label roles. The code asserts 32 bytes, has the field and adds `CONST_CALL_SITE`.
+- Investigate: confirm the change was approved and update the authority.
+
+### Type display snapshots can render a raw `TypeId(N)`
+
+- Found: 2026-12 audit sweep (AUD-0045 and AUD-0047 leads). Unverified.
+- Where: `display_for_render` for `UnresolvedTypeId` in `compiler_messages/diagnostic_types/type_display_snapshot.rs:48-50`, `:306-321`; relied on by `render/payload.rs:135-137`; reachable when `prepare_draft` has no environment.
+- Observed: data-layout `Snapshot algorithm` says renderers never fall back to printing an internal numeric ID.
+- Investigate: whether any production capture passes no environment for drafts carrying types, and which side is right.
+
+### Diagnostic capture paths with unproven string and path table domains
+
+- Found: 2026-12 audit sweep (AUD-0045 leads). Unverified.
+- Where: `capture_from_bag` in `compiler_messages/prepared_batch.rs:146-165`; `impl From<DiagnosticDraft> for PreparedFailure` in `compiler_messages/diagnostic_bag.rs:179-188`.
+- Observed: `capture_from_bag` keeps a supplied path table without the pairing check `capture_with_required_paths` runs, so a later non-full `merge_snapshot` error becomes `compiler_bug!` (`boundary_accumulator.rs:805-808`). The `From` impl captures against a fresh empty `StringTable`, so any `StringId` fact would merge against the wrong table; text search found no callers through implicit `.into()`.
+- Investigate: prove every `capture_from_bag` table is paired, and delete the `From` impl if it has no callers.
+
+### Some diagnostic family facts have no production reader
+
+- Found: 2026-12 audit sweep (AUD-0047 lead).
+- Where: `UnknownNamespaceMember.namespace_kind`/`member_role`, `NestedDependencyTraversal.record_name` and `InvalidDependencyClause.clause_kind`; renderers discard them with `let _ =` in `render/declarations.rs:742` and `render/import_config.rs:1116`, `:1185`.
+- Investigate: whether retaining facts only for test assertions is intended family policy.
+
+### External-import lookup may be keyed by rendered path text
+
+- Found: 2026-12 audit sweep (AUD-0053 lead). Unverified.
+- Where: `src/compiler_frontend/module_compilation/service.rs:415-442` feeding `ExternalImportResolutionTable::resolved_imports_for_source_files` (`src/builder_surface/external_import_providers/resolution_table.rs:65-74`).
+- Observed: imports are looked up by `render_portable` logical-path strings rather than `SourceId` or `PathId`, which may conflict with the rule never to key or compare with display text.
+- Investigate: whether portable logical-path text is a sanctioned key here and who builds `entries_by_source_file`.
+
+### Dependency path validation edge cases
+
+- Found: 2026-12 audit sweep (AUD-0051 and AUD-0052 leads, plus a verifier lead). Unverified.
+- Where: `resolve_provider_prefix_to_canonical_path` in `src/build_system/create_project_modules/discovery_provider_imports.rs:228-288`; `validate_dependency_case_sensitivity` in `src/compiler_frontend/paths/dependency_resolution.rs:111-184`; source-kind derivation in `src/compiler_frontend/paths/path_resolution.rs:287-303`; `CompileTimePathBase::EntryRoot` in `path_resolution.rs::resolve_path_base` and `discovery_provider_imports.rs`.
+- Observed: provider prefixes call only `validate_dependency_boundary`, though the doc claims normal case rules apply. Exact component comparison would likely report a same-depth symlink alias as `CaseMismatch`. A `.moth` candidate symlinked to a non-source file would yield an `InfrastructureFailure` for user-authored layout. `EntryRoot` carries the entry root in one producer and a module root in the other, and the label feeds escape-reason selection.
+- Investigate: wrong-case provider prefixes on a case-insensitive filesystem, a symlinked helper and a symlink to a non-source file in test projects, then check the failure-lane contract.
+
+### Public interface publication assumes origin-sorted declarations
+
+- Found: 2026-12 audit sweep (AUD-0055 and AUD-0056 leads). Unverified.
+- Where: `PublicSemanticInterface::declaration` (`src/compiler_frontend/public_interface/model.rs:630`) binary-searches by origin; `validate_for_publication` in `interface_validation.rs` checks ordering only for call descriptors. `collect_reexport_bindings` (`export_projection.rs:891-902`) reads only `module_root_public_exports`, while its doc and `collect_binding_exports` read both maps.
+- Observed: a constructor that does not sort by origin gets silent `None` lookups (`project_globals.rs` is correct only because name order matches origin order). Source-package re-exports targeting a same-module declaration may be dropped.
+- Investigate: whether publication should enforce the sort, and whether source-package public exports need re-export bindings.
+
+### `HirUnaryOp::Neg` is never produced
+
+- Found: 2026-12 audit sweep (AUD-0057 lead).
+- Where: `lower_unary_op` in `hir/hir_expression/operators.rs`; rejected in `hir/validation/expressions.rs:602`; still handled in `backends/js/js_expr.rs:574` and `hir/hir_display.rs:1455`.
+- Investigate: remove the variant with its backend and display arms.
+
+### HIR lowering side-table and index gaps
+
+- Found: 2026-12 audit sweep (AUD-0057 leads). Unverified; the first is latent with no known reachable path.
+- Where: `discard_unreachable_empty_block` in `hir/hir_statement/control_flow.rs`; `hir/hir_statement/match_captures.rs:61-110`; merge arguments in `hir/hir_expression/fallible/catch.rs`.
+- Observed: discarding a block does not update `local_index_by_id` for locals in later blocks, which `local_type_id_or_error` and the multi-bind lookup at `hir_statement.rs:480` read. Match capture locals skip `map_local_source`, `bind_local_origin` and `map_ast_to_hir`. The catch success path defines merge temps without the Place-to-RValue materialisation that `ThenValue` applies.
+- Investigate: whether a discard can follow local allocation in later blocks, whether capture diagnostics or provenance degrade, and whether a Place-kind success value can reach a merge argument.
+
+### `NeverCall` span attribution may differ between constraint walks
+
+- Found: 2026-12 audit sweep (AUD-0059 lead, raised with AUD-0059-F04). Unverified.
+- Where: `attributed_terminator_span` (`hir/constraint_facts/analysis.rs:460-478`) uses the block span for non-`Invoke` terminators; `WalkScope::terminator_attribution` (`:752-758`) and `visit_call_targets` (`:873`) use `side_table.terminator_span`.
+- Observed: one authored `NeverCall` could count as inside a `$safe_math` or `$infallible` statement region for witness selection and containment but outside it for the live trap walk. Verification also matches witnesses by span.
+- Investigate: a fixture whose Never call has terminator and block spans on different sides of a region edge.
+
+### Stale comments found outside audited Comments areas
+
+- Found: 2026-12 audit sweep (leads from several Redundancy and Style runs and their verifiers). Each was observed against current code unless marked.
+- Where and observed:
+  - `src/backends/js/symbols.rs:1-4` describes indexing published local mutability; no such code exists.
+  - `src/backends/wasm/hir_to_lir/expr.rs:44-45` says unsupported expression kinds return structured errors; the arms use `compiler_bug!`.
+  - `src/backends/wasm/hir_to_lir/function.rs:248-249` justifies scanning for blocks by non-compacted ids (unverified).
+  - `src/backends/tests/backend_feature_validation_tests.rs:1016` cites a retired "D5" decision label.
+  - `src/build_system/build.rs:1529-1551` gives `PackageAssembly` an `allow(dead_code)` reason that `src/builder/host_requirements.rs` contradicts.
+  - `src/compiler_frontend/module_compilation/artefact.rs:36-42` describes two `Module` lanes; there are three and the named facts live in `ModuleCompilerMetadata`.
+  - `src/compiler_frontend/module_compilation/generated/mod.rs:13-21` omits `constraint_convergence`.
+  - `src/compiler_frontend/module_compilation/service.rs:1015-1021` says finalization joins the `CallableSeed` table; it reads draft declarations and HIR `function_ids_by_origin`.
+  - `src/compiler_frontend/compiler_messages/diagnostics/labels.rs:570` says secondary-label spans are `None` for foreign sites; `store.rs:203-205` keeps them. `diagnostic_token.rs:169-172` points production callers at a test-only constructor, and `:196-197` claims a hand-written list is descriptor-derived.
+  - `src/compiler_frontend/paths/path_resolution.rs:59-64` cites `single_file.rs:275-277`; the production call is `source_discovery.rs:360`.
+  - `crates/lappet/src/runtime/resource.rs:169-174` calls a `ResourceTable::get` borrow conflict unreachable; a crate-private host function calling `get` inside `with_access` reaches it and is misreported as `NotLive` (low value).
+- Investigate: fix in a Comments task for the owning area, or in the change that next touches each file.

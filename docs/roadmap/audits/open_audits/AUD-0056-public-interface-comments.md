@@ -32,14 +32,15 @@ Caller context read, not audited: `module_compilation/service.rs` (470-560, 990-
 
 ## Findings
 
-### AUD-0056-F01: Eight comments are truncated mid-sentence, including a correctness argument
+### AUD-0056-F01: Eight comments are truncated or unterminated, including a correctness argument
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed with correction - all eight cited blocks end directly before code without finishing. Six are cut off mid-clause, including the load-bearing `evidence_projection.rs:466-468` argument, while `export_projection.rs:437-439` and `trait_projection.rs:308` lack only terminal punctuation. The title and evidence now say so.
 
 #### Evidence
 
-Each block ends without finishing its sentence, directly before code:
+Each block ends directly before code without finishing its sentence. Six are cut off mid-clause, while `export_projection.rs:437-439` and `trait_projection.rs:308` are complete clauses that lack only terminal punctuation:
 
 - `evidence_projection.rs:466-468`: "Matching only the public nominal declaration for the exact target origin and its attached method with that defining name proves a same-named method on a different". The safety argument for the method join is cut off before its conclusion.
 - `export_projection.rs:437-439`: "...so it must surface as an internal failure" (no ending).
@@ -82,6 +83,7 @@ None.
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed (2026-12, independent verifier) - `declaration()` binary-searches `declarations` (`model.rs:630-638`) for three build-side callers. The `PublicSemanticInterface` docs state an order only for `ordered_call_descriptors`, closure re-sorts declarations and evidence (`interface_closure.rs:737`, `783`), `CanonicalEvidenceIdentity` derives `Ord` (`canonical_type_identity.rs:411`), and publication validation checks order only for descriptors (`interface_validation.rs:269-277`).
 
 #### Evidence
 
@@ -123,6 +125,7 @@ AUD-0055 Checked and clean (`ProviderBindingView`).
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed (2026-12, independent verifier) - no `DefinedPublic*` or `PublicCallableOriginSeed` type exists in `src` outside these comments (`mod.rs:28`, `31`; `direct_projection.rs:16`, `129`, `167`; `receiver_projection.rs:58-59`), no roadmap plan mentions a public-interface recovery plan, and the 'proven logic' phrases are at `mod.rs:32-33`, `receiver_projection.rs:12` and `evidence_projection.rs:11`.
 
 #### Evidence
 
@@ -162,11 +165,12 @@ AUD-0056-F04.
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed with correction - the `mod.rs` map omits the four publication-side modules and calls the draft 'not the final `PublicSemanticInterface`'. `interface_view.rs` has only `ProviderBindingView`, used by `dependency_bindings.rs`, and `register` already collapses or rejects equal-origin interfaces. Correction: only the module header (`export_projection.rs:5-7`) says the seed 'carries only'; the struct doc (`:71-76`) omits the two extra fields without saying 'only'.
 
 #### Evidence
 
 - `mod.rs:1-60`: the module header and `## Module structure` map cover only the pre-HIR draft. They omit `dependency_bindings`, `interface_view`, `interface_closure` and `interface_validation` (declared at `:62-73`), which own provider inputs, provider lookup, recursive closure and publication validation. The header ends with "It is not the final `PublicSemanticInterface`", even though this module owns that type and its construction (`interface_closure.rs:34-98`).
-- `export_projection.rs:5-7` and `DirectExportSeed` doc `:71-76` say the seed "carries only" the module origin, export bindings and nominal-origin lookup. The struct also carries `export_diagnostic_provenance` and `binding_exports` (`:79-85`).
+- The `export_projection.rs:5-7` module header says the seed "carries only" the module origin, export bindings and nominal-origin lookup, and the `DirectExportSeed` doc (`:71-76`) lists the same three facts. The struct also carries `export_diagnostic_provenance` and `binding_exports` (`:79-85`).
 - `interface_view.rs:1-9` describes "transient indexed views" for "one closure or binding operation", and `:37` says the binding view avoids "duplicating the broader closure view". No closure view exists in this file. Closure uses its own `ClosureIndex` (`interface_closure.rs:118-132`), and `ProviderBindingView` is the only view.
 - `interface_closure.rs:72-75`: "Two distinct interfaces that claim the same module origin stay separate so the closure agreement check rejects their disagreement deterministically." `SourceProviderDependencySet::register` (`dependency_bindings.rs:189-217`) already collapses or rejects equal-origin interfaces, so this scenario cannot reach closure.
 
@@ -202,6 +206,7 @@ AUD-0055-F06, AUD-0056-F03.
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed (2026-12, independent verifier) - `finalize_after_borrow_validation` is `#[cfg(test)]` (`local_finalization.rs:45-57`) and carries the full WHAT/WHY contract. `model.rs:523`, `585` and `local_finalization.rs:3` name it as the producer, and the sole production call (`service.rs:1034`) uses `finalize_after_borrow_validation_with_allowed_origins`.
 
 #### Evidence
 
@@ -241,13 +246,14 @@ AUD-0055-F01.
 
 - State: `candidate`
 - Kind: `Comments`
+- Verification: confirmed with correction - `collect_reexport_bindings` documents both export maps but reads only `module_root_public_exports` (`export_projection.rs:891-902`). The missing-name check precedes the Struct/Choice filter (`436-454`), and `project_declaration_records` reports leftovers itself (`direct_projection.rs:702-741`). Correction: three of the five state fields are mutable borrows, not two.
 
 #### Evidence
 
 - `export_projection.rs:831-842`: `collect_reexport_bindings` says it iterates "`module_root_public_exports` and `source_package_public_exports` entries". The body reads only `module_root_public_exports` (`:891-902`). `collect_binding_exports` does read both maps (`:252-285`), so the asymmetry is real and unexplained.
 - `export_projection.rs:434-447`: the comment and error claim the missing-name check applies to "a directly-defined public declaration" or "public nominal type header". The check runs on every sorted header before the struct/choice filter at `:450-454`, so the error text misdescribes any non-nominal header that triggers it.
 - `direct_projection.rs:465-466`: `project_declaration_records` says a leftover root, trait root or receiver method "is reported after the loop by the caller". The function itself reports all three (`:702-741`).
-- `direct_projection.rs:441-443`: `DeclarationRecordProjectionState` claims to replace "five mutable positional parameters". Two of its five fields are mutable borrows.
+- `direct_projection.rs:441-443`: `DeclarationRecordProjectionState` claims to replace "five mutable positional parameters". Only three of its five fields are mutable borrows (`receiver_seeds_by_receiver`, `consumed_const_values`, `trait_projection`).
 
 #### Counter-explanation tested
 
@@ -294,3 +300,10 @@ None.
 - Const-value publication comments are excluded per the brief (`fold_constant_value`, `FoldedValueJoinContext`, folded-default comments in `model.rs:76-85` and `:153-161`, `project_folded_default`). The constant-consumption comment at `direct_projection.rs:318-319` ("Track consumption by store ID") appears to disagree with `fold_constant_value`'s keying by defining path (`:811-812`). It was left to the const branch.
 - Coverage is `partial`: `type_projection.rs` (1040-1416), `trait_projection.rs` (330-535), `evidence_projection.rs` (330-440) and `interface_validation.rs` (940-1436) were read for structure, not comment by comment.
 - Static inspection only.
+
+## Verification
+
+- Date: 2026-12-03, independent verifier, at the current tree (production code unchanged from `4d054da6`).
+- Re-checked: every cited comment and its code in `mod.rs`, `model.rs`, `interface_view.rs`, `interface_closure.rs`, `interface_validation.rs`, `dependency_bindings.rs`, `local_finalization.rs`, `export_projection.rs`, `direct_projection.rs`, `receiver_projection.rs`, `trait_projection.rs`, `type_projection.rs` and `evidence_projection.rs`, plus `canonical_type_identity.rs`, `project_globals.rs` and the build-side `declaration()` callers. Historical type names and the plan reference were searched across `src` and `docs/roadmap`.
+- Result: 3 confirmed, 3 corrected (F01 truncation wording, F04 seed-doc attribution, F06 mutable-field count), 0 rejected.
+- Limitation: static verification only.
