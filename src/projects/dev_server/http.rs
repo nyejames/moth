@@ -475,7 +475,6 @@ fn valid_runtime_report(report: &RuntimeReport) -> bool {
     valid_invocation
         && valid_code
         && !report.entry.is_empty()
-        && report.entry.len() <= 1024
         && report
             .message
             .as_ref()

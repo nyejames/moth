@@ -104,7 +104,7 @@ const RUNTIME_REPORT_CLIENT: &str = r#"
     document.documentElement.appendChild(host);
   };
   const report = (category, code, message, location) => {
-    const outcome = {entry: text(metadata.entry, 1024), invocation, category, message: text(message, 4096)};
+    const outcome = {entry: metadata.entry, invocation, category, message: text(message, 4096)};
     if (category === 'entry_error') outcome.code = code;
     const file = read(location, 'file'), line = read(location, 'line'), column = read(location, 'column');
     if (typeof file === 'string' && u32(line) && u32(column)) {
@@ -119,7 +119,7 @@ const RUNTIME_REPORT_CLIENT: &str = r#"
       while (new TextEncoder().encode(body).length > 16384) {
         if (outcome.message.length) outcome.message = text(outcome.message, Math.floor(new TextEncoder().encode(outcome.message).length / 2));
         else if (outcome.source && outcome.source.file.length) outcome.source.file = text(outcome.source.file, Math.floor(new TextEncoder().encode(outcome.source.file).length / 2));
-        else break;
+        else return;
         body = encode();
       }
       Promise.resolve(fetch(metadata.endpoint, {

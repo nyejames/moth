@@ -166,12 +166,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Where: `src/projects/dev_server/sse.rs` sets `Access-Control-Allow-Origin: *` on generation events.
 - Investigate: check whether supported clients ever connect from another origin. The current same-origin reporting contract is separate from the SSE response policy.
 
-### Long published HTML entry paths may lose report identity
-
-- Found: `.htm` reporting fix review, 2026-12. Unverified through a live browser.
-- Where: `validated_html_entries` in `src/projects/dev_server/static_files.rs` accepts exact portable entry paths, while `src/projects/dev_server/dev_client.rs` clips the entry to 1,024 UTF-8 bytes and server admission compares it with the full published key.
-- Investigate: use an ordinary portable HTML path longer than 1,024 bytes on a filesystem that supports it. Establish a consistent entry identity boundary without weakening report body limits or changing reload.
-
 ### Single-file discovery counts local files as source-package clauses
 
 - Found: 2026-12 audit sweep (AUD-0043 lead). Unverified.

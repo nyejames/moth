@@ -195,6 +195,36 @@ assert.match(report.invocation, /^[A-Za-z0-9_-]{1,64}$/);
 }
 
 #[test]
+fn published_entry_identity_is_preserved_and_oversized_envelopes_are_not_sent() {
+    let entry = format!("{}/index.html", vec!["é".repeat(100); 6].join("/"));
+    run_client_test(
+        &dev_client_snippet("/", 7, Some(&entry)),
+        &format!(
+            r#"
+const tab = page(clientScript, 'accept');
+tab.context.__moth_record_entry_failure(1, 'failure');
+assert.equal(tab.requests.length, 1);
+assert.equal(JSON.parse(tab.requests[0].options.body).entry, {});
+assert.equal(textFor(tab, 'div', 'meta'), 'Build #7 succeeded | Runtime failure | Entry: ' + {});
+assert.ok(Buffer.byteLength(tab.requests[0].options.body) <= 16384);
+"#,
+            serde_json::json!(entry),
+            serde_json::json!(entry)
+        ),
+    );
+    run_client_test(
+        &dev_client_snippet("/", 7, Some(&"a".repeat(16384))),
+        r#"
+const tab = page(clientScript, 'accept');
+tab.context.__moth_record_entry_failure(1, 'failure');
+assert.equal(tab.requests.length, 0);
+assert.equal(textFor(tab, 'h1'), 'Entry Error');
+assert.equal(tab.errors.length, 1);
+"#,
+    );
+}
+
+#[test]
 fn lone_surrogates_are_normalized_into_server_decodable_report_text() {
     let body = run_client_test(
         &dev_client_snippet("/", 1, Some("index.html")),
