@@ -98,7 +98,7 @@ None.
 
 ### AUD-0029-F02: JS reserved-word escaping and two identifier fallbacks cannot fire
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - every `assign_unique_identifier` input comes from `build_symbol_raw` (`b_`/`moth_` prefixes), `sanitize_identifier` never returns an empty string and already forces a valid first character, and the cited test asserts the unprefixed `moth_for_fn0`.
 
@@ -137,6 +137,10 @@ Emitted names unchanged. Preserve sanitising of non-ASCII source leaves and the 
 #### Linked findings
 
 None.
+
+#### Resolution 2026-12-03
+
+Unique function and binding symbols keep their assigned prefixes and collision suffixes. Removed branches required names that these producers cannot emit. Six symbol tests passed, including the authored keyword hint. Three HTML release output comparisons matched byte for byte.
 
 ### AUD-0029-F03: Map-use and cast-policy demand scans each re-enumerate every statement and terminator operand
 

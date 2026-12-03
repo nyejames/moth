@@ -4,7 +4,7 @@
 //! code emission begins.
 
 use crate::backends::js::JsEmitter;
-use crate::backends::js::identifiers::{is_js_reserved, sanitize_identifier};
+use crate::backends::js::identifiers::sanitize_identifier;
 use crate::compiler_frontend::builtins::error_type::{ERROR_FIELD_CODE, ERROR_FIELD_MESSAGE};
 use crate::compiler_frontend::compiler_messages::{
     CompilerStage, compiler_errors::InfrastructureFailure,
@@ -152,15 +152,7 @@ impl<'hir> JsEmitter<'hir> {
     }
 
     fn assign_unique_identifier(&mut self, raw: &str) -> String {
-        let mut identifier = sanitize_identifier(raw);
-
-        if is_js_reserved(&identifier) {
-            identifier = format!("_{identifier}");
-        }
-
-        if identifier.is_empty() {
-            identifier = "_value".to_owned();
-        }
+        let identifier = sanitize_identifier(raw);
 
         let mut candidate = identifier.clone();
         let mut suffix = 1usize;
@@ -205,6 +197,7 @@ pub(super) fn build_field_symbol_raw(leaf_name: &str, release_build: bool) -> St
     }
 }
 
+/// The fixed prefixes keep locally assigned symbols outside the JavaScript keyword set.
 fn build_symbol_raw(
     kind_tag: &str,
     id: u32,

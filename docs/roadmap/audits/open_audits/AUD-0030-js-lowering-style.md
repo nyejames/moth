@@ -178,7 +178,7 @@ AUD-0030-F02 (the inline wrapper is one of the hand-indented blocks).
 
 ### AUD-0030-F04: The fixed-collection capacity literal goes through a four-step conversion with three identical failure arms
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Style`
 - Verification: confirmed (2026-12, independent verifier) - after `i32::try_from` succeeds, `FixedScalarValue::signed(I32, ..)` (`crates/moth-lexical/src/numeric/fixed_scalar.rs:164`) and `fixed_literal` for an exact I32 carrier cannot fail, so two of the three identical error arms are unreachable.
 
@@ -215,6 +215,10 @@ The fixed-collection cases in `src/backends/js/tests/expressions.rs` and `tests/
 #### Linked findings
 
 None.
+
+#### Resolution 2026-12-03
+
+The capacity conversion reports the existing infrastructure failure above i32::MAX and formats valid capacities through the canonical I32 carrier. The fixed and empty wrapper tests and exact CLI cases passed. The folded view cast still uses the original items array.
 
 ## Checked and clean
 

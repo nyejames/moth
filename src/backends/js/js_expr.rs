@@ -111,31 +111,24 @@ impl<'hir> JsEmitter<'hir> {
                 };
 
                 if let Some(fixed_capacity) = collection_shape.fixed_capacity {
-                    // Capacities are source-visible I32 counts, so their emitted literal uses the
-                    // exact I32 carrier (a decimal Number).
-                    let capacity = i64::from(i32::try_from(fixed_capacity).map_err(|_| {
+                    let capacity = i32::try_from(fixed_capacity).map_err(|_| {
                         InfrastructureFailure::internal(
                             CompilerStage::BackendLowering,
                             "JS fixed collection capacity exceeds the I32 capacity carrier",
                         )
-                    })?);
-                    let capacity = FixedScalarValue::signed(FixedScalar::I32, capacity)
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::BackendLowering,
-                                "JS fixed collection capacity exceeds the I32 capacity carrier",
-                            )
-                        })?;
-                    let fixed_capacity =
-                        JsNumericCarrier::fixed_literal(capacity).ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::BackendLowering,
-                                "JS fixed collection capacity exceeds the I32 capacity carrier",
-                            )
-                        })?;
+                    })?;
+                    // A checked i32 always fits the signed I32 scalar and the JS Number carrier.
+                    let Some(capacity_literal) =
+                        FixedScalarValue::signed(FixedScalar::I32, i64::from(capacity))
+                            .and_then(JsNumericCarrier::fixed_literal)
+                    else {
+                        crate::compiler_bug!(
+                            CompilerStage::BackendLowering,
+                            "JS backend cannot format a checked I32 collection capacity"
+                        );
+                    };
                     Ok(format!(
-                        "__moth_fixed_collection({}, {})",
-                        items, fixed_capacity
+                        "__moth_fixed_collection({items}, {capacity_literal})"
                     ))
                 } else {
                     Ok(items)

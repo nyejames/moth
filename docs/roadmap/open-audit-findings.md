@@ -14,8 +14,6 @@ None.
 
 - [AUD-0029-F01: Three of the four value-use contexts and the return helper are all just `lower_expr`](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f01-three-of-the-four-value-use-contexts-and-the-return-helper-are-all-just-lower_expr)
   - `Redundancy` | `backends.js.lowering`
-- [AUD-0029-F02: JS reserved-word escaping and two identifier fallbacks cannot fire](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f02-js-reserved-word-escaping-and-two-identifier-fallbacks-cannot-fire)
-  - `Redundancy` | `backends.js.lowering`
 - [AUD-0029-F03: Map-use and cast-policy demand scans each re-enumerate every statement and terminator operand](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f03-map-use-and-cast-policy-demand-scans-each-re-enumerate-every-statement-and-terminator-operand)
   - `Redundancy` | `backends.js.lowering`
 - [AUD-0029-F04: Statement and Invoke paths each render the same fallible helper calls](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f04-statement-and-invoke-paths-each-render-the-same-fallible-helper-calls)
@@ -30,8 +28,6 @@ None.
 - [AUD-0030-F02: Fallible indented emission pairs `indent` by hand, and only the dispatcher unwinds it on error](./audits/open_audits/AUD-0030-js-lowering-style.md#aud-0030-f02-fallible-indented-emission-pairs-indent-by-hand-and-only-the-dispatcher-unwinds-it-on-error)
   - `Style` | `backends.js.lowering`
 - [AUD-0030-F03: `lower_module` inlines the entry-invocation emitter and re-implements the checked function-name lookup](./audits/open_audits/AUD-0030-js-lowering-style.md#aud-0030-f03-lower_module-inlines-the-entry-invocation-emitter-and-re-implements-the-checked-function-name-lookup)
-  - `Style` | `backends.js.lowering`
-- [AUD-0030-F04: The fixed-collection capacity literal goes through a four-step conversion with three identical failure arms](./audits/open_audits/AUD-0030-js-lowering-style.md#aud-0030-f04-the-fixed-collection-capacity-literal-goes-through-a-four-step-conversion-with-three-identical-failure-arms)
   - `Style` | `backends.js.lowering`
 
 - [AUD-0031-F04: Dec cast helper emission re-derives `JsNumericConversion::required_helpers`](./audits/open_audits/AUD-0031-js-runtime-redundancy.md#aud-0031-f04-dec-cast-helper-emission-re-derives-jsnumericconversionrequired_helpers)
