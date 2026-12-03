@@ -7862,6 +7862,20 @@ contract = "language.templates.stored_insert_project_dependency_does_not_escape_
 role = "boundary"
 
 [[case]]
+id = "template_stored_insert_folded_selector_export_rejected"
+path = "template_stored_insert_folded_selector_export_rejected"
+tags = ["integration", "templates", "diagnostics", "facade", "configuration"]
+contract = "language.templates.stored_insert_project_dependency_does_not_escape_package"
+role = "boundary"
+
+[[case]]
+id = "template_stored_insert_folded_selector_executable_rejected"
+path = "template_stored_insert_folded_selector_executable_rejected"
+tags = ["integration", "templates", "diagnostics", "facade", "configuration"]
+contract = "language.templates.stored_insert_project_dependency_does_not_escape_package"
+role = "boundary"
+
+[[case]]
 id = "template_stored_insert_unconsumed_project_dependency_allowed"
 path = "template_stored_insert_unconsumed_project_dependency_allowed"
 tags = ["integration", "templates", "slots", "facade", "configuration"]

@@ -6,12 +6,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### An empty folded template conditional can lose its project dependency
-
-- Found: stored insert remediation review, 2026-12. Confirmed on the baseline compiler with a dummy project field.
-- Observed: a package facade can export `[$in title:[if displayName is "never":hidden]]` when `displayName` is supplied by `@project` and the test is false. An authored local composition of that helper is also accepted in a facade export.
-- Investigate: determine where the early conditional fold drops the selected predicate's project dependency before public projection. Preserve the separate rule that a discarded guard body adds no selected output dependencies.
-
 ### Template artefact discard can revisit nested value-block expressions
 
 - Found: stored insert remediation review, 2026-12. Confirmed by source trace on the baseline. The runtime cost has not been measured.

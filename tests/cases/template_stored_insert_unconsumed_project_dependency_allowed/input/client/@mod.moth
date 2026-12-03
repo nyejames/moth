@@ -18,3 +18,12 @@ $export
 render_portable_sibling || -> String:
     return record.portable
 ;
+
+$export
+empty_heading #= [$in title:[if false:[name]]]
+
+plain_card #= [:<header>[$slot title = "fallback"]</header>]
+$export
+render_discarded_conditional || -> String:
+    return [plain_card:[empty_heading]]
+;
