@@ -54,7 +54,7 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ### Deferred catch eligibility skipped in inactive static-`if` branches
 
-- Found: failure-fact retention review follow-up, 2026-11. Confirmed defect; pre-dates this branch. Needs a design decision; see Investigate.
+- Found: failure-fact retention review follow-up, 2026-11. Confirmed defect predating this branch. The remediation plan records the approved validation boundary.
 - Where: `StaticIfCandidate::publish` in `src/compiler_frontend/ast/module_ast/finalization/static_if_specialization.rs` rewrites the AST before `AstBuiltinFailureSummaries::compute` in `src/compiler_frontend/ast/module_ast/finalization/finalizer.rs`, so a discarded branch never reaches failure classification.
 - Observed: a catch whose eligibility needs the deferred private-call check is rejected when live but accepted in an inactive static-`if` branch. Example: `flaky(1, 2) catch then 0` where an infallible generic `flaky` returns its divisor, placed inside `if false:`. Debug and release both accept it. Syntax, type and immediate catch-eligibility checks still run while parsing, so only the deferred private-call check is lost. The same ordering exists on `main` (read from code, not re-executed there), so this is not a `bug-fixes` regression.
 - Attempted fix (reverted, 2026-11): collect the discarded branch's deferred checks before selection and validate them in AST finalisation against the retained summaries, using a conservative Active/Unknown/Inactive call graph.
@@ -66,10 +66,7 @@ Check for an existing entry before adding one. Name where the problem lives, wha
     - a caller with its own escaping failure that depends on the owner.
   - Making every such dependency `Unknown` also skips live rejections for inactive custom-error compatibility and assertion-message checks.
   - A scope-parenting slip in `create_branch` also leaked discarded `$safe_math` evidence into HIR (`inactive_static_branch_evidence_is_pruned_while_the_selected_branch_is_kept`).
-- Investigate: exact verdicts need the live, pre-selection facts. Options:
-  - compute failure summaries over both branches before static selection (changes summary ownership and ordering);
-  - carry the deferred checks across the AST/HIR boundary and validate them after convergence as validation-only facts, which needs a decision on how this squares with "inactive code publishes no generated request, HIR, effect";
-  - reuse the assertion-validation materialisation lane for discarded catches, subject to the same decision.
+- Investigate: capture the authored facts before selection and validate discarded checks against exact ordinary and generated call summaries. Reuse the assertion validation machinery where its demands match. The validation facts must leave inactive executable HIR, generated requests, links, effects and target requirements absent.
 
   `docs/docs/branching/statement-if.mtf` requires both bodies to be frontend-validated before a known `Bool` selects one, and `tests/cases/catch_and_inactive_branch_source_validation_rejected` already pins syntax and type validation in discarded branches. Add matching debug/release rejection cases.
 
