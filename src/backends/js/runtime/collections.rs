@@ -50,12 +50,6 @@ pub(crate) fn collection_javascript_helpers() -> Vec<CollectionJsHelper> {
     let capacity_exceeded_error =
         error_result_source(BuiltinErrorCode::CollectionFixedCapacityExceeded);
 
-    let capacity_validation = "Number.isInteger(collection.fixedCapacity)\n        && collection.fixedCapacity > 0\n        && collection.items.length <= collection.fixedCapacity";
-    let index_validation = "Number.isInteger(index) && index >= 0 && index < items.length";
-    let index_access = "index";
-    let capacity_full = "items.length >= collection.fixedCapacity";
-    let length_value = "items.length";
-
     vec![
         CollectionJsHelper {
             name: "__moth_fixed_collection",
@@ -80,34 +74,34 @@ pub(crate) fn collection_javascript_helpers() -> Vec<CollectionJsHelper> {
         },
         CollectionJsHelper {
             name: "__moth_collection_is_valid",
-            source: format!(
-                r#"function __moth_collection_is_valid(collection) {{
-    if (Array.isArray(collection)) {{
+            source: r#"function __moth_collection_is_valid(collection) {
+    if (Array.isArray(collection)) {
         return true;
-    }}
-    if (collection === null || typeof collection !== "object") {{
+    }
+    if (collection === null || typeof collection !== "object") {
         return false;
-    }}
-    if (collection.__moth_kind !== "fixed_collection") {{
+    }
+    if (collection.__moth_kind !== "fixed_collection") {
         return false;
-    }}
-    if (!Array.isArray(collection.items)) {{
+    }
+    if (!Array.isArray(collection.items)) {
         return false;
-    }}
+    }
     return (
-        {capacity_validation}
+        Number.isInteger(collection.fixedCapacity)
+        && collection.fixedCapacity > 0
+        && collection.items.length <= collection.fixedCapacity
     );
-}}"#
-            ),
+}"#
+            .to_owned(),
         },
         CollectionJsHelper {
             name: "__moth_collection_index_is_valid",
-            source: format!(
-                r#"function __moth_collection_index_is_valid(collection, index) {{
+            source: r#"function __moth_collection_index_is_valid(collection, index) {
     const items = __moth_collection_items(collection);
-    return {index_validation};
-}}"#
-            ),
+    return Number.isInteger(index) && index >= 0 && index < items.length;
+}"#
+            .to_owned(),
         },
         CollectionJsHelper {
             name: "__moth_collection_get",
@@ -120,7 +114,7 @@ pub(crate) fn collection_javascript_helpers() -> Vec<CollectionJsHelper> {
         return {out_of_bounds_error};
     }}
     const items = __moth_collection_items(collection);
-    return {{ tag: "ok", value: items[{index_access}] }};
+    return {{ tag: "ok", value: items[index] }};
 }}"#,
             ),
         },
@@ -135,7 +129,7 @@ pub(crate) fn collection_javascript_helpers() -> Vec<CollectionJsHelper> {
         return {out_of_bounds_error};
     }}
     const items = __moth_collection_items(collection);
-    items[{index_access}] = value;
+    items[index] = value;
     return {{ tag: "ok", value: null }};
 }}"#,
             ),
@@ -156,7 +150,7 @@ pub(crate) fn collection_javascript_helpers() -> Vec<CollectionJsHelper> {
         return {invalid_collection_error};
     }}
     const items = __moth_collection_items(collection);
-    if ({capacity_full}) {{
+    if (items.length >= collection.fixedCapacity) {{
         return {capacity_exceeded_error};
     }}
     items.push(value);
@@ -175,19 +169,18 @@ pub(crate) fn collection_javascript_helpers() -> Vec<CollectionJsHelper> {
         return {out_of_bounds_error};
     }}
     const items = __moth_collection_items(collection);
-    const removed = items.splice({index_access}, 1)[0];
+    const removed = items.splice(index, 1)[0];
     return {{ tag: "ok", value: removed }};
 }}"#,
             ),
         },
         CollectionJsHelper {
             name: "__moth_collection_length",
-            source: format!(
-                r#"function __moth_collection_length(collection) {{
+            source: r#"function __moth_collection_length(collection) {
     const items = __moth_collection_items(collection);
-    return {length_value};
-}}"#
-            ),
+    return items.length;
+}"#
+            .to_owned(),
         },
     ]
 }

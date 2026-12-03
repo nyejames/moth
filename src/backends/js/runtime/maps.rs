@@ -24,9 +24,6 @@ impl<'hir> JsEmitter<'hir> {
         let invalid_map = error_result_source(BuiltinErrorCode::MapExpectedOrderedMap);
         let key_not_found = error_result_source(BuiltinErrorCode::MapKeyNotFound);
 
-        // Map lengths are exactly I32, whose JS carrier is the exact Number carrier.
-        let length_value = "map.map.size";
-
         // Branded wrapper so runtime helpers can distinguish maps from arbitrary objects.
         self.emit_line("function __moth_map_new(entries) {");
         self.with_indent(|emitter| {
@@ -128,10 +125,10 @@ impl<'hir> JsEmitter<'hir> {
         self.emit_line("}");
         self.emit_line("");
 
-        // Infallible query: returns the entry count.
+        // Infallible query: the I32 entry count uses the exact Number carrier.
         self.emit_line("function __moth_map_length(map) {");
         self.with_indent(|emitter| {
-            emitter.emit_line(&format!("return {length_value};"));
+            emitter.emit_line("return map.map.size;");
         });
         self.emit_line("}");
         self.emit_line("");

@@ -146,7 +146,9 @@ None.
 
 ### AUD-0031-F03: `NumericRuntimeHelperUsage::any` duplicates the per-field emission gates and already omits six fields
 
-- State: `candidate`
+- State: `closed`
+- Resolution: Removed the outer aggregate guard. Each numeric helper keeps its individual demand gate and shares cast helper de-duplication as before.
+- Remediation verification: Passed 232 JS backend and 3 first-party inventory Rust tests, five exact HTML CLI cases and four byte-identical release output comparisons.
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `any()` has one caller (`runtime/mod.rs:213`), every emission in `emit_runtime_numeric_helpers` is gated on its own field, and the six power flags are absent from `any()` but only ever set together with their `*_ops` flag.
 
@@ -318,7 +320,9 @@ AUD-0031-F02 (same error-construction family, independent fix).
 
 ### AUD-0031-F07: Collection and map helper templates keep constant interpolation slots from removed carrier variants
 
-- State: `candidate`
+- State: `closed`
+- Resolution: Removed constant interpolation slots from the collection and map helper sources. First-party inventory still reads the same collection source.
+- Remediation verification: Passed 232 JS backend and 3 first-party inventory Rust tests, five exact HTML CLI cases and four byte-identical release output comparisons.
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - the five collection locals and the map `length_value` are constant text interpolated into otherwise literal templates; impact is low, as the report states.
 

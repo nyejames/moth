@@ -34,15 +34,11 @@ None.
 - [AUD-0030-F04: The fixed-collection capacity literal goes through a four-step conversion with three identical failure arms](./audits/open_audits/AUD-0030-js-lowering-style.md#aud-0030-f04-the-fixed-collection-capacity-literal-goes-through-a-four-step-conversion-with-three-identical-failure-arms)
   - `Style` | `backends.js.lowering`
 
-- [AUD-0031-F03: `NumericRuntimeHelperUsage::any` duplicates the per-field emission gates and already omits six fields](./audits/open_audits/AUD-0031-js-runtime-redundancy.md#aud-0031-f03-numericruntimehelperusageany-duplicates-the-per-field-emission-gates-and-already-omits-six-fields)
-  - `Redundancy` | `backends.js.runtime`
 - [AUD-0031-F04: Dec cast helper emission re-derives `JsNumericConversion::required_helpers`](./audits/open_audits/AUD-0031-js-runtime-redundancy.md#aud-0031-f04-dec-cast-helper-emission-re-derives-jsnumericconversionrequired_helpers)
   - `Redundancy` | `backends.js.runtime`
 - [AUD-0031-F05: Core package helper emission repeats `emit_referenced_core_helpers` and keeps a parallel `TimeJsHelper` type](./audits/open_audits/AUD-0031-js-runtime-redundancy.md#aud-0031-f05-core-package-helper-emission-repeats-emit_referenced_core_helpers-and-keeps-a-parallel-timejshelper-type)
   - `Redundancy` | `backends.js.runtime`
 - [AUD-0031-F06: Parse-failure message construction is repeated across three cast helpers](./audits/open_audits/AUD-0031-js-runtime-redundancy.md#aud-0031-f06-parse-failure-message-construction-is-repeated-across-three-cast-helpers)
-  - `Redundancy` | `backends.js.runtime`
-- [AUD-0031-F07: Collection and map helper templates keep constant interpolation slots from removed carrier variants](./audits/open_audits/AUD-0031-js-runtime-redundancy.md#aud-0031-f07-collection-and-map-helper-templates-keep-constant-interpolation-slots-from-removed-carrier-variants)
   - `Redundancy` | `backends.js.runtime`
 
 - [AUD-0033-F01: Payload-free variant lowering is dead after the Wasm shape gate](./audits/open_audits/AUD-0033-wasm-hir-to-lir-redundancy.md#aud-0033-f01-payload-free-variant-lowering-is-dead-after-the-wasm-shape-gate)

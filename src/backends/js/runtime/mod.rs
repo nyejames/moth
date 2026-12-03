@@ -139,33 +139,6 @@ impl NumericRuntimeHelperUsage {
             || self.fast_binary32_power
             || self.fast_binary64_power
     }
-
-    pub(crate) fn any(self) -> bool {
-        self.number_integer_ops
-            || self.big_integer_ops
-            || self.number_decimal_ops
-            || self.number_round_half_even
-            || self.binary16_ops
-            || self.binary32_ops
-            || self.binary64_ops
-            || self.uses_float_formatter()
-            || self.validate_float
-            || self.numeric_trap
-            || self.fast_number_integer_wrap
-            || self.fast_number_integer_division
-            || self.fast_number_integer_remainder
-            || self.fast_number_integer_power
-            || self.fast_big_integer_division
-            || self.fast_big_integer_remainder
-            || self.fast_big_integer_power
-            || self.fast_binary16_ops
-            || self.fast_binary32_ops
-            || self.fast_binary64_ops
-            || self.fast_integer_wrap
-            || self.fast_float_to_integer
-            || self.fast_float_conversion
-            || self.fast_bigint_to_float
-    }
 }
 
 impl<'hir> JsEmitter<'hir> {
@@ -209,11 +182,6 @@ impl<'hir> JsEmitter<'hir> {
         }
         self.emit_runtime_string_helpers(emitted_code_uses_maps);
         let mut emitted_helpers = self.emit_runtime_cast_helpers();
-        if emitted_code_uses_numeric_helpers.any() {
-            self.emit_runtime_numeric_helpers(
-                emitted_code_uses_numeric_helpers,
-                &mut emitted_helpers,
-            );
-        }
+        self.emit_runtime_numeric_helpers(emitted_code_uses_numeric_helpers, &mut emitted_helpers);
     }
 }
