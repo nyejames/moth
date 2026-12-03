@@ -64,12 +64,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: ordinary relational patterns take the dispatcher. Both paths use the same condition lowerer, and the ordinary `match_relational_int` integration case passes.
 - Investigate: measure comparable acyclic numeric matches before changing dispatch strategy. Preserve comparison types, guard ordering and fallthrough.
 
-### Dev event stream allows cross-origin reads
-
-- Found: AUD-0039 follow-up. Existing browser-client requirement is unverified.
-- Where: `src/projects/dev_server/sse.rs` sets `Access-Control-Allow-Origin: *` on generation events.
-- Investigate: check whether supported clients ever connect from another origin. The current same-origin reporting contract is separate from the SSE response policy.
-
 ### Cold generic span checks can run before their source owner is available
 
 - Found: follow-up to AUD-0049 during the installed-donor span fix. Confirmed by source trace.

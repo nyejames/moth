@@ -1,20 +1,21 @@
-//! Tests for dev-server HTTP routing during successful and failed builds.
+//! Tests for dev-server HTTP routing, including live reload and successful and failed builds.
 
 use super::{PreparedResponse, handle_connection_with_timeouts, prepare_static_response};
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use crate::compiler_tests::test_support::await_worker_completion;
+use crate::compiler_tests::test_support::{WORKER_COMPLETION_DEADLINE, await_worker_completion};
+use crate::projects::dev_server::sse::broadcast_generation;
 use crate::projects::dev_server::state::{BuildState, DevServerState};
 use crate::projects::routing::parse_html_site_config;
 use crate::projects::settings::Config;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long a partial request may hold its worker thread before the read timeout frees it.
 const PARTIAL_REQUEST_DEADLINE: Duration = Duration::from_secs(1);
@@ -446,6 +447,193 @@ fn loopback_get(address: std::net::SocketAddr, request_target: &str) -> String {
         .read_to_string(&mut response)
         .expect("client should read response");
     response
+}
+
+#[test]
+fn prefixed_event_stream_serves_same_origin_generations_without_cross_origin_grant() {
+    let Some(listener) = bind_loopback_listener() else {
+        return;
+    };
+    let temp_root = tempfile::tempdir().expect("should create temp dir");
+    let root = temp_root.path().to_path_buf();
+    let output_dir = root.join("dev");
+    fs::create_dir_all(&output_dir).expect("should create output dir");
+    let state = state_with_origin(root, &output_dir, "/docs");
+    let generation = 7;
+    state
+        .build_state
+        .lock()
+        .expect("build-state lock should be available")
+        .last_build_version = generation;
+
+    let event_request = "GET /docs/__moth/events HTTP/1.1\r\n\
+                         Host: localhost\r\n\
+                         Accept: text/event-stream\r\n";
+    let same_origin = loopback_response(
+        &listener,
+        &state,
+        &format!("{event_request}\r\n"),
+        ResponseEnd::Generation,
+    );
+    let cross_origin = loopback_response(
+        &listener,
+        &state,
+        &format!("{event_request}Origin: http://other.example\r\n\r\n"),
+        ResponseEnd::Generation,
+    );
+
+    let same_origin_headers = headers_without_cors(&same_origin);
+    let cross_origin_headers = headers_without_cors(&cross_origin);
+    let mut lines = same_origin_headers.lines();
+    assert_eq!(lines.next(), Some("HTTP/1.1 200 OK"));
+    let mut content_type = None;
+    for line in lines {
+        let (name, value) = line.split_once(':').expect("expected an HTTP header");
+        if name.eq_ignore_ascii_case("content-type") {
+            content_type = Some(value.trim());
+        }
+    }
+    assert_eq!(content_type, Some("text/event-stream"));
+    assert_eq!(cross_origin_headers, same_origin_headers);
+
+    // The reload client compares the event data with the page's generation as text.
+    let expected_generation = generation.to_string();
+    assert_eq!(
+        first_generation(&same_origin),
+        Some(expected_generation.as_str())
+    );
+    assert_eq!(
+        first_generation(&cross_origin),
+        Some(expected_generation.as_str())
+    );
+
+    let outside_prefix = loopback_response(
+        &listener,
+        &state,
+        "GET /__moth/events HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        ResponseEnd::Eof,
+    );
+    headers_without_cors(&outside_prefix);
+    assert!(outside_prefix.starts_with("HTTP/1.1 404 NOT FOUND\r\n"));
+    assert!(outside_prefix.ends_with("Not Found (Outside Origin)"));
+}
+
+fn headers_without_cors(response: &str) -> &str {
+    let (headers, _) = response
+        .split_once("\r\n\r\n")
+        .expect("response should have HTTP headers");
+    for line in headers.lines().skip(1) {
+        let (name, _) = line.split_once(':').expect("expected an HTTP header");
+        let cors_prefix = b"Access-Control-";
+        let prefix = name.as_bytes().get(..cors_prefix.len());
+        assert!(
+            !prefix.is_some_and(|prefix| prefix.eq_ignore_ascii_case(cors_prefix)),
+            "unexpected CORS header: {line}"
+        );
+    }
+    headers
+}
+
+enum ResponseEnd {
+    Generation,
+    Eof,
+}
+
+fn loopback_response(
+    listener: &TcpListener,
+    state: &Arc<DevServerState>,
+    request: &str,
+    response_end: ResponseEnd,
+) -> String {
+    let address = listener
+        .local_addr()
+        .expect("listener should report address");
+    let mut client = TcpStream::connect(address).expect("client should connect");
+    client
+        .write_all(request.as_bytes())
+        .expect("client should send request");
+
+    let (stream, _) = listener.accept().expect("should accept client");
+    let (done_sender, done_receiver) = mpsc::channel();
+    let server_state = Arc::clone(state);
+    let server_thread = thread::spawn(move || {
+        let timeout = Duration::from_millis(200);
+        let result = handle_connection_with_timeouts(stream, server_state, timeout, timeout);
+        done_sender
+            .send(())
+            .expect("HTTP handler should signal completion");
+        result
+    });
+
+    let response = read_bounded_response(&mut client, response_end);
+    drop(client);
+
+    // The handler notices the closed peer on a write, so wake it until it exits rather than
+    // waiting for production keep-alives or assuming the first write will see the disconnect.
+    let deadline = Instant::now() + WORKER_COMPLETION_DEADLINE;
+    loop {
+        broadcast_generation(state);
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match done_receiver.recv_timeout(remaining.min(Duration::from_millis(10))) {
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => assert!(
+                Instant::now() < deadline,
+                "HTTP handler for {request:?} did not exit after closing the client and waking the handler"
+            ),
+        }
+    }
+    let handler_result = server_thread.join().expect("HTTP handler should finish");
+    let response =
+        response.unwrap_or_else(|error| panic!("could not read response to {request:?}: {error}"));
+    handler_result.expect("HTTP handler should succeed");
+    response
+}
+
+fn read_bounded_response(client: &mut TcpStream, response_end: ResponseEnd) -> io::Result<String> {
+    let deadline = Instant::now() + WORKER_COMPLETION_DEADLINE;
+    let mut buffer = [0; 8192];
+    let mut length = 0;
+    loop {
+        if length == buffer.len() {
+            return Err(io::Error::other("HTTP response exceeded the test byte cap"));
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "HTTP response did not finish before the deadline",
+            ));
+        }
+        client.set_read_timeout(Some(remaining))?;
+        let received = client.read(&mut buffer[length..])?;
+        if received == 0 {
+            if matches!(response_end, ResponseEnd::Generation) {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "event stream closed before sending a complete generation",
+                ));
+            }
+            break;
+        }
+        length += received;
+        if matches!(response_end, ResponseEnd::Generation)
+            && std::str::from_utf8(&buffer[..length])
+                .is_ok_and(|response| first_generation(response).is_some())
+        {
+            break;
+        }
+    }
+    let response = std::str::from_utf8(&buffer[..length]).map_err(io::Error::other)?;
+    Ok(response.to_owned())
+}
+
+fn first_generation(response: &str) -> Option<&str> {
+    let (_, body) = response.split_once("\r\n\r\n")?;
+    body.split_inclusive("\n\n").find_map(|event| {
+        event
+            .strip_suffix("\n\n")?
+            .strip_prefix("event: generation\ndata: ")
+    })
 }
 
 #[test]
