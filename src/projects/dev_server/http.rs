@@ -166,7 +166,6 @@ enum PreparedResponse {
         content_type: &'static str,
     },
     Redirect {
-        status_line: &'static str,
         location: String,
     },
 }
@@ -186,10 +185,7 @@ impl PreparedResponse {
 
     /// A redirect to a canonical location; every dev-server redirect uses the same status.
     fn redirect(location: String) -> Self {
-        Self::Redirect {
-            status_line: "302 FOUND",
-            location,
-        }
+        Self::Redirect { location }
     }
 }
 
@@ -569,10 +565,9 @@ fn send_prepared_response(stream: &mut TcpStream, response: PreparedResponse) ->
         PreparedResponse::Bytes { body, content_type } => {
             send_response_bytes(stream, "200 OK", content_type, body.as_slice())
         }
-        PreparedResponse::Redirect {
-            status_line,
-            location,
-        } => send_redirect_response(stream, status_line, &location),
+        PreparedResponse::Redirect { location } => {
+            send_redirect_response(stream, "302 FOUND", &location)
+        }
     }
 }
 
@@ -593,24 +588,11 @@ fn prepare_static_response(
                 .is_some_and(|relative| build_state.served_artifacts.contains_key(relative))
         },
     );
-    if let ResolvedRequest::Redirect { location } = resolved_request {
-        return PreparedResponse::redirect(location);
-    }
-
-    if matches!(resolved_request, ResolvedRequest::MissingEntryPage) && !build_state.last_build_ok {
-        let error_page = build_state.last_error_html.clone().unwrap_or_else(|| {
-            render_runtime_error_page(
-                "Build Failed",
-                "The latest build failed, but no diagnostics were stored.",
-                &build_state.html_site_config.origin,
-                build_state.last_build_version,
-            )
-        });
-        return PreparedResponse::text("200 OK", "text/html; charset=utf-8", error_page);
-    }
-
     let (resolved_path, resolved_kind) = match resolved_request {
         ResolvedRequest::File { path, kind } => (path, kind),
+        ResolvedRequest::MissingEntryPage if !build_state.last_build_ok => {
+            return failed_build_response(build_state);
+        }
         ResolvedRequest::MissingEntryPage => {
             let error_page = render_runtime_error_page(
                 "Missing Entry Page",
@@ -634,28 +616,18 @@ fn prepare_static_response(
                 "Not Found",
             );
         }
-        ResolvedRequest::Redirect { .. } => {
-            return PreparedResponse::text(
-                "500 INTERNAL SERVER ERROR",
-                "text/plain; charset=utf-8",
-                "Internal Server Error",
-            );
+        ResolvedRequest::Redirect { location } => {
+            return PreparedResponse::redirect(location);
         }
     };
 
     // Failed builds replace page requests and direct HTML asset requests with diagnostics, but
     // keep their last-good non-HTML assets served.
     let content_type = static_files::content_type_for_path(&resolved_path);
-    if should_serve_failed_build_html(resolved_kind, content_type, build_state) {
-        let error_page = build_state.last_error_html.clone().unwrap_or_else(|| {
-            render_runtime_error_page(
-                "Build Failed",
-                "The latest build failed, but no diagnostics were stored.",
-                &build_state.html_site_config.origin,
-                build_state.last_build_version,
-            )
-        });
-        return PreparedResponse::text("200 OK", "text/html; charset=utf-8", error_page);
+    let is_html = resolved_kind == ResolvedRequestKind::PageHtml
+        || static_files::is_html_content_type(content_type);
+    if !build_state.last_build_ok && is_html {
+        return failed_build_response(build_state);
     }
 
     let relative_path = match resolved_path.strip_prefix(&build_state.output_dir) {
@@ -671,9 +643,7 @@ fn prepare_static_response(
     let Some(body) = build_state.served_artifacts.get(relative_path) else {
         return PreparedResponse::text("404 NOT FOUND", "text/plain; charset=utf-8", "Not Found");
     };
-    if resolved_kind == ResolvedRequestKind::PageHtml
-        || static_files::is_html_content_type(content_type)
-    {
+    if is_html {
         let html = match std::str::from_utf8(body.as_slice()) {
             Ok(contents) => contents,
             Err(error) => {
@@ -703,14 +673,16 @@ fn prepare_static_response(
         content_type,
     }
 }
-fn should_serve_failed_build_html(
-    resolved_kind: ResolvedRequestKind,
-    content_type: &str,
-    build_state: &BuildState,
-) -> bool {
-    !build_state.last_build_ok
-        && (resolved_kind == ResolvedRequestKind::PageHtml
-            || static_files::is_html_content_type(content_type))
+fn failed_build_response(build_state: &BuildState) -> PreparedResponse {
+    let error_page = build_state.last_error_html.clone().unwrap_or_else(|| {
+        render_runtime_error_page(
+            "Build Failed",
+            "The latest build failed, but no diagnostics were stored.",
+            &build_state.html_site_config.origin,
+            build_state.last_build_version,
+        )
+    });
+    PreparedResponse::text("200 OK", "text/html; charset=utf-8", error_page)
 }
 
 fn send_text_response(

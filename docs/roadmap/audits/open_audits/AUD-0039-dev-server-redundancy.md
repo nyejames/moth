@@ -310,6 +310,14 @@ Targeted `cargo test` for `projects::dev_server` static-files and HTTP tests.
 
 AUD-0040-F04 (missing contract on `resolve_request_with_file_exists`).
 
+#### Partial resolution 2026-12-03
+
+The HTTP response path now handles redirects once and shares the failed-build
+page and HTML decision. Wire statuses, locations, response bodies, headers
+and generation handling retain their existing behavior. Independent source
+review and all 14 owning response tests passed. The remaining work is the
+static route-helper duplication and relative-path result shape.
+
 ### AUD-0039-F07: Initial-build and rebuild cycle reporting are duplicated
 
 - State: `candidate`

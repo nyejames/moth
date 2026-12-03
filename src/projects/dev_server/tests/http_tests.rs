@@ -366,11 +366,7 @@ fn redirects_are_returned_even_during_failed_build() {
     );
 
     match prepare_static_response("/about", Some("x=1"), &build_state) {
-        PreparedResponse::Redirect {
-            status_line,
-            location,
-        } => {
-            assert_eq!(status_line, "302 FOUND");
+        PreparedResponse::Redirect { location } => {
             assert_eq!(location, "/about/?x=1");
         }
         PreparedResponse::Text { .. } | PreparedResponse::Bytes { .. } => {
