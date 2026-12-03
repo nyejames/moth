@@ -4,7 +4,7 @@
 
 **Goal:** Restore hosted Mac release packaging, then resolve the greatest practical share of the existing audit backlog without making independent fixes wait for open design decisions.
 
-**Status:** Active on `parallel/dreamy-dirac-ixrio5`. **Current checkpoint:** Correctness and diagnostic fixes by owner. **Next:** Continue evidence-backed fixes and formal audit triage. **Blocker:** In-tree SDK package ownership needs an owner decision. Other work can proceed.
+**Status:** Active on `parallel/dreamy-dirac-ixrio5`. **Current checkpoint:** Bounded formal findings and verified correctness follow-ups. **Next:** Validate the remaining independent checkpoints while the SDK ownership decision is pending. **Blocker:** In-tree SDK package ownership needs an owner decision. Other work can proceed.
 
 **Authorities:** [Repository rules](../../../AGENTS.md), [audit guide](../audit-guide.md), [report lifecycle](../audits/README.md), the applicable [kind checklists](../audit-kinds/README.md), [validation guide](../../developer-docs/style-guide/validation.mtf), and the canonical contracts routed by the repository rules. The roadmap orders work and the progress matrices describe current support. A report’s suggested correction is not approval of a particular design.
 
