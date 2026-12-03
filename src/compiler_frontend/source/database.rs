@@ -289,6 +289,7 @@ impl SourceDatabase {
             registration_index,
             entry_file_path,
             project_path_resolver,
+            true,
         )?;
         rows.sort_by(|(_, _, left), (_, _, right)| {
             // The portable key collapses a literal `\` in a Unix filename to `/`, so distinct
@@ -341,6 +342,7 @@ impl SourceDatabase {
             registration_index,
             entry_file_path,
             project_path_resolver,
+            false,
         )?;
         self.append_ordered_logical_rows(rows, string_table)
     }
@@ -800,6 +802,7 @@ impl SourceDatabase {
             entry_file_path,
             project_path_resolver,
             kind,
+            false,
         )?;
         let path_id = self
             .path_interner
@@ -1661,18 +1664,25 @@ fn physical_source_kind(canonical_path: &Path) -> SourceKind {
 /// Temporary registration spelling, retained only until canonical ordering and interning finish.
 struct LogicalSourcePath {
     path: PathBuf,
-    portable_sort_key: String,
+    portable_sort_key: Option<String>,
 }
 
 fn logical_rows_for_registration_index(
     registration_index: &SourceRegistrationIndex<'_>,
     entry_file_path: &Path,
     project_path_resolver: Option<&ProjectPathResolver>,
+    needs_sort_key: bool,
 ) -> Result<Vec<(PathBuf, SourceKind, LogicalSourcePath)>, InfrastructureFailure> {
     let rows_iter = registration_index.rows();
     let mut rows = Vec::with_capacity(rows_iter.len());
     for (canonical, kind) in rows_iter {
-        let logical = logical_source_path(canonical, entry_file_path, project_path_resolver, kind)?;
+        let logical = logical_source_path(
+            canonical,
+            entry_file_path,
+            project_path_resolver,
+            kind,
+            needs_sort_key,
+        )?;
         rows.push((canonical.to_path_buf(), kind, logical));
     }
 
@@ -1685,6 +1695,7 @@ fn logical_source_path(
     entry_file_path: &Path,
     project_path_resolver: Option<&ProjectPathResolver>,
     kind: SourceKind,
+    needs_sort_key: bool,
 ) -> Result<LogicalSourcePath, InfrastructureFailure> {
     let logical = match project_path_resolver {
         Some(resolver) if kind == SourceKind::ProviderOwned => {
@@ -1700,10 +1711,11 @@ fn logical_source_path(
         }
     };
 
-    let portable_sort_key = logical
+    // Validate every spelling before interning starts, even when the caller supplies the order.
+    let logical_text = logical
         .to_str()
-        .ok_or_else(|| non_utf8_logical_path_error(&logical))?
-        .replace('\\', "/");
+        .ok_or_else(|| non_utf8_logical_path_error(&logical))?;
+    let portable_sort_key = needs_sort_key.then(|| logical_text.replace('\\', "/"));
 
     Ok(LogicalSourcePath {
         path: logical,

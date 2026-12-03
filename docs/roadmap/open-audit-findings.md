@@ -233,10 +233,6 @@ None.
 - [AUD-0047-F07: The direct-special-file message re-derives the config file name from rendered path text](./audits/open_audits/AUD-0047-diagnostic-render-redundancy.md#aud-0047-f07-the-direct-special-file-message-re-derives-the-config-file-name-from-rendered-path-text)
   - `Redundancy` | `frontend.compiler_messages.render`
 
-
-- [AUD-0049-F01: Logical-row derivation allocates a sort key and fallback root that most registration lanes discard](./audits/open_audits/AUD-0049-source-database-performance.md#aud-0049-f01-logical-row-derivation-allocates-a-sort-key-and-fallback-root-that-most-registration-lanes-discard)
-  - `Performance` | `frontend.source_database`
-
 - [AUD-0051-F01: File-relative dependency resolution survives although every dependency path rejects `.` and `..` before Stage 0](./audits/open_audits/AUD-0051-frontend-paths-redundancy.md#aud-0051-f01-file-relative-dependency-resolution-survives-although-every-dependency-path-rejects--and--before-stage-0)
   - `Redundancy` | `frontend.paths`
 - [AUD-0051-F02: The `..` dependency rule is re-checked after header validation, including a byte-identical helper copy](./audits/open_audits/AUD-0051-frontend-paths-redundancy.md#aud-0051-f02-the--dependency-rule-is-re-checked-after-header-validation-including-a-byte-identical-helper-copy)

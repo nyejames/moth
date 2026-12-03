@@ -70,7 +70,7 @@ Caller evidence read but not audited:
 
 ### AUD-0049-F01: Logical-row derivation allocates a sort key and fallback root that most registration lanes discard
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Performance` (structural, unmeasured)
 - Verification: confirmed (2026-12, independent verifier) - portable_sort_key (database.rs:1705-1708) is read only by the sorted constructor's sort (293-300), while append_ordered_logical_rows (354-363) and insert (798-807) read only logical.path, the single-file fallback root is rebuilt per row, and try_intern_filesystem_path rejects non-UTF-8 with the same full logical path that map_path_intern_error maps to the same error; recorded correctly as unmeasured structural cleanup.
 
@@ -112,19 +112,18 @@ same logical path.
   lane, which keeps it. The ordered lane preserves Stage 0 order by contract (`database.rs:305-311`)
   and `insert` assigns provisional traversal-local IDs that the discovery barrier re-sorts later,
   so neither consults the key.
-- *The early `to_str()` check is load-bearing because it fails before any path is interned.* In
-  the ordered lane `append_ordered_logical_rows` already interns every row before pushing any slot
-  (`database.rs:354-363`), so a later `TableFull` row leaves earlier path nodes interned in exactly
-  the same way. Every caller propagates a registration error out of the boundary and abandons the
-  database, so no partially interned table is published. The user-visible error and the reported
-  logical path are identical in both places.
+- *The early `to_str()` check is load-bearing because it fails before any path is interned.* It
+  validates the complete ordered batch before interning mutates either table. A later review found
+  that project registration can still finalize and publish the config-seeded database after an
+  append error. The eager check therefore protects mutation and failure ordering even when the
+  interner would diagnose the same spelling.
 - *The cost is negligible.* Probably, for small projects. This finding claims no speedup; it
   records allocations whose values have no reader on two of three lanes, so removing them
   deletes work rather than adding a mechanism.
 
-What would disprove it: a production reader of `LogicalSourcePath::portable_sort_key` outside the
-sorted constructor, or a registration caller that keeps using a database after an interning error.
-Neither exists at this revision.
+The allocation finding would be disproved by a production reader of
+`LogicalSourcePath::portable_sort_key` outside the sorted constructor. The config-seeded fallback
+establishes why the UTF-8 check must stay with derivation.
 
 #### Violated contract or cost
 
@@ -164,6 +163,10 @@ recommendation only if it showed a regression.
 #### Linked findings
 
 None.
+
+#### Resolution 2026-12-03
+
+Ordered registration and single-row insertion skip the unused portable sort-key allocation. Sorted registration still compares portable spelling, then native path components. Eager UTF-8 validation remains before interning. The no-resolver fallback is reached by test-only callers and keeps its existing behavior. Independent source review and 29 source database tests plus 28 Stage 0 source-tree tests passed. No timing improvement was measured.
 
 ## Checked and clean
 
