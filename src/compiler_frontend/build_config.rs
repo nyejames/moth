@@ -28,10 +28,8 @@
 //! resolution phases that produce them.
 //!
 
-use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceId, SourceSpan};
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::identifier_policy::is_lowercase_with_underscores_name;
@@ -915,16 +913,14 @@ pub(crate) struct ConfigResolutionRecord {
     pub(crate) value_location: Option<BuildConfigValueLocation>,
 }
 
-/// Folded value paired with the receiving project field at the compiler/build boundary.
+/// Input provenance for a receiving project field.
 ///
-/// The compiler service owns this join while field type identities, values and spans remain
-/// available. Build validation receives only these owned records.
+/// The compiler service owns the dependency join during folding. The build system validates
+/// the receiving field's schema and publishes the resulting typed value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FoldedConfigProjectFieldDependency {
     pub(crate) field_name: StringId,
     pub(crate) input_names: Vec<BuildInputName>,
-    pub(crate) type_identity: CanonicalTypeIdentity,
-    pub(crate) value: PublicFoldedValue,
     pub(crate) span: Option<SourceSpan>,
 }
 

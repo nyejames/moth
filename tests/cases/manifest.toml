@@ -15805,6 +15805,13 @@ contract = "language.configuration.explicit_project_globals_binding"
 role = "primary"
 
 [[case]]
+id = "project_globals_optional_input_values"
+path = "project_globals_optional_input_values"
+tags = ["integration", "configuration", "dependencies"]
+contract = "language.configuration.project_globals_optional_input_values"
+role = "primary"
+
+[[case]]
 id = "project_globals_public_reexport_rejected"
 path = "project_globals_public_reexport_rejected"
 tags = ["integration", "configuration", "dependencies", "facade"]

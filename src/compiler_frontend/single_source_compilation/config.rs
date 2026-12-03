@@ -403,8 +403,6 @@ fn project_config_field_dependencies(
         projected.push(FoldedConfigProjectFieldDependency {
             field_name: string_table.intern(&field.name),
             input_names,
-            type_identity: field.type_identity.clone(),
-            value: field.value.clone(),
             span: project.direct_field_spans.get(index).copied().flatten(),
         });
     }

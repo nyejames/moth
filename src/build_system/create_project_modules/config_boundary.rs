@@ -40,8 +40,7 @@ use crate::compiler_frontend::synthetic_interface_provenance::{
 use crate::projects::settings::Config;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
-use rustc_hash::FxHashSet;
-use std::hash::{Hash, Hasher};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::module_inventory;
 use super::prepared_module::PreparedModule;
@@ -222,99 +221,67 @@ pub(super) enum EffectiveProjectFieldKind {
     InputDependent { input_names: Vec<BuildInputName> },
 }
 
-/// Build one deterministic snapshot of the project fields visible at this build boundary.
+/// Build one deterministic snapshot of the validated project fields and private input contracts.
 ///
-/// `name` is always present after optional-config defaults apply; optional `version` is always
-/// published as an optional field so absence stays representable. Omitted optional metadata has
-/// no field unless a schema/default or authored record made it effective. Declaration-owned input
-/// Build one deterministic snapshot of the project fields visible at this build boundary.
-///
-/// `name` is always present after optional-config defaults apply; optional `version` is always
-/// published as an optional field so absence stays representable. Omitted optional metadata has
-/// no field unless a schema/default or authored record made it effective. Declaration-owned input
-/// records remain private.
+/// Version is always published so absence is representable. Author and license appear when
+/// authored. Input dependencies change provenance without changing the settings' schema types.
 pub(super) fn effective_project_fields(
     config: &Config,
     string_table: &StringTable,
 ) -> Result<Vec<EffectiveProjectField>, InfrastructureFailure> {
-    let mut fields = Vec::new();
-    let mut seen_names = FxHashSet::default();
+    let mut dependencies = FxHashMap::default();
     for dependency in &config.project_field_config_dependencies {
-        let field = effective_project_field_from_dependency(dependency, string_table);
-        if !seen_names.insert(field.name.clone()) {
+        let name = string_table.resolve(dependency.field_name);
+        if dependencies.insert(name, dependency).is_some() {
             return Err(InfrastructureFailure::internal(
                 crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
-                format!(
-                    "project field '{}' has more than one folded dependency handoff",
-                    field.name
-                ),
+                format!("project field '{name}' has more than one folded dependency handoff"),
             ));
+        }
+    }
+
+    let name_type = BuildInputType::Primitive(PrimitiveBuildInputType::String);
+    let mut fields = vec![effective_fixed_project_field(
+        "name",
+        name_type,
+        true,
+        Some(PrimitiveBuildValue::String(config.project_name.clone())),
+        config.setting_span("name"),
+    )?];
+
+    let optional_string_type = BuildInputType::Optional(PrimitiveBuildInputType::String);
+    for (name, value) in [
+        ("version", &config.version),
+        ("author", &config.author),
+        ("license", &config.license),
+    ] {
+        let dependency = dependencies.remove(name);
+        let setting_span = config.setting_span(name);
+        if name != "version" && value.is_none() && setting_span.is_none() && dependency.is_none() {
+            continue;
+        }
+
+        let mut field = effective_fixed_project_field(
+            name,
+            optional_string_type,
+            false,
+            value.clone().map(PrimitiveBuildValue::String),
+            setting_span,
+        )?;
+        if let Some(dependency) = dependency {
+            field.kind = EffectiveProjectFieldKind::InputDependent {
+                input_names: dependency.input_names.clone(),
+            };
+            field.span = dependency.span.or(field.span);
         }
         fields.push(field);
     }
 
-    let add_fixed = |fields: &mut Vec<EffectiveProjectField>,
-                     seen_names: &mut FxHashSet<String>,
-                     field: EffectiveProjectField|
-     -> Result<(), InfrastructureFailure> {
-        if seen_names.insert(field.name.clone()) {
-            fields.push(field);
-            Ok(())
-        } else {
-            Ok(())
-        }
-    };
-
-    let name_type = BuildInputType::Primitive(PrimitiveBuildInputType::String);
-    add_fixed(
-        &mut fields,
-        &mut seen_names,
-        effective_fixed_project_field(
-            "name",
-            name_type,
-            true,
-            Some(PrimitiveBuildValue::String(config.project_name.clone())),
-            config.setting_span("name"),
-        )?,
-    )?;
-
-    let optional_string_type = BuildInputType::Optional(PrimitiveBuildInputType::String);
-    add_fixed(
-        &mut fields,
-        &mut seen_names,
-        effective_fixed_project_field(
-            "version",
-            optional_string_type,
-            false,
-            config.version.clone().map(PrimitiveBuildValue::String),
-            config.setting_span("version"),
-        )?,
-    )?;
-    if config.author.is_some() || config.setting_spans.contains_key("author") {
-        add_fixed(
-            &mut fields,
-            &mut seen_names,
-            effective_fixed_project_field(
-                "author",
-                optional_string_type,
-                false,
-                config.author.clone().map(PrimitiveBuildValue::String),
-                config.setting_span("author"),
-            )?,
-        )?;
-    }
-    if config.license.is_some() || config.setting_spans.contains_key("license") {
-        add_fixed(
-            &mut fields,
-            &mut seen_names,
-            effective_fixed_project_field(
-                "license",
-                optional_string_type,
-                false,
-                config.license.clone().map(PrimitiveBuildValue::String),
-                config.setting_span("license"),
-            )?,
-        )?;
+    if let Some(name) = dependencies.keys().min() {
+        return Err(InfrastructureFailure::internal(
+            crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
+            format!("project field '{name}' cannot have a folded dependency handoff"),
+        ));
     }
 
     if config
@@ -327,17 +294,13 @@ pub(super) fn effective_project_fields(
             .ok_or_else(|| {
                 InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, "configured template loop limit cannot be represented as a build I32")
             })?;
-        add_fixed(
-            &mut fields,
-            &mut seen_names,
-            effective_fixed_project_field(
-                "template_const_loop_iteration_limit",
-                BuildInputType::Primitive(PrimitiveBuildInputType::Fixed(FixedScalar::I32)),
-                true,
-                Some(PrimitiveBuildValue::Fixed(loop_limit)),
-                config.setting_span("template_const_loop_iteration_limit"),
-            )?,
-        )?;
+        fields.push(effective_fixed_project_field(
+            "template_const_loop_iteration_limit",
+            BuildInputType::Primitive(PrimitiveBuildInputType::Fixed(FixedScalar::I32)),
+            true,
+            Some(PrimitiveBuildValue::Fixed(loop_limit)),
+            config.setting_span("template_const_loop_iteration_limit"),
+        )?);
     }
 
     for record in &config.config_resolution_records {
@@ -345,25 +308,6 @@ pub(super) fn effective_project_fields(
     }
 
     Ok(fields)
-}
-
-fn effective_project_field_from_dependency(
-    dependency: &crate::compiler_frontend::build_config::FoldedConfigProjectFieldDependency,
-    string_table: &StringTable,
-) -> EffectiveProjectField {
-    let field_name = string_table.resolve(dependency.field_name).to_owned();
-    let fingerprint =
-        project_metadata_fingerprint(&field_name, &dependency.type_identity, &dependency.value);
-    EffectiveProjectField {
-        name: field_name,
-        type_identity: dependency.type_identity.clone(),
-        value: dependency.value.clone(),
-        span: dependency.span,
-        fingerprint,
-        kind: EffectiveProjectFieldKind::InputDependent {
-            input_names: dependency.input_names.clone(),
-        },
-    }
 }
 
 fn effective_input_contract_field(
@@ -554,46 +498,6 @@ fn project_global_provenance(name: &str) -> SyntheticInterfaceProvenance {
         PROJECT_GLOBALS_DEPENDENCY_NAME,
         name,
     ))
-}
-
-/// Hash one project-global field's semantic identity without rendering compiler-owned values.
-pub(super) fn project_metadata_fingerprint(
-    name: &str,
-    type_identity: &CanonicalTypeIdentity,
-    value: &PublicFoldedValue,
-) -> BuildConfigFingerprint {
-    let mut hasher = StableFingerprintHasher::default();
-    hasher.write_u64(name.len() as u64);
-    hasher.write(name.as_bytes());
-    type_identity.hash(&mut hasher);
-    value.hash(&mut hasher);
-    BuildConfigFingerprint(hasher.finish())
-}
-
-struct StableFingerprintHasher {
-    hash: u64,
-}
-
-impl Default for StableFingerprintHasher {
-    fn default() -> Self {
-        Self {
-            hash: 0xcbf29ce484222325,
-        }
-    }
-}
-
-impl Hasher for StableFingerprintHasher {
-    fn finish(&self) -> u64 {
-        self.hash
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        const FNV_PRIME: u64 = 0x100000001b3;
-        for byte in bytes {
-            self.hash ^= u64::from(*byte);
-            self.hash = self.hash.wrapping_mul(FNV_PRIME);
-        }
-    }
 }
 
 /// Render one contract fact for a conflict diagnostic without exposing compiler internals in the

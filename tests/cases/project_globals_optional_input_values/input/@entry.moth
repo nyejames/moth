@@ -1,0 +1,6 @@
+@project author, version, license
+
+author_text = if author is |value| then value else "missing author"
+version_text = if version is |value| then value else "missing version"
+license_text = if license is |value| then value else "no license"
+io.line([: [author_text, ":", version_text, ":", license_text]])
