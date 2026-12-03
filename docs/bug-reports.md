@@ -111,13 +111,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: `HirPattern::Relational` is supported by `lower_match_arm_condition` but absent from the allow-list, so those matches always take the dispatcher. Separately, an `OptionValue` arm whose scrutinee is not an option type uses `.unwrap_or(value_type)` instead of treating the state as a broken invariant.
 - Investigate: check whether the omission is intentional, and whether HIR validation guarantees an option scrutinee (then use `compiler_bug!`).
 
-### `@project` omits unauthored author and license defaults
-
-- Found: optional project-field publication review, 2026-12. Confirmed with ordinary `moth check`.
-- Where: `effective_project_fields` in `src/build_system/create_project_modules/config_boundary.rs` omits an optional field without a value, setting span or input dependency, except for `version`.
-- Observed: `project #= (name = "optional_probe")` followed by `@project author, license` reports `MOTH-IMPORT-0011` at the author import. The canonical project record lists both fields as published optional Strings with `none` defaults.
-- Investigate: verify omitted settings and no-config directory projects through the same synthetic interface. Preserve explicit absence, private input contracts and single-file policy.
-
 ### `ExternalWasmLowering` is never constructed
 
 - Found: 2026-12 audit sweep (AUD-0033 lead; linked to AUD-0033-F03).

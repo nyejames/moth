@@ -15805,6 +15805,13 @@ contract = "language.configuration.explicit_project_globals_binding"
 role = "primary"
 
 [[case]]
+id = "project_globals_default_optional_fields"
+path = "project_globals_default_optional_fields"
+tags = ["integration", "configuration", "dependencies"]
+contract = "language.configuration.project_globals_default_optional_fields"
+role = "primary"
+
+[[case]]
 id = "project_globals_optional_input_values"
 path = "project_globals_optional_input_values"
 tags = ["integration", "configuration", "dependencies"]

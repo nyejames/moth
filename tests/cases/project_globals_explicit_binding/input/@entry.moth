@@ -1,4 +1,5 @@
-@project name, author
+@project name, author, license
 
 author_name = if author is |value| then value else "missing"
-io.line([: [name, ":", author_name]])
+license_status = if license is |value| then value else "unlicensed"
+io.line([: [name, ":", author_name, ":", license_status]])

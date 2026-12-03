@@ -593,7 +593,12 @@ fn effective_project_fields_exclude_internal_unschematized_defaults() {
         .map(|field| field.name.as_str())
         .collect::<Vec<_>>();
 
-    assert_eq!(names, vec!["name", "version"]);
+    assert_eq!(names, ["name", "version", "author", "license"]);
+    for field in &fields[1..] {
+        assert_eq!(field.value, PublicFoldedValue::OptionNone);
+        assert!(field.span.is_none());
+    }
+
     let globals = super::config_boundary::build_project_globals_interface(&config, &fields)
         .expect("the project-global provider should build")
         .expect("a loaded config should publish project globals");
@@ -712,11 +717,11 @@ fn effective_project_fields_share_optional_types_values_and_fingerprints() {
             .iter()
             .map(|field| field.name.as_str())
             .collect::<Vec<_>>(),
-        ["name", "version", "author", "release_version"]
+        ["name", "version", "author", "license", "release_version"]
     );
     let version = &fields[1];
     let author = &fields[2];
-    let private_input = &fields[3];
+    let private_input = &fields[4];
     let optional_string = CanonicalTypeIdentity::Option(Box::new(CanonicalTypeIdentity::Builtin(
         CanonicalBuiltinType::String,
     )));
@@ -732,6 +737,7 @@ fn effective_project_fields_share_optional_types_values_and_fingerprints() {
     assert_eq!(author.value, PublicFoldedValue::OptionNone);
     assert!(author.span.is_none());
     assert_eq!(version.fingerprint, literal_fields[1].fingerprint);
+    assert_eq!(author.fingerprint, literal_fields[2].fingerprint);
     for field in [version, author] {
         assert!(matches!(
             &field.kind,
@@ -761,7 +767,7 @@ fn effective_project_fields_share_optional_types_values_and_fingerprints() {
         .iter()
         .map(|binding| binding.public_name())
         .collect::<Vec<_>>();
-    assert_eq!(public_names, ["author", "name", "version"]);
+    assert_eq!(public_names, ["author", "license", "name", "version"]);
 
     config.version = None;
     let fields_with_missing_version =

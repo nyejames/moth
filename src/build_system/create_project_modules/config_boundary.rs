@@ -223,8 +223,8 @@ pub(super) enum EffectiveProjectFieldKind {
 
 /// Build one deterministic snapshot of the validated project fields and private input contracts.
 ///
-/// Version is always published so absence is representable. Author and license appear when
-/// authored. Input dependencies change provenance without changing the settings' schema types.
+/// Version, author and license publish their optional defaults when omitted.
+/// Input dependencies change provenance without changing the settings' schema types.
 pub(super) fn effective_project_fields(
     config: &Config,
     string_table: &StringTable,
@@ -256,17 +256,12 @@ pub(super) fn effective_project_fields(
         ("license", &config.license),
     ] {
         let dependency = dependencies.remove(name);
-        let setting_span = config.setting_span(name);
-        if name != "version" && value.is_none() && setting_span.is_none() && dependency.is_none() {
-            continue;
-        }
-
         let mut field = effective_fixed_project_field(
             name,
             optional_string_type,
             false,
             value.clone().map(PrimitiveBuildValue::String),
-            setting_span,
+            config.setting_span(name),
         )?;
         if let Some(dependency) = dependency {
             field.kind = EffectiveProjectFieldKind::InputDependent {

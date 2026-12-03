@@ -1,3 +1,6 @@
+$config
+license #String = "private value"
+
 project #= (
     name = "test_project",
     version = "1.2.3",
