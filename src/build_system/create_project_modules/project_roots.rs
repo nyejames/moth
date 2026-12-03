@@ -24,7 +24,9 @@ use super::project_module_graph::ProjectModuleGraph;
 use super::source_package_discovery::{
     SourcePackageBoundaryIndexes, build_source_package_boundary_indexes,
 };
-use super::source_tree_index::{SourceTreeIndex, SourceTreeProjectContext};
+use super::source_tree_index::{
+    ProjectSourcePackageFacts, SourceTreeIndex, SourceTreeProjectContext,
+};
 
 /// Canonical directory-project root plus the canonical project module graph built from the
 /// single Stage 0 source-tree traversal.
@@ -76,7 +78,7 @@ pub(super) fn build_project_path_resolver_with_index(
         project_root.clone(),
         project_context,
         config,
-        builder_source_packages,
+        ProjectSourcePackageFacts::Prepared(&prepared_source_package_roots),
         source_file_kinds,
         external_import_providers,
         string_table,

@@ -878,6 +878,9 @@ fn directory_graph_retains_diagnostics_from_later_independent_source_packages() 
     )
     .expect("should write second diagnosed package");
 
+    let expected_paths = [&first_package, &second_package].map(|root| {
+        fs::canonicalize(root.join("@package.moth")).expect("should resolve package source")
+    });
     let mut config = Config::new(dir.clone());
     let style_directives = StyleDirectiveRegistry::built_ins();
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
@@ -905,33 +908,21 @@ fn directory_graph_retains_diagnostics_from_later_independent_source_packages() 
     );
     let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
 
-    let errors = reports
+    let mut diagnosed_paths = reports
         .iter_severity(DiagnosticSeverity::Error)
-        .collect::<Vec<_>>();
-    assert!(
-        errors.len() >= 2,
-        "both diagnosed source packages should retain their errors"
-    );
-    let diagnosed_paths = errors
-        .iter()
-        .filter_map(|(report, view)| {
-            DiagnosticRenderContext::for_report(report)
+        .map(|(report, view)| {
+            let position = DiagnosticRenderContext::for_report(report)
                 .site_position(view.primary_site())
-                .map(|position| position.path)
+                .expect("package diagnostic should retain its source location");
+            assert_eq!(position.path, PathBuf::from("@package.moth"));
+            position
+                .host_path
+                .expect("package diagnostic should retain its physical source")
+                .to_path_buf()
         })
         .collect::<Vec<_>>();
-    assert!(
-        diagnosed_paths
-            .iter()
-            .any(|path| path.ends_with("packages/builder/test/first/@package.moth")),
-        "first package diagnostic should be retained: {diagnosed_paths:?}"
-    );
-    assert!(
-        diagnosed_paths
-            .iter()
-            .any(|path| path.ends_with("packages/builder/test/second/@package.moth")),
-        "later independent package should still compile: {diagnosed_paths:?}"
-    );
+    diagnosed_paths.sort_unstable();
+    assert_eq!(diagnosed_paths, expected_paths);
 }
 
 #[test]

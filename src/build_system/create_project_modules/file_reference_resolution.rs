@@ -204,7 +204,7 @@ impl<'a> FileReferenceResolver<'a> {
                 missing_directory_prefix,
             } => {
                 let reason = canonical_ancestor.as_deref().is_some_and(|ancestor| {
-                    self.canonical_ancestor_escapes_module_boundary(consumer_module_id, ancestor)
+                    self.directory_escapes_module_boundary(consumer_module_id, ancestor)
                 });
                 if reason {
                     return Ok(self.diagnostic_outcome(
@@ -285,9 +285,12 @@ impl<'a> FileReferenceResolver<'a> {
         let target_parent = canonical.parent().unwrap_or(&root_directory);
         if self
             .source_tree_index
-            .module_identities()
-            .nearest_module_for_directory(target_parent)
-            != Some(consumer_module_id)
+            .is_registered_package_path(target_parent)
+            || self
+                .source_tree_index
+                .module_identities()
+                .nearest_module_for_directory(target_parent)
+                != Some(consumer_module_id)
         {
             return Ok(self.diagnostic_outcome(
                 source_file,
@@ -438,21 +441,20 @@ impl<'a> FileReferenceResolver<'a> {
         let Some(parent) = candidate.parent() else {
             return false;
         };
-        self.source_tree_index
-            .module_identities()
-            .nearest_module_for_directory(parent)
-            .is_some_and(|module_id| module_id != consumer_module_id)
+        self.directory_escapes_module_boundary(consumer_module_id, parent)
     }
 
-    fn canonical_ancestor_escapes_module_boundary(
+    fn directory_escapes_module_boundary(
         &self,
         consumer_module_id: ModuleId,
-        canonical_ancestor: &Path,
+        directory: &Path,
     ) -> bool {
-        self.source_tree_index
-            .module_identities()
-            .nearest_module_for_directory(canonical_ancestor)
-            .is_some_and(|module_id| module_id != consumer_module_id)
+        self.source_tree_index.is_registered_package_path(directory)
+            || self
+                .source_tree_index
+                .module_identities()
+                .nearest_module_for_directory(directory)
+                .is_some_and(|module_id| module_id != consumer_module_id)
     }
     fn indexed_source(
         &self,

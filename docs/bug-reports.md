@@ -35,34 +35,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: `holder ~= Pair({1}, {0}); writer ~= holder.first; ~holder = Pair({2}, {3}); read = holder.first.length(); return read + writer.length()` is rejected with MOTH-BORROW-0003 even though `writer` observes the old allocation and the read observes the replacement. The value-backed form `holder ~= same_pair(original)` is rejected the same way when the rebound holder is read before the final writer read (`mutable_projected_alias_rebound_holder_while_writer_live_rejected`). Allocation-root-only targets accepted unsafe programs wherever the fresh alternative was lost: a join (`mutable_projected_alias_join_fresh_alternative_rejected`), a whole-binding alias transport (`mutable_projected_alias_join_alias_chain_rejected`), a loop back edge (`mutable_projected_alias_loop_back_edge_rejected`) and a scope exit (`mutable_projected_alias_scope_exit_conflict_rejected`). Those rejection cases are now pinned in debug and release. A projection that is only read after the rebind, with no live mutable alias, still passes (`projected_alias_survives_source_rebinding_accepted`).
 - Investigate: represent a freshly built allocation as an explicit transported root, for example a generation carried with the projected referent, so targets can stay allocation-rooted through joins, alias chains, calls and scope exits. Then drop the holder-cell union and restore the accepted F1 shape.
 
-### Registered package roots below the project root are rediscovered as project sources
-
-- Found: namespaced exports follow-up F5 audit, 2026-11. Confirmed by code trace and a fixture artefact; pre-dates this branch. Needs a design decision; see Investigate.
-- Where: the project source walk in `src/build_system/create_project_modules/source_tree_index.rs` does not exclude canonical roots already registered as source packages.
-- Observed: a registered package directory inside the project root is also indexed as a project-local support module, so its authored warnings appear twice; a co-located package `@entry.moth` could enter the project graph and become an active output. Directories at an exact registered prefix are also rejected as `EntryRootPackagePrefixCollision` (`src/vendor/lib` registered as `@vendor/lib`).
-- Attempted fixes (reverted, 2026-11), both meant to implement the decision to exclude these roots from the project walk:
-  - Skip-policy exclusion (registered canonical roots dropped from every walk). The folder vanished from consumers that still need it:
-    - file values and bounded single-file provider imports lost the package boundary;
-    - single-file prefix probing missed collisions;
-    - case-only siblings were dropped;
-    - synthetic fallback admitted package-private files;
-    - descendant scans followed directory cycles;
-    - first-error order changed.
-  - Package-owned identity marker (root kept as a non-compiled identity with a private boundary key). Remaining divergences:
-    - a `$export` route from the marker facade reaches an unfinished slot (internal error);
-    - a package registered at its own folder prefix (`src/lib` as `@lib`) reports `MOTH-IMPORT-0006`;
-    - self-match probes hide later real collisions;
-    - single-file mode accepts the marker's normal facade and binds where the existing code reports ambiguity;
-    - reserved-root diagnostics depend on the mode;
-    - a package root symlink into its own module is rejected;
-    - nested package validation order changes.
-
-  The root sits inside the project tree, so it interacts with every Stage 0 consumer: routes, namespaces, reserved roots, single-file inventory, symlink validation and package indexing order.
-- Investigate: decide the ownership model before implementing. Options:
-  - reject a registered root inside the project walk with a typed configuration diagnostic (smallest; disallows vendoring inside `src`);
-  - split module identity from compile-graph membership (ModuleRootTable keeps package roots for privacy, the graph holds project modules only), which needs a Stage 0 contract change for dense `ModuleId`;
-  - keep the identity marker, but define each Stage 0 consumer's behaviour for marker roots explicitly first.
-
 ### Unused generic function bodies accept standalone `$in` helpers
 
 - Found: runtime template helper escape fix review, 2026-11. Confirmed by probes on this branch and pre-dates the fix.

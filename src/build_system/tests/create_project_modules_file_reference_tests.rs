@@ -62,6 +62,101 @@ fn has_resolved_outcome_reason(
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn directory_file_values_respect_in_tree_registered_package_boundaries() {
+    use super::super::source_tree_index::ProjectSourcePackageFacts;
+    use crate::compiler_frontend::source_packages::root_file::PreparedSourcePackageRoots;
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().expect("test root should be created");
+    let project = fs::canonicalize(temp.path()).expect("project root should canonicalize");
+    let package = project.join("vendor/sdk_ui");
+    fs::create_dir_all(&package).expect("package directory should be created");
+    fs::write(project.join("@entry.moth"), "").expect("entry root should be created");
+    fs::write(package.join("@package.moth"), "").expect("package facade should be created");
+    fs::write(package.join("notes.mtf"), "package content").expect("content should be created");
+    symlink("vendor/sdk_ui", project.join("alias")).expect("package directory alias");
+    let packages = PreparedSourcePackageRoots::from_entries([(
+        "builder/test/ui".to_owned(),
+        package.clone(),
+        package.join("@package.moth"),
+    )]);
+    let config = Config::new(project.clone());
+    let index = SourceTreeIndex::discover(
+        project.clone(),
+        SourceTreeProjectContext {
+            validated_output_settings: None,
+            config_source: None,
+        },
+        &config,
+        ProjectSourcePackageFacts::Prepared(&packages),
+        &SourceFileKindRegistry::default(),
+        &ExternalImportProviderRegistry::default(),
+        &mut StringTable::new(),
+    )
+    .expect("project source tree should build");
+    let consumer_module = index
+        .module_identities()
+        .module_id_for_directory(&project)
+        .expect("project entry should have a module");
+
+    let mut resources = ResourceInputRegistry::new();
+    let source_files = SourceDatabase::empty();
+    let mut strings = StringTable::new();
+    let mut path_fork = PathInternerFork::empty();
+    let mut path_syntax = PathSyntaxTable::new();
+    let mut discovered_content_sources = Vec::new();
+    let mut resolver = FileReferenceResolver::new(&index, &mut resources);
+    for (path, class) in [
+        (
+            "vendor/sdk_ui/notes.mtf",
+            PreparedFileReferenceClass::ContentSource,
+        ),
+        ("alias/notes.mtf", PreparedFileReferenceClass::ContentSource),
+        (
+            "alias/missing.svg",
+            PreparedFileReferenceClass::ResourceFile,
+        ),
+    ] {
+        let path_id = path_fork
+            .try_intern_portable_path(path, &mut strings)
+            .expect("test path should fit");
+        let source = SourceId::COMPILATION_ROOT;
+        let span = LocalSpan::source_start();
+        let path_syntax_id = path_syntax
+            .try_push_for_source(path_id, source, span)
+            .expect("test path syntax should fit");
+        let reference = PreparedFileReference {
+            span: SourceSpan::new(source, span),
+            source_file: source,
+            path_syntax: path_syntax_id,
+            class,
+        };
+        let resolved = resolver
+            .resolve(
+                consumer_module,
+                &path_syntax,
+                &reference,
+                &source_files,
+                &mut strings,
+                &path_fork,
+                &mut discovered_content_sources,
+            )
+            .expect("a package boundary must produce an authored diagnostic");
+        assert!(
+            has_resolved_outcome_reason(
+                resolved.outcome,
+                InvalidCompileTimePathCode::EscapesModuleBoundary,
+            ),
+            "expected a package-boundary rejection for {path}"
+        );
+    }
+    assert!(discovered_content_sources.is_empty());
+    assert!(resources.records().is_empty());
+    assert!(resources.missing_watch_interests().is_empty());
+}
+
 #[test]
 fn case_mismatch_evidence_is_sorted_and_unicode_lowercased() {
     let mut ambiguous = vec!["data".to_owned(), "Data".to_owned()];
