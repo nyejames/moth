@@ -91,7 +91,7 @@ AUD-0039-F07 (duplicated cycle reporting in the same function family).
 
 ### AUD-0039-F02: The watcher reimplements the source-discovery hidden-directory rule twice
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - the two watcher predicates differ only in the final-component flag source, and `relative_path_has_hidden_component` re-spells the `_` rule owned by `path_normalization.rs:13-37`.
 
@@ -129,6 +129,10 @@ Targeted `cargo test` for `projects::dev_server::watch`.
 #### Linked findings
 
 AUD-0040-F01 (the doc comment on `path_enters_hidden_directory` is false).
+
+#### Resolution 2026-12-03
+
+Event and polling watches share one hidden-directory check and the source-discovery name predicate. The watch root, lexical-before-canonical checks, underscore-prefixed files and removal behavior retain their existing handling. Independent review confirmed equivalence and all 13 watcher tests passed, including the removed-path assertions.
 
 ### AUD-0039-F03: Dev error pages keep a private copy of the frontend HTML text escaper
 

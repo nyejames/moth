@@ -5,6 +5,7 @@
 //! WHY: rebuild coordination should react to concrete source changes without re-scanning broad
 //! unrelated trees on every loop iteration.
 
+use crate::compiler_frontend::paths::path_normalization::directory_name_is_hidden;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use crate::projects::settings::{CONFIG_FILE_NAME, Config};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -138,71 +139,39 @@ impl WatchTarget {
 
         if self.recursive {
             return path.starts_with(&self.watch_path)
-                && !path_enters_hidden_directory(path, &self.watch_path);
+                && !path_enters_hidden_directory(path, &self.watch_path, path.is_dir());
         }
 
         path == self.watch_path || path.parent() == Some(self.watch_path.as_path())
     }
 }
 
-/// Whether a watched path enters an excluded `_` directory below its watch root.
+/// Check hidden directories below the watch root on both the lexical and canonical paths.
 ///
-/// The final component is checked only when the path currently exists as a directory, so
-/// underscore-prefixed files stay watchable. A removed hidden directory may cause an extra rebuild.
-///
-/// Canonical ancestry is checked in addition to the lexical spelling so a visible symlink alias
-/// cannot reintroduce hidden physical content after a filesystem change.
-fn path_enters_hidden_directory(path: &Path, watch_root: &Path) -> bool {
-    let include_final = path.is_dir();
-    let lexical_hidden = path
-        .strip_prefix(watch_root)
-        .ok()
-        .is_some_and(|relative| relative_path_has_hidden_component(relative, include_final));
-    if lexical_hidden {
-        return true;
-    }
-
-    path.canonicalize().ok().is_some_and(|canonical| {
-        canonical
-            .strip_prefix(watch_root)
-            .ok()
-            .is_some_and(|relative| relative_path_has_hidden_component(relative, include_final))
-    })
-}
-
-fn path_enters_hidden_directory_for_metadata(
-    path: &Path,
-    watch_root: &Path,
-    is_directory: bool,
-) -> bool {
-    let lexical_hidden = path
-        .strip_prefix(watch_root)
-        .ok()
-        .is_some_and(|relative| relative_path_has_hidden_component(relative, is_directory));
-    if lexical_hidden {
-        return true;
-    }
-    path.canonicalize().ok().is_some_and(|canonical| {
-        canonical
-            .strip_prefix(watch_root)
-            .ok()
-            .is_some_and(|relative| relative_path_has_hidden_component(relative, is_directory))
-    })
-}
-
-fn relative_path_has_hidden_component(relative: &Path, include_final: bool) -> bool {
-    let components = relative.components().collect::<Vec<_>>();
-    let check_len = if include_final {
-        components.len()
-    } else {
-        components.len().saturating_sub(1)
+/// Only a known directory contributes its final component. Files and removed paths still check
+/// their ancestry, so an underscore-prefixed file in a visible directory stays watchable.
+fn path_enters_hidden_directory(path: &Path, watch_root: &Path, is_directory: bool) -> bool {
+    let has_hidden_directory = |candidate: &Path| {
+        let Ok(relative) = candidate.strip_prefix(watch_root) else {
+            return false;
+        };
+        let mut components = relative.components();
+        if !is_directory {
+            let _ = components.next_back();
+        }
+        components.any(|component| {
+            component
+                .as_os_str()
+                .to_str()
+                .is_some_and(directory_name_is_hidden)
+        })
     };
-    components[..check_len].iter().any(|component| {
-        component
-            .as_os_str()
-            .to_str()
-            .is_some_and(|name| name.starts_with('_'))
-    })
+
+    has_hidden_directory(path)
+        || path
+            .canonicalize()
+            .ok()
+            .is_some_and(|canonical| has_hidden_directory(&canonical))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -535,7 +504,7 @@ fn collect_directory_fingerprints(
             let metadata = entry.metadata()?;
 
             if should_ignore_path(&path, output_dir)
-                || path_enters_hidden_directory_for_metadata(&path, root, metadata.is_dir())
+                || path_enters_hidden_directory(&path, root, metadata.is_dir())
             {
                 continue;
             }

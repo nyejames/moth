@@ -131,8 +131,6 @@ None.
 
 - [AUD-0039-F01: Build state keeps a test-only diagnostics summary computed on every build](./audits/open_audits/AUD-0039-dev-server-redundancy.md#aud-0039-f01-build-state-keeps-a-test-only-diagnostics-summary-computed-on-every-build)
   - `Redundancy` | `projects.dev_server`
-- [AUD-0039-F02: The watcher reimplements the source-discovery hidden-directory rule twice](./audits/open_audits/AUD-0039-dev-server-redundancy.md#aud-0039-f02-the-watcher-reimplements-the-source-discovery-hidden-directory-rule-twice)
-  - `Redundancy` | `projects.dev_server`
 - [AUD-0039-F04: Published HTML entries are revalidated against the live filesystem after snapshot capture](./audits/open_audits/AUD-0039-dev-server-redundancy.md#aud-0039-f04-published-html-entries-are-revalidated-against-the-live-filesystem-after-snapshot-capture)
   - `Redundancy` | `projects.dev_server`
 - [AUD-0039-F05: Runtime-report protocol limits and titles are maintained separately in Rust and the injected client](./audits/open_audits/AUD-0039-dev-server-redundancy.md#aud-0039-f05-runtime-report-protocol-limits-and-titles-are-maintained-separately-in-rust-and-the-injected-client)
