@@ -52,6 +52,7 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::builder_surface::BuilderSurface;
 use crate::builder_surface::SourceFileKind;
 use crate::builder_surface::definition::CORE_SOURCE_PACKAGE_PREFIXES;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceOwner;
 use crate::projects::settings::Config;
 
 use std::collections::BTreeMap;
@@ -2742,6 +2743,7 @@ pub(super) fn compile_source_package_inventories(
                         style_directives,
                         external_packages,
                         builder_surface,
+                        ExternalImportSourceOwner::RegisteredPackage(&package_identity),
                         &completed_source_packages,
                         build_config_values,
                         source_facts.clone(),
@@ -2849,6 +2851,7 @@ pub(super) fn compile_source_package_inventories(
                     style_directives,
                     external_packages,
                     builder_surface,
+                    ExternalImportSourceOwner::RegisteredPackage(&package.package_identity),
                     &completed_source_packages,
                     build_config_values,
                     canonical_source_facts,
@@ -3445,6 +3448,7 @@ pub(super) fn compile_directory_frontend_in_premerge_lane(
                 style_directives,
                 &external_packages,
                 builder_surface,
+                ExternalImportSourceOwner::MainProject,
                 &completed_source_packages,
                 project_build_config_values,
                 project_source_facts,

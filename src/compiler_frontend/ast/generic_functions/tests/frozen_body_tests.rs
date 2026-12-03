@@ -18,7 +18,7 @@ use super::frozen_file_references::StableResolvedFileReferenceOutcome;
 use super::frozen_syntax::{SharedDonorIdentity, StableBodyCaptureFacts, StableBodySyntax};
 use super::preparation_freeze::{ModuleMaterialisationCapture, ModuleMaterialisationPreparation};
 use super::stable_types::GeneratedFoldedValueMaterialiser;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::ast::AstBuildResult;
 use crate::compiler_frontend::ast::Stage0ResolutionFacts;
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
@@ -4130,7 +4130,7 @@ fn parse_closure_files(files: &[(&str, &str)]) -> (AstBuildResult, PathInternerF
     let bound = bind_module_headers(
         syntax,
         &registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &Default::default(),
         Some(&resolver),
         &sources,

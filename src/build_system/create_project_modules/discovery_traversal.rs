@@ -12,6 +12,7 @@ use super::discovery_provider_imports::{
 };
 use super::*;
 use crate::builder_surface::external_import_providers::provider_sources::ProviderSourceRegistrar;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceOwner;
 use crate::builder_surface::package_metadata::{
     PackageSetMembership, reserved_package_namespace_claim_root,
 };
@@ -940,6 +941,14 @@ fn handle_provider_capable_dependency(
                 .transpose()?;
             let request = ProviderBackedImportRequest {
                 consumer_canonical_path: canonical_file,
+                source_owner: match directory_dependency_resolution.as_ref() {
+                    Some(directory) if !directory.is_project_boundary() => {
+                        ExternalImportSourceOwner::RegisteredPackage(
+                            directory.source_tree_index().stable_package_identity(),
+                        )
+                    }
+                    _ => ExternalImportSourceOwner::MainProject,
+                },
                 import_path: dependency_path,
                 source_span: dependency_span,
                 prefix_path,

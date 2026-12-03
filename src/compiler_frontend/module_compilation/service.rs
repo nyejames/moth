@@ -9,7 +9,7 @@
 //!      than being assembled by the build system. Stage 0 decides when a module is ready and what
 //!      happens to the result; it never invokes these stages individually.
 
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 use crate::compiler_frontend::analysis::numeric_proofs::analyse_numeric_proofs;
 use crate::compiler_frontend::arena::FrontendArenaCapacityEstimate;
@@ -413,40 +413,34 @@ fn run_semantic_stages(
         resolved_file_references,
     } = inputs;
 
-    // Resolve the ordered candidate source IDs before header syntax is consumed. These are the
-    // module's complete owned candidates, including sources not reached by the header walk, so
-    // external-import resolution stays scoped to this module's source table.
-    let source_logical_paths = if context.project_path_resolver.is_some() {
-        let path_table = compiler.source_files.paths();
-        let mut path_scratch = Vec::new();
+    // Availability includes every owned candidate, even sources the header walk did not reach.
+    // Use the admitted physical paths so this join survives Stage 0's source-ID finalisation.
+    let canonical_source_paths = if context.project_path_resolver.is_some() {
         candidate_source_ids
             .iter()
-            .map(|source_id| {
-                compiler
+            .filter_map(|source_id| {
+                context
                     .source_files
                     .get(*source_id)
-                    .map(|identity| {
-                        path_table.render_portable(
-                            identity.logical_path,
-                            &compiler.string_table,
-                            &mut path_scratch,
-                        )
-                    })
-                    .ok_or_else(|| {
+                    .unwrap_or_else(|| {
                         crate::compiler_bug!(
                             CompilerStage::ProjectBuildAssembly,
                             "semantic module compilation: candidate source ID {} is not in the boundary source file table",
                             source_id.index()
                         )
                     })
+                    .canonical_os_path
+                    .as_deref()
             })
-            .collect::<Result<Vec<_>, PreparedFailure>>()?
+            .collect::<Vec<_>>()
     } else {
         Vec::new()
     };
 
     let mut generated_transaction = GeneratedFunctionTransaction::new(known_generated);
     let external_dependency_resolution_table = context.external_dependency_resolution_table;
+    let external_imports =
+        external_dependency_resolution_table.for_owner(context.external_import_source_owner);
 
     // 1. Bind retained header syntax against provider interfaces.
     let module_headers = timed_stage_attributed!(
@@ -456,7 +450,7 @@ fn run_semantic_stages(
             bind_retained_headers(
                 compiler,
                 prepared_header_syntax,
-                external_dependency_resolution_table,
+                external_imports,
                 context.source_provider_dependencies,
             )
         }
@@ -1138,7 +1132,7 @@ fn run_semantic_stages(
     // Final call facts include external bindings reached through source facades. Candidates
     // remain conservative availability; entry assembly still selects exact executable demand.
     let external_import_candidates = collect_external_import_candidates(
-        &source_logical_paths,
+        external_imports.package_ids_for_paths(&canonical_source_paths),
         &function_link_facts,
         compiler.external_package_registry.as_ref(),
         external_dependency_resolution_table,
@@ -1194,13 +1188,13 @@ fn run_semantic_stages(
 fn bind_retained_headers(
     compiler: &mut CompilerFrontend<'_>,
     prepared_header_syntax: PreparedHeaderSyntax,
-    external_dependency_resolution_table: &ExternalImportResolutionTable,
+    external_imports: ExternalImportSourceResolutions<'_>,
     source_provider_dependencies: &SourceProviderDependencySet<'_>,
 ) -> Result<BoundModuleHeaders, PreparedFailure> {
     let headers = bind_module_headers(
         prepared_header_syntax,
         compiler.external_package_registry.as_ref(),
-        external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies,
         compiler.project_path_resolver,
         compiler.source_files.as_ref(),

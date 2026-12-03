@@ -102,6 +102,7 @@ result = recover(3)
         external_packages: Arc::clone(&requester.external_package_registry),
         build_config_values: Arc::default(),
         external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_import_source_owner: Default::default(),
         source_provider_dependencies: &source_provider_dependencies,
         provider_materialisations: &provider_materialisations,
         builder_runtime_packages: &[],

@@ -257,6 +257,7 @@ fn check_source(
         external_packages,
         build_config_values: Arc::default(),
         external_dependency_resolution_table: &dependency_resolution,
+        external_import_source_owner: Default::default(),
         source_provider_dependencies: &source_providers,
         provider_materialisations: &provider_materialisations,
         builder_runtime_packages: &[],

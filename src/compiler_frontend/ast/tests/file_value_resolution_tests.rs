@@ -6,7 +6,7 @@
 //! re-interned value cannot pass.
 
 use crate::builder_surface::SourceFileKind;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstValuePayload,
@@ -549,7 +549,7 @@ fn compile_fixture(
     let headers = bind_module_headers(
         prepared_syntax,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &SourceProviderDependencySet::default(),
         None,
         source_files.as_ref(),

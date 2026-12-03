@@ -14,6 +14,7 @@ use crate::compiler_frontend::module_compilation::ModuleCompilationContext;
 use crate::compiler_frontend::module_compilation::compile_module_for_boracle;
 
 use crate::builder_surface::BuilderSurface;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceOwner;
 use crate::compiler_frontend::build_config::BuildConfigInputSet;
 use crate::compiler_frontend::compiler_errors::{
     CompilationOutcome, CompilationResult, InfrastructureFailure,
@@ -660,6 +661,7 @@ fn compile_single_file_frontend_with_target(
             style_directives,
             &external_packages,
             builder_surface,
+            ExternalImportSourceOwner::MainProject,
             &completed_source_packages,
             build_config_values,
             source_facts,
@@ -707,6 +709,7 @@ fn compile_single_file_frontend_with_target(
                 build_config_values: boundary_context.build_config_values(),
                 external_dependency_resolution_table: &builder_surface
                     .external_dependency_resolution_table,
+                external_import_source_owner: ExternalImportSourceOwner::MainProject,
                 source_provider_dependencies: &source_provider_dependencies,
                 provider_materialisations: &provider_materialisations,
                 builder_runtime_packages: &builder_surface.builder_runtime_packages,

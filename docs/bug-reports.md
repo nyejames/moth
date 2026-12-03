@@ -132,13 +132,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Where: `UnknownNamespaceMember.namespace_kind`/`member_role`, `NestedDependencyTraversal.record_name` and `InvalidDependencyClause.clause_kind`; renderers discard them with `let _ =` in `render/declarations.rs:742` and `render/import_config.rs:1116`, `:1185`.
 - Investigate: whether retaining facts only for test assertions is intended family policy.
 
-### External-import lookup may be keyed by rendered path text
-
-- Found: 2026-12 audit sweep (AUD-0053 lead). Unverified.
-- Where: `src/compiler_frontend/module_compilation/service.rs:415-442` feeding `ExternalImportResolutionTable::resolved_imports_for_source_files` (`src/builder_surface/external_import_providers/resolution_table.rs:65-74`).
-- Observed: imports are looked up by `render_portable` logical-path strings rather than `SourceId` or `PathId`, which may conflict with the rule never to key or compare with display text.
-- Investigate: whether portable logical-path text is a sanctioned key here and who builds `entries_by_source_file`.
-
 ### Dependency path validation edge cases
 
 - Found: 2026-12 audit sweep (AUD-0051 and AUD-0052 leads, plus a verifier lead). Unverified.
