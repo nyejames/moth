@@ -8,6 +8,7 @@
 //! plus existing call summaries and external access metadata; it does not parse source, mutate
 //! HIR, or decide borrow legality, last use, lifetime topology or backend ownership.
 
+use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -140,6 +141,7 @@ enum ExpressionPlan {
     Load(HirPlace),
     Copy(HirPlace),
     Literal,
+    CollectionCapacityErasure(HirValueId),
     VariantPayloadGet {
         source: HirValueId,
         field_index: usize,
@@ -166,7 +168,7 @@ struct LowerFrame {
 
 #[derive(Clone, Copy)]
 enum FrameState {
-    /// Operation children, then one fresh write. A variant payload projects its source instead.
+    /// Operation children, then a fresh write, projection or forwarded value.
     Children,
     /// A load or copy walking its projections, holding the place reached so far.
     Place(PlaceId),
@@ -663,6 +665,7 @@ impl<'a> FunctionProblemBuilder<'a> {
                 ExpressionPlan::Aggregate => {
                     values.extend((0..).map_while(|index| self.expression_child(value, index)));
                 }
+                ExpressionPlan::CollectionCapacityErasure(source) => values.push(source),
                 ExpressionPlan::Load(_) | ExpressionPlan::VariantPayloadGet { .. } => return true,
                 ExpressionPlan::Copy(_) | ExpressionPlan::Literal | ExpressionPlan::Other => {}
             }
@@ -737,6 +740,20 @@ impl<'a> FunctionProblemBuilder<'a> {
                         origin,
                     },
                 );
+            }
+            ExpressionPlan::CollectionCapacityErasure(value) => {
+                let source_place = self
+                    .lower_expression(value, source, event_ids)?
+                    .place
+                    .ok_or_else(|| {
+                        internal_failure("Folded collection view has no source place")
+                    })?;
+                self.emit_rebind_write(
+                    target,
+                    super::events::RebindValue::AliasFromPlace(source_place),
+                    source,
+                    event_ids,
+                )?;
             }
             ExpressionPlan::VariantPayloadGet {
                 source: value,
@@ -835,6 +852,10 @@ impl<'a> FunctionProblemBuilder<'a> {
         match &self.module.expressions.expression(expression_id).kind {
             HirExpressionKind::Load(place) => ExpressionPlan::Load(*place),
             HirExpressionKind::Copy(place) => ExpressionPlan::Copy(*place),
+            HirExpressionKind::Cast {
+                source,
+                policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
+            } => ExpressionPlan::CollectionCapacityErasure(*source),
             HirExpressionKind::VariantPayloadGet {
                 source,
                 field_index,
@@ -982,7 +1003,9 @@ impl<'a> FunctionProblemBuilder<'a> {
                 )?;
                 Ok(None)
             }
-            ExpressionPlan::VariantPayloadGet { .. } | ExpressionPlan::Other => {
+            ExpressionPlan::VariantPayloadGet { .. }
+            | ExpressionPlan::CollectionCapacityErasure(_)
+            | ExpressionPlan::Other => {
                 self.push_expression_frame(expression_id, source, FrameState::Children);
                 Ok(None)
             }
@@ -1076,8 +1099,8 @@ impl<'a> FunctionProblemBuilder<'a> {
 
     /// Requests the next child of an operation, or completes it once every child is lowered.
     ///
-    /// A variant payload completes by projecting its single source. Other operations complete
-    /// by writing one fresh value.
+    /// A variant payload projects its source and a collection view forwards its source value.
+    /// Other operations complete by writing one fresh value.
     ///
     /// A child's value arrives as `awaited` on the next step, so this step needs no `awaiting`
     /// marker. Places and aggregates need one, to remember which projection or field the child
@@ -1110,6 +1133,9 @@ impl<'a> FunctionProblemBuilder<'a> {
                     event_ids,
                 )?
             }
+            ExpressionPlan::CollectionCapacityErasure(_) => awaited.ok_or_else(|| {
+                internal_failure("Borrow extraction lost a folded collection view's source")
+            })?,
             _ => self.finish_fresh_destination(expression_id, &source, event_ids)?,
         };
         Ok(Advance::Finished(value))

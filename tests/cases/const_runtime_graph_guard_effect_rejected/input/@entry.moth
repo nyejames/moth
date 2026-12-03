@@ -1,0 +1,18 @@
+Duo = |first {I32}, second {I32}|
+make #|| -> Duo:
+    child ~= {1}
+    return Duo(child, child)
+;
+effect |value Duo| -> Bool:
+    io.line("guard ran")
+    return true
+;
+judge |subject I32| -> I32:
+    out ~= 0
+    if subject is:
+        1 if effect(make()) => ~out = 2
+        else => ~out = 4
+    ;
+    return out
+;
+~[:[judge(1)]]

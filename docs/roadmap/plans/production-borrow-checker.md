@@ -6,7 +6,7 @@ The accepted source language and memory semantics remain authoritative in `docs/
 
 ## Current handoff
 
-**Status:** B1 remains the accepted [BC-06 checkpoint](./production-borrow-checker-bc06-redesign.md#resume-point). B2 has not passed its caller-cell and mixed-exit correctness controls. Shared C4 runtime lowering stays disabled.
+**Status:** B2 is the accepted [BC-06 checkpoint](./production-borrow-checker-bc06-redesign.md#resume-point) on `014c2fad4`. All correctness gates hold; the release guard passed 18/18 on three consecutive quiet-machine runs and int64 matches B1. Generated-relay performance targets are unmet (deferral proposed, owner decides). C4 now uses the production checker for shared folded runtime graphs.
 
 The [Stage 5 architecture review](./production-borrow-checker-bc06-redesign.md#stage-5-architecture-review)
 separates the authored-order HIR fix from the typed transfer it needs.
@@ -15,10 +15,11 @@ unchanged B1 transfer cannot accept the scalar sibling and complete
 multi-target controls. The older numerical limits below do not apply
 to B2's required cap-free convergence.
 
-**Next action:** Review the proposed sequence. Prove the sparse typed-cell
-contract and converging lane postconditions before activating capture-dependent
-transfer. Keep the HIR shape tests independently reviewable. B2 is not
-checkpointed and the unchanged acceptance gates still apply.
+**C4 handoff:** The original `runtime_call_{fresh_box_forward,identity_fields}_rejected`
+fixtures now report `MOTH-BORROW-0007` at the authored push. The ordinary
+controls keep their verdicts. The [C5 verification](./const-functions-evaluation-foundation-and-semantics-plan.md#c5-checkpoint-verification-and-simplification)
+passed at unchanged limits. Phase 5 immutable const receiver methods are
+separate.
 
 The October inventory below records `AUDITED_MAIN` at
 `36156b40849eecad12e69b8d4e62388672a1ecff`, the starting point of
@@ -72,7 +73,7 @@ These constraints are already established by compiler/memory authorities and exi
 
 ### BC-06: Relational production provenance
 
-**Status:** B1 remains the accepted production checkpoint. The Stage 5 mutable projection draft proves authored capture order in isolation, but B1 transfer cannot validate the full explicit-sequence control set. The [BC-06 redesign companion](./production-borrow-checker-bc06-redesign.md#stage-5-architecture-review) owns the evidence and proposes proving sparse typed-cell transfer and summaries before integrating capture-dependent transfer. Implementation remains paused pending review.
+**Status:** B2 is accepted on `014c2fad4`. The [BC-06 redesign companion](./production-borrow-checker-bc06-redesign.md#stage-5-architecture-review) owns the full evidence: sparse typed-cell transfer, converging lane postconditions and authored-order call capture all hold on the 3,323 original inputs with unchanged witnesses. Generated-relay performance targets are unmet and the [proposed milestone](#proposed-milestone-generated-relay-performance) remains uncommissioned (owner decides). The w12/16 ordered allocation-equality probes are owner-deferred ([ordered limitation](./production-borrow-checker-bc06-redesign.md#ordered-allocation-equality-limitation)).
 
 **Goal:** Make Stage 6 distinguish binding cells, allocation identity, projections and permission in one production provenance model. Preserve which relationships can coexist through control-flow joins and ordinary calls. Keep the existing validated-HIR input, diagnostics and read-only borrow handoff. Don't add a production Boracle path, activate research experiments, implement lifetime topology or change physical memory planning.
 

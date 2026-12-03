@@ -42,7 +42,7 @@ use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::FixedScalarValue;
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 #[cfg(test)]
 #[path = "tests/store_tests.rs"]
@@ -182,10 +182,10 @@ impl ConstValueMetadata {
         if occurrence.is_subset_of(&self.synthetic_interface_provenance) {
             return None;
         }
-        let mut metadata = self.clone();
-        metadata.synthetic_interface_provenance =
-            self.synthetic_interface_provenance.union(occurrence);
-        Some(metadata)
+        Some(Self {
+            synthetic_interface_provenance: self.synthetic_interface_provenance.union(occurrence),
+            ..*self
+        })
     }
 }
 
@@ -271,6 +271,16 @@ pub(crate) struct ConstValue {
     shared_allocation: Option<ConstValueId>,
 }
 
+impl ConstValue {
+    /// A new occurrence clones only an ordinary owned payload, not a shared allocation.
+    pub(crate) fn payload_for_occurrence_copy(&self) -> Option<&ConstValuePayload> {
+        if self.shared_allocation.is_some() {
+            return None;
+        }
+        self.payload.as_ref()
+    }
+}
+
 /// Borrowed postorder shape passed to public and HIR consumers.
 ///
 /// The store owns recursion.  Consumers only map this already traversed shape to their own
@@ -315,7 +325,8 @@ pub(crate) enum ConstValueGraphVisit<'a, T> {
 enum AllocationFoldState {
     Once,
     Repeated,
-    Assigned(usize),
+    Visiting(usize),
+    Complete(usize),
 }
 
 /// One module-constant row, borrowed together with the metadata it is guaranteed to have.
@@ -391,13 +402,92 @@ impl ConstExecutionMeter {
     }
 }
 
+/// Shared by the executor, bounded template folds and owned scratch for one attempt.
+#[derive(Debug, Default)]
+pub(crate) struct ConstAttemptCounters {
+    pub(crate) steps: Cell<usize>,
+    pub(crate) memory_bytes: Cell<usize>,
+}
+
+/// Bytes already charged to the module and, while it lives, their originating attempt.
+#[derive(Debug)]
+pub(crate) struct ConstMemoryCharge {
+    meter: Rc<RefCell<ConstExecutionMeter>>,
+    attempt: Weak<ConstAttemptCounters>,
+    bytes: usize,
+}
+
+impl ConstMemoryCharge {
+    pub(crate) fn new(
+        meter: &Rc<RefCell<ConstExecutionMeter>>,
+        attempt: &Rc<ConstAttemptCounters>,
+        bytes: usize,
+    ) -> Self {
+        Self {
+            meter: Rc::clone(meter),
+            attempt: Rc::downgrade(attempt),
+            bytes,
+        }
+    }
+
+    pub(crate) fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    pub(crate) fn attempt_bytes(&self, attempt: &Rc<ConstAttemptCounters>) -> usize {
+        if std::ptr::eq(self.attempt.as_ptr(), Rc::as_ptr(attempt)) {
+            self.bytes
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn set_bytes(&mut self, bytes: usize) {
+        self.bytes = bytes;
+    }
+
+    fn release_to(&mut self, bytes: usize) {
+        let released = self.bytes - bytes;
+        if released != 0 {
+            if let Some(attempt) = self.attempt.upgrade() {
+                attempt
+                    .memory_bytes
+                    .set(attempt.memory_bytes.get() - released);
+            }
+            self.meter.borrow_mut().retained_memory_bytes -= released;
+            self.bytes = bytes;
+        }
+    }
+}
+
+impl Drop for ConstMemoryCharge {
+    fn drop(&mut self) {
+        self.release_to(0);
+    }
+}
+
 /// The one module-local folded-value authority.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct ConstValueStore {
     values: Vec<ConstValue>,
     rows: Vec<ConstValueRow>,
     values_by_path: FxHashMap<PathId, ConstValueId>,
     execution_meter: Rc<RefCell<ConstExecutionMeter>>,
+    // Only spare charged by budgeted publication; occupied rows are charged separately.
+    row_spare: Option<ConstMemoryCharge>,
+}
+
+impl Clone for ConstValueStore {
+    fn clone(&self) -> Self {
+        Self {
+            values: self.values.clone(),
+            rows: self.rows.clone(),
+            values_by_path: self.values_by_path.clone(),
+            execution_meter: Rc::clone(&self.execution_meter),
+            // Cloning the vector copies only its occupied rows.
+            row_spare: None,
+        }
+    }
 }
 
 /// Producer-local content scratch. Its payload vocabulary is the ordinary constant graph.
@@ -439,6 +529,7 @@ impl ConstValueCandidate<'_> {
             let row_bytes = std::mem::size_of::<ConstValue>();
             budget.charge_scratch(target.saturating_mul(row_bytes))?;
             self.values.reserve_exact(target - self.values.len());
+            debug_assert_eq!(self.values.capacity(), target);
             budget.release_scratch(capacity * row_bytes);
         }
         Ok(())
@@ -594,7 +685,7 @@ fn occurrence_copy(
     stored.metadata.with_occurrence_provenance(provenance?)
 }
 
-fn try_visit_payload_children<E>(
+pub(in crate::compiler_frontend::ast) fn try_visit_payload_children<E>(
     payload: &ConstValuePayload,
     mut visitor: impl FnMut(ConstValueId) -> Result<(), E>,
 ) -> Result<(), E> {
@@ -684,6 +775,26 @@ enum FoldFrame<'a> {
         payload: &'a ConstValuePayload,
         result_start: usize,
     },
+}
+
+struct FoldScratch<'a, T> {
+    work: Vec<FoldFrame<'a>>,
+    results: Vec<T>,
+}
+
+impl<T> FoldScratch<'_, T> {
+    fn new() -> Self {
+        Self {
+            work: Vec::new(),
+            results: Vec::new(),
+        }
+    }
+}
+
+struct GraphFold<'a> {
+    roots: &'a [ConstValueId],
+    allocations: Option<FxHashMap<ConstValueId, AllocationFoldState>>,
+    next_definition: usize,
 }
 
 /// The missing-id error every folded-value lookup queue reports.
@@ -802,11 +913,19 @@ impl StagedRoots for Vec<ConstValueId> {
 }
 
 /// Required const evaluation supplies its attempt budget; eager folds do not own one.
-/// The caller releases the remaining scratch when the transaction returns.
+/// On refusal, the caller releases scratch only after all staged buffers have dropped.
 pub(crate) trait StagedValueBudget<E> {
     fn step(&mut self) -> Result<(), E>;
     fn charge_scratch(&mut self, bytes: usize) -> Result<(), E>;
     fn release_scratch(&mut self, bytes: usize);
+
+    fn prepare_destination(
+        &mut self,
+        previous_spare: &mut Option<ConstMemoryCharge>,
+        live_bytes: usize,
+        spare_bytes: usize,
+        overlap_bytes: usize,
+    ) -> Result<(), E>;
 }
 
 impl<E> StagedValueBudget<E> for () {
@@ -819,10 +938,33 @@ impl<E> StagedValueBudget<E> for () {
     }
 
     fn release_scratch(&mut self, _bytes: usize) {}
+
+    fn prepare_destination(
+        &mut self,
+        previous_spare: &mut Option<ConstMemoryCharge>,
+        _live_bytes: usize,
+        spare_bytes: usize,
+        overlap_bytes: usize,
+    ) -> Result<(), E> {
+        if overlap_bytes != 0 {
+            *previous_spare = None;
+        } else if let Some(spare) = previous_spare {
+            spare.release_to(spare.bytes().min(spare_bytes));
+        }
+        Ok(())
+    }
 }
 
 fn staged_row_capacity(capacity: usize, required: usize) -> usize {
     required.max(capacity.saturating_mul(2)).max(4)
+}
+
+/// Destination geometry shared by staged publication and a metered direct append.
+#[derive(Clone, Copy)]
+pub(crate) struct ConstRowDestination {
+    target: usize,
+    pub(crate) spare_bytes: usize,
+    pub(crate) overlap_bytes: usize,
 }
 
 impl ConstValueStore {
@@ -848,6 +990,7 @@ impl ConstValueStore {
             rows: Vec::new(),
             values_by_path: FxHashMap::default(),
             execution_meter,
+            row_spare: None,
         }
     }
 
@@ -898,6 +1041,9 @@ impl ConstValueStore {
                 }
             }
             let Some(anchor) = anchor else {
+                let staged_bytes = candidate.values.capacity() * std::mem::size_of::<ConstValue>();
+                drop(candidate);
+                budget.release_scratch(staged_bytes);
                 return Ok(Some(roots));
             };
             (roots, candidate.values, anchor)
@@ -908,11 +1054,10 @@ impl ConstValueStore {
         // promoted IDs. Each traversal step covers both marking and its subsequent remap.
         const DEAD: ConstValueId = ConstValueId(u32::MAX);
         const LIVE: ConstValueId = ConstValueId(0);
-        budget.charge_scratch(
-            values
-                .len()
-                .saturating_mul(std::mem::size_of::<ConstValueId>()),
-        )?;
+        let remap_bytes = values
+            .len()
+            .saturating_mul(std::mem::size_of::<ConstValueId>());
+        budget.charge_scratch(remap_bytes)?;
         let mut remapped = vec![DEAD; values.len()];
         let mark = |remapped: &mut [ConstValueId], id: ConstValueId| {
             if let Some(index) = id.index().checked_sub(prefix_len) {
@@ -945,23 +1090,18 @@ impl ConstValueStore {
         let required = checked_const_value_index(prefix_len, live_count, anchor)
             .map_err(|error| E::from(ConstValueStoreError::from(error)))?
             as usize;
-        let capacity = self.values.capacity();
-        let target = if required > capacity {
-            staged_row_capacity(capacity, required)
-        } else {
-            capacity
-        };
-        // The occupied prefix and precharged new rows are the logical destination. Charge
-        // spare capacity plus old backing that may overlap the new allocation during growth.
-        let spare = target - required;
-        let overlap = if required > capacity { capacity } else { 0 };
-        let extra_rows = spare.saturating_add(overlap);
-        if extra_rows != 0 {
-            budget.charge_scratch(extra_rows.saturating_mul(std::mem::size_of::<ConstValue>()))?;
-        }
-        if required > capacity {
-            self.values.reserve_exact(target - prefix_len);
-            budget.release_scratch(overlap * std::mem::size_of::<ConstValue>());
+        let destination = self.row_destination(required);
+        let row_bytes = std::mem::size_of::<ConstValue>();
+        let staged_bytes = values.capacity() * row_bytes;
+        let overlap = destination.overlap_bytes;
+        budget.prepare_destination(
+            &mut self.row_spare,
+            live_count * row_bytes,
+            destination.spare_bytes,
+            overlap,
+        )?;
+        if self.reserve_row_destination(destination) {
+            budget.release_scratch(overlap);
         }
         for (index, mut value) in values.into_iter().enumerate() {
             if remapped[index] == DEAD {
@@ -987,11 +1127,14 @@ impl ConstValueStore {
             self.values.push(value);
             remapped[index] = id;
         }
+        budget.release_scratch(staged_bytes);
         for root in roots.roots_mut() {
             if root.index() >= prefix_len {
                 *root = remapped[root.index() - prefix_len];
             }
         }
+        drop(remapped);
+        budget.release_scratch(remap_bytes);
         Ok(Some(roots))
     }
 
@@ -1073,6 +1216,72 @@ impl ConstValueStore {
         Ok(())
     }
 
+    fn row_destination(&self, required: usize) -> ConstRowDestination {
+        let capacity = self.values.capacity();
+        let growing = required > capacity;
+        let target = if growing {
+            staged_row_capacity(capacity, required)
+        } else {
+            capacity
+        };
+        let row = std::mem::size_of::<ConstValue>();
+        ConstRowDestination {
+            target,
+            spare_bytes: (target - required) * row,
+            overlap_bytes: if growing { capacity * row } else { 0 },
+        }
+    }
+
+    pub(crate) fn next_row_growth(&self) -> Option<ConstRowDestination> {
+        (self.values.len() == self.values.capacity())
+            .then(|| self.row_destination(self.values.len() + 1))
+    }
+
+    fn reserve_row_destination(&mut self, destination: ConstRowDestination) -> bool {
+        if destination.target == self.values.capacity() {
+            return false;
+        }
+        self.values
+            .reserve_exact(destination.target - self.values.len());
+        debug_assert_eq!(self.values.capacity(), destination.target);
+        true
+    }
+
+    /// Give newly grown spare capacity the same owning ledger as staged promotion.
+    pub(crate) fn track_row_spare(&mut self, charge: ConstMemoryCharge) {
+        debug_assert!(
+            self.row_spare
+                .as_ref()
+                .is_none_or(|spare| spare.bytes() == 0)
+        );
+        self.row_spare = Some(charge);
+    }
+
+    fn spare_bytes_after_push(values: &Vec<ConstValue>, spare: &ConstMemoryCharge) -> usize {
+        let remaining = values.capacity().saturating_sub(values.len() + 1);
+        spare
+            .bytes()
+            .min(remaining * std::mem::size_of::<ConstValue>())
+    }
+
+    /// Already charged bytes the next direct append will release (attempt, aggregate).
+    pub(crate) fn next_row_spare_credit(
+        &self,
+        attempt: &Rc<ConstAttemptCounters>,
+    ) -> (usize, usize) {
+        self.row_spare.as_ref().map_or((0, 0), |spare| {
+            let total = spare.bytes() - Self::spare_bytes_after_push(&self.values, spare);
+            (total.min(spare.attempt_bytes(attempt)), total)
+        })
+    }
+
+    fn push_value(&mut self, value: ConstValue) {
+        if let Some(spare) = &mut self.row_spare {
+            spare.release_to(Self::spare_bytes_after_push(&self.values, spare));
+        }
+        self.values.push(value);
+    }
+
     /// Insert resolved content. Children must already belong to this content graph.
     pub(crate) fn insert_value(
         &mut self,
@@ -1082,7 +1291,7 @@ impl ConstValueStore {
         validate_payload_children(&payload, |id| self.value(id).is_some())?;
         let index = checked_const_value_index(self.values.len(), 0, metadata.span)?;
         let id = ConstValueId(index);
-        self.values.push(ConstValue {
+        self.push_value(ConstValue {
             metadata,
             payload: Some(payload),
             shared_allocation: None,
@@ -1149,7 +1358,7 @@ impl ConstValueStore {
             ..value.metadata
         };
         let id = ConstValueId(checked_const_value_index(self.values.len(), 0, span)?);
-        self.values.push(ConstValue {
+        self.push_value(ConstValue {
             metadata,
             payload: None,
             shared_allocation: Some(definition),
@@ -1208,22 +1417,35 @@ impl ConstValueStore {
         self.with_value_provenance(
             id,
             expression.occurrence_facts().map(|facts| &facts.provenance),
+            None,
         )
     }
 
     /// Carry combined occurrence dependencies on a result with no replacement expression.
+    #[cfg(test)]
     pub(crate) fn with_synthetic_interface_provenance(
         &mut self,
         id: ConstValueId,
         provenance: &SyntheticInterfaceProvenance,
     ) -> Result<ConstValueId, ConstValueStoreError> {
-        self.with_value_provenance(id, Some(provenance))
+        self.with_value_provenance(id, Some(provenance), None)
+    }
+
+    /// Publish the checked direct occurrence, with destination growth already budgeted.
+    pub(crate) fn append_checked_occurrence(
+        &mut self,
+        id: ConstValueId,
+        provenance: &SyntheticInterfaceProvenance,
+        destination: Option<ConstRowDestination>,
+    ) -> Result<ConstValueId, ConstValueStoreError> {
+        self.with_value_provenance(id, Some(provenance), destination)
     }
 
     fn with_value_provenance(
         &mut self,
         id: ConstValueId,
         provenance: Option<&SyntheticInterfaceProvenance>,
+        destination: Option<ConstRowDestination>,
     ) -> Result<ConstValueId, ConstValueStoreError> {
         let Some(stored) = self.value(id) else {
             return Err(InfrastructureFailure::internal(
@@ -1235,23 +1457,21 @@ impl ConstValueStore {
         let Some(metadata) = occurrence_copy(stored, provenance) else {
             return Ok(id);
         };
-        if let Some(definition) = stored.shared_allocation {
-            let index = checked_const_value_index(self.values.len(), 0, metadata.span)?;
-            let id = ConstValueId(index);
-            self.values.push(ConstValue {
-                metadata,
-                payload: None,
-                shared_allocation: Some(definition),
-            });
-            Ok(id)
-        } else {
-            let payload = stored
-                .payload
-                .as_ref()
-                .expect("ordinary value owns its payload")
-                .clone();
-            self.insert_value(metadata, payload)
+        let index = checked_const_value_index(self.values.len(), 0, metadata.span)?;
+        let payload = stored.payload_for_occurrence_copy();
+        if let Some(payload) = payload {
+            validate_payload_children(payload, |child| self.value(child).is_some())?;
         }
+        let row = ConstValue {
+            metadata,
+            payload: payload.cloned(),
+            shared_allocation: stored.shared_allocation,
+        };
+        if let Some(destination) = destination {
+            self.reserve_row_destination(destination);
+        }
+        self.push_value(row);
+        Ok(ConstValueId(index))
     }
 
     /// Finalisation reads bound edges directly. Ordinary constant occurrences reuse content.
@@ -1582,11 +1802,6 @@ impl ConstValueStore {
         }
     }
 
-    /// Every path binding in the store, including body-local const records.
-    pub(crate) fn path_value_bindings(&self) -> impl Iterator<Item = (&PathId, ConstValueId)> {
-        self.values_by_path.iter().map(|(path, id)| (path, *id))
-    }
-
     /// Iterate module-constant rows as complete borrowed views.
     ///
     /// WHAT: yields each row's path, id and metadata together.
@@ -1640,38 +1855,72 @@ impl ConstValueStore {
         }
     }
 
-    /// Count only reachable allocation occurrences, descending into each marked payload once.
-    /// Ordinary row identity is not allocation identity, so unmarked edges still expand.
-    fn repeated_allocations(
+    /// Descend into each marked allocation once; ordinary row identity is not allocation identity.
+    /// A guard probe stops at the first repeat; materialisation validates the complete scan.
+    fn scan_allocations<const STOP_AT_REPEAT: bool>(
         &self,
-        root: ConstValueId,
-    ) -> Result<FxHashMap<ConstValueId, AllocationFoldState>, InfrastructureFailure> {
+        roots: &[ConstValueId],
+        allocations: &mut FxHashMap<ConstValueId, AllocationFoldState>,
+    ) -> Result<bool, InfrastructureFailure> {
         use std::collections::hash_map::Entry;
 
-        let mut allocations = FxHashMap::default();
-        let mut pending = vec![root];
-        while let Some(id) = pending.pop() {
-            if let Some(definition) = self.shared_allocation(id) {
-                match allocations.entry(definition) {
-                    Entry::Vacant(entry) => {
-                        entry.insert(AllocationFoldState::Once);
+        let mut pending = Vec::new();
+        for &root in roots {
+            let mut next = Some(root);
+            while let Some(id) = next.take().or_else(|| pending.pop()) {
+                let value = self
+                    .value(id)
+                    .ok_or_else(|| fold_value_missing_error::<InfrastructureFailure>(id))?;
+                let payload = if let Some(definition) = value.shared_allocation {
+                    let payload = self
+                        .value(definition)
+                        .filter(|target| {
+                            target.shared_allocation == Some(definition)
+                                && target.metadata.type_id == value.metadata.type_id
+                                && (definition == id
+                                    || (definition.index() < id.index() && value.payload.is_none()))
+                        })
+                        .and_then(|target| target.payload.as_ref())
+                        .ok_or_else(|| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::ConstantEvaluation,
+                                "Folded reference has no same-type allocation definition.",
+                            )
+                        })?;
+                    match allocations.entry(definition) {
+                        Entry::Vacant(entry) => {
+                            entry.insert(AllocationFoldState::Once);
+                        }
+                        Entry::Occupied(mut entry) => {
+                            if STOP_AT_REPEAT {
+                                return Ok(true);
+                            }
+                            *entry.get_mut() = AllocationFoldState::Repeated;
+                            continue;
+                        }
                     }
-                    Entry::Occupied(mut entry) => {
-                        *entry.get_mut() = AllocationFoldState::Repeated;
-                        continue;
-                    }
-                }
+                    payload
+                } else {
+                    value
+                        .payload
+                        .as_ref()
+                        .ok_or_else(|| fold_value_missing_error::<InfrastructureFailure>(id))?
+                };
+                try_visit_payload_children(payload, |child| {
+                    pending.push(child);
+                    Ok::<_, InfrastructureFailure>(())
+                })?;
             }
-            let payload = self
-                .payload(id)
-                .ok_or_else(|| fold_value_missing_error::<InfrastructureFailure>(id))?;
-            try_visit_payload_children(payload, |child| {
-                pending.push(child);
-                Ok::<_, InfrastructureFailure>(())
-            })?;
         }
-        allocations.retain(|_, state| matches!(state, AllocationFoldState::Repeated));
-        Ok(allocations)
+        Ok(false)
+    }
+
+    /// Does runtime materialisation of this root need any shared allocation definitions?
+    pub(crate) fn value_graph_needs_definitions(
+        &self,
+        root: ConstValueId,
+    ) -> Result<bool, InfrastructureFailure> {
+        self.scan_allocations::<true>(std::slice::from_ref(&root), &mut FxHashMap::default())
     }
 
     /// Map one value graph through the common postorder visitor.
@@ -1687,12 +1936,17 @@ impl ConstValueStore {
     where
         E: From<InfrastructureFailure>,
     {
-        self.fold_value_impl(id, false, &mut |metadata, event| match event {
-            ConstValueGraphVisit::Value { visit, .. } => visitor(metadata, visit),
-            ConstValueGraphVisit::Reference(_) => {
-                unreachable!("tree fold expands every occurrence")
-            }
-        })
+        self.fold_value_impl(
+            id,
+            &mut FoldScratch::new(),
+            None,
+            &mut |metadata, event| match event {
+                ConstValueGraphVisit::Value { visit, .. } => visitor(metadata, visit),
+                ConstValueGraphVisit::Reference(_) => {
+                    unreachable!("tree fold expands every occurrence")
+                }
+            },
+        )
     }
 
     /// Map one authored graph, emitting only genuinely shared allocations as definitions/refs.
@@ -1704,22 +1958,48 @@ impl ConstValueStore {
     where
         E: From<InfrastructureFailure>,
     {
-        self.fold_value_impl(id, true, visitor)
+        self.fold_value_graph_roots(std::slice::from_ref(&id), visitor)
+            .next()
+            .ok_or_else(fold_stack_error::<E>)?
     }
 
-    fn fold_value_impl<T, E>(
+    /// Fold roots in slot order, numbering repeated definitions at their first authored
+    /// occurrence and completing them after their dependencies. Scratch and definition
+    /// indices are shared only by these roots. Leaf roots need neither a stack nor a table.
+    pub(crate) fn fold_value_graph_roots<T, E>(
         &self,
+        roots: &[ConstValueId],
+        mut visitor: impl FnMut(&ConstValueMetadata, ConstValueGraphVisit<'_, T>) -> Result<T, E>,
+    ) -> impl Iterator<Item = Result<T, E>>
+    where
+        E: From<InfrastructureFailure>,
+    {
+        let mut scratch = FoldScratch::new();
+        let mut graph = GraphFold {
+            roots,
+            allocations: None,
+            next_definition: 0,
+        };
+        let mut remaining = roots;
+        std::iter::from_fn(move || {
+            let (&root, tail) = remaining.split_first()?;
+            let result = self.fold_value_impl(root, &mut scratch, Some(&mut graph), &mut visitor);
+            remaining = if result.is_ok() { tail } else { &[] };
+            Some(result)
+        })
+    }
+
+    fn fold_value_impl<'a, T, E>(
+        &'a self,
         root: ConstValueId,
-        preserve_sharing: bool,
+        scratch: &mut FoldScratch<'a, T>,
+        mut graph: Option<&mut GraphFold<'_>>,
         visitor: &mut impl FnMut(&ConstValueMetadata, ConstValueGraphVisit<'_, T>) -> Result<T, E>,
     ) -> Result<T, E>
     where
         E: From<InfrastructureFailure>,
     {
-        let mut allocations: Option<FxHashMap<ConstValueId, AllocationFoldState>> = None;
-        let mut next_definition = 0;
-        let mut work = Vec::new();
-        let mut results: Vec<T> = Vec::new();
+        let FoldScratch { work, results } = scratch;
         let mut next = Some(FoldFrame::Visit(root));
 
         while let Some(frame) = next {
@@ -1738,7 +2018,7 @@ impl ConstValueStore {
                             ConstValueVisit::Collection(results.drain(result_start..).collect())
                         }
                         ConstValuePayload::Record(fields) => ConstValueVisit::Record(
-                            self.drain_fold_fields::<T, E>(fields, &mut results, result_start)?,
+                            self.drain_fold_fields::<T, E>(fields, results, result_start)?,
                         ),
                         ConstValuePayload::Choice {
                             nominal_path,
@@ -1749,7 +2029,7 @@ impl ConstValueStore {
                             tag: *tag,
                             fields: self.drain_fold_fields::<T, E>(
                                 fields,
-                                &mut results,
+                                results,
                                 result_start,
                             )?,
                         },
@@ -1765,8 +2045,9 @@ impl ConstValueStore {
                             if results.len().checked_sub(result_start) != Some(1) {
                                 return Err(fold_stack_error::<E>());
                             }
-                            if allocations
+                            if graph
                                 .as_ref()
+                                .and_then(|graph| graph.allocations.as_ref())
                                 .is_some_and(|allocations| !allocations.is_empty())
                             {
                                 let metadata = self
@@ -1806,32 +2087,32 @@ impl ConstValueStore {
                         ))),
                         _ => fold_value_missing_error::<E>(id),
                     })?;
-                    let reference = if let Some(definition) =
-                        value.shared_allocation.filter(|_| preserve_sharing)
+                    let reference = if let (Some(definition), Some(graph)) =
+                        (value.shared_allocation, graph.as_deref_mut())
                     {
-                        if allocations.is_none() {
-                            allocations = Some(self.repeated_allocations(root)?);
+                        if graph.allocations.is_none() {
+                            let mut allocations = FxHashMap::default();
+                            self.scan_allocations::<false>(graph.roots, &mut allocations)?;
+                            allocations
+                                .retain(|_, state| matches!(state, AllocationFoldState::Repeated));
+                            graph.allocations = Some(allocations);
                         }
-                        self.value(definition)
-                            .filter(|target| {
-                                target.shared_allocation == Some(definition)
-                                    && target.payload.is_some()
-                                    && target.metadata.type_id == value.metadata.type_id
-                            })
-                            .ok_or_else(|| {
-                                InfrastructureFailure::internal(
-                                    CompilerStage::ConstantEvaluation,
-                                    "Folded reference has no same-type allocation definition.",
-                                )
-                            })?;
-                        match allocations
+                        match graph
+                            .allocations
                             .as_mut()
                             .and_then(|allocations| allocations.get_mut(&definition))
                         {
-                            Some(AllocationFoldState::Assigned(index)) => Some(*index),
+                            Some(AllocationFoldState::Complete(index)) => Some(*index),
+                            Some(AllocationFoldState::Visiting(_)) => {
+                                return Err(InfrastructureFailure::internal(
+                                    CompilerStage::ConstantEvaluation,
+                                    "Folded reference targets an incomplete allocation definition.",
+                                )
+                                .into());
+                            }
                             Some(state) => {
-                                *state = AllocationFoldState::Assigned(next_definition);
-                                next_definition += 1;
+                                *state = AllocationFoldState::Visiting(graph.next_definition);
+                                graph.next_definition += 1;
                                 None
                             }
                             None => None,
@@ -1840,10 +2121,12 @@ impl ConstValueStore {
                         None
                     };
                     if let Some(index) = reference {
-                        results.push(visitor(
-                            &value.metadata,
-                            ConstValueGraphVisit::Reference(index),
-                        )?);
+                        let mapped =
+                            visitor(&value.metadata, ConstValueGraphVisit::Reference(index))?;
+                        if work.is_empty() {
+                            return Ok(mapped);
+                        }
+                        results.push(mapped);
                         next = work.pop();
                         continue;
                     }
@@ -1919,13 +2202,15 @@ impl ConstValueStore {
                 }
             };
 
-            let definition = value
-                .shared_allocation
-                .and_then(|id| allocations.as_ref()?.get(&id))
-                .and_then(|state| match state {
-                    AllocationFoldState::Assigned(index) => Some(*index),
-                    _ => None,
-                });
+            let definition = value.shared_allocation.and_then(|id| {
+                let state = graph.as_deref_mut()?.allocations.as_mut()?.get_mut(&id)?;
+                if let AllocationFoldState::Visiting(index) = *state {
+                    *state = AllocationFoldState::Complete(index);
+                    Some(index)
+                } else {
+                    None
+                }
+            });
             let mapped = visitor(
                 &value.metadata,
                 ConstValueGraphVisit::Value {

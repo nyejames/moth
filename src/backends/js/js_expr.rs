@@ -669,6 +669,8 @@ pub(super) fn js_cast_expression_for_policy(
                 .map(|conversion| conversion.expression(value, source, target))
         }
         BuiltinCastPolicyId::ByteToU8 | BuiltinCastPolicyId::U8ToByte => Ok(value.to_owned()),
+        // The fixed carrier owns this array. Selecting it preserves sharing across views.
+        BuiltinCastPolicyId::FoldedCollectionCapacityErasure => Ok(format!("({value}).items")),
         BuiltinCastPolicyId::NumericToString(NumericScalar::Number(scale)) => {
             Ok(format!("__moth_format_number({value}, {})", scale.get()))
         }

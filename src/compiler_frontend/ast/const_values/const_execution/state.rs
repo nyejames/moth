@@ -9,11 +9,12 @@
 //!       interpreter currently doing".
 //! MUST NOT: define instruction semantics, budget limits, value projection or eligibility.
 
-use super::budget::ExecutionBudget;
+use super::budget::{ExecutionBudget, ScratchVec};
 use super::instructions::ConstInstruction;
 use super::storage::{LiveBinding, LiveStorage, LiveValue};
 use super::{ConstFunctionExecutable, ExprId, FxHashMap, PathId, Rc};
-use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
+use crate::compiler_frontend::ast::const_eval::ConstantFoldError;
+use crate::compiler_frontend::ast::const_values::store::{ConstMemoryCharge, ConstValueStore};
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -22,9 +23,85 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 
 /// Interpreted names bound in one function frame or handler body.
 ///
-/// Static paths select names within one frame. The selected binding designates
-/// actual storage shared by every frame of the attempt.
-pub(super) type FrameBindings = FxHashMap<PathId, LiveBinding>;
+/// Names designate storage shared across the attempt, but this lookup backing is scratch owned
+/// by the frame. Template scopes may clear an entry without deleting its authored path, keeping
+/// the hash table insert-only so growth can preflight both backings.
+#[derive(Default)]
+pub(super) struct FrameBindings {
+    names: FxHashMap<PathId, Option<LiveBinding>>,
+    active: usize,
+    charge: Option<ConstMemoryCharge>,
+}
+
+impl FrameBindings {
+    pub(super) fn get(&self, path: &PathId) -> Option<&LiveBinding> {
+        self.names.get(path)?.as_ref()
+    }
+
+    /// Only live names participate in preparation; cleared overlays still own their table keys.
+    pub(super) fn sorted_paths(
+        &self,
+        budget: &mut ExecutionBudget,
+    ) -> Result<ScratchVec<PathId>, ConstantFoldError> {
+        let mut paths = ScratchVec::with_capacity(self.active, budget)?;
+        for (&path, binding) in &self.names {
+            if binding.is_some() {
+                paths.push_reserved(path);
+            }
+        }
+        paths.sort_unstable();
+        Ok(paths)
+    }
+
+    /// Preflight backing before the caller allocates a cell or acquires an alias for the name.
+    pub(super) fn prepare(
+        &mut self,
+        path: PathId,
+        budget: &mut ExecutionBudget,
+    ) -> Result<PreparedFrameBinding<'_>, ConstantFoldError> {
+        if self.names.len() == self.names.capacity() && !self.names.contains_key(&path) {
+            let mut held = self.charge.as_ref().map_or(0, ConstMemoryCharge::bytes);
+            budget.reserve_table_scratch(&mut self.names, &mut held)?;
+            if let Some(charge) = &mut self.charge {
+                charge.set_bytes(held);
+            } else {
+                self.charge = Some(budget.memory_charge(held));
+            }
+        }
+        Ok(PreparedFrameBinding { frame: self, path })
+    }
+
+    /// Restore an authored name after a temporary shadow or update an already bound slot.
+    pub(super) fn restore(&mut self, path: PathId, binding: Option<LiveBinding>) {
+        let entry = self.names.get_mut(&path).expect("previously inserted name");
+        debug_assert!(entry.is_some());
+        self.active -= usize::from(binding.is_none());
+        *entry = binding;
+    }
+}
+
+/// A name whose publication cannot grow the table or refuse after allocating its live binding.
+pub(super) struct PreparedFrameBinding<'a> {
+    frame: &'a mut FrameBindings,
+    path: PathId,
+}
+
+impl PreparedFrameBinding<'_> {
+    pub(super) fn install(self, binding: LiveBinding) -> Option<LiveBinding> {
+        let names = &mut self.frame.names;
+        // At capacity, preparation either grew the table or proved this name already exists.
+        let previous = if names.len() == names.capacity() {
+            names
+                .get_mut(&self.path)
+                .expect("prepared name in full frame")
+                .replace(binding)
+        } else {
+            names.insert(self.path, Some(binding)).flatten()
+        };
+        self.frame.active += usize::from(previous.is_none());
+        previous
+    }
+}
 
 /// Borrowed compiler services required by one const-execution attempt.
 ///
@@ -114,8 +191,8 @@ pub(super) struct ExecutionState {
 }
 
 pub(super) enum FrameOutcome {
-    Recovered(Vec<LiveValue>),
-    Return(Vec<LiveValue>),
+    Recovered(ScratchVec<LiveValue>),
+    Return(ScratchVec<LiveValue>),
     Break,
     Continue,
 }

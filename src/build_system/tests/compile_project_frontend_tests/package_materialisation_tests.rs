@@ -1,6 +1,7 @@
 use super::*;
 use crate::build_system::BuildProfile;
 use crate::build_system::backend_build_context::BackendBuildContext;
+use crate::build_system::build::{BuildResult, FileKind};
 use crate::build_system::create_project_modules::compiled_boundary::ProjectFrontendCompilation;
 use crate::build_system::create_project_modules::create_project_modules_tests::successful_compilation_value;
 use crate::compiler_frontend::analysis::numeric_proofs::analyse_numeric_proofs;
@@ -19,6 +20,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::report::Diagnostic
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
 use crate::compiler_frontend::external_packages::CallTarget;
+use crate::compiler_frontend::folded_value::OwnedFoldedString;
 use crate::compiler_frontend::hir::failure_facts::{
     HirBuiltinFailureBoundary, HirBuiltinFailureSource,
 };
@@ -1639,6 +1641,48 @@ fn live_fallback_map_demand_is_visible_to_the_published_probe() {
     assert!(
         saw_map_demand,
         "a live fallback map must stay visible to the published probe"
+    );
+}
+
+#[test]
+fn folded_join_links_the_generated_identity_to_its_runtime_sidecar() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/cases/const_runtime_generated_identity_disjoint_success/input/@entry.moth"
+    ));
+    let frontend = super::super::create_project_modules_tests::successful_compilation_value(
+        compile_single_page_project(source),
+    );
+    assert!(frontend.project.diagnosed.is_empty());
+    assert!(frontend.project.blocked.is_empty());
+    let target = frontend
+        .project
+        .successful_module_views()
+        .flat_map(|module| module.link_facts.functions.direct_call_targets())
+        .find_map(|target| match target {
+            CallTarget::Generated(identity)
+                if identity.declaration().defining_name() == "identity" =>
+            {
+                Some(identity)
+            }
+            _ => None,
+        })
+        .expect("the runtime consumer must link its generated identity");
+    let sidecar = frontend
+        .project
+        .generated
+        .sidecars()
+        .find(|sidecar| &sidecar.identity == target.as_ref())
+        .expect("the generated consumer target must have a compiled sidecar");
+    assert!(
+        sidecar
+            .module
+            .executable
+            .hir
+            .function_ids_by_generated
+            .contains_key(target.as_ref()),
+        "the linked sidecar must supply the exact generated runtime target"
     );
 }
 
@@ -4863,6 +4907,22 @@ fn registered_package_const_reexport_folds_under_dev_and_release() {
     }
 }
 
+// Keep this occurrence identical to the short service test's in-memory template.
+const ROUTED_CONST_SITE_TEMPLATE: &str = "[@builder/test/routepkg/forms decorate(\"label\")]\n";
+const ROUTED_CONST_SITE_PACKAGE: &str = r#"helper #|| -> I32:
+    values ~= {1}
+    view = copy values
+    ~values.push(2)
+    return view.length()
+;
+
+$export @forms
+decorate #|label String| -> String:
+    count = helper()
+    return [:decorated:[label]:[count]]
+;
+"#;
+
 #[test]
 fn routed_registered_const_call_folds_from_nested_check_only_content() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
@@ -4886,17 +4946,11 @@ fn routed_registered_const_call_folds_from_nested_check_only_content() {
          body #= @intro.mtf\n",
     )
     .expect("should write check-only consumer");
-    fs::write(
-        src.join("intro.mtf"),
-        "[@builder/test/routepkg/forms decorate(\"label\")]\n",
-    )
-    .expect("should write routed package selection");
+    fs::write(src.join("intro.mtf"), ROUTED_CONST_SITE_TEMPLATE)
+        .expect("should write routed package selection");
     fs::write(
         package_root.join("@package.moth"),
-        "$export @forms\n\
-         decorate #|label String| -> String:\n\
-             return [:decorated:[label]]\n\
-         ;\n",
+        ROUTED_CONST_SITE_PACKAGE,
     )
     .expect("should write routed package facade");
 
@@ -4947,6 +5001,235 @@ fn routed_registered_const_call_folds_from_nested_check_only_content() {
         warning_codes.contains(&"MOTH-IMPORT-0003"),
         "Check mode must compile the orphan's package-alias binding: {warning_codes:?}"
     );
+}
+
+/// Check the production assembly before delegating to the ordinary HTML backend.
+struct ConstSiteHtmlBuilder(RegisteredPackagesHtmlBuilder);
+
+impl BackendBuilder for ConstSiteHtmlBuilder {
+    type Error = std::convert::Infallible;
+
+    fn frontend_surface(&self) -> BuilderSurface {
+        self.0.frontend_surface()
+    }
+
+    fn validate_project_config(
+        &self,
+        config: &Config,
+        strings: &mut DiagnosticStringBuilder<'_>,
+    ) -> Result<(), ProjectConfigError> {
+        self.0.validate_project_config(config, strings)
+    }
+
+    fn build_backend(
+        &self,
+        compilation: ProjectCompilation,
+        config: &Config,
+        build_profile: BuildProfile,
+        flags: &[crate::compiler_frontend::Flag],
+        context: &mut BackendBuildContext<'_>,
+    ) -> Result<Project, crate::build_system::build::BackendInvocationFailure<Self::Error>> {
+        let entries = compilation.entries();
+        let [entry] = entries.as_slice() else {
+            panic!("the const-site fixture should have one entry");
+        };
+        let fragments = &entry
+            .module
+            .metadata
+            .entry
+            .as_ref()
+            .expect("the entry must retain its folded fragments")
+            .const_top_level_fragments;
+        let folded = fragments
+            .iter()
+            .map(|fragment| match &fragment.value {
+                OwnedFoldedString::Text(text) => text.trim(),
+                other => panic!("expected a textual fragment, got {other:?}"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            folded,
+            [
+                "fragment=decorated:fragment:1",
+                "routed=<p>decorated:label:1</p>"
+            ],
+            "both sites must be folded before {flags:?} backend lowering"
+        );
+        assert!(
+            entry.linked_modules.is_empty()
+                && entry
+                    .reachability
+                    .reachable_cross_module_functions
+                    .is_empty()
+                && entry
+                    .reachability
+                    .reachable_module_private_functions
+                    .is_empty()
+                && entry.reachability.reachable_generated_functions.is_empty()
+                && entry
+                    .module
+                    .link_facts
+                    .functions
+                    .local_call_edges()
+                    .next()
+                    .is_none(),
+            "the const-only package calls must not become {flags:?} runtime links"
+        );
+        self.0
+            .build_backend(compilation, config, build_profile, flags, context)
+    }
+}
+
+fn build_const_site_project(
+    root: &Path,
+    package_root: &Path,
+    flags: &[crate::compiler_frontend::Flag],
+) -> CompilationResult<BuildResult> {
+    let builder = ConstSiteHtmlBuilder(RegisteredPackagesHtmlBuilder {
+        packages: vec![(
+            "builder/test/routepkg".to_owned(),
+            package_root.to_path_buf(),
+        )],
+    });
+    let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+    build_project(
+        &builder,
+        root.to_str()
+            .expect("temporary project path should be UTF-8"),
+        flags,
+        &BuildConfigInputSet::new(),
+        &mut discovery_stops,
+    )
+    .unwrap_or_else(|never| match never {})
+}
+
+#[test]
+fn registered_const_fragment_and_routed_template_fold_or_diagnose_in_both_profiles() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let valid = write_project_fixture(&[
+        (
+            "src/@entry.moth",
+            "@builder/test/routepkg/forms decorate\n\
+             body #= @intro.mtf\n\
+             [:fragment=[decorate(\"fragment\")]]\n\
+             [:routed=[body]]\n",
+        ),
+        ("src/intro.mtf", ROUTED_CONST_SITE_TEMPLATE),
+    ]);
+    // Both consumers keep their source syntax; only the provider-private acquisition changes
+    // from an independent copy to an alias invalidated by the subsequent write.
+    let stale_package = ROUTED_CONST_SITE_PACKAGE.replace("copy values", "values");
+    let [valid_package, stale_package] =
+        [ROUTED_CONST_SITE_PACKAGE, &stale_package].map(|source| {
+            let package = tempfile::tempdir().expect("should create a separate package root");
+            fs::write(package.path().join("@package.moth"), source)
+                .expect("should write the package facade");
+            package
+        });
+    let donor = stale_package
+        .path()
+        .join("@package.moth")
+        .canonicalize()
+        .unwrap();
+    let stale_fragment = write_project_fixture(&[(
+        "src/@entry.moth",
+        "@builder/test/routepkg/forms decorate\n[:fragment=[decorate(\"fragment\")]]\n",
+    )]);
+    let stale_template = write_project_fixture(&[
+        ("src/@entry.moth", "body #= @intro.mtf\n[:routed=[body]]\n"),
+        ("src/intro.mtf", ROUTED_CONST_SITE_TEMPLATE),
+    ]);
+
+    for flags in [&[][..], &[crate::compiler_frontend::Flag::Release][..]] {
+        let built = successful_compilation_value(build_const_site_project(
+            valid.path(),
+            valid_package.path(),
+            flags,
+        ));
+        let entry_page = built
+            .project
+            .entry_page_rel
+            .as_deref()
+            .expect("the const-only build must have an entry page");
+        let html = built
+            .project
+            .output_files
+            .iter()
+            .filter(|file| file.relative_output_path() == entry_page)
+            .find_map(|file| match file.file_kind() {
+                FileKind::Html(text) => Some(text),
+                _ => None,
+            })
+            .expect("the const-only entry must emit an HTML page");
+        assert_eq!(html.matches("fragment=decorated:fragment:1").count(), 1);
+        assert_eq!(html.matches("routed=<p>decorated:label:1</p>").count(), 1);
+
+        for (fixture, consumer) in [
+            (&stale_fragment, ("src/@entry.moth", 1, 12, 20)),
+            (&stale_template, ("src/intro.mtf", 0, 30, 38)),
+        ] {
+            let root = fixture
+                .path()
+                .canonicalize()
+                .expect("canonical fixture root");
+            let result = build_const_site_project(&root, stale_package.path(), flags);
+            let reports = match result {
+                Ok(CompilationOutcome::Diagnosed(reports)) => reports,
+                Ok(CompilationOutcome::Success { .. }) => panic!("stale package call folded"),
+                Err(failures) => panic!("stale package call failed infrastructure: {failures:?}"),
+            };
+            let mut errors = reports.iter_severity(DiagnosticSeverity::Error);
+            let (report, view) = errors.next().expect("the stale const call must diagnose");
+            assert_eq!(view.descriptor().code, "MOTH-BORROW-0010");
+            assert_eq!(
+                view.reason_key(),
+                Some("invalid_const_access.invalidated_reference")
+            );
+            assert!(errors.next().is_none(), "expected only the stale access");
+
+            let context = DiagnosticRenderContext::for_report(report);
+            let site = |site| {
+                let position = context
+                    .site_position(site)
+                    .expect("authored diagnostic site");
+                let path = position.host_path.expect("retained canonical file");
+                assert_eq!(position.start.line, position.end.line);
+                (
+                    path,
+                    position.start.line,
+                    position.start.column,
+                    position.end.column,
+                )
+            };
+            let donor = donor.as_path();
+            assert_eq!(site(view.primary_site()), (donor, 4, 11, 15));
+            let labels = view
+                .durable_labels()
+                .map(|label| {
+                    let kind = match label.message {
+                        DurableLabelMessage::ConstReferenceAcquired => "acquisition",
+                        DurableLabelMessage::ConstInvalidatingWrite => "write",
+                        DurableLabelMessage::ConstCallSite => "call",
+                        other => panic!("unexpected stale-access label: {other:?}"),
+                    };
+                    assert!(label.spanned);
+                    (kind, site(label.site))
+                })
+                .collect::<Vec<_>>();
+            let (file, line, start, end) = consumer;
+            let consumer_path = root.join(file);
+            assert_eq!(
+                labels,
+                [
+                    ("acquisition", (donor, 2, 9, 10)),
+                    ("write", (donor, 3, 12, 16)),
+                    ("call", (donor, 9, 12, 18)),
+                    ("call", (consumer_path.as_path(), line, start, end)),
+                ],
+                "stale access must keep its donor and consumer sites under {flags:?}"
+            );
+        }
+    }
 }
 
 #[test]

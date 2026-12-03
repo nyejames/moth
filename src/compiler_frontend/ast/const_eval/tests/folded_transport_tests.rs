@@ -8,8 +8,14 @@
 //! and no public Core API are used.
 
 use super::*;
+use crate::backends::backend_feature_validation::{
+    BackendFeatureValidationInput, validate_hir_backend_feature_support,
+};
+use crate::backends::external_package_validation::BackendTarget;
 use crate::backends::js::test_symbol_helpers::expected_dev_local_name;
 use crate::backends::js::{JsLoweringConfig, lower_hir_to_js};
+use crate::backends::wasm::backend::lower_hir_to_wasm_module;
+use crate::backends::wasm::request::WasmBackendRequest;
 use crate::compiler_frontend::analysis::numeric_proofs::NumericProofs;
 use crate::compiler_frontend::ast::ast_nodes::{MultiBindTargetKind, NodeKind};
 use crate::compiler_frontend::ast::const_eval::external_calls::materialise_success_slots;
@@ -17,37 +23,51 @@ use crate::compiler_frontend::ast::const_values::store::{
     ConstStringValue, ConstValueId, ConstValueMetadata, ConstValuePayload, ConstValueStore,
     ConstValueStoreError,
 };
+use crate::compiler_frontend::ast::expressions::call_argument::{CallAccessMode, CallArgument};
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::values::{
     FoldedValueMaterialiser, materialize_public_folded_value,
 };
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
-use crate::compiler_frontend::ast::statements::value_production::expression_build::commit_constant_result_block;
+use crate::compiler_frontend::ast::statements::value_production::expression_build::{
+    commit_constant_result_block, constant_result_block_slots,
+};
 use crate::compiler_frontend::ast::statements::value_production::types::{
     ProducedValues, ValueLexicalScope,
 };
+use crate::compiler_frontend::builtins::CollectionBuiltinOp;
+use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalTypeIdentity, CanonicalTypeProjectionContext, NominalOriginResolver,
-    intern_canonical_builtin,
+    CanonicalBuiltinType, CanonicalTypeIdentity, CanonicalTypeProjectionContext,
+    NominalOriginResolver, intern_canonical_builtin,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::UnsupportedBackendFeatureView;
+use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
+use crate::compiler_frontend::compiler_messages::{
+    CompilerStage, DiagnosticBag, InvalidMutableAccessReason, UnsupportedBackendFeatureReason,
+};
+use crate::compiler_frontend::datatypes::definitions::{FieldDefinition, StructTypeDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId, builtin_type_ids};
 use crate::compiler_frontend::datatypes::{CallableReturnShape, FunctionReturnContract};
 use crate::compiler_frontend::external_packages::{
-    ConstEvalLeafType, ConstEvalSlotType, ExternalFunctionId, ExternalPackageRegistry,
+    CallTarget, ConstEvalLeafType, ConstEvalSlotType, ExternalFunctionId, ExternalPackageRegistry,
 };
 use crate::compiler_frontend::folded_value::{
-    FoldedValueGenericParameterResolver, FoldedValueProjectionContext,
-    convert_const_value_to_folded_value,
+    FoldedAllocationDefinition, FoldedValueGenericParameterResolver, FoldedValueProjectionContext,
+    OwnedFoldedString, PublicFoldedField, PublicFoldedValue, convert_const_value_to_folded_value,
 };
 use crate::compiler_frontend::hir::expressions::{
-    HirExpressionKind, HirVariantCarrier, OPTION_SOME_VARIANT_INDEX,
+    HirExpressionKind, HirVariantCarrier, OPTION_SOME_VARIANT_INDEX, ValueKind,
 };
 use crate::compiler_frontend::hir::ids::{HirValueId, LocalId};
 use crate::compiler_frontend::hir::module::HirModule;
+use crate::compiler_frontend::hir::reachability::{
+    collect_module_function_link_facts, collect_reachability_from_function_link_facts,
+};
 use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::hir::validate_hir_module;
@@ -63,6 +83,11 @@ use crate::compiler_frontend::synthetic_interface_provenance::{
 use crate::compiler_frontend::tests::ast_fixture_support::{
     entry_start_node, fresh_success_returns, function_node, node, symbol,
 };
+use crate::compiler_frontend::tests::borrow_fixture_support::{
+    assert_invalid_mutable_access_reason, run_borrow_checker_with_types,
+};
+use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
+use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
 use crate::compiler_frontend::tests::type_id_fixture_support::multi_bind_target;
 use crate::compiler_frontend::tests::type_id_fixture_support::{
     build_ast_with_registered_types, lower_ast,
@@ -164,6 +189,12 @@ fn folded_host_carrier(
         value_mode,
         "carrier should keep the call's value mode"
     );
+    let decoded = constant_result_block_slots(carrier_view)
+        .expect("valid Host carrier")
+        .expect("folded-result origin")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("ordered constant rows");
+    assert_eq!(decoded, results);
     carrier
 }
 
@@ -460,6 +491,416 @@ fn folded_graph_round_trips_shared_coercions_and_shared_inner_allocations() {
     };
     assert_eq!(inner(left, first.clone()), inner(again, repeat));
     assert_eq!(inner(left, first), inner(right, other));
+
+    let mut paths = importer.path_fork;
+    let scope = entry_path(&mut paths, &mut strings);
+    let graph = child(scope, "graph", &mut paths, &mut strings);
+    let writer = child(scope, "writer", &mut paths, &mut strings);
+    let observer = child(scope, "observer", &mut paths, &mut strings);
+    let mut builder = AstExpressionBuilder::new().unwrap();
+    let call = builder
+        .host_function_call_with_typed_arguments(
+            ExternalFunctionId::IoPrint,
+            vec![],
+            vec![expected_root, expected_outer, expected_outer],
+            false,
+            None,
+        )
+        .unwrap();
+    // The outer collection exercises postorder lowering. Its two exposed views also reach
+    // ordered result slots: the first shares the wrapper; the third only shares its storage.
+    let binding =
+        commit_constant_result_block(&mut builder, call.id(), &[root, left, right], scope, None)
+            .unwrap();
+    let targets = [
+        (graph, expected_root, ValueMode::ImmutableOwned),
+        (writer, expected_outer, ValueMode::MutableOwned),
+        (observer, expected_outer, ValueMode::ImmutableOwned),
+    ]
+    .map(|(path, ty, mode)| {
+        multi_bind_target(path, ty, mode, MultiBindTargetKind::Declaration, None)
+    });
+    let writer_ref = builder
+        .reference_with_type_id(
+            writer,
+            expected_outer,
+            None,
+            ValueMode::MutableOwned,
+            ConstRecordState::RuntimeValue,
+        )
+        .unwrap();
+    let observer_ref = builder
+        .reference_with_type_id(
+            observer,
+            expected_outer,
+            None,
+            ValueMode::ImmutableOwned,
+            ConstRecordState::RuntimeValue,
+        )
+        .unwrap();
+    let item = builder
+        .fixed_scalar(&mut imported, i32_value(1), None, ValueMode::ImmutableOwned)
+        .unwrap();
+    let push = builder
+        .collection_builtin_call_with_typed_arguments(
+            writer_ref,
+            CollectionBuiltinOp::PushGrowable,
+            vec![CallArgument::positional(item, CallAccessMode::Shared, None)],
+            vec![],
+            None,
+        )
+        .unwrap();
+    let read = builder
+        .collection_builtin_call_with_typed_arguments(
+            observer_ref,
+            CollectionBuiltinOp::Length,
+            vec![],
+            vec![scalar],
+            None,
+        )
+        .unwrap();
+    let body = vec![
+        node(
+            NodeKind::MultiBind {
+                targets: targets.into(),
+                value: binding.id(),
+            },
+            None,
+        ),
+        node(NodeKind::ExpressionStatement(push.id()), None),
+        node(NodeKind::ExpressionStatement(read.id()), None),
+    ];
+    let ast = build_ast_with_registered_types(
+        vec![entry_start_node(no_returns(), body)],
+        builder,
+        imported,
+        importer.type_environment,
+    );
+    let (module, types) = lower_ast(ast, &mut strings, &mut paths, &registry)
+        .expect("imported coercion graph should lower through HIR");
+    validate_hir_module(&module, &types, &registry).expect("coerced loads should validate");
+
+    let graph = local_named(&module, "graph", &paths, &strings);
+    let HirExpressionKind::Collection(elements) =
+        resolved_kind(&module, defining_value(&module, graph))
+    else {
+        panic!("expected the imported graph constructor");
+    };
+    let &[first, repeated, other] = module.expressions.values(*elements) else {
+        panic!("expected all three imported occurrences");
+    };
+    let load_local = |value, ty| {
+        let load = module.expressions.expression(value);
+        assert_eq!((load.ty, load.value_kind), (ty, ValueKind::RValue));
+        let HirExpressionKind::Load(place) = load.kind else {
+            panic!("expected a shared allocation load");
+        };
+        assert!(place.projections.is_empty());
+        place.root
+    };
+    let wrapper = load_local(first, expected_outer);
+    assert_eq!(load_local(repeated, expected_outer), wrapper);
+    let cast_input = |value| {
+        let cast = module.expressions.expression(value);
+        assert_eq!(
+            (cast.ty, cast.value_kind),
+            (expected_outer, ValueKind::RValue)
+        );
+        let HirExpressionKind::Cast {
+            source,
+            policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
+        } = cast.kind
+        else {
+            panic!("expected the folded collection view");
+        };
+        load_local(source, expected_inner)
+    };
+    assert_eq!(
+        cast_input(defining_value(&module, wrapper)),
+        cast_input(other)
+    );
+
+    let error = run_borrow_checker_with_types(&module, &types, &registry, &paths, &strings)
+        .expect_err("the exposed views should still alias across their separate coercions");
+    assert_invalid_mutable_access_reason(
+        error,
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
+}
+
+fn folded_collection_identity(
+    element: CanonicalBuiltinType,
+    fixed_capacity: Option<usize>,
+) -> CanonicalTypeIdentity {
+    CanonicalTypeIdentity::Collection {
+        element: Box::new(CanonicalTypeIdentity::Builtin(element)),
+        fixed_capacity,
+    }
+}
+
+fn folded_allocation(
+    index: usize,
+    ty: &CanonicalTypeIdentity,
+    value: PublicFoldedValue,
+) -> PublicFoldedValue {
+    PublicFoldedValue::AllocationDefinition {
+        index,
+        definition: Box::new(FoldedAllocationDefinition {
+            type_identity: ty.clone(),
+            value,
+            provenance: SyntheticInterfaceProvenance::empty(),
+        }),
+    }
+}
+
+fn folded_allocation_reference(index: usize) -> PublicFoldedValue {
+    PublicFoldedValue::AllocationReference {
+        index,
+        provenance: SyntheticInterfaceProvenance::empty(),
+    }
+}
+
+fn folded_allocation_view(
+    inner_type: &CanonicalTypeIdentity,
+    value: PublicFoldedValue,
+) -> PublicFoldedValue {
+    PublicFoldedValue::AllocationCoercion {
+        inner_type: Box::new(inner_type.clone()),
+        value: Box::new(value),
+        provenance: SyntheticInterfaceProvenance::empty(),
+    }
+}
+
+#[test]
+fn folded_import_rejects_shared_collection_coercions_that_change_capacity_or_element_type() {
+    let mut strings = StringTable::new();
+    let mut importer = ConsumerFixtureMaterialiser {
+        type_environment: TypeEnvironment::new(),
+        path_fork: PathInternerFork::empty(),
+    };
+    let fixed = folded_collection_identity(CanonicalBuiltinType::String, Some(2));
+    let growable = folded_collection_identity(CanonicalBuiltinType::String, None);
+    for (source, target) in [
+        (
+            &fixed,
+            folded_collection_identity(CanonicalBuiltinType::String, Some(4)),
+        ),
+        (
+            &fixed,
+            folded_collection_identity(CanonicalBuiltinType::Bool, None),
+        ),
+        (&growable, fixed.clone()),
+    ] {
+        let root_type = CanonicalTypeIdentity::Collection {
+            element: Box::new(target.clone()),
+            fixed_capacity: None,
+        };
+        let root_type = importer
+            .intern_canonical_type(&root_type, &mut strings)
+            .unwrap();
+        let graph = PublicFoldedValue::Collection(vec![
+            folded_allocation(
+                0,
+                &target,
+                folded_allocation_view(source, PublicFoldedValue::Collection(vec![])),
+            ),
+            folded_allocation_reference(0),
+        ]);
+        let error = materialize_public_folded_value(
+            &mut importer,
+            &graph,
+            root_type,
+            &mut ConstValueStore::default(),
+            &mut strings,
+            None,
+        )
+        .expect_err("the repeated wrapper must not retype its inner collection");
+        assert_eq!(
+            error.primary.message.as_ref(),
+            "Imported folded coercion cannot change collection type except to erase capacity",
+        );
+    }
+}
+
+#[test]
+fn folded_import_rejects_mixed_collection_views_only_when_their_backing_is_shared() {
+    let fixed = folded_collection_identity(CanonicalBuiltinType::String, Some(2));
+    let growable = folded_collection_identity(CanonicalBuiltinType::String, None);
+    // Either view can author the backing allocation. An equal-type transparent wrapper must
+    // not conceal a fixed occurrence, or itself look like an exposed use under the erasure.
+    for (erased_first, shared) in [(false, true), (true, true), (false, false), (true, false)] {
+        let mut strings = StringTable::new();
+        let mut importer = ConsumerFixtureMaterialiser {
+            type_environment: TypeEnvironment::new(),
+            path_fork: PathInternerFork::empty(),
+        };
+        let backing = folded_allocation(0, &fixed, PublicFoldedValue::Collection(vec![]));
+        let other = if shared {
+            folded_allocation_reference(0)
+        } else {
+            folded_allocation(1, &fixed, PublicFoldedValue::Collection(vec![]))
+        };
+        let fields = if erased_first {
+            [
+                (
+                    "growable",
+                    &growable,
+                    folded_allocation_view(&fixed, backing),
+                ),
+                ("fixed", &fixed, folded_allocation_view(&fixed, other)),
+            ]
+        } else {
+            [
+                ("fixed", &fixed, backing),
+                (
+                    "growable",
+                    &growable,
+                    folded_allocation_view(&fixed, folded_allocation_view(&fixed, other)),
+                ),
+            ]
+        };
+        let record = symbol("Views", &mut importer.path_fork, &mut strings);
+        let mut definitions = Vec::new();
+        let mut values = Vec::new();
+        for (name, ty, value) in fields {
+            let type_id = importer.intern_canonical_type(ty, &mut strings).unwrap();
+            definitions.push(FieldDefinition {
+                name: child(record, name, &mut importer.path_fork, &mut strings),
+                type_id,
+                span: None,
+            });
+            values.push(PublicFoldedField {
+                name: name.to_owned(),
+                type_identity: ty.clone(),
+                value,
+            });
+        }
+        let (_, record_type) =
+            importer
+                .type_environment
+                .register_nominal_struct(StructTypeDefinition {
+                    id: NominalTypeId(0),
+                    path: record,
+                    fields: definitions.into_boxed_slice(),
+                    generic_parameters: None,
+                    const_record: false,
+                });
+        let result = materialize_public_folded_value(
+            &mut importer,
+            &PublicFoldedValue::Record(values),
+            record_type,
+            &mut ConstValueStore::default(),
+            &mut strings,
+            None,
+        );
+        if shared {
+            let error = result.expect_err("mixed views must not share one runtime collection");
+            assert_eq!(
+                error.primary.message.as_ref(),
+                "Imported folded graph exposes fixed and growable views of one collection",
+            );
+        } else {
+            result.expect("equal payloads from distinct allocations may use different views");
+        }
+    }
+}
+
+#[test]
+fn folded_import_collection_view_preserves_wasm_collection_capability() {
+    let fixed = folded_collection_identity(CanonicalBuiltinType::String, Some(2));
+    let growable = folded_collection_identity(CanonicalBuiltinType::String, None);
+    let registry = ExternalPackageRegistry::new();
+    for items in [
+        vec![],
+        vec![PublicFoldedValue::String(OwnedFoldedString::Text(
+            "one".to_owned(),
+        ))],
+    ] {
+        let empty = items.is_empty();
+        let mut strings = StringTable::new();
+        let mut importer = ConsumerFixtureMaterialiser {
+            type_environment: TypeEnvironment::new(),
+            path_fork: PathInternerFork::empty(),
+        };
+        let target = importer
+            .intern_canonical_type(&growable, &mut strings)
+            .unwrap();
+        let mut constants = ConstValueStore::default();
+        let imported = materialize_public_folded_value(
+            &mut importer,
+            &folded_allocation_view(&fixed, PublicFoldedValue::Collection(items)),
+            target,
+            &mut constants,
+            &mut strings,
+            None,
+        )
+        .expect("a hidden fixed backing is a legal transport value");
+        let mut builder = AstExpressionBuilder::new().unwrap();
+        let expression = builder
+            .constant(imported, target, None, ValueMode::ImmutableOwned)
+            .unwrap();
+        let ast = build_ast_with_registered_types(
+            vec![entry_start_node(
+                no_returns(),
+                vec![node(NodeKind::ExpressionStatement(expression.id()), None)],
+            )],
+            builder,
+            constants,
+            importer.type_environment,
+        );
+        let mut paths = importer.path_fork;
+        let (module, types) = lower_ast(ast, &mut strings, &mut paths, &registry).unwrap();
+        validate_hir_module(&module, &types, &registry).unwrap();
+        let link_facts = collect_module_function_link_facts(&module).unwrap();
+        let reachability = collect_reachability_from_function_link_facts(
+            &link_facts,
+            &[module.start_function.unwrap()],
+        )
+        .unwrap();
+        assert!(
+            reachability.reachable_runtime_casts.iter().any(|cast| {
+                cast.policy == BuiltinCastPolicyId::FoldedCollectionCapacityErasure
+            })
+        );
+        let capability = validate_hir_backend_feature_support(
+            BackendFeatureValidationInput {
+                hir: &module,
+                reachability: &reachability,
+                target: BackendTarget::Wasm,
+                type_environment: Some(&types),
+            },
+            &mut DiagnosticStringBuilder::new(&mut strings),
+        );
+        if empty {
+            capability.expect("an empty String backing needs no unsupported Wasm feature");
+            let borrow =
+                run_borrow_checker_with_types(&module, &types, &registry, &paths, &strings)
+                    .expect("the isolated collection view is legal at runtime");
+            let wasm = lower_hir_to_wasm_module(
+                &module,
+                borrow.borrow_facts(),
+                &NumericProofs::default(),
+                &WasmBackendRequest::default(),
+                &strings,
+                &types,
+                &paths.snapshot_table(),
+            )
+            .expect("the capacity-erased view should lower as a Wasm handle");
+            assert!(wasm.wasm_bytes.is_some());
+        } else {
+            let error = capability.expect_err("non-empty backing still needs collection support");
+            let compact = compact_bag_for_test(DiagnosticBag::from(error), None);
+            let diagnostic = compact.first().expect("collection feature diagnostic");
+            assert_eq!(diagnostic.descriptor().code, "MOTH-RULE-0064");
+            assert_eq!(
+                diagnostic
+                    .family_view::<UnsupportedBackendFeatureView>()
+                    .unwrap()
+                    .reason,
+                UnsupportedBackendFeatureReason::NonEmptyCollections,
+            );
+        }
+    }
 }
 
 #[test]
@@ -533,6 +974,13 @@ fn multi_bind_of_folded_slots_lowers_in_order_to_hir_and_js() {
     .expect("folded multi-bind should lower to HIR");
 
     assert_no_host_call(&module);
+    assert!(
+        module
+            .blocks
+            .iter()
+            .all(|block| !matches!(block.terminator, HirTerminator::Jump { .. })),
+        "the folded carrier should not introduce a result join"
+    );
     let a_local = local_named(&module, "a", &path_fork, &string_table);
     let b_local = local_named(&module, "b", &path_fork, &string_table);
     assert!(
@@ -593,6 +1041,167 @@ fn multi_bind_of_folded_slots_lowers_in_order_to_hir_and_js() {
         !js.source.contains("__moth_io_print"),
         "folded host call should not emit a host helper:\n{}",
         js.source
+    );
+}
+
+#[test]
+fn folded_source_calls_define_one_shared_local_per_materialisation() {
+    let source = r#"
+pair #|| -> {I32}, {I32}, {I32}, I32:
+    items {I32} = {1}
+    fresh_items {I32} = {2}
+    return items, items, fresh_items, 7
+;
+
+probe || -> I32:
+    left ~{I32}, right {I32}, distinct {I32}, sentinel I32 = pair()
+    other_left ~{I32}, other_right {I32}, other_distinct {I32}, last I32 = pair()
+    return last
+;
+
+~[:[probe()]]
+"#;
+    let (ast, mut paths, mut strings) = parse_single_file_ast(source);
+    let registry = ExternalPackageRegistry::new();
+    let (module, types) =
+        lower_ast(ast, &mut strings, &mut paths, &registry).expect("source calls should fold");
+    validate_hir_module(&module, &types, &registry).expect("materialised loads should validate");
+    assert!(
+        module.functions.iter().all(|function| {
+            module
+                .side_table
+                .resolve_function_name(function.id, &paths, &strings)
+                != Some("pair")
+        }),
+        "the const producer must not become a runtime target"
+    );
+    assert!(
+        module
+            .blocks
+            .iter()
+            .all(|block| !matches!(block.terminator, HirTerminator::Jump { .. })),
+        "the ordered roots must not introduce an artificial result join"
+    );
+
+    let load = |value| {
+        let expression = module.expressions.expression(value);
+        let HirExpressionKind::Load(place) = expression.kind else {
+            panic!("expected a load, found {:?}", expression.kind);
+        };
+        assert!(place.projections.is_empty());
+        assert_eq!(expression.value_kind, ValueKind::RValue);
+        let local = module
+            .blocks
+            .iter()
+            .flat_map(|block| &block.locals)
+            .find(|local| local.id == place.root)
+            .expect("the loaded local must exist");
+        assert_eq!(expression.ty, local.ty);
+        local
+    };
+    let operand = |name| {
+        let receiver = local_named(&module, name, &paths, &strings);
+        defining_value(&module, load(defining_value(&module, receiver)).id)
+    };
+    let [first, second] =
+        [("left", "right"), ("other_left", "other_right")].map(|(left, right)| {
+            let shared = load(operand(left));
+            assert_eq!(shared.id, load(operand(right)).id);
+            assert!(shared.mutable, "shared folded storage must be writable");
+            assert!(matches!(
+                module
+                    .expressions
+                    .expression(defining_value(&module, shared.id))
+                    .kind,
+                HirExpressionKind::Collection(_)
+            ));
+            shared.id
+        });
+    assert_ne!(first, second, "separate sites must not share");
+    for name in ["distinct", "other_distinct"] {
+        assert!(
+            matches!(
+                module.expressions.expression(operand(name)).kind,
+                HirExpressionKind::Collection(_)
+            ),
+            "unshared storage needs no additional temporary"
+        );
+    }
+    for name in ["sentinel", "last"] {
+        assert!(
+            matches!(
+                module.expressions.expression(operand(name)).kind,
+                HirExpressionKind::FixedScalar(value) if value == i32_value(7)
+            ),
+            "scalar slots need no additional temporary"
+        );
+    }
+}
+
+#[test]
+fn folded_shared_join_retains_the_generated_runtime_call_before_borrow_check() {
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/cases/const_runtime_generated_identity_shared_rejected/input/@entry.moth"
+    ));
+    let PreparedHirFixture {
+        hir,
+        paths,
+        strings,
+        ..
+    } = PreparedHirFixture::new(source);
+    let module = hir.hir_module;
+    assert!(
+        module
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| matches!(
+                &statement.kind,
+                HirStatementKind::Call { target: CallTarget::Generated(target), .. }
+                    if target.declaration().defining_name() == "identity"
+            )),
+        "the consumer must resolve to the generated identity before borrow rejection"
+    );
+    let result_jumps: Vec<_> = module
+        .blocks
+        .iter()
+        .filter_map(|block| match &block.terminator {
+            HirTerminator::Jump { args, .. } if !args.is_empty() => Some(args),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        result_jumps.len(),
+        2,
+        "only the authored arms transfer results"
+    );
+    for args in result_jumps {
+        assert_eq!(args.len(), 2);
+        for (argument, name) in args.iter().zip(["inner_box", "inner_items"]) {
+            let HirExpressionKind::Load(place) = module
+                .expressions
+                .expression(defining_value(&module, argument.source))
+                .kind
+            else {
+                panic!("the authored jump must transfer the bound slot, not rebuild it");
+            };
+            assert_eq!(
+                module
+                    .side_table
+                    .resolve_local_name(place.root, &paths, &strings),
+                Some(name)
+            );
+        }
+    }
+    assert!(
+        module.functions.iter().all(|function| {
+            module
+                .side_table
+                .resolve_function_name(function.id, &paths, &strings)
+                != Some("pair")
+        }),
+        "the source const producer must not be a runtime target"
     );
 }
 
@@ -686,6 +1295,7 @@ fn folded_slots_flow_through_a_then_row_into_a_multi_bind() {
                 body: vec![bind_a_and_b, yield_a_and_b],
                 scope: entry,
                 result_type_ids: vec![i32_type, i32_type],
+                folded_result: false,
             }),
             None,
             success,
@@ -736,6 +1346,27 @@ fn folded_slots_flow_through_a_then_row_into_a_multi_bind() {
     let b_local = local_named(&module, "b", &path_fork, &string_table);
     let x_local = local_named(&module, "x", &path_fork, &string_table);
     let y_local = local_named(&module, "y", &path_fork, &string_table);
+    let mut result_jumps = module
+        .blocks
+        .iter()
+        .filter_map(|block| match &block.terminator {
+            HirTerminator::Jump { args, .. } if !args.is_empty() => Some(args),
+            _ => None,
+        });
+    let args = result_jumps
+        .next()
+        .expect("authored then must transfer its slots");
+    assert!(
+        result_jumps.next().is_none(),
+        "the folded carrier must not add a result jump"
+    );
+    assert_eq!(args.len(), 2);
+    for (argument, authored) in args.iter().zip([a_local, b_local]) {
+        assert!(matches!(
+            &module.expressions.expression(defining_value(&module, argument.source)).kind,
+            HirExpressionKind::Load(place) if place.root == authored
+        ));
+    }
     assert!(
         is_i32_constant(&module, defining_value(&module, a_local), 7),
         "a should bind the first folded slot, 7"
@@ -1317,6 +1948,13 @@ fn zero_result_carrier_expression_statement_adds_no_hir_statement() {
     .expect("zero-result carrier statement should lower to HIR");
 
     assert_no_host_call(&module);
+    assert!(
+        module
+            .blocks
+            .iter()
+            .all(|block| !matches!(block.terminator, HirTerminator::Jump { .. })),
+        "the zero-slot carrier should not introduce a result join"
+    );
     // The entry `start()` fragment accumulator is the only statement. The zero-result carrier
     // adds none: no call, no expression statement and no result write.
     let statements: Vec<&HirStatementKind> = module

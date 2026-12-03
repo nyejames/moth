@@ -21061,6 +21061,139 @@ contract = "language.functions.const_folded_graph_import_preserves_sharing"
 role = "primary"
 
 [[case]]
+id = "const_runtime_shared_fields_alias_rejected"
+path = "const_runtime_shared_fields_alias_rejected"
+tags = ["integration", "const", "borrows", "structs", "diagnostics"]
+contract = "language.functions.const_folded_shared_fields_conflict_at_runtime"
+role = "primary"
+
+[[case]]
+id = "const_runtime_shared_ordered_slots_rejected"
+path = "const_runtime_shared_ordered_slots_rejected"
+tags = ["integration", "const", "borrows", "collections", "diagnostics"]
+contract = "language.functions.const_folded_shared_result_slots_conflict_at_runtime"
+role = "primary"
+
+[[case]]
+id = "const_runtime_shared_graph_copy_success"
+path = "const_runtime_shared_graph_copy_success"
+tags = ["integration", "const", "borrows", "collections"]
+contract = "language.functions.const_folded_runtime_copy_detaches_shared_graph"
+role = "primary"
+
+[[case]]
+id = "const_runtime_shared_graph_copy_success_release"
+path = "const_runtime_shared_graph_copy_success_release"
+tags = ["integration", "const", "borrows", "collections", "release"]
+contract = "language.functions.const_folded_runtime_copy_detaches_shared_graph"
+role = "boundary"
+
+[[case]]
+id = "const_runtime_shared_graph_identity_success"
+path = "const_runtime_shared_graph_identity_success"
+tags = ["integration", "const", "borrows", "collections", "structs"]
+contract = "language.functions.const_folded_runtime_identity_is_local_to_one_materialisation"
+role = "primary"
+
+[[case]]
+id = "const_runtime_shared_graph_identity_success_release"
+path = "const_runtime_shared_graph_identity_success_release"
+tags = ["integration", "const", "borrows", "collections", "structs", "release"]
+contract = "language.functions.const_folded_runtime_identity_is_local_to_one_materialisation"
+role = "boundary"
+
+[[case]]
+id = "const_runtime_folded_join_h1_rejected"
+path = "const_runtime_folded_join_h1_rejected"
+tags = ["integration", "const", "borrows", "control-flow", "diagnostics"]
+contract = "language.functions.const_folded_join_preserves_forwarded_alias_conflict"
+role = "primary"
+
+[[case]]
+id = "const_runtime_folded_join_h3_success"
+path = "const_runtime_folded_join_h3_success"
+tags = ["integration", "const", "borrows", "control-flow"]
+contract = "language.functions.const_folded_join_allows_mutation_without_live_observer"
+role = "primary"
+
+[[case]]
+id = "const_runtime_folded_join_h3_success_release"
+path = "const_runtime_folded_join_h3_success_release"
+tags = ["integration", "const", "borrows", "control-flow", "release"]
+contract = "language.functions.const_folded_join_allows_mutation_without_live_observer"
+role = "boundary"
+
+[[case]]
+id = "const_runtime_generated_identity_shared_rejected"
+path = "const_runtime_generated_identity_shared_rejected"
+tags = ["integration", "const", "borrows", "generics", "control-flow", "diagnostics"]
+contract = "language.functions.const_folded_join_preserves_shared_alias_through_generated_identity"
+role = "primary"
+
+[[case]]
+id = "const_runtime_generated_identity_disjoint_success"
+path = "const_runtime_generated_identity_disjoint_success"
+tags = ["integration", "const", "borrows", "generics", "control-flow"]
+contract = "language.functions.const_folded_join_preserves_distinct_allocations_through_generated_identity"
+role = "primary"
+
+[[case]]
+id = "const_runtime_generated_identity_disjoint_success_release"
+path = "const_runtime_generated_identity_disjoint_success_release"
+tags = ["integration", "const", "borrows", "generics", "control-flow", "release"]
+contract = "language.functions.const_folded_join_preserves_distinct_allocations_through_generated_identity"
+role = "boundary"
+
+[[case]]
+id = "const_runtime_graph_guard_effect_rejected"
+path = "const_runtime_graph_guard_effect_rejected"
+tags = ["integration", "const", "control-flow", "diagnostics"]
+contract = "compiler.hir.folded_graph_match_guard_does_not_admit_runtime_effects"
+role = "primary"
+
+[[case]]
+id = "const_runtime_scalar_slots_wasm_success"
+path = "const_runtime_scalar_slots_wasm_success"
+tags = ["integration", "backend", "wasm", "const"]
+contract = "backend.html_wasm.const_folded_scalar_slots_render_in_order"
+role = "primary"
+
+[[case]]
+id = "const_runtime_scalar_slots_wasm_success_release"
+path = "const_runtime_scalar_slots_wasm_success_release"
+tags = ["integration", "backend", "wasm", "const", "release"]
+contract = "backend.html_wasm.const_folded_scalar_slots_render_in_order"
+role = "boundary"
+
+[[case]]
+id = "const_runtime_graph_wasm_rejected"
+path = "const_runtime_graph_wasm_rejected"
+tags = ["integration", "backend", "wasm", "const", "collections", "diagnostics"]
+contract = "backend.html_wasm.const_folded_graph_reports_unsupported_collection_at_runtime_occurrence"
+role = "primary"
+
+[[case]]
+id = "const_runtime_graph_wasm_rejected_release"
+path = "const_runtime_graph_wasm_rejected_release"
+tags = ["integration", "backend", "wasm", "const", "collections", "diagnostics", "release"]
+contract = "backend.html_wasm.const_folded_graph_reports_unsupported_collection_at_runtime_occurrence"
+role = "boundary"
+
+[[case]]
+id = "match_guard_prelude_cfg_sibling_rejected"
+path = "match_guard_prelude_cfg_sibling_rejected"
+tags = ["adversarial", "compiler-diagnostic", "hir", "match", "results"]
+contract = "compiler.hir.match_guard_cfg_sibling_retains_inline_admission"
+role = "adversarial"
+
+[[case]]
+id = "const_runtime_graph_guard_choice_success"
+path = "const_runtime_graph_guard_choice_success"
+tags = ["integration", "const", "hir", "match", "choices"]
+contract = "language.functions.const_folded_graph_guard_definitions_are_arm_local"
+role = "primary"
+
+[[case]]
 id = "const_function_runtime_argument_rejected"
 path = "const_function_runtime_argument_rejected"
 tags = ["integration", "functions", "const", "diagnostics"]
@@ -25065,3 +25198,10 @@ path = "borrow_entry_distinct_exclusive_operands_allowed"
 tags = ["integration", "language", "borrows", "runtime", "functions", "js-backend"]
 contract = "language.borrows.disjoint_heap_children_allow_sibling_mutation"
 role = "boundary"
+
+[[case]]
+id = "runtime_call_slot_field_relay_accepted"
+path = "runtime_call_slot_field_relay_accepted"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.relay_permission_prerequisite_is_conservatively_kept"
+role = "smoke"

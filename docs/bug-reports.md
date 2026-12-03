@@ -187,13 +187,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: the compiler accepts the program and renders `22`. The push writes through to the caller's allocation. Direct mutation through a fresh result of `identity(items)` instead receives `MOTH-BORROW-0007`.
 - Expected: reject mutation of the stored immutable referent at the push. Still allow replacing `box.child` and mutating independent storage introduced with `copy`. Investigate how ordinary borrow validation preserves permission through aggregate-retained edges.
 
-### Const interpreter lacks generational access and complete reference identity
-
-- Found: const multi-return phase, 2026-11. Confirmed on the Phase 3 binary. The owner has since approved dynamic const access validation instead of runtime borrow checking.
-- Where: const execution frame bindings, mutable alias refresh, projection handling and call/result delivery.
-- Observed on the earlier binary: `bump #|value I32| -> I32: base ~= value; ~base = base + 1; return base;` compiled and folded despite its immutable parameter. The C3 checks now reject this and executed stale references inside const evaluation. Multiple overlapping mutable aliases and checks restricted to executed paths are intentional.
-- Still open: verify owned graph publication without weakening ordinary runtime access, then run the integrated C1-C5 gate. Runtime alias provenance and the immutable aggregate permission bypass remain separate BC-06 work. Do not introduce validation-only HIR.
-
 ### Retained stale paths can make the next output manifest invalid
 
 - Found: output-publication Correctness audit, 2026-11, at `d6b323082777e73663c8eacd6e03852f97d7e769`. Confirmed by a concrete source trace; the filesystem regression has not been executed.

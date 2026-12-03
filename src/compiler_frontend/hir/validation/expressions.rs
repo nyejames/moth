@@ -6,7 +6,9 @@
 //! them together makes graph validation flow explicit.
 
 use super::HirValidator;
-use crate::compiler_frontend::builtins::casts::targets::BuiltinCastFallibility;
+use crate::compiler_frontend::builtins::casts::targets::{
+    BuiltinCastFallibility, BuiltinCastPolicyId, is_folded_collection_capacity_erasure,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -727,6 +729,21 @@ impl<'a> HirValidator<'a> {
                     }
                 }
             },
+
+            HirExpressionKind::Cast {
+                source,
+                policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
+            } => {
+                if !is_folded_collection_capacity_erasure(
+                    self.type_environment,
+                    self.expression_row(*source)?.ty,
+                    expression.ty,
+                ) {
+                    return Err(self.error_with_hir(
+                        "Folded collection capacity erasure requires a fixed-to-growable view of the same element type",
+                    ));
+                }
+            }
 
             HirExpressionKind::Cast { source, policy } => {
                 if let Some(policy_target_type) =

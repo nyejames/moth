@@ -687,6 +687,7 @@ impl StaticIfSpecializer<'_> {
                         body,
                         scope,
                         result_type_ids: value_if.result_type_ids.clone(),
+                        folded_result: false,
                     })
                 } else {
                     self.merge_provenance_map(then_provenance);

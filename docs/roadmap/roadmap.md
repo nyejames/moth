@@ -25,14 +25,14 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [First-party Core and Builder package programme](./plans/packages/first-party-package-programme.md). Partially complete and underway. **PAUSED**
 
-- [Boracle research](./plans/boracle-next-research-plans) and [production borrow checker development](./plans/production-borrow-checker.md): BC-06 production provenance design is under review before const publication can resume. Boracle research packages still need explicit activation. **ONGOING, RESEARCH RESTART PAUSED**
+- [Boracle research](./plans/boracle-next-research-plans) and [production borrow checker development](./plans/production-borrow-checker.md): BC-06 B2 is accepted and supports C4 shared publication. Generated-relay targets are unmet; the owner has not approved their proposed deferral. Boracle research packages still need explicit activation. **ONGOING, RESEARCH RESTART PAUSED**
 
 - [Collecting bad diagnostics examples to be improved later](./plans/bad-diagnostics-log.md): **ONGOING**
 
 ## Sequenced work
 
 
-- [Const-function profile-independent semantic foundation and evaluation](./plans/const-functions-evaluation-foundation-and-semantics-plan.md) - **ACTIVE, next priority.** Foundation gates complete: release-only ordinary-call speculation is deleted, the frontend takes no build profile and a permanent debug/release parity test guards the backend handoff. Match and multi-result phases and independent corrections are complete. The owner-approved corrective checkpoint replaces live alias refresh with bounded interpreter storage and projection-aware generational access validation. Runtime static borrow checking is not applied to const bodies. Close the checkpoint before immutable const-method support, stepped-loop investigation and final integration.
+- [Const-function profile-independent semantic foundation and evaluation](./plans/const-functions-evaluation-foundation-and-semantics-plan.md) - **ACTIVE, next priority.** Required const calls use bounded interpreter storage and projection-aware access checks; ordinary calls remain runtime in every build profile. C4 preserves shared allocations through supported folded imports and runtime results without publishing const runtime bodies. C5 verifies the integrated checkpoint before immutable const methods and stepped-loop investigation.
 
 - [Resource-only roots](./plans/resource-only-roots-plan.md) - Queued after the profile-independent semantic foundation gates: Add comment-only `@resources.moth` markers that expose scoped, explicitly extended file resources without a package facade, preserving source ownership and the existing resource pipeline.
 

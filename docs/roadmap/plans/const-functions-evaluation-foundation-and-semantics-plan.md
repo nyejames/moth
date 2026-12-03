@@ -10,10 +10,9 @@
 
 **Spec and permanent authorities:** `docs/compiler-design-overview.md` (Stage 4, typed expression ownership, result slots and const execution), `docs/docs/functions/function-declarations.mtf`, `docs/docs/functions/returns-and-multiple-values.mtf`, `docs/docs/structs/receiver-methods.mtf`, `docs/docs/constants/constant-folding.mtf`, `docs/docs/directives/constraints.mtf`, `docs/docs/loops/collection-loops.mtf`, `docs/developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf`, the canonical pattern references and `docs/docs/design-scope/deferred-and-outside-scope.mtf`. The accepted decisions below supersede the old V1 restrictions only for the features explicitly approved here. Transfer enduring decisions into their canonical owners as implementation lands.
 
-**Status:** Foundation Phases A-C, Phases 0-4 and const live-execution checkpoints C1-C3 are complete. C4 publication and C5 integration remain open.
-**Current slice:** C4 preserves sharing across supported folded imports and const materialisations. Shared runtime lowering and Phase 5 still depend on the [ordinary borrow checker](./production-borrow-checker-bc06-redesign.md#resume-point).
+**Status:** Foundation Phases A–C, Phases 0–4 and const live-execution checkpoints C1–C5 are complete. C4 preserves shared allocation identity through runtime publication and supported folded imports. C5 verified the integrated path at unchanged limits.
 **Approved C1 decisions:** Retain read-only stored referents and publish owned graphs that preserve observable allocation sharing. Fresh runtime materialisation uses ordinary runtime receiving and access rules.
-**Next action:** The BC-06 opaque-call convergence gate cleared in Slice 1. Keep Slice 2 paused and shared runtime lowering off. Resume shared lowering only after Slice 2 passes on its implementing revision.
+**Next phase:** Immutable const receiver methods (Phase 5), not started here. The ordinary [BC-06 checker gate](./production-borrow-checker-bc06-redesign.md#resume-point) passed on `014c2fad4`. `just validate-full` remains the merge-readiness gate.
 
 ## Global constraints
 
@@ -795,15 +794,18 @@ documentation check passed for the updated progress page.
 
 ### C4. Integrate required evaluation and close publication
 
-- [ ] Run the same access owner in type-level evaluation, initialisers, defaults, const fragments, TIR, imported/package const calls and any short compiler service that actually executes source const bodies. Config currently excludes source function declarations and imports. Keep it that way, without HIR. Direct template services invoking provider const functions use the same access checks.
-- [ ] Implement the C1-approved outer publication contract. Freeze validated finite data into the existing `ConstValueStore`/owned public projection, preserving types, structural resource strings, configuration/project provenance, slot order and const-record restrictions. Never publish storage IDs, generations or borrowed graphs. Release temporary state at the owning boundary. A failed required evaluation publishes no partial semantic success.
-- [ ] Keep imported callable materialisation on stable origins and retained syntax/context. No provider HIR or const borrow summaries. Check private helper chains and donor diagnostic sites. Ensure provider semantic changes invalidate consumer folded results through existing interface/materialisation compatibility facts, not another fingerprint domain.
-- [ ] Extend the real build-service parity fixtures with valid and invalid const access, imports/packages, structural results and type-level evaluation. Verify identical debug/release diagnostics, output and runtime handoff. No const function, target requirement or link edge reaches runtime. Preserve the fail-closed runtime HIR guard. Runtime borrow rules still reject conflicting mutable aliases.
+- [x] Use the prepared const executor for required calls selected by type-level evaluation, initialisers, defaults, project fragments, TIR and supported package imports. The short `.mtf` service does not bind project source providers. Config still excludes source declarations and imports, and neither service adds HIR to fold a template or configuration value.
+- [x] Freeze validated finite data into the existing `ConstValueStore` and owned public projection. Preserve types, structural resources, project/config provenance, slot order and const-record restrictions. Do not expose live storage IDs or generations. Failed evaluation publishes no partial result.
+- [x] Materialise imported callables with stable origins and retained syntax/context, including private helper chains. Provider semantic changes affect consumer folded values under the existing canonical compatibility facts; diagnostic span-only moves do not. No provider HIR or const borrow summaries.
+- [x] Compare real debug/release build-service diagnostics, output and runtime handoff. Keep source const functions and their requirements and edges out of runtime HIR. Runtime borrow rules reject conflicting aliases from folded allocations.
 - [x] Retain the ordinary multi-bind false-conflict report as independent runtime work. The new const policy neither fixes nor justifies that bug. Fix separately in its ordinary HIR/borrow owner with approval, preserving simultaneous RHS evaluation and the distinction between fresh slots and fresh allocations.
 
-**Runtime publication gate (open).** The C4 candidate materialises shared
-allocations once. Before the Stage 6 prototype, two overlapping accesses
-escaped validation:
+**Runtime publication gate.** The implementation materialises one writable
+runtime local per repeated allocation across the entire ordered result.
+Occurrences load that local without adding branches. Independent
+materialisations and explicit copies remain independent.
+
+Before BC-06, two overlapping accesses escaped runtime validation:
 
 - `return Box(items), items`: after receiving both results, `~items.push(2)`
   succeeds before a later read of `box.items`. Constructor transfer does not
@@ -820,17 +822,15 @@ a stored read-only referent. The runtime investigation now uses an explicit
 graph copy to distinguish legal disjointness from real shared-child conflicts
 without upgrading access permission.
 
-The owner paused C4 and brought forward the BC-06 production provenance
-design. Do not merge the prototype or implement receiver methods. C4 needs
-production evidence for shared children, projection and scope exits, ordinary
-and generated calls, disjoint access, replacement and permission. The
-existing-target runtime multi-bind issue remains an ordinary source
-regression, not a const-only exemption.
+The owner paused C4 to complete BC-06 production provenance first. B2
+is now accepted, and the runtime cutover uses the production checker.
+The existing-target runtime multi-bind issue remains an ordinary source
+regression, not an exemption for folded results.
 
-Before C4 can close, validate decoded folded result slots with the existing
-canonical result contract. Review retained promotion capacity, scratch table
-growth and result-slot charges that outlive their vectors. Keep these in the
-const value, budget and receiving owners rather than adding a second budget.
+Validate decoded and live result slots with the same ordered signature
+check before thaw, publication or HIR. Promotion charges retained spare
+capacity and releases old backing, scratch tables and temporary slot
+vectors at their owning boundaries.
 
 **Store checkpoint (`4f976cca92`).** One transaction freezes the ordered
 result slots. Repeated references retain one allocation definition with
@@ -839,10 +839,11 @@ distinct. A later slot failure leaves existing store rows intact and
 publishes no partial group. The warning-clean checks passed 352 const
 tests, 20 store tests and all eight publication fixtures in the subset.
 
-Store folding, HIR lowering, public projection and template visitors
-expand repeated occurrences. The freeze transaction counts those
-occurrences against the existing retained-value limit before publishing
-the group. This bounds expansion per frozen group, not across multiple
+Before the runtime cutover, store folding and HIR expanded repeated
+occurrences. Public projection and template tree consumers still require
+deterministic expansion limits. The freeze transaction counts those
+occurrences against the retained-value limit before publishing the group.
+This bounds expansion per frozen group, not across multiple
 materialisations or independent tree walkers. A depth-16 graph with one
 repeated child per level took 59 ms to check unused on the baseline. Its
 use-site check ran for over a minute before cancellation. The new
@@ -927,12 +928,64 @@ check passed and a release docs build produced 95 files. These checks do not
 close the runtime provenance gate. `just validate` remains the integrated C5
 gate.
 
+**Accepted runtime cutover.** `ae421e9984` lowers shared const graphs to
+runtime locals; `84ef697ca6` verifies the site and import ledger and
+preserves project/config provenance through TIR. Both original forwarding
+fixtures reject with `MOTH-BORROW-0007` at the push on line 15. Of 29
+historical witnesses, only the folded half of P3 changes (`1 2` to `2 2`);
+all nine ordinary shared-operand cases pass. The dev and release compiler
+lanes pass the authored and generated joins, matched-arm guard controls
+and exact HTML-JS output in both Moth profiles. HTML-Wasm renders `7/3`
+for the scalar slots and rejects the non-empty collection graph at the
+original capability boundary. `just validate` passed 4,173 integration
+cases; `just boracle` passed the independent checker lane. The integrated
+measurement and simplification results are below.
+
 ### C5. Checkpoint verification and simplification
 
-- [ ] Repeat the existing 20,000-iteration scalar and multi-result workloads against the independent checkpoint. Add alias/projection-heavy shared-child, write and copy workloads. Record expression census, time and RSS and bounded live-storage/edge/projection accounting if needed. Attribute growth to real work, not alias holders or unnecessary frozen intermediates. Keep the ordinary no-const control. Do not invent a performance gate from one noisy run.
-- [ ] Review code size, duplicated representation, unmetered work, stage boundaries and dead helpers/tests. No const HIR, static solver, event loop, speculative evaluator, allocator framework, GC, reference-count registry or future-exclusivity scaffolding. Reuse the current frame, value operation and TIR owners.
-- [ ] Update progress for implemented support, retain canonical design and retire the const-access bug report only when replacement reproductions pass. Keep independent reports/audit records accurate. Run affected Rust and integration tests, relevant feature lanes and `just validate` at the checkpoint. Record exact evidence, perform the Slice review and commit independently. `just validate-full` remains the final merge-readiness gate.
-- [ ] Resume Phase 5 only after C1-C5, all observable contract decisions and integrated checkpoint validation are complete. The owner-approved generational model is final for this slice. Raise only specific unresolved observable contracts, not the superseded question of whether to use runtime borrow checking.
+- [x] Repeat the archived scalar, multi-result, alias/projection, graph-copy and no-const workloads against the applicable comparators.
+- [x] Review duplicate indexes, unmetered storage and stage boundaries. Keep the current frame, value and TIR owners.
+- [x] Pass focused Rust and integration checks, relevant feature lanes and `just validate`; retire the superseded const-access report without closing separate runtime borrow reports.
+
+Both original 20,000-iteration workloads compile at the unchanged 16 MiB
+const execution default and render `660026` in emitted release JavaScript.
+Frame names reserve table backing before allocating a live binding and
+release it at frame exit. Template preparation charges only active names.
+Direct provenance appends check destination overlap before growing and
+charge the new spare capacity to the attempt that owns it. Graph copies
+release temporary child vectors and lookup tables on success and refusal.
+The marked decoder validates all slots before thawing the shared graph,
+meters occurrence provenance and publishes added rows atomically. HIR
+uses the existing constant-path index instead of building a duplicate.
+
+One warm-up and 15 alternating `moth check` runs per applicable binary and
+workload, from matched release builds with `timers,benchmark_counters` and
+`MOTH_COUNTERS=summary`. Cells show main-module expression rows / median wall
+ms / peak process RSS bytes. The independent checkpoint is `bf8a9e6b9a`.
+
+| Workload | Retained pre-generational | Independent checkpoint | C5 |
+| --- | ---: | ---: | ---: |
+| Two single-result calls per iteration | 32 / 57.66 / 26,148,864 | 31 / 79.49 / 31,834,112 | 31 / 86.22 / 35,045,376 |
+| One two-result call per iteration | 30 / 44.57 / 26,132,480 | 29 / 69.20 / 31,801,344 | 29 / 71.52 / 35,012,608 |
+| Shared alias and projection writes | — | 45 / 22.43 / 19,070,976 | 45 / 21.58 / 21,610,496 |
+| Shared graph copy | — | 43 / 23.60 / 22,102,016 | 43 / 23.88 / 24,592,384 |
+| No-const ordinary control | 28 / 16.46 / 17,022,976 | 28 / 16.23 / 17,203,200 | 28 / 17.02 / 20,709,376 |
+
+The retained binary predates the two graph workloads and was not sampled
+for them. Expression counts and capacities match the independent checkpoint.
+The ordinary control shows the largest absolute RSS increase over that
+checkpoint (+3,506,176 bytes). The C5 executable also has a larger Mach-O
+`__TEXT` segment; neither observation assigns resident bytes to the const
+store. No new speed threshold is inferred from these runs.
+
+After the final review fixes, `just validate` passed (8,561 tests in the
+Moth workspace lane, 4,173 integration cases, clean docs and audits).
+Focused const execution passed 52 tests each with default features,
+`timers,benchmark_counters` and `boracle`; profile parity passed seven.
+The replacement cases cover immutable parameters, executed stale accesses
+and shared identity in const execution and runtime lowering.
+
+#### Earlier linked prototype (historical)
 
 The first generational/publication candidate hit `MOTH-RULE-0053` at the
 unchanged 16 MiB default on both historical 20,000-iteration workloads.
@@ -944,9 +997,9 @@ that overhead, rather than raising the limit or accepting partial results.
 The independent scalar-binding change (`bf8a9e6b9a`) keeps existing cell or
 projection witnesses without allocating read-only scalar holder cells. The
 linked prototype also stops charging discarded frame binding maps. Both
-recorded workloads now compile under the same 16 MiB default and each
-renders `660026` from emitted release JavaScript. This is candidate evidence,
-not final C5 verification.
+prototype workloads compiled under the same 16 MiB default and each rendered
+`660026` from emitted release JavaScript. The table below does not describe
+the accepted C5 binary.
 
 Matched release counter builds, `MOTH_COUNTERS=summary`, one warm-up and
 15 `moth check` runs per binary and workload. Rows count the main module's
@@ -962,10 +1015,9 @@ counter executable, not the historical column below.
 | Shared graph copy | — | 43 / 20.60 / 22,052,864 |
 | No-const ordinary control | 28 / 13.99 / 16,973,824 | 28 / 13.31 / 17,350,656 |
 
-The const workloads remain flat in expression rows but cost more time and
-memory than the retained baseline. Re-measure after the publication and
-budget fixes. Do not raise the existing const limits to make the
-checkpoint pass.
+The prototype's const workloads remained flat in expression rows but cost
+more time and memory than the retained baseline. The accepted measurement
+above uses the integrated publication and budget fixes.
 
 ### Independent corrections
 

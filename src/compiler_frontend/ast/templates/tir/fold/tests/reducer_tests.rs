@@ -4,7 +4,9 @@
 //! constructing a complete TIR template.
 
 use super::*;
-use crate::compiler_frontend::ast::const_values::store::ConstExecutionMeter;
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstAttemptCounters, ConstExecutionMeter,
+};
 use crate::compiler_frontend::ast::templates::template_folding::{
     TemplateOutputMeter, TemplateWorkBudget,
 };
@@ -29,7 +31,10 @@ fn template_iterations_consume_the_shared_work_meter() {
         template_output_limits: None,
         template_work: Some(TemplateWorkBudget {
             meter: Rc::clone(&meter),
-            attempt_steps: Rc::new(Cell::new(9)),
+            attempt: Rc::new(ConstAttemptCounters {
+                steps: Cell::new(9),
+                ..ConstAttemptCounters::default()
+            }),
             span: None,
         }),
         bindings: vec![],

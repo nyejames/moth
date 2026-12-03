@@ -7,22 +7,22 @@
 //! MUST NOT: own executable preparation, the executed-frame machine or eligibility policy. It
 //!           invokes those owners and keeps only the AST rewrite transaction.
 
-use super::budget::ExecutionBudget;
+use super::budget::{ExecutionBudget, ScratchVec};
 use super::labels;
 use super::places::unwrap_fallible_expression;
 use super::state::{ConstExecutionServices, ConstInterpreter, ExecutionState, FrameBindings};
 use super::storage::{LiveValue, Permission};
 use super::values::{
-    attach_live_provenance, commit_call_result, constant_index, expression_with_value,
-    project_constant_value, unsupported_error, validate_call_results,
+    attach_live_provenance, call_result_ast_bytes, commit_call_result, constant_index,
+    expression_with_value, project_constant_value, unsupported_error, validate_call_results,
 };
 use super::{ConstFunctionExecutable, ProjectedConstant, ResolvedPlaceProjection};
 use crate::compiler_frontend::ast::const_eval::ConstantFoldError;
 use crate::compiler_frontend::ast::const_values::store::{ConstValueId, ConstValuePayload};
 use crate::compiler_frontend::ast::expressions::expression_rewrite::rewrite_expression_children;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView, LogicalOperator,
-    PlaceProjectionView, ResolvedCallableTarget,
+    AstExpressionBuilder, ExprId, ExpressionOp, ExpressionOperationView, ExpressionView,
+    LogicalOperator, OccurrenceFacts, PlaceProjectionView, ResolvedCallableTarget, SuccessShape,
 };
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -76,7 +76,7 @@ impl RewriteMode {
 pub(super) enum RewriteOutput {
     Expression(ExprId),
     Value(LiveValue),
-    CallResults(Vec<LiveValue>),
+    CallResults(ScratchVec<LiveValue>),
 }
 
 /// One pending rewriter action.
@@ -155,8 +155,17 @@ impl ConstInterpreter<'_> {
         bindings: &mut FrameBindings,
     ) -> Result<RewriteOutput, ConstantFoldError> {
         let producer = unwrap_fallible_expression(root, self.builder)?;
-        let direct_producer =
-            RewriteWalk::const_call_site(&self.builder.view(producer)?).map(|_| producer);
+        let producer_view = self.builder.view(producer)?;
+        if matches!(
+            producer_view.operation(),
+            ExpressionOperationView::ValueBlock(ValueBlock::LexicalScope(block))
+                if block.folded_result
+        ) {
+            // The result receiver validates and thaws the whole group. Walking its constant
+            // children here would thaw them independently before that validation can run.
+            return Ok(RewriteOutput::Expression(root));
+        }
+        let direct_producer = RewriteWalk::const_call_site(&producer_view).map(|_| producer);
         self.run_rewrite(
             root,
             RewriteMode::InterpretedBody,
@@ -578,13 +587,37 @@ impl RewriteWalk<'_, '_> {
         if !self.mode.folds_auxiliary()
             && let Some(projected) = self.root_substitution(&view)?
         {
-            let replacement = expression_with_value(
-                self.interpreter.builder,
-                projected.value,
-                projected.type_id,
+            let metadata = self
+                .interpreter
+                .constants
+                .metadata(projected.value)
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::ConstantEvaluation,
+                        "Explicit constant substitution refers to missing value metadata",
+                    )
+                })?;
+            // This path bypasses child completion. Preserve dependencies on the replacement
+            // occurrence before a consumer such as TIR treats bare constant text as a literal.
+            let stored = &metadata.synthetic_interface_provenance;
+            let authored = view.occurrence_facts();
+            let mut input = self.interpreter.builder.completed_input(
+                ExpressionOp::Constant(projected.value),
+                SuccessShape::One(projected.type_id),
                 projected.span,
                 projected.value_mode,
             )?;
+            input.occurrence = if stored.is_empty() {
+                authored.cloned()
+            } else {
+                Some(OccurrenceFacts {
+                    provenance: authored
+                        .filter(|facts| !facts.provenance.is_empty())
+                        .map_or_else(|| stored.clone(), |facts| stored.union(&facts.provenance)),
+                    diagnostic_spelling: authored.and_then(|facts| facts.diagnostic_spelling),
+                })
+            };
+            let replacement = self.interpreter.builder.append_completed(input)?.id();
             self.results.push((expression, replacement));
             return Ok(());
         }
@@ -804,7 +837,7 @@ impl RewriteWalk<'_, '_> {
         expression: ExprId,
         base: usize,
         call: &ConstCallSite,
-    ) -> Result<Option<Vec<LiveValue>>, ConstantFoldError> {
+    ) -> Result<Option<ScratchVec<LiveValue>>, ConstantFoldError> {
         self.interpreter.budget.span = call.span;
         let Some(executable) = self.interpreter.executables.get(&call.path) else {
             return Err(required_call_error(call, self.interpreter.string_table));
@@ -888,9 +921,9 @@ impl RewriteWalk<'_, '_> {
         expression: ExprId,
         base: usize,
         executable: &ConstFunctionExecutable,
-        mut returns: Vec<LiveValue>,
+        mut returns: ScratchVec<LiveValue>,
         mut provenance: SyntheticInterfaceProvenance,
-    ) -> Result<Option<Vec<LiveValue>>, ConstantFoldError> {
+    ) -> Result<Option<ScratchVec<LiveValue>>, ConstantFoldError> {
         let view = self.interpreter.builder.view(expression)?;
         self.interpreter.budget.span = view.span();
         validate_call_results(
@@ -902,7 +935,7 @@ impl RewriteWalk<'_, '_> {
         if let Some(facts) = view.occurrence_facts() {
             provenance.merge(&facts.provenance);
         }
-        for &slot in &returns {
+        for &slot in returns.iter() {
             if let Some(metadata) = self.interpreter.constants.metadata(slot.shape) {
                 provenance.merge(&metadata.synthetic_interface_provenance);
             }
@@ -926,7 +959,7 @@ impl RewriteWalk<'_, '_> {
             }
         }
         if self.mode.folds_auxiliary() {
-            for slot in &mut returns {
+            for slot in returns.iter_mut() {
                 slot.shape = attach_live_provenance(
                     self.interpreter.constants,
                     self.interpreter.string_table,
@@ -941,11 +974,19 @@ impl RewriteWalk<'_, '_> {
             let [value] = returns[..] else {
                 return Err(live_operand_mismatch());
             };
+            drop(returns);
             self.live_results.truncate(base);
             self.push_live_result(value)?;
             return Ok(None);
         }
-        let frozen = self.interpreter.freeze_live_values(&returns)?;
+        let ast_bytes = call_result_ast_bytes(view, returns.len(), &provenance);
+        let frozen = self.interpreter.freeze_result_for_ast(
+            &returns,
+            Some(&executable.return_slots),
+            ast_bytes,
+            0,
+        )?;
+        drop(returns);
         let replacement = commit_call_result(
             self.interpreter.builder,
             expression,
@@ -953,6 +994,7 @@ impl RewriteWalk<'_, '_> {
             self.interpreter.scope.scope,
             provenance,
         )?;
+        drop(frozen);
         self.results.truncate(base);
         self.results.push((expression, replacement));
         Ok(None)

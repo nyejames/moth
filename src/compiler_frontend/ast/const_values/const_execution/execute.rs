@@ -11,11 +11,13 @@ use super::{
     ConstFunctionExecutable, ResolvedPlaceProjection,
     budget::{
         CallDepthRefusal, ExecutionBudget, MAX_CALL_DEPTH, MAX_EXPRESSION_DEPTH, MAX_HANDLER_DEPTH,
-        MAX_LOOP_ITERATIONS, charge_new_value_text,
+        MAX_LOOP_ITERATIONS, ScratchVec, charge_new_value_text,
     },
     instructions::{ConstInstruction, ConstInstructionKind, ConstMatchArm, ValueReceiver},
     labels,
-    places::{fallible_handler_error_binding, unwrap_fallible_expression},
+    places::{
+        fallible_handler_error_binding, successful_inner_expression, unwrap_fallible_expression,
+    },
     rewrite::RewriteOutput,
     state::{
         ActiveHandler, ConstExecutionServices, ConstInterpreter, ExecutionState, FrameBindings,
@@ -23,8 +25,8 @@ use super::{
     },
     storage::{LiveBinding, LiveValue, Permission},
     values::{
-        attach_live_provenance, constant_result_block_slots, expression_with_value,
-        hard_limit_error, retain_scratch, template_error, unsupported_error,
+        attach_live_provenance, expression_with_value, hard_limit_error, scalar_result_ast_bytes,
+        stage_result_provenance, template_error, unsupported_error,
     },
 };
 use crate::compiler_frontend::ast::ast_nodes::{LoopBindings, MultiBindTargetKind, RangeLoopSpec};
@@ -33,12 +35,15 @@ use crate::compiler_frontend::ast::const_eval::{
     OwnedConstCallSite,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringValue, ConstValuePayload, ConstValueStore,
+    ConstStringValue, ConstValueId, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionOperationView, PlaceId, SuccessShape,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
+use crate::compiler_frontend::ast::statements::value_production::expression_build::{
+    constant_result_block_slots, validate_result_slots,
+};
 use crate::compiler_frontend::ast::statements::value_production::types::{
     ValueBlock, optional_cast_catch_target,
 };
@@ -67,6 +72,7 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork}
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
+use std::borrow::Cow;
 use std::rc::Rc;
 
 /// One suspended loop or program frame in the iterative interpreter.
@@ -121,7 +127,7 @@ impl ConstInterpreter<'_> {
         body: Option<PathId>,
         executable: &ConstFunctionExecutable,
         mut parameter_values: FrameBindings,
-    ) -> Result<Vec<LiveValue>, ConstantFoldError> {
+    ) -> Result<ScratchVec<LiveValue>, ConstantFoldError> {
         let saved_handler_bodies = self.state.handler_bodies.take();
         let saved_body = std::mem::replace(&mut self.state.current_body, body);
         // The budget span names the source that spends the allowance. A callee leaves its last
@@ -199,10 +205,13 @@ impl ConstInterpreter<'_> {
         mode: FrameMode,
         bindings: &mut FrameBindings,
     ) -> Result<FrameOutcome, ConstantFoldError> {
-        let mut frames = vec![ExecFrame::Program {
-            instructions: Rc::clone(instructions),
-            ip: 0,
-        }];
+        let mut frames = ScratchVec::from_item(
+            ExecFrame::Program {
+                instructions: Rc::clone(instructions),
+                ip: 0,
+            },
+            self.budget,
+        )?;
 
         while let Some(frame) = frames.pop() {
             self.budget.step()?;
@@ -213,7 +222,8 @@ impl ConstInterpreter<'_> {
                     }
                     let instruction = &instructions[ip];
                     self.budget.span = instruction.span;
-                    frames.push(ExecFrame::Program {
+                    // The frame just popped already reserved space for this continuation.
+                    frames.push_reserved(ExecFrame::Program {
                         instructions: Rc::clone(&instructions),
                         ip: ip + 1,
                     });
@@ -258,7 +268,7 @@ impl ConstInterpreter<'_> {
         }
 
         match mode {
-            FrameMode::HandlerBody => Ok(FrameOutcome::Recovered(Vec::new())),
+            FrameMode::HandlerBody => Ok(FrameOutcome::Recovered(ScratchVec::new())),
             FrameMode::FunctionBody => Err(unsupported_error(
                 labels::WITHOUT_FINAL_RETURN,
                 None,
@@ -271,7 +281,7 @@ impl ConstInterpreter<'_> {
     fn execute_instruction(
         &mut self,
         instruction: &ConstInstructionKind,
-        frames: &mut Vec<ExecFrame>,
+        frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
         match instruction {
@@ -294,7 +304,14 @@ impl ConstInterpreter<'_> {
             ConstInstructionKind::Eval(expression) => {
                 // A collection mutation has at most one slot, so a several-slot statement is a
                 // discarded const call.
-                if self.has_multiple_success_slots(*expression)? {
+                let view = self.builder.view(*expression)?;
+                if matches!(view.success_shape(), SuccessShape::Multiple(_))
+                    || matches!(
+                        view.operation(),
+                        ExpressionOperationView::ValueBlock(ValueBlock::LexicalScope(block))
+                            if block.folded_result
+                    )
+                {
                     self.evaluate_result_block(*expression, bindings)?;
                 } else if !self.execute_collection_mutation(*expression, bindings)? {
                     self.evaluate_expression(*expression, bindings)?;
@@ -351,11 +368,14 @@ impl ConstInterpreter<'_> {
                 }
             }
             ConstInstructionKind::ValueBlock { body, receiver } => {
-                frames.push(ExecFrame::ValueBlock(Rc::clone(receiver)));
-                frames.push(ExecFrame::Program {
-                    instructions: Rc::clone(body),
-                    ip: 0,
-                });
+                frames.push(ExecFrame::ValueBlock(Rc::clone(receiver)), self.budget)?;
+                frames.push(
+                    ExecFrame::Program {
+                        instructions: Rc::clone(body),
+                        ip: 0,
+                    },
+                    self.budget,
+                )?;
             }
             ConstInstructionKind::Then(values) => {
                 self.execute_then(values, frames, bindings)?;
@@ -391,12 +411,10 @@ impl ConstInterpreter<'_> {
             if !target.permission.is_writable() {
                 return Err(self.mutable_access_error(root, span));
             }
-            if !bindings.contains_key(&path) {
-                retain_scratch::<(PathId, LiveBinding)>(self.budget, 1)?;
-            }
+            let entry = bindings.prepare(path, self.budget)?;
             let site = self.access_site(span);
             let alias = self.state.storage.acquire_alias(place, site, self.budget)?;
-            bindings.insert(path, alias);
+            entry.install(alias);
         } else if let Some(value) = self.evaluate_expression(expression, bindings)? {
             self.budget.span = span;
             self.bind_slot(bindings, path, value, permission)?;
@@ -438,7 +456,7 @@ impl ConstInterpreter<'_> {
                 .storage
                 .rebind_to_place(target, source, site, self.budget)?
             {
-                bindings.insert(root, LiveBinding::Alias(target));
+                bindings.restore(root, Some(LiveBinding::Alias(target)));
             }
             return Ok(());
         }
@@ -509,7 +527,7 @@ impl ConstInterpreter<'_> {
     fn execute_then(
         &mut self,
         values: &[ExprId],
-        frames: &mut Vec<ExecFrame>,
+        frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
         let Some(slots) = self.evaluate_value_slots(values, bindings)? else {
@@ -536,7 +554,7 @@ impl ConstInterpreter<'_> {
     fn receive_values(
         &mut self,
         receiver: &ValueReceiver,
-        mut slots: Vec<LiveValue>,
+        mut slots: ScratchVec<LiveValue>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
         match receiver {
@@ -559,7 +577,7 @@ impl ConstInterpreter<'_> {
                 // Read the inputs and acquire immutable receivers before
                 // any writes. A receiver may invalidate a sibling's witness
                 // without error until that sibling is used.
-                for (target, value) in targets.iter().zip(&mut slots) {
+                for (target, value) in targets.iter().zip(slots.iter_mut()) {
                     if matches!(target.kind, MultiBindTargetKind::Declaration)
                         && !target.value_mode.is_mutable()
                     {
@@ -568,7 +586,7 @@ impl ConstInterpreter<'_> {
                         self.validate_live_value(*value, target.span)?;
                     }
                 }
-                for (target, &value) in targets.iter().zip(&slots) {
+                for (target, &value) in targets.iter().zip(slots.iter()) {
                     self.budget.span = target.span;
                     match target.kind {
                         MultiBindTargetKind::Declaration => {
@@ -595,7 +613,7 @@ impl ConstInterpreter<'_> {
         condition: ExprId,
         then_body: &Rc<[ConstInstruction]>,
         else_body: &Rc<[ConstInstruction]>,
-        frames: &mut Vec<ExecFrame>,
+        frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
         let Some(condition) = self.evaluate_bool(condition, bindings)? else {
@@ -603,10 +621,13 @@ impl ConstInterpreter<'_> {
         };
         let body = if condition { then_body } else { else_body };
         if !body.is_empty() {
-            frames.push(ExecFrame::Program {
-                instructions: Rc::clone(body),
-                ip: 0,
-            });
+            frames.push(
+                ExecFrame::Program {
+                    instructions: Rc::clone(body),
+                    ip: 0,
+                },
+                self.budget,
+            )?;
         }
         Ok(())
     }
@@ -616,17 +637,20 @@ impl ConstInterpreter<'_> {
         scrutinee: ExprId,
         arms: &[ConstMatchArm],
         default: Option<&Rc<[ConstInstruction]>>,
-        frames: &mut Vec<ExecFrame>,
+        frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
         let Some(body) = self.select_match_arm(scrutinee, arms, default, bindings)? else {
             return Ok(());
         };
         if !body.is_empty() {
-            frames.push(ExecFrame::Program {
-                instructions: body,
-                ip: 0,
-            });
+            frames.push(
+                ExecFrame::Program {
+                    instructions: body,
+                    ip: 0,
+                },
+                self.budget,
+            )?;
         }
         Ok(())
     }
@@ -635,18 +659,24 @@ impl ConstInterpreter<'_> {
         &mut self,
         condition: ExprId,
         body: &Rc<[ConstInstruction]>,
-        frames: &mut Vec<ExecFrame>,
+        frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
         if self.evaluate_bool(condition, bindings)? == Some(true) {
-            frames.push(ExecFrame::While {
-                condition,
-                body: Rc::clone(body),
-            });
-            frames.push(ExecFrame::Program {
-                instructions: Rc::clone(body),
-                ip: 0,
-            });
+            frames.push(
+                ExecFrame::While {
+                    condition,
+                    body: Rc::clone(body),
+                },
+                self.budget,
+            )?;
+            frames.push(
+                ExecFrame::Program {
+                    instructions: Rc::clone(body),
+                    ip: 0,
+                },
+                self.budget,
+            )?;
         }
         Ok(())
     }
@@ -657,7 +687,7 @@ impl ConstInterpreter<'_> {
         range: &RangeLoopSpec,
         body: &Rc<[ConstInstruction]>,
         span: Option<SourceSpan>,
-        frames: &mut Vec<ExecFrame>,
+        frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
         let range = self.evaluated_range_spec(range, bindings)?;
@@ -673,12 +703,15 @@ impl ConstInterpreter<'_> {
             None,
         )
         .map_err(template_error)?;
-        frames.push(ExecFrame::Range {
-            cursor,
-            loop_bindings: Box::new(loop_bindings.clone()),
-            body: Rc::clone(body),
-            span,
-        });
+        frames.push(
+            ExecFrame::Range {
+                cursor,
+                loop_bindings: Box::new(loop_bindings.clone()),
+                body: Rc::clone(body),
+                span,
+            },
+            self.budget,
+        )?;
         Ok(())
     }
 
@@ -688,7 +721,7 @@ impl ConstInterpreter<'_> {
         iterable: ExprId,
         body: &Rc<[ConstInstruction]>,
         span: Option<SourceSpan>,
-        frames: &mut Vec<ExecFrame>,
+        frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
         let Some(iterable) = self.evaluate_expression(iterable, bindings)? else {
@@ -712,14 +745,17 @@ impl ConstInterpreter<'_> {
             } else {
                 iterable
             };
-            frames.push(ExecFrame::Collection(CollectionFrame {
-                iterable,
-                next: 0,
-                end,
-                span,
-                loop_bindings: Box::new(loop_bindings.clone()),
-                body: Rc::clone(body),
-            }));
+            frames.push(
+                ExecFrame::Collection(CollectionFrame {
+                    iterable,
+                    next: 0,
+                    end,
+                    span,
+                    loop_bindings: Box::new(loop_bindings.clone()),
+                    body: Rc::clone(body),
+                }),
+                self.budget,
+            )?;
         }
         Ok(())
     }
@@ -730,26 +766,51 @@ impl ConstInterpreter<'_> {
         &mut self,
         values: &[ExprId],
         bindings: &mut FrameBindings,
-    ) -> Result<Option<Vec<LiveValue>>, ConstantFoldError> {
-        let receiver_span = self.budget.span;
-        if let [expression] = values
-            && self.has_multiple_success_slots(*expression)?
-        {
-            return self.evaluate_result_block(*expression, bindings);
+    ) -> Result<Option<ScratchVec<LiveValue>>, ConstantFoldError> {
+        match values {
+            [] => Ok(Some(ScratchVec::new())),
+            [expression] => self.evaluate_single_result_slots(*expression, bindings),
+            _ => self.evaluate_mixed_result_slots(values, bindings),
         }
-        let mut slots = Vec::with_capacity(values.len());
+    }
+
+    fn evaluate_single_result_slots(
+        &mut self,
+        expression: ExprId,
+        bindings: &mut FrameBindings,
+    ) -> Result<Option<ScratchVec<LiveValue>>, ConstantFoldError> {
+        if self.has_multiple_success_slots(expression)? {
+            return self.evaluate_result_block(expression, bindings);
+        }
+        let receiver_span = self.budget.span;
+        let Some(mut value) = self.evaluate_expression(expression, bindings)? else {
+            return Ok(None);
+        };
+        self.budget.span = receiver_span;
+        self.validate_live_value(value, receiver_span)?;
+        value.release_operand();
+        ScratchVec::from_item(value, self.budget).map(Some)
+    }
+
+    fn evaluate_mixed_result_slots(
+        &mut self,
+        values: &[ExprId],
+        bindings: &mut FrameBindings,
+    ) -> Result<Option<ScratchVec<LiveValue>>, ConstantFoldError> {
+        let receiver_span = self.budget.span;
+        let mut slots = ScratchVec::with_capacity(values.len(), self.budget)?;
         for (index, &expression) in values.iter().enumerate() {
             let first = slots.len();
             if self.has_multiple_success_slots(expression)? {
                 let Some(produced) = self.evaluate_result_block(expression, bindings)? else {
                     return Ok(None);
                 };
-                slots.extend(produced);
+                slots.extend_from_slice(&produced, self.budget)?;
             } else {
                 let Some(value) = self.evaluate_expression(expression, bindings)? else {
                     return Ok(None);
                 };
-                slots.push(value);
+                slots.push(value, self.budget)?;
             }
             if index + 1 < values.len() {
                 let span = self.builder.view(expression)?.span();
@@ -761,7 +822,7 @@ impl ConstInterpreter<'_> {
             }
         }
         self.budget.span = receiver_span;
-        for value in &mut slots {
+        for value in slots.iter_mut() {
             self.validate_live_value(*value, receiver_span)?;
             value.release_operand();
         }
@@ -809,18 +870,24 @@ impl ConstInterpreter<'_> {
         &mut self,
         condition: ExprId,
         body: Rc<[ConstInstruction]>,
-        frames: &mut Vec<ExecFrame>,
+        frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
         if self.evaluate_bool(condition, bindings)? == Some(true) {
-            frames.push(ExecFrame::While {
-                condition,
-                body: Rc::clone(&body),
-            });
-            frames.push(ExecFrame::Program {
-                instructions: body,
-                ip: 0,
-            });
+            frames.push(
+                ExecFrame::While {
+                    condition,
+                    body: Rc::clone(&body),
+                },
+                self.budget,
+            )?;
+            frames.push(
+                ExecFrame::Program {
+                    instructions: body,
+                    ip: 0,
+                },
+                self.budget,
+            )?;
         }
         Ok(())
     }
@@ -831,7 +898,7 @@ impl ConstInterpreter<'_> {
         loop_bindings: Box<LoopBindings>,
         body: Rc<[ConstInstruction]>,
         span: Option<SourceSpan>,
-        frames: &mut Vec<ExecFrame>,
+        frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
         let Some(counter) = cursor.next_counter().map_err(template_error)? else {
@@ -839,23 +906,29 @@ impl ConstInterpreter<'_> {
         };
         let zero_based_index = cursor.iteration_count() - 1;
         self.bind_range_iteration(&loop_bindings, counter, zero_based_index, bindings)?;
-        frames.push(ExecFrame::Range {
-            cursor,
-            loop_bindings,
-            body: Rc::clone(&body),
-            span,
-        });
-        frames.push(ExecFrame::Program {
-            instructions: body,
-            ip: 0,
-        });
+        frames.push(
+            ExecFrame::Range {
+                cursor,
+                loop_bindings,
+                body: Rc::clone(&body),
+                span,
+            },
+            self.budget,
+        )?;
+        frames.push(
+            ExecFrame::Program {
+                instructions: body,
+                ip: 0,
+            },
+            self.budget,
+        )?;
         Ok(())
     }
 
     fn run_collection_frame(
         &mut self,
         mut frame: CollectionFrame,
-        frames: &mut Vec<ExecFrame>,
+        frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
         if frame.next == frame.end {
@@ -883,11 +956,14 @@ impl ConstInterpreter<'_> {
         charge_new_value_text(self.constants, self.string_table, count, self.budget)?;
         frame.next += 1;
         let body = Rc::clone(&frame.body);
-        frames.push(ExecFrame::Collection(frame));
-        frames.push(ExecFrame::Program {
-            instructions: body,
-            ip: 0,
-        });
+        frames.push(ExecFrame::Collection(frame), self.budget)?;
+        frames.push(
+            ExecFrame::Program {
+                instructions: body,
+                ip: 0,
+            },
+            self.budget,
+        )?;
         Ok(())
     }
 
@@ -1016,7 +1092,7 @@ impl ConstInterpreter<'_> {
     fn take_recovery(
         &mut self,
         expression: ExprId,
-    ) -> Result<Option<Vec<LiveValue>>, ConstantFoldError> {
+    ) -> Result<Option<ScratchVec<LiveValue>>, ConstantFoldError> {
         if matches!(self.state.outcome, Some(FrameOutcome::Recovered(_)))
             && self.fallible_handler_instructions(expression)?.is_some()
             && let Some(FrameOutcome::Recovered(slots)) = self.state.outcome.take()
@@ -1031,7 +1107,7 @@ impl ConstInterpreter<'_> {
         &mut self,
         expression: ExprId,
         bindings: &mut FrameBindings,
-    ) -> Result<Option<Vec<LiveValue>>, ConstantFoldError> {
+    ) -> Result<Option<ScratchVec<LiveValue>>, ConstantFoldError> {
         self.check_expression_depth(expression)?;
         let value_count = self.constants.value_count();
         self.state.expression_depth += 1;
@@ -1052,18 +1128,83 @@ impl ConstInterpreter<'_> {
             RewriteOutput::Value(_) => return Err(receiver_slot_mismatch()),
             RewriteOutput::Expression(expression) => expression,
         };
-        let produced = unwrap_fallible_expression(rewritten, self.builder)?;
-        let Some(slots) = constant_result_block_slots(self.builder, produced)? else {
+        let original = self.builder.view(expression)?;
+        let replacement = self.builder.view(rewritten)?;
+        let produced = self
+            .builder
+            .view(unwrap_fallible_expression(rewritten, self.builder)?)?;
+        let Some(rows) = constant_result_block_slots(produced)? else {
             return Err(unsupported_error(
                 labels::VALUE_EXPRESSION,
-                self.builder
-                    .view(expression)
-                    .ok()
-                    .and_then(|view| view.span()),
+                original.span(),
                 self.string_table,
             ));
         };
-        Ok(Some(self.materialize_result_slots(slots)?))
+        // The original typed producer carries the receiver's ordered contract. Compare the
+        // types, not the backing TypeRange IDs, since rewriting can rebuild an equivalent range.
+        let expected = original.success_types();
+        if replacement.success_types() != expected || produced.success_types() != expected {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "const folded result block disagreed with its receiver's success types",
+            )
+            .into());
+        }
+        self.budget.span = original.span();
+        let mut slots = ScratchVec::with_capacity(rows.len(), self.budget)?;
+        for row in rows {
+            slots.push(row?, self.budget)?;
+        }
+        validate_result_slots(expected, slots.iter().copied(), |id| {
+            self.constants.metadata(id).map(|metadata| metadata.type_id)
+        })?;
+        let mut values = self.materialize_result_slots(slots.iter().copied())?;
+        if values.is_empty() {
+            return Ok(Some(values));
+        }
+
+        // Direct call delivery also applies the producer's call-wide evaluation facts to each
+        // slot. Follow the successful wrapper spine, without visiting handlers or rewalking slots.
+        self.budget.with_scratch(|budget, held| {
+            let mut view = self.builder.view(rewritten)?;
+            let empty = SyntheticInterfaceProvenance::empty();
+            let mut provenance = Cow::Borrowed(&empty);
+            loop {
+                if let Some(facts) = view.occurrence_facts() {
+                    let incoming = &facts.provenance;
+                    let old_bytes = *held;
+                    if provenance.is_subset_of(incoming) {
+                        provenance = Cow::Borrowed(incoming);
+                        *held = 0;
+                        budget.release_memory_bytes(old_bytes);
+                    } else if !incoming.is_subset_of(&provenance) {
+                        // The previous union remains live until the new one has been created.
+                        budget.charge_scratch(held, provenance.union_allocation_bytes(incoming))?;
+                        provenance = Cow::Owned(provenance.union(incoming));
+                        *held -= old_bytes;
+                        budget.release_memory_bytes(old_bytes);
+                    }
+                }
+                let Some(inner) = successful_inner_expression(view) else {
+                    break;
+                };
+                view = self.builder.view(inner)?;
+            }
+            if !provenance.is_empty() {
+                stage_result_provenance(
+                    self.constants,
+                    self.string_table,
+                    budget,
+                    &mut slots,
+                    &provenance,
+                )?;
+                for (value, &shape) in values.iter_mut().zip(slots.iter()) {
+                    value.shape = shape;
+                }
+            }
+            Ok(())
+        })?;
+        Ok(Some(values))
     }
 
     /// Evaluate one typed expression to a constant value, consuming inherited recovery once.
@@ -1085,6 +1226,7 @@ impl ConstInterpreter<'_> {
             let [value] = slots[..] else {
                 return Err(receiver_slot_mismatch());
             };
+            drop(slots);
             let value = self.complete_recovered_value(expression, value)?;
             charge_new_value_text(self.constants, self.string_table, value_count, self.budget)?;
             return Ok(Some(value));
@@ -1296,20 +1438,17 @@ impl ConstInterpreter<'_> {
             TemplateTirPhase::Composed,
             reference.context,
         )?;
-        let preparation = self.budget.with_scratch(|budget, scratch| {
-            budget.charge_scratch(scratch, bindings.len() * std::mem::size_of::<PathId>())?;
-            let mut bound_paths = bindings.keys().copied().collect::<Vec<_>>();
-            bound_paths.sort_unstable();
-            Ok(prepare_tir_view_with_source_scope_and_bindings(
-                &tir_view,
-                self.builder,
-                self.constants,
-                TemplatePreparationMode::ConstRequired,
-                self.scope,
-                &bound_paths,
-                Some(self.executables),
-            )?)
-        })?;
+        let bound_paths = bindings.sorted_paths(self.budget)?;
+        let preparation = prepare_tir_view_with_source_scope_and_bindings(
+            &tir_view,
+            self.builder,
+            self.constants,
+            TemplatePreparationMode::ConstRequired,
+            self.scope,
+            &bound_paths,
+            Some(self.executables),
+        )?;
+        drop(bound_paths);
         if !matches!(preparation.outcome, TemplatePreparationOutcome::Foldable)
             || matches!(
                 preparation.facts.final_value_kind,
@@ -1424,17 +1563,31 @@ impl ExecutorSiteRewriter<'_> {
         let mut saved = Vec::new();
         let mut scratch = 0;
         let result = (|| {
+            enum Source {
+                Folded(ConstValueId, Option<SourceSpan>),
+                Live(LiveBinding),
+            }
             for binding in bindings {
-                let slot = match &binding.value {
+                let source = match &binding.value {
                     TemplateBindingValue::Folded(expression) => {
-                        let ExpressionOperationView::Constant(shape) =
-                            interpreter.builder.view(*expression)?.operation()
-                        else {
+                        let view = interpreter.builder.view(*expression)?;
+                        let ExpressionOperationView::Constant(shape) = view.operation() else {
                             continue;
                         };
+                        Source::Folded(shape, view.span())
+                    }
+                    TemplateBindingValue::Live(item) => Source::Live(item.binding),
+                };
+                interpreter
+                    .budget
+                    .reserve_scratch(&mut saved, 1, &mut scratch)?;
+                let entry = self
+                    .live_bindings
+                    .prepare(binding.path, interpreter.budget)?;
+                let slot = match source {
+                    Source::Folded(shape, span) => {
                         let value = interpreter.materialize_value(shape, Permission::ReadOnly)?;
-                        let site =
-                            interpreter.access_site(interpreter.builder.view(*expression)?.span());
+                        let site = interpreter.access_site(span);
                         interpreter.state.storage.bind_slot(
                             value,
                             Permission::ReadOnly,
@@ -1442,22 +1595,16 @@ impl ExecutorSiteRewriter<'_> {
                             interpreter.budget,
                         )?
                     }
-                    TemplateBindingValue::Live(item) => item.binding,
+                    Source::Live(binding) => binding,
                 };
-                interpreter
-                    .budget
-                    .reserve_scratch(&mut saved, 1, &mut scratch)?;
-                saved.push((binding.path, self.live_bindings.insert(binding.path, slot)));
+                let previous = entry.install(slot);
+                saved.push((binding.path, previous));
             }
             action(&mut interpreter, self.live_bindings)
         })();
         interpreter.budget.span = saved_span;
         for (path, previous) in saved.into_iter().rev() {
-            if let Some(previous) = previous {
-                self.live_bindings.insert(path, previous);
-            } else {
-                self.live_bindings.remove(&path);
-            }
+            self.live_bindings.restore(path, previous);
         }
         interpreter.budget.release_memory_bytes(scratch);
         result
@@ -1519,8 +1666,21 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
             let view = interpreter.builder.view(expression)?;
             let (type_id, span, value_mode) =
                 (view.value_type_id()?, view.span(), view.value_mode());
-            let frozen = interpreter.freeze_live_value(value)?;
-            interpreter.budget.retain_values(1, span)?;
+            let provenance_bytes = interpreter
+                .constants
+                .metadata(value.shape)
+                .map(|metadata| &metadata.synthetic_interface_provenance)
+                .filter(|provenance| !provenance.is_empty())
+                .map(SyntheticInterfaceProvenance::cloned_allocation_bytes);
+            interpreter.budget.span = span;
+            let mut roots = interpreter.freeze_result_for_ast(
+                &[value],
+                None,
+                scalar_result_ast_bytes(provenance_bytes),
+                1,
+            )?;
+            let frozen = roots.pop().expect("one frozen template result");
+            drop(roots);
             let provenance = interpreter
                 .constants
                 .metadata(frozen)
@@ -1727,4 +1887,403 @@ fn attach_call_site_labels(
         }
     }
     diagnostic
+}
+
+#[cfg(test)]
+mod result_accounting_tests {
+    use super::*;
+    use crate::compiler_frontend::ast::const_values::const_execution::tests::{
+        empty_module_scope, inline_span, returning,
+    };
+    use crate::compiler_frontend::ast::expressions::expression_store::{
+        AstExpressionBuilder, ExpressionRow, OccurrenceFacts,
+    };
+    use crate::compiler_frontend::ast::statements::value_production::expression_build::commit_constant_result_block;
+    use crate::compiler_frontend::datatypes::CallableEvaluation;
+    use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+    use crate::compiler_frontend::symbols::string_interning::StringTable;
+    use crate::compiler_frontend::synthetic_interface_provenance::{
+        SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity,
+    };
+
+    #[test]
+    fn refused_frame_growth_does_not_allocate_a_writable_binding() {
+        use super::super::storage::LiveStorage;
+
+        let mut constants = ConstValueStore::default();
+        let shape = constants
+            .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(true), None)
+            .expect("scalar");
+        let value = LiveValue::leaf(shape, Permission::Writable);
+        let mut cell_budget = ExecutionBudget::new(ConstValueStore::default().execution_meter());
+        LiveStorage::default()
+            .bind_slot(
+                value,
+                Permission::Writable,
+                Default::default(),
+                &mut cell_budget,
+            )
+            .expect("size a writable slot without a frame");
+        let meter = constants.execution_meter();
+        meter.borrow_mut().limits.max_attempt_memory_bytes = cell_budget.retained_memory_bytes();
+        let mut budget = ExecutionBudget::new(meter.clone());
+        let mut builder = AstExpressionBuilder::new().expect("builder");
+        let mut state = ExecutionState::default();
+        let mut bindings = FrameBindings::default();
+        let mut services = ConstExecutionServices {
+            builder: &mut builder,
+            constants: &mut constants,
+            executables: &FxHashMap::default(),
+            scope: &empty_module_scope(),
+            string_table: &mut StringTable::new(),
+            types: &TypeEnvironment::default(),
+            path_fork: &PathInternerFork::empty(),
+        };
+        let refusal = services
+            .interpreter(&mut budget, &mut state)
+            .install_binding(&mut bindings, PathId::ROOT, value, Permission::Writable);
+        assert!(matches!(
+            refusal,
+            Err(ConstantFoldError::Budget(exhaustion))
+                if exhaustion.category == ConstBudgetCategory::Memory
+        ));
+        assert!(bindings.get(&PathId::ROOT).is_none());
+        assert_eq!(budget.retained_values, 0);
+        assert_eq!(budget.retained_memory_bytes(), 0);
+        assert_eq!(meter.borrow().retained_values, 0);
+        assert_eq!(meter.borrow().retained_memory_bytes, 0);
+    }
+
+    #[test]
+    fn selected_template_scalar_publication_retains_only_ast_rows() {
+        let mut builder = AstExpressionBuilder::new().expect("builder");
+        let mut constants = ConstValueStore::default();
+        let meter = constants.execution_meter();
+        let mut strings = StringTable::new();
+        let scope = empty_module_scope();
+        let types = TypeEnvironment::default();
+        let paths = PathInternerFork::empty();
+        let mut state = ExecutionState::default();
+        let mut bindings = FrameBindings::default();
+        let mut budget = ExecutionBudget::new(meter.clone());
+        let member = SyntheticInterfaceMemberIdentity::new(
+            SyntheticInterfaceClass::ProjectContext,
+            "source-config",
+            "enabled",
+        );
+        let provenance = SyntheticInterfaceProvenance::single(member);
+        let output = [builtin_type_ids::BOOL];
+        let plain = constants
+            .insert_resolved(output[0], ConstValuePayload::Bool(true), None)
+            .expect("scalar");
+        let configured = constants
+            .with_synthetic_interface_provenance(plain, &provenance)
+            .expect("configured scalar");
+        for (shape, has_provenance) in [(plain, false), (configured, true)] {
+            let literal = builder
+                .constant(shape, output[0], None, ValueMode::ImmutableOwned)
+                .expect("returned constant")
+                .id();
+            let path = PathId::try_from_index(1).expect("function path");
+            let executables = FxHashMap::from_iter([(
+                path,
+                returning(
+                    Rc::from([ConstInstruction {
+                        kind: ConstInstructionKind::Return(vec![literal]),
+                        span: None,
+                    }]),
+                    &output,
+                ),
+            )]);
+            let call = builder
+                .function_call_with_evaluation_and_typed_arguments(
+                    path,
+                    CallableEvaluation::Const,
+                    vec![],
+                    output.to_vec(),
+                    None,
+                )
+                .expect("selected template call")
+                .id();
+            let retained_bytes = if has_provenance {
+                2 * std::mem::size_of::<ExpressionRow>()
+                    + std::mem::size_of::<OccurrenceFacts>()
+                    + provenance.clone().owned_allocation_bytes()
+            } else {
+                std::mem::size_of::<ExpressionRow>()
+            };
+            for _ in 0..3 {
+                let before_bytes = budget.retained_memory_bytes();
+                let before_rows = builder.len();
+                let before_values = constants.value_count();
+                let replacement = ExecutorSiteRewriter {
+                    executables: &executables,
+                    types: &types,
+                    path_fork: &paths,
+                    budget: &mut budget,
+                    state: &mut state,
+                    live_bindings: &mut bindings,
+                }
+                .rewrite_site(
+                    call,
+                    TirSiteInputs {
+                        expression_builder: &mut builder,
+                        const_values: &mut constants,
+                        string_table: &mut strings,
+                        source_scope: Some(&scope),
+                        bindings: &[],
+                    },
+                )
+                .expect("publish selected template scalar");
+                assert!(matches!(
+                    builder.view(replacement).expect("replacement").operation(),
+                    ExpressionOperationView::Constant(value) if value == shape
+                ));
+                assert_eq!(builder.len() - before_rows, 1 + usize::from(has_provenance));
+                assert_eq!(constants.value_count(), before_values);
+                assert_eq!(
+                    budget.retained_memory_bytes() - before_bytes,
+                    retained_bytes
+                );
+                assert_eq!(
+                    meter.borrow().retained_memory_bytes,
+                    budget.retained_memory_bytes()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn folded_result_decoder_memory_refusal_uses_producer_span_instead_of_stale_span() {
+        let producer_span = Some(inline_span(24, 3));
+        let mut builder = AstExpressionBuilder::new().expect("builder");
+        let mut constants = ConstValueStore::default();
+        let slots = [true, false].map(|value| {
+            constants
+                .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(value), None)
+                .expect("scalar result")
+        });
+        let call = builder
+            .function_call_with_typed_arguments(
+                PathId::ROOT,
+                Vec::new(),
+                vec![builtin_type_ids::BOOL; slots.len()],
+                producer_span,
+            )
+            .expect("typed producer")
+            .id();
+        let carrier = commit_constant_result_block(&mut builder, call, &slots, PathId::ROOT, None)
+            .expect("marked result carrier")
+            .id();
+        let meter = constants.execution_meter();
+        let ceiling = slots.len() * std::mem::size_of::<ConstValueId>() - 1;
+        meter.borrow_mut().limits.max_attempt_memory_bytes = ceiling;
+        let mut budget = ExecutionBudget::new(meter);
+        budget.span = Some(inline_span(80, 4));
+        let mut state = ExecutionState::default();
+        let mut services = ConstExecutionServices {
+            builder: &mut builder,
+            constants: &mut constants,
+            executables: &FxHashMap::default(),
+            scope: &empty_module_scope(),
+            string_table: &mut StringTable::new(),
+            types: &TypeEnvironment::default(),
+            path_fork: &PathInternerFork::empty(),
+        };
+        // Enter the decoder directly: no frame allocation or earlier charge can refuse first.
+        let error = services
+            .interpreter(&mut budget, &mut state)
+            .evaluate_result_block(carrier, &mut FrameBindings::default())
+            .expect_err("the decoder ID vector exceeds the attempt ceiling by one byte");
+        let ConstantFoldError::Budget(exhaustion) = error else {
+            panic!("expected a decoder memory refusal, got {error:?}");
+        };
+        assert_eq!(exhaustion.category, ConstBudgetCategory::Memory);
+        assert_eq!(exhaustion.span, producer_span);
+        assert_eq!(budget.retained_memory_bytes(), 0);
+    }
+
+    #[test]
+    fn folded_result_decoder_meters_the_live_wrapper_union() {
+        use crate::compiler_frontend::ast::expressions::expression_types::FallibleHandling;
+        use crate::compiler_frontend::ast::statements::value_production::types::ValueCatchBlock;
+
+        let [outer, inner, common] = ["outer", "inner", "common"].map(|member| {
+            SyntheticInterfaceMemberIdentity::new(
+                SyntheticInterfaceClass::ProjectContext,
+                "source-config",
+                member,
+            )
+        });
+        let outer = SyntheticInterfaceProvenance::from_members(vec![outer, common.clone()]);
+        let inner = SyntheticInterfaceProvenance::from_members(vec![inner, common]);
+        let union = outer.union(&inner);
+        assert!(
+            union
+                .source_config_member_names()
+                .eq(["common", "inner", "outer"])
+        );
+        let mut builder = AstExpressionBuilder::new().expect("builder");
+        let mut constants = ConstValueStore::default();
+        let slots = [true, false].map(|value| {
+            let row = constants
+                .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(value), None)
+                .expect("scalar result");
+            constants
+                .with_synthetic_interface_provenance(row, &union)
+                .expect("result already carries all facts")
+        });
+        let result_types = vec![builtin_type_ids::BOOL; slots.len()];
+        let call = builder
+            .function_call_with_typed_arguments(
+                PathId::ROOT,
+                Vec::new(),
+                result_types.clone(),
+                None,
+            )
+            .expect("typed producer")
+            .id();
+        let carrier = commit_constant_result_block(&mut builder, call, &slots, PathId::ROOT, None)
+            .expect("marked carrier");
+        let carrier = builder
+            .with_synthetic_interface_provenance(carrier, inner)
+            .expect("carrier facts")
+            .id();
+        let success = builder
+            .view(carrier)
+            .expect("carrier contract")
+            .success_shape();
+        let wrapper = builder
+            .value_block(
+                ValueBlock::Catch(ValueCatchBlock {
+                    handled_value: carrier,
+                    handler: FallibleHandling::Handler {
+                        error: None,
+                        body: Vec::new(),
+                    },
+                    result_type_ids: result_types,
+                }),
+                None,
+                success,
+                ValueMode::ImmutableOwned,
+            )
+            .expect("successful wrapper");
+        let wrapped = builder
+            .with_synthetic_interface_provenance(wrapper, outer)
+            .expect("wrapper facts")
+            .id();
+        let before = constants.value_count();
+        let meter = constants.execution_meter();
+        let mut budget = ExecutionBudget::new(meter.clone());
+        let mut state = ExecutionState::default();
+        let mut services = ConstExecutionServices {
+            builder: &mut builder,
+            constants: &mut constants,
+            executables: &FxHashMap::default(),
+            scope: &empty_module_scope(),
+            string_table: &mut StringTable::new(),
+            types: &TypeEnvironment::default(),
+            path_fork: &PathInternerFork::empty(),
+        };
+        let peak = slots.len()
+            * (std::mem::size_of::<ConstValueId>() + std::mem::size_of::<LiveValue>())
+            + union.owned_allocation_bytes();
+        for limit in [peak - 1, peak] {
+            meter.borrow_mut().limits.max_attempt_memory_bytes = limit;
+            let result = services
+                .interpreter(&mut budget, &mut state)
+                .evaluate_result_block(wrapped, &mut FrameBindings::default());
+            if limit < peak {
+                assert!(matches!(
+                    result,
+                    Err(ConstantFoldError::Budget(exhaustion))
+                        if exhaustion.category == ConstBudgetCategory::Memory
+                ));
+            } else {
+                let decoded = result
+                    .expect("wrapper union fits exactly")
+                    .expect("success");
+                assert!(decoded.iter().map(|slot| slot.shape).eq(slots));
+            }
+            assert_eq!(services.constants.value_count(), before);
+            assert_eq!(budget.retained_memory_bytes(), 0);
+            assert_eq!(meter.borrow().retained_memory_bytes, 0);
+        }
+    }
+
+    #[test]
+    fn catch_recovery_requires_and_releases_its_frame_backing() {
+        use crate::compiler_frontend::ast::expressions::expression_types::FallibleHandling;
+        use crate::compiler_frontend::ast::statements::value_production::types::ValueCatchBlock;
+        use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
+
+        let mut builder = AstExpressionBuilder::new().expect("builder");
+        let mut constants = ConstValueStore::default();
+        let handled_value = builder
+            .bool(&mut constants, true, None, ValueMode::ImmutableOwned)
+            .expect("protected expression")
+            .id();
+        let catch = builder
+            .value_block(
+                ValueBlock::Catch(ValueCatchBlock {
+                    handled_value,
+                    handler: FallibleHandling::Handler {
+                        error: None,
+                        body: Vec::new(),
+                    },
+                    result_type_ids: Vec::new(),
+                }),
+                None,
+                SuccessShape::Zero,
+                ValueMode::ImmutableOwned,
+            )
+            .expect("catch receiver")
+            .id();
+        let handler: Rc<[ConstInstruction]> = Rc::from([ConstInstruction {
+            kind: ConstInstructionKind::Recover(Vec::new()),
+            span: None,
+        }]);
+        let mut state = ExecutionState {
+            handler_bodies: Some(Rc::new(FxHashMap::from_iter([(catch, handler)]))),
+            ..ExecutionState::default()
+        };
+        let meter = constants.execution_meter();
+        let mut budget = ExecutionBudget::new(meter.clone());
+        let mut services = ConstExecutionServices {
+            builder: &mut builder,
+            constants: &mut constants,
+            executables: &FxHashMap::default(),
+            scope: &empty_module_scope(),
+            string_table: &mut StringTable::new(),
+            types: &TypeEnvironment::default(),
+            path_fork: &PathInternerFork::empty(),
+        };
+        let mut interpreter = services.interpreter(&mut budget, &mut state);
+        let mut bindings = FrameBindings::default();
+        let frame_bytes = std::mem::size_of::<ExecFrame>();
+        for ceiling in [frame_bytes - 1, frame_bytes] {
+            meter.borrow_mut().limits.max_attempt_memory_bytes = ceiling;
+            let result = interpreter.with_expression_handler(catch, |interpreter| {
+                interpreter.execute_builtin_handler(
+                    BuiltinErrorCode::CollectionIndexOutOfBounds,
+                    None,
+                    None,
+                    &mut bindings,
+                )
+            });
+            if ceiling < frame_bytes {
+                assert!(matches!(result, Err(ConstantFoldError::Budget(_))));
+                assert!(interpreter.state.outcome.is_none());
+            } else {
+                result.expect("one recovery frame fits exactly");
+                let slots = interpreter
+                    .take_recovery(catch)
+                    .expect("read the authored catch outcome")
+                    .expect("the recovery reaches its catch receiver");
+                assert!(slots.is_empty());
+            }
+            assert_eq!(interpreter.budget.retained_memory_bytes(), 0);
+            assert_eq!(meter.borrow().retained_memory_bytes, 0);
+        }
+    }
 }

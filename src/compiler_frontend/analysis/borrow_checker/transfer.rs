@@ -1131,20 +1131,23 @@ fn record_nonempty_sparse_events(
         }
         if !linear && key.local.has_unknown() {
             let entry = entry.expect("unresolved execution has a replay entry");
-            key.local = match key.local.permission_prefix(
-                entry.ports,
-                entry.congruence,
-                Some(&entry.seeded),
-            ) {
-                Ok(Some(prefix)) => ReplayReach::from_lane(prefix),
+            let prefix =
+                key.local
+                    .permission_prefix(entry.ports, entry.congruence, Some(&entry.seeded));
+            key.local = match prefix {
+                Ok(Some(lane)) => ReplayReach::from_lane(lane),
                 Ok(None) => return Ok(()),
                 Err(()) => {
-                    return Err(
-                        crate::compiler_frontend::public_call_summary::allocation_error(
-                            "executed permission prerequisite has no caller presentation",
-                        )
-                        .into(),
-                    );
+                    // The prerequisite's execution cannot be resolved at
+                    // this receiver. Keep its upper bound so the permission
+                    // stays enforced, broader than a resolved presentation
+                    // would narrow it.
+                    match std::mem::take(&mut key.local) {
+                        ReplayReach::Unknown => ReplayReach::Any,
+                        ReplayReach::Unresolved(lane) => ReplayReach::from_lane(lane),
+                        ReplayReach::Incomplete(bounds) => ReplayReach::from_lane(bounds.possible),
+                        _ => unreachable!("permission_prefix errors only on unknown reach"),
+                    }
                 }
             };
         }
