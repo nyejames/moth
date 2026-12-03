@@ -48,13 +48,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: if capture pauses after verifying a contained alias, the alias is retargeted to another contained file and its former target is replaced by an out-of-root symlink, the reopen publishes the external bytes under the alias's HTTP key. The directory branch also checks and reopens by name. An unowned hard link to an external file is served in both the old and new code; path containment cannot distinguish it.
 - Investigate: anchor traversal at the verified output-root handle and open entries beneath it (openat with no-follow semantics, or a capability-style filesystem crate), then read the same handles. This needs platform-specific APIs or a new dependency, so decide the approach before implementing. Decide separately whether hard links to external files are inside the boundary.
 
-### Nested match ending without `else` fails to parse in a non-final arm
-
-- Found: const evaluator Phase 3 audit, 2026-11. Reproduced with the baseline binary.
-- Where: match arm body parsing in `src/compiler_frontend/ast/statements/branching.rs`.
-- Observed: an arm `0 =>` whose body is an option match ending in `|x| => return x`, followed by `else => return 3`, reports MOTH-SYNTAX-0028. The same nested match parses when it ends with `else =>` or sits in the last arm.
-- Investigate: `parse_match_block` assumes that an arm header after `;` belongs to the match it just closed. Dropping that check for all nested matches fixes the valid outer-arm case but loses the dedicated diagnostic for a stray `;` between `none =>` and `|x| =>` in an inner option match. Decide how to detect a misplaced delimiter without treating indentation as syntax or trial-parsing the next arm against multiple subjects.
-
 ### Repeated work in single-file namespace validation
 
 - Found: Core/Builder package namespace and config filename final review, 2026-11.

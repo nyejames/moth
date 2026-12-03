@@ -711,6 +711,7 @@ pub(crate) fn parse_function_body_statements(
                 create_branch(
                     token_stream,
                     context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?,
+                    &context.kind,
                     type_interner,
                     expression_builder,
                     const_values,

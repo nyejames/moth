@@ -267,7 +267,7 @@ template comment, valid only as a template-body child. Presentation-only roles c
         [data:
             [: Pattern matching]
             [: Partial]
-            [$md: Broad literal, choice, payload-capture, relational, guard, exhaustiveness, warning and value-if coverage. @https://github.com/nyejames/moth/tree/main/tests/cases/match_optional_u8_literal_pattern_success (match_optional_u8_literal_pattern_success) covers exact optional numeric payload patterns. Fixed-width and Byte typing fixtures cover range and category diagnostics.]
+            [$md: Broad literal, choice, payload-capture, relational, guard, exhaustiveness, warning and value-if coverage. Parser tests cover an exhaustive inner match closing before the next outer arm and reject a stray delimiter in an incomplete match. @https://github.com/nyejames/moth/tree/main/tests/cases/match_optional_u8_literal_pattern_success (match_optional_u8_literal_pattern_success) covers exact optional numeric payload patterns. Fixed-width and Byte typing fixtures cover range and category diagnostics.]
             [: Frontend / HIR / JS / HTML]
             [: Literal patterns, choice variants, payload extraction, relational patterns, guards and [$html:<code>else =&gt;</code>] arms work on HTML-JS. Option captures and declared choice payload captures remain valid, while general bare-name captures and String relational subjects receive diagnostics. Closed receivers support inline and block single-predicate value matches. Full relational overlap analysis and nested choice payload patterns remain deferred. Fixed numeric scalar patterns do not grant HTML-Wasm aggregate support.]
         ]
