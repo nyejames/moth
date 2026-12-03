@@ -271,7 +271,7 @@ None.
 
 ### AUD-0029-F06: `escape_js_char` duplicates the per-character loop of `escape_js_string`
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `escape_js_char` repeats `escape_js_string`'s match arms exactly and has one caller at `js_expr.rs:70`.
 
@@ -306,6 +306,10 @@ Byte-identical literals.
 #### Linked findings
 
 None.
+
+#### Resolution 2026-12-03
+
+The Char expression uses the string escaper for non-NUL characters and retains its standalone NUL spelling. The expression test covers the distinct Char and String NUL encodings, quotes, reverse solidus, controls and Unicode. The HTML character cases and normal special-character rendering passed.
 
 ## Checked and clean
 

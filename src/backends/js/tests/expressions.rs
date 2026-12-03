@@ -1,6 +1,7 @@
 //! Expression lowering tests for JavaScript output.
 
 use super::support::*;
+use crate::backends::js::JsEmitter;
 use crate::backends::structural_string::StructuralStringUrlMap;
 use crate::compiler_frontend::ast::const_values::store::ConstStringPiece;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
@@ -10,6 +11,7 @@ use crate::compiler_frontend::hir::expressions::{
 };
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnContract};
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, LocalId, RegionId};
+use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
 use crate::compiler_frontend::hir::terminators::HirTerminator;
@@ -22,6 +24,35 @@ fn string_escape_keeps_nul_separate_from_following_digits() {
         let escaped = crate::backends::js::escape_js_string(&input);
         assert_eq!(escaped, format!("\"a\\u0000{digit}\""));
     }
+}
+
+#[test]
+fn char_nul_lowers_to_standalone_nul_escape() {
+    let (type_environment, _) = build_type_environment();
+    let mut hir = HirModule::new();
+    let value = expression(
+        HirExpressionKind::Char('\0'),
+        type_environment.builtins().char,
+        RegionId(0),
+        ValueKind::RValue,
+        &mut hir.expressions,
+    );
+    let numeric_proofs = NumericProofs::default();
+    let string_table = StringTable::new();
+    let path_table = PathInternerFork::empty().snapshot_table();
+    let mut emitter = JsEmitter::new(
+        &hir,
+        &numeric_proofs,
+        &string_table,
+        &path_table,
+        default_config(),
+        &type_environment,
+    );
+
+    assert_eq!(
+        emitter.lower_expr(value).expect("Char should lower"),
+        "\"\\0\""
+    );
 }
 
 // Clone / explicit copy tests [clone]

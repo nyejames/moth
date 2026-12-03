@@ -725,21 +725,10 @@ pub(super) fn js_cast_expression_for_policy(
 }
 
 fn escape_js_char(value: char) -> String {
-    let mut escaped = String::from("\"");
-
-    match value {
-        '\\' => escaped.push_str("\\\\"),
-        '"' => escaped.push_str("\\\""),
-        '\n' => escaped.push_str("\\n"),
-        '\r' => escaped.push_str("\\r"),
-        '\t' => escaped.push_str("\\t"),
-        '\0' => escaped.push_str("\\0"),
-        control if control.is_control() => {
-            escaped.push_str(&format!("\\u{:04X}", control as u32));
-        }
-        normal => escaped.push(normal),
+    if value == '\0' {
+        // The closing quote immediately follows the NUL escape in a Char literal.
+        return "\"\\0\"".to_owned();
     }
 
-    escaped.push('"');
-    escaped
+    escape_js_string(value.encode_utf8(&mut [0; 4]))
 }
