@@ -197,7 +197,7 @@ AUD-0037-F04 (the same Wasm result handoff).
 
 ### AUD-0037-F04: The Wasm result adapter exists only to drop a dead `debug` field
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `CompiledHtmlWasmModule::debug` has no reader besides the `let _debug` binding at `html_project_builder.rs:880`; the toggles print inside `compile_html_module_wasm` before the field is set.
 
@@ -235,6 +235,10 @@ Non-authorising. Remove the `debug` field from `CompiledHtmlWasmModule` (the tog
 #### Linked findings
 
 AUD-0037-F03.
+
+#### Resolution 2026-12-03
+
+Both HTML lowering paths return the same two-field artifact type. The Wasm adapter and discarded debug field are gone. Focused HTML-Wasm tests and release output parity passed.
 
 ### AUD-0037-F05: HTML root-slot names are listed independently at registration and interpretation
 

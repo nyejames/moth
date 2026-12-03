@@ -49,7 +49,7 @@ Producer and consumer context read but not audited:
 
 ### AUD-0035-F01: Backend debug flags and outputs have no production producer and no reader
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - the HTML request builder uses `..WasmBackendRequest::default()`, the eight flags are set only by two test fixtures, and no code reads the four emit-level texts or `lir_text`/`runtime_layout_text`; the queued Wasm plan does not own this plumbing.
 
@@ -89,6 +89,10 @@ Targeted `cargo test` for `backends::wasm` and `projects::html_project::wasm`, p
 #### Linked findings
 
 AUD-0035-F02 (same request object), AUD-0036-F01 (comments describing this plumbing).
+
+#### Resolution 2026-12-03
+
+Removed unused backend debug flags, generated text and result storage. The existing LIR and artifact bytes, optional name section, validator and HTML plan/export text remain supported. The alignment test checks the original two static data entries directly, and a validated byte test checks the name section in both modes. All 73 Wasm backend tests, six HTML-Wasm project tests, five exact CLI cases and three byte-identical release builds passed.
 
 ### AUD-0035-F02: `WasmTargetFeatures` carries five flags with no supported true value
 
@@ -131,6 +135,11 @@ Targeted `backends::wasm` tests, plus a search for the removed field names.
 #### Linked findings
 
 AUD-0035-F01.
+
+#### Partial resolution 2026-12-03
+
+The debug cleanup removed the unread ownership and bulk-memory flags.
+The remaining three target flags still serve explicit rejection paths.
 
 ### AUD-0035-F03: Runtime string helpers duplicate append, decimal-digit and header-layout emission
 

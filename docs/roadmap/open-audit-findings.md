@@ -67,8 +67,6 @@ None.
 - [AUD-0034-F06: Long paths are spelled inline instead of imported](./audits/open_audits/AUD-0034-wasm-hir-to-lir-style.md#aud-0034-f06-long-paths-are-spelled-inline-instead-of-imported)
   - `Style` | `backends.wasm.hir_to_lir`
 
-- [AUD-0035-F01: Backend debug flags and outputs have no production producer and no reader](./audits/open_audits/AUD-0035-wasm-lir-emission-redundancy.md#aud-0035-f01-backend-debug-flags-and-outputs-have-no-production-producer-and-no-reader)
-  - `Redundancy` | `backends.wasm.lir_emission`
 - [AUD-0035-F02: `WasmTargetFeatures` carries five flags with no supported true value](./audits/open_audits/AUD-0035-wasm-lir-emission-redundancy.md#aud-0035-f02-wasmtargetfeatures-carries-five-flags-with-no-supported-true-value)
   - `Redundancy` | `backends.wasm.lir_emission`
 - [AUD-0035-F03: Runtime string helpers duplicate append, decimal-digit and header-layout emission](./audits/open_audits/AUD-0035-wasm-lir-emission-redundancy.md#aud-0035-f03-runtime-string-helpers-duplicate-append-decimal-digit-and-header-layout-emission)
@@ -92,8 +90,6 @@ None.
 - [AUD-0037-F02: Per-entry compile records re-package `ProjectEntry` and `Module` facts three times](./audits/open_audits/AUD-0037-html-project-builder-redundancy.md#aud-0037-f02-per-entry-compile-records-re-package-projectentry-and-module-facts-three-times)
   - `Redundancy` | `projects.html_project.builder`
 - [AUD-0037-F03: `HtmlRouteOutputPlan` stores an impossible JS-only state and is derived twice per Wasm entry](./audits/open_audits/AUD-0037-html-project-builder-redundancy.md#aud-0037-f03-htmlrouteoutputplan-stores-an-impossible-js-only-state-and-is-derived-twice-per-wasm-entry)
-  - `Redundancy` | `projects.html_project.builder`
-- [AUD-0037-F04: The Wasm result adapter exists only to drop a dead `debug` field](./audits/open_audits/AUD-0037-html-project-builder-redundancy.md#aud-0037-f04-the-wasm-result-adapter-exists-only-to-drop-a-dead-debug-field)
   - `Redundancy` | `projects.html_project.builder`
 - [AUD-0037-F05: HTML root-slot names are listed independently at registration and interpretation](./audits/open_audits/AUD-0037-html-project-builder-redundancy.md#aud-0037-f05-html-root-slot-names-are-listed-independently-at-registration-and-interpretation)
   - `Redundancy` | `projects.html_project.builder`

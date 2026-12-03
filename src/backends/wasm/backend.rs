@@ -1,6 +1,5 @@
 //! Top-level orchestration for HIR -> LIR and optional LIR -> Wasm emission.
 
-use crate::backends::wasm::debug::build_debug_outputs;
 use crate::backends::wasm::emit::module::emit_lir_to_wasm_module;
 use crate::backends::wasm::hir_to_lir::module::lower_hir_module_to_lir;
 use crate::backends::wasm::request::{
@@ -41,13 +40,9 @@ pub(crate) fn lower_hir_to_wasm_lir(
         path_table,
         type_environment,
     )?;
-    // WHAT: collect optional debug text with zero impact on lowering semantics.
-    let debug_outputs = build_debug_outputs(request, &lir_module);
-
     Ok(WasmLirBackendResult {
         lir_module,
         wasm_bytes: None,
-        debug_outputs,
     })
 }
 
@@ -60,8 +55,6 @@ pub(crate) fn lower_hir_to_wasm_module(
     type_environment: &TypeEnvironment,
     path_table: &PathTable,
 ) -> Result<WasmLirBackendResult, InfrastructureFailure> {
-    // WHAT: preserve the LIR lowering entry and layer byte emission on top.
-    // WHY: this keeps debug and diagnostics workflows stable while emission matures.
     let mut result = lower_hir_to_wasm_lir(
         hir_module,
         borrow_facts,
@@ -79,20 +72,6 @@ pub(crate) fn lower_hir_to_wasm_module(
     // WHY: emitter must stay backend-encoding focused and avoid reinterpreting frontend semantics.
     let emit_result = emit_lir_to_wasm_module(&result.lir_module, request)?;
     result.wasm_bytes = Some(emit_result.wasm_bytes);
-
-    if request.debug_flags.show_wasm_sections {
-        result.debug_outputs.wasm_sections_text = Some(emit_result.debug_outputs.sections_text);
-    }
-    if request.debug_flags.show_wasm_indices {
-        result.debug_outputs.wasm_indices_text = Some(emit_result.debug_outputs.indices_text);
-    }
-    if request.debug_flags.show_wasm_data_layout {
-        result.debug_outputs.wasm_data_layout_text =
-            Some(emit_result.debug_outputs.data_layout_text);
-    }
-    if request.debug_flags.show_wasm_validation {
-        result.debug_outputs.wasm_validation_text = emit_result.debug_outputs.validation_text;
-    }
 
     Ok(result)
 }
@@ -198,9 +177,6 @@ fn validate_feature_flags(request: &WasmBackendRequest) -> Result<(), Infrastruc
             "Wasm backend request enables reference types, but the current emitter targets core value types only",
         ));
     }
-
-    // Runtime helpers use bulk-memory instructions; `enable_bulk_memory` has no code-generation
-    // effect.
 
     Ok(())
 }
