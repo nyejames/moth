@@ -119,12 +119,12 @@ impl<'a, 'b> DependencyPolicy<'a, 'b> {
     }
 }
 
-/// Read/preparation accounting for one `.moth` file during traversal.
+/// Read and preparation accounting for a synthetic Moth source or template.
 ///
 /// The complete `PreparedDiscoverySource` remains in `local_source_cache`; this result deliberately
 /// carries no detached clause vector because a retained clause range is meaningful only with its
 /// owning file selection table.
-struct ScannedMothSource {
+struct ScannedSource {
     fresh_read: bool,
     source_byte_count: usize,
 }
@@ -133,8 +133,8 @@ struct ScannedMothSource {
     clippy::too_many_arguments,
     reason = "scanning keeps the canonical file, directives, resolver, entry path, and mutable database/path/cache/string state as separate borrows"
 )]
-fn scan_and_cache_local_moth_source(
-    canonical_file: &Path,
+fn scan_and_cache_local_source(
+    source_file: &ReachableSourceFile,
     style_directives: &StyleDirectiveRegistry,
     project_path_resolver: &ProjectPathResolver,
     entry_file_path: &Path,
@@ -142,18 +142,27 @@ fn scan_and_cache_local_moth_source(
     path_fork: &mut PathInternerFork,
     local_source_cache: &mut FxHashMap<PathBuf, PreparedDiscoverySource>,
     string_table: &mut StringTable,
-) -> Result<ScannedMothSource, SourceDiscoveryError> {
+) -> Result<ScannedSource, SourceDiscoveryError> {
+    let canonical_file = &source_file.path;
     if local_source_cache.contains_key(canonical_file) {
-        return Ok(ScannedMothSource {
+        return Ok(ScannedSource {
             fresh_read: false,
             source_byte_count: 0,
         });
     }
 
-    let scanned = prepare_discovery_source(
+    let prepare_source = match source_file.kind {
+        SourceFileKind::Moth => prepare_discovery_source,
+        SourceFileKind::MothTemplate => prepare_discovery_template_source,
+        SourceFileKind::PlainMarkdown => crate::compiler_bug!(
+            CompilerStage::ProjectBuildAssembly,
+            "PlainMarkdown sources continue before scan dispatch; scan_and_cache is only for Moth and MothTemplate"
+        ),
+    };
+    let scanned = prepare_source(
         canonical_file,
         style_directives,
-        &Some(project_path_resolver.clone()),
+        project_path_resolver,
         entry_file_path,
         source_files,
         path_fork,
@@ -162,45 +171,7 @@ fn scan_and_cache_local_moth_source(
     let source_byte_count = scanned.source_byte_len;
     local_source_cache.insert(canonical_file.to_path_buf(), scanned);
 
-    Ok(ScannedMothSource {
-        fresh_read: true,
-        source_byte_count,
-    })
-}
-#[allow(
-    clippy::too_many_arguments,
-    reason = "template scanning keeps the canonical file, directives, resolver, entry path, and mutable database/path/cache/string state as separate borrows"
-)]
-fn scan_and_cache_local_moth_template_source(
-    canonical_file: &Path,
-    style_directives: &StyleDirectiveRegistry,
-    project_path_resolver: &ProjectPathResolver,
-    entry_file_path: &Path,
-    source_files: &mut SourceDatabase,
-    path_fork: &mut PathInternerFork,
-    local_source_cache: &mut FxHashMap<PathBuf, PreparedDiscoverySource>,
-    string_table: &mut StringTable,
-) -> Result<ScannedMothSource, SourceDiscoveryError> {
-    if local_source_cache.contains_key(canonical_file) {
-        return Ok(ScannedMothSource {
-            fresh_read: false,
-            source_byte_count: 0,
-        });
-    }
-
-    let scanned = prepare_discovery_template_source(
-        canonical_file,
-        style_directives,
-        &Some(project_path_resolver.clone()),
-        entry_file_path,
-        source_files,
-        path_fork,
-        string_table,
-    )?;
-    let source_byte_count = scanned.source_byte_len;
-    local_source_cache.insert(canonical_file.to_path_buf(), scanned);
-
-    Ok(ScannedMothSource {
+    Ok(ScannedSource {
         fresh_read: true,
         source_byte_count,
     })
@@ -377,38 +348,16 @@ fn walk_reachable_sources(
             continue;
         }
 
-        let scan_result = match next_file.kind {
-            SourceFileKind::Moth => scan_and_cache_local_moth_source(
-                &canonical_file,
-                style_directives,
-                project_path_resolver,
-                canonical_entry_path,
-                traversal_source_files,
-                path_fork,
-                local_source_cache,
-                string_table,
-            ),
-            SourceFileKind::MothTemplate => scan_and_cache_local_moth_template_source(
-                &canonical_file,
-                style_directives,
-                project_path_resolver,
-                canonical_entry_path,
-                traversal_source_files,
-                path_fork,
-                local_source_cache,
-                string_table,
-            ),
-            SourceFileKind::PlainMarkdown => crate::compiler_bug!(
-                CompilerStage::ProjectBuildAssembly,
-                "PlainMarkdown sources continue before scan dispatch; scan_and_cache is only for Moth and MothTemplate"
-            ),
-        };
-        let scanned = match scan_result {
-            Ok(scanned) => scanned,
-            Err(error) => {
-                return Err(error);
-            }
-        };
+        let scanned = scan_and_cache_local_source(
+            &reachable_file,
+            style_directives,
+            project_path_resolver,
+            canonical_entry_path,
+            traversal_source_files,
+            path_fork,
+            local_source_cache,
+            string_table,
+        )?;
 
         if scanned.fresh_read {
             add_frontend_counter(

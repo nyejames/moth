@@ -207,7 +207,7 @@ F02.
 
 ### AUD-0043-F04: Two identical synthetic scan wrappers deep-clone `ProjectPathResolver` per file to satisfy an `&Option` parameter
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - the two scan wrappers differ only in the preparation call, and both pass `&Some(project_path_resolver.clone())` to parameters whose only use is `.as_ref()`; `ProjectPathResolver` derives `Clone` over owned paths, maps and tables.
 
@@ -246,6 +246,10 @@ Synthetic discovery tests and single-file `.mtf` integration cases. `just bench-
 #### Linked findings
 
 None.
+
+#### Resolution 2026-12-03
+
+Synthetic Moth and template discovery borrow the original resolver and use one canonical-path cache. Each source uses its existing preparer, with Markdown still bypassing scanning. Independent source review, five targeted Stage 0 tests and an ordinary selected-file check with an MTF dependency passed. No timing improvement was measured.
 
 ### AUD-0043-F05: `SourceTreeIndex` retains two production fields that only `#[cfg(test)]` accessors read
 

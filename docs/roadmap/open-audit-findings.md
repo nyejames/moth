@@ -172,8 +172,6 @@ None.
   - `Redundancy` | `build.stage0.discovery`
 - [AUD-0043-F03: `finalize_failed_discovery` re-implements `into_failure` and `discovery_finalization_error` and guards one invariant twice with opposite lanes](./audits/open_audits/AUD-0043-stage0-discovery-redundancy.md#aud-0043-f03-finalize_failed_discovery-re-implements-into_failure-and-discovery_finalization_error-and-guards-one-invariant-twice-with-opposite-lanes)
   - `Redundancy` | `build.stage0.discovery`
-- [AUD-0043-F04: Two identical synthetic scan wrappers deep-clone `ProjectPathResolver` per file to satisfy an `&Option` parameter](./audits/open_audits/AUD-0043-stage0-discovery-redundancy.md#aud-0043-f04-two-identical-synthetic-scan-wrappers-deep-clone-projectpathresolver-per-file-to-satisfy-an-option-parameter)
-  - `Redundancy` | `build.stage0.discovery`
 - [AUD-0043-F05: `SourceTreeIndex` retains two production fields that only `#[cfg(test)]` accessors read](./audits/open_audits/AUD-0043-stage0-discovery-redundancy.md#aud-0043-f05-sourcetreeindex-retains-two-production-fields-that-only-cfgtest-accessors-read)
   - `Redundancy` | `build.stage0.discovery`
 - [AUD-0043-F06: The missing-source loader duplicates its per-file read closure and re-sorts already ordered results](./audits/open_audits/AUD-0043-stage0-discovery-redundancy.md#aud-0043-f06-the-missing-source-loader-duplicates-its-per-file-read-closure-and-re-sorts-already-ordered-results)
