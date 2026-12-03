@@ -625,6 +625,8 @@ impl GenericTemplateArtefact {
         module_symbols
             .folded_defaults_by_field_path
             .extend(builtin_manifest.folded_defaults_by_field_path);
+        // HIR registers the canonical builtin layout from these definitions.
+        module_symbols.builtin_struct_ast_nodes = builtin_manifest.ast_struct_nodes;
         let mut environment = AstModuleEnvironmentBuilder::new(&mut phase_context, path_fork_ref)
             .build(
             &[],

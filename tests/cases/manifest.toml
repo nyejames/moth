@@ -1805,6 +1805,13 @@ contract = "language.generics.fallible_error_slot_inference"
 role = "boundary"
 
 [[case]]
+id = "generic_builtin_error_constructor_runtime"
+path = "generic_builtin_error_constructor_runtime"
+tags = ["integration","generics","functions","results"]
+contract = "language.generics.builtin_error_constructor"
+role = "primary"
+
+[[case]]
 id = "generic_fallible_body_specialization_rejected"
 path = "generic_fallible_body_specialization_rejected"
 tags = ["integration","generics","functions","results","diagnostics"]
