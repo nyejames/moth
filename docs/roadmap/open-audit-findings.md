@@ -218,15 +218,9 @@ None.
   - `Redundancy` | `frontend.compiler_messages.render`
 - [AUD-0047-F02: Terminal and dev-server views each implement the same label line, source frame and severity presentation](./audits/open_audits/AUD-0047-diagnostic-render-redundancy.md#aud-0047-f02-terminal-and-dev-server-views-each-implement-the-same-label-line-source-frame-and-severity-presentation)
   - `Redundancy` | `frontend.compiler_messages.render`
-- [AUD-0047-F03: One-based coordinate conversion is repeated at six sites through two identical helpers](./audits/open_audits/AUD-0047-diagnostic-render-redundancy.md#aud-0047-f03-one-based-coordinate-conversion-is-repeated-at-six-sites-through-two-identical-helpers)
-  - `Redundancy` | `frontend.compiler_messages.render`
-- [AUD-0047-F04: The dev-server diagnostic renderer keeps a private copy of the frontend HTML escaper](./audits/open_audits/AUD-0047-diagnostic-render-redundancy.md#aud-0047-f04-the-dev-server-diagnostic-renderer-keeps-a-private-copy-of-the-frontend-html-escaper)
-  - `Redundancy` | `frontend.compiler_messages.render`
 - [AUD-0047-F05: Code-to-reason round trips leave message helpers with unreachable arms, one of them for an unproduced reason](./audits/open_audits/AUD-0047-diagnostic-render-redundancy.md#aud-0047-f05-code-to-reason-round-trips-leave-message-helpers-with-unreachable-arms-one-of-them-for-an-unproduced-reason)
   - `Redundancy` | `frontend.compiler_messages.render`
 - [AUD-0047-F06: Most family renderers only forward to a single-caller `*_message` helper](./audits/open_audits/AUD-0047-diagnostic-render-redundancy.md#aud-0047-f06-most-family-renderers-only-forward-to-a-single-caller-_message-helper)
-  - `Redundancy` | `frontend.compiler_messages.render`
-- [AUD-0047-F07: The direct-special-file message re-derives the config file name from rendered path text](./audits/open_audits/AUD-0047-diagnostic-render-redundancy.md#aud-0047-f07-the-direct-special-file-message-re-derives-the-config-file-name-from-rendered-path-text)
   - `Redundancy` | `frontend.compiler_messages.render`
 
 - [AUD-0051-F01: File-relative dependency resolution survives although every dependency path rejects `.` and `..` before Stage 0](./audits/open_audits/AUD-0051-frontend-paths-redundancy.md#aud-0051-f01-file-relative-dependency-resolution-survives-although-every-dependency-path-rejects--and--before-stage-0)

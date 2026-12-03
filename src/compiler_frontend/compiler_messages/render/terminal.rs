@@ -8,8 +8,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticVi
 use crate::compiler_frontend::compiler_messages::render::subject::DiagnosticSubject;
 use crate::compiler_frontend::compiler_messages::render::{
     DiagnosticPrimaryPosition, DiagnosticRenderContext, ResolvedDiagnosticLabel,
-    display_column_number, display_gutter_width, display_line_number, expand_tabs_for_display,
-    primary_caret_padding, primary_underline_length, relative_display_path_from_root,
+    display_gutter_width, expand_tabs_for_display, primary_caret_padding, primary_underline_length,
+    relative_display_path_from_root,
 };
 use saying::say;
 use std::path::Path;
@@ -45,10 +45,8 @@ pub(crate) fn print_diagnostic_view(
             position.path.as_path(),
             &std::env::current_dir().unwrap_or_default(),
         );
-        let display_line =
-            display_line_number(i32::try_from(position.start.line).unwrap_or(i32::MAX));
-        let display_column =
-            display_column_number(i32::try_from(position.start.column).unwrap_or(i32::MAX));
+        let display_line = position.display_line();
+        let display_column = position.display_column();
 
         if !relative_dir.is_empty() {
             say!(
@@ -111,7 +109,7 @@ fn terminal_source_frame(position: &DiagnosticPrimaryPosition<'_>) -> Option<Ter
         return None;
     }
 
-    let display_line = display_line_number(i32::try_from(position.start.line).unwrap_or(i32::MAX));
+    let display_line = position.display_line();
     let line_label = display_line.to_string();
     let gutter_width = display_gutter_width(display_line);
     let line_padding = " ".repeat(gutter_width.saturating_sub(line_label.len()));
@@ -223,9 +221,8 @@ pub(crate) fn format_terminal_locations_for_test(
     let mut lines = Vec::new();
     if let Some(position) = subject.primary_position(context) {
         let path = relative_display_path_from_root(position.path.as_path(), root);
-        let line = display_line_number(i32::try_from(position.start.line).unwrap_or(i32::MAX));
-        let column =
-            display_column_number(i32::try_from(position.start.column).unwrap_or(i32::MAX));
+        let line = position.display_line();
+        let column = position.display_column();
         lines.push(if path.is_empty() {
             format!("{line}:{column}")
         } else {

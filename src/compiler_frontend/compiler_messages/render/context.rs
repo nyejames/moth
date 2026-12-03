@@ -56,6 +56,24 @@ pub(crate) struct DiagnosticPrimaryPosition<'a> {
     pub(crate) end: LinePosition,
     pub(crate) line: &'a str,
 }
+
+impl DiagnosticPrimaryPosition<'_> {
+    pub(super) fn display_line(&self) -> i32 {
+        Self::display_number(self.start.line)
+    }
+
+    pub(super) fn display_column(&self) -> i32 {
+        Self::display_number(self.start.column)
+    }
+
+    fn display_number(zero_based: u32) -> i32 {
+        // The rendered coordinate range is smaller than the source coordinate range.
+        i32::try_from(zero_based)
+            .unwrap_or(i32::MAX)
+            .saturating_add(1)
+    }
+}
+
 /// Source of complete-path identities used by diagnostic renderers.
 ///
 /// Production rendering uses the frozen path table attached to the identity context; tests can
@@ -256,12 +274,8 @@ pub(super) fn resolved_label_fact(
             position.path.as_path(),
             root,
         )),
-        line: Some(display_line_number(
-            i32::try_from(position.start.line).unwrap_or(i32::MAX),
-        )),
-        column: Some(display_column_number(
-            i32::try_from(position.start.column).unwrap_or(i32::MAX),
-        )),
+        line: Some(position.display_line()),
+        column: Some(position.display_column()),
         message: message.unwrap_or_default(),
     })
 }

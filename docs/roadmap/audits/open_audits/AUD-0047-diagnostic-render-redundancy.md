@@ -146,7 +146,7 @@ AUD-0047-F03 (coordinate conversion is part of the same duplicated layout).
 
 ### AUD-0047-F03: One-based coordinate conversion is repeated at six sites through two identical helpers
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed with correction - the two identical i32 helpers and the u32-to-i32 narrowing hold, but there are six call sites (eleven helper calls), not seven; title and cost text corrected.
 
@@ -190,9 +190,13 @@ Source snapshot and terse render tests.
 
 AUD-0047-F02.
 
+#### Resolution 2026-12-03
+
+Diagnostic positions own the shared one-based conversion. The current i32 display cap holds for all u32 values and is pinned by the new coordinate test. All 99 compiler diagnostic renderer tests passed.
+
 ### AUD-0047-F04: The dev-server diagnostic renderer keeps a private copy of the frontend HTML escaper
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - render/dev_server.rs:260-273 escapes the same five characters to the same entities as push_escaped_html_text and is called 14 times in the file; AUD-0039-F03 (verified) owns the projects copy.
 
@@ -229,6 +233,10 @@ Dev-server HTML render tests and `src/projects/dev_server/tests/error_page_tests
 #### Linked findings
 
 AUD-0039-F03.
+
+#### Resolution 2026-12-03
+
+The dev diagnostic renderer uses the same five-character HTML writer as the page renderer across all 14 existing text and attribute contexts. Independent review confirmed unchanged entities and markup. The diagnostic renderer and six dev error-page tests passed.
 
 ### AUD-0047-F05: Code-to-reason round trips leave message helpers with unreachable arms, one of them for an unproduced reason
 
@@ -336,7 +344,7 @@ AUD-0048-F03 (the boilerplate doc comments on these forwarders). AUD-0047-F05.
 
 ### AUD-0047-F07: The direct-special-file message re-derives the config file name from rendered path text
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - special_file_name_from_path splits rendered display text on '/' while the message hard-codes @config.moth, every producer has already established the config target from typed data, and the extensionless-key producer in module_namespace/mod.rs:970-979 can reach the vague 'special file' fallback.
 
@@ -380,6 +388,10 @@ Import diagnostic integration cases for `@config.moth` dependencies and the disp
 #### Linked findings
 
 None.
+
+#### Resolution 2026-12-03
+
+The config-only family names the reserved config file directly, preserving the authored path. The extensionless route unit test and the exact direct_config_dependency_rejected CLI case passed.
 
 ## Checked and clean
 

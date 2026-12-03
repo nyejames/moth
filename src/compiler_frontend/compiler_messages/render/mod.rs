@@ -93,10 +93,8 @@ use crate::compiler_frontend::datatypes::display::{
     BOOL_TYPE_SPELLING, TypeDisplayShape, TypeDisplayView,
 };
 use crate::compiler_frontend::datatypes::numeric_operators::common_fixed_integer;
-use crate::compiler_frontend::source_packages::root_file::file_name_is_config_file;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTableResolver};
-use crate::projects::settings::CONFIG_FILE_NAME;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarClass};
 
 pub(crate) fn malformed_template_message(
@@ -1342,27 +1340,6 @@ pub(crate) fn invalid_expression_message(reason: InvalidExpressionReason) -> Str
     }
 }
 
-/// Determine which special file name is referenced by a dependency path.
-///
-/// WHAT: checks the last component for the reserved build-only config filename.
-/// WHY: the direct-special-file diagnostic covers `@config.moth`, and renderers should name that
-/// file when possible so the author knows which spelling to stop binding directly. Ordinary `@`
-/// root references are caught earlier by the path parser's `LeadingAtInPathComponent` rejection.
-pub(crate) fn special_file_name_from_path(
-    path: PathId,
-    context: DiagnosticRenderContext<'_>,
-) -> &'static str {
-    let path_text = context.render_path(path);
-    if path_text
-        .rsplit('/')
-        .next()
-        .is_some_and(file_name_is_config_file)
-    {
-        return CONFIG_FILE_NAME;
-    }
-    "special file"
-}
-
 fn named_value_or_default(
     name: Option<StringId>,
     string_table: &dyn StringTableResolver,
@@ -1370,12 +1347,4 @@ fn named_value_or_default(
 ) -> String {
     name.map(|name| format!("'{}'", string_table.resolve(name)))
         .unwrap_or_else(|| fallback.to_string())
-}
-
-pub(crate) fn display_line_number(raw_line: i32) -> i32 {
-    raw_line.saturating_add(1).max(1)
-}
-
-pub(crate) fn display_column_number(raw_column: i32) -> i32 {
-    raw_column.saturating_add(1).max(1)
 }

@@ -39,6 +39,7 @@ use crate::compiler_frontend::compiler_messages::{
     ProjectContextEscapeReason, PublicGenericOwnerKind, RootLocalDeclarationRole,
     TypeMismatchContext, ValueReceiverContext,
 };
+use crate::projects::settings::CONFIG_FILE_NAME;
 
 pub(crate) struct RenderedPayload {
     pub(crate) message: String,
@@ -1076,26 +1077,17 @@ pub(crate) fn render_ambiguous_import_target(
     }
 }
 
-fn direct_special_file_import_message(
-    path: PathId,
-    context: DiagnosticRenderContext<'_>,
-) -> String {
-    let special_file = special_file_name_from_path(path, context);
-    let path_text = context.render_path(path);
-    // The direct-special-file diagnostic covers only the build-only config source, which has no
-    // authored facade or importable surface.
-    format!(
-        "Cannot depend directly on '{special_file}' via '{path_text}'. `@config.moth` is a build-only source and is not importable."
-    )
-}
-
 pub(crate) fn render_direct_special_file_import(
     _diagnostic: &DiagnosticView<'_>,
     view: &DirectSpecialFileImportView,
     context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
+    // This family covers the reserved config source, which may be reached through an alias.
+    let path = context.render_path(view.path);
     RenderedPayload {
-        message: direct_special_file_import_message(view.path, context),
+        message: format!(
+            "Cannot depend directly on '{CONFIG_FILE_NAME}' via '{path}'. `{CONFIG_FILE_NAME}` is a build-only source and is not importable."
+        ),
         guidance: Vec::new(),
     }
 }
