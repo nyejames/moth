@@ -164,7 +164,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Found: 2026-12 audit sweep (leads from several Redundancy and Style runs and their verifiers). Each was observed against current code unless marked.
 - Where and observed:
   - `src/backends/wasm/hir_to_lir/function.rs:248-249` justifies scanning for blocks by non-compacted ids (unverified).
-  - `src/backends/tests/backend_feature_validation_tests.rs:1016` cites a retired "D5" decision label.
   - `src/build_system/build.rs:1529-1551` gives `PackageAssembly` an `allow(dead_code)` reason that `src/builder/host_requirements.rs` contradicts.
   - `src/compiler_frontend/module_compilation/artefact.rs:36-42` describes two `Module` lanes; there are three and the named facts live in `ModuleCompilerMetadata`.
   - `src/compiler_frontend/module_compilation/generated/mod.rs:13-21` omits `constraint_convergence`.

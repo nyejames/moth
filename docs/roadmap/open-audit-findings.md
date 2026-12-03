@@ -84,18 +84,6 @@ None.
   - `Comments` | `backends.wasm.lir_emission`
 - [AUD-0036-F02: Dead-code allowances name clients that do not exist or no owner at all](./audits/open_audits/AUD-0036-wasm-lir-emission-comments.md#aud-0036-f02-dead-code-allowances-name-clients-that-do-not-exist-or-no-owner-at-all)
   - `Comments` | `backends.wasm.lir_emission`
-- [AUD-0036-F03: `WasmAbiType::Void` is documented as the unit-return marker, which is no longer true](./audits/open_audits/AUD-0036-wasm-lir-emission-comments.md#aud-0036-f03-wasmabitypevoid-is-documented-as-the-unit-return-marker-which-is-no-longer-true)
-  - `Comments` | `backends.wasm.lir_emission`
-- [AUD-0036-F04: Runtime helper docs use a stale drop-site term and misstate the live release export](./audits/open_audits/AUD-0036-wasm-lir-emission-comments.md#aud-0036-f04-runtime-helper-docs-use-a-stale-drop-site-term-and-misstate-the-live-release-export)
-  - `Comments` | `backends.wasm.lir_emission`
-- [AUD-0036-F05: Why LIR has three comparison families is not documented](./audits/open_audits/AUD-0036-wasm-lir-emission-comments.md#aud-0036-f05-why-lir-has-three-comparison-families-is-not-documented)
-  - `Comments` | `backends.wasm.lir_emission`
-- [AUD-0036-F06: `StringFromFloat` does not point to the canonical float-formatting contract it must match](./audits/open_audits/AUD-0036-wasm-lir-emission-comments.md#aud-0036-f06-stringfromfloat-does-not-point-to-the-canonical-float-formatting-contract-it-must-match)
-  - `Comments` | `backends.wasm.lir_emission`
-- [AUD-0036-F07: `support.rs` cites a decision label, "D5", that no current document defines](./audits/open_audits/AUD-0036-wasm-lir-emission-comments.md#aud-0036-f07-supportrs-cites-a-decision-label-d5-that-no-current-document-defines)
-  - `Comments` | `backends.wasm.lir_emission`
-- [AUD-0036-F08: `emit/mod.rs` does not map the emission pipeline or the runtime-helper files](./audits/open_audits/AUD-0036-wasm-lir-emission-comments.md#aud-0036-f08-emitmodrs-does-not-map-the-emission-pipeline-or-the-runtime-helper-files)
-  - `Comments` | `backends.wasm.lir_emission`
 - [AUD-0036-F09: Narration, duplicated comments and one misleading stage phrase in the orchestration layer](./audits/open_audits/AUD-0036-wasm-lir-emission-comments.md#aud-0036-f09-narration-duplicated-comments-and-one-misleading-stage-phrase-in-the-orchestration-layer)
   - `Comments` | `backends.wasm.lir_emission`
 

@@ -128,7 +128,7 @@ AUD-0035-F05.
 
 ### AUD-0036-F03: `WasmAbiType::Void` is documented as the unit-return marker, which is no longer true
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - signatures come from native success slots (`hir_to_lir/function.rs:140-149`), `abi_to_val_type` rejects `Void`, and `emit/functions.rs:168-171` silently maps `Void` locals to `i32`.
 
@@ -167,9 +167,13 @@ Confirm with a search that no producer places `Void` in `WasmLirSignature`.
 
 None.
 
+#### Resolution 2026-12-03
+
+The ABI docs distinguish the Unit local placeholder from the empty ABI result list.
+
 ### AUD-0036-F04: Runtime helper docs use a stale drop-site term and misstate the live release export
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `possible_drop` appears only in this comment, `Release` is always exported as `moth_release` (`HtmlWasmHelperExports::all_enabled`, called from `js_bootstrap.rs:55`), and both helpers emit a bare `return`.
 
@@ -207,9 +211,13 @@ Read `hir_to_lir/ownership.rs` and the export plan, and confirm both helpers' em
 
 AUD-0035-F03 (string layout ownership).
 
+#### Resolution 2026-12-03
+
+The runtime helper comments describe the advisory drop sites, current no-op bodies and the live moth_release export.
+
 ### AUD-0036-F05: Why LIR has three comparison families is not documented
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `IntEq`/`IntNe` and `Ordered*` carry no doc comments and `emit_ordered_compare` uses signed integer opcodes, so the Char-only constraint lives only in the producer.
 
@@ -246,9 +254,13 @@ Check against `hir_to_lir/expr.rs` comparison lowering.
 
 AUD-0035 `Checked and clean` (comparison families).
 
+#### Resolution 2026-12-03
+
+Each comparison family documents its carriers and the domain-aware scalar operation.
+
 ### AUD-0036-F06: `StringFromFloat` does not point to the canonical float-formatting contract it must match
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `emit_string_from_float` and its renderers carry no comments linking the hand-encoded thresholds and signed-zero branch to `crates/moth-lexical/src/numeric/format.rs`.
 
@@ -289,9 +301,13 @@ Compare each landmark with `crates/moth-lexical/src/numeric/format.rs`.
 
 AUD-0035-F03 (direct handle-layout write).
 
+#### Resolution 2026-12-03
+
+The lexical formatter owns finite text. The Wasm formatter writes the runtime handle layout separately. The internal precision, zero and style landmarks point to the text contract.
+
 ### AUD-0036-F07: `support.rs` cites a decision label, "D5", that no current document defines
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `D5` is defined nowhere under `docs/`; it entered with commit `86f88031` and survives only here and in one test comment.
 
@@ -328,9 +344,13 @@ Comment-only.
 
 The same label in a test is reported as an incidental lead, outside this area.
 
+#### Resolution 2026-12-03
+
+The support and regression-test comments retain the rule and remove its retired decision label.
+
 ### AUD-0036-F08: `emit/mod.rs` does not map the emission pipeline or the runtime-helper files
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `emit/mod.rs:1-6` names only the numeric files and omits the plan-then-sections flow, helper synthesis (`helpers.rs`, `vec_helpers.rs`, `float_format.rs`), `names.rs` and `types.rs`.
 
@@ -369,6 +389,10 @@ Read `module.rs` to confirm the stated order.
 #### Linked findings
 
 AUD-0035-F02 (bulk-memory assumption currently documented on an inert flag).
+
+#### Resolution 2026-12-03
+
+The module map follows plan construction, section and helper emission, optional names and byte validation. It documents the bulk-memory instruction used by string and vector helpers.
 
 ### AUD-0036-F09: Narration, duplicated comments and one misleading stage phrase in the orchestration layer
 

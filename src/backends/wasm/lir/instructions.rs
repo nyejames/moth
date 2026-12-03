@@ -338,6 +338,7 @@ pub(crate) enum WasmLirStmt {
     RetainHandle {
         value: WasmLirLocalId,
     },
+    // IntEq/IntNe compare non-numeric carriers; numeric and `Byte` values use `ScalarCompare`.
     IntEq {
         dst: WasmLirLocalId,
         lhs: WasmLirLocalId,
@@ -465,6 +466,8 @@ pub(crate) enum WasmLirStmt {
         lhs: WasmLirLocalId,
         rhs: WasmLirLocalId,
     },
+    // Ordered* integer opcodes are signed (valid for `Char`); numeric and `Byte` use
+    // `ScalarCompare` to preserve semantic width and signedness.
     OrderedLt {
         dst: WasmLirLocalId,
         lhs: WasmLirLocalId,

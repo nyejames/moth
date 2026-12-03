@@ -1013,7 +1013,7 @@ fn wasm_feature_validation_accepts_fast_traps_without_recoverable_capability() {
 
 #[test]
 fn wasm_feature_validation_keeps_fast_narrow_and_f16_operations_gated() {
-    // D5: fast mode does not widen support. Every domain its ordinary counterpart rejects keeps
+    // Fast mode does not widen support. Every domain its ordinary counterpart rejects keeps
     // the same precise capability reason rather than failing later during lowering.
     let mut string_table = StringTable::new();
     let type_environment = TypeEnvironment::new();
