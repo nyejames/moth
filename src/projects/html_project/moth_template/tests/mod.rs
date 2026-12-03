@@ -1802,7 +1802,7 @@ fn rooted_in_memory_display_paths_store_normalized_relative_spellings() {
 
 // Resource URL validation reads that identity spelling, so the unnormalized form rejects a page
 // that references a sibling resource with an empty URL-context component.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn rooted_in_memory_document_with_sibling_resource_uses_normalized_url_context() {
     let temp_dir = temp_project(&[("docs/nested/logo.svg", "<svg/>")]);
