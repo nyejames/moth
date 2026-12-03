@@ -23,6 +23,7 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Found: runtime template helper escape fix final integration audit, 2026-11. Confirmed by a source probe.
 - Where: borrow diagnostics that render a compiler-introduced HIR temporary as a user name.
 - Observed: `items #= {[:red], [:blue]}` with `out ~= ""` and `loop items |item|: ~out = item` in a function reports `MOTH-BORROW-0003` "Cannot mutably access `out` while shared alias `__hir_tmp_0` is still needed later".
+- Recheck: `98ff16c9b` reports `MOTH-BORROW-0007` at the authored `item` in this source shape. Explicit `copy item` checks cleanly. HIR metadata still names compiler temporaries internally. A current source witness reaching the `0003` renderer with that identity remains needed.
 - Investigate: whether the loop over a constant collection should borrow at all here, and render compiler temporaries by their authored source expression rather than their internal name.
 
 ### Dev server snapshot containment checks and reads symlink targets by name
@@ -86,7 +87,8 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Found: runtime template helper escape fix review, 2026-11. Confirmed by probes on this branch and pre-dates the fix.
 - Where: generic function body validation. A generic function's body is finalized only when an instance is materialised, so an unused generic body never reaches the final-value helper rejection in `normalize_expression_template_node`.
 - Observed: `render type T |value T| -> String: return [$in style: [: red]];` with no call is accepted, while `result = render("x"); ~[:[result]]` reports MOTH-SYNTAX-0022 at the helper. The same split occurs for a runtime-dependent helper: `render type T |value T, x String| -> String: return [$in style: [x]];` is accepted while unused and rejected once instantiated.
-- Investigate: validate the authored generic body once before instantiation or materialise every generic body for validation without publishing an instance. The helper shape is not type-dependent, so a pre-instantiation validation pass may suffice. Check that it does not reject generic bodies that are valid only under an instance's type arguments.
+- Recheck: a nested call receiving a bare helper also passes in an unused body and fails when rendered after instantiation. The same nested call under an absent `$supplied` guard succeeds after instantiation. A helper inside a template condition can report either `MOTH-RULE-0052` at the template or `MOTH-SYNTAX-0022` at the helper, depending on which enclosing payload first requires runtime preparation.
+- Investigate: expose the existing prepared, placed template payloads to authored generic validation before HIR handoff. Preserve absent guards, stored helpers and immediate-child composition, and retain the same diagnostic order after nested templates are normalised. This avoids materialising unused instances or guessing placement from raw TIR.
 
 ### Imported const template helper defaults lack a donor `$in` label
 
