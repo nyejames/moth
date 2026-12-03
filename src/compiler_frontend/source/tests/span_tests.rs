@@ -362,6 +362,33 @@ fn capacity_cleanup_preserves_outstanding_checkout_invariant() {
 }
 
 #[test]
+fn capacity_cleanup_does_not_discard_rejected_outstanding_checkout() {
+    let path = PathBuf::from("/project/rejected.moth");
+    let mut string_table = StringTable::new();
+    let database = SourceDatabase::build(std::iter::once(&path), &path, None, &mut string_table)
+        .expect("source identity should build");
+    let source_id = database
+        .get_by_canonical_path(&path)
+        .expect("registered source")
+        .id;
+    let mut sources = SourceDatabaseBuilder::new(database);
+    let _outstanding = sources.split().1.take_span_builder(source_id);
+
+    sources.discard_pending_span_builders_for_capacity_rejected_sources(&[source_id]);
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sources.adopt_pending_span_builders();
+    }))
+    .expect_err("a capacity rejection must not hide its outstanding producer");
+    assert_source_loading_compiler_bug(
+        panic,
+        &format!(
+            "pending span producer source {} was not retained before adoption; this is a compiler bug",
+            source_id.index()
+        ),
+    );
+}
+
+#[test]
 fn source_finalization_rejects_the_compilation_root() {
     let database = SourceDatabase::empty();
     let mut sources = SourceDatabaseBuilder::new(database);

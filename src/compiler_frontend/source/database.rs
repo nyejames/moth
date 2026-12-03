@@ -1226,7 +1226,7 @@ impl SourceDatabaseBuilder {
 
     /// Drop pending span builders for snapshots explicitly rejected by the size policy.
     ///
-    /// WHAT: removes only builders whose source identity is listed by the retention owner.
+    /// WHAT: removes returned builders whose source identity is listed by the retention owner.
     /// WHY: an authored snapshot rejected as too large is an intentional failure outcome; its
     ///      producer-local table has no owner and must not reach the loaded-source adoption
     ///      invariant. Every other pending builder represents a real ownership violation and must
@@ -1235,8 +1235,9 @@ impl SourceDatabaseBuilder {
         &mut self,
         rejected: &[SourceId],
     ) {
-        self.pending_builders
-            .retain(|source, _| !rejected.contains(source));
+        self.pending_builders.retain(|source, builder| {
+            !rejected.contains(source) || matches!(builder, PendingSpanBuilder::CheckedOut)
+        });
     }
 
     /// Move builders collected while discovery was loading selected source text into the

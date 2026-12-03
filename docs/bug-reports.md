@@ -179,13 +179,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: one authored `NeverCall` could count as inside a `$safe_math` or `$infallible` statement region for witness selection and containment but outside it for the live trap walk. Verification also matches witnesses by span.
 - Investigate: a fixture whose Never call has terminator and block spans on different sides of a region edge.
 
-### Oversized selected snapshots may reach span-builder adoption as an internal failure
-
-- Found: 2026-12 audit sweep (AUD-0061 verification lead). Unverified; needs a reproduction test.
-- Where: the project discovery-failure (`src/build_system/create_project_modules/compilation.rs:3249`) and project check-only (`:3354`) retention tails, and the package check-only tail (`:2633`).
-- Observed: the two project tails adopt pending span builders without first discarding builders for snapshots rejected as too large, and `adopt_pending_span_builders` raises `compiler_bug!` for a pending builder whose source was not retained. The package tail skips adoption when retention fails and relies on `finish` reporting "pending span builders escaped source finalization", so a size-policy rejection may surface as an infrastructure failure rather than the size diagnostic. AUD-0061-F01 files the divergent tails as redundancy.
-- Investigate: select an over-limit snapshot on each path and check the reported lane.
-
 ### Stale comments found outside audited Comments areas
 
 - Found: 2026-12 audit sweep (leads from several Redundancy and Style runs and their verifiers). Each was observed against current code unless marked.

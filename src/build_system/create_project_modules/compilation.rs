@@ -735,8 +735,7 @@ fn finalize_project_setup_failure(
     let selected_source_ids = selected_source_texts.selected_source_ids(project_sources.sources());
     let mut retain_path_fork = project_sources.sources().fork_path_interner();
     let retain_result =
-        selected_source_texts.retain_into(project_sources.sources_mut(), &mut retain_path_fork);
-    project_sources.adopt_pending_span_builders();
+        selected_source_texts.retain_and_adopt(project_sources, &mut retain_path_fork);
     let failure = match retain_result {
         Ok(()) => failure,
         Err(error) => error.admit_into_owner(Some(failure), string_table, &retain_path_fork),
@@ -2266,13 +2265,7 @@ fn finish_prepared_source_owner(
     let selected_source_ids = selected_source_texts.selected_source_ids(source_files.sources());
     let mut retain_path_fork = source_files.sources().fork_path_interner();
     let retain_result =
-        selected_source_texts.retain_into(source_files.sources_mut(), &mut retain_path_fork);
-    if retain_result.is_err() {
-        source_files.discard_pending_span_builders_for_capacity_rejected_sources(
-            selected_source_texts.capacity_rejected_source_ids(),
-        );
-    }
-    source_files.adopt_pending_span_builders();
+        selected_source_texts.retain_and_adopt(&mut source_files, &mut retain_path_fork);
     if let Err(error) = retain_result {
         let failure = error.into_failure_with_root_string_table(
             string_table,
@@ -2347,14 +2340,8 @@ fn finalize_failed_package_preparation(
     let selected_source_ids =
         package_selected_source_texts.selected_source_ids(package_sources.sources());
     let mut retain_path_fork = package_sources.sources().fork_path_interner();
-    let retain_result = package_selected_source_texts
-        .retain_into(package_sources.sources_mut(), &mut retain_path_fork);
-    if retain_result.is_err() {
-        package_sources.discard_pending_span_builders_for_capacity_rejected_sources(
-            package_selected_source_texts.capacity_rejected_source_ids(),
-        );
-    }
-    package_sources.adopt_pending_span_builders();
+    let retain_result =
+        package_selected_source_texts.retain_and_adopt(&mut package_sources, &mut retain_path_fork);
     let failure = match retain_result {
         Ok(()) => failure,
         Err(error) => error.admit_into_owner(Some(failure), string_table, &retain_path_fork),
@@ -2510,8 +2497,7 @@ pub(super) fn discover_source_package_inventories(
             package_selected_source_texts.selected_source_ids(package_sources.sources());
         let mut package_retain_path_fork = package_sources.sources().fork_path_interner();
         let package_retain_result = package_selected_source_texts
-            .retain_into(package_sources.sources_mut(), &mut package_retain_path_fork);
-        package_sources.adopt_pending_span_builders();
+            .retain_and_adopt(&mut package_sources, &mut package_retain_path_fork);
         if let Err(error) = package_retain_result {
             let failure =
                 error.admit_into_owner(package_failure, string_table, &package_retain_path_fork);
@@ -2629,10 +2615,7 @@ pub(super) fn prepare_source_package_check_only_jobs(
         inventory.selected_source_ids.extend(check_only_source_ids);
         let mut retain_path_fork = inventory.source_files.sources().fork_path_interner();
         let retain_result = selected_source_texts
-            .retain_into(inventory.source_files.sources_mut(), &mut retain_path_fork);
-        if retain_result.is_ok() {
-            inventory.source_files.adopt_pending_span_builders();
-        }
+            .retain_and_adopt(&mut inventory.source_files, &mut retain_path_fork);
         let owner = preparation_result.err();
         let owner = match retain_result {
             Ok(()) => owner,
@@ -3241,29 +3224,12 @@ pub(super) fn compile_directory_frontend_in_premerge_lane(
             Ok(schedule) => schedule,
             Err(failure) => {
                 let _ = project_source_spans;
-                let project_selected_source_ids =
-                    selected_source_texts.selected_source_ids(project_sources.sources());
-                let mut project_retain_path_fork = project_sources.sources().fork_path_interner();
-                let retain_result = selected_source_texts
-                    .retain_into(project_sources.sources_mut(), &mut project_retain_path_fork);
-                project_sources.adopt_pending_span_builders();
-                let failure = match retain_result {
-                    Ok(()) => failure,
-                    Err(error) => error.admit_into_owner(
-                        Some(failure),
-                        string_table,
-                        &project_retain_path_fork,
-                    ),
-                };
-                let failure = match finalize_schedule_source_spans(
+                let failure = finalize_project_setup_failure(
                     &mut project_sources,
-                    None,
-                    &project_selected_source_ids,
-                ) {
-                    Ok(()) => failure,
-                    Err(error) => failure.with_infrastructure_cause(error),
-                };
-                let failure = BoundaryPremergeFailure::project(vec![failure]);
+                    &mut selected_source_texts,
+                    string_table,
+                    failure,
+                );
                 return Err(finalize_remaining_source_package_inventories(
                     failure,
                     source_package_inventories,
@@ -3275,8 +3241,7 @@ pub(super) fn compile_directory_frontend_in_premerge_lane(
             selected_source_texts.selected_source_ids(project_sources.sources());
         let mut project_retain_path_fork = project_sources.sources().fork_path_interner();
         let project_retain_result = selected_source_texts
-            .retain_into(project_sources.sources_mut(), &mut project_retain_path_fork);
-        project_sources.adopt_pending_span_builders();
+            .retain_and_adopt(&mut project_sources, &mut project_retain_path_fork);
         if let Err(error) = project_retain_result {
             let failure = error.admit_into_owner(None, string_table, &project_retain_path_fork);
             let failure = match finalize_schedule_source_spans(
@@ -3347,11 +3312,8 @@ pub(super) fn compile_directory_frontend_in_premerge_lane(
         let project_check_only_source_ids =
             project_check_only_source_texts.selected_source_ids(project_sources.sources());
         let mut project_check_only_path_fork = project_sources.sources().fork_path_interner();
-        let project_check_only_retain_result = project_check_only_source_texts.retain_into(
-            project_sources.sources_mut(),
-            &mut project_check_only_path_fork,
-        );
-        project_sources.adopt_pending_span_builders();
+        let project_check_only_retain_result = project_check_only_source_texts
+            .retain_and_adopt(&mut project_sources, &mut project_check_only_path_fork);
         let mut all_project_source_ids = project_selected_source_ids;
         all_project_source_ids.extend(project_check_only_source_ids);
         let owner = project_check_only_result.err();

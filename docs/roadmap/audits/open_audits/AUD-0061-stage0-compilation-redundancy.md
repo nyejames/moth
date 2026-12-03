@@ -49,7 +49,7 @@ Context read, not audited:
 
 ### AUD-0061-F01: The selected-source retention tail is hand-written at eight sites with three divergent pending-builder policies
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - all eight retention tails and their pending-builder handling match the cited lines, only `finish_prepared_source_owner` and `finalize_failed_package_preparation` apply the capacity-rejected discard, and `:3242-3271` repeats `finalize_project_setup_failure` before `finalize_remaining_source_package_inventories`.
 
@@ -102,6 +102,23 @@ Non-authorising. Give the retain-adopt-admit-finalize transition one helper (for
 #### Linked findings
 
 F07 (the source-owner finish tail repeated after these steps).
+
+#### Resolution 2026-12-03
+
+All eight former retention sites use one retain-and-adopt operation. It
+discards returned span producers only for snapshots explicitly rejected during
+that retention call and applies ordinary adoption to the remaining producers.
+An outstanding checkout still reaches the compiler invariant. The duplicate
+project setup failure now uses its existing owner, with package cleanup in
+the same order. Each caller still controls failure admission and schedule
+finalization. F07 retains the separate source-owner finishing work.
+
+Project discovery and the project/package check-only regressions cover an
+oversized selected snapshot with a valid sibling. The check-only baselines
+raised a project compiler bug and a package infrastructure error. The
+corrected paths report the typed size diagnostic at the affected file.
+An owner test covers the outstanding checkout for the exact rejected source.
+All 700 Stage 0 tests and 73 source tests passed after independent review.
 
 ### AUD-0061-F02: The probe-only frozen-render retention tuple is threaded through report freezing and discarded by its only caller
 

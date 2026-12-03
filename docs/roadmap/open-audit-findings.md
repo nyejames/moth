@@ -374,8 +374,6 @@ None.
 - [AUD-0060-F06: Owning-function lookup is an inline linear scan repeated in six places](./audits/open_audits/AUD-0060-hir-validation-constraints-style.md#aud-0060-f06-owning-function-lookup-is-an-inline-linear-scan-repeated-in-six-places)
   - `Style` | `frontend.hir.validation_constraints`
 
-- [AUD-0061-F01: The selected-source retention tail is hand-written at eight sites with three divergent pending-builder policies](./audits/open_audits/AUD-0061-stage0-compilation-redundancy.md#aud-0061-f01-the-selected-source-retention-tail-is-hand-written-at-eight-sites-with-three-divergent-pending-builder-policies)
-  - `Redundancy` | `build.stage0.compilation`
 - [AUD-0061-F02: The probe-only frozen-render retention tuple is threaded through report freezing and discarded by its only caller](./audits/open_audits/AUD-0061-stage0-compilation-redundancy.md#aud-0061-f02-the-probe-only-frozen-render-retention-tuple-is-threaded-through-report-freezing-and-discarded-by-its-only-caller)
   - `Redundancy` | `build.stage0.compilation`
 - [AUD-0061-F03: The fixed-project-fact lane and most `EffectiveProjectFieldKind` payloads are built but never read in production](./audits/open_audits/AUD-0061-stage0-compilation-redundancy.md#aud-0061-f03-the-fixed-project-fact-lane-and-most-effectiveprojectfieldkind-payloads-are-built-but-never-read-in-production)

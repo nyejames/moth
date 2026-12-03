@@ -12,7 +12,7 @@ use crate::compiler_frontend::compiler_messages::compiler_errors::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::source::{
-    SourceCapacityError, SourceDatabase, SourceDatabaseError, SourceId,
+    SourceCapacityError, SourceDatabase, SourceDatabaseBuilder, SourceDatabaseError, SourceId,
 };
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
@@ -336,6 +336,26 @@ impl SelectedSourceTextMap {
             Some(error) => Err(error),
             None => Ok(()),
         }
+    }
+
+    /// Retain selected snapshots before adopting the span producers they own.
+    ///
+    /// A size-rejected snapshot has no loaded owner, so discard only its pending producer.
+    /// Every other pending producer must still pass the ordinary adoption invariants.
+    pub(crate) fn retain_and_adopt(
+        &mut self,
+        source_owner: &mut SourceDatabaseBuilder,
+        path_fork: &mut PathInternerFork,
+    ) -> Result<(), SourceDiscoveryError> {
+        let previous_rejections = self.capacity_rejected_source_ids.len();
+        let result = self.retain_into(source_owner.sources_mut(), path_fork);
+        if result.is_err() {
+            source_owner.discard_pending_span_builders_for_capacity_rejected_sources(
+                &self.capacity_rejected_source_ids[previous_rejections..],
+            );
+        }
+        source_owner.adopt_pending_span_builders();
+        result
     }
 
     /// Source identities explicitly rejected because their snapshot exceeded the size policy.
