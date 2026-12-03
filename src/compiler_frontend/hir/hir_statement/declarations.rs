@@ -669,7 +669,9 @@ impl<'a> HirBuilder<'a> {
         };
 
         let region_id = self.allocate_region_id();
-        self.push_region(HirRegion::lexical(region_id, None));
+        self.module
+            .regions
+            .push(HirRegion::lexical(region_id, None));
 
         let entry_block_id = self.allocate_block_id();
         let entry_block = crate::compiler_frontend::hir::blocks::HirBlock {

@@ -1114,7 +1114,9 @@ impl<'a> HirBuilder<'a> {
         parent: crate::compiler_frontend::hir::ids::RegionId,
     ) -> crate::compiler_frontend::hir::ids::RegionId {
         let region_id = self.allocate_region_id();
-        self.push_region(HirRegion::lexical(region_id, Some(parent)));
+        self.module
+            .regions
+            .push(HirRegion::lexical(region_id, Some(parent)));
         region_id
     }
 

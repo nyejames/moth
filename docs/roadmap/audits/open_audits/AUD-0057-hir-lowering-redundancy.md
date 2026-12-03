@@ -185,7 +185,9 @@ None.
 
 ### AUD-0057-F04: `HirBuilder::region_index_by_id` is write-only state
 
-- State: `candidate`
+- State: `closed`
+- Resolution: Removed the unused map and its append-only forwarding helper. All region producers append directly to the existing module vector with the same IDs, ordering and parents.
+- Remediation verification: Independent review confirmed no other callers or readers, and traced the unchanged validator and borrow consumers. Pinned formatting, `cargo check --locked -p moth` and all 437 HIR unit tests passed.
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - repository-wide search (`src`, `crates`, `xtask`, `tests`) finds `region_index_by_id` only at its declaration (`hir_builder.rs:343`), initialiser (`568`) and insert (`1050`). This is a builder index, not borrow or region analysis.
 

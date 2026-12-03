@@ -409,7 +409,10 @@ pub(crate) fn setup_builder<'a>(
     };
 
     builder.module.start_function = Some(function_id);
-    builder.push_region(HirRegion::lexical(region, None));
+    builder
+        .module
+        .regions
+        .push(HirRegion::lexical(region, None));
     builder.test_push_block(block);
     builder.test_set_current_region(region);
     builder.test_set_current_block(BlockId(0));

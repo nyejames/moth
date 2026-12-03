@@ -349,8 +349,6 @@ None.
   - `Redundancy` | `frontend.hir.lowering`
 - [AUD-0057-F03: Value-join scaffolding has parallel copies of result-local allocation and place-to-value materialisation](./audits/open_audits/AUD-0057-hir-lowering-redundancy.md#aud-0057-f03-value-join-scaffolding-has-parallel-copies-of-result-local-allocation-and-place-to-value-materialisation)
   - `Redundancy` | `frontend.hir.lowering`
-- [AUD-0057-F04: `HirBuilder::region_index_by_id` is write-only state](./audits/open_audits/AUD-0057-hir-lowering-redundancy.md#aud-0057-f04-hirbuilderregion_index_by_id-is-write-only-state)
-  - `Redundancy` | `frontend.hir.lowering`
 - [AUD-0057-F05: Pure forwarding layers and a constant-argument mapper remain in the lowering dispatch](./audits/open_audits/AUD-0057-hir-lowering-redundancy.md#aud-0057-f05-pure-forwarding-layers-and-a-constant-argument-mapper-remain-in-the-lowering-dispatch)
   - `Redundancy` | `frontend.hir.lowering`
 - [AUD-0057-F06: Nominal struct and choice ID resolution by type is implemented three times each, and the generic registrars carry unused parameters](./audits/open_audits/AUD-0057-hir-lowering-redundancy.md#aud-0057-f06-nominal-struct-and-choice-id-resolution-by-type-is-implemented-three-times-each-and-the-generic-registrars-carry-unused-parameters)
