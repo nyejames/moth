@@ -72,7 +72,6 @@ pub fn register_core_collections_package(registry: &mut ExternalPackageRegistry)
                     js: Some(ExternalJsLowering::RuntimeFunction(
                         COLLECTION_GET_HOST_NAME.to_owned(),
                     )),
-                    wasm: None,
                 },
             },
         ),
@@ -95,7 +94,6 @@ pub fn register_core_collections_package(registry: &mut ExternalPackageRegistry)
                     js: Some(ExternalJsLowering::RuntimeFunction(
                         COLLECTION_SET_HOST_NAME.to_owned(),
                     )),
-                    wasm: None,
                 },
             },
         ),
@@ -117,7 +115,6 @@ pub fn register_core_collections_package(registry: &mut ExternalPackageRegistry)
                     js: Some(ExternalJsLowering::RuntimeFunction(
                         COLLECTION_PUSH_GROWABLE_HOST_NAME.to_owned(),
                     )),
-                    wasm: None,
                 },
             },
         ),
@@ -139,7 +136,6 @@ pub fn register_core_collections_package(registry: &mut ExternalPackageRegistry)
                     js: Some(ExternalJsLowering::RuntimeFunction(
                         COLLECTION_PUSH_FIXED_HOST_NAME.to_owned(),
                     )),
-                    wasm: None,
                 },
             },
         ),
@@ -161,7 +157,6 @@ pub fn register_core_collections_package(registry: &mut ExternalPackageRegistry)
                     js: Some(ExternalJsLowering::RuntimeFunction(
                         COLLECTION_REMOVE_HOST_NAME.to_owned(),
                     )),
-                    wasm: None,
                 },
             },
         ),
@@ -183,7 +178,6 @@ pub fn register_core_collections_package(registry: &mut ExternalPackageRegistry)
                     js: Some(ExternalJsLowering::RuntimeFunction(
                         COLLECTION_LENGTH_HOST_NAME.to_owned(),
                     )),
-                    wasm: None,
                 },
             },
         ),

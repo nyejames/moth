@@ -92,13 +92,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: ordinary relational patterns take the dispatcher. Both paths use the same condition lowerer, and the ordinary `match_relational_int` integration case passes.
 - Investigate: measure comparable acyclic numeric matches before changing dispatch strategy. Preserve comparison types, guard ordering and fallthrough.
 
-### `ExternalWasmLowering` is never constructed
-
-- Found: 2026-12 audit sweep (AUD-0033 lead; linked to AUD-0033-F03).
-- Where: `src/compiler_frontend/external_packages/definitions.rs:82-86` and the Wasm arm of `has_backend_lowering` in `src/backends/external_package_validation.rs:74-76`.
-- Observed: no external function sets `lowerings.wasm`, so Wasm external-package validation rejects every reachable external call and the enum is a placeholder.
-- Investigate: remove the enum with AUD-0033-F03 or keep it explicitly for phase 8 of the queued HTML/Wasm plan.
-
 ### Dev event stream allows cross-origin reads
 
 - Found: AUD-0039 follow-up. Existing browser-client requirement is unverified.

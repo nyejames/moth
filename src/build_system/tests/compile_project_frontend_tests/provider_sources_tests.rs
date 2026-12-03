@@ -397,7 +397,6 @@ fn register_dummy_draw_function_with_js_lowering(
                 numeric_contract: ExternalNumericContract::Unknown,
                 lowerings: ExternalFunctionLowerings {
                     js: Some(ExternalJsLowering::RuntimeFunction("draw".to_owned())),
-                    wasm: None,
                 },
             },
         )

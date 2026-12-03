@@ -45,7 +45,6 @@ fn parsed_fixed_scalar_functions_register_canonical_parameter_and_result_types()
             assert_eq!(function.parameters[0].language_type, fixed);
             assert_eq!(returns.success[0].value_type, fixed);
             assert_eq!(returns.error.is_some(), !error_slot.is_empty());
-            assert!(function.lowerings.wasm.is_none());
             let mut environment = TypeEnvironment::new();
             assert_eq!(
                 fixed.to_parameter_type_id(&mut environment),

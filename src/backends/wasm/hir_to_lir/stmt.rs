@@ -2,7 +2,7 @@
 
 use crate::backends::wasm::hir_to_lir::context::{WasmFunctionLoweringContext, lower_type_to_abi};
 use crate::backends::wasm::hir_to_lir::expr::{expression_type, lower_expression};
-use crate::backends::wasm::hir_to_lir::imports::resolve_host_call_import;
+use crate::backends::wasm::hir_to_lir::imports::unsupported_external_call;
 use crate::backends::wasm::lir::instructions::{
     IntegerCheckMode, WasmCalleeRef, WasmCheckedIntegerOperation, WasmFastIntegerOperation,
     WasmIntegerOperationKind, WasmIntegerPowerScratch, WasmIntegerRangeCandidate,
@@ -230,10 +230,8 @@ pub(crate) fn lower_call_callee(
             CompilerStage::BackendLowering,
             "Wasm lowering received unresolved generated function target {identity:?}"
         ),
-        CallTarget::External(_) => {
-            // Host calls lower to deterministic import ids.
-            let import_id = resolve_host_call_import(context.module_context, target)?;
-            WasmCalleeRef::Import(import_id)
+        CallTarget::External(id) => {
+            return Err(unsupported_external_call(context.module_context, *id));
         }
     })
 }

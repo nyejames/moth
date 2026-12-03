@@ -71,9 +71,7 @@ fn has_backend_lowering(
                         | crate::compiler_frontend::external_packages::ExternalJsLowering::ExternalModuleExport { .. }
                 )
             }),
-        BackendTarget::Wasm => registry
-            .get_function_by_id(id)
-            .is_some_and(|def| def.lowerings.wasm.is_some()),
+        BackendTarget::Wasm => false,
     }
 }
 

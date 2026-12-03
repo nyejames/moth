@@ -135,7 +135,7 @@ AUD-0033-F08 (the target-block scan is one of three block lookups).
 
 ### AUD-0033-F03: External host-call lowering is an always-failing stub path
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed with correction - two unit tests (not one) observe the failure (`lowering_tests.rs:2913` and `:3427`); `ExternalWasmLowering::HostFunction` is never constructed, `WasmHostFunction` has only `AssertionFailed`, and the HTML builder is the sole Wasm lowering path after `validate_hir_external_package_support`.
 
@@ -174,6 +174,10 @@ External-package validation tests and HTML-Wasm cases that call a foreign functi
 #### Linked findings
 
 None.
+
+#### Resolution 2026-12-03
+
+Removed the unused Wasm lowering slot and its registration fields. The normal Wasm project validator still produces MOTH-RULE-0058 for reachable external calls. Direct LIR lowering still rejects unsupported imports through its typed internal lane, and the compiler-owned assertion import remains available.
 
 ### AUD-0033-F04: Result-local resolution and carrier checks are repeated across statement lowering
 

@@ -39,8 +39,6 @@ None.
   - `Redundancy` | `backends.wasm.hir_to_lir`
 - [AUD-0033-F02: Jump-argument transfer re-validates HIR jump-edge invariants](./audits/open_audits/AUD-0033-wasm-hir-to-lir-redundancy.md#aud-0033-f02-jump-argument-transfer-re-validates-hir-jump-edge-invariants)
   - `Redundancy` | `backends.wasm.hir_to_lir`
-- [AUD-0033-F03: External host-call lowering is an always-failing stub path](./audits/open_audits/AUD-0033-wasm-hir-to-lir-redundancy.md#aud-0033-f03-external-host-call-lowering-is-an-always-failing-stub-path)
-  - `Redundancy` | `backends.wasm.hir_to_lir`
 - [AUD-0033-F04: Result-local resolution and carrier checks are repeated across statement lowering](./audits/open_audits/AUD-0033-wasm-hir-to-lir-redundancy.md#aud-0033-f04-result-local-resolution-and-carrier-checks-are-repeated-across-statement-lowering)
   - `Redundancy` | `backends.wasm.hir_to_lir`
 - [AUD-0033-F05: Binary-float precision-to-carrier mapping is restated per call site](./audits/open_audits/AUD-0033-wasm-hir-to-lir-redundancy.md#aud-0033-f05-binary-float-precision-to-carrier-mapping-is-restated-per-call-site)

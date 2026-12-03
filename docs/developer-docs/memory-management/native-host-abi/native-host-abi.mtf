@@ -296,7 +296,7 @@ The Wasm producer must deliver these before any native host call executes:
 
 1. A `ValidatedMemoryPlan` producer for the boundary's string, frame and scope allocations.
 2. Registry validation of the restricted host profile, including the V1 support table above and the package-path `#` rule.
-3. Host-import lowering from canonical binding identity to the import names above. This replaces the unused `ExternalWasmLowering::HostFunction` placeholder.
+3. Host-import lowering from canonical binding identity to the import names above.
 4. Fallible-call lowering through `out_frame` and `status`, plus builtin `Error` value lowering.
 5. `i64` resource-token carriage, replacing today's `i32` handle comment on `ExternalAbiType::Handle`.
 6. The `staged_text_take` import and the call-scope helper exports.
