@@ -256,7 +256,9 @@ AUD-0041-F02.
 
 ### AUD-0041-F06: Thin twins and forwarders in config value validation
 
-- State: `candidate`
+- State: `closed`
+- Resolution: Removed the spanless validation and shape-reporting forwarders. Callers now supply their authored span or explicitly pass no span, and call the typed config diagnostic constructor directly.
+- Remediation verification: Independent review confirmed authored and default span handling, recursive policy and the typed diagnostic payloads. Pinned formatting, 62 project-config Rust tests, 69 config integration executions, the exact config-output diagnostic aggregation case and the documentation release build (95 files) passed.
 - Kind: `Redundancy`
 - Verification: confirmed with correction (2026-12, independent verifier) - `validate_value`, `push_shape_failure` and `config_diagnostic` forward as described; corrected the doc attribution, since the "span-aware twin" wording is on `push_spanned_shape_failure` (`validation.rs:699`), not on `push_shape_failure`.
 

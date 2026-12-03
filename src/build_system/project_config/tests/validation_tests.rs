@@ -179,12 +179,19 @@ fn validate_field(
         errors: &mut errors,
     };
 
-    let validated = match validate_value(&view, &mut diagnostics, None, &field.shape, field, value)
-    {
+    let validated = match validate_value(
+        &view,
+        &mut diagnostics,
+        None,
+        &field.shape,
+        field,
+        value,
+        None,
+    ) {
         ValueCheck::Valid(validated) => Some(validated),
 
         ValueCheck::Mismatch => {
-            super::push_shape_failure(&mut diagnostics, None, &field.shape, field);
+            super::push_shape_failure(&mut diagnostics, None, &field.shape, field, None);
             None
         }
 

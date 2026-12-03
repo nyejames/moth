@@ -26,7 +26,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::invalid_config_reason;
 use crate::compiler_frontend::compiler_messages::{InvalidConfigReason, InvalidOutputFolderReason};
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplate, PublicConstTemplateKind,
@@ -122,7 +122,7 @@ pub(super) fn validate_and_apply_config_declarations(
 
     for section in config_schemas.project_sections() {
         if section.required && !authored_sections.contains(section.name.as_ref()) {
-            errors.push(config_diagnostic(
+            errors.push(invalid_config_reason(
                 None,
                 InvalidConfigReason::MissingActiveBuilderSection {
                     section: diagnostic_strings.intern(section.name.as_ref()),
@@ -144,7 +144,7 @@ pub(super) fn validate_and_apply_config_declarations(
                     &mut errors,
                 );
             } else {
-                errors.push(config_diagnostic(
+                errors.push(invalid_config_reason(
                     Some(declaration.name),
                     InvalidConfigReason::InvalidConfigValueShape {
                         expected: diagnostic_strings.intern("a record value"),
@@ -175,7 +175,7 @@ pub(super) fn validate_and_apply_config_declarations(
                     return Err(ConfigApplyError::Compiler(error));
                 }
             } else {
-                errors.push(config_diagnostic(
+                errors.push(invalid_config_reason(
                     Some(declaration.name),
                     InvalidConfigReason::InvalidConfigValueShape {
                         expected: diagnostic_strings.intern("a record value"),
@@ -406,7 +406,7 @@ fn assign_project_name(
     diagnostic_strings: &mut DiagnosticStringBuilder<'_>,
 ) -> Result<(), DiagnosticDraft> {
     if value.is_empty() || !is_identifier(&value) {
-        return Err(config_diagnostic(
+        return Err(invalid_config_reason(
             Some(diagnostic_strings.intern("name")),
             InvalidConfigReason::InvalidProjectSettingValue {
                 value: diagnostic_strings.intern(&value),
@@ -651,20 +651,15 @@ enum ValueCheck {
     Reported,
 }
 
-/// Push one shape-failure diagnostic underlining the authored field's exact span.
-///
-/// The span-aware twin of [`push_shape_failure`]: the recursive record walk calls it with the
-/// authored field's retained span so mismatch and domain diagnostics underline the authored
-/// field instead of falling back to the declaration span. Schema defaults keep the plain
-/// helper because they own no authored span.
-fn push_spanned_shape_failure(
+/// Report a shape failure at the authored field, falling back to the enclosing declaration.
+fn push_shape_failure(
     diagnostics: &mut ValueDiagnosticContext<'_, '_>,
     key: Option<StringId>,
     shape: &ConfigFieldShape,
     field: &ConfigSchemaField,
     field_span: Option<SourceSpan>,
 ) {
-    diagnostics.errors.push(config_diagnostic(
+    diagnostics.errors.push(invalid_config_reason(
         key,
         shape_failure_reason(shape, field, diagnostics.string_table),
         field_span.or(diagnostics.span),
@@ -674,25 +669,10 @@ fn push_spanned_shape_failure(
 /// Validate one folded value against one field shape and extract its validated value.
 ///
 /// Shape mismatches and closed-domain violations return [`ValueCheck::Mismatch`] so the caller
-/// reports the owning field's reason; nested record policy failures push their diagnostics
-/// directly and return [`ValueCheck::Reported`]. Schema defaults and generated values have no
-/// authored span.
+/// reports the owning field's reason. Nested record policy failures report their diagnostics
+/// directly and return [`ValueCheck::Reported`]. Defaults and nested collection elements have
+/// no separate authored span.
 fn validate_value(
-    view: &ConfigSchemaView<'_, '_>,
-    diagnostics: &mut ValueDiagnosticContext<'_, '_>,
-    key: Option<StringId>,
-    shape: &ConfigFieldShape,
-    field: &ConfigSchemaField,
-    value: &PublicFoldedValue,
-) -> ValueCheck {
-    validate_value_with_span(view, diagnostics, key, shape, field, value, None)
-}
-
-/// Span-aware core of [`validate_value`].
-///
-/// `field_span` is the authored field's retained span when the caller owns one; schema
-/// defaults and nested collection elements pass `None` so no diagnostic gains fake provenance.
-fn validate_value_with_span(
     view: &ConfigSchemaView<'_, '_>,
     diagnostics: &mut ValueDiagnosticContext<'_, '_>,
     key: Option<StringId>,
@@ -741,11 +721,11 @@ fn validate_value_with_span(
             PublicFoldedValue::OptionNone => ValueCheck::Valid(ValidatedConfigValue::OptionNone),
 
             PublicFoldedValue::OptionSome(present) => {
-                validate_value_with_span(view, diagnostics, key, inner, field, present, field_span)
+                validate_value(view, diagnostics, key, inner, field, present, field_span)
             }
 
             // A bare value is accepted as a present optional.
-            _ => validate_value_with_span(view, diagnostics, key, inner, field, value, field_span),
+            _ => validate_value(view, diagnostics, key, inner, field, value, field_span),
         },
     }
 }
@@ -807,7 +787,7 @@ fn validate_collection(
 
     let mut values = Vec::with_capacity(elements.len());
     for element_value in elements {
-        match validate_value_with_span(
+        match validate_value(
             view,
             diagnostics,
             key,
@@ -818,7 +798,7 @@ fn validate_collection(
         ) {
             ValueCheck::Valid(validated) => values.push(validated),
             ValueCheck::Mismatch => {
-                push_spanned_shape_failure(diagnostics, key, element_shape, field, field_span);
+                push_shape_failure(diagnostics, key, element_shape, field, field_span);
                 return ValueCheck::Reported;
             }
 
@@ -868,7 +848,7 @@ fn validate_record_fields(
                     &authored_field.value,
                     &authored_field.type_identity,
                 ) {
-                    validate_value_with_span(
+                    validate_value(
                         view,
                         diagnostics,
                         Some(field_key),
@@ -892,7 +872,7 @@ fn validate_record_fields(
 
                     ValueCheck::Mismatch => {
                         failed = true;
-                        push_spanned_shape_failure(
+                        push_shape_failure(
                             diagnostics,
                             Some(field_key),
                             &field.shape,
@@ -911,7 +891,7 @@ fn validate_record_fields(
                     // have a schema-backed destination for application.
                     if !is_supported_open_field(&authored_field.value) {
                         failed = true;
-                        diagnostics.errors.push(config_diagnostic(
+                        diagnostics.errors.push(invalid_config_reason(
                             None,
                             InvalidConfigReason::InvalidConfigValueShape {
                                 expected: diagnostics.string_table.intern(
@@ -925,7 +905,7 @@ fn validate_record_fields(
 
                 UnknownFieldPolicy::Reject => {
                     failed = true;
-                    diagnostics.errors.push(config_diagnostic(
+                    diagnostics.errors.push(invalid_config_reason(
                         None,
                         InvalidConfigReason::UnknownRecordField {
                             record: record_name,
@@ -950,7 +930,7 @@ fn validate_record_fields(
 
         if field.required {
             failed = true;
-            diagnostics.errors.push(config_diagnostic(
+            diagnostics.errors.push(invalid_config_reason(
                 None,
                 InvalidConfigReason::MissingRequiredRecordField {
                     record: record_name,
@@ -997,6 +977,7 @@ fn validate_field_default(
         &field.shape,
         field,
         default,
+        None,
     ) {
         ValueCheck::Valid(value) => Some(ValidatedRecordField {
             name: field.name.to_string(),
@@ -1005,25 +986,12 @@ fn validate_field_default(
         }),
 
         ValueCheck::Mismatch => {
-            push_shape_failure(diagnostics, Some(field_key), &field.shape, field);
+            push_shape_failure(diagnostics, Some(field_key), &field.shape, field, None);
             None
         }
 
         ValueCheck::Reported => None,
     }
-}
-
-fn push_shape_failure(
-    diagnostics: &mut ValueDiagnosticContext<'_, '_>,
-    key: Option<StringId>,
-    shape: &ConfigFieldShape,
-    field: &ConfigSchemaField,
-) {
-    diagnostics.errors.push(config_diagnostic(
-        key,
-        shape_failure_reason(shape, field, diagnostics.string_table),
-        diagnostics.span,
-    ));
 }
 
 fn string_in_closed_domain(text: &str, allowed_strings: Option<&'static [&'static str]>) -> bool {
@@ -1177,7 +1145,7 @@ fn validate_positive_const_limit(
     let value = config_i32_scalar(value);
     if value <= 0 || value > maximum {
         let expected = format!("a positive integer no greater than {maximum}");
-        return Err(config_diagnostic(
+        return Err(invalid_config_reason(
             Some(diagnostic_strings.intern(key)),
             InvalidConfigReason::InvalidProjectSettingValue {
                 value: diagnostic_strings.intern(&value.to_string()),
@@ -1197,7 +1165,7 @@ fn validate_template_const_loop_iteration_limit(
     // The project schema guarantees an exact I32 before applying the resource bound.
     let value = config_i32_scalar(value);
     if value <= 0 {
-        return Err(vec![config_diagnostic(
+        return Err(vec![invalid_config_reason(
             Some(diagnostic_strings.intern(TEMPLATE_CONST_LOOP_ITERATION_LIMIT_KEY)),
             InvalidConfigReason::InvalidProjectSettingValue {
                 value: diagnostic_strings.intern(&value.to_string()),
@@ -1210,7 +1178,7 @@ fn validate_template_const_loop_iteration_limit(
     // The positive I32 setting becomes a physical loop budget only after schema validation.
     let limit = usize::try_from(value).unwrap_or(usize::MAX);
     if limit > MAX_TEMPLATE_CONST_LOOP_ITERATIONS {
-        return Err(vec![config_diagnostic(
+        return Err(vec![invalid_config_reason(
             Some(diagnostic_strings.intern(TEMPLATE_CONST_LOOP_ITERATION_LIMIT_KEY)),
             InvalidConfigReason::InvalidProjectSettingValue {
                 value: diagnostic_strings.intern(&value.to_string()),
@@ -1237,7 +1205,7 @@ fn validate_diagnostic_error_limit(
     let value = config_i32_scalar(value);
 
     let Some(limit) = u32::try_from(value).ok().and_then(NonZeroU32::new) else {
-        return Err(config_diagnostic(
+        return Err(invalid_config_reason(
             Some(diagnostic_strings.intern(key)),
             InvalidConfigReason::InvalidProjectSettingValue {
                 value: diagnostic_strings.intern(&value.to_string()),
@@ -1248,14 +1216,6 @@ fn validate_diagnostic_error_limit(
     };
 
     Ok(limit)
-}
-
-fn config_diagnostic(
-    key: Option<StringId>,
-    reason: InvalidConfigReason,
-    span: Option<SourceSpan>,
-) -> DiagnosticDraft {
-    project_config::invalid_config_reason(key, reason, span)
 }
 
 /// Apply builder schema defaults when no `@config.moth` source exists.
@@ -1276,7 +1236,7 @@ pub(super) fn apply_defaults_without_config(
 
     for section in config_schemas.project_sections() {
         if section.required {
-            errors.push(config_diagnostic(
+            errors.push(invalid_config_reason(
                 None,
                 InvalidConfigReason::MissingActiveBuilderSection {
                     section: diagnostic_strings.intern(section.name.as_ref()),
@@ -1469,7 +1429,7 @@ fn validate_output_folders_distinct(
         .is_some_and(|(dev_root, release_root)| dev_root == release_root);
 
     if dev_identity == release_identity || canonical_roots_match {
-        let mut diagnostic = project_config::invalid_config_reason(
+        let mut diagnostic = invalid_config_reason(
             Some(diagnostic_strings.intern(dev_setting.key)),
             InvalidConfigReason::OutputFoldersNotDistinct {
                 dev_folder: diagnostic_strings.intern(dev_setting.folder_spelling),
@@ -1491,7 +1451,7 @@ fn output_folder_diagnostic(
     span: Option<SourceSpan>,
     diagnostic_strings: &mut DiagnosticStringBuilder<'_>,
 ) -> DiagnosticDraft {
-    project_config::invalid_config_reason(
+    invalid_config_reason(
         Some(diagnostic_strings.intern(key)),
         InvalidConfigReason::InvalidOutputFolder { folder, reason },
         span,
