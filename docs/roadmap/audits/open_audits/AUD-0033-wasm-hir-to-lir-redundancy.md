@@ -308,7 +308,7 @@ AUD-0033-F04.
 
 ### AUD-0033-F07: The expression move hint has no consumer
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `prefer_move` is set true only for `Load`, read only by `lower_assignment`, and emission handles `Copy` and `Move` identically (`emit/instructions.rs:74`); no other LIR consumer matches `Move`.
 
@@ -345,6 +345,10 @@ Wasm lowering and emit unit tests, HTML-Wasm lane.
 #### Linked findings
 
 None.
+
+#### Resolution 2026-12-03
+
+Expression lowering returns its local ID. Local transfers use the same LIR operation and emit the same instructions. The folded fixed-to-growable collection cast still returns the existing handle after explicit HIR shape and target validation. Independent review and 72 Wasm Rust tests passed. Five HTML-Wasm CLI cases passed and three release output directories matched the pre-change baseline byte for byte.
 
 ### AUD-0033-F08: HIR block and local-type lookups are reimplemented and repeated
 

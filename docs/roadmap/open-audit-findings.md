@@ -53,8 +53,6 @@ None.
   - `Redundancy` | `backends.wasm.hir_to_lir`
 - [AUD-0033-F06: Function lowering context keeps parallel copies of block and local facts](./audits/open_audits/AUD-0033-wasm-hir-to-lir-redundancy.md#aud-0033-f06-function-lowering-context-keeps-parallel-copies-of-block-and-local-facts)
   - `Redundancy` | `backends.wasm.hir_to_lir`
-- [AUD-0033-F07: The expression move hint has no consumer](./audits/open_audits/AUD-0033-wasm-hir-to-lir-redundancy.md#aud-0033-f07-the-expression-move-hint-has-no-consumer)
-  - `Redundancy` | `backends.wasm.hir_to_lir`
 - [AUD-0033-F08: HIR block and local-type lookups are reimplemented and repeated](./audits/open_audits/AUD-0033-wasm-hir-to-lir-redundancy.md#aud-0033-f08-hir-block-and-local-type-lookups-are-reimplemented-and-repeated)
   - `Redundancy` | `backends.wasm.hir_to_lir`
 - [AUD-0033-F09: The empty String collection capability predicate is restated in lowering](./audits/open_audits/AUD-0033-wasm-hir-to-lir-redundancy.md#aud-0033-f09-the-empty-string-collection-capability-predicate-is-restated-in-lowering)
@@ -84,8 +82,6 @@ None.
 - [AUD-0035-F06: `WasmMemoryPlan` and `HeapBaseStrategy` are constant configuration](./audits/open_audits/AUD-0035-wasm-lir-emission-redundancy.md#aud-0035-f06-wasmmemoryplan-and-heapbasestrategy-are-constant-configuration)
   - `Redundancy` | `backends.wasm.lir_emission`
 - [AUD-0035-F07: Helper function-index resolution is implemented four ways](./audits/open_audits/AUD-0035-wasm-lir-emission-redundancy.md#aud-0035-f07-helper-function-index-resolution-is-implemented-four-ways)
-  - `Redundancy` | `backends.wasm.lir_emission`
-- [AUD-0035-F08: The LIR `Copy`/`Move` distinction has no consumer](./audits/open_audits/AUD-0035-wasm-lir-emission-redundancy.md#aud-0035-f08-the-lir-copymove-distinction-has-no-consumer)
   - `Redundancy` | `backends.wasm.lir_emission`
 
 - [AUD-0036-F01: Request, result and emit docs describe consumers and gating that do not exist](./audits/open_audits/AUD-0036-wasm-lir-emission-comments.md#aud-0036-f01-request-result-and-emit-docs-describe-consumers-and-gating-that-do-not-exist)

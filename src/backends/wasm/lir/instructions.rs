@@ -277,12 +277,8 @@ pub(crate) enum WasmLirStmt {
         dst: WasmLirLocalId,
         value: u32,
     },
-    /// Explicit copy/move separation keeps ownership-optimization intent visible.
+    /// Transfer a value between Wasm locals.
     Copy {
-        dst: WasmLirLocalId,
-        src: WasmLirLocalId,
-    },
-    Move {
         dst: WasmLirLocalId,
         src: WasmLirLocalId,
     },

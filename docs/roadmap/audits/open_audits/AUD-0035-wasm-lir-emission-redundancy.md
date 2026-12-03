@@ -333,7 +333,7 @@ AUD-0035-F03.
 
 ### AUD-0035-F08: The LIR `Copy`/`Move` distinction has no consumer
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `Copy` and `Move` share one emitter arm (`emit/instructions.rs:74-79`), no other LIR consumer distinguishes them, and the only producer is the `prefer_move` hint from AUD-0033-F07; the LIR variant has a separate owner, so the cross-linked fix is appropriate.
 
@@ -371,6 +371,10 @@ Targeted `backends::wasm` lowering and emit tests.
 #### Linked findings
 
 AUD-0033-F07 (producer hint, fix together). AUD-0035-F05 (same reserved-ownership pattern).
+
+#### Resolution 2026-12-03
+
+The LIR uses Copy for this local transfer and retains the emitter test for the same source and destination. The release output comparison, 72 backend tests and five HTML-Wasm CLI cases passed. Interior ownership facts and drop handling retain their existing owners.
 
 ## Checked and clean
 

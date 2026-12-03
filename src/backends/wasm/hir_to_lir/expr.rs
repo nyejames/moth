@@ -24,25 +24,15 @@ use crate::compiler_frontend::hir::places::HirPlace;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarClass};
 use moth_lexical::numeric::precision::BinaryFloatPrecision;
 
-/// Result of lowering a single HIR expression into LIR statements and a destination local.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ExprLoweringOutput {
-    /// Local containing the lowered expression value/handle.
-    pub value: WasmLirLocalId,
-    /// Advisory move hint for assignment/call-site lowering.
-    /// WHY: LIR keeps move/copy distinct so ownership-aware lowering can evolve independently.
-    pub prefer_move: bool,
-}
-
 pub(crate) fn lower_expression(
     context: &mut WasmFunctionLoweringContext<'_, '_>,
     expression_id: HirValueId,
     statements: &mut Vec<WasmLirStmt>,
-) -> Result<ExprLoweringOutput, InfrastructureFailure> {
+) -> Result<WasmLirLocalId, InfrastructureFailure> {
     let hir = context.module_context.hir_module;
     let expression = hir.expressions.expression(expression_id);
-    // This matcher is intentionally partial while Wasm support is experimental. Unsupported HIR
-    // expression kinds return structured LIR transformation errors instead of panicking.
+    // Target validation rejects unsupported reachable expression shapes before this lowering;
+    // reaching a rejected shape here is a compiler invariant failure.
     match &expression.kind {
         HirExpressionKind::FixedScalar(value) => {
             let scalar = value.scalar();
@@ -123,10 +113,7 @@ pub(crate) fn lower_expression(
                     });
                 }
             }
-            Ok(ExprLoweringOutput {
-                value: dst,
-                prefer_move: false,
-            })
+            Ok(dst)
         }
         HirExpressionKind::VariantConstruct {
             carrier,
@@ -151,10 +138,7 @@ pub(crate) fn lower_expression(
                         dst,
                         value: *variant_index as i64,
                     });
-                    Ok(ExprLoweringOutput {
-                        value: dst,
-                        prefer_move: false,
-                    })
+                    Ok(dst)
                 }
             }
         }
@@ -168,10 +152,7 @@ pub(crate) fn lower_expression(
                 dst,
                 value: if *value { 1 } else { 0 },
             });
-            Ok(ExprLoweringOutput {
-                value: dst,
-                prefer_move: false,
-            })
+            Ok(dst)
         }
         HirExpressionKind::Char(value) => {
             let dst = context.alloc_temp(WasmAbiType::I32);
@@ -179,10 +160,7 @@ pub(crate) fn lower_expression(
                 dst,
                 value: *value as i32,
             });
-            Ok(ExprLoweringOutput {
-                value: dst,
-                prefer_move: false,
-            })
+            Ok(dst)
         }
         HirExpressionKind::StringLiteral(value) => {
             // String literal lowering goes through runtime buffer ops so the same model can be
@@ -205,17 +183,11 @@ pub(crate) fn lower_expression(
         }
         HirExpressionKind::Load(place) => {
             let local = lower_place_local(context, *place)?;
-            Ok(ExprLoweringOutput {
-                value: local,
-                prefer_move: true,
-            })
+            Ok(local)
         }
         HirExpressionKind::Copy(place) => {
             let local = lower_place_local(context, *place)?;
-            Ok(ExprLoweringOutput {
-                value: local,
-                prefer_move: false,
-            })
+            Ok(local)
         }
         HirExpressionKind::BinOp { left, op, right } => {
             lower_binary_expression(context, expression_id, *left, *op, *right, statements)
@@ -231,10 +203,7 @@ pub(crate) fn lower_expression(
                 let dst =
                     context.alloc_local(None, WasmAbiType::Handle, WasmLocalRole::ValueHandle);
                 statements.push(WasmLirStmt::VecNew { dst });
-                return Ok(ExprLoweringOutput {
-                    value: dst,
-                    prefer_move: false,
-                });
+                return Ok(dst);
             }
 
             // Unreachable: `validate_wasm_unsupported_shapes` rejects reachable non-empty
@@ -318,7 +287,7 @@ fn lower_infallible_numeric_conversion(
     source_expression: HirValueId,
     target_expression: HirValueId,
     statements: &mut Vec<WasmLirStmt>,
-) -> Result<ExprLoweringOutput, InfrastructureFailure> {
+) -> Result<WasmLirLocalId, InfrastructureFailure> {
     if matches!(source_domain, NumericScalar::Number(_))
         || matches!(target_domain, NumericScalar::Number(_))
     {
@@ -346,10 +315,7 @@ fn lower_infallible_numeric_conversion(
     let target_abi = expression_abi(context, target_expression);
     if source_abi == target_abi {
         let source_value = lower_expression(context, source_expression, statements)?;
-        return Ok(ExprLoweringOutput {
-            value: source_value.value,
-            prefer_move: false,
-        });
+        return Ok(source_value);
     }
 
     if source_domain.is_integer() && target_domain.is_integer() {
@@ -363,13 +329,10 @@ fn lower_infallible_numeric_conversion(
             let dst = context.alloc_temp(WasmAbiType::I64);
             statements.push(WasmLirStmt::IntegerExtend {
                 dst,
-                source: source_value.value,
+                source: source_value,
                 source_signed: source_minimum < 0,
             });
-            return Ok(ExprLoweringOutput {
-                value: dst,
-                prefer_move: false,
-            });
+            return Ok(dst);
         }
     }
 
@@ -392,7 +355,7 @@ fn lower_infallible_numeric_conversion(
             let float_value = context.alloc_temp(target_abi);
             statements.push(WasmLirStmt::IntegerToFloat {
                 dst: float_value,
-                source: source_value.value,
+                source: source_value,
                 source_signed: source_minimum < 0,
             });
 
@@ -402,16 +365,10 @@ fn lower_infallible_numeric_conversion(
                     dst,
                     source: float_value,
                 });
-                return Ok(ExprLoweringOutput {
-                    value: dst,
-                    prefer_move: false,
-                });
+                return Ok(dst);
             }
 
-            return Ok(ExprLoweringOutput {
-                value: float_value,
-                prefer_move: false,
-            });
+            return Ok(float_value);
         }
     }
 
@@ -428,12 +385,9 @@ fn lower_infallible_numeric_conversion(
         let dst = context.alloc_temp(WasmAbiType::F64);
         statements.push(WasmLirStmt::FloatExtend {
             dst,
-            source: source_value.value,
+            source: source_value,
         });
-        return Ok(ExprLoweringOutput {
-            value: dst,
-            prefer_move: false,
-        });
+        return Ok(dst);
     }
 
     Err(InfrastructureFailure::lir_transformation(format!(
@@ -447,7 +401,7 @@ fn lower_infallible_numeric_to_string(
     source_expression: HirValueId,
     target_expression: HirValueId,
     statements: &mut Vec<WasmLirStmt>,
-) -> Result<ExprLoweringOutput, InfrastructureFailure> {
+) -> Result<WasmLirLocalId, InfrastructureFailure> {
     if matches!(source_domain, NumericScalar::Number(_)) {
         crate::compiler_bug!(
             CompilerStage::BackendLowering,
@@ -495,7 +449,7 @@ fn lower_infallible_numeric_to_string(
 
     // Evaluate a cast source once; the LIR carries its canonical domain precision separately.
     let source_value = lower_expression(context, source_expression, statements)?;
-    if context.local_type_by_id.get(&source_value.value).copied() != Some(source_abi) {
+    if context.local_type_by_id.get(&source_value).copied() != Some(source_abi) {
         return Err(InfrastructureFailure::lir_transformation(format!(
             "Wasm NumericToString source lowered to an unexpected carrier for {source_domain}"
         )));
@@ -504,25 +458,22 @@ fn lower_infallible_numeric_to_string(
     let statement = if let Some(precision) = float_precision {
         WasmLirStmt::StringFromFloat {
             dst,
-            value: source_value.value,
+            value: source_value,
             precision,
         }
     } else if matches!(source_minimum, Some(minimum) if minimum < 0) {
         WasmLirStmt::StringFromI64 {
             dst,
-            value: source_value.value,
+            value: source_value,
         }
     } else {
         WasmLirStmt::StringFromU64 {
             dst,
-            value: source_value.value,
+            value: source_value,
         }
     };
     statements.push(statement);
-    Ok(ExprLoweringOutput {
-        value: dst,
-        prefer_move: false,
-    })
+    Ok(dst)
 }
 
 fn lower_infallible_byte_conversion(
@@ -532,7 +483,7 @@ fn lower_infallible_byte_conversion(
     source_expression: HirValueId,
     target_expression: HirValueId,
     statements: &mut Vec<WasmLirStmt>,
-) -> Result<ExprLoweringOutput, InfrastructureFailure> {
+) -> Result<WasmLirLocalId, InfrastructureFailure> {
     if expression_type(context, source_expression) != builtin_type_ids::fixed_scalar(source_scalar)
         || expression_type(context, target_expression)
             != builtin_type_ids::fixed_scalar(target_scalar)
@@ -549,10 +500,7 @@ fn lower_infallible_byte_conversion(
     }
 
     let source_value = lower_expression(context, source_expression, statements)?;
-    Ok(ExprLoweringOutput {
-        value: source_value.value,
-        prefer_move: false,
-    })
+    Ok(source_value)
 }
 
 fn render_structural_string(
@@ -608,7 +556,7 @@ pub(crate) fn lower_concrete_string(
     statements: &mut Vec<WasmLirStmt>,
     value: &str,
     debug_name: &str,
-) -> ExprLoweringOutput {
+) -> WasmLirLocalId {
     let data_id = intern_static_utf8(context.module_context, value, debug_name);
     let buffer = context.alloc_local(None, WasmAbiType::Handle, WasmLocalRole::BufferHandle);
     statements.push(WasmLirStmt::StringNewBuffer { dst: buffer });
@@ -620,10 +568,7 @@ pub(crate) fn lower_concrete_string(
     let dst = context.alloc_local(None, WasmAbiType::Handle, WasmLocalRole::ValueHandle);
     statements.push(WasmLirStmt::StringFinish { dst, buffer });
 
-    ExprLoweringOutput {
-        value: dst,
-        prefer_move: false,
-    }
+    dst
 }
 
 fn lower_binary_expression(
@@ -633,7 +578,7 @@ fn lower_binary_expression(
     op: HirBinOp,
     right: HirValueId,
     statements: &mut Vec<WasmLirStmt>,
-) -> Result<ExprLoweringOutput, InfrastructureFailure> {
+) -> Result<WasmLirLocalId, InfrastructureFailure> {
     if matches!(op, HirBinOp::StringAppend) {
         return lower_string_concat_expression(context, expression, statements);
     }
@@ -654,64 +599,42 @@ fn lower_binary_expression(
             let scalar_types =
                 scalar_comparison_types(context, left_type, right_type, HirBinOp::Eq)?;
             let statement = if is_string_equality {
-                WasmLirStmt::StringEq {
-                    dst,
-                    lhs: lhs.value,
-                    rhs: rhs.value,
-                }
+                WasmLirStmt::StringEq { dst, lhs, rhs }
             } else if let Some((lhs_type, rhs_type)) = scalar_types {
                 WasmLirStmt::ScalarCompare {
                     dst,
-                    lhs: lhs.value,
-                    rhs: rhs.value,
+                    lhs,
+                    rhs,
                     op: WasmScalarComparisonOp::Eq,
                     lhs_type,
                     rhs_type,
                 }
             } else {
-                WasmLirStmt::IntEq {
-                    dst,
-                    lhs: lhs.value,
-                    rhs: rhs.value,
-                }
+                WasmLirStmt::IntEq { dst, lhs, rhs }
             };
             statements.push(statement);
-            Ok(ExprLoweringOutput {
-                value: dst,
-                prefer_move: false,
-            })
+            Ok(dst)
         }
         HirBinOp::Ne => {
             let dst = context.alloc_temp(WasmAbiType::I32);
             let scalar_types =
                 scalar_comparison_types(context, left_type, right_type, HirBinOp::Ne)?;
             let statement = if is_string_equality {
-                WasmLirStmt::StringNe {
-                    dst,
-                    lhs: lhs.value,
-                    rhs: rhs.value,
-                }
+                WasmLirStmt::StringNe { dst, lhs, rhs }
             } else if let Some((lhs_type, rhs_type)) = scalar_types {
                 WasmLirStmt::ScalarCompare {
                     dst,
-                    lhs: lhs.value,
-                    rhs: rhs.value,
+                    lhs,
+                    rhs,
                     op: WasmScalarComparisonOp::Ne,
                     lhs_type,
                     rhs_type,
                 }
             } else {
-                WasmLirStmt::IntNe {
-                    dst,
-                    lhs: lhs.value,
-                    rhs: rhs.value,
-                }
+                WasmLirStmt::IntNe { dst, lhs, rhs }
             };
             statements.push(statement);
-            Ok(ExprLoweringOutput {
-                value: dst,
-                prefer_move: false,
-            })
+            Ok(dst)
         }
         HirBinOp::Lt | HirBinOp::Le | HirBinOp::Gt | HirBinOp::Ge => {
             let scalar_types = scalar_comparison_types(context, left_type, right_type, op)?;
@@ -719,16 +642,13 @@ fn lower_binary_expression(
             if let Some((lhs_type, rhs_type)) = scalar_types {
                 statements.push(WasmLirStmt::ScalarCompare {
                     dst,
-                    lhs: lhs.value,
-                    rhs: rhs.value,
+                    lhs,
+                    rhs,
                     op: scalar_comparison_op(op),
                     lhs_type,
                     rhs_type,
                 });
-                return Ok(ExprLoweringOutput {
-                    value: dst,
-                    prefer_move: false,
-                });
+                return Ok(dst);
             }
 
             if lhs_abi != rhs_abi {
@@ -740,36 +660,17 @@ fn lower_binary_expression(
             match lhs_abi {
                 WasmAbiType::I32 | WasmAbiType::I64 | WasmAbiType::F32 | WasmAbiType::F64 => {
                     let statement = match op {
-                        HirBinOp::Lt => WasmLirStmt::OrderedLt {
-                            dst,
-                            lhs: lhs.value,
-                            rhs: rhs.value,
-                        },
-                        HirBinOp::Le => WasmLirStmt::OrderedLe {
-                            dst,
-                            lhs: lhs.value,
-                            rhs: rhs.value,
-                        },
-                        HirBinOp::Gt => WasmLirStmt::OrderedGt {
-                            dst,
-                            lhs: lhs.value,
-                            rhs: rhs.value,
-                        },
-                        HirBinOp::Ge => WasmLirStmt::OrderedGe {
-                            dst,
-                            lhs: lhs.value,
-                            rhs: rhs.value,
-                        },
+                        HirBinOp::Lt => WasmLirStmt::OrderedLt { dst, lhs, rhs },
+                        HirBinOp::Le => WasmLirStmt::OrderedLe { dst, lhs, rhs },
+                        HirBinOp::Gt => WasmLirStmt::OrderedGt { dst, lhs, rhs },
+                        HirBinOp::Ge => WasmLirStmt::OrderedGe { dst, lhs, rhs },
                         _ => crate::compiler_bug!(
                             CompilerStage::BackendLowering,
                             "ordered branch already filtered non-ordered operators"
                         ),
                     };
                     statements.push(statement);
-                    Ok(ExprLoweringOutput {
-                        value: dst,
-                        prefer_move: false,
-                    })
+                    Ok(dst)
                 }
                 _ => crate::compiler_bug!(
                     CompilerStage::BackendLowering,
@@ -780,15 +681,8 @@ fn lower_binary_expression(
         HirBinOp::And => match lhs_abi {
             WasmAbiType::I32 => {
                 let dst = context.alloc_temp(WasmAbiType::I32);
-                statements.push(WasmLirStmt::BoolAnd {
-                    dst,
-                    lhs: lhs.value,
-                    rhs: rhs.value,
-                });
-                Ok(ExprLoweringOutput {
-                    value: dst,
-                    prefer_move: false,
-                })
+                statements.push(WasmLirStmt::BoolAnd { dst, lhs, rhs });
+                Ok(dst)
             }
             _ => crate::compiler_bug!(
                 CompilerStage::BackendLowering,
@@ -798,15 +692,8 @@ fn lower_binary_expression(
         HirBinOp::Or => match lhs_abi {
             WasmAbiType::I32 => {
                 let dst = context.alloc_temp(WasmAbiType::I32);
-                statements.push(WasmLirStmt::BoolOr {
-                    dst,
-                    lhs: lhs.value,
-                    rhs: rhs.value,
-                });
-                Ok(ExprLoweringOutput {
-                    value: dst,
-                    prefer_move: false,
-                })
+                statements.push(WasmLirStmt::BoolOr { dst, lhs, rhs });
+                Ok(dst)
             }
             _ => crate::compiler_bug!(
                 CompilerStage::BackendLowering,
@@ -914,7 +801,7 @@ fn lower_string_concat_expression(
     context: &mut WasmFunctionLoweringContext<'_, '_>,
     expression_id: HirValueId,
     statements: &mut Vec<WasmLirStmt>,
-) -> Result<ExprLoweringOutput, InfrastructureFailure> {
+) -> Result<WasmLirLocalId, InfrastructureFailure> {
     // WHAT: lower compiler-owned StringAppend chains into explicit buffer operations.
     // WHY: both normal functions and runtime fragments should follow the same string-concat path
     // so control-flow-heavy runtime wrappers do not need a second lowering contract.
@@ -955,18 +842,18 @@ fn lower_string_concat_expression(
                     let statement = match integer.integer_range() {
                         Some((minimum, _)) if minimum < 0 => WasmLirStmt::StringFromI64 {
                             dst: converted,
-                            value: lowered.value,
+                            value: lowered,
                         },
                         _ => WasmLirStmt::StringFromU64 {
                             dst: converted,
-                            value: lowered.value,
+                            value: lowered,
                         },
                     };
                     statements.push(statement);
                     converted
                 } else {
                     match abi {
-                        WasmAbiType::Handle => lowered.value,
+                        WasmAbiType::Handle => lowered,
                         // Unreachable: `validate_wasm_unsupported_shapes` rejects unsupported
                         // template chunk types (`TemplateChunkTypes`) before lowering.
                         other => crate::compiler_bug!(
@@ -986,10 +873,7 @@ fn lower_string_concat_expression(
     let dst = context.alloc_local(None, WasmAbiType::Handle, WasmLocalRole::ValueHandle);
     statements.push(WasmLirStmt::StringFinish { dst, buffer });
 
-    Ok(ExprLoweringOutput {
-        value: dst,
-        prefer_move: false,
-    })
+    Ok(dst)
 }
 
 fn collect_string_concat_chunks(

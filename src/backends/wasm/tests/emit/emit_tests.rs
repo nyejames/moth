@@ -2719,7 +2719,7 @@ fn build_manual_lir_module() -> WasmLirModule {
                     dst: WasmLirLocalId(10),
                     src: WasmLirLocalId(0),
                 },
-                WasmLirStmt::Move {
+                WasmLirStmt::Copy {
                     dst: WasmLirLocalId(11),
                     src: WasmLirLocalId(10),
                 },
