@@ -106,12 +106,12 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: `helpers/utils.moth` declares `insert #= [$in style: [: red]]`, `helpers/@mod.moth` exports `@utils insert` and `@entry.moth` uses `@helpers insert` as `render |value String = insert| -> String`. The compiler reports one MOTH-SYNTAX-0022 on the `insert` reference in the default at `@entry.moth:3:24`. It does not point to the authored `$in` at `helpers/utils.moth:2:5`.
 - Investigate: carry diagnostic provenance for the donor `$in` site on public const templates, separate from semantic equality and fingerprints. Attach it as a related label and keep the primary at the invalid use site. The fallback to the use-site span is correct when no authored site is available.
 
-### Generated functions without a configured name get no JS symbol
+### JavaScript function symbol construction repeatedly searches identity maps
 
-- Found: 2026-12 audit sweep (AUD-0029 lead). Unverified.
-- Where: `build_function_symbols` in `src/backends/js/symbols.rs:68-80`.
-- Observed: a generated function with no configured name hits `continue`, while origin and private functions fall back to a synthesised name. The gap only surfaces later as a `function_name` failure. Each function also does a linear `.find` over the identity maps.
-- Investigate: decide whether a missing generated name is a proven-impossible state (`compiler_bug!`) or should follow the same fallback.
+- Found: 2026-12 audit sweep (AUD-0029 lead). The repeated scans are confirmed, and their cost is unmeasured.
+- Where: `build_function_symbols` in `src/backends/js/symbols.rs`.
+- Observed: for each emitted function the emitter can scan the public, module-private and generated identity maps. The build boundary supplies stable names for all generated sidecars on supported production paths.
+- Investigate: measure symbol construction on a large module before deciding whether to reuse an existing reverse lookup. Preserve stable generated names across module boundaries and the order of fallback name allocation.
 
 ### JS structured lowering omits plain `Relational` patterns and silently falls back on non-option scrutinees
 
@@ -146,13 +146,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Found: AUD-0039 follow-up. Existing browser-client requirement is unverified.
 - Where: `src/projects/dev_server/sse.rs` sets `Access-Control-Allow-Origin: *` on generation events.
 - Investigate: check whether supported clients ever connect from another origin. The current same-origin reporting contract is separate from the SSE response policy.
-
-### Single-file discovery counts local files as source-package clauses
-
-- Found: 2026-12 audit sweep (AUD-0043 lead). Unverified.
-- Where: `src/build_system/create_project_modules/discovery_traversal.rs:716-719`.
-- Observed: the local-source `Queue` arm and the package-surface arm both increment `FrontendCounter::ResolvedSourcePackageClauseCount`.
-- Investigate: the counter's intended meaning, and whether `module_inventory.rs:364`, `:388` and `:428` count consistently.
 
 ### Production files carry inline test modules
 
