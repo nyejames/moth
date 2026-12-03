@@ -45,6 +45,7 @@ use crate::compiler_frontend::ast::templates::tir::refs::TemplateTirChildReferen
 use crate::compiler_frontend::ast::templates::tir::summary::TemplateIrSummary;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
 // -------------------------
 //  Top-Level Template IR
@@ -164,6 +165,9 @@ impl TemplateIrNode {
 pub(crate) enum TemplateIrNodeKind {
     /// Ordered sequence of child nodes (the common case for template bodies).
     Sequence { children: Vec<TemplateIrNodeId> },
+
+    /// Selected synthetic-interface facts, independent of output or runtime work.
+    Provenance(SyntheticInterfaceProvenance),
 
     /// Literal interned text.
     Text {

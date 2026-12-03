@@ -10,7 +10,7 @@
 use super::super::build_context::AstPhaseContext;
 use super::super::emission::AstEmission;
 use super::super::environment::AstModuleEnvironment;
-use super::normalize_ast::{TemplateNormalizationError, discard_inactive_assertion_messages};
+use super::normalize_ast::{TemplateNormalizationError, discard_nonexecutable_template_artifacts};
 use super::static_if_specialization::{StaticIfCandidate, StaticIfSpecialization};
 use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, AstNode, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStoreError;
@@ -291,10 +291,9 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         let mut specialization = static_candidate.publish(&mut emitted.ast);
         let static_if_function_provenance = specialization.function_provenance().clone();
 
-        // The authored assertion message must remain available to the authoritative AST
-        // type/TIR boundary validation above. Only after that validation succeeds may AST
-        // finalization discard compile-time-inactive executable message state.
-        discard_inactive_assertion_messages(
+        // Authored assertion messages and stored insert declarations remain available to the
+        // type/TIR boundary validation above. Discard their executable roots only after it succeeds.
+        discard_nonexecutable_template_artifacts(
             &mut emitted.ast,
             &mut self.context.expression_builder,
             &mut self.context.const_values,

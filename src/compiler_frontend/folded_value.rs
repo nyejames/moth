@@ -319,6 +319,8 @@ pub(crate) struct PublicConstTemplate {
     pub(crate) kind: PublicConstTemplateKind,
     pub(crate) pieces: Vec<PublicConstTemplatePiece>,
     pub(crate) conditional_child_wrappers: Vec<PublicConstTemplate>,
+    /// Dependencies of the companion folded String, excluding guards retained only for reuse.
+    pub(crate) folded_provenance: SyntheticInterfaceProvenance,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -339,6 +341,8 @@ pub(crate) enum PublicConstTemplateKind {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PublicConstTemplatePiece {
     Text(OwnedFoldedString),
+    /// A dependency of this output position. It contributes no text or output presence.
+    Provenance(SyntheticInterfaceProvenance),
     Slot(PublicConstTemplateSlot),
     SuppliedGuard {
         key: PublicTemplateSlotKey,
@@ -391,6 +395,7 @@ impl PublicConstTemplate {
         };
         kind_bytes
             .saturating_add(cloned_slice_bytes(&self.pieces, template_piece_bytes))
+            .saturating_add(self.folded_provenance.cloned_allocation_bytes())
             .saturating_add(cloned_slice_bytes(
                 &self.conditional_child_wrappers,
                 Self::cloned_allocation_bytes,
@@ -416,6 +421,7 @@ fn slot_key_bytes(key: &PublicTemplateSlotKey) -> usize {
 fn template_piece_bytes(piece: &PublicConstTemplatePiece) -> usize {
     match piece {
         PublicConstTemplatePiece::Text(string) => folded_string_bytes(string),
+        PublicConstTemplatePiece::Provenance(provenance) => provenance.cloned_allocation_bytes(),
         PublicConstTemplatePiece::SuppliedGuard { key, body } => {
             slot_key_bytes(key).saturating_add(cloned_slice_bytes(body, template_piece_bytes))
         }

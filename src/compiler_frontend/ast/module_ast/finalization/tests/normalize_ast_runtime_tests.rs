@@ -340,7 +340,8 @@ fn collect_owned_node_string_slice_expressions(
         | OwnedRuntimeTemplateNode::AggregateOutput
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
         | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }
-        | OwnedRuntimeTemplateNode::Slot { .. } => {}
+        | OwnedRuntimeTemplateNode::Slot { .. }
+        | OwnedRuntimeTemplateNode::Provenance(_) => {}
     }
 }
 
@@ -1309,14 +1310,11 @@ fn static_true_assertion_discards_normalized_runtime_template_message_after_vali
         .expect("static-true assertion messages should normalize before discard");
     // The production finalizer calls this cleanup immediately after its authoritative type/TIR
     // validation pass. This unit test exercises the same post-validation boundary directly.
-    discard_inactive_assertion_messages(
-        std::slice::from_mut(&mut node),
-        &mut expressions,
-        &mut constants,
-    )
-    .expect("normalized inactive assertion messages should discard successfully");
+    let mut nodes = vec![node];
+    discard_nonexecutable_template_artifacts(&mut nodes, &mut expressions, &mut constants)
+        .expect("normalized inactive assertion messages should discard successfully");
 
-    let NodeKind::Assert { message, .. } = node.kind else {
+    let NodeKind::Assert { message, .. } = nodes[0].kind else {
         panic!("expected the test node to remain an assertion");
     };
     let normalized = expressions.view(message).expect("validated inert message");

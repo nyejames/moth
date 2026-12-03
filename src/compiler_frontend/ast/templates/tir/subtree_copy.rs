@@ -679,6 +679,7 @@ fn copy_tir_node_with_active_slot_plan(
         // A copied retained position is its own document-order splice: the copy re-mints every
         // expression site the position owns, copies the subtree its role names, and registers its
         // own intake under the same body domain.
+        TemplateIrNodeKind::Provenance(_) => Ok(source_node_id),
         TemplateIrNodeKind::RetainedNumericIntake(role) => {
             let copied_role = match role {
                 RetainedNumericIntakeRole::HeadExpression { expression_site } => {

@@ -866,7 +866,9 @@ AST finalisation:
 
 The TIR store is dropped before the completed AST leaves the stage.
 
-A stored `$in` helper read through an identifier, a namespace leaf or a const-record field stays a reference or field read that finalisation cannot classify. AST construction therefore rejects that read where it is parsed unless the parsing context is a template or constant context. The gate keys on the context kind rather than the composition position, so a statement-root `~[...]` template keeps its enclosing kind and a nested runtime position inside a template context is not covered.
+A stored `$in` helper can contribute to the slot of its immediate receiving template. Direct identifier, namespace and const-record reads rebuild the folded helper in the current TIR store. The head parser grants composition permission to a complete head value. Call arguments and operator operands still require ordinary values. AST finalisation omits helper-only local constant declarations from runtime lowering after authored validation, while retaining their scopes for static branch checks. Statement-root `~[...]` fragments follow the same template expression restrictions as expression templates.
+
+Folded projection retains synthetic-interface dependencies at each contribution. The companion folded `String` carries the dependencies selected for its output. Reusable slots and guards retain their own dependencies for later applications. HIR records an ordinary folded string read against the block that materialises it.
 
 Root-local bare `[$in name: ...]` builder contributions fold through this AST/TIR path into `ModuleCompilerMetadata`, retaining their destination, authored span and structural value. Declaration-attached `$doc` operands also fold through ordinary const expression/template evaluation. Their compiled documentation text retains the declaration's stable identity and authored span in non-HIR metadata, not a detached entry fragment. `$todo` is validated and discarded. Both `$doc` and `$todo` remain source directives, not template comments.
 

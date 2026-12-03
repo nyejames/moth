@@ -10,7 +10,7 @@ use crate::compiler_frontend::ast::const_values::{
     ConstValueId, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    ExprId, ExpressionOperationView, ExpressionView,
+    ExprId, ExpressionOperationView,
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
@@ -44,36 +44,25 @@ use super::estimate::{
     record_tir_fold_output_intern,
 };
 use super::reducer::{
-    FoldInsertion, FoldOutputState, FoldTraversalInput, charge_template_iteration, fold_tir_node,
-    fold_tir_node_into_buffer,
+    FoldInsertion, FoldOutputState, FoldTraversalInput, charge_template_iteration,
+    expression_provenance, fold_tir_node, fold_tir_node_into_buffer,
 };
 use super::wrappers::{fold_tir_aggregate_wrapper, reject_guard_across_skipped_wrapper};
-
-fn expression_provenance(expression: ExpressionView<'_>) -> SyntheticInterfaceProvenance {
-    expression
-        .occurrence_facts()
-        .map_or_else(SyntheticInterfaceProvenance::empty, |facts| {
-            facts.provenance.clone()
-        })
-}
 
 fn range_operand_provenance(
     range: &RangeLoopSpec,
     fold_context: &TirFoldContext<'_>,
 ) -> Result<SyntheticInterfaceProvenance, TemplateError> {
-    let mut provenances = Vec::new();
-    provenances.push(expression_provenance(
-        fold_context.expression_builder.view(range.start)?,
-    ));
-    provenances.push(expression_provenance(
-        fold_context.expression_builder.view(range.end)?,
-    ));
-    if let Some(step) = range.step {
-        provenances.push(expression_provenance(
-            fold_context.expression_builder.view(step)?,
-        ));
-    }
-    Ok(SyntheticInterfaceProvenance::union_all(&provenances))
+    let expressions = &*fold_context.expression_builder;
+    let start = expression_provenance(expressions.view(range.start)?);
+    let end = expression_provenance(expressions.view(range.end)?);
+    let step = range
+        .step
+        .map(|step| expressions.view(step).map(expression_provenance))
+        .transpose()?;
+    Ok(SyntheticInterfaceProvenance::union_all(
+        [Some(start), Some(end), step].into_iter().flatten(),
+    ))
 }
 
 /// One range header's resolved bounds and the refusal that kept them dynamic.
@@ -419,12 +408,12 @@ pub(super) fn fold_tir_conditional_with_insertion(
             let (selected, condition_provenance) = match condition {
                 FoldedCondition::Selected { value, provenance } => (value, provenance),
                 FoldedCondition::Refused { reason, provenance } => {
-                    output_state.provenance.merge(&provenance);
+                    output_state.merge_provenance(&provenance)?;
                     output_state.refusal = Some(reason);
                     return Ok(());
                 }
             };
-            output_state.provenance.merge(&condition_provenance);
+            output_state.record_selected_provenance(&condition_provenance)?;
 
             if selected {
                 fold_tir_node_into_buffer(
@@ -445,7 +434,7 @@ pub(super) fn fold_tir_conditional_with_insertion(
                 fold_input.view.store(),
                 fold_context,
             )?;
-            output_state.provenance.merge(&capture_provenance);
+            output_state.record_selected_provenance(&capture_provenance)?;
             let Some(payload) = payload else {
                 return Ok(());
             };
@@ -510,9 +499,9 @@ pub(super) fn fold_tir_loop(
             let effective_condition = fold_input
                 .effective_expression_for_site(&*fold_context.expression_builder, site_id)?;
             let condition_ref = effective_condition.unwrap_or(*condition);
-            output_state.provenance.merge(&expression_provenance(
+            output_state.record_selected_provenance(expression_provenance(
                 fold_context.expression_builder.view(condition_ref)?,
-            ));
+            ))?;
 
             let condition = fold_condition_with_provenance(
                 condition_ref,
@@ -522,11 +511,11 @@ pub(super) fn fold_tir_loop(
             )?;
             let condition_value = match condition {
                 FoldedCondition::Selected { value, provenance } => {
-                    output_state.provenance.merge(&provenance);
+                    output_state.record_selected_provenance(&provenance)?;
                     value
                 }
                 FoldedCondition::Refused { reason, provenance } => {
-                    output_state.provenance.merge(&provenance);
+                    output_state.merge_provenance(&provenance)?;
                     output_state.refusal = Some(reason);
                     return Ok(());
                 }
@@ -622,7 +611,7 @@ pub(super) fn fold_tir_loop(
                 authored_step_span,
             )?;
             let range_provenance = range_operand_provenance(range_ref, fold_context)?;
-            output_state.provenance.merge(&range_provenance);
+            output_state.record_selected_provenance(&range_provenance)?;
 
             while let Some(counter) = cursor.next_counter()? {
                 add_ast_counter(AstCounter::TemplateFoldLoopIterations, 1);
@@ -671,9 +660,9 @@ pub(super) fn fold_tir_loop(
             let effective_iterable = fold_input
                 .effective_expression_for_site(&*fold_context.expression_builder, iterable_site)?;
             let iterable_ref = effective_iterable.unwrap_or(*iterable);
-            output_state.provenance.merge(&expression_provenance(
+            output_state.record_selected_provenance(expression_provenance(
                 fold_context.expression_builder.view(iterable_ref)?,
-            ));
+            ))?;
             // Capture the live source before resolving the step. The host-only path still
             // extracts immutable expressions, but the executor must not freeze unvisited edges.
             let (source, source_len, resolved_iterable_provenance) = if let Some(rewriter) =
@@ -699,7 +688,8 @@ pub(super) fn fold_tir_loop(
                 let resolved_iterable =
                     resolve_fold_bindings_in_expression(iterable_ref, fold_context)?.expression;
                 let provenance =
-                    expression_provenance(fold_context.expression_builder.view(resolved_iterable)?);
+                    expression_provenance(fold_context.expression_builder.view(resolved_iterable)?)
+                        .clone();
                 let items = const_collection_items(
                     resolved_iterable,
                     fold_context.expression_builder,
@@ -708,7 +698,7 @@ pub(super) fn fold_tir_loop(
                 let len = items.len();
                 (TirCollectionSource::Folded(items), len, provenance)
             };
-            output_state.provenance.merge(&resolved_iterable_provenance);
+            output_state.record_selected_provenance(&resolved_iterable_provenance)?;
             // The authored step position is the header's own expression span. Substitution
             // replaces that expression with a fold-binding value whose span names the source
             // binding, so the diagnostic anchor is read before resolution.
@@ -740,9 +730,9 @@ pub(super) fn fold_tir_loop(
                 // value.
                 None => 1,
                 Some(step_ref) => {
-                    output_state.provenance.merge(&expression_provenance(
+                    output_state.record_selected_provenance(expression_provenance(
                         fold_context.expression_builder.view(step_ref)?,
-                    ));
+                    ))?;
                     let resolved = resolve_loop_constant_operand(step_ref, fold_context)?;
                     if let Some(reason) = resolved.refusal {
                         output_state.refusal = Some(reason);
@@ -750,9 +740,9 @@ pub(super) fn fold_tir_loop(
                     }
                     let resolved_step = resolved.expression.unwrap_or(step_ref);
                     let resolved_span = fold_context.expression_builder.view(resolved_step)?.span();
-                    output_state.provenance.merge(&expression_provenance(
+                    output_state.record_selected_provenance(expression_provenance(
                         fold_context.expression_builder.view(resolved_step)?,
-                    ));
+                    ))?;
                     const_collection_step(
                         resolved_step,
                         &*fold_context.expression_builder,
@@ -811,7 +801,7 @@ pub(super) fn fold_tir_loop(
                                     bindings: &[],
                                 },
                             )?;
-                        output_state.provenance.merge(&item.provenance);
+                        output_state.record_selected_provenance(&item.provenance)?;
                         Some(TemplateBindingValue::Live(item))
                     }
                     TirCollectionSource::Folded(items) => {
@@ -829,7 +819,7 @@ pub(super) fn fold_tir_loop(
                             let combined = expression_provenance(
                                 fold_context.expression_builder.view(resolved_item)?,
                             )
-                            .union(&item_provenance);
+                            .union(item_provenance);
                             fold_context
                                 .expression_builder
                                 .with_synthetic_interface_provenance(
@@ -840,9 +830,9 @@ pub(super) fn fold_tir_loop(
                         } else {
                             resolved_item
                         };
-                        output_state.provenance.merge(&expression_provenance(
+                        output_state.record_selected_provenance(expression_provenance(
                             fold_context.expression_builder.view(resolved_item)?,
-                        ));
+                        ))?;
                         Some(TemplateBindingValue::Folded(resolved_item))
                     }
                 };
@@ -873,7 +863,7 @@ pub(super) fn fold_tir_loop(
     };
 
     // Visited bodies can contribute provenance even when they emit no output.
-    output_state.provenance.merge(&aggregate_state.provenance);
+    output_state.merge_provenance(&aggregate_state.provenance)?;
     if let Some(reason) = aggregate_state.refusal.take() {
         output_state.refusal = Some(reason);
         return Ok(());
@@ -967,7 +957,7 @@ fn fold_tir_loop_iteration(
         return Ok(());
     }
 
-    aggregate_state.provenance.merge(&provenance);
+    aggregate_state.merge_provenance(&provenance)?;
     if aggregate_state.projection_pieces.is_some() {
         aggregate_state.append_pieces(projection_pieces.as_deref())?;
     }

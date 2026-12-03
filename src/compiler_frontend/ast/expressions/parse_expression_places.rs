@@ -17,7 +17,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::field_access::{
-    ParsedPostfixExpression, PostfixChainAccess, RetainedOperandInput,
+    ParsedPostfixExpression, PostfixChainAccess, RetainedOperandInput, StoredInsertUse,
     parse_field_access_expression_with_receiver_access, parse_postfix_chain_expression,
     reference_expression_from_declaration, retain_pending_operand_member_access,
 };
@@ -309,11 +309,11 @@ pub(super) fn parse_copy_place_expression(
                 let reference_expression = reference_expression_from_declaration(
                     place_declaration,
                     context,
-                    type_interner,
                     expression_builder,
                     const_values,
                     string_table,
                     reference_span,
+                    StoredInsertUse::Ordinary,
                 )?;
                 token_stream.advance();
 
@@ -327,6 +327,7 @@ pub(super) fn parse_copy_place_expression(
                         PostfixChainAccess::shared(),
                         // A `copy` operand is a place: an authored boundary catch never attaches to
                         // a retained receiver call here.
+                        false,
                         false,
                         context,
                         type_interner,

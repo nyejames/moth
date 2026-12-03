@@ -509,7 +509,10 @@ fn const_template_projection_preserves_structured_slot_order() -> Result<(), Tem
         pattern.pieces,
         vec![
             FoldedConstTemplatePiece::Text("before".to_owned()),
-            FoldedConstTemplatePiece::Slot(occurrence_id),
+            FoldedConstTemplatePiece::Slot {
+                occurrence: occurrence_id,
+                selected_default: false
+            },
             FoldedConstTemplatePiece::Text("after".to_owned()),
         ]
     );
@@ -577,8 +580,14 @@ fn const_template_projection_retains_per_occurrence_defaults() -> Result<(), Tem
     assert_eq!(
         pattern.pieces,
         vec![
-            FoldedConstTemplatePiece::Slot(first_occurrence),
-            FoldedConstTemplatePiece::Slot(second_occurrence),
+            FoldedConstTemplatePiece::Slot {
+                occurrence: first_occurrence,
+                selected_default: true
+            },
+            FoldedConstTemplatePiece::Slot {
+                occurrence: second_occurrence,
+                selected_default: true
+            },
         ],
         "the public projection must retain both occurrences and their defaults"
     );
@@ -752,7 +761,10 @@ fn occurrence_default_preserves_structural_pieces_in_projection() -> Result<(), 
 
     assert_eq!(
         pattern.pieces,
-        vec![FoldedConstTemplatePiece::Slot(occurrence)],
+        vec![FoldedConstTemplatePiece::Slot {
+            occurrence,
+            selected_default: true
+        }],
         "structural defaults stay owned by their occurrence in the projection"
     );
     assert_eq!(
@@ -833,7 +845,10 @@ fn const_template_projection_preserves_nested_child_slot_order() -> Result<(), T
         )?,
         vec![
             FoldedConstTemplatePiece::Text("before".to_owned()),
-            FoldedConstTemplatePiece::Slot(child_occurrence),
+            FoldedConstTemplatePiece::Slot {
+                occurrence: child_occurrence,
+                selected_default: false
+            },
             FoldedConstTemplatePiece::Text("after".to_owned()),
         ]
     );
@@ -887,7 +902,10 @@ fn const_template_projection_preserves_selected_conditional_slot() -> Result<(),
             &mut expressions,
             &mut const_values
         )?,
-        vec![FoldedConstTemplatePiece::Slot(selected_occurrence)]
+        vec![FoldedConstTemplatePiece::Slot {
+            occurrence: selected_occurrence,
+            selected_default: false
+        }]
     );
     Ok(())
 }
@@ -941,8 +959,14 @@ fn const_template_projection_repeats_slots_in_const_loops() -> Result<(), Templa
             &mut const_values
         )?,
         vec![
-            FoldedConstTemplatePiece::Slot(occurrence),
-            FoldedConstTemplatePiece::Slot(occurrence),
+            FoldedConstTemplatePiece::Slot {
+                occurrence,
+                selected_default: false
+            },
+            FoldedConstTemplatePiece::Slot {
+                occurrence,
+                selected_default: false
+            },
         ]
     );
 
@@ -1017,7 +1041,10 @@ fn const_template_projection_preserves_slot_in_child_wrapper() -> Result<(), Tem
             &mut const_values
         )?,
         vec![
-            FoldedConstTemplatePiece::Slot(wrapper_occurrence),
+            FoldedConstTemplatePiece::Slot {
+                occurrence: wrapper_occurrence,
+                selected_default: false
+            },
             FoldedConstTemplatePiece::Text("child".to_owned()),
         ]
     );
@@ -1098,8 +1125,14 @@ fn const_template_projection_preserves_loop_aggregate_content() -> Result<(), Te
         )?,
         vec![
             FoldedConstTemplatePiece::Text("<".to_owned()),
-            FoldedConstTemplatePiece::Slot(body_occurrence),
-            FoldedConstTemplatePiece::Slot(body_occurrence),
+            FoldedConstTemplatePiece::Slot {
+                occurrence: body_occurrence,
+                selected_default: false
+            },
+            FoldedConstTemplatePiece::Slot {
+                occurrence: body_occurrence,
+                selected_default: false
+            },
             FoldedConstTemplatePiece::Text(">".to_owned()),
         ]
     );

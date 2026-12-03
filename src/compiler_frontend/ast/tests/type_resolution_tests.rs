@@ -1022,6 +1022,7 @@ fn slot_field_default_template() -> PublicConstTemplate {
             skip_parent_child_wrappers: false,
         })],
         conditional_child_wrappers: Vec::new(),
+        folded_provenance: Default::default(),
     }
 }
 

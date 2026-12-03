@@ -33,6 +33,7 @@ use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTermin
 use crate::compiler_frontend::hir::utils::{collect_reachable_blocks, for_each_terminator_target};
 use crate::compiler_frontend::module_metadata::ModuleDocFragment;
 use crate::compiler_frontend::source::{SourceSpan, SpanResolutionSources};
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::convert::Infallible;
 
@@ -47,17 +48,27 @@ impl<'a> HirBuilder<'a> {
         let Some(occurrence) = expression.occurrence_facts() else {
             return;
         };
-        if occurrence.provenance.is_empty() {
+        self.accumulate_block_provenance(&occurrence.provenance);
+    }
+
+    pub(crate) fn accumulate_block_provenance(
+        &mut self,
+        provenance: &SyntheticInterfaceProvenance,
+    ) {
+        if provenance.is_empty() {
             return;
         }
         let Some(function_id) = self.current_function else {
             return;
         };
-        self.module
+        let block_provenance = self
+            .module
             .function_provenance_by_block
             .entry((function_id, self.current_block))
-            .or_default()
-            .merge(&occurrence.provenance);
+            .or_default();
+        if !provenance.is_subset_of(block_provenance) {
+            block_provenance.merge(provenance);
+        }
     }
 
     pub(super) fn assign_function_origins(&mut self) -> Result<(), InfrastructureFailure> {

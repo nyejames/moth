@@ -1,0 +1,2 @@
+@client render, render_without_guard, render_portable_sibling
+~[:[render("body")][render_without_guard()][render_portable_sibling()]]

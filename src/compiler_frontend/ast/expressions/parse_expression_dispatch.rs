@@ -126,6 +126,7 @@ pub(super) struct ExpressionDispatchState<'a> {
     pub(super) expression_builder: &'a mut AstExpressionBuilder,
     pub(super) const_values: &'a mut ConstValueStore,
     pub(super) route_argument_context: Option<RouteArgumentContext>,
+    pub(super) template_head_item: bool,
     /// Semantic context for a final-result type mismatch at this expression boundary.
     pub(super) mismatch_context: TypeMismatchContext,
     /// Whether this parse stops before a second operand instead of reporting a missing operator.
@@ -170,6 +171,7 @@ pub(super) fn stream_is_boundary_leading(expression: &[ExpressionRpnItem]) -> bo
 pub(super) struct ExpressionOperandInput {
     pub(super) operand: OwnedExpr,
     pub(super) wrapper_span: Option<SourceSpan>,
+    pub(super) template_head_item: bool,
 }
 
 /// Reports adjacent operands at the second expression without guessing the missing operator.
@@ -416,6 +418,7 @@ pub(super) fn push_expression_operand(
         ExpressionOperandInput {
             operand,
             wrapper_span,
+            template_head_item: false,
         },
         path_fork,
     )
@@ -452,6 +455,7 @@ pub(super) fn push_expression_operand_with_span(
             operand_input.wrapper_span,
             PostfixChainAccess::shared(),
             allow_boundary_catch,
+            operand_input.template_head_item,
             context,
             type_interner,
             expression_builder,
@@ -736,6 +740,7 @@ fn dispatch_non_group_expression_token(
                 state.allow_boundary_catch,
                 state.allow_expected_result_evidence,
                 state.route_argument_context,
+                state.template_head_item,
                 string_table,
                 path_fork,
             )?;
@@ -812,6 +817,7 @@ fn dispatch_non_group_expression_token(
                 state.allow_boundary_catch,
                 state.allow_expected_result_evidence,
                 state.route_argument_context,
+                state.template_head_item,
                 string_table,
                 path_fork,
             )? {
@@ -821,7 +827,6 @@ fn dispatch_non_group_expression_token(
                 path_syntax,
                 token_stream,
                 context,
-                type_interner,
                 expression_builder,
                 const_values,
                 state.value_mode,
@@ -839,6 +844,7 @@ fn dispatch_non_group_expression_token(
                 state.expression,
                 state.allow_boundary_catch,
                 ExpressionOperandInput {
+                    template_head_item: false,
                     operand,
                     wrapper_span: path_span,
                 },
@@ -1243,6 +1249,7 @@ fn dispatch_parenthesized_record(
         state.expression,
         state.allow_boundary_catch,
         ExpressionOperandInput {
+            template_head_item: false,
             operand: record,
             wrapper_span: group_span,
         },
@@ -1305,6 +1312,7 @@ pub(super) fn close_innermost_group(
             state.expression,
             parent_allow_boundary_catch,
             ExpressionOperandInput {
+                template_head_item: false,
                 operand: value,
                 wrapper_span: Some(frame.opening_span),
             },
@@ -1374,6 +1382,7 @@ pub(super) fn close_innermost_group(
         state.expression,
         parent_allow_boundary_catch,
         ExpressionOperandInput {
+            template_head_item: false,
             operand: value,
             wrapper_span: Some(frame.opening_span),
         },

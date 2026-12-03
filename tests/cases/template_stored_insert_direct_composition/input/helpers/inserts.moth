@@ -1,0 +1,4 @@
+@project displayName
+
+module_insert #= [$in title:[displayName]]
+imported_pattern #= (title = [$in title:imported record])

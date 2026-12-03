@@ -1547,6 +1547,7 @@ fn converts_concrete_project_template_metadata_to_string() {
                 "hello".to_owned(),
             ))],
             conditional_child_wrappers: Vec::new(),
+            folded_provenance: Default::default(),
         },
         folded: None,
     };
@@ -1578,6 +1579,7 @@ fn converts_text_only_string_pieces_in_project_template_metadata() {
                 ],
             ))],
             conditional_child_wrappers: Vec::new(),
+            folded_provenance: Default::default(),
         },
         folded: None,
     };
@@ -1610,6 +1612,7 @@ fn rejects_unresolved_project_template_metadata() {
                 skip_parent_child_wrappers: false,
             })],
             conditional_child_wrappers: Vec::new(),
+            folded_provenance: Default::default(),
         },
         folded: None,
     };

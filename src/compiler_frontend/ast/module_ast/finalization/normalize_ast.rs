@@ -636,8 +636,13 @@ fn normalize_declaration_templates(
 ) -> Result<(), TemplateNormalizationError> {
     match &mut node.kind {
         NodeKind::VariableDeclaration(declaration) => {
+            let helper_policy = if is_stored_insert_declaration(declaration, context.const_values) {
+                HelperArtifactPolicy::AllowNestedHelperContent
+            } else {
+                HelperArtifactPolicy::RejectFinalHelperValue
+            };
             if let Some(initializer) = declaration.value.initializer_mut() {
-                normalize_expression_templates(initializer, context)?;
+                normalize_expression_templates_with_context(initializer, context, helper_policy)?;
             }
             Ok(())
         }
@@ -728,12 +733,12 @@ fn normalize_loop_bindings(
 }
 
 #[derive(Default)]
-struct AssertionDiscardScratch {
-    pending: Vec<AssertionDiscardFrame>,
+struct ArtifactDiscardScratch {
+    pending: Vec<ArtifactDiscardFrame>,
     results: Vec<(ExprId, ExprId)>,
 }
 
-enum AssertionDiscardFrame {
+enum ArtifactDiscardFrame {
     Visit(ExprId),
     Finish {
         original: ExprId,
@@ -742,21 +747,38 @@ enum AssertionDiscardFrame {
     },
 }
 
-/// Discards compile-time-inactive assertion messages after final AST type validation.
+fn is_stored_insert_declaration(declaration: &Declaration, constants: &ConstValueStore) -> bool {
+    constants
+        .value_for_path(&declaration.id)
+        .is_some_and(|value| constants.is_slot_insert_template(value))
+}
+
+fn retain_executable_nodes(nodes: &mut Vec<AstNode>, constants: &ConstValueStore) {
+    nodes.retain(|node| {
+        !matches!(
+            &node.kind,
+            NodeKind::VariableDeclaration(declaration)
+                if is_stored_insert_declaration(declaration, constants)
+        )
+    });
+}
+
+/// Discards compile-time-only declarations and inactive assertion messages after validation.
 ///
-/// WHAT: walks the normalized AST and replaces only messages whose assertion condition is the
-///       literal `true` with the canonical typed `none` expression.
+/// Stored inserts have already contributed to slot routing and remain in the constant store.
+/// They keep their authored nodes until static selection and type validation finish. An inactive
+/// assertion message is replaced with the canonical typed `none` expression.
 /// WHY: normalized authored messages must remain visible to the authoritative finalized-TIR and
 ///       TypeId validation pass. This AST-owned cleanup runs after that pass and before const
 ///       facts, HIR, generated requests, link facts, target facts, or backend work can observe
 ///       the completed AST.
-pub(super) fn discard_inactive_assertion_messages(
-    ast: &mut [AstNode],
+pub(super) fn discard_nonexecutable_template_artifacts(
+    ast: &mut Vec<AstNode>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
 ) -> Result<(), TemplateNormalizationError> {
-    let mut scratch = AssertionDiscardScratch::default();
-    discard_inactive_assertion_messages_in_nodes(
+    let mut scratch = ArtifactDiscardScratch::default();
+    discard_nonexecutable_template_artifacts_in_nodes(
         ast,
         expression_builder,
         const_values,
@@ -764,18 +786,19 @@ pub(super) fn discard_inactive_assertion_messages(
     )
 }
 
-fn discard_inactive_assertion_messages_in_nodes(
-    ast: &mut [AstNode],
+fn discard_nonexecutable_template_artifacts_in_nodes(
+    ast: &mut Vec<AstNode>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
-    scratch: &mut AssertionDiscardScratch,
+    scratch: &mut ArtifactDiscardScratch,
 ) -> Result<(), TemplateNormalizationError> {
+    retain_executable_nodes(ast, const_values);
     for node in ast {
-        discard_statement_assertions(node, expression_builder, const_values)?;
+        discard_statement_artifacts(node, expression_builder, const_values)?;
         let mut result = Ok(());
         node.visit_expression_ids_mut(&mut |expression| {
             if result.is_ok() {
-                result = discard_inactive_assertion_messages_in_expression(
+                result = discard_nonexecutable_template_artifacts_in_expression(
                     expression,
                     expression_builder,
                     const_values,
@@ -801,7 +824,7 @@ fn discard_inactive_assertion_messages_in_nodes(
                 let mut replacements = Vec::with_capacity(indices.len());
                 for index in indices {
                     let mut replacement = index;
-                    discard_inactive_assertion_messages_in_expression(
+                    discard_nonexecutable_template_artifacts_in_expression(
                         &mut replacement,
                         expression_builder,
                         const_values,
@@ -819,7 +842,7 @@ fn discard_inactive_assertion_messages_in_nodes(
     Ok(())
 }
 
-fn discard_statement_assertions(
+fn discard_statement_artifacts(
     node: &mut AstNode,
     expressions: &mut AstExpressionBuilder,
     constants: &mut ConstValueStore,
@@ -829,9 +852,10 @@ fn discard_statement_assertions(
     {
         replace_inactive_assertion_message(message, expressions, constants)?;
     }
-    let mut visit_body = |body: &mut [AstNode]| -> Result<(), TemplateNormalizationError> {
+    let mut visit_body = |body: &mut Vec<AstNode>| -> Result<(), TemplateNormalizationError> {
+        retain_executable_nodes(body, constants);
         for node in body {
-            discard_statement_assertions(node, expressions, constants)?;
+            discard_statement_artifacts(node, expressions, constants)?;
         }
         Ok(())
     };
@@ -861,11 +885,11 @@ fn discard_statement_assertions(
     Ok(())
 }
 
-fn discard_inactive_assertion_messages_in_expression(
+fn discard_nonexecutable_template_artifacts_in_expression(
     expression: &mut ExprId,
     expressions: &mut AstExpressionBuilder,
     constants: &mut ConstValueStore,
-    scratch: &mut AssertionDiscardScratch,
+    scratch: &mut ArtifactDiscardScratch,
 ) -> Result<(), TemplateNormalizationError> {
     // Value-body walks reuse scratch without consuming the enclosing expression's prefix.
     let pending_base = scratch.pending.len();
@@ -878,13 +902,13 @@ fn discard_inactive_assertion_messages_in_expression(
             root.visit_children(|child| {
                 scratch
                     .pending
-                    .push(AssertionDiscardFrame::Visit(child.id()));
+                    .push(ArtifactDiscardFrame::Visit(child.id()));
             });
             let child_count = scratch.pending.len() - pending_base;
             if child_count == 0 {
                 return Ok(());
             }
-            scratch.pending.push(AssertionDiscardFrame::Finish {
+            scratch.pending.push(ArtifactDiscardFrame::Finish {
                 original: *expression,
                 expression: *expression,
                 child_count,
@@ -893,7 +917,7 @@ fn discard_inactive_assertion_messages_in_expression(
         }
         _ => scratch
             .pending
-            .push(AssertionDiscardFrame::Visit(*expression)),
+            .push(ArtifactDiscardFrame::Visit(*expression)),
     }
     while scratch.pending.len() > pending_base {
         let frame = scratch
@@ -901,7 +925,7 @@ fn discard_inactive_assertion_messages_in_expression(
             .pop()
             .expect("active scratch suffix is non-empty");
         match frame {
-            AssertionDiscardFrame::Visit(original) => {
+            ArtifactDiscardFrame::Visit(original) => {
                 let needs_block_visit = match expressions.view(original)?.operation() {
                     ExpressionOperationView::Constant(_)
                     | ExpressionOperationView::Reference(_) => {
@@ -913,7 +937,7 @@ fn discard_inactive_assertion_messages_in_expression(
                 };
                 let mut normalized = original;
                 if needs_block_visit {
-                    discard_inactive_assertion_messages_in_block(
+                    discard_nonexecutable_template_artifacts_in_block(
                         &mut normalized,
                         expressions,
                         constants,
@@ -924,20 +948,20 @@ fn discard_inactive_assertion_messages_in_expression(
                 let start = pending.len();
                 expressions
                     .view(normalized)?
-                    .visit_children(|child| pending.push(AssertionDiscardFrame::Visit(child.id())));
+                    .visit_children(|child| pending.push(ArtifactDiscardFrame::Visit(child.id())));
                 let child_count = pending.len() - start;
                 if child_count == 0 {
                     scratch.results.push((original, normalized));
                     continue;
                 }
-                pending.push(AssertionDiscardFrame::Finish {
+                pending.push(ArtifactDiscardFrame::Finish {
                     original,
                     expression: normalized,
                     child_count,
                 });
                 pending[start..].reverse();
             }
-            AssertionDiscardFrame::Finish {
+            ArtifactDiscardFrame::Finish {
                 original,
                 expression: normalized,
                 child_count,
@@ -958,11 +982,11 @@ fn discard_inactive_assertion_messages_in_expression(
     Ok(())
 }
 
-fn discard_inactive_assertion_messages_in_block(
+fn discard_nonexecutable_template_artifacts_in_block(
     expression: &mut ExprId,
     expressions: &mut AstExpressionBuilder,
     constants: &mut ConstValueStore,
-    scratch: &mut AssertionDiscardScratch,
+    scratch: &mut ArtifactDiscardScratch,
 ) -> Result<(), TemplateNormalizationError> {
     let block = match expressions.view(*expression)?.operation() {
         ExpressionOperationView::ValueBlock(block) => Some(block.clone()),
@@ -973,8 +997,13 @@ fn discard_inactive_assertion_messages_in_block(
         block.visit_expression_ids(&mut |id| old_ids.push(id));
         let mut old_places = Vec::new();
         block.visit_place_ids(&mut |id| old_places.push(id));
-        let mut bodies = |nodes: &mut [AstNode]| {
-            discard_inactive_assertion_messages_in_nodes(nodes, expressions, constants, scratch)
+        let mut bodies = |nodes: &mut Vec<AstNode>| {
+            discard_nonexecutable_template_artifacts_in_nodes(
+                nodes,
+                expressions,
+                constants,
+                scratch,
+            )
         };
         match &mut block {
             ValueBlock::If(value) => {
@@ -1271,6 +1300,7 @@ fn normalize_expression_template_node(
         _ => None,
     };
     if let Some(mut template) = template {
+        let authored_reference = template.tir_reference;
         normalize_template_for_hir(&mut template, context)?;
         let finalized = finalize_template_value(
             &template,
@@ -1305,6 +1335,15 @@ fn normalize_expression_template_node(
                         helper_span,
                     )
                     .into());
+                }
+                // Stored helpers still need their validated view until the authored AST check
+                // finishes, even though no helper declaration will become executable.
+                if template.tir_reference != authored_reference {
+                    let input = replacement_input(
+                        context.expression_builder.view(*expression)?,
+                        CompletedOperation::Template(template),
+                    );
+                    *expression = promote_replacement(context.expression_builder, input)?.id();
                 }
                 return Ok(true);
             }

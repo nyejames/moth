@@ -138,10 +138,11 @@ fn parse_statement_template(
     path_fork: &mut PathInternerFork,
 ) -> StatementDispatchResult<Template> {
     let template_span = Some(token_stream.current_span());
+    let template_context = context.new_template_parsing_context();
     let template = Template::new_with_type_interner(
         token_stream,
         context.scope,
-        context,
+        &template_context,
         type_interner,
         expression_builder,
         const_values,
@@ -813,7 +814,9 @@ pub(crate) fn parse_function_body_statements(
                             InvalidFallibleHandlingReason::ThenCrossesBlockedConstruct
                         }
                         ContextKind::Loop => InvalidFallibleHandlingReason::ThenInsideLoopBody,
-                        ContextKind::CatchHandler | ContextKind::Template => {
+                        ContextKind::CatchHandler
+                        | ContextKind::Template
+                        | ContextKind::ConstTemplate => {
                             InvalidFallibleHandlingReason::ThenCrossesBlockedConstruct
                         }
                         _ => InvalidFallibleHandlingReason::ThenWithNoActiveValueTarget,
@@ -911,7 +914,7 @@ pub(crate) fn parse_function_body_statements(
                     )));
                 }
 
-                ContextKind::Template => {
+                ContextKind::Template | ContextKind::ConstTemplate => {
                     return Err(statement_dispatch_error(unexpected_scope_close(
                         UnexpectedScopeCloseContext::Template,
                         token_stream,

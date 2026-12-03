@@ -1178,6 +1178,7 @@ fn concrete_template_string(template: &PublicConstTemplate) -> Option<String> {
     for piece in &template.pieces {
         match piece {
             PublicConstTemplatePiece::Text(owned) => text.push_str(&owned.clone().into_text()?),
+            PublicConstTemplatePiece::Provenance(_) => {}
             _ => return None,
         }
     }

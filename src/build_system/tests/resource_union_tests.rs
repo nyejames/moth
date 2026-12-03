@@ -212,6 +212,7 @@ fn occurrence_default_resource_is_selected_from_a_public_const_template() {
             skip_parent_child_wrappers: false,
         })],
         conditional_child_wrappers: Vec::new(),
+        folded_provenance: Default::default(),
     };
     let mut union = ResourceOriginUnion::new();
     append_public_folded_value(

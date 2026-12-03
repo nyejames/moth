@@ -174,6 +174,7 @@ fn pending_typed_error_input<'a, 'env, 'tokens>(
     );
     deferred_input.stop_at_named_entry = input.stop_at_named_entry;
     deferred_input.stop_at_adjacent_operand = input.stop_at_adjacent_operand;
+    deferred_input.template_head_item = input.template_head_item;
     deferred_input.numeric_deferral_owner = input.numeric_deferral_owner;
     deferred_input.retain_pending_numeric_fragment = input.retain_pending_numeric_fragment;
     deferred_input.route_argument_context = input.route_argument_context;
@@ -1243,6 +1244,7 @@ fn collect_expression_fragment_into(
         // Inside a group the `)` is always consumed, so a missing `)` reports as a delimiter error.
         // A group is never a receiving boundary and takes expected-result evidence from its own
         // parse, so only the root keeps the grammar's boundary and consumption policy.
+        let template_head_item = input.template_head_item && !in_group && expression.is_empty();
         let mut dispatch_state = ExpressionDispatchState {
             expected_type: input.expected_type,
             cast_target_context: input.cast_target_context,
@@ -1256,6 +1258,7 @@ fn collect_expression_fragment_into(
             next_number_negative: &mut next_number_negative,
             retain_pending_numeric_fragment: input.retain_pending_numeric_fragment,
             route_argument_context: input.route_argument_context,
+            template_head_item,
             mismatch_context: input.mismatch_context,
             stop_at_adjacent_operand: input.stop_at_adjacent_operand && !in_group,
             group_frames: &mut group_frames,

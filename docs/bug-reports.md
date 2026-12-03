@@ -6,26 +6,23 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### Function-local constant inserts are rejected before composition
+### Copying a projected constant record field reaches HIR as a record place
 
-- Found: runtime template helper escape fix review, 2026-11. Confirmed by a source probe. Reported as pre-existing.
-- Where: final-value validation of function-body constant bindings.
-- Observed: inside an ordinary function, `insert #= [$in title:Priya]` is rejected with `MOTH-SYNTAX-0022` at `$in`, even when the only use composes it into `[card:[insert]]` and `card` defines `[$slot title]`. The equivalent stored insert at module scope is accepted for composition.
-- Investigate: first distinguish [direct composition from runtime arguments](#stored-insert-reads-are-gated-by-context-kind-rather-than-position). Simply removing the declaration before HIR lets `return [: [show(insert)]]` reach HIR and fail with `MOTH-INFRA-0001` instead of a source diagnostic. Removing the declaration before static selection also loses the span of a helper-only inactive branch and leaks its `$fast_math` evidence into `$safe_math` validation. Preserve authored validation, then omit the helper from runtime lowering while leaving it available to composition.
+- Found: stored insert remediation review, 2026-12. Confirmed on the baseline compiler with `moth check`.
+- Observed: with `record #= (portable = "portable")`, `return copy record.portable` in a `String` function reports `MOTH-INFRA-0001` with the cause `const record value does not carry a struct type`. The same field is otherwise readable as a folded value.
+- Investigate: use the folded projection for the explicit copy receiver without making const records runtime places.
 
-### Stored inserts read through namespaces or constant records do not compose
+### An empty folded template conditional can lose its project dependency
 
-- Found: runtime template helper escape fix verification and final integration audit, 2026-11. Confirmed by source probes. The integration audit reproduced the namespace forms on base `84cc4c945` and checkpoint `df60b63ac`.
-- Where: template heads route a bare identifier helper, including a directly imported one, through `declaration_reference_expression` and `rebuild_const_template_reference`. A qualified namespace leaf such as `h.insert` stays a plain reference, and `resolve_field_member` in `src/compiler_frontend/ast/field_access/field_member.rs` returns a const-record field read without rebuilding the helper as a template.
-- Observed: `[card: [h.insert] body]` in a runtime function or a module binding fails with `MOTH-INFRA-0001` at HIR lowering. In a `~[...]` fragment it failed with `MOTH-INFRA-0001` on base and now reports a misleading `MOTH-SYNTAX-0022` "cannot escape as a standalone runtime value", because statement-root templates keep the enclosing `Module` context kind. With `pattern #= (slot_value = [$in style: red])`, the constant `stored #= [card: [pattern.slot_value] body]` is rejected with `MOTH-SYNTAX-0022` as not fully foldable, and `[card: [pattern.slot_value] [n]]` in a runtime function fails with `MOTH-INFRA-0001`. `template-slots.mtf` says imported wrappers and constant-record projections preserve slot routing. Runtime value reads of these spellings outside templates are rejected with `MOTH-SYNTAX-0022`.
-- Investigate: rebuild a stored helper read through a namespace leaf or record projection as a template in composition positions, as identifier heads already do, then add success coverage for constant, runtime-template and `~[...]` composition.
+- Found: stored insert remediation review, 2026-12. Confirmed on the baseline compiler with a dummy project field.
+- Observed: a package facade can export `[$in title:[if displayName is "never":hidden]]` when `displayName` is supplied by `@project` and the test is false. An authored local composition of that helper is also accepted in a facade export.
+- Investigate: determine where the early conditional fold drops the selected predicate's project dependency before public projection. Preserve the separate rule that a discarded guard body adds no selected output dependencies.
 
-### Stored insert reads are gated by context kind rather than position
+### Template artefact discard can revisit nested value-block expressions
 
-- Found: runtime template helper escape fix final review verification, 2026-11. Confirmed by source probes on base `84cc4c945` and the candidate.
-- Where: `ContextKind::admits_structural_helpers` in `src/compiler_frontend/ast/module_ast/scope_context.rs`, used by `reject_runtime_slot_insert_helper` in `src/compiler_frontend/ast/field_access/parse_chain.rs`. Template heads and call arguments inside them inherit the template parsing context, while `parse_statement_template` in `src/compiler_frontend/ast/statements/body_dispatch.rs` keeps the enclosing kind.
-- Observed: with `local #= [$in style: [: red]]` and `show |text String| -> String`, the expression template `x = [: [show(local)]]` fails with `MOTH-INFRA-0001` "non-renderable template constant", because the call argument is admitted as if it were a composition position. The statement root `~[: [show(local)]]` correctly rejects the read with `MOTH-SYNTAX-0022` (`MOTH-RULE-0052` on base). Parsing statement roots in the template context would fix the `~[...]` namespace diagnostic above but turn this correct rejection into `MOTH-INFRA-0001` and change catch eligibility in `~[...]` heads.
-- Investigate: admit stored helpers only in direct template head or body value positions, through a composition flag that call-argument and operand parsing do not inherit, then parse statement roots in the template context with a rejection fixture for catch in `~[...]` heads.
+- Found: stored insert remediation review, 2026-12. Confirmed by source trace on the baseline. The runtime cost has not been measured.
+- Where: the discard pass in `src/compiler_frontend/ast/module_ast/finalization/normalize_ast.rs` visits each value-block body and then walks the expression children, which include the body expressions again.
+- Investigate: measure nested value blocks and give body expressions one traversal while preserving statement pruning, expression replacement and place indices.
 
 ### Constant collections of stored inserts reach HIR
 

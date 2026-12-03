@@ -254,6 +254,7 @@ fn append_public_const_template_pieces(
     for piece in pieces {
         match piece {
             PublicConstTemplatePiece::Text(string) => append_owned_folded_string(union, string),
+            PublicConstTemplatePiece::Provenance(_) => {}
             PublicConstTemplatePiece::Slot(slot) => append_public_const_template_slot(union, slot),
             // The guard may be selected when a consumer applies the wrapper again, so its
             // authored body resources belong to the constant's import set either way.

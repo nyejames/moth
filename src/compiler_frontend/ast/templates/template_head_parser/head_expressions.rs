@@ -363,7 +363,6 @@ pub(super) fn push_template_head_path_expression(
         path_syntax,
         token_stream,
         context,
-        type_interner,
         expression_builder,
         const_values,
         &value_mode,

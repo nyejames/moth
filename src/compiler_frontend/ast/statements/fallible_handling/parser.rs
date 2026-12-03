@@ -853,6 +853,7 @@ pub(crate) fn fallible_catch_allowed_in_context(context: &ScopeContext) -> bool 
             | ContextKind::Template
             | ContextKind::Constant
             | ContextKind::ConstantHeader
+            | ContextKind::ConstTemplate
     )
 }
 

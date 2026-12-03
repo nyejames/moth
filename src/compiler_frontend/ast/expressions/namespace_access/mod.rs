@@ -50,6 +50,7 @@ pub(super) struct NamespaceAccessInput<'a, 'env, 'tokens> {
     pub(super) expression: &'a mut Vec<ExpressionRpnItem>,
     pub(super) allow_boundary_catch: bool,
     pub(super) expected_result_evidence_allowed: bool,
+    pub(super) template_head_item: bool,
     pub(super) root_name: StringId,
     pub(super) root_record: &'a NamespaceRecord,
     pub(super) string_table: &'a mut StringTable,
@@ -78,6 +79,7 @@ pub(super) fn parse_namespace_access(
         expression,
         allow_boundary_catch,
         expected_result_evidence_allowed,
+        template_head_item,
         root_name,
         root_record,
         string_table,
@@ -169,6 +171,7 @@ pub(super) fn parse_namespace_access(
                     const_values,
                     expression,
                     allow_boundary_catch,
+                    template_head_item,
                     string_table,
                     path_fork,
                 };

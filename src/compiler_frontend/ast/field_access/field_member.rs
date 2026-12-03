@@ -5,11 +5,12 @@
 
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::MemberStepContext;
-use super::parse_chain::{expression_is_slot_insert_helper, reject_runtime_slot_insert_helper};
+use super::parse_chain::{StoredInsertUse, expression_is_slot_insert_helper};
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration, NodeKind};
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::{
@@ -77,6 +78,7 @@ struct FieldMemberResolution<'a> {
     const_values: &'a ConstValueStore,
     /// Authored member span. Reports a stored `$in` helper projected outside composition.
     member_span: Option<SourceSpan>,
+    insert_use: StoredInsertUse,
 }
 
 // --------------------------
@@ -165,9 +167,12 @@ impl ProjectedField {
                 )?;
                 input.classification.const_record_state = metadata.const_record_state;
                 input.classification.contains_regular_division = metadata.contains_regular_division;
-                if !metadata.synthetic_interface_provenance.is_empty() {
+                let provenance = const_values
+                    .folded_string_provenance(id)
+                    .unwrap_or(Cow::Borrowed(&metadata.synthetic_interface_provenance));
+                if !provenance.is_empty() {
                     input.occurrence = Some(crate::compiler_frontend::ast::expressions::expression_store::OccurrenceFacts {
-                        provenance: metadata.synthetic_interface_provenance.clone(),
+                        provenance: provenance.into_owned(),
                         diagnostic_spelling: None,
                     });
                 }
@@ -448,8 +453,9 @@ pub(crate) fn project_explicit_const_record_field(
     if view.success_types() != [metadata.type_id] {
         return Ok(None);
     }
-    let provenance = metadata
-        .synthetic_interface_provenance
+    let provenance = const_values
+        .folded_string_provenance(projected)
+        .unwrap_or(Cow::Borrowed(&metadata.synthetic_interface_provenance))
         .union(&root_metadata.synthetic_interface_provenance);
     let projected =
         ProjectedField::Constant(projected).materialise(expression_builder, const_values, None)?;
@@ -502,6 +508,7 @@ fn resolve_field_member(
         expression_builder,
         const_values,
         member_span,
+        insert_use,
     } = input;
 
     let projected_field = match receiver_value {
@@ -514,12 +521,23 @@ fn resolve_field_member(
         )?,
         None => None,
     };
-    // A stored `$in` helper projected from a const record follows the identifier rule, so a
-    // runtime value read is rejected before it reaches HIR as a non-renderable template.
+    // Composition needs the projected value itself so the head can give it to slot routing.
     if let (Some(field), Some(scope)) = (projected_field, scope_context)
         && projected_field_is_slot_insert_helper(field, scope, expression_builder, const_values)?
     {
-        reject_runtime_slot_insert_helper(scope, member_span)?;
+        insert_use.validate(scope, member_span)?;
+        if insert_use == StoredInsertUse::TemplateHead {
+            let facts = projected_field_facts(field, expression_builder, const_values)?;
+            let expression = field.materialise(expression_builder, const_values, member_span)?;
+            return Ok(Some(resolved_projected_field(
+                field_name,
+                facts.type_id,
+                facts.is_const_record,
+                type_environment,
+                receiver_is_const_record,
+                Some(expression.id()),
+            )));
+        }
     }
     let projected_facts = projected_field
         .map(|field| projected_field_facts(field, expression_builder, const_values))
@@ -663,6 +681,7 @@ pub(super) fn resolve_field_member_for_known_receiver(
         const_values,
         // WHY: a known receiver has no authored value, so no const-record field is projected.
         member_span: None,
+        insert_use: StoredInsertUse::Ordinary,
     })
 }
 
@@ -729,6 +748,7 @@ pub(super) fn parse_member_name_typed(
 pub(super) fn parse_field_member_access_typed(
     token_stream: &mut AstCursor<'_>,
     context: MemberStepContext<'_>,
+    insert_use: StoredInsertUse,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &ConstValueStore,
@@ -764,6 +784,7 @@ pub(super) fn parse_field_member_access_typed(
             expression_builder,
             const_values,
             member_span,
+            insert_use,
         })?
     };
 

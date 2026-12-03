@@ -307,7 +307,8 @@ impl StructuralConstness<'_> {
             }
             TemplateIrNodeKind::Text { .. }
             | TemplateIrNodeKind::Slot { .. }
-            | TemplateIrNodeKind::AggregateOutput => Ok(true),
+            | TemplateIrNodeKind::AggregateOutput
+            | TemplateIrNodeKind::Provenance(_) => Ok(true),
             TemplateIrNodeKind::DynamicExpression { expression, .. } => {
                 let expression = self.expressions.view(*expression)?;
                 if standalone {

@@ -798,16 +798,20 @@ fn child_template_is_head_expression_insert_in_tir(
         return Ok(false);
     }
 
+    let mut saw_head_text = false;
     for node_id in candidate_ids {
         let node = child_view.effective_node(*node_id)?;
 
         match &node.kind {
-            TemplateIrNodeKind::Text { origin, .. } if *origin == TemplateSegmentOrigin::Head => {}
+            TemplateIrNodeKind::Text { origin, .. } if *origin == TemplateSegmentOrigin::Head => {
+                saw_head_text = true;
+            }
+            TemplateIrNodeKind::Provenance(_) => {}
             _ => return Ok(false),
         }
     }
 
-    Ok(true)
+    Ok(saw_head_text)
 }
 
 /// Classifies a body-eligible node kind into the opaque anchor kind used by the

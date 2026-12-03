@@ -966,6 +966,7 @@ impl PreparationWalk<'_> {
                 // reading a payload that does not exist. A pending numeric value is a runtime
                 // body-local, so a const-required template rejects it with the reason its
                 // position's ready form would report.
+                TemplateIrNodeKind::Provenance(_) => Ok(PreparationFacts::const_value()),
                 TemplateIrNodeKind::RetainedNumericIntake(intake_role) => {
                     let mut facts = PreparationFacts::default();
                     self.record_role_runtime(

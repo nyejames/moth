@@ -193,7 +193,7 @@ fn add_compile_time_var_keeps_the_installed_visibility_gate_unchanged() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn new_template_parsing_context_preserves_constant_kind() {
+fn new_template_parsing_context_preserves_constant_semantics() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let scope = empty_scope(&mut path_fork, &mut string_table);
@@ -210,9 +210,10 @@ fn new_template_parsing_context_preserves_constant_kind() {
     let template_context = context.new_template_parsing_context();
     assert_eq!(
         template_context.kind,
-        ContextKind::Constant,
-        "constant contexts must stay constant when creating a template child"
+        ContextKind::ConstTemplate,
+        "a constant template child has its own template parsing policy"
     );
+    assert!(template_context.kind.is_constant_context());
 }
 
 #[test]

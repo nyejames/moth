@@ -37,6 +37,9 @@ use crate::compiler_frontend::ast::expressions::parse_expression_input::{
 use crate::compiler_frontend::ast::expressions::parse_expression_qualified_references::{
     QualifiedPathStatus, qualified_path_status,
 };
+use crate::compiler_frontend::ast::field_access::{
+    StoredInsertUse, materialize_constant_template_expression,
+};
 use crate::compiler_frontend::ast::module_ast::scope_context::ValueDeclarationRef;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::Template;
@@ -335,8 +338,10 @@ fn should_inline_template_head_reference(
     declaration: &Declaration,
     expression_builder: &AstExpressionBuilder,
 ) -> bool {
-    if peek_next_tag(token_stream) != Some(TokenTag::TEMPLATE_CLOSE) {
-        return true;
+    match StoredInsertUse::head_item_terminator(token_stream) {
+        Some(TokenTag::TEMPLATE_CLOSE) => {}
+        Some(_) => return true,
+        None => return false,
     }
 
     if context.kind.is_constant_context() {
@@ -350,14 +355,6 @@ fn should_inline_template_head_reference(
     !declaration.value.initializer().is_some_and(|initializer| {
         expression_contains_runtime_slot_handoff(initializer, context, expression_builder)
     })
-}
-
-/// Read-only next-token lookahead on the canonical cursor view.
-///
-/// WHAT: probes the token after the current head item without advancing the stream.
-/// WHY: the inline-reference check is pure lookahead on the cached cursor view.
-fn peek_next_tag(token_stream: &AstCursor) -> Option<TokenTag> {
-    token_stream.peek_next_tag()
 }
 
 fn expression_contains_runtime_slot_handoff(
@@ -697,6 +694,11 @@ pub fn parse_template_head(
                         Some(name),
                         value_span,
                     )?;
+                    // Match ordinary expression completion, which leaves the head cursor on
+                    // the separator after consuming its trailing newlines.
+                    token_stream.advance();
+                    token_stream.skip_newlines();
+                    defer_comma_advance = true;
                 } else {
                     // Resolve value_mode from the reference before the mutable
                     // expression parse so the context borrow does not overlap.
@@ -1394,8 +1396,22 @@ fn parse_head_expression_with_resources_and_boundary(
     )
     .with_numeric_deferral_owner();
     input.stop_at_adjacent_operand = stop_at_adjacent_operand;
+    input.template_head_item = !stop_at_adjacent_operand && !consume_closing_parenthesis;
 
     let expression = create_expression_with_trailing_newline_policy(input)?;
+    let expression = if !stop_at_adjacent_operand && !consume_closing_parenthesis {
+        let span = expression_builder.view_owned(expression)?.span();
+        materialize_constant_template_expression(
+            expression,
+            context,
+            expression_builder,
+            const_values,
+            string_table,
+            span,
+        )?
+    } else {
+        expression
+    };
     // WHY: an explicit String `#` constant interpolated into a template reads as its value, like an
     // operator operand does, so `[greeting]` folds to text instead of staying a runtime read.
     let replacement = explicit_constant_operand(

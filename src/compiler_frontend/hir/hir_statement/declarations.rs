@@ -109,6 +109,13 @@ impl<'a> HirBuilder<'a> {
         let value = store.fold_value_graph(value_id, &mut |metadata, event| {
             self.lower_const_graph_node(&mut graph, span, metadata, event)
         });
+        if value.is_ok()
+            && let Some(provenance) = store.folded_string_provenance(value_id)
+        {
+            // A named read, copy, or projection reaches this same selected value. Record its
+            // emitted dependency in the block that materialises it without walking its siblings.
+            self.accumulate_block_provenance(provenance.as_ref());
+        }
         self.module_const_values = store;
         Ok(LoweredExpression {
             prelude: graph.prelude,
@@ -141,6 +148,13 @@ impl<'a> HirBuilder<'a> {
                 values.push(value?);
                 Ok::<_, HirConstructionFailure>(())
             });
+        if result.is_ok() {
+            for &root in roots {
+                if let Some(provenance) = store.folded_string_provenance(root) {
+                    self.accumulate_block_provenance(provenance.as_ref());
+                }
+            }
+        }
         self.module_const_values = store;
         result?;
         Ok(LoweredResults {

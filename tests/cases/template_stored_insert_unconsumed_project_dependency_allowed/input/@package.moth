@@ -1,0 +1,2 @@
+$export
+@client render, render_without_guard, render_portable_sibling

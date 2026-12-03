@@ -15,7 +15,6 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::file_value_resolution::resolve_file_value;
-use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{
     Ast, ContextKind, FileValueResolutionServices, ScopeContext, Stage0ResolutionFacts,
     TopLevelDeclarationTable,
@@ -30,7 +29,6 @@ use crate::compiler_frontend::compiler_messages::diagnostics::test_support::comp
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, InvalidCompileTimePathReason, InvalidExpressionReason, PathKind,
 };
-use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::SourceTokenOwner;
 use crate::compiler_frontend::headers::moth_template_prepare::prepare_moth_template_file;
@@ -63,7 +61,6 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::lexer::{TokenizeFailure, tokenize};
 use crate::compiler_frontend::tokenizer::tokens::{TokenTag, TokenizerEntryMode};
-use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
 use crate::compiler_frontend::value_mode::ValueMode;
 use crate::compiler_frontend::{AstBuildRequest, CompilerFrontend};
 use std::cell::RefCell;
@@ -743,9 +740,6 @@ fn resolve_file_value_fixture(
     }))
     .with_declaring_file_id(source_file);
 
-    let mut type_environment = TypeEnvironment::new();
-    let mut compatibility_cache = TypeCompatibilityCache::new();
-    let type_interner = AstTypeInterner::new(&mut type_environment, &mut compatibility_cache);
     let canonical_range = canonical_owner
         .full_range()
         .expect("file-value fixture should expose canonical source range");
@@ -761,7 +755,6 @@ fn resolve_file_value_fixture(
         path_syntax_id,
         &cursor,
         &context,
-        &type_interner,
         &mut expression_builder,
         &mut const_values,
         &ValueMode::ImmutableOwned,
