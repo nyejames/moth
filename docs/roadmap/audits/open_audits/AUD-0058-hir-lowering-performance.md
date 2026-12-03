@@ -46,6 +46,7 @@ All findings are structural efficiency findings. Impact is **unmeasured**. Each 
 
 - State: `candidate`
 - Kind: `Performance`
+- Verification: confirmed (2026-12, independent verifier) - `resolve_field_id_for_type_or_error` (`places.rs:427-460`) scans the whole `fields_by_struct_and_name` map with two path-fork lookups per entry. It serves three projection callers (`:70`, `:139`, `:161`), while the keyed `resolve_field_id_or_error` (`:392-402`) already shows the direct lookup form.
 
 #### Evidence
 
@@ -87,6 +88,7 @@ AUD-0057-F06 (struct ID resolution by type, which this function calls first).
 
 - State: `candidate`
 - Kind: `Performance`
+- Verification: confirmed (2026-12, independent verifier) - `metadata.rs:385-387` reverse-scans `functions_by_name` per function. Its only writer (`declarations.rs:505-506`) also calls `bind_function_name`, so `side_table.function_name_path` (already used at `metadata.rs:83`) gives the same answer.
 
 #### Evidence
 
@@ -127,6 +129,7 @@ None.
 
 - State: `candidate`
 - Kind: `Performance`
+- Verification: confirmed (2026-12, independent verifier) - `discard_unreachable_empty_block` (`control_flow.rs:1132-1162`) scans every block in the module-wide `module.blocks`, does `Vec::remove` and reindexes every later block. It runs from the five cited loop-lowering sites.
 
 #### Evidence
 
@@ -173,6 +176,7 @@ Incidental lead in the final report: block removal does not update `local_index_
 
 - State: `candidate`
 - Kind: `Performance`
+- Verification: confirmed (2026-12, independent verifier) - the full-subtree scan (`hir_expression.rs:864-878`) runs again at each descent through the four cited callers. The only mutable input, `active_catch_handler`, is installed only through `lower_value_block_catch` (`hir_expression.rs:988` to `catch.rs:53`), and `ValueBlock` nodes already answer `true`, so a cleared parent implies cleared descendants.
 
 #### Evidence
 
@@ -220,6 +224,7 @@ None.
 
 - State: `candidate`
 - Kind: `Performance`
+- Verification: confirmed (2026-12, independent verifier) - `builtin_error_type_id` (`hir_expression.rs:1461-1472`) and `maybe_builtin_error_type_id` (`numeric.rs:522-529`) rebuild the builtin `Error` path through `type_id_for_builtin_target` on every call (seven sites), while `metadata.rs:172-176` resolves the same fact through the canonical identity. The report's own caveat about synthetic environments still applies to the fix shape.
 
 #### Evidence
 
@@ -281,3 +286,10 @@ None.
 - `loop_lowering.rs` lines 1060-1225 and 1475-2110 were skimmed by search, not read line by line. This is the reason coverage is `partial`. Range step emission and the collection runtime pipeline may hold avoidable work that was not evaluated.
 - `hir_expression/templates/**` is excluded by assignment, because the syntax migration rewrites it. HIR validation, constraint verification, the private failure lane and borrow/region analysis are excluded and were read only as context.
 - No builds or tests. Claims about callers and writers rest on reading the code and on whole-repository search.
+
+## Verification
+
+- Date: 2026-12-03, independent verifier, at the current tree (production code unchanged from `4d054da6`).
+- Re-checked: every cited location for F01-F05 in `hir_expression.rs`, `hir_expression/{places,types,numeric,calls,expression_walk}.rs`, `fallible/catch.rs`, `hir_builder.rs`, `hir_builder/metadata.rs`, `hir_statement/{control_flow,declarations,loop_lowering}.rs` and `builtins/casts/evidence.rs`. Map writers and `with_active_catch_handler` installers were enumerated by search.
+- Result: 5 confirmed, 0 corrected, 0 rejected. Every finding remains an unmeasured structural efficiency finding.
+- Limitation: static verification only. No benchmarks, profiles, builds or tests were run.

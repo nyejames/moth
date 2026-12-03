@@ -38,6 +38,7 @@ Caller evidence only, not audited: `crates/lappet/src/runtime/tests/staging_test
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed with correction - the double length check, hand-written range check and `restore` branch are as cited, every take-import error unwinds to `invoke` (which quarantines and clears the table) or to a failed instantiation (which drops the store), and `len` and `restore` have no other production caller; added that `crates/lappet/roadmap.md` milestone 4 Phase 1 progress text ("keeps a failed take") records the current behaviour and would need its delivered-status line updated by the fix.
 
 #### Evidence
 
@@ -74,7 +75,7 @@ The test `staged_text_tests.rs::a_bad_take_quarantines_and_clears_the_table` ass
 
 #### Suggested correction
 
-Non-authorising. Take the entry first with `StagingTable::take(ticket, length)`, which already rejects an unknown ticket or a wrong length. Then write it with one bounds-checked `memory.write`, or copy into the range from `Memory::data_mut` with `get_mut`, and map a failure to `DestinationOutOfBounds`. Delete `StagingTable::len`, `StagingTable::restore`, the hand-written range check, the restore test and the `staging.rs:5` claim. If the review wants an out-of-range destination with a wrong length to keep reporting `WrongLength`, keep the length comparison inside `take` and only reorder the destination check.
+Non-authorising. Take the entry first with `StagingTable::take(ticket, length)`, which already rejects an unknown ticket or a wrong length. Then write it with one bounds-checked `memory.write`, or copy into the range from `Memory::data_mut` with `get_mut`, and map a failure to `DestinationOutOfBounds`. Delete `StagingTable::len`, `StagingTable::restore`, the hand-written range check, the restore test and the `staging.rs:5` claim, and update the milestone 4 Phase 1 progress note in `crates/lappet/roadmap.md` that says the table "keeps a failed take". If the review wants an out-of-range destination with a wrong length to keep reporting `WrongLength`, keep the length comparison inside `take` and only reorder the destination check.
 
 #### Fix scope and preserved invariants
 
@@ -92,6 +93,7 @@ AUD-0064-F02 (the `StagingError` mapping in the same function).
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `InstanceKind::Context`, both `downcast_context` bodies, `ContextValue`, the two identical `ResourceTable::insert` impls and the two identical `Instance::insert_resource` blocks are as cited, `Erased::as_any_mut` already downcasts generically for any `Kind::Object`, and `host-resources.md` says the kinds differ only in the thread bound.
 
 #### Evidence
 
@@ -161,3 +163,10 @@ None.
 - The pinned Wasmtime 50.0.1 source was not available locally.
 - `crates/lappet/src/runtime/tests/**` was read only as caller evidence. Its own redundancy was not audited.
 - The crate has no package-manager code yet, so `crates.lappet` coverage is the runtime module only.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened every cited `path:line` for F01 and F02 in `crates/lappet/src/runtime/`, traced every call path that can run the take import (`invoke`, `call_scoped`, start-function instantiation), searched the crate for every caller of `len`, `restore`, `insert`, `insert_resource`, `ContextValue`, `downcast_context` and `HostStateBound`, and checked `crates/lappet/docs/host-abi.md`, `host-resources.md`, `crates/lappet/roadmap.md` and `docs/bug-reports.md` for contracts, planned work or duplicates.
+- Result: 1 confirmed (F02), 1 confirmed with correction (F01 roadmap progress note), 0 rejected.
+- Limitation: static verification only. No build, Clippy or test was run, and the pinned Wasmtime 50.0.1 source was not checked.

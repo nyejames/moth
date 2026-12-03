@@ -42,6 +42,7 @@ Context read, not audited: `src/build_system/create_project_modules/source_loadi
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - `compilation.rs` is 3549 lines, its header (`:1-5`) names only single-file and directory compilation, and the responsibility table matches the item boundaries in the file.
 
 #### Evidence
 
@@ -91,13 +92,14 @@ F02 (the long functions inside this file), AUD-0042-F01 (the same pattern in `bu
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed with correction - the directory (`:3061-3524`) and single-file (`:460-775`) closures, the duplicated `1.` landmark and the closure that commits into `completed_source_packages` all check out, but the `finish_source_owner_in_failure` closure (`:2215-2233`) is about 17 lines with three `?` uses, not four lines; the evidence and suggestion now say so.
 
 #### Evidence
 
 - `compile_directory_frontend_in_premerge_lane` (`compilation.rs:2999-3549`) wraps about 460 lines in `let result = (|| -> Result<..> { .. })();` (`:3061-3524`) so its early returns reach the finalization tail at `:3525-3548`. The step landmarks are inconsistent. `// 1. Setup path resolution` (`:3021`) is followed by a second `// 1. Build package namespaces` (`:3076`) and `// 2. Prepare every project facade root` (`:3123`), and nothing marks the later discovery, check-only, config resolution and compilation phases.
 - `compile_single_file_frontend_with_target` (`compilation/single_file.rs:229-821`) does the same with `(|| -> Result<..> { .. })()` at `:460-775`. Its numbered landmarks stop at step 4 (`:403`).
 - `compile_source_package_inventories` (`compilation.rs:2682-2940`) uses two closures as try-blocks. The first (`:2733-2805`) mutates `completed_source_packages` from inside the closure by calling `preflight`, `reserve_commit` and `commit`. The second runs at `:2841-2889`.
-- `finish_source_owner_in_failure` uses a fourth closure (`compilation.rs:2215-2233`) to get `?` for four lines.
+- `finish_source_owner_in_failure` uses a fourth closure (`compilation.rs:2215-2233`), about 17 lines, to get `?` for three fallible calls.
 
 #### Counter-explanation tested
 
@@ -114,7 +116,7 @@ Style guide > `Avoid clever Rust`: avoid "large closures with mutation". Style g
 
 #### Suggested correction
 
-Non-authorising. Turn each closure body into a named function (for example `compile_directory_boundaries(..) -> Result<ProjectFrontendCompilation, BoundaryPremergeFailure>` and `compile_single_file_boundary(..)`), keep the finalization tail in the caller, and renumber the landmarks so each names one phase. Replace the two package closures with named per-package helpers. Inline the four-line closure in `finish_source_owner_in_failure` as plain statements.
+Non-authorising. Turn each closure body into a named function (for example `compile_directory_boundaries(..) -> Result<ProjectFrontendCompilation, BoundaryPremergeFailure>` and `compile_single_file_boundary(..)`), keep the finalization tail in the caller, and renumber the landmarks so each names one phase. Replace the two package closures with named per-package helpers. Replace the short closure in `finish_source_owner_in_failure` with plain statements or a named helper.
 
 #### Fix scope and preserved invariants
 
@@ -132,6 +134,7 @@ F01, AUD-0061-F01 and AUD-0061-F07 (the duplicated tails these closures feed), A
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed (2026-12, independent verifier) - `compile_prepared` has 14 non-self parameters with six `Option` overrides, its only two callers pass all-`None` or all-check-only values, and both callers plus `compile_module` and single-file `prepare_module` duplicate the call under `cfg(feature = "timers")` while sibling calls already use an argument-level cfg attribute.
 
 #### Evidence
 
@@ -173,12 +176,13 @@ F04.
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed with correction - the 13-argument `BoundaryCompilationContext::new`, the stale "canonical/fixed/direct facts" reason, the slice/index pairs and the 13 suppressions check out, but `ModuleBoundaryPublication` shares 7 parameters with `publish_compiled_module` directly and derives its other 3 fields from `compiled`, so the "10 of the same values" wording was corrected.
 
 #### Evidence
 
 - `BoundaryCompilationContext` exists "instead of relying on a long positional argument list whose order can drift" (`compilation/canonical.rs:104-107`), but its `new` takes 13 positional arguments (`:138-152`). They include adjacent same-typed `Vec<BuildConfigContractFact>` values (`canonical_source_facts`, then after two other arguments `direct_project_facts`). The `too_many_arguments` reason still lists "canonical/fixed/direct facts" (`:136`), although no fixed-facts parameter exists. Four callers pass values like `BuildConfigInputSet::new()`, `config_globals.clone()`, `Vec::new()` and `None` by position (`compilation.rs:2755-2769`, `:2862-2876`, `:3479-3493`; `single_file.rs:656-670`).
 - `DirectoryModuleCompileContext::new` takes 8 positional arguments, including the slice-and-index pairs `provider_bindings`/`provider_binding_index` and `source_package_dependencies`/`source_package_dependency_index` (`canonical.rs:208-217`). The same four values travel as separate parameters through `compile_check_only_batches` (16 parameters, `:975-992`) and `compile_check_only_jobs_after_canonical` (`deferred_check_only.rs:64-76`). The index pair is built from the slices just before each use (`canonical.rs:1256-1258`, `deferred_check_only.rs:91-93`, `single_file.rs:681-685`).
-- `publish_compiled_module` takes 16 positional arguments (`compilation.rs:167-184`). The function it calls already takes a named-field input struct, `ModuleBoundaryPublication` (`:98-110`), covering 10 of the same values. Its one production caller (`canonical.rs:1372-1389`) passes `outcome.string_table_base_len` and `outcome.path_base_len`, two adjacent `usize` values, by position.
+- `publish_compiled_module` takes 16 positional arguments (`compilation.rs:167-184`). The function it calls already takes a named-field input struct, `ModuleBoundaryPublication` (`:98-110`), which repeats 7 of these parameters directly and derives its other 3 fields from `compiled`. Its one production caller (`canonical.rs:1372-1389`) passes `outcome.string_table_base_len` and `outcome.path_base_len`, two adjacent `usize` values, by position.
 - The area carries 13 `clippy::too_many_arguments` suppressions.
 
 #### Counter-explanation tested
@@ -214,6 +218,7 @@ F03, AUD-0061-F03 (the always-empty fixed facts lane that the stale reason refer
 
 - State: `candidate`
 - Kind: `Style`
+- Verification: confirmed with correction - the inline `CompilerStage` path counts (13, 10, 5, 4) and the other cited inline paths are accurate, but the listed long lines run from about 138 to 268 characters, not 180 to 250; the cost wording was corrected.
 
 #### Evidence
 
@@ -228,7 +233,7 @@ F03, AUD-0061-F03 (the always-empty fixed facts lane that the stale reason refer
 
 #### Violated contract or cost
 
-Style guide > `Imports`: "Import long paths at module scope, including types used only in signatures." Lines of 180 to 250 characters break side-by-side review, and inconsistency between sibling files makes readers check whether two spellings name the same item.
+Style guide > `Imports`: "Import long paths at module scope, including types used only in signatures." Lines of about 138 to 268 characters break side-by-side review, and inconsistency between sibling files makes readers check whether two spellings name the same item.
 
 #### Root owner
 
@@ -268,3 +273,10 @@ AUD-0054-F02 (the same pattern in `module_compilation`), AUD-0042-F08 (in `build
 - Comment accuracy is not a Style finding. Stale comments seen in passing are passed to the coordinator as incidental leads.
 - The `data_layout_memory_probe` metric field list in `compiled_boundary.rs:1306-1560` was skimmed only.
 - Coverage is `partial` because of these exclusions. Every other function in the listed files was read for this kind.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened every cited `path:line` for F01-F05 against the current tree (production source unchanged from `4d054da6`), counted parameters, suppressions, inline paths and line widths, checked every caller of the reshaped APIs, and checked `docs/bug-reports.md`, open and closed audit reports and active plans for duplicates.
+- Result: 2 confirmed (F01, F03), 3 confirmed with correction (F02 closure size, F04 `ModuleBoundaryPublication` overlap, F05 line-width range), 0 rejected.
+- Limitation: static verification only. No build, `rustfmt`, `clippy` or test was run.

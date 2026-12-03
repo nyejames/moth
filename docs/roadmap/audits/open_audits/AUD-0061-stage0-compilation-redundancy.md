@@ -51,6 +51,7 @@ Context read, not audited:
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - all eight retention tails and their pending-builder handling match the cited lines, only `finish_prepared_source_owner` and `finalize_failed_package_preparation` apply the capacity-rejected discard, and `:3242-3271` repeats `finalize_project_setup_failure` before `finalize_remaining_source_package_inventories`.
 
 #### Evidence
 
@@ -102,10 +103,11 @@ Non-authorising. Give the retain-adopt-admit-finalize transition one helper (for
 
 F07 (the source-owner finish tail repeated after these steps).
 
-### AUD-0061-F02: The frozen-render retention tuple is computed on every diagnosed result and discarded by its only caller
+### AUD-0061-F02: The probe-only frozen-render retention tuple is threaded through report freezing and discarded by its only caller
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed with correction - the tuple, the four cfg blocks and the only caller dropping `.0` check out, but the retention value is built only under `data_layout_memory_probe` (it is `()` otherwise), so the title now says so instead of claiming work on every diagnosed result.
 
 #### Evidence
 
@@ -146,6 +148,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - all three `resolve_boundary_build_config` callers and `build_config_resolution_index` pass `&[]` for the fixed lane, `input_contract_facts` and `build_project_globals_interface` only test for `InputContract`, and the `FixedPrimitive`/`InputDependent` payloads are read only by `compilation_tests.rs`.
 
 #### Evidence
 
@@ -187,13 +190,14 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed with correction - the three named `append_prepared_failure` functions are identical apart from binding names (not byte-for-byte), and the `compiled_boundary.rs:1950-1975` trailing-facade arm was removed from the copy list because it goes through `append_prepared_frontend_diagnostics`, which adds freeze tracking, identity-handle attachment and a missing-source infrastructure error.
 
 #### Evidence
 
 Appending a `PreparedFailure` with an optional source database:
 
-- `compilation.rs:546-559` `append_prepared_failure` is byte-for-byte the same function as `src/build_system/build.rs:92-105` and `src/projects/html_project/moth_template/compile.rs:302-315`.
-- The same match is inlined at `src/projects/html_project/moth_template/bundle.rs:88-95`, `src/compiler_frontend/single_source_compilation/moth_template.rs:142-149` and, with metrics, `compiled_boundary.rs:1950-1975`.
+- `compilation.rs:546-559` `append_prepared_failure` is the same function, apart from binding names, as `src/build_system/build.rs:92-105` and `src/projects/html_project/moth_template/compile.rs:302-315`.
+- The same match is inlined at `src/projects/html_project/moth_template/bundle.rs:88-95` and `src/compiler_frontend/single_source_compilation/moth_template.rs:142-149`. (The trailing-facade arm at `compiled_boundary.rs:1950-1975` is not a copy: it routes through `append_prepared_frontend_diagnostics`.)
 
 Registering a finished source database and stable identity as a report domain with no diagnostic (capture an empty `DiagnosticBag` with an empty string table, then `append_prepared(batch, Some((source, identity)))`):
 
@@ -207,7 +211,7 @@ Registering a finished source database and stable identity as a report domain wi
 
 #### Violated contract or cost
 
-Style guide > `Returning errors`: "Centralise repeated diagnostic construction in the owning typed constructor or narrow helper". The lane mapping lives in six places across three subsystems, and donor registration in three. A change to how a failure or donor enters a report must be repeated at each copy.
+Style guide > `Returning errors`: "Centralise repeated diagnostic construction in the owning typed constructor or narrow helper". The lane mapping lives in five places across three subsystems, and donor registration in three. A change to how a failure or donor enters a report must be repeated at each copy.
 
 #### Root owner
 
@@ -233,6 +237,7 @@ AUD-0045-F03 (the same missing-owner pattern for root-domain capture), AUD-0041-
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - package boundaries are proven at `canonical.rs:1473`, again in `CompletedSourcePackageRegistry::preflight` via `validate()` and again per package in `ProjectFrontendCompilation::new`; artefacts enter only through `preflight_success` then `commit_success`, and both cited `validate_invariants` branches follow an `artifact()` call that already resolved or `compiler_bug!`ed on the row.
 
 #### Evidence
 
@@ -275,6 +280,7 @@ AUD-0043-F03 (the same two-lane pattern in discovery finalization).
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `pending_route_collision_failure` and `boundary_from_route_failure` have the same body, and the three leftover-request loops differ only in their message suffix (two identical); this is Stage 0 facade route publication, not the Wiring Route feature, so it is in scope.
 
 #### Evidence
 
@@ -314,6 +320,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the four three-arm finish matches and the two-arm resolver variant are at the cited sites, and `with_infrastructure_cause` and `append_boundary_finish_failure` both drop a diagnosed batch and append the finish cause for a single-failure owner.
 
 #### Evidence
 
@@ -359,6 +366,7 @@ F01, AUD-0041-F02 (the same finish-and-freeze duplication in bootstrap).
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the single-file tail match is an identity, `add_fixed` returns `Ok(())` on both branches, and `project_source_database` is constructed `None` with its only production write at `:1719` after the two fallbacks are read.
 
 #### Evidence
 
@@ -416,3 +424,10 @@ None.
 - Boracle-only lanes (`compile_single_file_boracle_frontend`, the `#[cfg(feature = "boracle")]` block in `compile_single_file_frontend_with_target`, `with_completed_package_donors`, `report_donors`) were read as caller evidence only, under the borrow and Boracle exclusion.
 - The `data_layout_memory_probe` field list of `FrozenRenderRetentionMetrics` (`compiled_boundary.rs:1306-1560`) was skimmed, not audited field by field.
 - Coverage is `partial` because of these exclusions. Everything else in the listed files was read for this kind.
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened every cited `path:line` for F01-F08 against the current tree (production source unchanged from `4d054da6`), grepped `src`, `crates`, `xtask`, `benches` and `tests` for callers of each claimed dead or single-use path, and checked `docs/bug-reports.md`, open and closed audit reports, the roadmap and active plans for duplicates or reserved work.
+- Result: 6 confirmed (F01, F03, F05, F06, F07, F08), 2 confirmed with correction (F02 title scoped to the probe feature; F04 copy list and wording), 0 rejected.
+- Limitation: static verification only. No build, feature-combination check or test was run.

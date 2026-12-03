@@ -48,6 +48,7 @@ Caller evidence only, not audited: every `HostImports::define` call site under `
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed with correction - the seven-parameter callback, the five-way `StoreData` split and the accepted one-call-view direction check out, but all 25 `define` call sites are test fixtures under `src/runtime/tests/` (`define` has no production caller yet), and 12 closure lines name `_limits` (the rest use bare `_`), not 17; the evidence and cost now say so.
 
 #### Evidence
 
@@ -67,7 +68,7 @@ impl Fn(
 
 `imports.rs:77-89` splits `StoreData` into five borrows to call it. The five values share one purpose and lifetime: one host import's view of its instance. `&InstanceLimits` is there only so a callback can call `StagingTable::stage(bytes, limits)`, as in `staged_text_tests.rs:38-40` and `boundary_measurements.rs:125`. `Instance::stage_text` (`instance.rs:441-444`) already binds the same pair for embedder code.
 
-All 25 `define` call sites spell every position. Seventeen lines across those closure parameter lists name `_limits` among their placeholders, for example `staged_text_tests.rs:31-37` and `staged_text_tests.rs:52`. A reader has to count positions to see which store piece a closure uses. Adding or removing any store piece edits every call site.
+All 25 `define` call sites spell every position. They are all test fixtures under `crates/lappet/src/runtime/tests/`, because `define` has no production caller until the adapter milestone. Twelve closure lines name `_limits` among their placeholders and others use bare `_` positions, for example `staged_text_tests.rs:52` and `boundary_measurements.rs:156`. A reader has to count positions to see which store piece a closure uses. Adding or removing any store piece edits every call site.
 
 The accepted design already names the intended shape. `crates/lappet/docs/host-resources.md` (`What a host function receives`) says host functions reach resources and context "through one view of the running call". `instance.rs:10-12` and the milestone 3 `Decision` in `crates/lappet/roadmap.md` repeat that adapters "will see those through one call view".
 
@@ -79,7 +80,7 @@ The accepted design already names the intended shape. `crates/lappet/docs/host-r
 
 #### Violated contract or cost
 
-`style-guide.mtf`, `Code style and organisation`: "Prefer context structs for state with a shared purpose and lifetime when they simplify genuinely repetitive parameter lists". Also `Avoid clever Rust` and `Readable Rust style`. The concrete cost is 25 call sites with seven-position closures and coordinated edits whenever the store view changes. `InstanceLimits` is passed only to be handed straight back to `StagingTable`.
+`style-guide.mtf`, `Code style and organisation`: "Prefer context structs for state with a shared purpose and lifetime when they simplify genuinely repetitive parameter lists". Also `Avoid clever Rust` and `Readable Rust style`. The concrete cost is 25 test call sites with seven-position closures and coordinated edits whenever the store view changes. `InstanceLimits` is passed only to be handed straight back to `StagingTable`.
 
 #### Root owner
 
@@ -111,6 +112,7 @@ None.
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed (2026-12, independent verifier) - `stage` returns only the three limit variants, `len` and `take` only `UnknownTicket` and `WrongLength`, and `boundary_from_staging` maps the three stage-only variants to `UnknownTicket` behind the "A take never reports a stage-time limit" comment.
 
 #### Evidence
 
@@ -177,3 +179,10 @@ AUD-0063-F01 (`copy_staged_text` is the main consumer).
 - `crates/lappet/src/runtime/tests/**` was read only as caller evidence. Its style was not audited.
 - The crate has no package-manager code yet, so coverage is the runtime module only.
 - No part of this area is affected by the global exclusions (const execution, borrow checker, syntax migration).
+
+## Verification
+
+- Date: 2026-12, independent verifier.
+- Scope: re-opened every cited `path:line` for F01 and F02 in `crates/lappet/src/runtime/`, counted every `define` call site and placeholder spelling across the crate, checked the `StagingError` producers and consumers, and checked `crates/lappet/docs/host-resources.md`, `host-abi.md`, `crates/lappet/roadmap.md` (milestone 3 decision and milestone 7 handoff) and `docs/bug-reports.md` for contracts, planned work or duplicates.
+- Result: 1 confirmed (F02), 1 confirmed with correction (F01 call-site and placeholder counts, test-only callers), 0 rejected.
+- Limitation: static verification only. No build, rustfmt, Clippy or test was run.

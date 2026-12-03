@@ -42,6 +42,7 @@ Context read but not audited:
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `for_each_statement_result` (`statements.rs:310-344`) is exhaustive over result-bearing statements, and the same variant list is hand-written in `dominance.rs:365-404`, `blocks.rs:183-231`, `call_operands.rs:543-565` (ending in `_ => {}`) and `proof.rs:116-130`.
 
 #### Evidence
 
@@ -91,6 +92,7 @@ AUD-0059-F06 (other repeated checks in the same validator).
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `with_local_fast_evidence` stores the ledger's `.first()` row (`analysis.rs:249-263`). `trace_witness_from` handles a non-empty ledger through `select_fast_use_witness` (`constraint_verification.rs:595-607`, `1002-1015`) before it ever reads `analysis.fast_witness` (`:236`), and the provenance-to-reason table matches `fast_use_witness_kind` composed with `direct_reason`.
 
 #### Evidence
 
@@ -136,6 +138,7 @@ AUD-0059-F04 (another duplicated witness-attribution policy in `analysis.rs`).
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `LeafFacts` (`constraint_verification.rs:81-98`) splits `ConstraintCalleeFacts` into `bits`/`unknown`/`external` and rebuilds it in `callee_facts()`. The three constructors map one to one, and `collect_external_leaves` (`1221-1246`) builds a `ConstraintCalleeFacts` only to split it.
 
 #### Evidence
 
@@ -179,6 +182,7 @@ None.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `retained_fast_call_witness` (`analysis.rs:623-674`) re-enumerates the call shapes owned by `visit_call_targets` (`856-877`). For non-`Invoke` terminators, `attributed_terminator_span` (`460-478`) uses the block span, while `WalkScope::terminator_attribution` (`752-758`) and `visit_call_targets` use `side_table.terminator_span`. The verdict mismatch stays an unreproduced lead, as the report says.
 
 #### Evidence
 
@@ -229,6 +233,7 @@ AUD-0059-F02.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `operation_has_remaining_trap_causes` (`proof.rs:143-153`) is `remaining_trap_causes(..).next().is_some()` with the same filter, `failure_mode_is_total` (`proof.rs:181-184`) is a one-line comparison, and `note_fast_callee` (`analysis.rs:294-298`) inlines `fast_call_witness_kind` (`274-280`).
 
 #### Evidence
 
@@ -269,6 +274,7 @@ None.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `validate_blocks` returns on `Uninitialized` (`blocks.rs:41-46`) before its sole call to `validate_terminator` (`:61`), which makes the arm at `882-886` unreachable. The `DefineLocal` and `PushRuntimeFragment` locals are required at `190-193` and `222-224` and again at `258` and `308`, and `structure.rs:185-190` rebuilds the statement-block map that `definitions.rs:40-55` already stores (plus `Invoke` ids).
 
 #### Evidence
 
@@ -309,6 +315,7 @@ AUD-0059-F01, AUD-0060-F02.
 
 - State: `candidate`
 - Kind: `redundancy`
+- Verification: confirmed with correction - the two single-caller helpers (`blocks.rs:666-687`, `695-714`) and the two `Infallible` rejections (`524-555`) duplicate as described. Correction: their source-type error messages render identically today; only the spelling (formatted name versus literal) differs.
 
 #### Evidence
 
@@ -322,7 +329,7 @@ The `ValidateFloat` success type depends on the validated source row, so it cann
 
 #### Violated contract or cost
 
-Near-duplicate validators drift. The two helpers already word their source-type errors differently (`blocks.rs:681-683` formats a name, `708-710` hard-codes one).
+Near-duplicate validators drift. The two helpers already spell the same source-type error two ways (`blocks.rs:681-683` formats the statement name, `708-710` hard-codes it), although both produce the same rendered message today.
 
 #### Root owner
 
@@ -363,3 +370,10 @@ AUD-0060-F01.
 - `RouteConstruct` validation (`expressions.rs:487-535`) was excluded because of the pending Wire/Route removal.
 - No builds or tests ran, so equivalence claims (F01 to F03, F05) rest on reading code. Each correction lists the tests to run.
 - The possible verdict mismatch noted in F04 is unreproduced.
+
+## Verification
+
+- Date: 2026-12-03, independent verifier, at the current tree (production code unchanged from `4d054da6`).
+- Re-checked: every cited location for F01-F07 in `hir/statements.rs`, `hir/validation/{blocks,dominance,call_operands,structure,definitions}.rs`, `hir/constraint_facts/{analysis,proof}.rs` and `hir/constraint_verification.rs`. Callers of every predicate, helper and `fast_witness` reader were re-grepped across `src`. No finding depends on `validation/channels.rs` or borrow-region code.
+- Result: 6 confirmed, 1 corrected (F07 message wording), 0 rejected.
+- Limitation: static verification only. No builds or tests were run, and the F04 verdict-mismatch lead remains unreproduced.

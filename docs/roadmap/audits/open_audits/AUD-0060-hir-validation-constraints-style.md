@@ -42,13 +42,14 @@ Context read but not audited: `hir/statements.rs`, `hir/numeric.rs`, `hir/utils.
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed with correction - `validate_numeric_result_local` (`blocks.rs:716-738`) uses `failure_mode` only in its error text, and `LoopStepFailure` derives `range_guard(..)` only to pass it. Correction: at `FastStoreConversion` the `required_failure_mode()` call also performs the permitted-class rejection, so that derivation is not dead; only its use as an argument is unused.
 
 #### Evidence
 
 - `hir/validation/blocks.rs:716-738`: the `failure_mode: NumericFailureMode` parameter appears only inside the error text at `blocks.rs:733` (`"{statement_name} {failure_mode:?} result local has the wrong success type"`). No branch reads it.
 - Callers compute a mode purely to feed that message:
   - `LoopStepFailure` (`blocks.rs:435-447`) derives `NumericFailureMode::range_guard(*semantics)`. The statement has no mode field (`hir/statements.rs:204-216`: "the statement carries no second mode field").
-  - `FastStoreConversion` (`blocks.rs:412-432`) derives `required_mode` from the conversion class and passes it in. The statement also has no mode field.
+  - `FastStoreConversion` (`blocks.rs:412-432`) derives `required_mode` from the conversion class and passes it in. The statement also has no mode field. Here the `required_failure_mode()` call is not dead: its `None` result rejects a non-permitted write-back class. Only passing the derived mode into the helper is unused.
 - The comment above the `LoopStepFailure` call (`blocks.rs:438-440`) explains delivery rules, so a reader expects delivery to be validated at that call. It is not.
 - Other callers: `NumericOp` (`blocks.rs:396-401`) and the float helpers (`blocks.rs:686`, `713`), which pass a real statement field.
 
@@ -59,7 +60,7 @@ Context read but not audited: `hir/statements.rs`, `hir/numeric.rs`, `hir/utils.
 
 #### Violated contract or cost
 
-Style guide, `Naming` and `Readable Rust style`: names, inputs and side effects should tell the same story. A maintainer reading `validate_numeric_result_local(..., NumericFailureMode::range_guard(*semantics), ...)` reasonably concludes that the range-guard delivery is checked here, and may skip adding a real check elsewhere. The derived-mode computation at two call sites is dead work.
+Style guide, `Naming` and `Readable Rust style`: names, inputs and side effects should tell the same story. A maintainer reading `validate_numeric_result_local(..., NumericFailureMode::range_guard(*semantics), ...)` reasonably concludes that the range-guard delivery is checked here, and may skip adding a real check elsewhere. The derived mode is dead work at the `LoopStepFailure` call. At the `FastStoreConversion` call it still drives the permitted-class rejection, and only its use as a helper argument is unused.
 
 #### Root owner
 
@@ -85,6 +86,7 @@ AUD-0059-F07 (the float helpers that call it). AUD-0060-F02 (the same helper's u
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed (2026-12, independent verifier) - `require_local_id` (`support.rs:51-57`) already proves `local_types` membership, so the follow-up `get` failures at `blocks.rs:258-261`, `503-514`, `723-729` and `762-797` and `expressions.rs:777-781` are unreachable. In `resolve_place_type`, `require_field_owned_by(field, field_owner[field])` re-reads the same map entry.
 
 #### Evidence
 
@@ -130,6 +132,7 @@ AUD-0059-F06 (repeated ownership checks on the same locals).
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed (2026-12, independent verifier) - the cited map indexes, `unwrap()` and `unreachable!` at `call_operands.rs:82`, `105`, `194`, `198`, `389`, `396`, `452-478` and `dominance.rs:45-46` carry no local justification, while the same file uses the checked `block_by_id(..)?` elsewhere. No reachable panic was asserted.
 
 #### Evidence
 
@@ -178,6 +181,7 @@ None.
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed (2026-12, independent verifier) - `expressions.rs:43-109` spells `hir::expression_store` and `hir::expressions` types in full despite importing those modules (`:15-17`), `functions.rs` repeats `external_packages::CallTarget::` five times, and `blocks.rs:76`, `153` and `890-891` inline `hir::ids` and `hir::terminators` paths that are imported at `:23` and `:28`.
 
 #### Evidence
 
@@ -219,6 +223,7 @@ AUD-0060-F06 (the same unformatted arms).
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed (2026-12, independent verifier) - inline `#[cfg(test)] mod tests` blocks occupy `proof.rs:251-711` (of 711 lines) and `constraint_verification.rs:1248-1377`. `hir/tests/constraint_facts_tests.rs` exists, and `validation.rs:19-21` shows the `#[path]` pattern.
 
 #### Evidence
 
@@ -259,6 +264,7 @@ AUD-0059-F05.
 
 - State: `candidate`
 - Kind: `style`
+- Verification: confirmed (2026-12, independent verifier) - the `functions.iter().find(|f| f.id == id)` lookup appears at `blocks.rs:849-850` and `870-871` (unformatted long lines), `call_operands.rs:278-287` and `analysis.rs:316-325`, `406-412` and `813-819`, and `HirModule` offers `block()` (`module.rs:488`) but no function accessor.
 
 #### Evidence
 
@@ -314,3 +320,10 @@ AUD-0060-F04.
 - `hir/validation/channels.rs` was excluded by assignment, and `RouteConstruct` validation (`expressions.rs:487-535`) was excluded because of the pending Wire/Route removal.
 - `rustfmt`, `clippy` and tests were not run. F04's formatting remark comes from reading the source.
 - Missing or stale comments were out of kind (Comments). The one-line module header of `call_operands.rs` was noted but not filed.
+
+## Verification
+
+- Date: 2026-12-03, independent verifier, at the current tree (production code unchanged from `4d054da6`).
+- Re-checked: every cited location for F01-F06 in `hir/validation/{blocks,support,expressions,call_operands,dominance,functions,definitions}.rs`, `hir/validation.rs`, `hir/statements.rs`, `hir/constraint_facts/{proof,analysis}.rs`, `hir/constraint_verification.rs` and `hir/module.rs`. No finding depends on `validation/channels.rs` or borrow-region code.
+- Result: 5 confirmed, 1 corrected (F01 `FastStoreConversion` mode derivation), 0 rejected.
+- Limitation: static verification only. No builds, `rustfmt`, `clippy` or tests were run.

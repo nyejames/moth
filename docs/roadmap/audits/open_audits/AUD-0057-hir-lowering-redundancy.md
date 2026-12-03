@@ -46,6 +46,7 @@ Context read but not audited: `hir/module.rs` `compact_block_ids`, `hir/hir_side
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `lower_expression_results` (`hir_expression.rs:124-185`) routes every producer, including error-typed collection and map builtins, away from `lower_default_expression_results`. The only other inner-dispatcher caller (`:1001`) passes a `Cast` root (`optional_cast_catch_target`), so the producer arms at `:435-441` and `:543-545` and their helpers are unreachable. The block at `:338-348` repeats `lower_error_typed_expression_results` (`:246-260`).
 
 #### Evidence
 
@@ -100,6 +101,7 @@ AUD-0058-F04 (the same dispatcher's current-block scan).
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the four cited sites each intern `"value"` and build `VariantConstruct { carrier: Option, variant_index: 1 }` with one named field. Two (`hir_expression.rs:503`, `continuation.rs:232`) use a literal `1` instead of `OPTION_SOME_VARIANT_INDEX`, and `calls.rs:722-760` and the two `none` constructions also repeat the shape. (`terminators.rs:234` has another literal `1` outside this area.)
 
 #### Evidence
 
@@ -145,6 +147,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `materialize_value_block_result` (`value_blocks.rs:113-134`) and `materialize_short_circuit_result_value` (`temp_assignment.rs:26-52`) are the same Place-`Load` to RValue-`Load` rewrite, and `catch.rs:46-50` repeats the merge-block result-local loop of `allocate_value_block_result_locals` (`value_blocks.rs:142-157`).
 
 #### Evidence
 
@@ -184,6 +187,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - repository-wide search (`src`, `crates`, `xtask`, `tests`) finds `region_index_by_id` only at its declaration (`hir_builder.rs:343`), initialiser (`568`) and insert (`1050`). This is a builder index, not borrow or region analysis.
 
 #### Evidence
 
@@ -221,6 +225,7 @@ AUD-0058 (performance) records the same per-region insert only as linked context
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed with correction - every listed forwarder has one caller and adds nothing, and `lower_unary_op` is called only with `Operator::Not` (`operation_lowering.rs:157`). Correction: `emit_fallible_operation` has six callers, not seven.
 
 #### Evidence
 
@@ -238,7 +243,7 @@ Each of these has exactly one caller and forwards its arguments unchanged, addin
 #### Counter-explanation tested
 
 - *The `_impl` split keeps dispatch readable.* The dispatcher in `lower_statement_node` could call the `_impl` (or renamed) functions directly with the same arguments. The extra hop adds a navigation step and a second name for one operation. `AGENTS.md` flags "forwarding helpers ... whose main effect is another navigation step".
-- *`emit_fallible_operation` documents "no operand site".* Seven callers pass no site. An `Option` argument at the call site is explicit and equally short.
+- *`emit_fallible_operation` documents "no operand site".* Six callers pass no site (`hir_expression.rs:1137`, `1406` and four in `numeric.rs`). An `Option` argument at the call site is explicit and equally short.
 - *Negation might later use `UnaryOp`.* Stage 5 says "Scalar arithmetic and negation use explicit checked numeric operations", so that route is excluded by design.
 
 #### Violated contract or cost
@@ -269,6 +274,7 @@ Incidental lead: `HirUnaryOp::Neg` itself looks unproduced (see the final messag
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - the generic-instance-or-nominal-path resolution is repeated at `hir_expression.rs:614-641`, `772-787`, `declarations.rs:325-373`, `places.rs:463-516` and `match_captures.rs:332-362`, and `resolve_or_register_generic_struct` and `_choice` ignore `_type_id` (and `_span`) at all six call sites.
 
 #### Evidence
 
@@ -322,6 +328,7 @@ AUD-0058-F01 (field-ID resolution after struct resolution).
 
 - State: `candidate`
 - Kind: `Redundancy`
+- Verification: confirmed (2026-12, independent verifier) - `allocate_named_local` (`declarations.rs:698-737`) and `register_loop_binding_local` call `map_local_source`, `bind_local_origin(User)` and `map_ast_to_hir`, while both match-capture copies (`match_captures.rs:61-110`) register the block local and name only.
 
 #### Evidence
 
@@ -381,3 +388,10 @@ None.
 - HIR validation, constraint facts and verification, the private failure lane and reachability are excluded (owned by other auditors). They were read only where a lowering claim depended on them.
 - `loop_lowering.rs` lines 1060-1225 and 1475-2110 were skimmed by search, not read line by line. This is the only reason coverage is `partial`. Range step emission and the collection stepped pipeline may hold duplication that this run did not evaluate.
 - No builds, tests or clippy runs. Claims of unreachable or write-only code rest on reading the dispatch and on whole-repository search.
+
+## Verification
+
+- Date: 2026-12-03, independent verifier, at the current tree (production code unchanged from `4d054da6`).
+- Re-checked: every cited location for F01-F07 in `hir_expression.rs`, `hir_expression/{types,places,operators,calls,option_propagation}.rs`, `fallible/{continuation,catch}.rs`, `runtime/{temp_assignment,operation_lowering}.rs`, `hir_statement.rs`, `hir_statement/{control_flow,declarations,value_blocks,match_captures,loop_lowering}.rs` and `hir_builder.rs`, plus `ast/statements/value_production/types.rs` and `validation/expressions.rs`. Callers were re-grepped across `src`, `crates`, `xtask` and `tests`. No finding touches `hir_expression/templates/**`, `channels.rs` or borrow-region analysis.
+- Result: 6 confirmed, 1 corrected (F05 caller count), 0 rejected.
+- Limitation: static verification only. Unreachability and write-only claims rest on dispatch reading and search, not on clippy or coverage.
