@@ -6,12 +6,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### Template artefact discard can revisit nested value-block expressions
-
-- Found: stored insert remediation review, 2026-12. Confirmed by source trace on the baseline. The runtime cost has not been measured.
-- Where: the discard pass in `src/compiler_frontend/ast/module_ast/finalization/normalize_ast.rs` visits each value-block body and then walks the expression children, which include the body expressions again.
-- Investigate: measure nested value blocks and give body expressions one traversal while preserving statement pruning, expression replacement and place indices.
-
 ### Borrow diagnostic names an internal HIR temporary
 
 - Found: runtime template helper escape fix final integration audit, 2026-11. Confirmed by a source probe.

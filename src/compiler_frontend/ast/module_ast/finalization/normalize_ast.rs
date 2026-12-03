@@ -740,6 +740,8 @@ struct ArtifactDiscardScratch<'a> {
     stored_insert_artifacts: FxHashSet<ConstValueId>,
     pending: Vec<ArtifactDiscardFrame>,
     results: Vec<(ExprId, ExprId)>,
+    #[cfg(test)]
+    visited_reads: Option<Vec<ExprId>>,
 }
 
 impl<'a> ArtifactDiscardScratch<'a> {
@@ -749,16 +751,22 @@ impl<'a> ArtifactDiscardScratch<'a> {
             stored_insert_artifacts: constants.stored_insert_artifacts(),
             pending: Vec::new(),
             results: Vec::new(),
+            #[cfg(test)]
+            visited_reads: None,
         }
     }
 
     /// A surviving folded read needs ordinary values. An exact const-record selection consumes
     /// the field without materialising its record, so the caller can skip traversing its base.
     fn validate_folded_read(
-        &self,
+        &mut self,
         expression: ExpressionView<'_>,
         constants: &ConstValueStore,
     ) -> Result<bool, TemplateNormalizationError> {
+        #[cfg(test)]
+        if let Some(visited) = &mut self.visited_reads {
+            visited.push(expression.id());
+        }
         if self.stored_insert_artifacts.is_empty() {
             return Ok(false);
         }
@@ -820,7 +828,12 @@ enum ArtifactDiscardFrame {
     Visit(ExprId),
     Finish {
         original: ExprId,
-        expression: ExprId,
+        child_count: usize,
+    },
+    FinishValueBlock {
+        original: ExprId,
+        block: Box<ValueBlock>,
+        changed: bool,
         child_count: usize,
     },
 }
@@ -835,10 +848,11 @@ fn retain_executable_nodes(
     nodes: &mut Vec<AstNode>,
     constants: &ConstValueStore,
     stored_insert_artifacts: &FxHashSet<ConstValueId>,
-) {
+) -> bool {
     if stored_insert_artifacts.is_empty() {
-        return;
+        return false;
     }
+    let original_len = nodes.len();
     nodes.retain(|node| {
         !matches!(
             &node.kind,
@@ -847,6 +861,7 @@ fn retain_executable_nodes(
                     .is_some_and(|value| stored_insert_artifacts.contains(&value))
         )
     });
+    nodes.len() != original_len
 }
 
 /// Discards compile-time-only declarations and inactive assertion messages after validation.
@@ -871,7 +886,8 @@ pub(super) fn discard_nonexecutable_template_artifacts(
         expression_builder,
         const_values,
         &mut scratch,
-    )
+    )?;
+    Ok(())
 }
 
 fn discard_nonexecutable_template_artifacts_in_nodes(
@@ -879,10 +895,10 @@ fn discard_nonexecutable_template_artifacts_in_nodes(
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     scratch: &mut ArtifactDiscardScratch<'_>,
-) -> Result<(), TemplateNormalizationError> {
-    retain_executable_nodes(ast, const_values, &scratch.stored_insert_artifacts);
+) -> Result<bool, TemplateNormalizationError> {
+    let mut changed = retain_executable_nodes(ast, const_values, &scratch.stored_insert_artifacts);
     for node in ast {
-        discard_statement_artifacts(
+        changed |= discard_statement_artifacts(
             node,
             expression_builder,
             const_values,
@@ -895,12 +911,14 @@ fn discard_nonexecutable_template_artifacts_in_nodes(
         let mut result = Ok(());
         node.visit_expression_ids_mut(&mut |expression| {
             if result.is_ok() {
+                let original = *expression;
                 result = discard_nonexecutable_template_artifacts_in_expression(
                     expression,
                     expression_builder,
                     const_values,
                     scratch,
                 );
+                changed |= *expression != original;
             }
         });
         result?;
@@ -930,13 +948,15 @@ fn discard_nonexecutable_template_artifacts_in_nodes(
                     replacements.push((index, replacement));
                 }
                 let replacements = expression_builder.own_slice(&replacements);
-                *place = rewrite_place_indices(expression_builder, *place, replacements)?;
+                let replacement = rewrite_place_indices(expression_builder, *place, replacements)?;
+                changed |= replacement != *place;
+                *place = replacement;
                 Ok(())
             })();
         });
         place_result?;
     }
-    Ok(())
+    Ok(changed)
 }
 
 fn discard_statement_artifacts(
@@ -944,16 +964,20 @@ fn discard_statement_artifacts(
     expressions: &mut AstExpressionBuilder,
     constants: &mut ConstValueStore,
     stored_insert_artifacts: &FxHashSet<ConstValueId>,
-) -> Result<(), TemplateNormalizationError> {
+) -> Result<bool, TemplateNormalizationError> {
+    let mut changed = false;
     if let NodeKind::Assert { condition, message } = &mut node.kind
         && assertion_condition_is_statically_true(expressions.view(*condition)?, constants)
     {
+        let original = *message;
         replace_inactive_assertion_message(message, expressions, constants)?;
+        changed = *message != original;
     }
     let mut visit_body = |body: &mut Vec<AstNode>| -> Result<(), TemplateNormalizationError> {
-        retain_executable_nodes(body, constants, stored_insert_artifacts);
+        changed |= retain_executable_nodes(body, constants, stored_insert_artifacts);
         for node in body {
-            discard_statement_artifacts(node, expressions, constants, stored_insert_artifacts)?;
+            changed |=
+                discard_statement_artifacts(node, expressions, constants, stored_insert_artifacts)?;
         }
         Ok(())
     };
@@ -981,7 +1005,7 @@ fn discard_statement_artifacts(
         }
         _ => {}
     }
-    Ok(())
+    Ok(changed)
 }
 
 fn discard_nonexecutable_template_artifacts_in_expression(
@@ -1011,7 +1035,6 @@ fn discard_nonexecutable_template_artifacts_in_expression(
             }
             scratch.pending.push(ArtifactDiscardFrame::Finish {
                 original: *expression,
-                expression: *expression,
                 child_count,
             });
             scratch.pending[pending_base..].reverse();
@@ -1032,53 +1055,91 @@ fn discard_nonexecutable_template_artifacts_in_expression(
                     scratch.results.push((original, original));
                     continue;
                 }
-                let needs_block_visit = match view.operation() {
+                match view.operation() {
                     ExpressionOperationView::Constant(_)
                     | ExpressionOperationView::Reference(_) => {
                         scratch.results.push((original, original));
                         continue;
                     }
-                    ExpressionOperationView::Copy(_) => false,
-                    _ => true,
-                };
-                let mut normalized = original;
-                if needs_block_visit {
-                    discard_nonexecutable_template_artifacts_in_block(
-                        &mut normalized,
-                        expressions,
-                        constants,
-                        scratch,
-                    )?;
+                    ExpressionOperationView::ValueBlock(block) => {
+                        let mut block = Box::new(block.clone());
+                        let changed = discard_value_block_body_artifacts(
+                            &mut block,
+                            expressions,
+                            constants,
+                            scratch,
+                        )?;
+                        // The statement walk owns body roots and assignment indices. The
+                        // expression stack visits only the controlling edges after those bodies.
+                        let start = scratch.pending.len();
+                        visit_value_block_controlling_expressions_mut(&mut block, |id| {
+                            scratch.pending.push(ArtifactDiscardFrame::Visit(*id));
+                        });
+                        let child_count = scratch.pending.len() - start;
+                        scratch
+                            .pending
+                            .push(ArtifactDiscardFrame::FinishValueBlock {
+                                original,
+                                block,
+                                changed,
+                                child_count,
+                            });
+                        scratch.pending[start..].reverse();
+                        continue;
+                    }
+                    _ => {}
                 }
                 let pending = &mut scratch.pending;
                 let start = pending.len();
-                expressions
-                    .view(normalized)?
-                    .visit_children(|child| pending.push(ArtifactDiscardFrame::Visit(child.id())));
+                view.visit_children(|child| pending.push(ArtifactDiscardFrame::Visit(child.id())));
                 let child_count = pending.len() - start;
                 if child_count == 0 {
-                    scratch.results.push((original, normalized));
+                    scratch.results.push((original, original));
                     continue;
                 }
                 pending.push(ArtifactDiscardFrame::Finish {
                     original,
-                    expression: normalized,
                     child_count,
                 });
                 pending[start..].reverse();
             }
             ArtifactDiscardFrame::Finish {
                 original,
-                expression: normalized,
                 child_count,
             } => {
                 let start = scratch.results.len() - child_count;
-                let normalized = expressions.own(normalized);
+                let owned = expressions.own(original);
                 let replacements = expressions.own_slice(&scratch.results[start..]);
-                let replacement =
-                    rewrite_expression_children(expressions, normalized, replacements)?;
+                let replacement = rewrite_expression_children(expressions, owned, replacements)?;
                 scratch.results.truncate(start);
                 scratch.results.push((original, replacement.id()));
+            }
+            ArtifactDiscardFrame::FinishValueBlock {
+                original,
+                mut block,
+                mut changed,
+                child_count,
+            } => {
+                let start = scratch.results.len() - child_count;
+                let mut replacements = scratch.results.drain(start..);
+                visit_value_block_controlling_expressions_mut(&mut block, |id| {
+                    let (_, replacement) = replacements
+                        .next()
+                        .expect("each controlling edge schedules one expression result");
+                    changed |= *id != replacement;
+                    *id = replacement;
+                });
+                drop(replacements);
+                let replacement = if changed {
+                    let input = replacement_input(
+                        expressions.view(original)?,
+                        CompletedOperation::ValueBlock(*block),
+                    );
+                    promote_replacement(expressions, input)?.id()
+                } else {
+                    original
+                };
+                scratch.results.push((original, replacement));
             }
         }
     }
@@ -1088,67 +1149,67 @@ fn discard_nonexecutable_template_artifacts_in_expression(
     Ok(())
 }
 
-fn discard_nonexecutable_template_artifacts_in_block(
-    expression: &mut ExprId,
+fn discard_value_block_body_artifacts(
+    block: &mut ValueBlock,
     expressions: &mut AstExpressionBuilder,
     constants: &mut ConstValueStore,
     scratch: &mut ArtifactDiscardScratch<'_>,
-) -> Result<(), TemplateNormalizationError> {
-    let block = match expressions.view(*expression)?.operation() {
-        ExpressionOperationView::ValueBlock(block) => Some(block.clone()),
-        _ => None,
-    };
-    if let Some(mut block) = block {
-        if let ValueBlock::Match(value) = &block {
-            for arm in &value.arms {
-                validate_executable_pattern(&arm.pattern, &scratch.stored_insert_artifacts)?;
-            }
-        }
-        let mut old_ids = Vec::new();
-        block.visit_expression_ids(&mut |id| old_ids.push(id));
-        let mut old_places = Vec::new();
-        block.visit_place_ids(&mut |id| old_places.push(id));
-        let mut bodies = |nodes: &mut Vec<AstNode>| {
-            discard_nonexecutable_template_artifacts_in_nodes(
-                nodes,
-                expressions,
-                constants,
-                scratch,
-            )
-        };
-        match &mut block {
-            ValueBlock::If(value) => {
-                bodies(&mut value.then_body)?;
-                bodies(&mut value.else_body)?;
-            }
-            ValueBlock::LexicalScope(value) => bodies(&mut value.body)?,
-            ValueBlock::Match(value) => {
-                for arm in &mut value.arms {
-                    bodies(&mut arm.body)?;
-                }
-                if let Some(body) = &mut value.default {
-                    bodies(body)?;
-                }
-            }
-            ValueBlock::Catch(value) => {
-                if let FallibleHandling::Handler { body, .. } = &mut value.handler {
-                    bodies(body)?;
-                }
-            }
-        }
-        let mut new_ids = Vec::new();
-        block.visit_expression_ids(&mut |id| new_ids.push(id));
-        let mut new_places = Vec::new();
-        block.visit_place_ids(&mut |id| new_places.push(id));
-        if old_ids != new_ids || old_places != new_places {
-            let input = replacement_input(
-                expressions.view(*expression)?,
-                CompletedOperation::ValueBlock(block),
-            );
-            *expression = promote_replacement(expressions, input)?.id();
+) -> Result<bool, TemplateNormalizationError> {
+    if let ValueBlock::Match(value) = &*block {
+        for arm in &value.arms {
+            validate_executable_pattern(&arm.pattern, &scratch.stored_insert_artifacts)?;
         }
     }
-    Ok(())
+    let mut changed = false;
+    let mut discard_body = |nodes: &mut Vec<AstNode>| -> Result<(), TemplateNormalizationError> {
+        changed |= discard_nonexecutable_template_artifacts_in_nodes(
+            nodes,
+            expressions,
+            constants,
+            scratch,
+        )?;
+        Ok(())
+    };
+    match block {
+        ValueBlock::If(value) => {
+            discard_body(&mut value.then_body)?;
+            discard_body(&mut value.else_body)?;
+        }
+        ValueBlock::LexicalScope(value) => discard_body(&mut value.body)?,
+        ValueBlock::Match(value) => {
+            for arm in &mut value.arms {
+                discard_body(&mut arm.body)?;
+            }
+            if let Some(body) = &mut value.default {
+                discard_body(body)?;
+            }
+        }
+        ValueBlock::Catch(value) => match &mut value.handler {
+            FallibleHandling::Handler { body, .. } => discard_body(body)?,
+            FallibleHandling::Propagate => {}
+        },
+    }
+    Ok(changed)
+}
+
+fn visit_value_block_controlling_expressions_mut(
+    block: &mut ValueBlock,
+    mut visit: impl FnMut(&mut ExprId),
+) {
+    match block {
+        ValueBlock::If(value) => visit(&mut value.condition),
+        ValueBlock::LexicalScope(_) => {}
+        ValueBlock::Match(value) => {
+            visit(&mut value.scrutinee);
+            for arm in &mut value.arms {
+                arm.pattern.visit_expression_ids_mut(&mut visit);
+                if let Some(guard) = &mut arm.guard {
+                    visit(guard);
+                }
+            }
+        }
+        ValueBlock::Catch(value) => visit(&mut value.handled_value),
+    }
 }
 
 fn replace_inactive_assertion_message(
