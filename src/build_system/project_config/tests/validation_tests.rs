@@ -23,6 +23,9 @@ use crate::builder_surface::BuilderSurface;
 use crate::builder_surface::config_schema::{
     ConfigFieldShape, ConfigSchema, ConfigSchemaField, NamedConfigSectionSchema, UnknownFieldPolicy,
 };
+use crate::compiler_frontend::build_config::{
+    BuildConfigInputSet, BuildInputName, BuilderConfigGlobalSet, PrimitiveBuildValue,
+};
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
@@ -398,7 +401,7 @@ fn rejects_unknown_field_in_closed_record() {
 }
 
 #[test]
-fn allows_unknown_field_in_open_record() {
+fn allows_undeclared_data_in_an_open_record() {
     let schema = site_record_schema(UnknownFieldPolicy::Preserve);
     let mut string_table = StringTable::new();
 
@@ -414,17 +417,83 @@ fn allows_unknown_field_in_open_record() {
 
     assert!(
         errors.is_empty(),
-        "unknown fields must be preserved: {errors:?}"
+        "the open record should accept the undeclared field: {errors:?}"
     );
     let site_fields =
         validated_record(validated.as_ref().expect("the open record should validate"));
-    assert_eq!(
-        site_fields.len(),
-        2,
-        "unknown fields must stay in the record"
-    );
+    assert_eq!(site_fields.len(), 1);
     assert_eq!(site_fields[0].0, "title");
-    assert_eq!(site_fields[1].0, "mystery");
+}
+
+#[test]
+fn converts_concrete_templates_to_declared_string_fields() {
+    let schema = site_record_schema(UnknownFieldPolicy::Preserve);
+    let mut string_table = StringTable::new();
+    for piece in [
+        OwnedFoldedString::Text("hello world".to_owned()),
+        OwnedFoldedString::Pieces(vec![
+            OwnedFoldedStringPiece::Text("hello ".to_owned()),
+            OwnedFoldedStringPiece::Text("world".to_owned()),
+        ]),
+    ] {
+        let template = PublicFoldedValue::ConstTemplate {
+            template: PublicConstTemplate {
+                kind: PublicConstTemplateKind::Wrapper,
+                pieces: vec![PublicConstTemplatePiece::Text(piece)],
+                conditional_child_wrappers: Vec::new(),
+                folded_provenance: Default::default(),
+            },
+            folded: None,
+        };
+
+        let (validated, errors) = validate_field(
+            &schema,
+            site_field(&schema),
+            &record(vec![("title", template.clone()), ("greeting", template)]),
+            &mut string_table,
+        );
+
+        assert!(errors.is_empty(), "unexpected diagnostics: {errors:?}");
+        let fields = validated_record(validated.as_ref().expect("the open record should validate"));
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].0, "title");
+        assert_eq!(validated_string(fields[0].1), "hello world");
+    }
+}
+
+#[test]
+fn rejects_unresolved_templates_in_open_schema_nodes() {
+    let schema = site_record_schema(UnknownFieldPolicy::Preserve);
+    let mut string_table = StringTable::new();
+    let template = PublicFoldedValue::ConstTemplate {
+        template: PublicConstTemplate {
+            kind: PublicConstTemplateKind::Wrapper,
+            pieces: vec![PublicConstTemplatePiece::Slot(PublicConstTemplateSlot {
+                key: PublicTemplateSlotKey::Named("title".to_owned()),
+                default: None,
+                default_provenance: SyntheticInterfaceProvenance::empty(),
+                applied_child_wrappers: Vec::new(),
+                child_wrappers: Vec::new(),
+                skip_parent_child_wrappers: false,
+            })],
+            conditional_child_wrappers: Vec::new(),
+            folded_provenance: Default::default(),
+        },
+        folded: None,
+    };
+
+    let (validated, errors) = validate_field(
+        &schema,
+        site_field(&schema),
+        &record(vec![("card", template)]),
+        &mut string_table,
+    );
+
+    assert!(validated.is_none());
+    assert_eq!(
+        first_invalid_facts(&errors).reason,
+        InvalidConfigCode::InvalidConfigValueShape
+    );
 }
 
 // -------------------------
@@ -871,37 +940,6 @@ fn omitted_grouped_project_name_is_not_a_schema_error() {
 }
 
 #[test]
-fn allows_extra_metadata_fields_on_grouped_project_record() {
-    let mut string_table = StringTable::new();
-
-    let (config, errors) = validate_and_apply(
-        vec![(
-            "project",
-            record(vec![
-                ("name", text("docs")),
-                ("metadata", record(vec![("channel", text("alpha"))])),
-                ("custom_note", text("open project metadata")),
-            ]),
-        )],
-        &mut string_table,
-    );
-
-    assert!(errors.is_empty(), "unexpected diagnostics: {errors:?}");
-    assert_eq!(config.project_name, "docs");
-    assert_eq!(config.extra_project_fields.len(), 2);
-    assert_eq!(config.extra_project_fields[0].name, "metadata");
-    assert_eq!(config.extra_project_fields[1].name, "custom_note");
-    assert_eq!(
-        config.extra_project_fields[1].type_identity,
-        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)
-    );
-    assert_eq!(
-        config.extra_project_fields[1].value,
-        text("open project metadata")
-    );
-}
-
-#[test]
 fn rejects_wrong_shape_inside_grouped_project_record() {
     let mut string_table = StringTable::new();
 
@@ -930,7 +968,7 @@ fn rejects_legacy_flat_project_selector_on_file_root() {
 }
 
 #[test]
-fn skips_declare_first_helper_records_instead_of_unknown_key() {
+fn keeps_earlier_helper_records_private_from_project_settings() {
     let mut string_table = StringTable::new();
 
     let (config, errors) = validate_and_apply(
@@ -938,10 +976,7 @@ fn skips_declare_first_helper_records_instead_of_unknown_key() {
             ("project_metadata", record(vec![("channel", text("alpha"))])),
             (
                 "project",
-                record(vec![
-                    ("name", text("docs")),
-                    ("metadata", record(vec![("channel", text("alpha"))])),
-                ]),
+                record(vec![("name", text("docs")), ("author", text("Ada"))]),
             ),
         ],
         &mut string_table,
@@ -949,62 +984,36 @@ fn skips_declare_first_helper_records_instead_of_unknown_key() {
 
     assert!(errors.is_empty(), "unexpected diagnostics: {errors:?}");
     assert_eq!(config.project_name, "docs");
+    assert_eq!(config.author.as_deref(), Some("Ada"));
 }
 
 #[test]
-fn rejects_retired_flat_config_keys_instead_of_treating_them_as_helpers() {
+fn formerly_flat_names_are_private_helpers() {
     let mut string_table = StringTable::new();
+    let surface = html_builder_surface();
+    let config = apply_authored_config(
+        r#"
+dev_folder #= "private-preview"
+output_folder #= "private-release"
+package_folders #= {"lib"}
+project_name #= "Private helper"
 
-    for key in [
-        "dev_folder",
-        "output_folder",
-        "package_folders",
-        "project_name",
-    ] {
-        let (_, errors) = validate_and_apply(
-            vec![
-                ("project", record(vec![("name", text("docs"))])),
-                (key, text("preview")),
-            ],
-            &mut string_table,
-        );
-        assert_eq!(
-            first_invalid_facts(&errors).reason,
-            InvalidConfigCode::UnknownKey,
-            "retired key {key} must be rejected, got {errors:?}"
-        );
-    }
-}
-
-#[test]
-fn rejects_grouped_project_retired_entry_root() {
-    let mut string_table = StringTable::new();
-
-    let (config, errors) = validate_and_apply(
-        vec![(
-            "project",
-            record(vec![
-                ("name", text("docs")),
-                ("entry_root", text("../sibling")),
-            ]),
-        )],
+project #= (
+    name = "docs",
+    author = project_name,
+)
+"#,
+        &surface,
         &mut string_table,
     );
 
-    let facts = first_invalid_facts(&errors);
-    assert_eq!(
-        facts.reason,
-        InvalidConfigCode::InvalidProjectSettingValue,
-        "expected a retired entry-root diagnostic: {errors:?}"
-    );
-    assert!(
-        string_table
-            .resolve(facts.string_ids[1])
-            .contains("remove entry_root"),
-        "unexpected expected-text: {}",
-        string_table.resolve(facts.string_ids[1])
-    );
     assert_eq!(config.project_name, "docs");
+    assert_eq!(config.author.as_deref(), Some("Private helper"));
+    assert_eq!(config.output_roots.dev_output.as_deref(), Some("_dev"));
+    assert_eq!(
+        config.output_roots.release_output.as_deref(),
+        Some("_release")
+    );
 }
 
 // -------------------------
@@ -1186,61 +1195,79 @@ fn applies_authored_grouped_html_section_from_compiled_config_source() {
 }
 
 #[test]
-fn preserves_project_shape_diagnostic_after_dependency_projection() {
-    let mut string_table = StringTable::new();
-    let surface = BuilderSurface::with_mandatory_core();
+fn named_setting_shape_diagnostics_keep_an_authored_location() {
+    let surface = html_builder_surface();
     let style_directives = StyleDirectiveRegistry::built_ins();
-    let compiled = compile_config_source(
-        ConfigCompilationRequest {
-            authored_path: Path::new("project/@config.moth"),
-            file_id: SourceId::COMPILATION_ROOT,
-            source_code: "project #= \"docs\"\n",
-            style_directives: &style_directives,
-            binding_packages: &surface.binding_packages,
-            build_config_inputs: &crate::compiler_frontend::build_config::BuildConfigInputSet::new(
-            ),
-            builder_config_globals:
-                &crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new(),
-            project_field_config_policies: surface
-                .config_schemas
-                .project()
-                .project_field_config_policies(),
-        },
-        &mut string_table,
-    )
-    .result
-    .expect("a non-record project declaration should reach schema validation");
-    let project_span = compiled
-        .declarations
-        .iter()
-        .find(|declaration| string_table.resolve(declaration.name) == "project")
-        .and_then(|declaration| declaration.span);
+    let inputs = BuildConfigInputSet::new();
+    let mut globals = BuilderConfigGlobalSet::new();
+    globals
+        .insert(
+            BuildInputName::new("setting").expect("valid input name"),
+            PrimitiveBuildValue::String("configured".to_owned()),
+        )
+        .expect("valid builder global");
 
-    let mut config = Config::new(PathBuf::from("project"));
-    let errors = test_diagnostics(
-        apply_result(validate_and_apply_config_declarations(
-            &mut config,
-            &compiled,
-            &surface.config_schemas,
+    for (source_code, configured) in [
+        ("project #= \"docs\"\nhtml #= \"site\"\n", false),
+        (
+            "$config\nsetting #String\nproject #= setting\nhtml #= setting\n",
+            true,
+        ),
+    ] {
+        let mut string_table = StringTable::new();
+        let compiled = compile_config_source(
+            ConfigCompilationRequest {
+                authored_path: Path::new("project/@config.moth"),
+                file_id: SourceId::COMPILATION_ROOT,
+                source_code,
+                style_directives: &style_directives,
+                binding_packages: &surface.binding_packages,
+                build_config_inputs: &inputs,
+                builder_config_globals: &globals,
+                project_field_config_policies: surface
+                    .config_schemas
+                    .project()
+                    .project_field_config_policies(),
+            },
             &mut string_table,
-        ))
-        .expect_err("a non-record project declaration must be rejected by schema validation"),
-    );
-    let diagnostic = errors
-        .first()
-        .expect("the shape diagnostic should be present");
-    let facts = diagnostic
-        .family_view::<InvalidConfigView>()
-        .expect("the shape diagnostic should retain typed config facts");
-    assert_eq!(facts.reason, InvalidConfigCode::InvalidConfigValueShape);
-    let primary_span = match diagnostic.primary_site() {
-        SiteRef::Local(span) => Some(span),
-        SiteRef::Absent => None,
-        SiteRef::Foreign { .. } => {
-            panic!("the shape diagnostic should keep a local primary site")
+        )
+        .result
+        .expect("non-record settings should reach schema validation");
+        let expected_spans = ["project", "html"].map(|name| {
+            let declaration = compiled
+                .declarations
+                .iter()
+                .find(|declaration| string_table.resolve(declaration.name) == name)
+                .expect("the named setting should retain its folded declaration");
+            if configured {
+                assert!(declaration.span.is_none());
+                declaration.name_span.expect("authored setting name")
+            } else {
+                declaration.span.expect("authored folded value")
+            }
+        });
+
+        let mut config = Config::new(PathBuf::from("project"));
+        let errors = test_diagnostics(
+            apply_result(validate_and_apply_config_declarations(
+                &mut config,
+                &compiled,
+                &surface.config_schemas,
+                &mut string_table,
+            ))
+            .expect_err("named settings must reject non-record values"),
+        );
+        assert_eq!(errors.len(), expected_spans.len());
+        for (diagnostic, expected_span) in errors.views().zip(expected_spans) {
+            let facts = diagnostic
+                .family_view::<InvalidConfigView>()
+                .expect("the shape diagnostic should retain typed config facts");
+            assert_eq!(facts.reason, InvalidConfigCode::InvalidConfigValueShape);
+            assert!(
+                matches!(diagnostic.primary_site(), SiteRef::Local(span) if span == expected_span)
+            );
         }
-    };
-    assert_eq!(primary_span, project_span);
+    }
 }
 
 // -------------------------
@@ -1538,102 +1565,7 @@ fn rejects_an_invalid_moth_project_identifier() {
 }
 
 #[test]
-fn converts_concrete_project_template_metadata_to_string() {
-    let mut string_table = StringTable::new();
-    let template = PublicFoldedValue::ConstTemplate {
-        template: PublicConstTemplate {
-            kind: PublicConstTemplateKind::Wrapper,
-            pieces: vec![PublicConstTemplatePiece::Text(OwnedFoldedString::Text(
-                "hello".to_owned(),
-            ))],
-            conditional_child_wrappers: Vec::new(),
-            folded_provenance: Default::default(),
-        },
-        folded: None,
-    };
-
-    let (config, errors) = validate_and_apply(
-        vec![(
-            "project",
-            record(vec![("name", text("docs")), ("greeting", template)]),
-        )],
-        &mut string_table,
-    );
-
-    assert!(errors.is_empty(), "unexpected diagnostics: {errors:?}");
-    assert_eq!(config.extra_project_fields.len(), 1);
-    assert_eq!(config.extra_project_fields[0].name, "greeting");
-    assert_eq!(config.extra_project_fields[0].value, text("hello"));
-}
-
-#[test]
-fn converts_text_only_string_pieces_in_project_template_metadata() {
-    let mut string_table = StringTable::new();
-    let template = PublicFoldedValue::ConstTemplate {
-        template: PublicConstTemplate {
-            kind: PublicConstTemplateKind::Wrapper,
-            pieces: vec![PublicConstTemplatePiece::Text(OwnedFoldedString::Pieces(
-                vec![
-                    OwnedFoldedStringPiece::Text("open".to_owned()),
-                    OwnedFoldedStringPiece::Text(" note".to_owned()),
-                ],
-            ))],
-            conditional_child_wrappers: Vec::new(),
-            folded_provenance: Default::default(),
-        },
-        folded: None,
-    };
-
-    let (config, errors) = validate_and_apply(
-        vec![(
-            "project",
-            record(vec![("name", text("docs")), ("note", template)]),
-        )],
-        &mut string_table,
-    );
-
-    assert!(errors.is_empty(), "unexpected diagnostics: {errors:?}");
-    assert_eq!(config.extra_project_fields.len(), 1);
-    assert_eq!(config.extra_project_fields[0].value, text("open note"));
-}
-
-#[test]
-fn rejects_unresolved_project_template_metadata() {
-    let mut string_table = StringTable::new();
-    let template = PublicFoldedValue::ConstTemplate {
-        template: PublicConstTemplate {
-            kind: PublicConstTemplateKind::Wrapper,
-            pieces: vec![PublicConstTemplatePiece::Slot(PublicConstTemplateSlot {
-                key: PublicTemplateSlotKey::Named("title".to_owned()),
-                default: None,
-                default_provenance: SyntheticInterfaceProvenance::empty(),
-                applied_child_wrappers: Vec::new(),
-                child_wrappers: Vec::new(),
-                skip_parent_child_wrappers: false,
-            })],
-            conditional_child_wrappers: Vec::new(),
-            folded_provenance: Default::default(),
-        },
-        folded: None,
-    };
-
-    let (_, errors) = validate_and_apply(
-        vec![(
-            "project",
-            record(vec![("name", text("docs")), ("card", template)]),
-        )],
-        &mut string_table,
-    );
-
-    assert_eq!(
-        first_invalid_facts(&errors).reason,
-        InvalidConfigCode::InvalidConfigValueShape,
-        "unresolved templates must not become project metadata, got {errors:?}"
-    );
-}
-
-#[test]
-fn retains_compiled_project_metadata_type_and_field_location() {
+fn rejects_unknown_project_fields_in_authored_order_without_applying_the_record() {
     let mut string_table = StringTable::new();
     let surface = BuilderSurface::with_mandatory_core();
     let style_directives = StyleDirectiveRegistry::built_ins();
@@ -1641,7 +1573,7 @@ fn retains_compiled_project_metadata_type_and_field_location() {
         ConfigCompilationRequest {
             authored_path: Path::new("project/@config.moth"),
             file_id: SourceId::COMPILATION_ROOT,
-            source_code: "project #= (\n    name = \"docs\",\n    custom_note = \"open\",\n)\n",
+            source_code: "$config\nnote #String = \"open\"\nproject #= (\n    name = \"docs\",\n    custom_note = note,\n    version = \"2.0\",\n    entry_root = \"src\",\n)\n",
             style_directives: &style_directives,
             binding_packages: &surface.binding_packages,
             build_config_inputs: &crate::compiler_frontend::build_config::BuildConfigInputSet::new(
@@ -1656,56 +1588,50 @@ fn retains_compiled_project_metadata_type_and_field_location() {
         &mut string_table,
     )
     .result
-    .expect("grouped project metadata should compile");
+    .expect("the build-owned schema validates folded config fields");
 
     let project = compiled
         .declarations
         .iter()
         .find(|declaration| string_table.resolve(declaration.name) == "project")
         .expect("the project record should be present");
-    let PublicFoldedValue::Record(fields) = &project.value else {
-        panic!("project value must be a record");
-    };
-    assert_eq!(
-        fields.len(),
-        project.direct_field_spans.len(),
-        "direct field spans must align with folded record fields"
-    );
-    let note_index = fields
-        .iter()
-        .position(|field| field.name == "custom_note")
-        .expect("folded fields must retain extra project fields");
-    assert_eq!(
-        fields[note_index].type_identity,
-        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)
-    );
-    assert_ne!(
-        project.direct_field_spans[note_index], project.span,
-        "field initializer span must not collapse to the project record"
-    );
-
     let mut config = Config::new(PathBuf::from("project"));
-    apply_result(validate_and_apply_config_declarations(
-        &mut config,
-        &compiled,
-        &surface.config_schemas,
-        &mut string_table,
-    ))
-    .expect("open project metadata should apply");
-
-    assert_eq!(config.extra_project_fields.len(), 1);
-
-    assert_eq!(config.extra_project_fields[0].name, "custom_note");
-    assert_eq!(
-        config.extra_project_fields[0].type_identity,
-        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)
+    let errors = test_diagnostics(
+        apply_result(validate_and_apply_config_declarations(
+            &mut config,
+            &compiled,
+            &surface.config_schemas,
+            &mut string_table,
+        ))
+        .expect_err("unknown grouped project fields must be rejected"),
     );
-    assert_eq!(
-        config.extra_project_fields[0].span,
-        project.direct_field_spans[note_index]
-    );
-    assert_eq!(config.extra_project_fields[0].value, text("open"));
+
+    let diagnostics = errors.views().collect::<Vec<_>>();
+    assert_eq!(diagnostics.len(), 2);
+    for (diagnostic, (name, field_index)) in diagnostics
+        .into_iter()
+        .zip([("custom_note", 1), ("entry_root", 3)])
+    {
+        let facts = diagnostic
+            .family_view::<InvalidConfigView>()
+            .expect("the unknown field should retain typed config facts");
+        assert_eq!(facts.reason, InvalidConfigCode::UnknownRecordField);
+        let strings = diagnostic
+            .string_ids()
+            .iter()
+            .copied()
+            .map(|id| string_table.resolve(id))
+            .collect::<Vec<_>>();
+        assert_eq!(strings, ["project record", name]);
+        let span = project.direct_field_spans[field_index]
+            .expect("the field should retain its authored initializer span");
+        assert!(matches!(diagnostic.primary_site(), SiteRef::Local(site) if site == span));
+    }
+    assert!(config.project_name.is_empty());
+    assert_eq!(config.version, None);
+    assert!(config.setting_spans.is_empty());
 }
+
 #[test]
 fn applies_direct_project_config_global_through_validation() {
     let mut string_table = StringTable::new();

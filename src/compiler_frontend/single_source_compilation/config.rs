@@ -598,7 +598,7 @@ fn project_authored_config_declarations(
                     continue;
                 };
                 if config_resolution.project_field_policy(&field.name)
-                    == ProjectFieldConfigPolicy::FixedOnly
+                    == Some(ProjectFieldConfigPolicy::FixedOnly)
                 {
                     let field_name = string_table.intern(&field.name);
                     return Err(PreparedFailure::capture_diagnosed(

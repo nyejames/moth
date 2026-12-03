@@ -3254,6 +3254,13 @@ contract = "language.config.unknown_key_rejected"
 role = "primary"
 
 [[case]]
+id = "config_project_unknown_field_rejected"
+path = "config_project_unknown_field_rejected"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.project_unknown_field_rejected"
+role = "primary"
+
+[[case]]
 id = "config_constant_key_success"
 path = "config_constant_key_success"
 tags = ["integration", "config"]

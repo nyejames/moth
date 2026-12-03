@@ -1,7 +1,7 @@
-@project displayName
+@project name
 
 $export
-project_text #= [$in title:prefix[$supplied extra:[displayName]]]
+project_text #= [$in title:prefix[$supplied extra:[name]]]
 
 $export
-presence_only #= [$in presence:[displayName]]
+presence_only #= [$in presence:[name]]

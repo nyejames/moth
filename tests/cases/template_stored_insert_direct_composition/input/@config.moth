@@ -1,4 +1,3 @@
 project #= (
-    name = "test_project",
-    displayName = "namespace")
+    name = "namespace")
 html #= ()

@@ -29,8 +29,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticD
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config;
 use crate::compiler_frontend::compiler_messages::{InvalidConfigReason, InvalidOutputFolderReason};
 use crate::compiler_frontend::folded_value::{
-    OwnedFoldedString, PublicConstTemplate, PublicConstTemplateKind, PublicConstTemplatePiece,
-    PublicFoldedField, PublicFoldedValue,
+    OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplate, PublicConstTemplateKind,
+    PublicConstTemplatePiece, PublicFoldedValue,
 };
 use crate::compiler_frontend::module_compilation::{
     ConstExecutionLimits, DEFAULT_CONST_EXECUTION_MEMORY_LIMIT_BYTES,
@@ -41,7 +41,7 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::projects::settings::{
     Config, DEFAULT_MAX_ERRORS_PER_PROJECT, MAX_TEMPLATE_CONST_LOOP_ITERATIONS,
-    ProjectMetadataField, TEMPLATE_CONST_LOOP_ITERATION_LIMIT_KEY,
+    TEMPLATE_CONST_LOOP_ITERATION_LIMIT_KEY,
 };
 use moth_lexical::identifier::is_identifier;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
@@ -149,7 +149,7 @@ pub(super) fn validate_and_apply_config_declarations(
                     InvalidConfigReason::InvalidConfigValueShape {
                         expected: diagnostic_strings.intern("a record value"),
                     },
-                    declaration.span,
+                    declaration.span.or(declaration.name_span),
                 ));
             }
             continue;
@@ -180,20 +180,10 @@ pub(super) fn validate_and_apply_config_declarations(
                     InvalidConfigReason::InvalidConfigValueShape {
                         expected: diagnostic_strings.intern("a record value"),
                     },
-                    declaration.span,
+                    declaration.span.or(declaration.name_span),
                 ));
             }
             continue;
-        }
-
-        if is_retired_flat_config_key(diagnostic_strings.strings().resolve(declaration.name)) {
-            errors.push(config_diagnostic(
-                Some(declaration.name),
-                InvalidConfigReason::UnknownKey {
-                    key: declaration.name,
-                },
-                declaration.name_span,
-            ));
         }
 
         // Unregistered top-level constants are private folding helpers of any value shape.
@@ -283,7 +273,6 @@ fn apply_project_record_fields(
     diagnostic_strings: &mut DiagnosticStringBuilder<'_>,
 ) -> Result<(), Vec<DiagnosticDraft>> {
     let mut errors = Vec::new();
-    config.extra_project_fields.clear();
 
     // Diagnostic limits start from their defaults for every record, so an omitted setting cannot
     // inherit a value from an earlier load. They are installed only after the whole record applies:
@@ -303,20 +292,6 @@ fn apply_project_record_fields(
             } else {
                 config.setting_spans.remove(&field.name);
             }
-        }
-
-        if field.name == "entry_root" {
-            errors.push(config_diagnostic(
-                Some(diagnostic_strings.intern("entry_root")),
-                InvalidConfigReason::InvalidProjectSettingValue {
-                    value: diagnostic_strings.intern("entry_root"),
-                    expected: diagnostic_strings.intern(
-                        "remove entry_root: the selected project directory is now the source root",
-                    ),
-                },
-                field.span,
-            ));
-            continue;
         }
 
         match (field.name.as_str(), field.value) {
@@ -407,16 +382,6 @@ fn apply_project_record_fields(
 
             ("max_errors_per_project", ValidatedConfigValue::OptionNone) => {
                 project_error_limit = None;
-            }
-
-            (_, ValidatedConfigValue::Preserved(preserved)) => {
-                let preserved = *preserved;
-                config.extra_project_fields.push(ProjectMetadataField {
-                    name: field.name,
-                    type_identity: preserved.type_identity,
-                    value: preserved.value,
-                    span: preserved.span.or(field.span),
-                });
             }
 
             _ => {}
@@ -666,14 +631,6 @@ enum ValidatedConfigValue {
     OptionNone,
     Record(Vec<ValidatedRecordField>),
     Collection(Vec<ValidatedConfigValue>),
-    /// An open-record field retained without a compiler-owned schema leaf.
-    Preserved(Box<PreservedConfigField>),
-}
-#[derive(Debug, PartialEq, Eq)]
-struct PreservedConfigField {
-    type_identity: CanonicalTypeIdentity,
-    value: PublicFoldedValue,
-    span: Option<SourceSpan>,
 }
 
 /// One validated field of a record value, in authored field order.
@@ -950,33 +907,19 @@ fn validate_record_fields(
 
             None => match node.unknown_fields {
                 UnknownFieldPolicy::Preserve => {
-                    match project_supported_metadata(&authored_field.value) {
-                        Some(value) => {
-                            validated_fields.push(ValidatedRecordField {
-                                name: authored_field.name.clone(),
-                                value: ValidatedConfigValue::Preserved(Box::new(
-                                    PreservedConfigField {
-                                        type_identity: authored_field.type_identity.clone(),
-                                        value,
-                                        span: field_span,
-                                    },
-                                )),
-                                span: field_span,
-                            });
-                        }
-
-                        None => {
-                            failed = true;
-                            diagnostics.errors.push(config_diagnostic(
-                                None,
-                                InvalidConfigReason::InvalidConfigValueShape {
-                                    expected: diagnostics.string_table.intern(
-                                        "a folded scalar, optional, nested record, collection or template string",
-                                    ),
-                                },
-                                field_span.or(diagnostics.span),
-                            ));
-                        }
+                    // Undeclared fields stay in the authored record. Only declared fields
+                    // have a schema-backed destination for application.
+                    if !is_supported_open_field(&authored_field.value) {
+                        failed = true;
+                        diagnostics.errors.push(config_diagnostic(
+                            None,
+                            InvalidConfigReason::InvalidConfigValueShape {
+                                expected: diagnostics.string_table.intern(
+                                    "a folded scalar, optional, nested record, collection or template string",
+                                ),
+                            },
+                            field_span.or(diagnostics.span),
+                        ));
                     }
                 }
 
@@ -1109,48 +1052,28 @@ fn shape_failure_reason(
     }
 }
 
-/// Convert a supported open-project field into ordinary folded data.
-///
-/// Concrete template wrappers become strings. Unresolved slots, structural children and
-/// other non-concrete composition are rejected so `@project` never exports a template
-/// transducer.
-fn project_supported_metadata(value: &PublicFoldedValue) -> Option<PublicFoldedValue> {
+/// Check whether an undeclared field can remain as folded data in an open schema node.
+fn is_supported_open_field(value: &PublicFoldedValue) -> bool {
     match value {
-        // Folded numeric metadata carries its exact scalar width and precision, so every
-        // fixed scalar projects through unchanged.
-        PublicFoldedValue::FixedScalar(value) => Some(PublicFoldedValue::FixedScalar(*value)),
-        PublicFoldedValue::Bool(value) => Some(PublicFoldedValue::Bool(*value)),
-        PublicFoldedValue::Char(value) => Some(PublicFoldedValue::Char(*value)),
-        PublicFoldedValue::String(value) => Some(PublicFoldedValue::String(value.clone())),
-        PublicFoldedValue::OptionNone => Some(PublicFoldedValue::OptionNone),
-        PublicFoldedValue::ConstTemplate { template, .. } => concrete_template_string(template)
-            .map(|text| PublicFoldedValue::String(OwnedFoldedString::Text(text))),
-        PublicFoldedValue::OptionSome(inner) => project_supported_metadata(inner)
-            .map(|value| PublicFoldedValue::OptionSome(Box::new(value))),
-        PublicFoldedValue::Collection(items) => {
-            let mut converted = Vec::with_capacity(items.len());
-            for item in items {
-                converted.push(project_supported_metadata(item)?);
-            }
-            Some(PublicFoldedValue::Collection(converted))
+        PublicFoldedValue::FixedScalar(_)
+        | PublicFoldedValue::Bool(_)
+        | PublicFoldedValue::Char(_)
+        | PublicFoldedValue::String(_)
+        | PublicFoldedValue::OptionNone => true,
+        PublicFoldedValue::ConstTemplate { template, .. } => {
+            visit_concrete_template_text(template, |_| {}).is_some()
         }
-        PublicFoldedValue::Record(fields) => {
-            let mut converted = Vec::with_capacity(fields.len());
-            for field in fields {
-                converted.push(PublicFoldedField {
-                    name: field.name.clone(),
-                    type_identity: field.type_identity.clone(),
-                    value: project_supported_metadata(&field.value)?,
-                });
-            }
-            Some(PublicFoldedValue::Record(converted))
-        }
+        PublicFoldedValue::OptionSome(inner) => is_supported_open_field(inner),
+        PublicFoldedValue::Collection(items) => items.iter().all(is_supported_open_field),
+        PublicFoldedValue::Record(fields) => fields
+            .iter()
+            .all(|field| is_supported_open_field(&field.value)),
         PublicFoldedValue::Number(_)
         | PublicFoldedValue::Choice { .. }
         | PublicFoldedValue::AllocationDefinition { .. }
         | PublicFoldedValue::AllocationReference { .. }
         | PublicFoldedValue::AllocationCoercion { .. }
-        | PublicFoldedValue::Range { .. } => None,
+        | PublicFoldedValue::Range { .. } => false,
     }
 }
 
@@ -1162,28 +1085,43 @@ fn project_supported_metadata(value: &PublicFoldedValue) -> Option<PublicFoldedV
 fn extract_string_value(value: &PublicFoldedValue) -> Option<String> {
     match value {
         PublicFoldedValue::String(value) => value.clone().into_text(),
-        PublicFoldedValue::ConstTemplate { template, .. } => concrete_template_string(template),
+        PublicFoldedValue::ConstTemplate { template, .. } => {
+            let mut text = String::new();
+            visit_concrete_template_text(template, |part| text.push_str(part))?;
+            Some(text)
+        }
         _ => None,
     }
 }
 
-fn concrete_template_string(template: &PublicConstTemplate) -> Option<String> {
+/// Use the same concreteness rule for open-record eligibility and schema String conversion.
+fn visit_concrete_template_text(
+    template: &PublicConstTemplate,
+    mut visit_text: impl FnMut(&str),
+) -> Option<()> {
     if !matches!(template.kind, PublicConstTemplateKind::Wrapper)
         || !template.conditional_child_wrappers.is_empty()
     {
         return None;
     }
 
-    let mut text = String::new();
     for piece in &template.pieces {
         match piece {
-            PublicConstTemplatePiece::Text(owned) => text.push_str(&owned.clone().into_text()?),
+            PublicConstTemplatePiece::Text(OwnedFoldedString::Text(text)) => visit_text(text),
+            PublicConstTemplatePiece::Text(OwnedFoldedString::Pieces(pieces)) => {
+                for piece in pieces {
+                    let OwnedFoldedStringPiece::Text(text) = piece else {
+                        return None;
+                    };
+                    visit_text(text);
+                }
+            }
             PublicConstTemplatePiece::Provenance(_) => {}
             _ => return None,
         }
     }
 
-    Some(text)
+    Some(())
 }
 
 /// Format the expected-value description for a closed string set declared by the config schema.
@@ -1544,13 +1482,6 @@ fn validate_output_folders_distinct(
         }
         errors.push(diagnostic);
     }
-}
-
-fn is_retired_flat_config_key(key: &str) -> bool {
-    matches!(
-        key,
-        "dev_folder" | "output_folder" | "package_folders" | "project_name"
-    )
 }
 
 fn output_folder_diagnostic(

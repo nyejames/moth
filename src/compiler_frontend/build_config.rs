@@ -969,7 +969,10 @@ impl ConfigResolutionServices {
         self.builder_globals.get(name)
     }
 
-    pub(crate) fn project_field_policy(&self, field_name: &str) -> ProjectFieldConfigPolicy {
+    pub(crate) fn project_field_policy(
+        &self,
+        field_name: &str,
+    ) -> Option<ProjectFieldConfigPolicy> {
         self.project_field_policies.policy_for(field_name)
     }
 

@@ -1,5 +1,4 @@
 project #= (
     name = "test_project",
-    version = "1.2.3",
-    displayName = "Docs")
+    version = "1.2.3")
 html #= ()

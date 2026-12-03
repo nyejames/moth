@@ -1,4 +1,4 @@
-@project displayName
+@project name
 
-module_insert #= [$in title:[displayName]]
+module_insert #= [$in title:[name]]
 imported_pattern #= (title = [$in title:imported record])

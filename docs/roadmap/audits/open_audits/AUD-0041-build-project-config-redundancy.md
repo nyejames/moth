@@ -173,9 +173,10 @@ None.
 
 ### AUD-0041-F04: Retired flat-key and `entry_root` migration rejections persist as special cases
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `is_retired_flat_config_key` rejects helper names that `build-system-design.md` (`Self-contained @config.moth`) allows as private helpers, the `entry_root` arm exists only under the `Preserve` project schema, and no plan owns either as a named migration bridge.
+- Resolution: the closed compiler project schema rejects `entry_root` through the shared unknown-field diagnostic before applying the record. All four retired spellings can serve as private constants, and the compiler still rejects ordinary runtime declarations in config files. Focused config tests cover each behaviour.
 
 #### Evidence
 

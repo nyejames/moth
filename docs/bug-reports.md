@@ -120,12 +120,12 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: `HirPattern::Relational` is supported by `lower_match_arm_condition` but absent from the allow-list, so those matches always take the dispatcher. Separately, an `OptionValue` arm whose scrutinee is not an option type uses `.unwrap_or(value_type)` instead of treating the state as a broken invariant.
 - Investigate: check whether the omission is intentional, and whether HIR validation guarantees an option scrutinee (then use `compiler_bug!`).
 
-### The project record schema preserves unknown fields
+### Input-backed optional project fields can publish the raw input type
 
-- Found: 2026-12 audit sweep (AUD-0041 lead; AUD-0041-F04 depends on it). Unverified.
-- Where: `compiler_project_record_schema` in `src/builder_surface/definition.rs:291` uses `UnknownFieldPolicy::Preserve`; unknown fields reach `extra_project_fields` (`src/build_system/project_config/validation.rs:412-420`) and are published through `create_project_modules/config_boundary.rs:347`.
-- Observed: `docs/docs/project-structure/project-config.mtf` and `docs/build-system-design.md` (`Project record`) say arbitrary fields and misspellings are rejected and only predefined fields are published through `@project`.
-- Investigate: author `project #= (name = "x", metadata = "y")` and check acceptance and `@project` visibility, then route the conflict to the canonical owners.
+- Found: closed project-record schema review, 2026-12. Confirmed with ordinary `moth check` on the baseline.
+- Where: `effective_project_field_from_dependency` in `src/build_system/create_project_modules/config_boundary.rs` publishes the dependency row's type.
+- Observed: an imported `@project author` can initialize a plain `String` if `project.author` came from a `$config` String input. An identical literal publishes as `String?` and that receiving declaration reports `MOTH-TYPE-0001`. The same mismatch occurs for `version`.
+- Investigate: publish the schema's optional value and type for both source paths while retaining the exact input identities and folded value in project fingerprints.
 
 ### The HTML resource planner re-walks resource unions to collect spans
 

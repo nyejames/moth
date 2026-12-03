@@ -180,8 +180,6 @@ None.
   - `Redundancy` | `build.project_config`
 - [AUD-0041-F03: The no-config defaults path duplicates the authored-config section policy](./audits/open_audits/AUD-0041-build-project-config-redundancy.md#aud-0041-f03-the-no-config-defaults-path-duplicates-the-authored-config-section-policy)
   - `Redundancy` | `build.project_config`
-- [AUD-0041-F04: Retired flat-key and `entry_root` migration rejections persist as special cases](./audits/open_audits/AUD-0041-build-project-config-redundancy.md#aud-0041-f04-retired-flat-key-and-entry_root-migration-rejections-persist-as-special-cases)
-  - `Redundancy` | `build.project_config`
 - [AUD-0041-F05: `BuildResult::finish_output` repeats `finalize_backend_failure`](./audits/open_audits/AUD-0041-build-project-config-redundancy.md#aud-0041-f05-buildresultfinish_output-repeats-finalize_backend_failure)
   - `Redundancy` | `build.project_config`
 - [AUD-0041-F06: Thin twins and forwarders in config value validation](./audits/open_audits/AUD-0041-build-project-config-redundancy.md#aud-0041-f06-thin-twins-and-forwarders-in-config-value-validation)

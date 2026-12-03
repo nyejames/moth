@@ -77,7 +77,6 @@ use crate::compiler_frontend::semantic_identity::{
 use crate::compiler_frontend::symbols::path_interner::{PathInternerBuilder, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::projects::settings::Config;
-use crate::projects::settings::ProjectMetadataField;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -614,12 +613,6 @@ fn effective_project_fields_exclude_internal_unschematized_defaults() {
     // metadata, fixed contract facts or `@project` members.
     config.max_errors_per_module = NonZeroU32::new(9);
     config.max_errors_per_project = None;
-    config.extra_project_fields.push(ProjectMetadataField {
-        name: "DisplayName".to_owned(),
-        type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
-        value: PublicFoldedValue::String(OwnedFoldedString::Text("Docs".to_owned())),
-        span: None,
-    });
     let string_table = StringTable::new();
 
     let fields = super::config_boundary::effective_project_fields(&config, &string_table)
@@ -629,7 +622,7 @@ fn effective_project_fields_exclude_internal_unschematized_defaults() {
         .map(|field| field.name.as_str())
         .collect::<Vec<_>>();
 
-    assert_eq!(names, vec!["name", "version", "DisplayName"]);
+    assert_eq!(names, vec!["name", "version"]);
     let globals = super::config_boundary::build_project_globals_interface(&config, &fields)
         .expect("the project-global provider should build")
         .expect("a loaded config should publish project globals");
@@ -652,16 +645,12 @@ fn effective_project_fields_exclude_internal_unschematized_defaults() {
 }
 
 #[test]
-fn effective_project_fields_classify_fixed_and_metadata_kinds() {
+fn effective_project_fields_preserve_required_and_optional_string_types() {
     let _temp = tempfile::tempdir().expect("should create project dir");
     let mut config = Config::new(_temp.path().to_path_buf());
     config.project_name = "docs".to_owned();
-    config.extra_project_fields.push(ProjectMetadataField {
-        name: "complex".to_owned(),
-        type_identity: CanonicalTypeIdentity::AnonymousConstRecord,
-        value: PublicFoldedValue::Record(Vec::new()),
-        span: None,
-    });
+    config.author = Some("Docs".to_owned());
+    config.license = Some("MIT".to_owned());
     let string_table = StringTable::new();
 
     let fields = super::config_boundary::effective_project_fields(&config, &string_table)
@@ -672,7 +661,7 @@ fn effective_project_fields_classify_fixed_and_metadata_kinds() {
             .iter()
             .map(|field| field.name.as_str())
             .collect::<Vec<_>>(),
-        vec!["name", "version", "complex"]
+        vec!["name", "version", "author", "license"]
     );
     assert!(matches!(
         &fields[0].kind,
@@ -682,18 +671,16 @@ fn effective_project_fields_classify_fixed_and_metadata_kinds() {
             ..
         }
     ));
-    assert!(matches!(
-        &fields[1].kind,
-        super::config_boundary::EffectiveProjectFieldKind::FixedPrimitive {
-            value_type: BuildInputType::Optional(PrimitiveBuildInputType::String),
-            required: false,
-            ..
-        }
-    ));
-    assert!(matches!(
-        &fields[2].kind,
-        super::config_boundary::EffectiveProjectFieldKind::Metadata
-    ));
+    for field in &fields[1..] {
+        assert!(matches!(
+            &field.kind,
+            super::config_boundary::EffectiveProjectFieldKind::FixedPrimitive {
+                value_type: BuildInputType::Optional(PrimitiveBuildInputType::String),
+                required: false,
+                ..
+            }
+        ));
+    }
 
     assert!(super::config_boundary::input_contract_facts(&fields).is_empty());
 }

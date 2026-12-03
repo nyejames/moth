@@ -1,2 +1,4 @@
-@project name, displayName
-io.line([: [name, ":", displayName]])
+@project name, author
+
+author_name = if author is |value| then value else "missing"
+io.line([: [name, ":", author_name]])
