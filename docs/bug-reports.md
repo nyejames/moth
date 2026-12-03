@@ -79,17 +79,18 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ### Type display snapshots can render a raw `TypeId(N)`
 
-- Found: 2026-12 audit sweep (AUD-0045 and AUD-0047 leads). Unverified.
-- Where: `display_for_render` for `UnresolvedTypeId` in `compiler_messages/diagnostic_types/type_display_snapshot.rs:48-50`, `:306-321`; relied on by `render/payload.rs:135-137`; reachable when `prepare_draft` has no environment.
-- Observed: data-layout `Snapshot algorithm` says renderers never fall back to printing an internal numeric ID.
-- Investigate: whether any production capture passes no environment for drafts carrying types, and which side is right.
+- Found: 2026-12 audit sweep (AUD-0045 and AUD-0047 leads). A remediation source trace in 2026-12 found no production witness.
+- Where: `TypeDisplaySnapshotBuilder::display_top_level` in `compiler_messages/diagnostic_types/type_display_snapshot_builder.rs` records an `UnresolvedTypeId` display record when a capture has no environment or the environment lacks the ID. Capture still rewrites the draft to a valid `TypeDisplayId`, and `display_for_render` in `type_display_snapshot.rs` prints the retained number as `TypeId(N)`.
+- Observed: data-layout `Snapshot algorithm` says renderers never fall back to printing an internal numeric ID. Unit tests pin the fallback spelling: `captured_unresolved_type_ids_preserve_their_raw_spelling`, `diagnosed_owner_without_a_type_environment_keeps_unresolved_type_ids`, the snapshot-builder unresolved-root test and the `frontend_pipeline_tests` deferred catch check that compacts a `MOTH-RULE-0051` draft without an environment.
+- Trace: production code reaches `prepare_draft` only through the `PreparedDiagnosticBatch` capture APIs and `PreparedFailure::capture_diagnosed`. The traced environment-free production captures hold config, discovery, route, path, capacity, Never-proof cycle and recursive-instantiation drafts. None of those drafts sets a type fact, pending type slot, typed label or substitution. Capture uses each typed draft's owning module or sidecar environment, which seeds builtins and resolves inherited IDs. Integration guards in `compilation_tests` and `package_materialisation_tests` assert no `TypeId(` in published warnings and generated-body failures.
+- Next: decide whether to reject an unresolved typed capture or amend the contract to allow the fallback spelling. Any change to the fallback updates the pinned tests. A rejection without a guard proof belongs in the infrastructure lane.
 
 ### Diagnostic bag capture can accept an unchecked path table
 
-- Found: 2026-12 audit sweep (AUD-0045 leads). Production callers traced during remediation.
-- Where: `PreparedDiagnosticBatch::capture_from_bag` in `compiler_messages/prepared_batch.rs`.
-- Observed: route publication, package-cycle reporting and module-cycle reporting construct each supplied path table with the same string table they pass to capture. Other production calls supply no path table. The API accepts an unchecked pair, so domain mismatches could surface later during report accumulation.
-- Investigate: route the three path-table producers through checked capture and keep pairing failures in the existing infrastructure lane. Source capacity and AST parameter rebasing now explicitly capture their pathless drafts with an empty string table. These drafts carry no identity facts.
+- Found: 2026-12 audit sweep (AUD-0045 leads). Remediation in 2026-12 moved the three remaining production callers that supplied a path table to `capture_from_bag` onto checked capture.
+- Where: the `path_table` parameter of `PreparedDiagnosticBatch::capture_from_bag` in `compiler_messages/prepared_batch.rs`.
+- Observed: route publication, package-cycle and module-cycle reporting now capture through `PreparedFailure::capture_diagnosed`, so a pairing failure stays in the infrastructure lane. No production caller supplies a path table to `capture_from_bag`. Seventeen test call sites and one forwarding test helper still do, and the parameter isn't test-gated.
+- Investigate: migrate those tests to `capture_with_required_paths` and remove the parameter.
 
 ### Some diagnostic family facts have no production reader
 

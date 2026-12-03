@@ -966,8 +966,10 @@ fn append_infrastructure_preserves_every_ordered_cause() {
     }
 }
 
+/// The foreign fork uses the same path-node indices, but padding puts its component IDs
+/// beyond the batch string table. This isolates string pairing from missing path nodes.
 #[test]
-fn capture_with_required_paths_rejects_foreign_domain_table_behind_rendered_path_payload() {
+fn capture_diagnosed_routes_foreign_domain_table_behind_rendered_path_to_infrastructure() {
     let mut batch_table = StringTable::new();
     batch_table.intern("batch");
     batch_table.intern("second");
@@ -986,17 +988,23 @@ fn capture_with_required_paths_rejects_foreign_domain_table_behind_rendered_path
         .try_intern_portable_path("foreign/import", &mut foreign_strings)
         .expect("foreign path fits");
     let foreign_table = Arc::new(foreign_fork.snapshot_table());
-    let error = PreparedDiagnosticBatch::capture_with_required_paths(
+    let failure = PreparedFailure::capture_diagnosed(
         DiagnosticBag::from(draft),
         batch_table,
         None,
-        || Some(foreign_table),
-    )
-    .expect_err("a foreign table behind a rendered path must be rejected");
+        Some(foreign_table),
+    );
+    let PreparedFailure::Infrastructure(errors) = failure else {
+        panic!("a foreign table behind a rendered path must not become a diagnosed batch");
+    };
+    assert!(errors.additional.is_empty(), "expected one pairing failure");
+    let cause = &errors.primary;
+    assert_eq!(cause.kind, InfrastructureFailureKind::Internal);
+    assert_eq!(cause.stage, CompilerStage::DiagnosticReporting);
     assert!(
-        error.message.contains("path node"),
+        cause.message.contains("path node"),
         "pairing should identify the unresolved path node: {}",
-        error.message
+        cause.message
     );
 }
 

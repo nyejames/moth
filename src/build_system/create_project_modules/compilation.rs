@@ -1309,8 +1309,8 @@ fn order_source_package_inventories(
 /// Order packages by their direct provider dependencies using one deterministic dense schedule.
 ///
 /// WHAT: builds the package dependency graph once over dense indices, then runs a Kahn schedule
-///       whose ready set leaves a min-heap in input order. The returned indices are the package
-///       positions in dependency-first order.
+///       whose ready set leaves a min-heap in lexicographic prefix order. The returned indices are
+///       the package positions in dependency-first order.
 /// WHY: package readiness and publication need one deterministic order without rebuilding
 ///      dependency sets per pass; cycles are user-authored config diagnostics.
 pub(crate) fn order_packages_by_dependency(
@@ -1402,13 +1402,11 @@ pub(crate) fn order_packages_by_dependency(
             })?;
         let mut bag = DiagnosticBag::new();
         bag.push(project_config::circular_dependency(path, None));
-        return Err(PreparedFailure::Diagnosed(
-            PreparedDiagnosticBatch::capture_from_bag(
-                bag,
-                strings,
-                None,
-                Some(std::sync::Arc::new(fork.snapshot_table())),
-            ),
+        return Err(PreparedFailure::capture_diagnosed(
+            bag,
+            strings,
+            None,
+            Some(std::sync::Arc::new(fork.shared_table())),
         ));
     }
 
