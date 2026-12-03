@@ -182,7 +182,7 @@ None.
 
 - State: `candidate`
 - Kind: `Redundancy`
-- Verification: confirmed (2026-12, independent verifier) - `retained_fast_call_witness` (`analysis.rs:623-674`) re-enumerates the call shapes owned by `visit_call_targets` (`856-877`). For non-`Invoke` terminators, `attributed_terminator_span` (`460-478`) uses the block span, while `WalkScope::terminator_attribution` (`752-758`) and `visit_call_targets` use `side_table.terminator_span`. The verdict mismatch stays an unreproduced lead, as the report says.
+- Verification: confirmed (2026-12, independent verifier) - `retained_fast_call_witness` (`analysis.rs:623-674`) re-enumerates the call shapes owned by `visit_call_targets` (`856-877`). For non-`Invoke` terminators, `attributed_terminator_span` (`460-478`) uses the block span, while `WalkScope::terminator_attribution` (`752-758`) and `visit_call_targets` use `side_table.terminator_span`. A later source trace ruled out the authored NeverCall verdict mismatch.
 
 #### Evidence
 
@@ -197,17 +197,16 @@ Terminator attribution exists twice:
 - `WalkScope::terminator_attribution` (`analysis.rs:752-758`), used by the live walk. It takes the `Invoke` span, else `hir.side_table.terminator_span(block.id)`, and then falls back to the block span.
 - `visit_call_targets` uses a third choice for `NeverCall`: `terminator_span` with no block fallback (`873`).
 
-So one authored `NeverCall` is attributed through its block span when selecting a region fast witness or deciding region membership, through its terminator span in the live trap walk, and through its terminator span in `collect_function_call_sites`. Verification later matches a witness to a call site by span (`constraint_verification.rs:732-746`, `801-804`).
+The region fast witness and region-membership paths read the exact authored `NeverCall` span through `block_span`. The live trap walk and `collect_function_call_sites` read that same span directly. Verification matches a witness to a call site by span (`constraint_verification.rs:732-746`, `801-804`).
 
 #### Counter-explanation tested
 
 - The fast-witness pass is liveness-independent and the live walk is not, so separate walkers are justified (`analysis.rs:493-499`, `719-723`). That justifies two walks, not two span rules for the same terminator. `WalkScope` exists so that "only site attribution and failure containment differ" between scopes (`analysis.rs:722-723`). The region-site and fast-witness paths sit outside that single rule.
-- The difference might be intentional for `NeverCall`. No comment records it. `attributed_terminator_span`'s doc says only "falling back to its block for generated calls", which does not cover authored non-`Invoke` terminators.
-- No source-level reproduction of a wrong verdict was established. The finding is the duplicated policy. The possible verdict mismatch is listed as an incidental lead, not asserted.
+- `lower_never_call_statement` records the authored terminator span. `HirSideTable::block_span` reads that exact span before the block's fallback, and `move_terminator_location` moves the exact span with the terminator when a block splits. This rules out the reported span mismatch for authored calls. The duplicate attribution and call enumeration remain open.
 
 #### Violated contract or cost
 
-AGENTS.md: "Keep one owner for each fact and rule." The analysis module documents itself as the single owner keeping whole-function and statement verification from drifting, yet two attribution rules already disagree. Adding a call-shaped terminator needs edits in `visit_call_targets`, `retained_fast_call_witness` and both attribution helpers.
+AGENTS.md: "Keep one owner for each fact and rule." The analysis module documents itself as the single owner keeping whole-function and statement verification from drifting, and two attribution helpers still spell out the policy separately. Adding a call-shaped terminator needs edits in `visit_call_targets`, `retained_fast_call_witness` and both attribution helpers.
 
 #### Root owner
 

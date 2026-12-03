@@ -172,13 +172,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: discarding a block does not update `local_index_by_id` for locals in later blocks, which `local_type_id_or_error` and the multi-bind lookup at `hir_statement.rs:480` read. Match capture locals skip `map_local_source`, `bind_local_origin` and `map_ast_to_hir`. The catch success path defines merge temps without the Place-to-RValue materialisation that `ThenValue` applies.
 - Investigate: whether a discard can follow local allocation in later blocks, whether capture diagnostics or provenance degrade, and whether a Place-kind success value can reach a merge argument.
 
-### `NeverCall` span attribution may differ between constraint walks
-
-- Found: 2026-12 audit sweep (AUD-0059 lead, raised with AUD-0059-F04). Unverified.
-- Where: `attributed_terminator_span` (`hir/constraint_facts/analysis.rs:460-478`) uses the block span for non-`Invoke` terminators; `WalkScope::terminator_attribution` (`:752-758`) and `visit_call_targets` (`:873`) use `side_table.terminator_span`.
-- Observed: one authored `NeverCall` could count as inside a `$safe_math` or `$infallible` statement region for witness selection and containment but outside it for the live trap walk. Verification also matches witnesses by span.
-- Investigate: a fixture whose Never call has terminator and block spans on different sides of a region edge.
-
 ### Stale comments found outside audited Comments areas
 
 - Found: 2026-12 audit sweep (leads from several Redundancy and Style runs and their verifiers). Each was observed against current code unless marked.
