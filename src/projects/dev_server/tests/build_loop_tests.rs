@@ -1231,7 +1231,7 @@ fn project_build_executor_writes_the_validated_directory_plan() {
     .expect("should write project config");
     fs::write(
         source_root.join("@entry.moth"),
-        "@project version\n[:<h1>[version]</h1>]\n",
+        "$config\nversion #String = \"authored\"\n[:<h1>[version]</h1>]\n",
     )
     .expect("should write page source");
     let mut build_config_inputs = BuildConfigInputSet::new();
