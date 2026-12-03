@@ -76,13 +76,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
   `docs/docs/branching/statement-if.mtf` requires both bodies to be frontend-validated before a known `Bool` selects one, and `tests/cases/catch_and_inactive_branch_source_validation_rejected` already pins syntax and type validation in discarded branches. Add matching debug/release rejection cases.
 
-### Rooted in-memory template sources may not reach disk resources on Windows
-
-- Found: template path simplification review, 2026-11. Unverified hypothesis from code reading; no Windows host was available.
-- Where: `prepare_file_value_bundle` in `src/projects/html_project/moth_template/bundle.rs` passes the display path's parent to `SingleFileReferenceResolver`. Its constructor clones that path as the containment root, while `resolve_physical_target_cached` compares canonical targets against it in `src/build_system/create_project_modules/file_reference_resolution.rs`.
-- Suspected: a normal drive path and the verbatim path from `fs::canonicalize` compare differently on Windows, so a sibling resource such as `[@logo.svg]` may fail containment. The Unix-only `rooted_in_memory_document_with_sibling_resource_uses_normalized_url_context` test passes an ordinary display spelling.
-- Investigate: run the case on Windows. If containment fails, keep the lexical display identity separate and compare the canonical target, root and module-boundary probes in one spelling.
-
 ### Projected alias write targets keep the holder cell as a conservative identity
 
 - Found: borrow-checker projected-alias corrections, 2026-11. Two parts with different origins: the fresh-holder rejection (`holder ~= Pair(...)`) predates this branch, while the value-backed rejection (`holder ~= same_pair(original)`) is a precision regression this branch accepts in exchange for soundness. The baseline accepted it only because its shared-access scan ignored projected write targets, the same gap that made scalar write-through unsound.
