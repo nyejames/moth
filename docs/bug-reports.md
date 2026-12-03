@@ -160,13 +160,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: no external function sets `lowerings.wasm`, so Wasm external-package validation rejects every reachable external call and the enum is a placeholder.
 - Investigate: remove the enum with AUD-0033-F03 or keep it explicitly for phase 8 of the queued HTML/Wasm plan.
 
-### The Wasm emitter guesses a function's entry block
-
-- Found: 2026-12 audit sweep (AUD-0035 lead; AUD-0035-F04 was rejected as plan-owned, this correctness concern remains). Unverified.
-- Where: `determine_entry_block` in `src/backends/wasm/emit/functions.rs:200-256`.
-- Observed: LIR has no entry field, so the emitter picks the block with zero predecessors and otherwise the smallest block id. If the HIR entry is a loop header with a back-edge, the fallback may not choose the entry.
-- Investigate: check whether HIR guarantees the entry has no predecessors and the lowest id on both whole-module and selected-block paths, then build a function whose first block is a loop header.
-
 ### Dev event stream allows cross-origin reads
 
 - Found: AUD-0039 follow-up. Existing browser-client requirement is unverified.

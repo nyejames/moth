@@ -177,6 +177,7 @@ AUD-0035-F07 (helper-index lookup duplication).
 - State: `rejected`
 - Kind: `Redundancy`
 - Verification: rejected (2026-12, independent verifier) - `determine_entry_block` is called only from `emit_lir_function`'s dispatcher-loop prologue (`emit/functions.rs:62-75`) over the flat `WasmLirBlock` model, and both "dispatcher-loop emission code" and the "`WasmLirBlock` flat block model" are listed under `Old owners and paths to remove` in the queued Wasm plan (Phase 6/10), which this report's own baseline says it does not re-file. Adding a LIR entry field now would be throwaway work, because a structured body-tree LIR has no entry-block id. The possible wrong-entry fallback for a loop-header entry block is a correctness lead for `docs/bug-reports.md`, not a Redundancy finding.
+- Correctness follow-up: the current HIR builder creates the function entry before allocating its body blocks. Loop back edges lead to separate headers. Both normal and selected-block lowering include the entry and assign LIR IDs in sorted HIR order. Export adapters have one block. A normal HTML-Wasm build and Node execution of a function starting with a loop produced the expected `count=1`. The wrong-entry lead is retired for the current producers. Phase 6 still owns replacing the flat dispatcher.
 
 #### Evidence
 
