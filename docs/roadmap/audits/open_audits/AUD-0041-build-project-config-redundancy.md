@@ -216,9 +216,10 @@ None. Depends on triage of the project record open/closed conflict lead.
 
 ### AUD-0041-F05: `BuildResult::finish_output` repeats `finalize_backend_failure`
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - the `Err` arm of `finish_output` (`build.rs:1947-1961`) performs the same discard, append, attach and freeze steps as `finalize_backend_failure`; `BuildResult` has no `Drop` impl blocking the partial move.
+- Resolution: late output failures now use `finalize_backend_failure`. The shared path discards successful warnings, carries the authored source owner and freezes the same diagnostic or infrastructure result.
 
 #### Evidence
 

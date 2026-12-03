@@ -1945,19 +1945,7 @@ impl BuildResult {
                 Ok(outcome.map_value(|()| self))
             }
             Err(failure) => {
-                self.warning_accumulator.discard_successful_warnings();
-                let source_database = self.source_database.take();
-                append_prepared_failure(
-                    &mut self.warning_accumulator,
-                    failure,
-                    source_database.as_ref().map(Arc::clone),
-                );
-                if let Some(source_database) = source_database {
-                    self.warning_accumulator
-                        .set_project_source_database(source_database);
-                }
-                self.warning_accumulator
-                    .finish(InstallMode::Frozen)
+                finalize_backend_failure(failure, self.warning_accumulator, self.source_database)
                     .map(CompilationOutcome::Diagnosed)
             }
         }
