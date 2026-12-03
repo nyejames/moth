@@ -1,7 +1,7 @@
 # AUD-0063: Lappet crate redundancy
 
 - State: `complete`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Area: `crates.lappet` - Lappet runtime, embedding and package crate production code under `crates/lappet/src/**`
 - Coverage: `complete`
 - Reviewed: `2026-12`
@@ -37,7 +37,7 @@ Caller evidence only, not audited: `crates/lappet/src/runtime/tests/staging_test
 ### AUD-0063-F01: The staged-text take restores an entry that the resulting fault always clears
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed with correction - the double length check, hand-written range check and `restore` branch are as cited, every take-import error unwinds to `invoke` (which quarantines and clears the table) or to a failed instantiation (which drops the store), and `len` and `restore` have no other production caller; added that `crates/lappet/roadmap.md` milestone 4 Phase 1 progress text ("keeps a failed take") records the current behaviour and would need its delivered-status line updated by the fix.
 
 #### Evidence
@@ -92,7 +92,7 @@ AUD-0064-F02 (the `StagingError` mapping in the same function).
 ### AUD-0063-F02: The instance-kind thread bound is written out in three parallel mechanisms
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `InstanceKind::Context`, both `downcast_context` bodies, `ContextValue`, the two identical `ResourceTable::insert` impls and the two identical `Instance::insert_resource` blocks are as cited, `Erased::as_any_mut` already downcasts generically for any `Kind::Object`, and `host-resources.md` says the kinds differ only in the thread bound.
 
 #### Evidence

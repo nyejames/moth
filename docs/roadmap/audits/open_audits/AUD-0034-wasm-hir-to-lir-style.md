@@ -1,7 +1,7 @@
 # AUD-0034: Wasm HIR-to-LIR style
 
 - State: `complete`
-- Kind: `style`
+- Kind: `Style`
 - Area: `backends.wasm.hir_to_lir` - HIR to Wasm LIR lowering under `src/backends/wasm/hir_to_lir/**`
 - Coverage: `complete`
 - Reviewed: `2026-12`
@@ -43,7 +43,7 @@ Context read but not audited: `src/backends/wasm/backend.rs`, `src/backends/wasm
 ### AUD-0034-F01: `lower_binary_expression` duplicates the equality arms and re-matches operators it already split
 
 - State: `candidate`
-- Kind: `style`
+- Kind: `Style`
 - Verification: confirmed (2026-12, independent verifier) - the `Eq` and `Ne` arms (`expr.rs:648-711`) differ only in three variant names, and the ordered arm re-matches `op` with an impossible `_ => compiler_bug!` arm while `scalar_comparison_op` already maps the same family.
 
 #### Evidence
@@ -85,7 +85,7 @@ None.
 ### AUD-0034-F02: `lower_expression` is one long match with an inline literal decoder
 
 - State: `candidate`
-- Kind: `style`
+- Kind: `Style`
 - Verification: confirmed (2026-12, independent verifier) - `lower_expression` spans `expr.rs:37-308` with the 84-line `FixedScalar` decoder inlined at `47-130`, while the cast arm already delegates to named helpers.
 
 #### Evidence
@@ -123,7 +123,7 @@ AUD-0033-F01 (variant arm), AUD-0033-F07 (`prefer_move`).
 ### AUD-0034-F03: Export wrapper synthesis is one long loop body with a hand-rolled local allocator
 
 - State: `candidate`
-- Kind: `style`
+- Kind: `Style`
 - Verification: confirmed (2026-12, independent verifier) - `synthesize_export_wrappers` performs resolution, F16 canonicalisation and assembly in one loop body and mints local ids by hand three times.
 
 #### Evidence
@@ -161,7 +161,7 @@ AUD-0033-F08 (entry-block and parameter-type lookups in this function).
 ### AUD-0034-F04: HIR records are cloned to work around borrows the HIR lifetime already avoids
 
 - State: `candidate`
-- Kind: `style`
+- Kind: `Style`
 - Verification: confirmed (2026-12, independent verifier) - `block_by_id_or_error` ties its result to `&WasmLirLoweringContext` although `hir_module` is a `&'a HirModule` copied out elsewhere, so the per-block clone at `function.rs:76-80` and the function clones at `module.rs:86-91` are avoidable borrows.
 
 #### Evidence
@@ -200,7 +200,7 @@ AUD-0033-F08.
 ### AUD-0034-F05: Range-candidate lowering replaces named HIR fields with positional arrays
 
 - State: `candidate`
-- Kind: `style`
+- Kind: `Style`
 - Verification: confirmed (2026-12, independent verifier) - `stmt.rs:152-167` repacks named `RangeCandidate` fields into same-typed positional arrays that four functions destructure by position.
 
 #### Evidence
@@ -238,7 +238,7 @@ None.
 ### AUD-0034-F06: Long paths are spelled inline instead of imported
 
 - State: `candidate`
-- Kind: `style`
+- Kind: `Style`
 - Verification: confirmed with correction - the listed sites number thirteen, not twelve; the style guide's `Imports` rule is explicit and `TypeId` is already imported at `expr.rs:16`.
 
 #### Evidence

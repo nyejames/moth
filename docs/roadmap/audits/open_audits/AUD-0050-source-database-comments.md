@@ -1,7 +1,7 @@
 # AUD-0050: Source database comments
 
 - State: `complete`
-- Kind: `comments`
+- Kind: `Comments`
 - Area: `frontend.source_database` - SourceDatabase, source records and registration, IDs, spans and span encoding, line index, frozen identity and snapshot limits under `src/compiler_frontend/source/**`
 - Coverage: `complete`
 - Reviewed: `2026-12`
@@ -56,7 +56,7 @@ Context read to verify comment claims, not audited:
 ### AUD-0050-F01: Two doc comments are attached to the wrong items
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - the late-bound-owner paragraph sits on FrozenSitePathDisplay (frozen_identity.rs:31-44) while FrozenIdentityHandle (46-57) has no type doc, and the compilation-root paragraph opens the SourceDatabaseBuilder doc (database.rs:1028-1030) instead of documenting compilation_root_slot; the tokenizer never names FrozenIdentityHandle.
 
 #### Evidence
@@ -118,7 +118,7 @@ None.
 ### AUD-0050-F02: `SourceId` docs call its slot index a "source-record" index
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - id.rs:1, 8, 33, 43 and 50 call the slot index a source-record index although record.rs:1-5 and database.rs:46-48 separate slots (addressed by SourceId) from the dense loaded-record array.
 
 #### Evidence
@@ -179,7 +179,7 @@ None.
 ### AUD-0050-F03: Frozen-identity docs name the test-only `from_parts` as the production root freeze
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - from_parts is cfg(test) (frozen_identity.rs:176-177), yet the module doc (8-18) and from_shared_strings doc (186-190) name it as the creator of the shared allocation; production contexts come only from freeze.rs:56-60 through from_shared_strings and from_frozen_sources.
 
 #### Evidence
@@ -238,7 +238,7 @@ None.
 ### AUD-0050-F04: `source/mod.rs` omits two submodules and contradicts `line_index` ownership
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - the mod.rs map omits registration and frozen_identity, and mod.rs:14 denies line/column policy that line_index.rs:10-25 and mod.rs:24 assign to this module.
 
 #### Evidence
@@ -300,7 +300,7 @@ None.
 ### AUD-0050-F05: The cold load-failure rationale states a stale payload width
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - record.rs:82 says a read failure is 192 bytes wide, but the stored payload is InfrastructureFailure (database.rs:56), asserted at most 56 bytes at compiler_errors.rs:215.
 
 #### Evidence
@@ -349,7 +349,7 @@ None.
 ### AUD-0050-F06: Span docs present resolver qualification as the global-span contract, but only test code qualifies resolvers
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed with correction - SourceSpan::resolve_with is the only resolver-taking global span operation and is test-only, resolver_for is cfg(test), no production caller of ExtendedSpanResolver::for_source exists and production goes through byte_range; the mod.rs:12-13 citation was removed because LocalSpan::resolve_with is used by production producers, so that sentence is accurate.
 
 #### Evidence
@@ -412,7 +412,7 @@ None.
 ### AUD-0050-F07: `LineIndex` doc cites an undefined "1C1 table shape"
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed with correction - line_index.rs:10 still cites '1C1'; the evidence now notes the one other occurrence in benchmarks/frontend-optimization-results.md, which records 1C1 as a landed slice of a retired plan and so supports the finding.
 
 #### Evidence
@@ -456,7 +456,7 @@ None.
 ### AUD-0050-F08: `logical_path_in_fork` doc opens with an ungrammatical sentence
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - database.rs:440-441 merges two clauses ('while discovery is assembling the closure is complete'), losing the lifetime condition that explains why the path is re-interned by components.
 
 #### Evidence
@@ -502,7 +502,7 @@ None.
 ### AUD-0050-F09: Dense-index `expect` calls state their assumption without the bound that proves it
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - record.rs:46-50 and 66-70 expect on u32 conversion with messages that restate the assumption but not the SourceId::try_from_index slot bound (database.rs:867-869) that proves authored input cannot reach them, as style-guide 'No user-input panics' requires.
 
 #### Evidence

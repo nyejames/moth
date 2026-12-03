@@ -1,7 +1,7 @@
 # AUD-0035: Wasm LIR and emission redundancy
 
 - State: `complete`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Area: `backends.wasm.lir_emission` - Wasm LIR data model, module emission and runtime support (`src/backends/wasm/{lir,emit,runtime}/**` and top-level `src/backends/wasm/*.rs`), excluding `hir_to_lir/**`
 - Coverage: `partial`
 - Reviewed: `2026-12`
@@ -50,7 +50,7 @@ Producer and consumer context read but not audited:
 ### AUD-0035-F01: Backend debug flags and outputs have no production producer and no reader
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - the HTML request builder uses `..WasmBackendRequest::default()`, the eight flags are set only by two test fixtures, and no code reads the four emit-level texts or `lir_text`/`runtime_layout_text`; the queued Wasm plan does not own this plumbing.
 
 #### Evidence
@@ -93,7 +93,7 @@ AUD-0035-F02 (same request object), AUD-0036-F01 (comments describing this plumb
 ### AUD-0035-F02: `WasmTargetFeatures` carries five flags with no supported true value
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - no producer sets any `WasmTargetFeatures` field, three are rejected when true and two are read only by the debug dump; plan Phase 11A explicitly rejects a second backend feature registry.
 
 #### Evidence
@@ -135,7 +135,7 @@ AUD-0035-F01.
 ### AUD-0035-F03: Runtime string helpers duplicate append, decimal-digit and header-layout emission
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed with correction - the append bodies at `helpers.rs:212-325` and `:327-445` differ only in the handle load and local constants, and the layout offsets are restated as described; added that plan Phase 6 ("Generate runtime helper functions through structured Wasm LIR") will rewrite these helper bodies, so the consolidation should be sequenced with or folded into that phase, while the single-owner layout offsets remain a valid requirement.
 
 #### Evidence
@@ -175,7 +175,7 @@ AUD-0035-F07 (helper-index lookup duplication).
 ### AUD-0035-F04: Emission reconstructs each function's entry block that HIR already owns
 
 - State: `rejected`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: rejected (2026-12, independent verifier) - `determine_entry_block` is called only from `emit_lir_function`'s dispatcher-loop prologue (`emit/functions.rs:62-75`) over the flat `WasmLirBlock` model, and both "dispatcher-loop emission code" and the "`WasmLirBlock` flat block model" are listed under `Old owners and paths to remove` in the queued Wasm plan (Phase 6/10), which this report's own baseline says it does not re-file. Adding a LIR entry field now would be throwaway work, because a structured body-tree LIR has no entry-block id. The possible wrong-entry fallback for a loop-header entry block is a correctness lead for `docs/bug-reports.md`, not a Redundancy finding.
 
 #### Evidence
@@ -214,7 +214,7 @@ AUD-0033 (producer side, `hir_to_lir`).
 ### AUD-0035-F05: Reserved LIR variants and local roles have no producer
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `RetainHandle`, `ConstStaticPtr`, `ConstLength`, `WasmLocalRole::StaticPtr` and `Length` have no production producer (only a hand-built emit test constructs the two `Const*` variants) and no plan or doc names them.
 
 #### Evidence
@@ -255,7 +255,7 @@ AUD-0036-F02 (dead-code justification comments).
 ### AUD-0035-F06: `WasmMemoryPlan` and `HeapBaseStrategy` are constant configuration
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - every `WasmMemoryPlan` in `src` is `Default`, `max_pages` is always `None` so the `sections.rs:153-160` check cannot fire, and `heap_base_strategy` is read only by the two debug dumps.
 
 #### Evidence
@@ -294,7 +294,7 @@ AUD-0035-F01 (debug dumps are the only readers of `heap_base_strategy`).
 ### AUD-0035-F07: Helper function-index resolution is implemented four ways
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `exports.rs:100-110` and `instructions.rs:1654-1666` are identical, `checked_float.rs:10` already imports the `pub(super)` copy, and the inline lookups in `helpers.rs` and `float_format.rs` carry their own messages.
 
 #### Evidence
@@ -333,7 +333,7 @@ AUD-0035-F03.
 ### AUD-0035-F08: The LIR `Copy`/`Move` distinction has no consumer
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `Copy` and `Move` share one emitter arm (`emit/instructions.rs:74-79`), no other LIR consumer distinguishes them, and the only producer is the `prefer_move` hint from AUD-0033-F07; the LIR variant has a separate owner, so the cross-linked fix is appropriate.
 
 #### Evidence

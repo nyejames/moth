@@ -1,7 +1,7 @@
 # AUD-0047: Diagnostic rendering redundancy
 
 - State: `complete`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Area: `frontend.compiler_messages.render` - diagnostic rendering in `src/compiler_frontend/compiler_messages/render/**`: render context, record seam, family prose, terminal, terse, dev-server and infrastructure views
 - Coverage: `complete`
 - Reviewed: `2026-12`
@@ -39,7 +39,7 @@ Context read but not audited (caller and ownership evidence):
 ### AUD-0047-F01: Fallible-handling prose has two owners, and seven arms of the second are unreachable
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - unit_reason returns None for exactly the seven data-bearing codes (choices_control_flow.rs:543-549), render/control_flow.rs:182 is the only caller of InvalidFallibleHandlingReason::message, and its seven arms at reasons.rs:1720-1816 carry different, unreachable prose.
 
 #### Evidence
@@ -80,7 +80,7 @@ None.
 ### AUD-0047-F02: Terminal and dev-server views each implement the same label line, source frame and severity presentation
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed with correction - the label-line logic (including the identical comment) and severity labels, glyphs and order are duplicated as claimed; the source-frame bullet now states that the geometry primitives are already shared in render/context.rs and only the per-view composition repeats, and the dev-server frame range starts at line 36.
 
 #### Evidence
@@ -147,7 +147,7 @@ AUD-0047-F03 (coordinate conversion is part of the same duplicated layout).
 ### AUD-0047-F03: One-based coordinate conversion is repeated at six sites through two identical helpers
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed with correction - the two identical i32 helpers and the u32-to-i32 narrowing hold, but there are six call sites (eleven helper calls), not seven; title and cost text corrected.
 
 #### Evidence
@@ -193,7 +193,7 @@ AUD-0047-F02.
 ### AUD-0047-F04: The dev-server diagnostic renderer keeps a private copy of the frontend HTML escaper
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - render/dev_server.rs:260-273 escapes the same five characters to the same entities as push_escaped_html_text and is called 14 times in the file; AUD-0039-F03 (verified) owns the projects copy.
 
 #### Evidence
@@ -233,7 +233,7 @@ AUD-0039-F03.
 ### AUD-0047-F05: Code-to-reason round trips leave message helpers with unreachable arms, one of them for an unproduced reason
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed with correction - narrowed to the deferred-feature part: deferred_feature_static_message keeps a dead NamedFeature arm (mod.rs:1184) and DeferredFeatureReason::GenericReceiverMethod has no producer outside its codec; the template-structure, loop-header and generic-parameter parts are inside the syntax-migration exclusion and are now marked as evidence only.
 
 #### Evidence
@@ -286,7 +286,7 @@ AUD-0047-F06.
 ### AUD-0047-F06: Most family renderers only forward to a single-caller `*_message` helper
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - a structural re-count found 72 of 133 family renderers that only wrap a *_message call with empty guidance (report says 73 of 136), 49 of 82 pub(crate) *_message helpers have one production reference, none is used outside render/, and guidance: Vec::new() appears 125 times.
 
 #### Evidence
@@ -337,7 +337,7 @@ AUD-0048-F03 (the boilerplate doc comments on these forwarders). AUD-0047-F05.
 ### AUD-0047-F07: The direct-special-file message re-derives the config file name from rendered path text
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - special_file_name_from_path splits rendered display text on '/' while the message hard-codes @config.moth, every producer has already established the config target from typed data, and the extensionless-key producer in module_namespace/mod.rs:970-979 can reach the vague 'special file' fallback.
 
 #### Evidence

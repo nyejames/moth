@@ -1,7 +1,7 @@
 # AUD-0053: Module compilation service redundancy
 
 - State: `complete`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Area: `frontend.module_compilation` - module compilation service, stages, context, options, artefact, outcome, prepared, external imports and generated-request materialisation (excluding generated convergence)
 - Coverage: `partial`
 - Reviewed: `2026-12`
@@ -64,7 +64,7 @@ Context read but not audited (caller, producer or owner evidence):
 ### AUD-0053-F01: The two compiler services duplicate the whole prepared-input setup
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `service.rs:112-187` and `239-308` repeat the same anchor/entry resolution, payload destructure, `validate()`, origin lookup, `CompilerFrontend::new` and `SemanticStageInputs` literal; `preparation_anchor_path` returns `&'a Path` tied to `source_files` (`prepared.rs:144-161`), so the clone is not required.
 
 #### Evidence
@@ -112,7 +112,7 @@ AUD-0054-F06 (the unnecessary anchor-path clone that blocks a borrowed helper). 
 ### AUD-0053-F02: Request canonicalisation re-derives its projection inputs instead of reusing their owners
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `GeneratedRequestNominalOrigins` (`requests.rs:36-72`) repeats the `TypeEnvironment` resolver in `stable_types.rs:591-610`, the resolver/context trio is built at `requests.rs:181-194` and again at `296-308`, and every caller (two production, three test) passes `X.context().generic_function_templates()` as `templates`.
 
 #### Evidence
@@ -152,7 +152,7 @@ None.
 ### AUD-0053-F03: The function-origin merge repeats a cross-surface conflict check that cannot fail
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `function_origin_seeds` is a filtered copy of the same immutable `callable_seeds` (`direct_projection.rs:241`, `358-365`), and `public_origins_by_path` (`service.rs:685-704`) already rejects any cross-surface conflict, so the branch at `service.rs:815-824` is unreachable.
 
 #### Evidence
@@ -192,7 +192,7 @@ AUD-0054-F01.
 ### AUD-0053-F04: The generated transaction repeats one completed-record lookup and one completion check several times
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - the identity-then-index lookup with paired `compiler_bug!` is repeated in `sidecar`, `sidecar_mut`, `sidecar_and_warnings_mut` and `summary_mut`; `summary` equals `summary_record(..).map(|r| &r.summary)` because `known.summary` is `known.record(..).map(..)`; the completion scan is identical in `retain_reachable_sidecars` and `finish`.
 
 #### Evidence
@@ -234,7 +234,7 @@ None.
 ### AUD-0053-F05: Generated request driving duplicates its fact projection, its driver loop and its materialisation input
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - the `GeneratedRequestFacts` closure is identical at `service.rs:738-748` and `materialisation.rs:299-309`, the nested loop (`354-372`) repeats the root driver body (`83-101`), and the two `ModuleMaterialisationInput` literals (`217-232`, `236-251`) and two `rebased_for_requester_with` calls differ only in receiver or table source.
 
 #### Evidence
@@ -274,7 +274,7 @@ None.
 ### AUD-0053-F06: Constraint convergence builds base and sidecar nodes and private targets through parallel copies
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - the per-function node loop is duplicated in `build_base_nodes` and `build_sidecar_nodes`, the module-private precedence is written in `target_node` (`77-86`) and `sync_leaf_maps` (`454-463`), and `complete()` is the only `completed_records` writer and panics on a duplicate identity, so the `dedup` is a no-op. The sort must stay because completion order is not identity order.
 
 #### Evidence
@@ -316,7 +316,7 @@ AUD-0054-F03 and AUD-0054-F04 (same file).
 ### AUD-0053-F07: Thin forwarders and re-derived values remain around the service's stage calls
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `sort_headers` (`service.rs:1199-1205`) is a pure forwarder, `build_ast_with_registered_types` (`1213-1253`) only rebuilds `AstBuildRequest` and drains warnings (with an `Err(failure) => Err(failure)` arm, and sole caller passes `Some(..)` at `564`), `record_borrow_counters` repeats `BorrowAnalysis::total_state_snapshots` (`types.rs:94-99`, already called at `service.rs:1096`), and `ModuleCompilerMetadata` has both `from_hir_lowering` (one caller) and a literal in `materialisation.rs:477-481`.
 
 #### Evidence

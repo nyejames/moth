@@ -1,7 +1,7 @@
 # AUD-0033: Wasm HIR-to-LIR redundancy
 
 - State: `complete`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Area: `backends.wasm.hir_to_lir` - HIR to Wasm LIR lowering under `src/backends/wasm/hir_to_lir/**`
 - Coverage: `complete`
 - Reviewed: `2026-12`
@@ -49,7 +49,7 @@ Context read but not audited:
 ### AUD-0033-F01: Payload-free variant lowering is dead after the Wasm shape gate
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `validate_wasm_unsupported_shapes` records every reachable `VariantConstruct` (`backend_feature_validation.rs:1366-1377`) and the only exempt assertion carriers never reach `lower_expression`, so the I64 tag arm at `expr.rs:144-158` has no validated caller.
 
 #### Evidence
@@ -90,7 +90,7 @@ None.
 ### AUD-0033-F02: Jump-argument transfer re-validates HIR jump-edge invariants
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `validate_terminator` (`hir/validation/blocks.rs:748-806`) enforces target existence, destination-in-target-block, no duplicates and equal types, and `validate_hir_module` runs unconditionally at the end of HIR construction.
 
 #### Evidence
@@ -136,7 +136,7 @@ AUD-0033-F08 (the target-block scan is one of three block lookups).
 ### AUD-0033-F03: External host-call lowering is an always-failing stub path
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed with correction - two unit tests (not one) observe the failure (`lowering_tests.rs:2913` and `:3427`); `ExternalWasmLowering::HostFunction` is never constructed, `WasmHostFunction` has only `AssertionFailed`, and the HTML builder is the sole Wasm lowering path after `validate_hir_external_package_support`.
 
 #### Evidence
@@ -178,7 +178,7 @@ None.
 ### AUD-0033-F04: Result-local resolution and carrier checks are repeated across statement lowering
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - the six inline destination-resolve-and-carrier-check copies and the operand carrier checks are present at the cited lines with the same failure lane.
 
 #### Evidence
@@ -224,7 +224,7 @@ AUD-0033-F05, AUD-0033-F06.
 ### AUD-0033-F05: Binary-float precision-to-carrier mapping is restated per call site
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - the three Binary16 `compiler_bug!` carrier matches, the two total matches, the two tuple patterns in `expr.rs` and the private `float_carrier` in `lir/instructions.rs:75-84` all restate the `lower_type_to_abi` table.
 
 #### Evidence
@@ -268,7 +268,7 @@ AUD-0033-F04.
 ### AUD-0033-F06: Function lowering context keeps parallel copies of block and local facts
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `alloc_block` inserts the same push index into `block_map` and `block_index_by_id`, `alloc_local` mirrors `lir_function.locals` in `local_type_by_id`/`next_local_id`, and no other code in the area pushes to those vectors.
 
 #### Evidence
@@ -309,7 +309,7 @@ AUD-0033-F04.
 ### AUD-0033-F07: The expression move hint has no consumer
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `prefer_move` is set true only for `Load`, read only by `lower_assignment`, and emission handles `Copy` and `Move` identically (`emit/instructions.rs:74`); no other LIR consumer matches `Move`.
 
 #### Evidence
@@ -349,7 +349,7 @@ None.
 ### AUD-0033-F08: HIR block and local-type lookups are reimplemented and repeated
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - block lookup by linear scan exists three times (`function.rs:243-260`, `exports.rs:85-94`, `terminator.rs:166-176`) and `collect_local_type_map` runs twice per function (`function.rs:66-70` and `:127`).
 
 #### Evidence
@@ -389,7 +389,7 @@ AUD-0033-F02.
 ### AUD-0033-F09: The empty String collection capability predicate is restated in lowering
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed with correction - the predicate is duplicated as described, but `support.rs` is scoped to numeric capability predicates, so the fix either widens that module's stated scope or uses another shared owner.
 
 #### Evidence

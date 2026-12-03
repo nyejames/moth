@@ -1,7 +1,7 @@
 # AUD-0036: Wasm LIR and emission comments
 
 - State: `complete`
-- Kind: `comments`
+- Kind: `Comments`
 - Area: `backends.wasm.lir_emission` - Wasm LIR data model, module emission and runtime support (`src/backends/wasm/{lir,emit,runtime}/**` and top-level `src/backends/wasm/*.rs`), excluding `hir_to_lir/**`
 - Coverage: `partial`
 - Reviewed: `2026-12`
@@ -48,7 +48,7 @@ Context read but not audited, used to check the claims comments make:
 ### AUD-0036-F01: Request, result and emit docs describe consumers and gating that do not exist
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed with correction - besides tests, `backend.rs:80` reads `result.lir_module` to drive emission; no HTML or diagnostic code reads it. The `target_features` and `emit/mod.rs:43` claims are false as described.
 
 #### Evidence
@@ -88,7 +88,7 @@ AUD-0035-F01, AUD-0035-F02.
 ### AUD-0036-F02: Dead-code allowances name clients that do not exist or no owner at all
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `LoadScalar`/`StoreScalar` have no producer outside tests and `stride` has no non-test caller, while the three "Reserved for ..." allowances name no plan or owner.
 
 #### Evidence
@@ -129,7 +129,7 @@ AUD-0035-F05.
 ### AUD-0036-F03: `WasmAbiType::Void` is documented as the unit-return marker, which is no longer true
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - signatures come from native success slots (`hir_to_lir/function.rs:140-149`), `abi_to_val_type` rejects `Void`, and `emit/functions.rs:168-171` silently maps `Void` locals to `i32`.
 
 #### Evidence
@@ -170,7 +170,7 @@ None.
 ### AUD-0036-F04: Runtime helper docs use a stale drop-site term and misstate the live release export
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `possible_drop` appears only in this comment, `Release` is always exported as `moth_release` (`HtmlWasmHelperExports::all_enabled`, called from `js_bootstrap.rs:55`), and both helpers emit a bare `return`.
 
 #### Evidence
@@ -210,7 +210,7 @@ AUD-0035-F03 (string layout ownership).
 ### AUD-0036-F05: Why LIR has three comparison families is not documented
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `IntEq`/`IntNe` and `Ordered*` carry no doc comments and `emit_ordered_compare` uses signed integer opcodes, so the Char-only constraint lives only in the producer.
 
 #### Evidence
@@ -249,7 +249,7 @@ AUD-0035 `Checked and clean` (comparison families).
 ### AUD-0036-F06: `StringFromFloat` does not point to the canonical float-formatting contract it must match
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `emit_string_from_float` and its renderers carry no comments linking the hand-encoded thresholds and signed-zero branch to `crates/moth-lexical/src/numeric/format.rs`.
 
 #### Evidence
@@ -292,7 +292,7 @@ AUD-0035-F03 (direct handle-layout write).
 ### AUD-0036-F07: `support.rs` cites a decision label, "D5", that no current document defines
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `D5` is defined nowhere under `docs/`; it entered with commit `86f88031` and survives only here and in one test comment.
 
 #### Evidence
@@ -331,7 +331,7 @@ The same label in a test is reported as an incidental lead, outside this area.
 ### AUD-0036-F08: `emit/mod.rs` does not map the emission pipeline or the runtime-helper files
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `emit/mod.rs:1-6` names only the numeric files and omits the plan-then-sections flow, helper synthesis (`helpers.rs`, `vec_helpers.rs`, `float_format.rs`), `names.rs` and `types.rs`.
 
 #### Evidence
@@ -373,7 +373,7 @@ AUD-0035-F02 (bulk-memory assumption currently documented on an inert flag).
 ### AUD-0036-F09: Narration, duplicated comments and one misleading stage phrase in the orchestration layer
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - the duplicated WHAT/WHY pairs, history line and restating comment are present, and `lir/instructions.rs:3-4` names the wrong stage for the target-contract gate; only the stage misnaming carries real cost, the rest is low-impact noise.
 
 #### Evidence

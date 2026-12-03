@@ -382,5 +382,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
   - `src/compiler_frontend/compiler_messages/diagnostics/labels.rs:570` says secondary-label spans are `None` for foreign sites; `store.rs:203-205` keeps them. `diagnostic_token.rs:169-172` points production callers at a test-only constructor, and `:196-197` claims a hand-written list is descriptor-derived.
   - `src/compiler_frontend/paths/path_resolution.rs:59-64` cites `single_file.rs:275-277`; the production call is `source_discovery.rs:360`.
   - `src/compiler_frontend/build_config.rs:1624-1627` says fixed project fields are authoritative; no production path supplies fixed facts (see AUD-0061-F03).
+  - `src/compiler_frontend/public_interface/trait_projection.rs` (around `:75-80`) says `DirectTraitProjection` indexes trait roots by public name; the code keys them by defining name, and `new()` repeats the claim (related to AUD-0055-F07).
   - `crates/lappet/src/runtime/resource.rs:169-174` calls a `ResourceTable::get` borrow conflict unreachable; a crate-private host function calling `get` inside `with_access` reaches it and is misreported as `NotLive` (low value).
 - Investigate: fix in a Comments task for the owning area, or in the change that next touches each file.

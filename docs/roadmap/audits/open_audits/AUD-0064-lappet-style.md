@@ -1,7 +1,7 @@
 # AUD-0064: Lappet crate style
 
 - State: `complete`
-- Kind: `style`
+- Kind: `Style`
 - Area: `crates.lappet` - Lappet runtime, embedding and package crate production code under `crates/lappet/src/**`
 - Coverage: `complete`
 - Reviewed: `2026-12`
@@ -47,7 +47,7 @@ Caller evidence only, not audited: every `HostImports::define` call site under `
 ### AUD-0064-F01: Raw host functions take seven positional parameters, five of them pieces of one store view
 
 - State: `candidate`
-- Kind: `style`
+- Kind: `Style`
 - Verification: confirmed with correction - the seven-parameter callback, the five-way `StoreData` split and the accepted one-call-view direction check out, but all 25 `define` call sites are test fixtures under `src/runtime/tests/` (`define` has no production caller yet), and 12 closure lines name `_limits` (the rest use bare `_`), not 17; the evidence and cost now say so.
 
 #### Evidence
@@ -111,7 +111,7 @@ None.
 ### AUD-0064-F02: One `StagingError` enum spans stage and take, forcing unreachable mappings
 
 - State: `candidate`
-- Kind: `style`
+- Kind: `Style`
 - Verification: confirmed (2026-12, independent verifier) - `stage` returns only the three limit variants, `len` and `take` only `UnknownTicket` and `WrongLength`, and `boundary_from_staging` maps the three stage-only variants to `UnknownTicket` behind the "A take never reports a stage-time limit" comment.
 
 #### Evidence

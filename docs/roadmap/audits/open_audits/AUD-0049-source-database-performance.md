@@ -1,7 +1,7 @@
 # AUD-0049: Source database performance
 
 - State: `complete`
-- Kind: `performance`
+- Kind: `Performance`
 - Area: `frontend.source_database` - SourceDatabase, source records and registration, IDs, spans and span encoding, line index, frozen identity and snapshot limits under `src/compiler_frontend/source/**`
 - Coverage: `complete`
 - Reviewed: `2026-12`
@@ -71,7 +71,7 @@ Caller evidence read but not audited:
 ### AUD-0049-F01: Logical-row derivation allocates a sort key and fallback root that most registration lanes discard
 
 - State: `candidate`
-- Kind: `performance` (structural, unmeasured)
+- Kind: `Performance` (structural, unmeasured)
 - Verification: confirmed (2026-12, independent verifier) - portable_sort_key (database.rs:1705-1708) is read only by the sorted constructor's sort (293-300), while append_ordered_logical_rows (354-363) and insert (798-807) read only logical.path, the single-file fallback root is rebuilt per row, and try_intern_filesystem_path rejects non-UTF-8 with the same full logical path that map_path_intern_error maps to the same error; recorded correctly as unmeasured structural cleanup.
 
 #### Evidence

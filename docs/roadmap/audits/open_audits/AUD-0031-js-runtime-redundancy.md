@@ -1,7 +1,7 @@
 # AUD-0031: JS runtime helper redundancy
 
 - State: `complete`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Area: `backends.js.runtime` - JS runtime helper generation and package bindings: `src/backends/js/runtime/**`, `src/backends/js/package_bindings/**` and `src/backends/js/numeric_carrier.rs`
 - Coverage: `complete`
 - Reviewed: `2026-12`
@@ -48,7 +48,7 @@ Memory documentation was not routed: no finding touches copies, handles or owner
 ### AUD-0031-F01: Error location and trace helpers are emitted in every prelude but have no callers
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - a repository-wide grep (excluding audit reports) finds the four helper names only in `errors.rs`, every `__moth_make_error` caller passes `null, null`, and no active plan reinstates error-location propagation.
 
 #### Evidence
@@ -97,7 +97,7 @@ AUD-0032-F02 (stale comments describing these helpers).
 ### AUD-0031-F02: Builtin error-carrier source is formatted in four places in the runtime
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed with correction - the existing `error_result_source` use in `core/io.rs` is at line 58, not 155; the duplicate renderings in `numeric.rs:1025-1031`, `maps.rs` (five sites) and the three `casts.rs` cast helpers are as described.
 
 #### Evidence
@@ -145,7 +145,7 @@ None.
 ### AUD-0031-F03: `NumericRuntimeHelperUsage::any` duplicates the per-field emission gates and already omits six fields
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `any()` has one caller (`runtime/mod.rs:213`), every emission in `emit_runtime_numeric_helpers` is gated on its own field, and the six power flags are absent from `any()` but only ever set together with their `*_ops` flag.
 
 #### Evidence
@@ -186,7 +186,7 @@ None.
 ### AUD-0031-F04: Dec cast helper emission re-derives `JsNumericConversion::required_helpers`
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `numeric_scalars()` excludes Dec so Dec conversions bypass `emit_numeric_conversion_helpers`, and `casts.rs:70-101` hand-reproduces `required_helpers` for the two `CheckedNumber*` variants.
 
 #### Evidence
@@ -227,7 +227,7 @@ None.
 ### AUD-0031-F05: Core package helper emission repeats `emit_referenced_core_helpers` and keeps a parallel `TimeJsHelper` type
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed with correction - corrected the line numbers (`core/mod.rs:64-70` and `:33-40`, `core/io.rs:103` and `:54-67`, `core/random.rs:15-24` and `:26-34`); the duplicated loops and the parallel `TimeJsHelper` type are as described.
 
 #### Evidence
@@ -272,7 +272,7 @@ None.
 ### AUD-0031-F06: Parse-failure message construction is repeated across three cast helpers
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `__moth_number_parse_error` (`casts.rs:275-280`) and the `invalidFormat`/`outOfRange` closures in `__moth_cast_int` and `__moth_cast_float` build the identical message text.
 
 #### Evidence
@@ -317,7 +317,7 @@ AUD-0031-F02 (same error-construction family, independent fix).
 ### AUD-0031-F07: Collection and map helper templates keep constant interpolation slots from removed carrier variants
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - the five collection locals and the map `length_value` are constant text interpolated into otherwise literal templates; impact is low, as the report states.
 
 #### Evidence

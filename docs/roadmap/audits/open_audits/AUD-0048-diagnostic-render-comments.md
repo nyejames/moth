@@ -1,7 +1,7 @@
 # AUD-0048: Diagnostic rendering comments
 
 - State: `complete`
-- Kind: `comments`
+- Kind: `Comments`
 - Area: `frontend.compiler_messages.render` - diagnostic rendering in `src/compiler_frontend/compiler_messages/render/**`: render context, record seam, family prose, terminal, terse, dev-server and infrastructure views
 - Coverage: `complete`
 - Reviewed: `2026-12`
@@ -37,7 +37,7 @@ Context read to verify comment claims (not audited): `diagnostics/reasons.rs:171
 ### AUD-0048-F01: Render entry-point headers misstate where prose lives and give no module map
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed with correction - the mod.rs 'only normal place' claim is contradicted by the reasons.rs prose reached from control_flow.rs:179-183, payload.rs holds 37 renderers and no dispatch, and context.rs holds label prose, caret geometry and family renderers beyond its header; the dispatch citation was corrected from subject.rs:225-232 (file has 89 lines) to subject.rs:80-88.
 
 #### Evidence
@@ -89,7 +89,7 @@ AUD-0047-F01.
 ### AUD-0048-F02: Four doc comments state facts the code contradicts
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - all four contradictions reproduce: the EOF helper returns two different texts (payload.rs:371-382), token_kind_name has only render/ callers, the Fork variant and with_path_fork are cfg(test) while production uses for_report/with_frozen_identity, and namespace_kind/member_role are read only by test assertions besides the `let _` at declarations.rs:742.
 
 #### Evidence
@@ -145,7 +145,7 @@ None.
 ### AUD-0048-F03: Boilerplate WHAT/WHY doc comments on forwarding renderers restate the call they make
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - 84 renderer doc blocks carry a WHY line and the spot-checked examples (payload.rs:773, mod.rs:1312, import_config.rs:1085, syntax.rs:641/985, control_flow.rs:98, calls.rs:866, payload.rs:226) only name the helper the one-call body invokes or state an unrelated fact.
 
 #### Evidence

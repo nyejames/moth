@@ -1,7 +1,7 @@
 # AUD-0060: HIR validation and constraint facts style
 
 - State: `complete`
-- Kind: `style`
+- Kind: `Style`
 - Area: `frontend.hir.validation_constraints` - HIR structural validation (`hir/validation.rs`, `hir/validation/**` except `channels.rs`), constraint facts (`hir/constraint_facts/**`) and constraint verification (`hir/constraint_verification.rs`)
 - Coverage: `complete`
 - Reviewed: `2026-12`
@@ -41,7 +41,7 @@ Context read but not audited: `hir/statements.rs`, `hir/numeric.rs`, `hir/utils.
 ### AUD-0060-F01: `validate_numeric_result_local` takes a `failure_mode` it never validates
 
 - State: `candidate`
-- Kind: `style`
+- Kind: `Style`
 - Verification: confirmed with correction - `validate_numeric_result_local` (`blocks.rs:716-738`) uses `failure_mode` only in its error text, and `LoopStepFailure` derives `range_guard(..)` only to pass it. Correction: at `FastStoreConversion` the `required_failure_mode()` call also performs the permitted-class rejection, so that derivation is not dead; only its use as an argument is unused.
 
 #### Evidence
@@ -85,7 +85,7 @@ AUD-0059-F07 (the float helpers that call it). AUD-0060-F02 (the same helper's u
 ### AUD-0060-F02: Local and field type lookups re-test presence already enforced, leaving unreachable error branches
 
 - State: `candidate`
-- Kind: `style`
+- Kind: `Style`
 - Verification: confirmed (2026-12, independent verifier) - `require_local_id` (`support.rs:51-57`) already proves `local_types` membership, so the follow-up `get` failures at `blocks.rs:258-261`, `503-514`, `723-729` and `762-797` and `expressions.rs:777-781` are unreachable. In `resolve_place_type`, `require_field_owned_by(field, field_owner[field])` re-reads the same map entry.
 
 #### Evidence
@@ -131,7 +131,7 @@ AUD-0059-F06 (repeated ownership checks on the same locals).
 ### AUD-0060-F03: Unexplained panicking lookups in the validator's call-operand and dominance passes
 
 - State: `candidate`
-- Kind: `style`
+- Kind: `Style`
 - Verification: confirmed (2026-12, independent verifier) - the cited map indexes, `unwrap()` and `unreachable!` at `call_operands.rs:82`, `105`, `194`, `198`, `389`, `396`, `452-478` and `dominance.rs:45-46` carry no local justification, while the same file uses the checked `block_by_id(..)?` elsewhere. No reachable panic was asserted.
 
 #### Evidence
@@ -180,7 +180,7 @@ None.
 ### AUD-0060-F04: Long inline `crate::...` paths in signatures and patterns despite the import rule
 
 - State: `candidate`
-- Kind: `style`
+- Kind: `Style`
 - Verification: confirmed (2026-12, independent verifier) - `expressions.rs:43-109` spells `hir::expression_store` and `hir::expressions` types in full despite importing those modules (`:15-17`), `functions.rs` repeats `external_packages::CallTarget::` five times, and `blocks.rs:76`, `153` and `890-891` inline `hir::ids` and `hir::terminators` paths that are imported at `:23` and `:28`.
 
 #### Evidence
@@ -222,7 +222,7 @@ AUD-0060-F06 (the same unformatted arms).
 ### AUD-0060-F05: Large inline test modules in `proof.rs` and `constraint_verification.rs`
 
 - State: `candidate`
-- Kind: `style`
+- Kind: `Style`
 - Verification: confirmed (2026-12, independent verifier) - inline `#[cfg(test)] mod tests` blocks occupy `proof.rs:251-711` (of 711 lines) and `constraint_verification.rs:1248-1377`. `hir/tests/constraint_facts_tests.rs` exists, and `validation.rs:19-21` shows the `#[path]` pattern.
 
 #### Evidence
@@ -263,7 +263,7 @@ AUD-0059-F05.
 ### AUD-0060-F06: Owning-function lookup is an inline linear scan repeated in six places
 
 - State: `candidate`
-- Kind: `style`
+- Kind: `Style`
 - Verification: confirmed (2026-12, independent verifier) - the `functions.iter().find(|f| f.id == id)` lookup appears at `blocks.rs:849-850` and `870-871` (unformatted long lines), `call_operands.rs:278-287` and `analysis.rs:316-325`, `406-412` and `813-819`, and `HirModule` offers `block()` (`module.rs:488`) but no function accessor.
 
 #### Evidence

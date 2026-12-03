@@ -1,7 +1,7 @@
 # AUD-0059: HIR validation and constraint facts redundancy
 
 - State: `complete`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Area: `frontend.hir.validation_constraints` - HIR structural validation (`hir/validation.rs`, `hir/validation/**` except `channels.rs`), constraint facts (`hir/constraint_facts/**`) and constraint verification (`hir/constraint_verification.rs`)
 - Coverage: `complete`
 - Reviewed: `2026-12`
@@ -41,7 +41,7 @@ Context read but not audited:
 ### AUD-0059-F01: Statement result destinations are re-enumerated by hand in four places beside `for_each_statement_result`
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `for_each_statement_result` (`statements.rs:310-344`) is exhaustive over result-bearing statements, and the same variant list is hand-written in `dominance.rs:365-404`, `blocks.rs:183-231`, `call_operands.rs:543-565` (ending in `_ => {}`) and `proof.rs:116-130`.
 
 #### Evidence
@@ -91,7 +91,7 @@ AUD-0059-F06 (other repeated checks in the same validator).
 ### AUD-0059-F02: The fast-use ledger witness is selected twice with different rules, and verification maps provenance to reasons a second time
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `with_local_fast_evidence` stores the ledger's `.first()` row (`analysis.rs:249-263`). `trace_witness_from` handles a non-empty ledger through `select_fast_use_witness` (`constraint_verification.rs:595-607`, `1002-1015`) before it ever reads `analysis.fast_witness` (`:236`), and the provenance-to-reason table matches `fast_use_witness_kind` composed with `direct_reason`.
 
 #### Evidence
@@ -137,7 +137,7 @@ AUD-0059-F04 (another duplicated witness-attribution policy in `analysis.rs`).
 ### AUD-0059-F03: `LeafFacts` stores a deconstructed copy of `ConstraintCalleeFacts` and rebuilds it on every resolution
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `LeafFacts` (`constraint_verification.rs:81-98`) splits `ConstraintCalleeFacts` into `bits`/`unknown`/`external` and rebuilds it in `callee_facts()`. The three constructors map one to one, and `collect_external_leaves` (`1221-1246`) builds a `ConstraintCalleeFacts` only to split it.
 
 #### Evidence
@@ -181,7 +181,7 @@ None.
 ### AUD-0059-F04: Region fast-call selection re-enumerates call sites and uses a second terminator-span attribution rule
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `retained_fast_call_witness` (`analysis.rs:623-674`) re-enumerates the call shapes owned by `visit_call_targets` (`856-877`). For non-`Invoke` terminators, `attributed_terminator_span` (`460-478`) uses the block span, while `WalkScope::terminator_attribution` (`752-758`) and `visit_call_targets` use `side_table.terminator_span`. The verdict mismatch stays an unreproduced lead, as the report says.
 
 #### Evidence
@@ -232,7 +232,7 @@ AUD-0059-F02.
 ### AUD-0059-F05: Parallel predicate and witness-kind forms in `constraint_facts`
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `operation_has_remaining_trap_causes` (`proof.rs:143-153`) is `remaining_trap_causes(..).next().is_some()` with the same filter, `failure_mode_is_total` (`proof.rs:181-184`) is a one-line comparison, and `note_fast_callee` (`analysis.rs:294-298`) inlines `fast_call_witness_kind` (`274-280`).
 
 #### Evidence
@@ -273,7 +273,7 @@ None.
 ### AUD-0059-F06: The HIR validator re-checks or rebuilds facts that earlier passes already established
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `validate_blocks` returns on `Uninitialized` (`blocks.rs:41-46`) before its sole call to `validate_terminator` (`:61`), which makes the arm at `882-886` unreachable. The `DefineLocal` and `PushRuntimeFragment` locals are required at `190-193` and `222-224` and again at `258` and `308`, and `structure.rs:185-190` rebuilds the statement-block map that `definitions.rs:40-55` already stores (plus `Invoke` ids).
 
 #### Evidence
@@ -314,7 +314,7 @@ AUD-0059-F01, AUD-0060-F02.
 ### AUD-0059-F07: `FormatFloat` and `ValidateFloat` validation is split across two near-identical helpers
 
 - State: `candidate`
-- Kind: `redundancy`
+- Kind: `Redundancy`
 - Verification: confirmed with correction - the two single-caller helpers (`blocks.rs:666-687`, `695-714`) and the two `Infallible` rejections (`524-555`) duplicate as described. Correction: their source-type error messages render identically today; only the spelling (formatted name versus literal) differs.
 
 #### Evidence

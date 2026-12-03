@@ -1,7 +1,7 @@
 # AUD-0032: JS runtime helper comments
 
 - State: `complete`
-- Kind: `comments`
+- Kind: `Comments`
 - Area: `backends.js.runtime` - JS runtime helper generation and package bindings: `src/backends/js/runtime/**`, `src/backends/js/package_bindings/**` and `src/backends/js/numeric_carrier.rs`
 - Coverage: `complete`
 - Reviewed: `2026-12`
@@ -41,7 +41,7 @@ Read as context to verify non-local claims (not audited):
 ### AUD-0032-F01: The runtime module map misplaces the choice group and misstates which helpers set top-level constants
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `mod.rs:9-10` and the group table list choice helpers as a prelude group although `emitter.rs:164-166` emits them after user functions on demand, and `numeric.rs:937` emits a top-level `const __moth_binary_float_view` that the module and `emit_runtime_prelude` docs omit.
 
 #### Evidence
@@ -84,7 +84,7 @@ AUD-0031-F01, AUD-0032-F02.
 ### AUD-0032-F02: Error-helper comments describe propagation-context helpers that no path uses
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `errors.rs:3-5` and `:38-43` describe hidden-context propagation helpers whose four functions have no callers anywhere outside `errors.rs`.
 
 #### Evidence
@@ -126,7 +126,7 @@ AUD-0031-F01, AUD-0032-F01.
 ### AUD-0032-F03: The string-helper header claims general `String` ownership for a console-only formatter
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed with correction - the `__moth_value_to_string` caller is `IO_WRITE_JS` at `package_bindings/core/io.rs:16`, not line 113; the overclaiming header and missing consumer are as described.
 
 #### Evidence
@@ -167,7 +167,7 @@ None.
 ### AUD-0032-F04: The fast integer wrap comment refers to a multiply helper that does not exist
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - no fast multiply helper exists; fast multiply is inline `__moth_fast_int_wrap(Math.imul(..))` at `numeric_carrier.rs:941`, so the `numeric.rs:577-579` comment points at a non-existent helper.
 
 #### Evidence
@@ -208,7 +208,7 @@ None.
 ### AUD-0032-F05: Binary-float negation comment narrates its refactor history
 
 - State: `candidate`
-- Kind: `comments`
+- Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - the `numeric_carrier.rs:1052-1054` clause "only its delivery differed before this owner" records history, not a current constraint; low impact.
 
 #### Evidence
