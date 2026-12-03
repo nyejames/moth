@@ -130,6 +130,69 @@ fn synthetic_physical_resolution_cache_reuses_settled_outcome() {
 }
 
 #[test]
+fn synthetic_lexical_root_uses_physical_root_for_targets_and_boundaries() {
+    let temp = tempfile::tempdir().expect("test root should be created");
+    let canonical_root = fs::canonicalize(temp.path()).expect("root should canonicalize");
+    // On Windows this deliberately removes the canonical verbatim prefix, as an in-memory
+    // display name may use the ordinary spelling. Other hosts exercise the same ownership path.
+    let root = crate::compiler_frontend::utilities::basic::normalize_windows_verbatim_path(
+        &canonical_root,
+    );
+    fs::create_dir_all(root.join("child")).expect("child directory should exist");
+    fs::write(root.join("child/@entry.moth"), "").expect("module root should exist");
+    fs::write(root.join("logo.svg"), "resource").expect("resource should exist");
+    fs::write(root.join("child/logo.svg"), "resource").expect("child resource should exist");
+
+    let kinds = SourceFileKindRegistry::new();
+    let mut inputs = ResourceInputRegistry::new();
+    let mut resolver = SingleFileReferenceResolver::new(root.clone(), &kinds, &mut inputs);
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let mut syntax = PathSyntaxTable::new();
+    let owner = root.join("page.mtf");
+    let mut resolve = |authored: &str| {
+        let path = paths
+            .try_intern_portable_path(authored, &mut strings)
+            .unwrap();
+        let path_syntax = syntax
+            .try_push_for_source(path, SourceId::COMPILATION_ROOT, LocalSpan::source_start())
+            .unwrap();
+        let reference = PreparedFileReference {
+            span: SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start()),
+            source_file: SourceId::COMPILATION_ROOT,
+            path_syntax,
+            class: PreparedFileReferenceClass::ResourceFile,
+        };
+        resolver
+            .resolve(&owner, &syntax, &reference, &mut strings, &paths)
+            .unwrap()
+            .outcome
+    };
+    assert!(matches!(
+        resolve("logo.svg"),
+        SingleFileReferenceOutcome::Resource { .. }
+    ));
+    assert!(has_invalid_path_reason(
+        resolve("missing.svg"),
+        InvalidCompileTimePathCode::MissingTarget
+    ));
+    assert!(has_invalid_path_reason(
+        resolve("child/logo.svg"),
+        InvalidCompileTimePathCode::EscapesModuleBoundary
+    ));
+    assert!(has_invalid_path_reason(
+        resolve("child/missing.svg"),
+        InvalidCompileTimePathCode::EscapesModuleBoundary
+    ));
+    assert!(has_invalid_path_reason(
+        resolve("_hidden/missing.svg"),
+        InvalidCompileTimePathCode::HiddenPath
+    ));
+    assert_eq!(inputs.records().len(), 1);
+    assert_eq!(inputs.missing_watch_interests().len(), 1);
+}
+
+#[test]
 fn synthetic_moth_value_skips_physical_resolution() {
     // `@"@config.moth"` is classified `SourceKindNoFileValue` from its `.moth` suffix like any
     // other source value. AST owns that class and rejects it with `MothFileHasNoValue`

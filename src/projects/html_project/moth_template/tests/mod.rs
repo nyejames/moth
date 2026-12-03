@@ -1805,7 +1805,10 @@ fn rooted_in_memory_display_paths_store_normalized_relative_spellings() {
 #[cfg(any(unix, windows))]
 #[test]
 fn rooted_in_memory_document_with_sibling_resource_uses_normalized_url_context() {
-    let temp_dir = temp_project(&[("docs/nested/logo.svg", "<svg/>")]);
+    let temp_dir = temp_project(&[
+        ("docs/nested/logo.svg", "<svg/>"),
+        ("docs/nested/intro.mtf", "Included sibling content"),
+    ]);
     // Resource paths resolve against the display root, so it must be canonical: a symlinked
     // temporary directory would make the sibling resource look like it escapes its module.
     let canonical_root =
@@ -1817,7 +1820,7 @@ fn rooted_in_memory_document_with_sibling_resource_uses_normalized_url_context()
     let output = compile_ok(MothTemplateInput::Sources(vec![
         MothTemplateSource {
             display_path: page_path,
-            source_text: "# Page\n\n[@logo.svg]".to_owned(),
+            source_text: "# Page\n\n[@logo.svg]\n\n[@intro.mtf]".to_owned(),
         },
         MothTemplateSource {
             display_path: other_path,
@@ -1837,6 +1840,13 @@ fn rooted_in_memory_document_with_sibling_resource_uses_normalized_url_context()
     assert!(
         output.documents[0].content.contains("./logo.svg"),
         "the sibling resource URL should resolve from the normalized document directory: {}",
+        output.documents[0].content,
+    );
+    assert!(
+        output.documents[0]
+            .content
+            .contains("Included sibling content"),
+        "the sibling content source should be folded into the document: {}",
         output.documents[0].content,
     );
 }
