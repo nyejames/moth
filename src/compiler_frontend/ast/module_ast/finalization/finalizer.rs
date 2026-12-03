@@ -21,8 +21,9 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueStoreError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionFreezeRoots, PlaceId,
 };
-use crate::compiler_frontend::ast::expressions::failure_classification::AstBuiltinFailureSummaries;
-use crate::compiler_frontend::ast::expressions::failure_facts::ImplicitFailureSource;
+use crate::compiler_frontend::ast::expressions::failure_classification::{
+    AstBuiltinFailureSummaries, selected_function_failure_facts,
+};
 use crate::compiler_frontend::ast::generic_functions::{
     GenericRequestSlot, ModuleMaterialisationEnvironmentInput,
     ModuleMaterialisationPreparationBuilder,
@@ -103,20 +104,6 @@ pub(crate) struct AuthoredFailureRequesterCapture {
     pub(crate) builder: ModuleMaterialisationPreparationBuilder,
     pub(crate) constants: ConstValueStore,
     pub(crate) resources: Rc<RefCell<ModuleResourceTable>>,
-}
-
-/// Failure facts one builtin-failure boundary pass reads.
-///
-/// WHAT: dormant generic template bodies, completed concrete nodes, the infallible cast contracts
-///       the pass must discharge, and whether assertion-validation requests exist.
-/// WHY: grouping the two differently-sourced node groups keeps them named at the call site. The
-///      pass reads summaries that finalization computed once and also retains for HIR, so
-///      validation and HIR projection share one classification.
-struct BuiltinFailureBoundaryInput<'a> {
-    generic_template_bodies: &'a [AstNode],
-    concrete_nodes: &'a [AstNode],
-    infallible_cast_evidence: &'a FxHashMap<PathId, InfallibleCastEvidenceContract>,
-    has_assertion_validation_candidates: bool,
 }
 
 impl ExpressionFreezeRoots for Vec<AstNode> {
@@ -357,39 +344,43 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         // selected operation, and duplicates or unordered rows are resolved once after every
         // emitter has contributed.
         normalize_fast_operation_witnesses(&mut fast_operation_witnesses);
-        // The classifier decides authored reachability per statement occurrence, so HIR projects
-        // these contributors instead of reclassifying the frozen AST.
-        let builtin_failure_summaries = {
-            // Completed AST contains owned runtime handoffs, never unresolved TIR references.
-            let template_ir_store = self.context.template_ir_store.borrow();
-            AstBuiltinFailureSummaries::compute(
-                &[&emitted.validated_generic_template_bodies, &emitted.ast],
-                &template_ir_store,
+        let (function_failure_facts, assertion_validation_paths) = {
+            let templates = self.context.template_ir_store.borrow();
+            // Only selected concrete bodies contribute executable failure facts. Dormant generic
+            // templates receive source checks separately and never supply HIR contributors.
+            let facts = selected_function_failure_facts(
+                &emitted.ast,
+                &templates,
                 &self.context.const_values,
                 &self.context.expression_builder,
             )
-            .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?
+            .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
+            if !emitted.validated_generic_template_bodies.is_empty() {
+                let summaries = AstBuiltinFailureSummaries::compute(
+                    &[&emitted.validated_generic_template_bodies, &emitted.ast],
+                    &templates,
+                    &self.context.const_values,
+                    &self.context.expression_builder,
+                )
+                .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
+                self.validate_generic_builtin_failure_boundaries(
+                    &summaries,
+                    &emitted.validated_generic_template_bodies,
+                    &infallible_cast_evidence,
+                    &mut emitted.warnings,
+                    string_table,
+                )?;
+            }
+            let assertion_paths = if has_assertion_validation_candidates {
+                facts
+                    .values()
+                    .flat_map(|function| function.assertion_validation_paths())
+                    .collect::<FxHashSet<_>>()
+            } else {
+                FxHashSet::default()
+            };
+            (facts, assertion_paths)
         };
-        let assertion_validation_paths = self.validate_generic_builtin_failure_boundaries(
-            &builtin_failure_summaries,
-            BuiltinFailureBoundaryInput {
-                generic_template_bodies: &emitted.validated_generic_template_bodies,
-                concrete_nodes: &emitted.ast,
-                infallible_cast_evidence: &infallible_cast_evidence,
-                has_assertion_validation_candidates,
-            },
-            &mut emitted.warnings,
-            string_table,
-        )?;
-        // Dormant generic template identities have no HIR function and are never read again, so
-        // only the concrete functions in the emitted AST keep their facts.
-        let concrete_identities = emitted
-            .ast
-            .iter()
-            .filter_map(AstNode::function_identity)
-            .collect::<FxHashSet<_>>();
-        let mut function_failure_facts = builtin_failure_summaries.into_function_facts();
-        function_failure_facts.retain(|identity, _| concrete_identities.contains(identity));
         let committed_generic_requests = specialization
             .commit_generic_requests(
                 std::mem::take(&mut emitted.deferred_generic_requests),
@@ -960,20 +951,11 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
     fn validate_generic_builtin_failure_boundaries(
         &self,
         summaries: &AstBuiltinFailureSummaries,
-        input: BuiltinFailureBoundaryInput<'_>,
+        generic_template_bodies: &[AstNode],
+        infallible_cast_evidence: &FxHashMap<PathId, InfallibleCastEvidenceContract>,
         warnings: &mut Vec<DiagnosticDraft>,
         string_table: &mut StringTable,
-    ) -> Result<FxHashSet<PathId>, PreparedFailure> {
-        let BuiltinFailureBoundaryInput {
-            generic_template_bodies,
-            concrete_nodes,
-            infallible_cast_evidence,
-            has_assertion_validation_candidates,
-        } = input;
-        if generic_template_bodies.is_empty() && !has_assertion_validation_candidates {
-            return Ok(FxHashSet::default());
-        }
-
+    ) -> Result<(), PreparedFailure> {
         let builtin_error_type = self
             .environment
             .type_environment
@@ -1120,25 +1102,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             let diagnostic = Self::append_builtin_failure_witness_labels(diagnostic, &witness);
             return Err(self.diagnostic_failure(diagnostic, warnings, string_table));
         }
-        // Only witnesses on completed concrete roots can demand inactive generic validation.
-        // Dormant template checks above and eliminated static branches own no such demand.
-        let mut assertion_validation_paths = FxHashSet::default();
-        if has_assertion_validation_candidates {
-            for node in concrete_nodes {
-                let Some(identity) = node.function_identity() else {
-                    continue;
-                };
-                let Some(pending) = summaries.function_facts(identity) else {
-                    continue;
-                };
-                for contributor in &pending.assertion_message_calls {
-                    if let ImplicitFailureSource::PrivateCall(path) = contributor.source {
-                        assertion_validation_paths.insert(path);
-                    }
-                }
-            }
-        }
-        Ok(assertion_validation_paths)
+        Ok(())
     }
 
     /// Rejects a circular divergence proof in this module's declaring template graph before

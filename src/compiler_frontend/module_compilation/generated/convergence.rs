@@ -20,6 +20,9 @@ use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 #[cfg(feature = "detailed_timers")]
 use crate::compiler_frontend::analysis::borrow_checker::{BorrowTiming, BorrowTimingOwner};
 use crate::compiler_frontend::analysis::numeric_proofs::analyse_numeric_proofs;
+use crate::compiler_frontend::ast::expressions::failure_classification::{
+    EquationPredicate, FailurePredicateEvaluation, PredicateNode, predicate_reachability,
+};
 use crate::compiler_frontend::ast::expressions::failure_facts::{
     WitnessCandidates, retain_bounded_witness_hops, select_failure_witness,
 };
@@ -496,6 +499,36 @@ fn deferred_validation_call_targets(hir: &HirModule) -> Vec<DeferredValidationTa
             push(contributor, SummaryRequirement::Tolerated);
         }
     }
+    for facts in hir.function_failure_facts.values() {
+        let required = predicate_reachability(
+            &facts.predicates,
+            facts
+                .contributors
+                .iter()
+                .chain(
+                    facts
+                        .deferred_custom_catches
+                        .iter()
+                        .flat_map(|check| &check.candidates),
+                )
+                .map(|contributor| contributor.condition),
+        );
+        targets.extend(facts.predicates.iter().zip(required).filter_map(
+            |(predicate, required)| {
+                let PredicateNode::Call { target, .. } = predicate else {
+                    return None;
+                };
+                Some(DeferredValidationTarget {
+                    target: target.clone(),
+                    summary_requirement: if required {
+                        SummaryRequirement::Required
+                    } else {
+                        SummaryRequirement::Tolerated
+                    },
+                })
+            },
+        ));
+    }
     targets
 }
 
@@ -953,7 +986,7 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
         }
     }
 
-    discard_validated_failure_captures(hir_module);
+    settle_failure_facts(hir_module, &borrow_analysis);
     for node_id in convergence_model.generated_node_ids() {
         let Some(ConvergenceNode::Generated(identity)) = convergence_model.node(node_id) else {
             crate::compiler_bug!(
@@ -961,13 +994,11 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
                 "generated convergence node has no generated identity"
             );
         };
-        discard_validated_failure_captures(
-            &mut generated_transaction
-                .sidecar_mut(identity)
-                .module
-                .executable
-                .hir,
-        );
+        let executable = &mut generated_transaction
+            .sidecar_mut(identity)
+            .module
+            .executable;
+        settle_failure_facts(&mut executable.hir, &executable.borrow_analysis);
     }
 
     // Phase B owns the proof bits. Run it only after allocation, diagnostic transfer, and
@@ -1090,12 +1121,27 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
     Ok(borrow_analysis)
 }
 
-/// Drop source-validation captures after convergence has checked them; runtime contributors remain.
-fn discard_validated_failure_captures(hir: &mut HirModule) {
-    for facts in hir.function_failure_facts.values_mut() {
-        facts.assertion_message_calls.clear();
-        facts.deferred_custom_catches.clear();
+/// Discard closed routes and keep the ordered executable witnesses for the settled world.
+fn settle_failure_facts(hir: &mut HirModule, report: &BorrowCheckReport) {
+    let mut functions = std::mem::take(&mut hir.function_failure_facts);
+    for facts in functions.values_mut() {
+        let mut evaluation = FailurePredicateEvaluation::new(&facts.predicates, &[]);
+        facts.contributors.retain_mut(|contributor| {
+            let live = failure_condition_holds(
+                hir,
+                report,
+                &mut evaluation,
+                contributor.condition,
+                SummaryRequirement::Required,
+            );
+            contributor.condition = EquationPredicate::Always;
+            live
+        });
+        facts.assertion_message_calls = Vec::new();
+        facts.deferred_custom_catches = Vec::new();
+        facts.predicates = Vec::new();
     }
+    hir.function_failure_facts = functions;
 }
 
 fn retain_live_call_summaries(hir: &mut HirModule, link_facts: &HirModuleLinkFacts) {
@@ -1729,10 +1775,13 @@ fn active_builtin_failure_contributor<'a>(
     function: FunctionId,
 ) -> Option<&'a HirBuiltinFailureContributor> {
     let facts = function_failure_facts(hir, function);
+    let mut evaluation = FailurePredicateEvaluation::new(&facts.predicates, &[]);
     let contributors = facts
         .contributors
         .iter()
-        .filter(|contributor| builtin_failure_contributor_is_active(hir, report, contributor))
+        .filter(|contributor| {
+            builtin_failure_contributor_is_active(hir, report, &mut evaluation, contributor)
+        })
         .map(Ok::<_, std::convert::Infallible>);
     select_failure_witness(contributors, HirBuiltinFailureContributor::witness_site)
         .unwrap_or_else(|never| match never {})
@@ -1749,13 +1798,41 @@ fn function_failure_facts(hir: &HirModule, function: FunctionId) -> &HirFunction
         })
 }
 
-/// Arithmetic and cast contributors are active once validated; calls are active while their
-/// exact summary escapes builtin failure.
+fn failure_condition_holds(
+    hir: &HirModule,
+    report: &BorrowCheckReport,
+    evaluation: &mut FailurePredicateEvaluation<'_, CallTarget>,
+    condition: EquationPredicate,
+    requirement: SummaryRequirement,
+) -> bool {
+    evaluation
+        .evaluate(condition, |target, _| {
+            let failure = retained_call_failure(hir, report, target);
+            let active = match requirement {
+                SummaryRequirement::Required => require_call_failure(target, failure),
+                SummaryRequirement::Tolerated => failure.unwrap_or(true),
+            };
+            Ok::<_, std::convert::Infallible>(active)
+        })
+        .unwrap_or_else(|never| match never {})
+}
+
+/// First require the producer's authored route and then its own exact failure.
 fn builtin_failure_contributor_is_active(
     hir: &HirModule,
     report: &BorrowCheckReport,
+    evaluation: &mut FailurePredicateEvaluation<'_, CallTarget>,
     contributor: &HirBuiltinFailureContributor,
 ) -> bool {
+    if !failure_condition_holds(
+        hir,
+        report,
+        evaluation,
+        contributor.condition,
+        SummaryRequirement::Required,
+    ) {
+        return false;
+    }
     match &contributor.source {
         HirBuiltinFailureSource::NumericOperation => {
             if contributor.codes.is_empty()
@@ -1829,7 +1906,7 @@ fn builtin_failure_witness_search<'a>(
         origin: BuiltinFailureOriginKind::Operation,
         elided_call_hops: 0,
     };
-    let mut stack: Vec<WitnessCandidates<'a, HirBuiltinFailureContributor>> = Vec::new();
+    let mut stack = Vec::new();
     let mut hops: Vec<Option<SourceSpan>> = Vec::new();
     let mut next = Some(contributor);
     loop {
@@ -1869,18 +1946,21 @@ fn builtin_failure_witness_search<'a>(
             if entered.insert(callee) {
                 hops.push(contributor.span);
                 let facts = function_failure_facts(hir, callee);
-                stack.push(WitnessCandidates::new(&facts.contributors));
+                stack.push((
+                    WitnessCandidates::new(&facts.contributors),
+                    FailurePredicateEvaluation::new(&facts.predicates, &[]),
+                ));
             }
         }
 
-        let Some(candidates) = stack.last_mut() else {
+        let Some((candidates, evaluation)) = stack.last_mut() else {
             break;
         };
         next = candidates
             .next_candidate(
                 |candidate| {
                     Ok::<_, std::convert::Infallible>(builtin_failure_contributor_is_active(
-                        hir, report, candidate,
+                        hir, report, evaluation, candidate,
                     ))
                 },
                 HirBuiltinFailureContributor::witness_site,
@@ -1992,7 +2072,7 @@ fn builtin_failure_reason_witness(witness: &BuiltinFailureWitness) -> Box<Builti
 fn deferred_builtin_failure_diagnostic(
     catches: &[HirDeferredCustomCatchCheck],
     assertion_message_calls: &[HirBuiltinFailureContributor],
-    mut call_failure: impl FnMut(&CallTarget) -> Option<bool>,
+    mut call_failure: impl FnMut(&HirBuiltinFailureContributor, SummaryRequirement) -> Option<bool>,
 ) -> Option<DiagnosticDraft> {
     for check in catches {
         let mut eligible = false;
@@ -2003,7 +2083,10 @@ fn deferred_builtin_failure_diagnostic(
                     "deferred custom catch contributor is not a private call"
                 );
             };
-            if require_call_failure(target, call_failure(target)) {
+            if require_call_failure(
+                target,
+                call_failure(candidate, SummaryRequirement::Required),
+            ) {
                 eligible = true;
                 if check.eligibility_only {
                     break;
@@ -2024,13 +2107,13 @@ fn deferred_builtin_failure_diagnostic(
         }
     }
     for contributor in assertion_message_calls {
-        let HirBuiltinFailureSource::Call(target) = &contributor.source else {
+        if !matches!(&contributor.source, HirBuiltinFailureSource::Call(_)) {
             crate::compiler_bug!(
                 CompilerStage::ProjectBuildAssembly,
                 "deferred assertion message contributor is not a call"
             );
-        };
-        if call_failure(target).unwrap_or(true) {
+        }
+        if call_failure(contributor, SummaryRequirement::Tolerated).unwrap_or(true) {
             return Some(invalid_fallible_handling(
                 InvalidFallibleHandlingReason::AssertionMessageCannotEscape,
                 contributor.span,
@@ -2046,10 +2129,28 @@ pub(crate) fn builtin_failure_diagnostic(
     function: FunctionId,
 ) -> Option<DiagnosticDraft> {
     let facts = function_failure_facts(hir, function);
+    let mut required = FailurePredicateEvaluation::new(&facts.predicates, &[]);
+    let mut tolerated = FailurePredicateEvaluation::new(&facts.predicates, &[]);
     if let Some(diagnostic) = deferred_builtin_failure_diagnostic(
         &facts.deferred_custom_catches,
         &facts.assertion_message_calls,
-        |target| retained_call_failure(hir, report, target),
+        |contributor, requirement| {
+            let evaluation = match requirement {
+                SummaryRequirement::Required => &mut required,
+                SummaryRequirement::Tolerated => &mut tolerated,
+            };
+            if !failure_condition_holds(hir, report, evaluation, contributor.condition, requirement)
+            {
+                return Some(false);
+            }
+            let HirBuiltinFailureSource::Call(target) = &contributor.source else {
+                crate::compiler_bug!(
+                    CompilerStage::ProjectBuildAssembly,
+                    "deferred failure candidate is not a call"
+                );
+            };
+            retained_call_failure(hir, report, target)
+        },
     ) {
         return Some(diagnostic);
     }

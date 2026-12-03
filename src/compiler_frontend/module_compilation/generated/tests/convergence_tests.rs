@@ -38,7 +38,7 @@ use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnCon
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, HirNodeId, RegionId};
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::reachability::{
-    HirModuleLinkFacts, collect_module_function_link_facts,
+    HirModuleLinkFacts, ReachableNumericDelivery, collect_module_function_link_facts,
 };
 use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind};
 use crate::compiler_frontend::hir::terminators::{
@@ -1023,6 +1023,7 @@ fn failure_contributor(source: HirBuiltinFailureSource) -> HirBuiltinFailureCont
         }
     };
     HirBuiltinFailureContributor {
+        condition: EquationPredicate::Always,
         source,
         span: None,
         codes,
@@ -1036,6 +1037,7 @@ fn failure_facts(
     HirFunctionFailureFacts {
         span: None,
         boundary,
+        predicates: Vec::new(),
         contributors: sources.into_iter().map(failure_contributor).collect(),
         assertion_message_calls: vec![],
         deferred_custom_catches: vec![],
@@ -1071,6 +1073,85 @@ fn numeric_failure_contributor_rejects_empty_or_non_implicit_catalog_codes() {
             || infer_builtin_failure_summaries(&hir, &mut report),
         );
     }
+}
+
+#[test]
+fn a_handler_gate_stays_closed_in_a_cycle_without_a_failure_origin() {
+    let helper = FunctionId(0);
+    let protected = FunctionId(1);
+    let mut hir = base_hir(
+        &[],
+        &[private_identity("helper"), private_identity("protected")],
+    );
+    let mut handler = failure_facts(
+        HirBuiltinFailureBoundary::InferPrivate,
+        vec![HirBuiltinFailureSource::NumericOperation],
+    );
+    handler.predicates.push(PredicateNode::Call {
+        target: CallTarget::Local(protected),
+        span: None,
+    });
+    handler.contributors[0].condition = EquationPredicate::Node(0);
+    handler.contributors[0].span = Some(failure_witness_span(1));
+    hir.function_failure_facts.insert(helper, handler);
+    hir.function_failure_facts.insert(
+        protected,
+        failure_facts(
+            HirBuiltinFailureBoundary::InferPrivate,
+            vec![HirBuiltinFailureSource::Call(CallTarget::Local(helper))],
+        ),
+    );
+    let mut report = report([(helper, summary()), (protected, summary())]);
+    infer_builtin_failure_summaries(&hir, &mut report);
+    assert!(
+        report
+            .analysis
+            .public_call_summaries
+            .values()
+            .all(|row| !row.escapes_builtin_failure)
+    );
+
+    let facts = hir.function_failure_facts.get_mut(&protected).unwrap();
+    facts.contributors.push(failure_contributor(
+        HirBuiltinFailureSource::NumericOperation,
+    ));
+    infer_builtin_failure_summaries(&hir, &mut report);
+    assert!(
+        report
+            .analysis
+            .public_call_summaries
+            .values()
+            .all(|row| row.escapes_builtin_failure)
+    );
+    assert_eq!(
+        active_builtin_failure_contributor(&hir, &report, helper)
+            .unwrap()
+            .span,
+        Some(failure_witness_span(1))
+    );
+}
+
+#[test]
+fn gate_only_calls_are_required_convergence_dependencies() {
+    let mut hir = base_hir(&[], &[private_identity("helper")]);
+    let mut facts = failure_facts(
+        HirBuiltinFailureBoundary::InferPrivate,
+        vec![HirBuiltinFailureSource::NumericOperation],
+    );
+    let target = CallTarget::Generated(Box::new(generated_identity("protected")));
+    facts.predicates.push(PredicateNode::Call {
+        target: target.clone(),
+        span: None,
+    });
+    facts.contributors[0].condition = EquationPredicate::Node(0);
+    hir.function_failure_facts.insert(FunctionId(0), facts);
+    let targets = deferred_validation_call_targets(&hir);
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].target, target);
+    assert!(matches!(
+        targets[0].summary_requirement,
+        SummaryRequirement::Required
+    ));
 }
 
 #[test]
@@ -1640,6 +1721,7 @@ fn deferred_catch_uses_only_the_first_escaping_candidate() {
         .iter()
         .enumerate()
         .map(|(index, target)| HirBuiltinFailureContributor {
+            condition: EquationPredicate::Always,
             source: HirBuiltinFailureSource::Call(target.clone()),
             span: Some(failure_witness_span(index as u32 + 2)),
             codes: Vec::new(),
@@ -1652,14 +1734,18 @@ fn deferred_catch_uses_only_the_first_escaping_candidate() {
         candidates,
         eligibility_only: false,
     };
-    let draft = deferred_builtin_failure_diagnostic(std::slice::from_ref(&catch), &[], |target| {
-        assert_ne!(
-            target, &targets[2],
-            "later candidates cannot change the witness"
-        );
-        Some(target == &targets[1])
-    })
-    .expect("a custom catch with an escaping private call must be diagnosed");
+    let draft =
+        deferred_builtin_failure_diagnostic(std::slice::from_ref(&catch), &[], |candidate, _| {
+            let HirBuiltinFailureSource::Call(target) = &candidate.source else {
+                panic!("fixture candidate is a call")
+            };
+            assert_ne!(
+                target, &targets[2],
+                "later candidates cannot change the witness"
+            );
+            Some(target == &targets[1])
+        })
+        .expect("a custom catch with an escaping private call must be diagnosed");
     let diagnostics = compact_bag_for_test(DiagnosticBag::from(draft), None);
     let diagnostic = diagnostics.first().expect("the catch diagnostic compacts");
     assert_eq!(
@@ -2469,6 +2555,110 @@ fn compile_owned_service_fixture(
     fs::write(&source_path, "no semantic source remains\n")
         .expect("the original source should be replaced");
     (frontend, warning_owner)
+}
+
+#[test]
+fn completed_service_settles_selected_handler_failure_routes() {
+    const COMPUTATION: &str = "
+identity type T |value T| -> T:
+    return value
+;
+
+compute_scaled_identity type T |value T, factor I32| -> T:
+    computed = factor * 2
+    return value
+;
+";
+    for (protected, consumer, escapes) in [
+        ("identity(value)", "helper(value)", false),
+        (
+            "compute_scaled_identity(value, value)",
+            "helper(value) catch then 0",
+            true,
+        ),
+    ] {
+        let source = format!(
+            "{COMPUTATION}
+helper |value I32| -> I32:
+    comparison = {protected} is identity(value) catch:
+        doubled = value * 2
+        then doubled is 0
+    ;
+    return value
+;
+
+inspect |value I32| -> I32:
+    return {consumer}
+;
+
+~[:[inspect(3)]]
+"
+        );
+        let (outcome, _) = compile_owned_service_fixture(&source, true, &[]);
+        let frontend = match outcome {
+            CompilationOutcome::Success { value, .. } => value,
+            CompilationOutcome::Diagnosed(reports) => {
+                panic!("the selected handler fixture should compile for {protected}: {reports:?}");
+            }
+        };
+        let module = frontend
+            .project
+            .successful_artefacts_in_module_id_order()
+            .next()
+            .expect("fixture owns a base module");
+        let executable = &module.module.executable;
+        let hir = &executable.hir;
+        let helper = hir
+            .function_ids_by_private_origin
+            .iter()
+            .find(|(origin, _)| origin.defining_name() == "helper")
+            .map(|(_, id)| *id)
+            .expect("helper stays reachable");
+        let function = hir
+            .functions
+            .iter()
+            .find(|function| function.id == helper)
+            .unwrap();
+        assert_eq!(
+            function
+                .return_contract
+                .ordinary()
+                .unwrap()
+                .error()
+                .is_some(),
+            escapes
+        );
+        assert_eq!(
+            executable.borrow_analysis.analysis.public_call_summaries[&helper]
+                .escapes_builtin_failure,
+            escapes
+        );
+        let facts = &hir.function_failure_facts[&helper];
+        assert!(facts.predicates.is_empty());
+        assert_eq!(
+            facts
+                .contributors
+                .iter()
+                .any(|row| matches!(row.source, HirBuiltinFailureSource::NumericOperation)),
+            escapes
+        );
+        let reachable = collect_reachability_from_function_link_facts(
+            &module.module.link_facts.functions,
+            &[helper],
+        )
+        .expect("the completed link facts should select the helper");
+        if escapes {
+            let [numeric] = reachable.reachable_numeric_ops.as_slice() else {
+                panic!("the live handler should emit its one checked operation");
+            };
+            assert_eq!(numeric.delivery, ReachableNumericDelivery::Invoke);
+        } else {
+            assert!(
+                reachable.reachable_numeric_ops.is_empty(),
+                "the dormant handler should emit no numeric operation for the target to validate"
+            );
+        }
+    }
 }
 
 fn assert_final_allocation_facts_match_cold(

@@ -16889,6 +16889,13 @@ contract = "language.results.generic_infallible_catch_rejected"
 role = "primary"
 
 [[case]]
+id = "implicit_failure_dormant_generated_catch_rejected"
+path = "implicit_failure_dormant_generated_catch_rejected"
+tags = ["integration", "results", "diagnostics", "generics", "html-wasm"]
+contract = "language.results.dormant_handler_does_not_widen_private_failure"
+role = "primary"
+
+[[case]]
 id = "implicit_failure_inactive_generic_catch_rejected"
 path = "implicit_failure_inactive_generic_catch_rejected"
 tags = ["integration", "results", "diagnostics", "generics", "static-if", "html-wasm"]

@@ -13,10 +13,11 @@ mod failure_equation;
 
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
-pub(crate) use failure_equation::AuthoredFailureEquation;
-use failure_equation::{
-    EquationPredicate, EquationProjection, InactiveAssertionMessage, InactiveDeferredCatch,
+pub(crate) use failure_equation::{
+    AuthoredFailureEquation, EquationPredicate, FailurePredicateEvaluation, PredicateNode,
+    predicate_reachability,
 };
+use failure_equation::{EquationProjection, InactiveAssertionMessage, InactiveDeferredCatch};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
@@ -271,11 +272,11 @@ pub(crate) struct PendingFailureFacts {
     pub(crate) deferred_custom_catches: Vec<CollectedDeferredCustomCatchCheck>,
 }
 
-pub(crate) struct CollectedDeferredCustomCatchCheck {
+pub(crate) struct CollectedDeferredCustomCatchCheck<Candidate = ImplicitFailureContributor> {
     pub(crate) catch_span: Option<SourceSpan>,
     pub(crate) error_type_id: TypeId,
     pub(crate) typed_producer_span: Option<SourceSpan>,
-    pub(crate) candidates: Vec<ImplicitFailureContributor>,
+    pub(crate) candidates: Vec<Candidate>,
     pub(crate) eligibility_only: bool,
 }
 
@@ -283,6 +284,94 @@ pub(crate) struct CollectedDeferredCustomCatchCheck {
 pub(crate) struct PendingFunctionFailureFacts {
     pub(crate) body: PendingFailureFacts,
     pub(crate) assertion_message_calls: Vec<ImplicitFailureContributor>,
+}
+
+pub(crate) struct ConditionedFailureContributor {
+    pub(crate) origin: ImplicitFailureContributor,
+    pub(crate) condition: EquationPredicate,
+}
+
+#[derive(Default)]
+pub(crate) struct SelectedFunctionFailureFacts {
+    pub(crate) predicates: Vec<PredicateNode>,
+    pub(crate) contributors: Vec<ConditionedFailureContributor>,
+    pub(crate) assertion_message_calls: Vec<ConditionedFailureContributor>,
+    pub(crate) deferred_custom_catches:
+        Vec<CollectedDeferredCustomCatchCheck<ConditionedFailureContributor>>,
+}
+
+impl SelectedFunctionFailureFacts {
+    pub(crate) fn assertion_validation_paths(&self) -> impl Iterator<Item = PathId> {
+        let reachable = predicate_reachability(
+            &self.predicates,
+            self.assertion_message_calls
+                .iter()
+                .map(|item| item.condition),
+        );
+        self.predicates
+            .iter()
+            .zip(reachable)
+            .filter_map(|(predicate, reachable)| match predicate {
+                PredicateNode::Call { target, .. } if reachable => Some(*target),
+                _ => None,
+            })
+    }
+}
+
+/// Project executable producers and source obligations from the already-selected concrete AST.
+pub(crate) fn selected_function_failure_facts<'a>(
+    nodes: &[AstNode],
+    template_ir_store: &TemplateIrStore,
+    constants: &ConstValueStore,
+    expression_builder: impl Into<FailureClassificationExpressions<'a>>,
+) -> Result<HashMap<AstFunctionIdentity, SelectedFunctionFailureFacts>, InfrastructureFailure> {
+    let expression_builder = expression_builder.into();
+    let selections = StaticIfSelections::default();
+    let mut result = HashMap::new();
+    for node in nodes {
+        let (Some(identity), NodeKind::Function(_, _, body) | NodeKind::EntryStart(_, body)) =
+            (node.function_identity(), &node.kind)
+        else {
+            continue;
+        };
+        let predicates = RefCell::default();
+        let handler_routes = RefCell::default();
+        let mut state = TraversalState::new(
+            TraversalPurpose::SelectedProjection(SelectedFunctionFailureFacts::default()),
+            expression_builder,
+        )
+        .with_constants(constants);
+        state.equation = Some(EquationProjection::new(
+            &predicates,
+            &handler_routes,
+            &selections,
+        ));
+        classify_nodes(body, template_ir_store, &mut state)?;
+        let TraversalPurpose::SelectedProjection(mut facts) =
+            std::mem::replace(&mut state.purpose, TraversalPurpose::AuthoredEquation)
+        else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "selected projection retains its purpose"
+            );
+        };
+        drop(state);
+        let conditions = facts
+            .contributors
+            .iter_mut()
+            .chain(&mut facts.assertion_message_calls)
+            .chain(
+                facts
+                    .deferred_custom_catches
+                    .iter_mut()
+                    .flat_map(|check| &mut check.candidates),
+            )
+            .map(|item| &mut item.condition);
+        facts.predicates =
+            failure_equation::retain_predicates(predicates.into_inner().detach(), conditions);
+        result.insert(identity, facts);
+    }
+    Ok(result)
 }
 
 pub(crate) fn collect_expression_failure_facts<'a>(
@@ -406,8 +495,8 @@ fn pending_function_failure_facts_with_call_summaries(
 /// WHAT: classifies bodies once and closes their stable escaping-call edges with a worklist.
 ///       Only catch executability consumes provisional callee activity. Those queries retain
 ///       reverse dependencies and batch affected bodies after stable activation has drained.
-///       Finalization consumes the classified facts into `Ast::function_failure_facts` after
-///       dormant-boundary validation, so HIR projects exactly this authored-order decision.
+///       The finalizer uses these provisional facts for dormant generic source checks.
+///       Selected concrete bodies retain their exact reachability terms separately.
 /// WHY: known bodies begin at the lattice bottom, so origin-free recursion stays infallible.
 ///      Unknown callees remain conservative. Unrelated bodies and summary-insensitive call
 ///      chains never reopen their AST, while dormant handler validation retains its scope.
@@ -536,10 +625,7 @@ impl AstBuiltinFailureSummaries {
         self.functions.get(&identity)
     }
 
-    /// Consumes the summaries into the per-callable facts retained on `Ast::function_failure_facts`.
-    ///
-    /// WHY: HIR projects the exact contributor order and handler liveness that the classifier
-    ///      decided, rather than reclassifying the frozen AST.
+    #[cfg(test)]
     pub(crate) fn into_function_facts(
         self,
     ) -> HashMap<AstFunctionIdentity, PendingFunctionFailureFacts> {
@@ -709,6 +795,7 @@ enum TraversalPurpose {
     PendingSummary(ExpressionFailureFacts),
     ExpressionProjection(PendingFailureFacts),
     FunctionProjection(PendingFunctionFailureFacts),
+    SelectedProjection(SelectedFunctionFailureFacts),
     AuthoredEquation,
     PrivateCallCandidates(Vec<ImplicitFailureContributor>),
     CatchFailureCandidates(Vec<ImplicitFailureContributor>),
@@ -886,7 +973,14 @@ impl<'a> TraversalState<'a> {
 
     fn record_origin(&mut self, contributor: &ImplicitFailureContributor) {
         if let Some(equation) = &mut self.equation {
-            if let TraversalPurpose::PrivateCallCandidates(candidates) = &mut self.purpose {
+            if let TraversalPurpose::SelectedProjection(facts) = &mut self.purpose {
+                if equation.reached != EquationPredicate::Never {
+                    facts.contributors.push(ConditionedFailureContributor {
+                        origin: *contributor,
+                        condition: equation.reached,
+                    });
+                }
+            } else if let TraversalPurpose::PrivateCallCandidates(candidates) = &mut self.purpose {
                 if let ImplicitFailureSource::PrivateCall(path) = contributor.source {
                     equation.record_candidate(path, contributor.span);
                     candidates.push(*contributor);
@@ -924,7 +1018,8 @@ fn collect_deferred_check(
     state: &mut TraversalState<'_>,
 ) -> Result<(), InfrastructureFailure> {
     let authored_equation = matches!(state.purpose, TraversalPurpose::AuthoredEquation);
-    if state.projection_mut().is_none() && !authored_equation {
+    let selected_projection = matches!(state.purpose, TraversalPurpose::SelectedProjection(_));
+    if state.projection_mut().is_none() && !authored_equation && !selected_projection {
         return Ok(());
     }
     let default_facts = ExpressionFailureFacts::default();
@@ -978,6 +1073,18 @@ fn collect_deferred_check(
         eligibility_only,
         candidates: candidates.contributors,
     };
+    if let TraversalPurpose::SelectedProjection(facts) = &mut state.purpose {
+        facts
+            .deferred_custom_catches
+            .push(CollectedDeferredCustomCatchCheck {
+                catch_span: check.catch_span,
+                error_type_id: check.error_type_id,
+                typed_producer_span: check.typed_producer_span,
+                eligibility_only: check.eligibility_only,
+                candidates: condition_candidates(check.candidates, candidates.predicates),
+            });
+        return Ok(());
+    }
     if let Some(projection) = state.projection_mut() {
         projection.deferred_custom_catches.push(check);
         return Ok(());
@@ -995,6 +1102,26 @@ fn collect_deferred_check(
 struct DeferredPrivateCallCandidates {
     contributors: Vec<ImplicitFailureContributor>,
     predicates: Vec<EquationPredicate>,
+}
+
+fn condition_candidates(
+    contributors: Vec<ImplicitFailureContributor>,
+    predicates: Vec<EquationPredicate>,
+) -> Vec<ConditionedFailureContributor> {
+    if contributors.len() != predicates.len() {
+        crate::compiler_bug!(
+            CompilerStage::AstConstruction,
+            "each failure candidate must have one reachability term"
+        );
+    }
+    contributors
+        .into_iter()
+        .zip(predicates)
+        .filter_map(|(origin, condition)| {
+            (condition != EquationPredicate::Never)
+                .then_some(ConditionedFailureContributor { origin, condition })
+        })
+        .collect()
 }
 
 fn collect_private_call_candidates(
@@ -1041,6 +1168,20 @@ fn retain_assertion_message_calls(
             .extend(message_facts.implicit.into_iter().filter(|contributor| {
                 matches!(contributor.source, ImplicitFailureSource::PrivateCall(_))
             }));
+    }
+    if matches!(state.purpose, TraversalPurpose::SelectedProjection(_)) {
+        let candidates = collect_private_call_candidates(
+            state.expression_builder.view(message)?,
+            template_ir_store,
+            state,
+            RootProtection::Respect,
+        )?;
+        if let TraversalPurpose::SelectedProjection(facts) = &mut state.purpose {
+            facts.assertion_message_calls.extend(condition_candidates(
+                candidates.contributors,
+                candidates.predicates,
+            ));
+        }
     }
     if matches!(state.purpose, TraversalPurpose::AuthoredEquation)
         && let Some(ancestry) = state
@@ -1715,10 +1856,11 @@ fn classify_value_block(
         ValueBlock::Catch(value_catch) => {
             let handler_first = matches!(
                 state.purpose,
-                TraversalPurpose::ExpressionProjection(_) | TraversalPurpose::FunctionProjection(_)
+                TraversalPurpose::ExpressionProjection(_)
+                    | TraversalPurpose::FunctionProjection(_)
+                    | TraversalPurpose::SelectedProjection(_)
+                    | TraversalPurpose::AuthoredEquation
             );
-            let handler_first =
-                handler_first || matches!(state.purpose, TraversalPurpose::AuthoredEquation);
             if handler_first && let FallibleHandling::Handler { body, .. } = &value_catch.handler {
                 // Catch completion publishes handler checks before protected checks.
                 // Protected work contributes no escaping origins, so visiting it second preserves
@@ -1913,9 +2055,12 @@ fn collect_inactive_validation_obligations(
     template_ir_store: &TemplateIrStore,
     state: &mut TraversalState<'_>,
 ) -> Result<(), InfrastructureFailure> {
-    let retains_checks = matches!(&state.purpose, TraversalPurpose::FunctionProjection(_));
-    let retains_checks =
-        retains_checks || matches!(state.purpose, TraversalPurpose::AuthoredEquation);
+    let retains_checks = matches!(
+        &state.purpose,
+        TraversalPurpose::FunctionProjection(_)
+            | TraversalPurpose::SelectedProjection(_)
+            | TraversalPurpose::AuthoredEquation
+    );
     if !retains_checks {
         return Ok(());
     }

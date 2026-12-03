@@ -221,12 +221,18 @@ fn failure_equation_memoises_a_path_at_its_first_visited_call_span() {
                 selected_then: false,
             },
             PredicateNode::Call {
-                path,
+                target: path,
                 span: skipped,
             },
             PredicateNode::Through(node(0), node(1)),
-            PredicateNode::Call { path, span: first },
-            PredicateNode::Call { path, span: second },
+            PredicateNode::Call {
+                target: path,
+                span: first,
+            },
+            PredicateNode::Call {
+                target: path,
+                span: second,
+            },
             PredicateNode::Through(node(3), node(4)),
             PredicateNode::Either(node(2), node(5)),
         ],

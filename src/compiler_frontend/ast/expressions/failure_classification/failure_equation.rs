@@ -20,6 +20,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 #[cfg(test)]
 use std::convert::Infallible;
+use std::hash::Hash;
 
 pub(crate) struct AuthoredFailureEquation {
     pub(super) predicates: Vec<PredicateNode>,
@@ -67,8 +68,8 @@ impl AuthoredFailureEquation {
                 continue;
             }
             match self.predicates[index] {
-                PredicateNode::Call { path, .. } => {
-                    paths.insert(path);
+                PredicateNode::Call { target, .. } => {
+                    paths.insert(target);
                 }
                 PredicateNode::StaticArm { .. } => {}
                 PredicateNode::Either(left, right) | PredicateNode::Through(left, right) => {
@@ -131,21 +132,25 @@ impl AuthoredFailureEquation {
     ) -> AuthoredFailureEvaluation<'equation, Lookup> {
         AuthoredFailureEvaluation {
             equation: self,
-            ancestry,
+            evaluation: FailurePredicateEvaluation::new(&self.predicates, ancestry),
             lookup,
-            evaluated: FxHashMap::default(),
-            calls: FxHashMap::default(),
         }
     }
 }
 
-/// The lookup lasts for one monotone worklist observation. A widened call bit starts a new one.
 pub(crate) struct AuthoredFailureEvaluation<'equation, Lookup> {
     equation: &'equation AuthoredFailureEquation,
-    ancestry: &'equation [StaticIfArm],
+    evaluation: FailurePredicateEvaluation<'equation, PathId>,
     lookup: Lookup,
+}
+
+/// One stable assignment of call failure facts. A changed assignment starts a new evaluation.
+pub(crate) struct FailurePredicateEvaluation<'graph, Target> {
+    predicates: &'graph [PredicateNode<Target>],
+    ancestry: &'graph [StaticIfArm],
     evaluated: FxHashMap<usize, bool>,
-    calls: FxHashMap<PathId, bool>,
+    calls: FxHashMap<&'graph Target, bool>,
+    steps: Vec<EvaluationStep>,
 }
 
 enum EvaluationStep {
@@ -199,10 +204,35 @@ where
     }
 
     fn evaluate(&mut self, predicate: EquationPredicate) -> Result<bool, Failure> {
+        self.evaluation
+            .evaluate(predicate, |target, span| (self.lookup)(*target, span))
+    }
+}
+
+impl<'graph, Target: Eq + Hash> FailurePredicateEvaluation<'graph, Target> {
+    pub(crate) fn new(
+        predicates: &'graph [PredicateNode<Target>],
+        ancestry: &'graph [StaticIfArm],
+    ) -> Self {
+        Self {
+            predicates,
+            ancestry,
+            evaluated: FxHashMap::default(),
+            calls: FxHashMap::default(),
+            steps: Vec::new(),
+        }
+    }
+
+    pub(crate) fn evaluate<Failure>(
+        &mut self,
+        predicate: EquationPredicate,
+        mut lookup: impl FnMut(&Target, Option<SourceSpan>) -> Result<bool, Failure>,
+    ) -> Result<bool, Failure> {
         use EvaluationStep::{AfterFirst, Store, Visit};
-        let mut steps = vec![Visit(predicate)];
+        self.steps.clear();
+        self.steps.push(Visit(predicate));
         let mut value = false;
-        while let Some(step) = steps.pop() {
+        while let Some(step) = self.steps.pop() {
             match step {
                 Visit(EquationPredicate::Never) => value = false,
                 Visit(EquationPredicate::Always) => value = true,
@@ -211,13 +241,13 @@ where
                         value = cached;
                         continue;
                     }
-                    match self.equation.predicates[index] {
-                        PredicateNode::Call { path, span } => {
-                            value = match self.calls.get(&path) {
+                    match &self.predicates[index] {
+                        PredicateNode::Call { target, span } => {
+                            value = match self.calls.get(target) {
                                 Some(&cached) => cached,
                                 None => {
-                                    let demanded = (self.lookup)(path, span)?;
-                                    self.calls.insert(path, demanded);
+                                    let demanded = lookup(target, *span)?;
+                                    self.calls.insert(target, demanded);
                                     demanded
                                 }
                             };
@@ -227,20 +257,20 @@ where
                                 .ancestry
                                 .iter()
                                 .find(|entry| entry.site == arm.site)
-                                .map_or(selected_then, |entry| entry.then_branch);
+                                .map_or(*selected_then, |entry| entry.then_branch);
                             value = chosen == arm.then_branch;
                         }
                         PredicateNode::Either(first, second)
                         | PredicateNode::Through(first, second) => {
-                            steps.push(AfterFirst {
+                            self.steps.push(AfterFirst {
                                 node: index,
                                 short_circuit_on: matches!(
-                                    self.equation.predicates[index],
+                                    self.predicates[index],
                                     PredicateNode::Either(..)
                                 ),
-                                second,
+                                second: *second,
                             });
-                            steps.push(Visit(first));
+                            self.steps.push(Visit(*first));
                             continue;
                         }
                     }
@@ -255,8 +285,8 @@ where
                         self.evaluated.insert(node, value);
                     } else {
                         // The first operand is neutral. The second is now both needed and decisive.
-                        steps.push(Store(node));
-                        steps.push(Visit(second));
+                        self.steps.push(Store(node));
+                        self.steps.push(Visit(second));
                     }
                 }
                 Store(index) => {
@@ -270,15 +300,16 @@ where
 
 /// Leaves are provisional call bits. Once supplied, every gate is positive and can only widen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum EquationPredicate {
+pub(crate) enum EquationPredicate {
     Never,
     Always,
     Node(usize),
 }
 
-pub(super) enum PredicateNode {
+#[derive(Clone, Debug)]
+pub(crate) enum PredicateNode<Target = PathId> {
     Call {
-        path: PathId,
+        target: Target,
         span: Option<SourceSpan>,
     },
     StaticArm {
@@ -287,6 +318,67 @@ pub(super) enum PredicateNode {
     },
     Either(EquationPredicate, EquationPredicate),
     Through(EquationPredicate, EquationPredicate),
+}
+
+/// Mark each predicate needed by the supplied roots, including their call leaves.
+pub(crate) fn predicate_reachability<Target>(
+    nodes: &[PredicateNode<Target>],
+    roots: impl IntoIterator<Item = EquationPredicate>,
+) -> Vec<bool> {
+    let mut retained = vec![false; nodes.len()];
+    let mark = |condition, retained: &mut [bool]| {
+        if let EquationPredicate::Node(index) = condition {
+            retained[index] = true;
+        }
+    };
+    for root in roots {
+        mark(root, &mut retained);
+    }
+    // A node can only reference nodes already appended by the builder.
+    for (index, node) in nodes.iter().enumerate().rev() {
+        if retained[index]
+            && let PredicateNode::Either(left, right) | PredicateNode::Through(left, right) = node
+        {
+            mark(*left, &mut retained);
+            mark(*right, &mut retained);
+        }
+    }
+    retained
+}
+
+/// Drop scratch predicates that did not become executable or diagnostic roots.
+pub(super) fn retain_predicates<'predicate>(
+    nodes: Vec<PredicateNode>,
+    roots: impl Iterator<Item = &'predicate mut EquationPredicate>,
+) -> Vec<PredicateNode> {
+    if nodes.is_empty() {
+        return nodes;
+    }
+    fn remap(condition: &mut EquationPredicate, indices: &[usize]) {
+        if let EquationPredicate::Node(index) = condition {
+            *index = indices[*index];
+        }
+    }
+    let roots = roots.collect::<Vec<_>>();
+    let retained = predicate_reachability(&nodes, roots.iter().map(|root| **root));
+    let mut indices = vec![0; nodes.len()];
+    let mut compact = Vec::with_capacity(retained.iter().filter(|&&used| used).count());
+    for ((index, mut node), used) in nodes.into_iter().enumerate().zip(retained) {
+        if !used {
+            continue;
+        }
+        if let PredicateNode::Either(left, right) | PredicateNode::Through(left, right) = &mut node
+        {
+            remap(left, &indices);
+            remap(right, &indices);
+        }
+        indices[index] = compact.len();
+        compact.push(node);
+    }
+    for root in roots {
+        remap(root, &indices);
+    }
+    compact
 }
 
 #[derive(Default)]
@@ -396,7 +488,7 @@ impl<'a> EquationProjection<'a> {
         let predicate = match contributor.source {
             ImplicitFailureSource::PrivateCall(path) => {
                 self.predicates.borrow_mut().append(PredicateNode::Call {
-                    path,
+                    target: path,
                     span: contributor.span,
                 })
             }
@@ -412,10 +504,14 @@ impl<'a> EquationProjection<'a> {
     }
 
     pub(super) fn record_candidate(&mut self, path: PathId, span: Option<SourceSpan>) {
+        let condition = self.condition_call(path, span);
+        self.candidate_predicates.push(condition);
+    }
+
+    fn condition_call(&mut self, path: PathId, span: Option<SourceSpan>) -> EquationPredicate {
         let mut predicates = self.predicates.borrow_mut();
-        let call = predicates.append(PredicateNode::Call { path, span });
-        self.candidate_predicates
-            .push(predicates.through(self.reached, call));
+        let call = predicates.append(PredicateNode::Call { target: path, span });
+        predicates.through(self.reached, call)
     }
 
     pub(super) fn record(&mut self, predicate: EquationPredicate) {

@@ -159,7 +159,7 @@ use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionStore,
 };
-use crate::compiler_frontend::ast::expressions::failure_classification::PendingFunctionFailureFacts;
+use crate::compiler_frontend::ast::expressions::failure_classification::SelectedFunctionFailureFacts;
 use crate::compiler_frontend::ast::module_ast::build_context::AstPhaseContext;
 use crate::compiler_frontend::ast::module_ast::emission::AstEmitter;
 use crate::compiler_frontend::ast::module_ast::environment::{
@@ -389,7 +389,7 @@ pub struct Ast {
     /// WHY: finalization already computes these facts for generic boundary validation. HIR
     ///      projects them instead of reclassifying the frozen AST, so validation and HIR publish
     ///      the same contributors and the same witness order.
-    pub(crate) function_failure_facts: HashMap<AstFunctionIdentity, PendingFunctionFailureFacts>,
+    pub(crate) function_failure_facts: HashMap<AstFunctionIdentity, SelectedFunctionFailureFacts>,
 
     /// Inactive static-`if` branches, retained so HIR projection can drop their evidence rows.
     ///
