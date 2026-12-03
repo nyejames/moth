@@ -367,18 +367,6 @@ None.
 - [AUD-0055-F09: Interface validation duplicates its declaration index and external-type check locally](./audits/open_audits/AUD-0055-public-interface-redundancy.md#aud-0055-f09-interface-validation-duplicates-its-declaration-index-and-external-type-check-locally)
   - `Redundancy` | `frontend.public_interface`
 
-- [AUD-0056-F01: Eight comments are truncated or unterminated, including a correctness argument](./audits/open_audits/AUD-0056-public-interface-comments.md#aud-0056-f01-eight-comments-are-truncated-or-unterminated-including-a-correctness-argument)
-  - `Comments` | `frontend.public_interface`
-- [AUD-0056-F02: The origin-sorted ordering that interface lookups rely on is undocumented, and two comments contradict it](./audits/open_audits/AUD-0056-public-interface-comments.md#aud-0056-f02-the-origin-sorted-ordering-that-interface-lookups-rely-on-is-undocumented-and-two-comments-contradict-it)
-  - `Comments` | `frontend.public_interface`
-- [AUD-0056-F03: Stale migration history and a non-existent plan reference](./audits/open_audits/AUD-0056-public-interface-comments.md#aud-0056-f03-stale-migration-history-and-a-non-existent-plan-reference)
-  - `Comments` | `frontend.public_interface`
-- [AUD-0056-F04: Module and closure documentation describes structures and scenarios that do not exist](./audits/open_audits/AUD-0056-public-interface-comments.md#aud-0056-f04-module-and-closure-documentation-describes-structures-and-scenarios-that-do-not-exist)
-  - `Comments` | `frontend.public_interface`
-- [AUD-0056-F05: Finalization docs name a test-only wrapper as the production producer](./audits/open_audits/AUD-0056-public-interface-comments.md#aud-0056-f05-finalization-docs-name-a-test-only-wrapper-as-the-production-producer)
-  - `Comments` | `frontend.public_interface`
-- [AUD-0056-F06: Export and declaration projection docs misdescribe their code](./audits/open_audits/AUD-0056-public-interface-comments.md#aud-0056-f06-export-and-declaration-projection-docs-misdescribe-their-code)
-  - `Comments` | `frontend.public_interface`
 
 - [AUD-0057-F01: The inner expression dispatcher keeps unreachable producer arms, two dead helpers and a copied error-typed branch](./audits/open_audits/AUD-0057-hir-lowering-redundancy.md#aud-0057-f01-the-inner-expression-dispatcher-keeps-unreachable-producer-arms-two-dead-helpers-and-a-copied-error-typed-branch)
   - `Redundancy` | `frontend.hir.lowering`

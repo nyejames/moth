@@ -70,8 +70,7 @@ impl PublicSemanticInterface {
             provider_dependencies.providers().collect();
         providers.sort_by(|left, right| left.1.module_origin.cmp(&right.1.module_origin));
         // Collapse repeated references to one completed interface by its exact provider ID.
-        // Two distinct interfaces that claim the same module origin stay separate so the
-        // closure agreement check rejects their disagreement deterministically.
+        // Provider registration already collapses or rejects equal-origin interfaces.
         providers.dedup_by(|left, right| left.0 == right.0);
 
         let mut closure = InterfaceClosure::new(&direct, providers);

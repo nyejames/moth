@@ -34,8 +34,9 @@ Caller context read, not audited: `module_compilation/service.rs` (470-560, 990-
 
 ### AUD-0056-F01: Eight comments are truncated or unterminated, including a correctness argument
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
+- Resolution: Completed or removed truncated comments, including the exact-owner explanation for evidence and method matching.
 - Verification: confirmed with correction - all eight cited blocks end directly before code without finishing. Six are cut off mid-clause, including the load-bearing `evidence_projection.rs:466-468` argument, while `export_projection.rs:437-439` and `trait_projection.rs:308` lack only terminal punctuation. The title and evidence now say so.
 
 #### Evidence
@@ -81,8 +82,9 @@ None.
 
 ### AUD-0056-F02: The origin-sorted ordering that interface lookups rely on is undocumented, and two comments contradict it
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
+- Resolution: Documented the stable identity order of completed interfaces and the separate draft ordering. Both production producers maintain that order.
 - Verification: confirmed (2026-12, independent verifier) - `declaration()` binary-searches `declarations` (`model.rs:630-638`) for three build-side callers. The `PublicSemanticInterface` docs state an order only for `ordered_call_descriptors`, closure re-sorts declarations and evidence (`interface_closure.rs:737`, `783`), `CanonicalEvidenceIdentity` derives `Ord` (`canonical_type_identity.rs:411`), and publication validation checks order only for descriptors (`interface_validation.rs:269-277`).
 
 #### Evidence
@@ -123,8 +125,9 @@ AUD-0055 Checked and clean (`ProviderBindingView`).
 
 ### AUD-0056-F03: Stale migration history and a non-existent plan reference
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
+- Resolution: Removed references to obsolete types and a retired plan. Described the current aggregate producer boundary.
 - Verification: confirmed (2026-12, independent verifier) - no `DefinedPublic*` or `PublicCallableOriginSeed` type exists in `src` outside these comments (`mod.rs:28`, `31`; `direct_projection.rs:16`, `129`, `167`; `receiver_projection.rs:58-59`), no roadmap plan mentions a public-interface recovery plan, and the 'proven logic' phrases are at `mod.rs:32-33`, `receiver_projection.rs:12` and `evidence_projection.rs:11`.
 
 #### Evidence
@@ -163,8 +166,9 @@ AUD-0056-F04.
 
 ### AUD-0056-F04: Module and closure documentation describes structures and scenarios that do not exist
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
+- Resolution: Documented the borrowed provider view lifetime, projection inputs and provider registration ownership.
 - Verification: confirmed with correction - the `mod.rs` map omits the four publication-side modules and calls the draft 'not the final `PublicSemanticInterface`'. `interface_view.rs` has only `ProviderBindingView`, used by `dependency_bindings.rs`, and `register` already collapses or rejects equal-origin interfaces. Correction: only the module header (`export_projection.rs:5-7`) says the seed 'carries only'; the struct doc (`:71-76`) omits the two extra fields without saying 'only'.
 
 #### Evidence
@@ -204,8 +208,9 @@ AUD-0055-F06, AUD-0056-F03.
 
 ### AUD-0056-F05: Finalization docs name a test-only wrapper as the production producer
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
+- Resolution: Corrected finalisation and descriptor ownership to name the production paths.
 - Verification: confirmed (2026-12, independent verifier) - `finalize_after_borrow_validation` is `#[cfg(test)]` (`local_finalization.rs:45-57`) and carries the full WHAT/WHY contract. `model.rs:523`, `585` and `local_finalization.rs:3` name it as the producer, and the sole production call (`service.rs:1034`) uses `finalize_after_borrow_validation_with_allowed_origins`.
 
 #### Evidence
@@ -244,8 +249,9 @@ AUD-0055-F01.
 
 ### AUD-0056-F06: Export and declaration projection docs misdescribe their code
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
+- Resolution: Corrected source and provider re-export ownership, unmatched projection records and the internal missing-name message. An external package test verified a facade can re-export its own helper.
 - Verification: confirmed with correction - `collect_reexport_bindings` documents both export maps but reads only `module_root_public_exports` (`export_projection.rs:891-902`). The missing-name check precedes the Struct/Choice filter (`436-454`), and `project_declaration_records` reports leftovers itself (`direct_projection.rs:702-741`). Correction: three of the five state fields are mutable borrows, not two.
 
 #### Evidence

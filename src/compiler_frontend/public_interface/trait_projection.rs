@@ -305,7 +305,7 @@ impl<'a> DirectTraitProjection<'a> {
     }
 }
 
-/// Validate that a trait root's `this_type` is the trait-local synthetic generic
+/// Validate that a trait root's `this_type` is the trait-local synthetic generic.
 fn validate_trait_root_this_type(
     root: &ResolvedPublicTraitRoot,
     type_environment: &TypeEnvironment,

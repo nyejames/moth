@@ -268,12 +268,11 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: provider prefixes call only `validate_dependency_boundary`, though the doc claims normal case rules apply. Exact component comparison would likely report a same-depth symlink alias as `CaseMismatch`. A `.moth` candidate symlinked to a non-source file would yield an `InfrastructureFailure` for user-authored layout. `EntryRoot` carries the entry root in one producer and a module root in the other, and the label feeds escape-reason selection.
 - Investigate: wrong-case provider prefixes on a case-insensitive filesystem, a symlinked helper and a symlink to a non-source file in test projects, then check the failure-lane contract.
 
-### Public interface publication assumes origin-sorted declarations
+### Completed interfaces rely on producer ordering
 
-- Found: 2026-12 audit sweep (AUD-0055 and AUD-0056 leads). Unverified.
-- Where: `PublicSemanticInterface::declaration` (`src/compiler_frontend/public_interface/model.rs:630`) binary-searches by origin; `validate_for_publication` in `interface_validation.rs` checks ordering only for call descriptors. `collect_reexport_bindings` (`export_projection.rs:891-902`) reads only `module_root_public_exports`, while its doc and `collect_binding_exports` read both maps.
-- Observed: a constructor that does not sort by origin gets silent `None` lookups (`project_globals.rs` is correct only because name order matches origin order). Source-package re-exports targeting a same-module declaration may be dropped.
-- Investigate: whether publication should enforce the sort, and whether source-package public exports need re-export bindings.
+- Found: AUD-0056 follow-up, 2026-12. No current incorrect lookup reproduced.
+- Where: declaration lookup in `src/compiler_frontend/public_interface/model.rs` uses stable origin order. Closure sorts the completed interface, and the direct `@project` producer sorts its same-module constant origins by name. Publication checks duplicates and explicitly checks ordering for call descriptors.
+- Investigate: if another completed producer is introduced, consider checking the stable order at publication without restricting the transient closure input. The external-package helper re-export probe passed through SDK compilation and rendered its aliased value.
 
 ### `HirUnaryOp::Neg` is never produced
 

@@ -450,8 +450,8 @@ impl PublicTraitSemantics {
 /// WHAT: carries exactly one stable [`OriginDeclarationId`], the aggregate
 /// [`SyntheticInterfaceProvenance`] of all public semantic values owned by that declaration and
 /// its closed [`PublicDeclarationSemantics`]. The builder produces one record per stable origin in
-/// the deterministic export-binding order, with receiver methods deterministically attached to
-/// their owning struct or choice record.
+/// deterministic export-binding order, with receiver methods attached to their owning struct or
+/// choice record. Closure sorts the completed interface by declaration origin.
 ///
 /// Empty provenance means the declaration is portable. Provenance is a separate semantic fact from
 /// declaration/source identity: it is cloned unchanged when an imported declaration record is
@@ -520,7 +520,7 @@ pub(crate) struct PublicEvidenceRecord {
 /// diagnostic spans and donor-owned re-export origins are retained here.
 /// Folded constant values are owned by each constant declaration record. Reusable evidence is a
 /// separate collection, not a declaration variant. Concrete callable borrow summaries never enter
-/// the pre-HIR draft: [`finalize_after_borrow_validation`](Self::finalize_after_borrow_validation)
+/// the pre-HIR draft: [`finalize_after_borrow_validation_with_allowed_origins`](Self::finalize_after_borrow_validation_with_allowed_origins)
 /// consumes the draft and returns the completed [`LocalPublicInterface`] phase.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PublicInterfaceDraft {
@@ -582,7 +582,7 @@ pub(crate) struct ConcreteCallSummaryRecord {
 ///
 /// WHY: separating the pre-HIR draft from the completed phase removes same-type temporal mutation:
 /// the draft is built before borrow validation and carries only direct declaration facts, while
-/// this type is produced exactly once by [`PublicInterfaceDraft::finalize_after_borrow_validation`]
+/// this type is produced exactly once by [`PublicInterfaceDraft::finalize_after_borrow_validation_with_allowed_origins`]
 /// and carries exactly one summary record per concrete-local callable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LocalPublicInterface {
@@ -607,10 +607,13 @@ pub(crate) struct PublicSemanticInterface {
     pub(crate) export_bindings: Vec<ExportBinding>,
     pub(crate) export_diagnostic_provenance: Vec<PublicExportDiagnosticProvenance>,
     pub(crate) binding_exports: Vec<PublicBindingExport>,
+    /// Sorted by declaration origin; `declaration` uses binary search.
     pub(crate) declarations: Vec<PublicDeclarationRecord>,
+    /// Sorted by canonical evidence identity.
     pub(crate) reusable_evidence: Vec<PublicEvidenceRecord>,
+    /// Sorted by callable origin.
     pub(crate) concrete_call_summaries: Vec<ConcreteCallSummaryRecord>,
-    /// Qualified-only structural publications, sorted by stable provider key.
+    /// Qualified-only structural publications, sorted by callable origin for binary search.
     pub(crate) ordered_call_descriptors: Vec<OrderedCallDescriptorRecord>,
 }
 
