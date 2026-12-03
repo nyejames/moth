@@ -34,10 +34,6 @@ None.
 - [AUD-0030-F04: The fixed-collection capacity literal goes through a four-step conversion with three identical failure arms](./audits/open_audits/AUD-0030-js-lowering-style.md#aud-0030-f04-the-fixed-collection-capacity-literal-goes-through-a-four-step-conversion-with-three-identical-failure-arms)
   - `Style` | `backends.js.lowering`
 
-- [AUD-0031-F01: Error location and trace helpers are emitted in every prelude but have no callers](./audits/open_audits/AUD-0031-js-runtime-redundancy.md#aud-0031-f01-error-location-and-trace-helpers-are-emitted-in-every-prelude-but-have-no-callers)
-  - `Redundancy` | `backends.js.runtime`
-- [AUD-0031-F02: Builtin error-carrier source is formatted in four places in the runtime](./audits/open_audits/AUD-0031-js-runtime-redundancy.md#aud-0031-f02-builtin-error-carrier-source-is-formatted-in-four-places-in-the-runtime)
-  - `Redundancy` | `backends.js.runtime`
 - [AUD-0031-F03: `NumericRuntimeHelperUsage::any` duplicates the per-field emission gates and already omits six fields](./audits/open_audits/AUD-0031-js-runtime-redundancy.md#aud-0031-f03-numericruntimehelperusageany-duplicates-the-per-field-emission-gates-and-already-omits-six-fields)
   - `Redundancy` | `backends.js.runtime`
 - [AUD-0031-F04: Dec cast helper emission re-derives `JsNumericConversion::required_helpers`](./audits/open_audits/AUD-0031-js-runtime-redundancy.md#aud-0031-f04-dec-cast-helper-emission-re-derives-jsnumericconversionrequired_helpers)
@@ -50,8 +46,6 @@ None.
   - `Redundancy` | `backends.js.runtime`
 
 - [AUD-0032-F01: The runtime module map misplaces the choice group and misstates which helpers set top-level constants](./audits/open_audits/AUD-0032-js-runtime-comments.md#aud-0032-f01-the-runtime-module-map-misplaces-the-choice-group-and-misstates-which-helpers-set-top-level-constants)
-  - `Comments` | `backends.js.runtime`
-- [AUD-0032-F02: Error-helper comments describe propagation-context helpers that no path uses](./audits/open_audits/AUD-0032-js-runtime-comments.md#aud-0032-f02-error-helper-comments-describe-propagation-context-helpers-that-no-path-uses)
   - `Comments` | `backends.js.runtime`
 - [AUD-0032-F03: The string-helper header claims general `String` ownership for a console-only formatter](./audits/open_audits/AUD-0032-js-runtime-comments.md#aud-0032-f03-the-string-helper-header-claims-general-string-ownership-for-a-console-only-formatter)
   - `Comments` | `backends.js.runtime`

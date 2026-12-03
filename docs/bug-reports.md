@@ -139,12 +139,11 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: `helpers/utils.moth` declares `insert #= [$in style: [: red]]`, `helpers/@mod.moth` exports `@utils insert` and `@entry.moth` uses `@helpers insert` as `render |value String = insert| -> String`. The compiler reports one MOTH-SYNTAX-0022 on the `insert` reference in the default at `@entry.moth:3:24`. It does not point to the authored `$in` at `helpers/utils.moth:2:5`.
 - Investigate: carry diagnostic provenance for the donor `$in` site on public const templates, separate from semantic equality and fingerprints. Attach it as a related label and keep the primary at the invalid use site. The fallback to the use-site span is correct when no authored site is available.
 
-### JS runtime Error location and trace metadata is never populated
+### JavaScript string escaping can join NUL with a following digit
 
-- Found: 2026-12 audit sweep (AUD-0031 lead, confirmed by its verifier). Static trace; not executed.
-- Where: the only setters of `__moth_location` and `__moth_trace` are the four unreferenced helpers in AUD-0031-F01. Readers are `src/backends/js/emitter.rs:203`, `src/projects/html_project/js_path.rs:568` and `src/projects/dev_server/dev_client.rs:143`. `docs/docs/progress/@entry.moth:705` says hidden location/trace metadata remains backend-internal.
-- Observed: generated JS never sets either field, so entry-failure reporting and the dev client always read `null` and runtime failures show no source location. The progress row overstates current behaviour.
-- Investigate: confirm with a fallible-entry HTML-JS probe. Decide whether JS error-location propagation is accepted design, then either populate the field from lowering or remove the readers, the dead helpers and the status claim together.
+- Found: JS error-helper review, 2026-12. The JavaScript literal issue is confirmed. Reachability from a current Moth input is unverified.
+- Where: `escape_js_string` in `src/backends/js/js_expr.rs` renders NUL as `\0`. A following digit can turn that spelling into an invalid escape in a JavaScript module.
+- Investigate: check current source and MON string paths, then use an unambiguous NUL escape at the shared encoder if the input is reachable.
 
 ### Generated functions without a configured name get no JS symbol
 

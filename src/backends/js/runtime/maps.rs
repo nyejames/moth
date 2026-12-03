@@ -15,18 +15,14 @@
 //! - Invalid receivers for fallible helpers → `BuiltinErrorCode::MapExpectedOrderedMap`.
 //! - Error messages are deterministic and do not render arbitrary keys.
 
+use super::error_result_source;
 use crate::backends::js::JsEmitter;
 use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
 
 impl<'hir> JsEmitter<'hir> {
     pub(crate) fn emit_runtime_map_helpers(&mut self) {
-        let invalid_map = BuiltinErrorCode::MapExpectedOrderedMap;
-        let invalid_map_code = invalid_map.as_u32().to_string();
-        let invalid_map_message = invalid_map.default_message();
-
-        let key_not_found = BuiltinErrorCode::MapKeyNotFound;
-        let key_not_found_code = key_not_found.as_u32().to_string();
-        let key_not_found_message = key_not_found.default_message();
+        let invalid_map = error_result_source(BuiltinErrorCode::MapExpectedOrderedMap);
+        let key_not_found = error_result_source(BuiltinErrorCode::MapKeyNotFound);
 
         // Map lengths are exactly I32, whose JS carrier is the exact Number carrier.
         let length_value = "map.map.size";
@@ -68,16 +64,12 @@ impl<'hir> JsEmitter<'hir> {
         self.with_indent(|emitter| {
             emitter.emit_line("if (!__moth_map_is_valid(map)) {");
             emitter.with_indent(|em| {
-                em.emit_line(&format!(
-                    "return __moth_error_result(\"{invalid_map_message}\", {invalid_map_code});",
-                ));
+                em.emit_line(&format!("return {invalid_map};"));
             });
             emitter.emit_line("}");
             emitter.emit_line("if (!map.map.has(key)) {");
             emitter.with_indent(|em| {
-                em.emit_line(&format!(
-                    "return __moth_error_result(\"{key_not_found_message}\", {key_not_found_code});",
-                ));
+                em.emit_line(&format!("return {key_not_found};"));
             });
             emitter.emit_line("}");
             emitter.emit_line("return { tag: \"ok\", value: map.map.get(key) };");
@@ -98,9 +90,7 @@ impl<'hir> JsEmitter<'hir> {
         self.with_indent(|emitter| {
             emitter.emit_line("if (!__moth_map_is_valid(map)) {");
             emitter.with_indent(|em| {
-                em.emit_line(&format!(
-                    "return __moth_error_result(\"{invalid_map_message}\", {invalid_map_code});",
-                ));
+                em.emit_line(&format!("return {invalid_map};"));
             });
             emitter.emit_line("}");
             emitter.emit_line("if (map.map.size >= 2147483647 && !map.map.has(key)) throw new RangeError(\"Map length exceeds the I32 length carrier\");");
@@ -115,16 +105,12 @@ impl<'hir> JsEmitter<'hir> {
         self.with_indent(|emitter| {
             emitter.emit_line("if (!__moth_map_is_valid(map)) {");
             emitter.with_indent(|em| {
-                em.emit_line(&format!(
-                    "return __moth_error_result(\"{invalid_map_message}\", {invalid_map_code});",
-                ));
+                em.emit_line(&format!("return {invalid_map};"));
             });
             emitter.emit_line("}");
             emitter.emit_line("if (!map.map.has(key)) {");
             emitter.with_indent(|em| {
-                em.emit_line(&format!(
-                    "return __moth_error_result(\"{key_not_found_message}\", {key_not_found_code});",
-                ));
+                em.emit_line(&format!("return {key_not_found};"));
             });
             emitter.emit_line("}");
             emitter.emit_line("const removed = map.map.get(key);");

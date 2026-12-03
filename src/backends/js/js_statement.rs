@@ -9,7 +9,7 @@ use crate::backends::js::numeric_carrier::{
     JsFastStoreConversion, JsNumericCarrier, JsNumericConversion, JsNumericOperationLowering,
     binary_float_precision_bits,
 };
-use crate::backends::js::runtime::fatal_numeric_trap_throw;
+use crate::backends::js::runtime::{error_result_source, fatal_numeric_trap_throw};
 use crate::backends::js::value_use::JsValueUse;
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::compiler_messages::{
@@ -153,11 +153,7 @@ impl<'hir> JsEmitter<'hir> {
             } => {
                 let error_code = cause.builtin_error_code();
                 if !semantics.is_fast() {
-                    let helper_call = format!(
-                        "__moth_error_result({:?}, {})",
-                        error_code.default_message(),
-                        error_code.as_u32(),
-                    );
+                    let helper_call = error_result_source(error_code);
                     self.emit_numeric_carrier_assignment(helper_call, *result)?;
                 } else {
                     // A fast range guard is a fatal trap: throw the canonical cause directly
@@ -815,12 +811,7 @@ impl<'hir> JsEmitter<'hir> {
                 js_cast_expression_for_policy(*policy, &source)?
             }
             HirFallibleOperation::LoopStepFailure { cause } => {
-                let code = cause.builtin_error_code();
-                format!(
-                    "__moth_error_result({:?}, {})",
-                    code.default_message(),
-                    code.as_u32()
-                )
+                error_result_source(cause.builtin_error_code())
             }
             HirFallibleOperation::FormatFloat { source } => {
                 let value = self.lower_expr(*source)?;

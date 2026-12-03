@@ -1743,7 +1743,7 @@ fn stale_page_that_missed_the_publication_broadcast_reloads_on_connection() {
     let assertions = format!(
         r#"
 const tab = page(clientScript, 'accept');
-tab.context.__moth_record_entry_failure(301, 'Integer overflow', null);
+tab.context.__moth_record_entry_failure(301, 'Integer overflow');
 tab.sources[0].listeners.generation({{data: {announced}}});
 assert.equal(tab.reloads(), 1);
 "#

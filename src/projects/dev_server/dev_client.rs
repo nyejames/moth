@@ -127,11 +127,11 @@ const RUNTIME_REPORT_CLIENT: &str = r#"
       })).catch(() => {});
     } catch (_) {}
   };
-  globalThis.__moth_record_entry_failure = (code, message, location) => {
+  globalThis.__moth_record_entry_failure = (code, message) => {
     try {
       if (reported) return;
       reported = true;
-      report('entry_error', code, message, location);
+      report('entry_error', code, message);
     } catch (_) {}
   };
   globalThis.__moth_record_startup_fault = (category, error) => {

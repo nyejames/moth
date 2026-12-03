@@ -19,7 +19,7 @@
 
 use std::collections::HashSet;
 
-use super::NumericRuntimeHelperUsage;
+use super::{NumericRuntimeHelperUsage, error_result_source};
 use crate::backends::js::JsEmitter;
 use crate::backends::js::numeric_carrier::{
     binary_float_precision_bits, checked_float_helper_family, fast_float_helper_family,
@@ -328,8 +328,14 @@ impl<'hir> JsEmitter<'hir> {
     ///      integer division, remainder and power keep their real zero-divisor and exponent
     ///      failure edges, so only they are emitted here.
     fn emit_number_fallible_helpers(&mut self) {
-        let divide_by_zero = self.error_result_call(BuiltinErrorCode::DivideByZero);
-        let invalid_exponent = self.error_result_call(BuiltinErrorCode::InvalidExponent);
+        let divide_by_zero = format!(
+            "return {};",
+            error_result_source(BuiltinErrorCode::DivideByZero)
+        );
+        let invalid_exponent = format!(
+            "return {};",
+            error_result_source(BuiltinErrorCode::InvalidExponent)
+        );
 
         self.emit_line("function __moth_number_div(a, b, scaleFactor) {");
         self.with_indent(|emitter| {
@@ -408,9 +414,18 @@ impl<'hir> JsEmitter<'hir> {
         let minus_one = if uses_bigint { "-1n" } else { "-1" };
         let check = format!("__moth_{family}_check");
         let ok = format!("__moth_{family}_ok");
-        let overflow = self.error_result_call(BuiltinErrorCode::IntOverflow);
-        let divide_by_zero = self.error_result_call(BuiltinErrorCode::DivideByZero);
-        let invalid_exponent = self.error_result_call(BuiltinErrorCode::InvalidExponent);
+        let overflow = format!(
+            "return {};",
+            error_result_source(BuiltinErrorCode::IntOverflow)
+        );
+        let divide_by_zero = format!(
+            "return {};",
+            error_result_source(BuiltinErrorCode::DivideByZero)
+        );
+        let invalid_exponent = format!(
+            "return {};",
+            error_result_source(BuiltinErrorCode::InvalidExponent)
+        );
 
         self.emit_line(&format!("function {ok}(value) {{"));
         self.with_indent(|emitter| {
@@ -770,8 +785,7 @@ impl<'hir> JsEmitter<'hir> {
         };
         let emit_failure = |emitter: &mut Self, code: BuiltinErrorCode| match delivery {
             NumericHelperDelivery::CheckedCarrier => {
-                let line = emitter.error_result_call(code);
-                emitter.emit_line(&line);
+                emitter.emit_line(&format!("return {};", error_result_source(code)));
             }
             NumericHelperDelivery::FastFatal => {
                 emitter.emit_line(&fatal_numeric_trap_throw(code));
@@ -825,7 +839,10 @@ impl<'hir> JsEmitter<'hir> {
     ///      boundary. The `typeof` gate must precede rounding because JS rounding coerces
     ///      numeric strings, booleans and objects into values that were never Moth binary floats.
     fn emit_float_validate_helper(&mut self) {
-        let non_finite = self.error_result_call(BuiltinErrorCode::FloatBoundaryNonFinite);
+        let non_finite = format!(
+            "return {};",
+            error_result_source(BuiltinErrorCode::FloatBoundaryNonFinite)
+        );
         self.emit_line("function __moth_float_validate(value, precision) {");
         self.with_indent(|emitter| {
             emitter.emit_line("if (typeof value !== \"number\") {");
@@ -1020,14 +1037,6 @@ impl<'hir> JsEmitter<'hir> {
         });
         self.emit_line("}");
         self.emit_line("");
-    }
-
-    fn error_result_call(&self, code: BuiltinErrorCode) -> String {
-        let message = code.default_message();
-        format!(
-            "return __moth_error_result(\"{message}\", {});",
-            code.as_u32()
-        )
     }
 }
 

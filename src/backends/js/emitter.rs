@@ -200,7 +200,7 @@ impl<'hir> JsEmitter<'hir> {
                 self.indent += 1;
                 self.emit_line("var moth_error = moth_result.value;");
                 self.emit_line(
-                    "globalThis.__moth_record_entry_failure(__moth_error_code(moth_error), __moth_error_message(moth_error), moth_error.__moth_location ?? null);",
+                    "globalThis.__moth_record_entry_failure(__moth_error_code(moth_error), __moth_error_message(moth_error));",
                 );
                 self.indent -= 1;
                 self.emit_line("}");

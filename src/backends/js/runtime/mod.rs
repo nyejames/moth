@@ -181,7 +181,7 @@ impl<'hir> JsEmitter<'hir> {
     ///   alias helpers           — binding-mode transitions for borrow and value assignment
     ///   computed-place helpers  — closures capturing base reference + key for field/index access
     ///   clone helpers           — deep value copy for explicit `copy` semantics
-    ///   error helpers           — normalises file paths, constructs canonical error records
+    ///   error helpers           — canonical error records, carriers and field accessors
     ///   collection helpers      — guarded get/push/remove/length for ordered collections
     ///   map helpers             — guarded get/set/remove and infallible contains/clear/length for ordered maps
     ///   string helpers          — generic value-to-string conversion

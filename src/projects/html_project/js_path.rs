@@ -565,7 +565,7 @@ fn append_startup_lifecycle(
         html.push_str(&format!(
             "{indent}  if (typeof globalThis.__moth_record_entry_failure === \"function\") {{\n\
              {indent}    var moth_error = moth_result.value;\n\
-             {indent}    globalThis.__moth_record_entry_failure(__moth_error_code(moth_error), __moth_error_message(moth_error), moth_error.__moth_location ?? null);\n\
+             {indent}    globalThis.__moth_record_entry_failure(__moth_error_code(moth_error), __moth_error_message(moth_error));\n\
              {indent}  }}\n"
         ));
         html.push_str(&format!(

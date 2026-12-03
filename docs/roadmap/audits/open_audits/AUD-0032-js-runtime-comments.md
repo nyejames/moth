@@ -83,8 +83,9 @@ AUD-0031-F01, AUD-0032-F02.
 
 ### AUD-0032-F02: Error-helper comments describe propagation-context helpers that no path uses
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
+- Resolution: Removed the unused propagation-context helpers and updated the runtime module map and Error progress row. Targeted Rust checks and rendered HTML confirmed the current Error carrier.
 - Verification: confirmed (2026-12, independent verifier) - `errors.rs:3-5` and `:38-43` describe hidden-context propagation helpers whose four functions have no callers anywhere outside `errors.rs`.
 
 #### Evidence

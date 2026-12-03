@@ -47,8 +47,9 @@ Memory documentation was not routed: no finding touches copies, handles or owner
 
 ### AUD-0031-F01: Error location and trace helpers are emitted in every prelude but have no callers
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
+- Resolution: Removed the unused typed Error location and trace helpers, fields and hook argument. The typed hook still carries the exact message and unsigned code. Unexpected startup faults retain available source information. Debug and release rendered probes and a live development report verified both paths.
 - Verification: confirmed (2026-12, independent verifier) - a repository-wide grep (excluding audit reports) finds the four helper names only in `errors.rs`, every `__moth_make_error` caller passes `null, null`, and no active plan reinstates error-location propagation.
 
 #### Evidence
@@ -96,8 +97,9 @@ AUD-0032-F02 (stale comments describing these helpers).
 
 ### AUD-0031-F02: Builtin error-carrier source is formatted in four places in the runtime
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
+- Resolution: Shared the existing carrier formatter across equivalent built-in failure paths. The separate fast trap, dynamic messages and foreign ABI paths retain their own contracts. Focused Rust tests and rendered numeric, map and cast controls passed.
 - Verification: confirmed with correction - the existing `error_result_source` use in `core/io.rs` is at line 58, not 155; the duplicate renderings in `numeric.rs:1025-1031`, `maps.rs` (five sites) and the three `casts.rs` cast helpers are as described.
 
 #### Evidence
