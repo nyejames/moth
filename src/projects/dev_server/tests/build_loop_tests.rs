@@ -34,7 +34,6 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::projects::dev_server::dev_client::tests::run_client_test;
-use crate::projects::dev_server::error_page::escape_html;
 use crate::projects::dev_server::sse::tests::{close_sse, connect_sse, read_generations};
 use crate::projects::dev_server::state::{DevServerState, OutputCapturePoint};
 use crate::projects::dev_server::watch;
@@ -2309,7 +2308,6 @@ fn real_module_allowance_stop_reaches_browser_error_page_and_clears_after_repair
     let stop_line = DiagnosticDiscoveryStops::MODULE_ERROR_ALLOWANCE
         .stop_line()
         .expect("module allowance must provide a stop line");
-    let escaped_stop_line = escape_html(&stop_line);
     let failed_error_html = {
         let build = state.build_state.lock().expect("build state");
         assert!(!build.last_build_ok);
@@ -2327,12 +2325,12 @@ fn real_module_allowance_stop_reaches_browser_error_page_and_clears_after_repair
             .expect("a diagnosed build must publish an error page")
     };
     assert_eq!(
-        served_error_page.matches(&escaped_stop_line).count(),
+        served_error_page.matches(&stop_line).count(),
         1,
         "the served error page must explain the stop exactly once"
     );
     assert_eq!(
-        failed_error_html.matches(&escaped_stop_line).count(),
+        failed_error_html.matches(&stop_line).count(),
         1,
         "the stored browser error page must explain the stop exactly once"
     );
@@ -2361,7 +2359,7 @@ fn real_module_allowance_stop_reaches_browser_error_page_and_clears_after_repair
         "the served page must come from the repaired build"
     );
     assert_eq!(
-        repaired_page.matches(&escaped_stop_line).count(),
+        repaired_page.matches(&stop_line).count(),
         0,
         "a successful build must not retain the stop explanation"
     );

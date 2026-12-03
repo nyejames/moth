@@ -132,7 +132,9 @@ AUD-0040-F01 (the doc comment on `path_enters_hidden_directory` is false).
 
 ### AUD-0039-F03: Dev error pages keep a private copy of the frontend HTML text escaper
 
-- State: `candidate`
+- State: `closed`
+- Resolution: Dev error page titles, details and discovery guidance use the shared HTML text writer. Pre-rendered diagnostic markup and dev script insertion stay in their existing contexts.
+- Remediation verification: Independent review confirmed identical escaping of the five special characters, Unicode and whitespace. A rendered-page test asserts those bytes directly, and all 116 dev-server Rust tests passed.
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `error_page::escape_html` performs the same five replacements as `push_escaped_html_text`, which `document_shell.rs:9` already imports from the projects layer.
 
