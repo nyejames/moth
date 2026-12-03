@@ -1618,11 +1618,10 @@ fn collect_transient_source_facts<'a>(
 
 /// Resolve all known build-config contracts for one project or package boundary.
 ///
-/// Fact slices are already selected by the build-system barrier. Source facts are checked in the
-/// supplied source order so the first conflicting declaration is stable; the resulting value map
-/// is always name ordered. Fixed project fields are authoritative, declaration-owned config
-/// contracts are resolved before source-only contracts, and unknown explicit inputs are checked
-/// only after all known facts have been validated and resolved.
+/// Source facts are checked in supplied order so the first conflict is stable. The result is
+/// ordered by name, and unknown explicit inputs are checked after known facts are resolved.
+/// Production supplies declaration-owned and source contracts without fixed project facts.
+/// Tests can supply a fixed fact to exercise its precedence for a matching source contract.
 pub(crate) fn resolve_build_config_values(
     source_facts: &[BuildConfigContractFact],
     fixed_project_facts: &[BuildConfigContractFact],

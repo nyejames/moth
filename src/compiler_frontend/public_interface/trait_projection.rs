@@ -72,7 +72,7 @@ impl GenericParameterOriginResolver for TraitRequirementGenericParameterResolver
 
 /// Per-binding direct trait projection state.
 ///
-/// WHAT: indexes the resolved trait roots by public name and projects one direct trait export
+/// WHAT: indexes the resolved trait roots by defining name and projects one direct trait export
 /// binding at a time into its final [`PublicTraitSemantics`]. Each binding joins exactly one
 /// root, validates the root's canonical path resolves through the public source-trait origin
 /// index to the exact binding origin, and projects the requirements and incompatibilities.
@@ -110,10 +110,9 @@ pub(crate) struct DirectTraitProjectionInput<'a> {
 }
 
 impl<'a> DirectTraitProjection<'a> {
-    /// Build the projection state, indexing trait roots by public name.
+    /// Index trait roots by the defining name from their canonical path.
     ///
-    /// A root without a resolvable name is an `InfrastructureFailure`, and two roots sharing a public
-    /// name is a duplicate that is rejected rather than silently overwriting the first.
+    /// Missing or duplicate defining names are infrastructure failures.
     pub(super) fn new(
         input: DirectTraitProjectionInput<'a>,
     ) -> Result<Self, InfrastructureFailure> {

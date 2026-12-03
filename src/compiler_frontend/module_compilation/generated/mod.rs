@@ -16,6 +16,8 @@
 //! - [`materialisation`]: materialising, lowering, borrow-checking and completing one request
 //! - [`never_proofs`]: the requester's Never proof union across its generated instances
 //! - [`convergence`]: the HIR-derived call model and monotone summary propagation
+//! - [`constraint_convergence`]: final trap, failure and fast-semantics summaries after private
+//!   failure lanes are installed
 //!
 //! # What this module does NOT own
 //! - The boundary generated store, duplicate prevention and transactional publication, which stay

@@ -1038,14 +1038,10 @@ fn run_semantic_stages(
     let (generated_delta, sidecar_warnings) = generated_transaction.finish();
     record_borrow_counters(&borrow_analysis);
 
-    // Concrete call-summary finalization runs exactly once after HIR and borrow
-    // validation produce the stable local-function relationship and complete call
-    // summaries. The post-AST `CallableSeed` table owns the receiver and callable
-    // identity that this finalization joins; only concrete-local callables receive a
-    // summary record here. Generic templates remain declaration contracts whose
-    // generated summaries belong to the sidecar delta this transaction completes later,
-    // distinct from these direct concrete summaries. Private functions and the entry retain local
-    // summaries but never enter declaration records.
+    // Finalization joins draft declarations to validated borrow summaries through HIR's
+    // function_ids_by_origin. This step publishes summaries for concrete local runtime
+    // callables. Generic templates retain declaration contracts, and generated instances carry
+    // their summaries in sidecars. Private functions and the entry retain local summaries.
     let mut public_interfaces = Vec::with_capacity(surface_drafts.len());
     let all_public_function_origins = public_origins_by_path
         .values()

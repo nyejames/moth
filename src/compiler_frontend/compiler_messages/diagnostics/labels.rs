@@ -567,7 +567,7 @@ impl SecondaryDiagnosticLabel {
         }
     }
 
-    /// The span this label points at. `None` when the span belongs to a foreign site.
+    /// The stored span, if present. A foreign-site record selects the owning context separately.
     pub(super) fn span(self) -> Option<SourceSpan> {
         self.span
     }
