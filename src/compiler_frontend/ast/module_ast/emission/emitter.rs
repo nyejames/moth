@@ -1172,7 +1172,16 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             &mapping,
             &mut self.environment.type_environment,
         );
-        rebase_signature_parameters(&mut signature, request.instance_path, &mut *self.path_fork)?;
+        rebase_signature_parameters(&mut signature, request.instance_path, &mut *self.path_fork)
+            .map_err(|diagnostic| {
+                // Parameter rebasing only produces a pathless capacity draft with no identity facts.
+                PreparedFailure::capture_diagnosed(
+                    DiagnosticBag::from(diagnostic),
+                    StringTable::new(),
+                    None,
+                    None,
+                )
+            })?;
         let generic_type_context = self.build_active_generic_type_context(
             template.generic_parameter_list_id,
             Some(mapping),

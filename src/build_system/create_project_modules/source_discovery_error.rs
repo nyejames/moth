@@ -227,7 +227,15 @@ impl From<SourceDatabaseError> for SourceDiscoveryError {
 impl From<SourceDatabaseError> for PreparedFailure {
     fn from(error: SourceDatabaseError) -> Self {
         match classify_source_database_error(error) {
-            Ok(diagnostic) => PreparedFailure::from(diagnostic),
+            Ok(diagnostic) => {
+                // This pathless capacity draft carries no StringId, PathId or TypeId facts.
+                PreparedFailure::capture_diagnosed(
+                    DiagnosticBag::from(diagnostic),
+                    StringTable::new(),
+                    None,
+                    None,
+                )
+            }
             Err(error) => PreparedFailure::from(error),
         }
     }

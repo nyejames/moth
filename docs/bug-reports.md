@@ -84,12 +84,12 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: data-layout `Snapshot algorithm` says renderers never fall back to printing an internal numeric ID.
 - Investigate: whether any production capture passes no environment for drafts carrying types, and which side is right.
 
-### Diagnostic capture paths with unproven string and path table domains
+### Diagnostic bag capture can accept an unchecked path table
 
-- Found: 2026-12 audit sweep (AUD-0045 leads). Unverified.
-- Where: `capture_from_bag` in `compiler_messages/prepared_batch.rs:146-165`; `impl From<DiagnosticDraft> for PreparedFailure` in `compiler_messages/diagnostic_bag.rs:179-188`.
-- Observed: `capture_from_bag` keeps a supplied path table without the pairing check `capture_with_required_paths` runs, so a later non-full `merge_snapshot` error becomes `compiler_bug!` (`boundary_accumulator.rs:805-808`). The `From` impl captures against a fresh empty `StringTable`, so any `StringId` fact would merge against the wrong table; text search found no callers through implicit `.into()`.
-- Investigate: prove every `capture_from_bag` table is paired, and delete the `From` impl if it has no callers.
+- Found: 2026-12 audit sweep (AUD-0045 leads). Production callers traced during remediation.
+- Where: `PreparedDiagnosticBatch::capture_from_bag` in `compiler_messages/prepared_batch.rs`.
+- Observed: route publication, package-cycle reporting and module-cycle reporting construct each supplied path table with the same string table they pass to capture. Other production calls supply no path table. The API accepts an unchecked pair, so domain mismatches could surface later during report accumulation.
+- Investigate: route the three path-table producers through checked capture and keep pairing failures in the existing infrastructure lane. Source capacity and AST parameter rebasing now explicitly capture their pathless drafts with an empty string table. These drafts carry no identity facts.
 
 ### Some diagnostic family facts have no production reader
 
