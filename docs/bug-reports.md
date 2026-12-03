@@ -267,12 +267,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Where: declaration lookup in `src/compiler_frontend/public_interface/model.rs` uses stable origin order. Closure sorts the completed interface, and the direct `@project` producer sorts its same-module constant origins by name. Publication checks duplicates and explicitly checks ordering for call descriptors.
 - Investigate: if another completed producer is introduced, consider checking the stable order at publication without restricting the transient closure input. The external-package helper re-export probe passed through SDK compilation and rendered its aliased value.
 
-### `HirUnaryOp::Neg` is never produced
-
-- Found: 2026-12 audit sweep (AUD-0057 lead).
-- Where: `lower_unary_op` in `hir/hir_expression/operators.rs`; rejected in `hir/validation/expressions.rs:602`; still handled in `backends/js/js_expr.rs:574` and `hir/hir_display.rs:1455`.
-- Investigate: remove the variant with its backend and display arms.
-
 ### HIR lowering side-table and index gaps
 
 - Found: 2026-12 audit sweep (AUD-0057 leads). Unverified; the first is latent with no known reachable path.

@@ -571,7 +571,6 @@ impl<'hir> JsEmitter<'hir> {
 
         loop {
             rendered.push_str(match operator {
-                HirUnaryOp::Neg => "(-",
                 HirUnaryOp::Not => "(!",
             });
             closing_parentheses += 1;

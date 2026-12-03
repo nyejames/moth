@@ -2125,52 +2125,6 @@ fn validator_rejects_string_append_with_non_string_accumulator() {
     );
 }
 
-#[test]
-fn validator_rejects_plain_numeric_unary_op() {
-    let (string_table, mut module, type_environment) = minimal_lowered_hir_module();
-    let span = None;
-    let entry_block_index = start_entry_block_index(&module);
-    let entry_region = module.blocks[entry_block_index].region;
-    let int_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-
-    let operand = int_expression(1, int_type, entry_region, &span, &mut module);
-
-    let expression = append_hir_expression(
-        &mut module,
-        HirExpressionKind::UnaryOp {
-            op: HirUnaryOp::Neg,
-            operand,
-        },
-        int_type,
-        entry_region,
-        ValueKind::RValue,
-    );
-    module.side_table.map_value(span, expression);
-
-    let statement = HirStatement {
-        id: HirNodeId(9000),
-        kind: HirStatementKind::Expr(expression),
-        span,
-    };
-    module.side_table.map_statement(span, &statement);
-    module.blocks[entry_block_index].statements.push(statement);
-
-    let error = validate_module_for_tests(
-        &module,
-        &string_table,
-        &type_environment,
-        &ExternalPackageRegistry::new(),
-    )
-    .expect_err("validator should reject plain numeric UnaryOp");
-
-    assert_eq!(error.kind, InfrastructureFailureKind::HirTransformation);
-    assert!(
-        error
-            .message
-            .contains("Plain HirUnaryOp::Neg must be lowered through HirStatementKind::NumericOp")
-    );
-}
-
 fn inject_float_statement(
     module: &mut HirModule,
     span: &Option<SourceSpan>,

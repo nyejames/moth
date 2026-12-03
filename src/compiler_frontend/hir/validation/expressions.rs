@@ -20,7 +20,7 @@ use crate::compiler_frontend::hir::expressions::{
 };
 use crate::compiler_frontend::hir::hir_side_table::HirLocation;
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId};
-use crate::compiler_frontend::hir::operators::{HirBinOp, HirUnaryOp};
+use crate::compiler_frontend::hir::operators::HirBinOp;
 use crate::compiler_frontend::hir::patterns::{HirMatchArm, HirPattern};
 use crate::compiler_frontend::hir::places::HirPlace;
 
@@ -600,14 +600,6 @@ impl<'a> HirValidator<'a> {
                 }
             }
 
-            HirExpressionKind::UnaryOp { op, .. } => {
-                if *op == HirUnaryOp::Neg {
-                    return Err(self.error_with_hir(
-                        "Plain HirUnaryOp::Neg must be lowered through HirStatementKind::NumericOp",
-                    ));
-                }
-            }
-
             HirExpressionKind::StructConstruct {
                 struct_id,
                 fields: field_range,
@@ -645,8 +637,10 @@ impl<'a> HirValidator<'a> {
                 self.map_entries(*entry_range)?;
             }
 
-            // Payload and cast checks read their validated source, so they run after the walk.
+            // Payload and cast checks read validated sources after the walk; ranges and
+            // logical unary expressions need no additional pre-walk checks.
             HirExpressionKind::Range { .. }
+            | HirExpressionKind::UnaryOp { .. }
             | HirExpressionKind::VariantPayloadGet { .. }
             | HirExpressionKind::Cast { .. } => {}
         }
