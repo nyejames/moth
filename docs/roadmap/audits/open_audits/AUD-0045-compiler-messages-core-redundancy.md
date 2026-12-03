@@ -259,9 +259,10 @@ None.
 
 ### AUD-0045-F06: Two private forwarders add a navigation step without a boundary
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - append_prepared (387-393) only forwards to append_prepared_inner, whose other caller (352) is on another BoundaryAccumulator and could call append_prepared; format_bug_parts has format_compiler_bug_report as its sole caller.
+- Resolution: warning accumulation and other callers now use one `append_prepared` implementation. The compiler-bug report formatter reads the report directly and preserves source rendering and caller tracking. All 364 focused compiler-message tests passed.
 
 #### Evidence
 

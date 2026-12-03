@@ -246,8 +246,6 @@ None.
   - `Redundancy` | `frontend.compiler_messages.core`
 - [AUD-0045-F05: `StoredPlace` mirrors `DiagnosticPlace` and every reader converts it back](./audits/open_audits/AUD-0045-compiler-messages-core-redundancy.md#aud-0045-f05-storedplace-mirrors-diagnosticplace-and-every-reader-converts-it-back)
   - `Redundancy` | `frontend.compiler_messages.core`
-- [AUD-0045-F06: Two private forwarders add a navigation step without a boundary](./audits/open_audits/AUD-0045-compiler-messages-core-redundancy.md#aud-0045-f06-two-private-forwarders-add-a-navigation-step-without-a-boundary)
-  - `Redundancy` | `frontend.compiler_messages.core`
 - [AUD-0045-F07: Report memory metrics restate every store metric field by field](./audits/open_audits/AUD-0045-compiler-messages-core-redundancy.md#aud-0045-f07-report-memory-metrics-restate-every-store-metric-field-by-field)
   - `Redundancy` | `frontend.compiler_messages.core`
 
