@@ -7806,6 +7806,27 @@ contract = "language.templates.stored_named_insert_acceptance"
 role = "boundary"
 
 [[case]]
+id = "template_stored_insert_collection_runtime_rejected"
+path = "template_stored_insert_collection_runtime_rejected"
+tags = ["integration", "templates", "slots", "collections", "const-folding", "diagnostics"]
+contract = "language.templates.stored_insert_collection_stays_compile_time"
+role = "primary"
+
+[[case]]
+id = "template_stored_insert_collection_projection_rejected"
+path = "template_stored_insert_collection_projection_rejected"
+tags = ["integration", "templates", "slots", "collections", "modules", "diagnostics"]
+contract = "language.templates.stored_insert_collection_stays_compile_time"
+role = "boundary"
+
+[[case]]
+id = "template_stored_insert_collection_const_shape_success"
+path = "template_stored_insert_collection_const_shape_success"
+tags = ["integration", "templates", "slots", "collections", "const-folding"]
+contract = "language.templates.stored_insert_collection_stays_compile_time"
+role = "boundary"
+
+[[case]]
 id = "template_stored_insert_project_dependency_namespace_rejected"
 path = "template_stored_insert_project_dependency_namespace_rejected"
 tags = ["integration", "templates", "diagnostics", "facade", "configuration"]

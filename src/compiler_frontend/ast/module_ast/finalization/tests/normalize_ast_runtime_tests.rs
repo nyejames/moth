@@ -1265,7 +1265,7 @@ fn static_true_assertion_discards_normalized_runtime_template_message_after_vali
     let mut constants = ConstValueStore::default();
     let mut type_environment = TypeEnvironment::new();
     let option_string_type_id = type_environment.intern_option(builtin_type_ids::STRING);
-    let _path_fork = PathInternerFork::empty();
+    let path_fork = PathInternerFork::empty();
     let template_ir_store = Rc::new(RefCell::new(TemplateIrStore::new()));
     let template = registered_runtime_template(
         string_table.intern("inactive: "),
@@ -1311,8 +1311,13 @@ fn static_true_assertion_discards_normalized_runtime_template_message_after_vali
     // The production finalizer calls this cleanup immediately after its authoritative type/TIR
     // validation pass. This unit test exercises the same post-validation boundary directly.
     let mut nodes = vec![node];
-    discard_nonexecutable_template_artifacts(&mut nodes, &mut expressions, &mut constants)
-        .expect("normalized inactive assertion messages should discard successfully");
+    discard_nonexecutable_template_artifacts(
+        &mut nodes,
+        &mut expressions,
+        &mut constants,
+        &path_fork,
+    )
+    .expect("normalized inactive assertion messages should discard successfully");
 
     let NodeKind::Assert { message, .. } = nodes[0].kind else {
         panic!("expected the test node to remain an assertion");

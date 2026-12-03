@@ -35,11 +35,13 @@ fn check_deep_chain(discard: bool) {
                 expression_results: Vec::new(),
             };
             if discard {
+                let paths = PathInternerFork::empty();
+                let mut scratch = ArtifactDiscardScratch::new(context.const_values, &paths);
                 discard_nonexecutable_template_artifacts_in_expression(
                     &mut root,
                     context.expression_builder,
                     context.const_values,
-                    &mut ArtifactDiscardScratch::default(),
+                    &mut scratch,
                 )
                 .expect("discard messages");
             } else {

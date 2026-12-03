@@ -10,7 +10,7 @@ use super::template_helpers::{
 };
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration, LoopBindings, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringValue, ConstValuePayload, ConstValueStore, ConstValueStoreError,
+    ConstStringValue, ConstValueId, ConstValuePayload, ConstValueStore, ConstValueStoreError,
 };
 use crate::compiler_frontend::ast::expressions::assertion_message_effects::{
     assert_message_escape_diagnostic, assertion_condition_is_statically_true,
@@ -21,7 +21,8 @@ use crate::compiler_frontend::ast::expressions::expression_rewrite::{
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, CompletedOperation, ExprId, ExpressionConstructionFailure,
-    ExpressionOperationView, OccurrenceFacts, OwnedCompletedExpressionInput, PlaceProjectionView,
+    ExpressionOperationView, ExpressionView, OccurrenceFacts, OwnedCompletedExpressionInput,
+    PlaceProjectionView,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::expressions::failure_classification::collect_expression_failure_facts;
@@ -29,6 +30,7 @@ use crate::compiler_frontend::ast::expressions::failure_facts::ImplicitFailureSo
 use crate::compiler_frontend::ast::module_ast::environment::ResolvedPublicTypeRootKind;
 use crate::compiler_frontend::ast::module_ast::scope_context::ReceiverMethodEntry;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
+use crate::compiler_frontend::ast::statements::match_patterns::{MatchPattern, PatternValueKind};
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::{
@@ -52,7 +54,8 @@ use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
-use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::value_mode::ValueMode;
@@ -732,10 +735,85 @@ fn normalize_loop_bindings(
     Ok(())
 }
 
-#[derive(Default)]
-struct ArtifactDiscardScratch {
+struct ArtifactDiscardScratch<'a> {
+    path_fork: &'a PathInternerFork,
+    stored_insert_artifacts: FxHashSet<ConstValueId>,
     pending: Vec<ArtifactDiscardFrame>,
     results: Vec<(ExprId, ExprId)>,
+}
+
+impl<'a> ArtifactDiscardScratch<'a> {
+    fn new(constants: &ConstValueStore, path_fork: &'a PathInternerFork) -> Self {
+        Self {
+            path_fork,
+            stored_insert_artifacts: constants.stored_insert_artifacts(),
+            pending: Vec::new(),
+            results: Vec::new(),
+        }
+    }
+
+    /// A surviving folded read needs ordinary values. An exact const-record selection consumes
+    /// the field without materialising its record, so the caller can skip traversing its base.
+    fn validate_folded_read(
+        &self,
+        expression: ExpressionView<'_>,
+        constants: &ConstValueStore,
+    ) -> Result<bool, TemplateNormalizationError> {
+        if self.stored_insert_artifacts.is_empty() {
+            return Ok(false);
+        }
+        let operation = expression.operation();
+        let value = match operation {
+            ExpressionOperationView::Constant(id) => Some(id),
+            ExpressionOperationView::Reference(path) => constants.value_for_path(&path),
+            ExpressionOperationView::Copy(place) => {
+                let root = constants.value_for_path(&place.metadata().root);
+                root.filter(|&id| {
+                    place.projections().next().is_none()
+                        || constants.metadata(id).is_some_and(|metadata| {
+                            metadata.const_record_state != ConstRecordState::ConstRecord
+                        })
+                })
+            }
+            ExpressionOperationView::FieldAccess { .. } => {
+                constants.selected_const_record_field(expression, self.path_fork)
+            }
+            _ => None,
+        };
+        if let Some(value) = value {
+            validate_executable_constant(value, expression.span(), &self.stored_insert_artifacts)?;
+        }
+        Ok(value.is_some() && matches!(operation, ExpressionOperationView::FieldAccess { .. }))
+    }
+}
+
+fn validate_executable_constant(
+    value: ConstValueId,
+    span: Option<SourceSpan>,
+    artifacts: &FxHashSet<ConstValueId>,
+) -> Result<(), TemplateNormalizationError> {
+    if artifacts.contains(&value) {
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::HelperOutsideWrapperSlot,
+            span,
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn validate_executable_pattern(
+    pattern: &MatchPattern,
+    artifacts: &FxHashSet<ConstValueId>,
+) -> Result<(), TemplateNormalizationError> {
+    if let MatchPattern::Literal(value)
+    | MatchPattern::OptionValue { value, .. }
+    | MatchPattern::Relational { value, .. } = pattern
+        && let PatternValueKind::Constant(id) = value.kind
+    {
+        validate_executable_constant(id, value.span, artifacts)?;
+    }
+    Ok(())
 }
 
 enum ArtifactDiscardFrame {
@@ -753,12 +831,20 @@ fn is_stored_insert_declaration(declaration: &Declaration, constants: &ConstValu
         .is_some_and(|value| constants.is_slot_insert_template(value))
 }
 
-fn retain_executable_nodes(nodes: &mut Vec<AstNode>, constants: &ConstValueStore) {
+fn retain_executable_nodes(
+    nodes: &mut Vec<AstNode>,
+    constants: &ConstValueStore,
+    stored_insert_artifacts: &FxHashSet<ConstValueId>,
+) {
+    if stored_insert_artifacts.is_empty() {
+        return;
+    }
     nodes.retain(|node| {
         !matches!(
             &node.kind,
             NodeKind::VariableDeclaration(declaration)
-                if is_stored_insert_declaration(declaration, constants)
+                if constants.value_for_path(&declaration.id)
+                    .is_some_and(|value| stored_insert_artifacts.contains(&value))
         )
     });
 }
@@ -766,8 +852,9 @@ fn retain_executable_nodes(nodes: &mut Vec<AstNode>, constants: &ConstValueStore
 /// Discards compile-time-only declarations and inactive assertion messages after validation.
 ///
 /// Stored inserts have already contributed to slot routing and remain in the constant store.
-/// They keep their authored nodes until static selection and type validation finish. An inactive
-/// assertion message is replaced with the canonical typed `none` expression.
+/// They and their containing constants keep their authored nodes until static selection and type
+/// validation finish. The executable tree then rejects any surviving runtime read of them. An
+/// inactive assertion message is replaced with the canonical typed `none` expression.
 /// WHY: normalized authored messages must remain visible to the authoritative finalized-TIR and
 ///       TypeId validation pass. This AST-owned cleanup runs after that pass and before const
 ///       facts, HIR, generated requests, link facts, target facts, or backend work can observe
@@ -776,8 +863,9 @@ pub(super) fn discard_nonexecutable_template_artifacts(
     ast: &mut Vec<AstNode>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
+    path_fork: &PathInternerFork,
 ) -> Result<(), TemplateNormalizationError> {
-    let mut scratch = ArtifactDiscardScratch::default();
+    let mut scratch = ArtifactDiscardScratch::new(const_values, path_fork);
     discard_nonexecutable_template_artifacts_in_nodes(
         ast,
         expression_builder,
@@ -790,11 +878,20 @@ fn discard_nonexecutable_template_artifacts_in_nodes(
     ast: &mut Vec<AstNode>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
-    scratch: &mut ArtifactDiscardScratch,
+    scratch: &mut ArtifactDiscardScratch<'_>,
 ) -> Result<(), TemplateNormalizationError> {
-    retain_executable_nodes(ast, const_values);
+    retain_executable_nodes(ast, const_values, &scratch.stored_insert_artifacts);
     for node in ast {
-        discard_statement_artifacts(node, expression_builder, const_values)?;
+        discard_statement_artifacts(
+            node,
+            expression_builder,
+            const_values,
+            &scratch.stored_insert_artifacts,
+        )?;
+        if matches!(node.kind, NodeKind::StructDefinition(..)) {
+            // Field defaults are instantiated at construction; the declaration is not a read.
+            continue;
+        }
         let mut result = Ok(());
         node.visit_expression_ids_mut(&mut |expression| {
             if result.is_ok() {
@@ -846,6 +943,7 @@ fn discard_statement_artifacts(
     node: &mut AstNode,
     expressions: &mut AstExpressionBuilder,
     constants: &mut ConstValueStore,
+    stored_insert_artifacts: &FxHashSet<ConstValueId>,
 ) -> Result<(), TemplateNormalizationError> {
     if let NodeKind::Assert { condition, message } = &mut node.kind
         && assertion_condition_is_statically_true(expressions.view(*condition)?, constants)
@@ -853,9 +951,9 @@ fn discard_statement_artifacts(
         replace_inactive_assertion_message(message, expressions, constants)?;
     }
     let mut visit_body = |body: &mut Vec<AstNode>| -> Result<(), TemplateNormalizationError> {
-        retain_executable_nodes(body, constants);
+        retain_executable_nodes(body, constants, stored_insert_artifacts);
         for node in body {
-            discard_statement_artifacts(node, expressions, constants)?;
+            discard_statement_artifacts(node, expressions, constants, stored_insert_artifacts)?;
         }
         Ok(())
     };
@@ -874,6 +972,7 @@ fn discard_statement_artifacts(
         }
         NodeKind::Match { arms, default, .. } => {
             for arm in arms {
+                validate_executable_pattern(&arm.pattern, stored_insert_artifacts)?;
                 visit_body(&mut arm.body)?;
             }
             if let Some(body) = default {
@@ -889,16 +988,18 @@ fn discard_nonexecutable_template_artifacts_in_expression(
     expression: &mut ExprId,
     expressions: &mut AstExpressionBuilder,
     constants: &mut ConstValueStore,
-    scratch: &mut ArtifactDiscardScratch,
+    scratch: &mut ArtifactDiscardScratch<'_>,
 ) -> Result<(), TemplateNormalizationError> {
     // Value-body walks reuse scratch without consuming the enclosing expression's prefix.
     let pending_base = scratch.pending.len();
     let root = expressions.view(*expression)?;
     match root.operation() {
         ExpressionOperationView::Constant(_) | ExpressionOperationView::Reference(_) => {
+            scratch.validate_folded_read(root, constants)?;
             return Ok(());
         }
         ExpressionOperationView::Copy(_) => {
+            scratch.validate_folded_read(root, constants)?;
             root.visit_children(|child| {
                 scratch
                     .pending
@@ -926,7 +1027,12 @@ fn discard_nonexecutable_template_artifacts_in_expression(
             .expect("active scratch suffix is non-empty");
         match frame {
             ArtifactDiscardFrame::Visit(original) => {
-                let needs_block_visit = match expressions.view(original)?.operation() {
+                let view = expressions.view(original)?;
+                if scratch.validate_folded_read(view, constants)? {
+                    scratch.results.push((original, original));
+                    continue;
+                }
+                let needs_block_visit = match view.operation() {
                     ExpressionOperationView::Constant(_)
                     | ExpressionOperationView::Reference(_) => {
                         scratch.results.push((original, original));
@@ -986,13 +1092,18 @@ fn discard_nonexecutable_template_artifacts_in_block(
     expression: &mut ExprId,
     expressions: &mut AstExpressionBuilder,
     constants: &mut ConstValueStore,
-    scratch: &mut ArtifactDiscardScratch,
+    scratch: &mut ArtifactDiscardScratch<'_>,
 ) -> Result<(), TemplateNormalizationError> {
     let block = match expressions.view(*expression)?.operation() {
         ExpressionOperationView::ValueBlock(block) => Some(block.clone()),
         _ => None,
     };
     if let Some(mut block) = block {
+        if let ValueBlock::Match(value) = &block {
+            for arm in &value.arms {
+                validate_executable_pattern(&arm.pattern, &scratch.stored_insert_artifacts)?;
+            }
+        }
         let mut old_ids = Vec::new();
         block.visit_expression_ids(&mut |id| old_ids.push(id));
         let mut old_places = Vec::new();

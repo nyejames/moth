@@ -1,0 +1,7 @@
+@settings defaults
+
+count_items || -> I32:
+    return defaults.items.length()
+;
+
+~[:[count_items()]]

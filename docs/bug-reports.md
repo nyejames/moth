@@ -24,13 +24,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Where: the discard pass in `src/compiler_frontend/ast/module_ast/finalization/normalize_ast.rs` visits each value-block body and then walks the expression children, which include the body expressions again.
 - Investigate: measure nested value blocks and give body expressions one traversal while preserving statement pruning, expression replacement and place indices.
 
-### Constant collections of stored inserts reach HIR
-
-- Found: runtime template helper escape fix final integration audit, 2026-11. Confirmed by a source probe on the candidate and reported identical on checkpoint `df60b63ac`.
-- Where: runtime reads of constant collection elements, outside the stored-helper checks in `src/compiler_frontend/ast/field_access/`.
-- Observed: `items #= {[$in style: red], [$in style: blue]}` with `loop items |item|: ~out = item` in a runtime function fails with `MOTH-INFRA-0001` "Template constant reached HIR constant expression lowering before AST materialized it".
-- Investigate: classify a collection whose elements are stored `$in` helpers when it is read as a runtime value and report `MOTH-SYNTAX-0022` at the read.
-
 ### Borrow diagnostic names an internal HIR temporary
 
 - Found: runtime template helper escape fix final integration audit, 2026-11. Confirmed by a source probe.
