@@ -139,13 +139,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: `helpers/utils.moth` declares `insert #= [$in style: [: red]]`, `helpers/@mod.moth` exports `@utils insert` and `@entry.moth` uses `@helpers insert` as `render |value String = insert| -> String`. The compiler reports one MOTH-SYNTAX-0022 on the `insert` reference in the default at `@entry.moth:3:24`. It does not point to the authored `$in` at `helpers/utils.moth:2:5`.
 - Investigate: carry diagnostic provenance for the donor `$in` site on public const templates, separate from semantic equality and fingerprints. Attach it as a related label and keep the primary at the invalid use site. The fallback to the use-site span is correct when no authored site is available.
 
-### Retained stale paths can make the next output manifest invalid
-
-- Found: output-publication Correctness audit, 2026-11, at `d6b323082777e73663c8eacd6e03852f97d7e769`. Confirmed by a concrete source trace; the filesystem regression has not been executed.
-- Where: `src/build_system/output/manifest.rs`: `remove_manifest_tracked_stale_artifacts`, `finalize_output_cleanup`, `write_build_manifest` and `parse_manifest_paths`. The current output batch is checked by portable identity in `writer.rs`, but finalisation combines managed and retained paths using native `PathBuf` equality. The reader rejects duplicate ASCII-case-folded output identities.
-- Observed by trace: on a case-sensitive filesystem, start with a valid HTML dev manifest owning `page.html`. Replace that file with a directory (a stale non-regular node the cleanup must retain), then publish managed files `PAGE.html` and `removed.html` under the same owner. The new destinations are valid and distinct. The old directory is not a current managed path, so cleanup retains `page.html`. Finalisation extends the current path set with it and writes both case spellings, which the next read classifies as `RecoverableWithOwner(InvalidMetadata)`. A third build dropping `removed.html` cannot perform normal stale cleanup and loses that file's tracking when it rewrites the manifest. This violates the build output ownership and portable manifest identity invariant. Existing `failed_stale_deletion_remains_owned_in_next_manifest` and `case_variant_manifest_paths_enter_recoverable_mode_with_owner` in `src/build_system/tests/build_cleanup_tests.rs` test the two sides separately.
-- Investigate: reproduce through the existing writer/cleanup harness on a case-sensitive temporary filesystem, including the third build. Establish the ownership policy for a retained native path whose portable identity conflicts with a new managed path, then enforce it before publishing a self-invalidating manifest. Do not delete a directory, guess that case variants are the same native file or silently drop a retained ownership record. A demonstrated pre-publication rejection or a valid ownership-preserving manifest representation would disprove the faulty trace; current batch-only collision checks do neither. Preserve normal case-only renames where the stale file is successfully removed, foreign-owner rejection and non-regular-node retention.
-
 ### JS runtime Error location and trace metadata is never populated
 
 - Found: 2026-12 audit sweep (AUD-0031 lead, confirmed by its verifier). Static trace; not executed.
@@ -166,13 +159,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Where: the structured-lowering pattern allow-list in `src/backends/js/js_function.rs:724-733`; `lower_match_arm_condition` in `src/backends/js/js_statement.rs:1285-1288`.
 - Observed: `HirPattern::Relational` is supported by `lower_match_arm_condition` but absent from the allow-list, so those matches always take the dispatcher. Separately, an `OptionValue` arm whose scrutinee is not an option type uses `.unwrap_or(value_type)` instead of treating the state as a broken invariant.
 - Investigate: check whether the omission is intentional, and whether HIR validation guarantees an option scrutinee (then use `compiler_bug!`).
-
-### HTML builder output collisions are compared by exact path
-
-- Found: 2026-12 audit sweep (AUD-0037 lead). Unverified.
-- Where: `build_backend` in `src/projects/html_project/html_project_builder.rs:203` and `:308-327`; `reserve_identity` in `src/projects/html_project/resource_output_plan.rs:234-236`.
-- Observed: duplicate page and artefact detection uses an exact `PathBuf` map, while resource conflicts use the case- and separator-insensitive `OutputPathIdentity`. `reserve_identity` lets colliding builder paths through with `or_insert`.
-- Investigate: whether the output writer or manifest rejects case-colliding builder outputs. If not, reproduce with nested `About/` and `about/` modules. Related: [Retained stale paths can make the next output manifest invalid](#retained-stale-paths-can-make-the-next-output-manifest-invalid).
 
 ### The project record schema preserves unknown fields
 
