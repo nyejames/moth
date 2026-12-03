@@ -176,8 +176,6 @@ None.
 
 - [AUD-0046-F01: Long fully qualified paths in signatures whose types are already imported](./audits/open_audits/AUD-0046-compiler-messages-core-style.md#aud-0046-f01-long-fully-qualified-paths-in-signatures-whose-types-are-already-imported)
   - `Style` | `frontend.compiler_messages.core`
-- [AUD-0046-F02: Path-table pairing check lives in the infrastructure-failure module, away from its only caller](./audits/open_audits/AUD-0046-compiler-messages-core-style.md#aud-0046-f02-path-table-pairing-check-lives-in-the-infrastructure-failure-module-away-from-its-only-caller)
-  - `Style` | `frontend.compiler_messages.core`
 - [AUD-0046-F06: `CompilerStage` lint suppression gives the wrong reason and is broader than needed](./audits/open_audits/AUD-0046-compiler-messages-core-style.md#aud-0046-f06-compilerstage-lint-suppression-gives-the-wrong-reason-and-is-broader-than-needed)
   - `Style` | `frontend.compiler_messages.core`
 

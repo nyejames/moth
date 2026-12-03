@@ -80,7 +80,7 @@ None.
 
 ### AUD-0046-F02: Path-table pairing check lives in the infrastructure-failure module, away from its only caller
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Style`
 - Verification: confirmed (2026-12, independent verifier) - unpaired_path_table_component_index (compiler_errors.rs:112-147) is the only PathTable/StringTable code in a module documented as infrastructure-failure aggregation, and its sole caller is the single-use validate_path_table_pairing in prepared_batch.rs:59-79.
 
@@ -117,6 +117,10 @@ Targeted `cargo check` and the pairing tests in `diagnostics/tests/boundary_conv
 #### Linked findings
 
 None.
+
+#### Resolution 2026-12-03
+
+Prepared-batch capture now owns the path-table pairing check. The required-path and ancestor pass still precedes the ascending table scan. It preserves the first failure index, DiagnosticReporting stage and exact message. All 26 boundary-conversion tests passed.
 
 ### AUD-0046-F03: `draft.rs` carries an in-file test module
 

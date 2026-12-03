@@ -19,8 +19,6 @@
 
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::report::DiagnosticReportSet;
-use crate::compiler_frontend::symbols::path_interner::{PathId, PathTable};
-use crate::compiler_frontend::symbols::string_interning::StringTable;
 use std::path::Path;
 
 // -------------------------
@@ -107,43 +105,6 @@ impl From<InfrastructureFailure> for Box<InfrastructureErrors> {
     fn from(error: InfrastructureFailure) -> Self {
         Box::new(InfrastructureErrors::new(error))
     }
-}
-
-/// Find the first defect that makes retaining a path table unsafe.
-///
-/// This checks required payload paths, their ancestors, and every non-root node that a retained
-/// table remaps. Foreign domains are handled by the provider/materialisation boundary, which
-/// retains each table with its frozen string table and rebases by spelling.
-pub(crate) fn unpaired_path_table_component_index(
-    path_table: &PathTable,
-    string_table: &StringTable,
-    required_paths: &[PathId],
-) -> Option<usize> {
-    let unpaired_path = required_paths
-        .iter()
-        .copied()
-        .flat_map(|path| {
-            std::iter::successors(Some(path), |&current| path_table.try_parent(current))
-        })
-        .find(|&path| {
-            path != PathId::ROOT
-                && path_table
-                    .try_component(path)
-                    .is_none_or(|component| string_table.try_resolve(component).is_none())
-        })
-        .map(PathId::index);
-    if unpaired_path.is_some() {
-        return unpaired_path;
-    }
-
-    (1..path_table.len()).find_map(|index| {
-        let path = PathId::try_from_index(index)?;
-        let component = path_table.try_component(path)?;
-        string_table
-            .try_resolve(component)
-            .is_none()
-            .then_some(index)
-    })
 }
 
 /// The rendered classification for an infrastructure failure.
