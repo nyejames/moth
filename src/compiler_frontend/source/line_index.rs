@@ -41,7 +41,6 @@ impl<'a> LineIndex<'a> {
         Self { text, line_starts }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn line_count(self) -> u32 {
         self.line_starts.len() as u32
     }

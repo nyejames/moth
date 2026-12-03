@@ -84,8 +84,7 @@ pub struct ExtendedSpanTable {
 /// Borrowed view of extended entries used to resolve spans without freezing a live builder.
 ///
 /// A resolver is either bare, for the source-local [`LocalSpan`] work of the source that owns the
-/// entries, or qualified through [`Self::for_source`], required by every global [`SourceSpan`]
-/// operation.
+/// entries, or source-qualified for test operations on global [`SourceSpan`] values.
 #[derive(Clone, Copy, Debug)]
 pub struct ExtendedSpanResolver<'a> {
     /// A live builder and a frozen table both present their entries here. Absent means the
@@ -437,9 +436,7 @@ impl SourceSpan {
     /// Panics when the resolver claims a different source or claims none: a global span may
     /// never resolve through another source's extended table, because that reads a row of
     /// foreign source bytes.
-    // Test-only API retained for source/tests/span_tests.rs and frontend test modules; production
-    // consumers use `byte_range`.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn resolve_with(self, resolver: ExtendedSpanResolver<'_>) -> ResolvedByteRange {
         self.reject_foreign_resolver(resolver);
         self.local.resolve_with(resolver)
@@ -565,6 +562,7 @@ impl SourceSpan {
     /// WHY: the span's local indexes were encoded against its own source's table; a foreign or
     /// unqualified resolver would return a row of different source bytes. This is a compiler
     /// invariant failure, not a recoverable condition.
+    #[cfg(test)]
     fn reject_foreign_resolver(self, resolver: ExtendedSpanResolver<'_>) {
         match resolver.source_identity {
             Some(identity) if identity == self.source => {}
@@ -693,6 +691,7 @@ impl<'a> ExtendedSpanResolver<'a> {
     /// WHY: a global [`SourceSpan`] names its source, so the resolver that serves it must claim
     /// the same one. Qualification turns the wrong-source pairing into a deterministic compiler
     /// invariant failure at the operation instead of a silent wrong-row read.
+    #[cfg(test)]
     pub fn for_source(self, source: SourceId) -> Self {
         Self {
             source_identity: Some(source),

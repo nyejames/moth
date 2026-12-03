@@ -181,13 +181,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed by trace: both callers reduce an uninstalled declaring handle to an absent context, then use the requester's source database. The requester's compact IDs cannot identify the donor's source. A live database can also own a source slot before its extended rows are available.
 - Investigate: supply the exact declaring source resolver and its extended span tables when HIR and constraint checks consume them. Add a cold cross-package control with donor-authored extended spans. The loaded-donor regression proves the resolver honours an owner once supplied.
 
-### Test-only source helpers are kept alive with lint suppressions
-
-- Found: 2026-12 audit sweep (AUD-0049 lead).
-- Where: `LineIndex::line_count` (`src/compiler_frontend/source/line_index.rs:44`) and `SourceSpan::resolve_with` with `ExtendedSpanResolver::for_source` (`src/compiler_frontend/source/span.rs:442-445`).
-- Observed: these are used only by tests but are kept under unexplained `#[allow(dead_code)]` or `pub` rather than `#[cfg(test)]`.
-- Investigate: apply the style guide's `Warnings and lints` rule.
-
 ### Type display snapshots can render a raw `TypeId(N)`
 
 - Found: 2026-12 audit sweep (AUD-0045 and AUD-0047 leads). Unverified.
