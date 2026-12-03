@@ -576,11 +576,10 @@ impl SourceTreeIndex {
     /// `.mtf` and `.md`) and every explicit
     /// provider-owned file whose extension is registered with the external provider registry but is
     /// not a compiler `SourceFileKind`. Unknown extensions never enter owned source sets. After
-    /// deterministic `ModuleIdentityTable` construction, each recognized candidate is classified
-    /// under its nearest containing normal or support root into the central [`SourceRecord`]
-    /// table. Recognized candidates with no enclosing
-    /// module root remain explicit unrooted [`SourceRecord`]s rather than being silently
-    /// discarded. Sorted rows are handed to the boundary's compiler-facing registration index.
+    /// deterministic `ModuleIdentityTable` construction, each recognized candidate belongs to
+    /// the nearest containing directory with any module root, including an entry-only root.
+    /// Candidates with no enclosing module remain explicit unrooted [`SourceRecord`]s.
+    /// Sorted rows go to the boundary's compiler-facing registration index.
     ///
     /// WHY the context carries a config source: bootstrap registers the physical config source
     /// before discovery. Passing that source lets the traversal exclude its canonical target from
@@ -1407,8 +1406,9 @@ impl SourceTreeIndex {
 
     /// The source-row handles owned by one canonical module, indexed by `ModuleId`.
     ///
-    /// Every recognized compiler source or provider-owned file whose nearest containing normal or
-    /// support root is this module appears in portable module-relative source order.
+    /// Every recognized compiler source or provider-owned file whose nearest rooted directory
+    /// is this module appears in portable module-relative source order, including for
+    /// entry-only modules.
     pub(crate) fn owned_source_indices(&self, module_id: ModuleId) -> &[SourceRecordIndex] {
         &self.owned_source_indices[module_id.index()]
     }
@@ -2035,15 +2035,10 @@ fn entry_root_relative_logical_path(
 /// Classify every recognized candidate discovered during traversal and assign its portable logical
 /// identity and explicit ownership, ready for deterministic `SourceId` assignment.
 ///
-/// WHAT: classifies every recognized candidate under its nearest containing normal or support
-/// root by walking parent directories through the identity table. A nested module root and all
-/// files beneath it transfer to the nested module because the nearest-module walk finds it
-/// first. Unrooted internal subdirectories stay owned by their nearest ancestor module. The
-/// Recognized candidates with no enclosing module root become explicit deterministic unrooted
-/// classified sources.
-/// WHY: one authoritative classification is the single input for source ownership. Each
-/// classified source carries its portable logical identity and explicit ownership.
-/// Source ordering uses the stable identity's explicit ordering.
+/// Walk parent directories through the module identity table. A directory with any module
+/// root can own sources, including an entry-only directory. A nested root owns the sources
+/// closest to it, and candidates with no enclosing root remain unrooted. The resulting stable
+/// logical identities determine source order.
 fn classify_owned_sources(
     module_identities: &ModuleIdentityTable,
     recognized_candidates: Vec<DiscoveredSourceCandidate>,
@@ -2284,9 +2279,9 @@ impl EligibleDirectoryEntry {
 
 /// Classify one immediate or recursive directory entry for the synthetic namespace inventory.
 ///
-/// WHAT: applies the same listed-type, alias and skip-policy rules as the bounded single-file
-/// scan and returns the entry's authored path, UTF-8 file name and directory identity when the
-/// entry is a directory.
+/// WHAT: applies the listed-type, alias and skip-policy rules that `discover_for_boundary`
+/// uses for directory traversal. Returns the entry's authored path and UTF-8 file name,
+/// plus its directory identity when applicable.
 /// WHY: the top-level key scan and the reserved-directory source inspection must agree on which
 /// entries can become importable synthetic namespace claims. Registered-prefix probing also needs
 /// the canonical destination so it reaches the outcome directory compilation reaches after

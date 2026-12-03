@@ -1,7 +1,8 @@
-//! Raw file I/O for Moth source files.
+//! Source reads, selected-source caching and read-failure classification.
 //!
-//! Reads source file content from disk. Read failures stay typed until a registered source
-//! supplies the logical path that a path-named diagnostic needs.
+//! [`SelectedSourceTextMap`] keeps selected text until the source database can retain it. Read
+//! failures stay typed until registration supplies the logical path for the diagnostic.
+//! Shipped package reads can identify failures caused by an incomplete installation.
 
 use super::source_discovery_error::SourceDiscoveryError;
 use crate::builder_surface::definition::damaged_package_set_report;

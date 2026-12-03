@@ -1,14 +1,18 @@
 //! Stage 0 source traversal, owned-input preparation and shared structural-provider resolution.
 //!
-//! Given an entry `.moth` file, the synthetic path walks its dependency clauses transitively to
-//! build the consumer-owned source set and retained package-provider edges. Package source stays
-//! in its independent Stage 0 boundary. Directory projects prepare
-//! owned `SourceId`s through the direct-input helper in this module. Both paths assemble
-//! `PreparedSourceInput` values for downstream compilation stages.
-//! Stage 0 returns move-only typed failures in `SourceDiscoveryError`: a `DiagnosticDraft`, a
-//! producer-captured `PreparedFailure` (including provider imports), a finalized form pairing a
-//! `PreparedFailure` with its `SourceDatabase` and an `InfrastructureFailure`. The
-//! `source_discovery_error` module owns the reporting rules.
+//! Both discovery lanes assemble `PreparedSourceInput` values for the compiler. Package sources
+//! stay in their own Stage 0 boundaries.
+//!
+//! - `discovery_traversal` walks the synthetic single-file source closure. Indexed discovery
+//!   also calls its structural provider entry point.
+//! - `discovery_finalization` registers the completed synthetic closure and publishes its source
+//!   owner. `discovery_identity_rebind` rebases retained facts to the final source identities,
+//!   and `discovery_missing_source_load` reads content sources absent from the traversal cache.
+//! - `discovery_owned_source` prepares indexed sources in project and package boundaries.
+//! - `discovery_provider_imports` resolves provider-backed imports in both lanes, and
+//!   `provider_sources` stages or registers the provider-owned source for each lane.
+//!
+//! [`SourceDiscoveryError`] owns the discovery failure handoff.
 
 use crate::builder_surface::external_import_providers::cache::ExternalImportCacheKey;
 use crate::builder_surface::external_import_providers::cache::ExternalImportProviderCache;
@@ -91,10 +95,7 @@ pub(super) use discovery_traversal::{ReachableTraversalOutcome, discover_reachab
 pub(super) use provider_sources::PROVIDER_SOURCE_ID_BASE;
 pub(crate) use provider_sources::{BoundaryProviderSources, ProviderOwnedSourceStaging};
 
-/// Minimum cache-miss count before Stage 0 uses Rayon for raw source loading.
-///
-/// The threshold keeps tiny projects and mostly-cached modules on the cheaper serial path while
-/// still letting markdown-heavy modules overlap independent filesystem reads.
+/// Minimum batch of uncached content sources loaded with Rayon in synthetic single-file discovery.
 pub(super) const STAGE0_PARALLEL_SOURCE_LOAD_MIN_FILES: usize = 8;
 
 /// Mutable external-import state shared across Stage 0 reachable-file discovery.

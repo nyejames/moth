@@ -1,15 +1,7 @@
 //! Error boundary for Stage 0 source discovery.
 //!
-//! Source discovery can fail in two different ways:
-//! - source-level diagnostics from tokenizing/dependency-clause parsing,
-//! - filesystem or tooling failures before a stable source representation exists.
-//!
-//! Keeping those paths distinct prevents Stage 0 from downgrading typed diagnostics into a lossy
-//! syntax bucket while still allowing real file errors to stay on `InfrastructureFailure`.
-//!
-//! Finalized failures additionally preserve the finished [`SourceDatabase`] beside the typed
-//! [`PreparedFailure`]. The final boundary appends that failure with its source owner directly to the
-//! accumulator and freezes the report once.
+//! [`SourceDiscoveryError`] preserves the producer's typed failure and any finished source
+//! owner. The final boundary uses that owner when it freezes source diagnostics.
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -53,17 +45,16 @@ impl FinalizedDiscoveryFailure {
 }
 
 /// Stage 0 source discovery failure, classified by how its boundary must report it.
-///
-/// WHAT: a typed diagnostic draft, a premerge failure captured by its producer, a finalized
-///       discovery owner, or an infrastructure failure.
-/// WHY: each variant has one reporting path, so a typed diagnostic is never downgraded into
-///      infrastructure.
 #[derive(Debug)]
 pub(crate) enum SourceDiscoveryError {
+    /// A source diagnostic draft that still needs the caller's identity tables.
     Diagnostic(DiagnosticDraft),
-    /// Diagnostics captured by their producer, including external import providers.
+    /// A prepared failure without a finished source database. This covers provider failures
+    /// and failures to finish discovery's source owner.
     Premerge(PreparedFailure),
+    /// A prepared failure paired with its source database after span-table assembly.
     Finalized(Box<FinalizedDiscoveryFailure>),
+    /// An infrastructure cause carried independently of a finished source owner.
     Infrastructure(InfrastructureFailure),
 }
 

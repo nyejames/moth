@@ -8,6 +8,7 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 ## Closed reports
 
+- [AUD-0044: Stage 0 source discovery comments](./audits/closed_audits/AUD-0044-stage0-discovery-comments.md)
 - [AUD-0049: Source database performance](./audits/closed_audits/AUD-0049-source-database-performance.md)
 - [AUD-0050: Source database comments](./audits/closed_audits/AUD-0050-source-database-comments.md)
 - [AUD-0032: JS runtime helper comments](./audits/closed_audits/AUD-0032-js-runtime-comments.md)
@@ -44,6 +45,8 @@ Historical formal audit resolutions and the index of reports with no outstanding
 - [AUD-0023: Numeric proof side-table performance](./audits/closed_audits/AUD-0023-numeric-proofs-performance.md)
 
 ## Resolution records
+
+- AUD-0044 F01–F07 closed after Stage 0 ownership, traversal and failure comments were corrected. Independent review and exact noncomment comparison passed.
 
 - AUD-0049 closed after ordered registration and insertion stopped allocating unused portable sort keys. UTF-8 preflight, sorted order and native tie-breaking still have their original owners. Source and Stage 0 tests passed. No measured speedup is claimed.
 

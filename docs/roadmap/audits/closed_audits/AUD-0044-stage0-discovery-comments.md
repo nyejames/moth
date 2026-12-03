@@ -55,7 +55,7 @@ Context read to verify claims, not audited:
 
 ### AUD-0044-F01: Source-ownership comments say only normal or support roots own sources, but entry-only modules own them too
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - module records are pushed for any present root including entry-only (`source_tree_index.rs:1094-1121`) and ownership uses the nearest record, so the three "normal or support root" comments are false, and the dangling "The" at `:2041` is present.
 
@@ -102,7 +102,7 @@ None.
 
 ### AUD-0044-F02: The parallel missing-source threshold comments describe project and module workloads that only the synthetic single-file lane reaches
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `load_missing_sources` has one production caller (`discovery_finalization.rs:484`), reached only from the synthetic traversal, while the threshold comments speak of projects and modules.
 
@@ -144,7 +144,7 @@ AUD-0043-F06 (same loader, structural duplication).
 
 ### AUD-0044-F03: `SourcePackageBoundaryIndexes` says each `SourceTreeIndex` owns dense `SourceId`s, which the index explicitly does not
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `source_package_discovery.rs:40-42` says each index owns dense `SourceId`s, contradicting `SourceRecordIndex`'s own doc (`source_tree_index.rs:270-273`).
 
@@ -186,7 +186,7 @@ None.
 
 ### AUD-0044-F04: The discovery module map omits seven child files and still calls `source_loading` "raw file I/O"
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `source_discovery.rs` mounts seven `#[path]` children that neither its header nor `mod.rs` names, and both `mod.rs:23` and the `source_loading.rs` header still say only "raw file I/O".
 
@@ -227,7 +227,7 @@ None.
 
 ### AUD-0044-F05: Synthetic traversal comments describe a configurable "policy" and a "shared BFS" that no longer exist
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - the header and `DependencyPolicy`/`DependencyPolicyAction` docs describe a shared, customisable BFS that only the synthetic lane runs with one policy; correctly sequenced after AUD-0043-F02.
 
@@ -267,7 +267,7 @@ AUD-0043-F02. Sequence after it.
 
 ### AUD-0044-F06: Two doc comments describe the wrong item
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - the doc on `SyntheticDependencyResolution` opens with a resolver paragraph belonging to the undocumented `resolve_via_filesystem`, and `eligible_single_file_entry` claims to mirror itself (it is the single-file scan's classifier).
 
@@ -307,7 +307,7 @@ None.
 
 ### AUD-0044-F07: The `source_discovery_error` header lists two failure lanes, omitting producer-captured `Premerge` failures
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - the header says discovery fails "in two different ways" while `SourceDiscoveryError` has four variants, `Premerge` among them; low impact as stated.
 
@@ -366,3 +366,13 @@ None.
 - Re-checked: each cited comment and the code it describes in `source_tree_index.rs`, `source_discovery.rs`, `discovery_missing_source_load.rs`, `source_package_discovery.rs`, `source_loading.rs`, `discovery_traversal.rs`, `source_discovery_error.rs` and `create_project_modules/mod.rs`, plus closed AUD-0002-F05 for overlap.
 - Result: 7 confirmed, 0 corrected, 0 rejected. All seven remain open candidates.
 - Static verification only: cited lines were re-read and callers checked by repository-wide `grep` over `src`, `crates`, `xtask` and tests; no builds, tests or lints were run, so reachability and equivalence claims remain unexecuted.
+
+## Resolution 2026-12-03
+
+F01–F07 are closed. The source comments cover entry-only ownership, the
+synthetic loader and its indexed result order, later SourceId assignment,
+the Stage 0 module map, the single synthetic walk, resolver ownership and
+the four discovery failure outcomes. The narrow Rayon selector and
+finalization ordering were already accurate. The structural traversal
+finding AUD-0043-F02 stays open. Independent source and Rust QA reviewed
+the new wording. Exact noncomment comparison and scoped formatting passed.

@@ -1,11 +1,9 @@
 //! Reachable-source traversal for the synthetic single-file Stage 0 lane.
 //!
-//! WHAT: `discover_reachable_source_files` runs the shared BFS over dependency paths. The
-//!       provider-capable path owns external-provider resolution; the shared BFS owns queue
-//!       handling, canonicalization, source preparation and local queuing.
-//! WHY:  directory projects use indexed discovery and never run this BFS. They reuse the
-//!       provider-capable decision through `resolve_structural_provider_reference`, which maps
-//!       `DependencyPolicyAction` to `StructuralProviderAction`.
+//! `discover_reachable_source_files` walks the synthetic source closure with one queue. It
+//! canonicalizes and prepares reachable sources and follows their retained references.
+//! Indexed project and package discovery reuse the provider decision through
+//! `resolve_structural_provider_reference` and resolve local dependencies through their indexes.
 use super::super::project_structure_diagnostics::reserved_package_namespace_root_claim_diagnostic;
 use super::discovery_finalization::finalize_reachable_files;
 use super::discovery_provider_imports::{
@@ -76,24 +74,19 @@ pub(crate) fn resolve_structural_provider_reference(
 //  Reachable Discovery
 // -------------------------
 
-/// Action a traversal policy wants the shared BFS to take for one dependency path.
+/// Provider decision for a retained dependency path.
 enum DependencyPolicyAction {
-    /// Do not follow this dependency.
+    /// The provider decision handles the dependency without local source resolution.
     Skip,
-    /// Resolve and queue the dependency as a normal local Moth dependency.
+    /// The caller continues with local source resolution.
     QueueLocal,
 }
 
-/// Stage 0 dependency policy that customizes the shared reachable-file traversal.
+/// External import state for the synthetic walk's provider decision.
 ///
-/// WHAT: the provider-capable path owns external-provider resolution while the shared BFS owns queue
-///       handling, canonicalization, source preparation and local queuing.
-///
-/// The policy only decides dependency actions for the synthetic single-file traversal. Directory
-/// projects use indexed discovery and prepare each owned `SourceId` directly in the module queue;
-/// the synthetic traversal alone retains its isolated local scan cache until input assembly.
+/// Indexed discovery calls the same decision with its boundary resolution services.
 enum DependencyPolicy<'a, 'b> {
-    /// Full provider-capable path. Mutates provider cache and resolution tables.
+    /// Uses the build-scoped provider cache and records resolved imports.
     Capable {
         external_imports: &'a mut ExternalImportDiscoveryState<'b>,
     },
@@ -562,17 +555,10 @@ pub(crate) fn discover_reachable_source_files(
     )
 }
 
-/// Resolve an ordinary source clause within the bounded synthetic consumer.
-/// Registered package clauses have already produced separate provider edges, so this lane
-/// only queues consumer-owned source through its retained module roots and filesystem resolver.
-/// A local file below a reserved package root is refused in this lane: indexed namespaces never
-/// publish that claim, so only registered packages may resolve under `@core` or `@builder`.
-/// One synthetic dependency resolution reused by every authored dependency with the same path.
+/// Cached provider, package or filesystem decision for a retained path and clause kind.
 ///
-/// WHAT: records the provider-policy outcome, the package-surface record or the filesystem source
-///       file selected for one retained path.
-/// WHY: the single-file traversal has no module graph dedup, so two qualified occurrences of one
-///       provider would otherwise repeat provider invocation and filesystem resolution.
+/// Reuse avoids provider invocation and filesystem resolution when another occurrence in the
+/// same file needs that decision.
 #[derive(Clone)]
 enum SyntheticDependencyResolution {
     Skipped,
@@ -746,6 +732,9 @@ fn reserved_dependency_claim_root(
     reserved_package_namespace_claim_root(string_table.resolve(first_component)).map(str::to_owned)
 }
 
+/// Resolve an ordinary synthetic source dependency through its retained module roots and
+/// the filesystem. Registered package dependencies take a separate resolution path. For
+/// local source targets, the caller checks reserved package claims before queueing the result.
 fn resolve_via_filesystem(
     provider: &RetainedDependencyPath,
     canonical_file: &Path,
