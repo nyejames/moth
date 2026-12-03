@@ -72,11 +72,7 @@ None.
 - [AUD-0035-F07: Helper function-index resolution is implemented four ways](./audits/open_audits/AUD-0035-wasm-lir-emission-redundancy.md#aud-0035-f07-helper-function-index-resolution-is-implemented-four-ways)
   - `Redundancy` | `backends.wasm.lir_emission`
 
-- [AUD-0036-F01: Request, result and emit docs describe consumers and gating that do not exist](./audits/open_audits/AUD-0036-wasm-lir-emission-comments.md#aud-0036-f01-request-result-and-emit-docs-describe-consumers-and-gating-that-do-not-exist)
-  - `Comments` | `backends.wasm.lir_emission`
 - [AUD-0036-F02: Dead-code allowances name clients that do not exist or no owner at all](./audits/open_audits/AUD-0036-wasm-lir-emission-comments.md#aud-0036-f02-dead-code-allowances-name-clients-that-do-not-exist-or-no-owner-at-all)
-  - `Comments` | `backends.wasm.lir_emission`
-- [AUD-0036-F09: Narration, duplicated comments and one misleading stage phrase in the orchestration layer](./audits/open_audits/AUD-0036-wasm-lir-emission-comments.md#aud-0036-f09-narration-duplicated-comments-and-one-misleading-stage-phrase-in-the-orchestration-layer)
   - `Comments` | `backends.wasm.lir_emission`
 
 - [AUD-0037-F01: Resource emission re-checks destination conflicts the resource plan already rejected](./audits/open_audits/AUD-0037-html-project-builder-redundancy.md#aud-0037-f01-resource-emission-re-checks-destination-conflicts-the-resource-plan-already-rejected)

@@ -25,8 +25,6 @@ pub(crate) fn lower_hir_to_wasm_lir(
     type_environment: &TypeEnvironment,
     path_table: &PathTable,
 ) -> Result<WasmLirBackendResult, InfrastructureFailure> {
-    // WHAT: fail fast on builder/backend contract issues.
-    // WHY: avoid partial lowering and keep diagnostics deterministic.
     validate_request(hir_module, request)?;
 
     // WHAT: perform full module lowering using HIR + borrow side tables.

@@ -47,7 +47,7 @@ Context read but not audited, used to check the claims comments make:
 
 ### AUD-0036-F01: Request, result and emit docs describe consumers and gating that do not exist
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed with correction - besides tests, `backend.rs:80` reads `result.lir_module` to drive emission; no HTML or diagnostic code reads it. The `target_features` and `emit/mod.rs:43` claims are false as described.
 
@@ -84,6 +84,10 @@ Re-check each claim with a repo-wide search for the field's readers.
 #### Linked findings
 
 AUD-0035-F01, AUD-0035-F02.
+
+#### Resolution 2026-12-03
+
+The request documents preflight validation of target feature flags. The result documents lowered LIR and optional encoded bytes. Commit 7f7a940cc removed the debug payload and its copying, so the earlier emission-gating evidence is historical. The remaining feature flag findings stay open.
 
 ### AUD-0036-F02: Dead-code allowances name clients that do not exist or no owner at all
 
@@ -396,7 +400,7 @@ The module map follows plan construction, section and helper emission, optional 
 
 ### AUD-0036-F09: Narration, duplicated comments and one misleading stage phrase in the orchestration layer
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - the duplicated WHAT/WHY pairs, history line and restating comment are present, and `lir/instructions.rs:3-4` names the wrong stage for the target-contract gate; only the stage misnaming carries real cost, the rest is low-impact noise.
 
@@ -435,6 +439,10 @@ None beyond review.
 #### Linked findings
 
 None.
+
+#### Resolution 2026-12-03
+
+The orchestration comments name target-contract and shape validation before Wasm HIR-to-LIR lowering and describe request preflight once. Commit 7f7a940cc removed the historical narration and bulk-memory flag text. The helper comment still records the shared heap and allocator model.
 
 ## Checked and clean
 

@@ -14,8 +14,8 @@ pub(crate) struct WasmBackendRequest {
     /// Builder-selected export set and stable names.
     /// WHY: export naming must stay under build-system control.
     pub export_policy: WasmExportPolicy,
-    /// Feature toggles for planned Wasm emission/runtime behavior.
-    /// WHY: lets lowering plan for capabilities before binary emission exists.
+    /// Target feature requests checked by backend preflight.
+    /// WHY: unsupported enabled features fail before lowering and emission.
     pub target_features: WasmTargetFeatures,
     /// Controls LIR -> Wasm emission behavior.
     /// WHY: keeping emission policy explicit makes the experimental backend testable.

@@ -1,7 +1,8 @@
 //! Statement and terminator instructions for Wasm LIR.
 //!
 //! The instruction set keeps target-local computation facts explicit for validation and binary
-//! emission. Unsupported semantic families remain gated before HIR lowering.
+//! emission. Unsupported semantic families are rejected by target-contract and shape validation
+//! before Wasm HIR-to-LIR lowering.
 
 use crate::backends::wasm::lir::types::{
     WasmAbiType, WasmImportId, WasmLirBlockId, WasmLirFunctionId, WasmLirLocalId, WasmStaticDataId,

@@ -1,7 +1,7 @@
 //! Results produced by the Wasm backend.
 //!
-//! The backend always returns LIR for inspection/debugging. When emission is enabled it also
-//! returns the encoded `.wasm` module bytes.
+//! The backend returns its lowered LIR to the caller. When emission is enabled, it also returns
+//! the encoded `.wasm` bytes produced from that LIR.
 
 use crate::backends::wasm::lir::module::WasmLirModule;
 
