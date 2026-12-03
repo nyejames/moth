@@ -40,7 +40,8 @@ Read as context to verify non-local claims (not audited):
 
 ### AUD-0032-F01: The runtime module map misplaces the choice group and misstates which helpers set top-level constants
 
-- State: `candidate`
+- State: `closed`
+- Resolution: The runtime map and prelude comments identify which groups initialise constants and which helpers are emitted after user functions.
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `mod.rs:9-10` and the group table list choice helpers as a prelude group although `emitter.rs:164-166` emits them after user functions on demand, and `numeric.rs:937` emits a top-level `const __moth_binary_float_view` that the module and `emit_runtime_prelude` docs omit.
 
@@ -126,7 +127,8 @@ AUD-0031-F01, AUD-0032-F01.
 
 ### AUD-0032-F03: The string-helper header claims general `String` ownership for a console-only formatter
 
-- State: `candidate`
+- State: `closed`
+- Resolution: The header names the Core IO consumer and explains the nullish and map display rules.
 - Kind: `Comments`
 - Verification: confirmed with correction - the `__moth_value_to_string` caller is `IO_WRITE_JS` at `package_bindings/core/io.rs:16`, not line 113; the overclaiming header and missing consumer are as described.
 
@@ -167,7 +169,8 @@ None.
 
 ### AUD-0032-F04: The fast integer wrap comment refers to a multiply helper that does not exist
 
-- State: `candidate`
+- State: `closed`
+- Resolution: The wrapping comment records why fast multiplication supplies the low bits with `Math.imul`.
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - no fast multiply helper exists; fast multiply is inline `__moth_fast_int_wrap(Math.imul(..))` at `numeric_carrier.rs:941`, so the `numeric.rs:577-579` comment points at a non-existent helper.
 
@@ -208,7 +211,8 @@ None.
 
 ### AUD-0032-F05: Binary-float negation comment narrates its refactor history
 
-- State: `candidate`
+- State: `closed`
+- Resolution: The negation comment retains the shared rounding and signed-zero invariant.
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - the `numeric_carrier.rs:1052-1054` clause "only its delivery differed before this owner" records history, not a current constraint; low impact.
 

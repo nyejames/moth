@@ -1051,7 +1051,7 @@ fn binary_float_helper_operation(operator: NumericOperator) -> Option<&'static s
 ///       carrier precision and for F64 needs no rounding step.
 /// WHY: ordinary total negation and fast arithmetic negation share this expression so both
 ///      deliveries keep identical rounding and signed-zero behaviour; negation is the one binary
-///      float operation with no failure edge, and only its delivery differed before this owner.
+///      float operation with no failure edge.
 fn binary_float_negate_expression(precision: BinaryFloatPrecision, operand: &str) -> String {
     match precision {
         BinaryFloatPrecision::Binary16 => format!("Math.f16round(-({operand}))"),

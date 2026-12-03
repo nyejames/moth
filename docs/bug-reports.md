@@ -190,7 +190,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 - Found: 2026-12 audit sweep (leads from several Redundancy and Style runs and their verifiers). Each was observed against current code unless marked.
 - Where and observed:
-  - `src/backends/js/symbols.rs:1-4` describes indexing published local mutability; no such code exists.
   - `src/backends/wasm/hir_to_lir/expr.rs:44-45` says unsupported expression kinds return structured errors; the arms use `compiler_bug!`.
   - `src/backends/wasm/hir_to_lir/function.rs:248-249` justifies scanning for blocks by non-compacted ids (unverified).
   - `src/backends/tests/backend_feature_validation_tests.rs:1016` cites a retired "D5" decision label.

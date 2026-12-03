@@ -45,15 +45,6 @@ None.
 - [AUD-0031-F07: Collection and map helper templates keep constant interpolation slots from removed carrier variants](./audits/open_audits/AUD-0031-js-runtime-redundancy.md#aud-0031-f07-collection-and-map-helper-templates-keep-constant-interpolation-slots-from-removed-carrier-variants)
   - `Redundancy` | `backends.js.runtime`
 
-- [AUD-0032-F01: The runtime module map misplaces the choice group and misstates which helpers set top-level constants](./audits/open_audits/AUD-0032-js-runtime-comments.md#aud-0032-f01-the-runtime-module-map-misplaces-the-choice-group-and-misstates-which-helpers-set-top-level-constants)
-  - `Comments` | `backends.js.runtime`
-- [AUD-0032-F03: The string-helper header claims general `String` ownership for a console-only formatter](./audits/open_audits/AUD-0032-js-runtime-comments.md#aud-0032-f03-the-string-helper-header-claims-general-string-ownership-for-a-console-only-formatter)
-  - `Comments` | `backends.js.runtime`
-- [AUD-0032-F04: The fast integer wrap comment refers to a multiply helper that does not exist](./audits/open_audits/AUD-0032-js-runtime-comments.md#aud-0032-f04-the-fast-integer-wrap-comment-refers-to-a-multiply-helper-that-does-not-exist)
-  - `Comments` | `backends.js.runtime`
-- [AUD-0032-F05: Binary-float negation comment narrates its refactor history](./audits/open_audits/AUD-0032-js-runtime-comments.md#aud-0032-f05-binary-float-negation-comment-narrates-its-refactor-history)
-  - `Comments` | `backends.js.runtime`
-
 - [AUD-0033-F01: Payload-free variant lowering is dead after the Wasm shape gate](./audits/open_audits/AUD-0033-wasm-hir-to-lir-redundancy.md#aud-0033-f01-payload-free-variant-lowering-is-dead-after-the-wasm-shape-gate)
   - `Redundancy` | `backends.wasm.hir_to_lir`
 - [AUD-0033-F02: Jump-argument transfer re-validates HIR jump-edge invariants](./audits/open_audits/AUD-0033-wasm-hir-to-lir-redundancy.md#aud-0033-f02-jump-argument-transfer-re-validates-hir-jump-edge-invariants)

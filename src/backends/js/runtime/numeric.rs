@@ -589,9 +589,9 @@ impl<'hir> JsEmitter<'hir> {
     /// Emits the exact low-bits normalisation for one fast Number-carried integer result.
     ///
     /// WHAT: reduces a value to the semantic result width with 32-bit bitwise arithmetic.
-    /// WHY: a Number multiply loses product low bits above 2^53, so the multiply helper must
-    ///      narrow an exact 32-bit product. Bitwise narrowing is exact because every
-    ///      Number-carried domain is at most 32 bits wide.
+    /// WHY: narrowing requires exact low 32 bits. Fast multiply lowering uses `Math.imul` to
+    ///      supply those bits. A Number product can lose them above 2^53. Number-carried integer
+    ///      domains are at most 32 bits wide.
     fn emit_fast_number_integer_wrap_helper(&mut self) {
         self.emit_line("function __moth_fast_int_wrap(value, bits, signed) {");
         self.with_indent(|emitter| {
