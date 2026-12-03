@@ -231,7 +231,7 @@ None.
 
 ### AUD-0029-F05: Return terminators each rediscover the current function by linear scan
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `current_function` is read only by the two return terminators, each re-scans `hir.functions` with divergent `compiler_bug!` text, and the caller already holds `emission.function: &'hir HirFunction`.
 
@@ -268,6 +268,10 @@ Keep the defensive return-slot and error-slot checks and their `compiler_bug!` l
 #### Linked findings
 
 None.
+
+#### Resolution 2026-12-03
+
+The emitter retains the active HIR function reference through body emission. Both return terminators read that contract directly. Active-function and result-slot invariant checks remain in the same emission paths.
 
 ### AUD-0029-F06: `escape_js_char` duplicates the per-character loop of `escape_js_string`
 

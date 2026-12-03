@@ -899,23 +899,12 @@ impl<'hir> JsEmitter<'hir> {
     ) -> Result<(), InfrastructureFailure> {
         let hir = self.hir;
         let expressions = hir.expressions.values(values);
-        let function_id = self.current_function.unwrap_or_else(|| {
+        let function = self.current_function.unwrap_or_else(|| {
             crate::compiler_bug!(
                 CompilerStage::BackendLowering,
                 "JavaScript backend: Return outside a function"
             )
         });
-        let function = self
-            .hir
-            .functions
-            .iter()
-            .find(|function| function.id == function_id)
-            .unwrap_or_else(|| {
-                crate::compiler_bug!(
-                    CompilerStage::BackendLowering,
-                    "JavaScript backend: missing current function"
-                )
-            });
         let Some(returns) = function.return_contract.ordinary() else {
             crate::compiler_bug!(
                 CompilerStage::BackendLowering,
@@ -957,23 +946,12 @@ impl<'hir> JsEmitter<'hir> {
         &mut self,
         expression: HirValueId,
     ) -> Result<(), InfrastructureFailure> {
-        let Some(function_id) = self.current_function else {
+        let Some(function) = self.current_function else {
             crate::compiler_bug!(
                 CompilerStage::BackendLowering,
                 "JavaScript backend: ReturnError emitted outside a function"
             );
         };
-        let function = self
-            .hir
-            .functions
-            .iter()
-            .find(|function| function.id == function_id)
-            .unwrap_or_else(|| {
-                crate::compiler_bug!(
-                    CompilerStage::BackendLowering,
-                    "JavaScript backend: current function {function_id:?} is missing"
-                )
-            });
         let Some(error_type) = function
             .return_contract
             .ordinary()

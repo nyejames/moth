@@ -18,8 +18,6 @@ None.
   - `Redundancy` | `backends.js.lowering`
 - [AUD-0029-F04: Statement and Invoke paths each render the same fallible helper calls](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f04-statement-and-invoke-paths-each-render-the-same-fallible-helper-calls)
   - `Redundancy` | `backends.js.lowering`
-- [AUD-0029-F05: Return terminators each rediscover the current function by linear scan](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f05-return-terminators-each-rediscover-the-current-function-by-linear-scan)
-  - `Redundancy` | `backends.js.lowering`
 
 - [AUD-0030-F01: Structured-lowering eligibility uses `InfrastructureFailure` as a shape signal and discards every error](./audits/open_audits/AUD-0030-js-lowering-style.md#aud-0030-f01-structured-lowering-eligibility-uses-infrastructurefailure-as-a-shape-signal-and-discards-every-error)
   - `Style` | `backends.js.lowering`
