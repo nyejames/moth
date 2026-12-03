@@ -32,6 +32,16 @@ None.
   - `Style` | `analysis.numeric_proofs`
 - [AUD-0025-F03: `visit_statement` spells `HirWriteTarget` through crate paths](./audits/open_audits/AUD-0025-numeric-proofs-style.md#aud-0025-f03-visit_statement-spells-hirwritetarget-through-crate-paths)
   - `Style` | `analysis.numeric_proofs`
+- [AUD-0065-F01: Exact-match selection has no near-miss discriminator for case ID or contract](./audits/open_audits/AUD-0065-test-harness-selection-tests.md#aud-0065-f01-exact-match-selection-has-no-near-miss-discriminator-for-case-id-or-contract)
+  - `Tests` | `tests.harness`
+- [AUD-0065-F02: Tag-filter tests pass with tags ignored or composed as OR](./audits/open_audits/AUD-0065-test-harness-selection-tests.md#aud-0065-f02-tag-filter-tests-pass-with-tags-ignored-or-composed-as-or)
+  - `Tests` | `tests.harness`
+- [AUD-0065-F03: No runner-level test covers the filtered execution set or the empty-selection rejection](./audits/open_audits/AUD-0065-test-harness-selection-tests.md#aud-0065-f03-no-runner-level-test-covers-the-filtered-execution-set-or-the-empty-selection-rejection)
+  - `Tests` | `tests.harness`
+- [AUD-0065-F04: Suite-level case-major order across manifest cases and backends is unprotected, and listing depends on it](./audits/open_audits/AUD-0065-test-harness-selection-tests.md#aud-0065-f04-suite-level-case-major-order-across-manifest-cases-and-backends-is-unprotected-and-listing-depends-on-it)
+  - `Tests` | `tests.harness`
+- [AUD-0065-F05: Duplicate manifest case-ID rejection has no test, although exact case selection depends on it](./audits/open_audits/AUD-0065-test-harness-selection-tests.md#aud-0065-f05-duplicate-manifest-case-id-rejection-has-no-test-although-exact-case-selection-depends-on-it)
+  - `Tests` | `tests.harness`
 
 ## Accepted
 

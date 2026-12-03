@@ -54,7 +54,7 @@ in `docs/bug-reports.md`. Recording an incidental issue never records coverage.
 
 | Area | Covers | Audited |
 |---|---|---|
-| `tests.harness` | `src/compiler_tests/integration_test_runner/**`, `src/compiler_tests/{test_support,test_fs,test_diagnostics}.rs`, `src/compiler_frontend/tests/frontend_pipeline_tests.rs`. Excludes the fixture directories, which `tests.cases` owns. | — |
+| `tests.harness` | `src/compiler_tests/integration_test_runner/**`, `src/compiler_tests/{test_support,test_fs,test_diagnostics}.rs`, `src/compiler_frontend/tests/frontend_pipeline_tests.rs`. Excludes the fixture directories, which `tests.cases` owns. | Tests 2026-12 AUD-0065 `partial (case selection, listing and list/run consistency at @d6b323082: runner.rs selection/list/no-match paths, select_cases, TestRunnerOptions validation, format_case_listing, manifest metadata and order, backend expansion order, and the selection, runner, listing, manifest-order and backend-expansion tests; moth-cli tests-command parsing read as boundary context only; excludes policy.rs, inventory and terse reporting, execution internals and assertions/**, path containment, test_support/test_fs/test_diagnostics and frontend_pipeline_tests.rs; static review plus one targeted selection test run, no mutation or checklist §3 commands)` |
 | `tests.support` | Test-only support and helper modules under `src/**/tests/` and `src/**/test_support.rs` | Redundancy 2026-08 AUD-0001 `partial` `stale` |
 | `tests.cases` | `tests/cases/manifest.toml` and every `tests/cases/*/` fixture | — |
 | `build.stage0` | `src/build_system/create_project_modules/**` - source discovery, preparation, module identity and graph, wave scheduling and publication | Performance 2026-08 AUD-0002 `partial` `stale` |

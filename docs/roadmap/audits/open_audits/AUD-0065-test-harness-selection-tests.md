@@ -1,26 +1,40 @@
-# DRAFT: Integration-case selection and list/run consistency
+# AUD-0065: Integration-case selection and list/run consistency tests
 
-> **DRAFT — NOT A FORMAL AUDIT REPORT.** No `AUD-####` ID is reserved. Draft-local IDs
-> (`DRAFT-F01` …) are placeholders and must be renumbered if the report is promoted. This file
-> records no coverage. It is not listed in `open-audit-findings.md` and does not update
-> `audit-log.md`. AUD-0027 through AUD-0064 belong to an active remediation branch
-> (`fcd972e3b`), so the next free ID must be checked again at promotion time. No command was run.
-> All line references are to the working tree of branch `audit/tests-harness-selection-draft`,
-> which the manager reports as clean at published main `d6b323082777e73663c8eacd6e03852f97d7e769`.
-> This author did not verify that revision independently.
-
-- State: `draft` (read-only discovery; not `in progress` under the audit guide)
+- State: `complete`
 - Kind: `Tests`
-- Area: `tests.harness` (`partial`): integration-case selection, listing and run-set
-  consistency in `src/compiler_tests/integration_test_runner/`, plus the boundary to the
-  `moth-cli` tests-command parser in `crates/moth-cli/src/cli.rs`, which the `tests.harness`
-  Covers column does not list
-- Coverage: `partial` (draft, not recorded)
+- Area: `tests.harness` - integration-case selection, listing and run-set consistency in
+  `src/compiler_tests/integration_test_runner/`: exact case-ID and contract filters, tag and
+  backend filters, manifest and backend ordering, and the list/run boundary. The `moth-cli`
+  tests-command parser (`crates/moth-cli/src/cli.rs`) is read as the producer-side boundary. It
+  is not part of the `tests.harness` Covers column and receives no coverage from this run.
+- Coverage: `partial`
 - Reviewed: `2026-12`
-- Baseline: Static reading only. No `cargo`, `moth tests`, `tests --audit` or `tests --list`
-  command was run, so no claim depends on execution evidence. The validation state of the
-  revision is unknown to this draft. Known pre-existing failures were not checked. The manager
-  owns validation and publication.
+- Baseline: Revision `d6b323082777e73663c8eacd6e03852f97d7e769` (published main). The audit
+  manager verified the baseline independently. On 2026-12-03 the manager ran
+  `cargo test -p moth --lib integration_test_runner::tests::selection`: 3 passed, 0 failed,
+  7844 filtered out. That run shows the current selection tests pass at the baseline. It is
+  **not** mutation evidence and **not** general validation. The documentation checkpoint gate
+  `cargo run --quiet -p moth-cli --bin moth -- build docs --release` passed (95 output files).
+  The checklist commands (`moth tests --audit`, `--list --contract`, focused `--case`/`--backend`
+  runs), other Cargo tests and `just validate` were not run. Known pre-existing failures were not checked.
+  All line references are to the baseline revision.
+
+## Reservation and run history
+
+The guide requires reserving the ID before inspection (`audit-guide.md:60`,
+`audits/README.md:15`). This run did not do that. The order was:
+
+1. Read-only discovery and a static draft report were produced first, without an ID. At the
+   time, AUD-0027 through AUD-0064 were held by an active remediation branch.
+2. The remediation owner then confirmed AUD-0065 for this case-selection audit. The audit
+   manager moved the draft to this path.
+3. This report formalises that draft. It is the same audit, not a new run. The evidence,
+   findings and limits are unchanged except for renumbering, the baseline facts above, the
+   overlap check below and the corresponding clean and limitation notes.
+
+No concurrent run on this area was visible during discovery: the branch index had no audit in
+progress, and the integrated audit head had no `tests.harness` coverage or findings. The late
+reservation still means a concurrent run could not have seen this one before formalisation.
 
 ## What was inspected
 
@@ -40,8 +54,8 @@ Audited (read in full for the selection concern):
   type and iteration).
 - `src/compiler_tests/integration_test_runner/errors.rs:106-174` (error kinds and
   constructors).
-- `crates/moth-cli/src/cli.rs:384-399` (tests-command dispatch), `:635-641`
-  (`integration_run_status`), `:760-866` (`parse_tests_command`).
+- Boundary context in `crates/moth-cli/src/cli.rs`: `:384-399` (tests-command dispatch),
+  `:635-641` (`integration_run_status`), `:760-866` (`parse_tests_command`).
 - Tests:
   - `src/compiler_tests/integration_test_runner/tests/selection.rs` (whole file)
   - `tests/runner.rs` (whole file)
@@ -64,9 +78,9 @@ Targeted searches, not full reads:
 - Uses of `select_cases`, `run_loaded_suite`, `tag_filters`, `TestRunnerErrorKind::Selection`
   and the duplicate-case-ID message across `src/`, `crates/` and `xtask/`.
 - Test sources that author `html_wasm` before `html`.
-- One metadata-only grep of `tests/cases/manifest.toml` for `id`, `contract` or `tags` values
-  beginning with `-`. It found none. No fixture `input/`, `expect.toml` or golden content was
-  read.
+- One metadata-only search of `tests/cases/manifest.toml` for `id`, `contract` or `tags`
+  values beginning with `-`. It found none. No fixture `input/`, `expect.toml` or golden content
+  was read.
 
 ## Authorities read
 
@@ -75,7 +89,7 @@ Targeted searches, not full reads:
   `docs/roadmap/audit-kinds/tests.md` (in particular §2 line 31 and §3 line 52),
   `docs/roadmap/audits/README.md` (report skeleton).
 - `docs/developer-docs/style-guide/testing.mtf` in full. The contracts used here:
-  - `:288`: `manifest.toml` is the authoritative case order and every case declares a unique
+  - `:288`: `manifest.toml` is the authoritative case order, and every case declares a unique
     canonical `id`.
   - `:302-303`: IDs, tags, contracts and roles are typed runner metadata and must not be
     reconstructed from display text or paths.
@@ -91,15 +105,25 @@ Targeted searches, not full reads:
     compiling.
   - `:346`: audit cannot be combined with filters or `--list`.
 - `docs/developer-docs/style-guide/validation.mtf:1-300` (gate selection, compiler
-  invocation, code-bearing gate). Used only to name the validation each finding would need.
+  invocation, code-bearing gate). Used to name the validation each finding would need and the
+  documentation gate this report has not yet passed.
 - `docs/developer-docs/style-guide/style-guide.mtf` (routing requirement).
 
 ## Existing findings and active plans checked
 
-- `docs/roadmap/audit-log.md:57`: `tests.harness` has no recorded coverage of any kind.
-  `tests.cases` (`:59`) is also empty.
-- `docs/roadmap/open-audit-findings.md`: no audit in progress on this tree. Open candidates are
+- Branch `docs/roadmap/audit-log.md:57`: before this run, `tests.harness` had no recorded
+  coverage of any kind. `tests.cases` (`:59`) is also empty.
+- Branch `docs/roadmap/open-audit-findings.md`: no audit in progress. The open candidates are
   AUD-0022/0024/0025 (`analysis.numeric_proofs`), which are unrelated.
+- Integrated audit head `d606641c0` (snapshots of its open-findings index and audit log,
+  supplied by the audit manager):
+  - It contains AUD-0027 through AUD-0064 and no AUD-0065.
+  - Its `tests.harness` row is still unrecorded, and `tests.cases` is empty.
+  - No candidate finding in its index names `tests.harness`, `integration_test_runner`, case
+    selection, listing or manifest ordering.
+  - Its areas cover backends, projects, build, frontend, `crates.moth_host`, `crates.moth_mon`
+    and `crates.lappet`, none of which owns these files.
+  - Only the index and log were read, not the AUD-0027–AUD-0064 reports themselves.
 - Closed reports: AUD-0001 read the runner only as context. AUD-0004-F03 corrected the
   `tests.harness` row path. Neither inspected selection.
 - `docs/bug-reports.md`: no entry concerns runner selection, listing or filters.
@@ -107,16 +131,17 @@ Targeted searches, not full reads:
   user-authored test runner from this `moth tests` harness. There is no overlap.
 - `docs/roadmap/evidence/test-footprint-review.md:315` cites `select_cases` as execution
   evidence for a different review, not as audit coverage.
-- The active remediation branch `fcd972e3b` (AUD-0027–AUD-0064) was **not inspected**. Its
-  findings may overlap this draft. See Limitations.
 
 ## Findings
 
 All findings are `candidate` and Tests-kind. Each one describes missing or weak regression
-protection for behaviour that is correct today. None claims a current defect. Suggested
-corrections do not authorise any change.
+protection for behaviour that is correct at the baseline. None claims a current defect.
+Suggested corrections seed later triage and do not authorise implementation. The manager's
+baseline run of the three `selection` tests (all passing) is consistent with F01 and F02. Those
+findings concern what the passing assertions fail to detect, which only a mutation or review of
+the assertions can show, and no mutation was run.
 
-### DRAFT-F01: Exact-match selection has no near-miss discriminator for case ID or contract
+### AUD-0065-F01: Exact-match selection has no near-miss discriminator for case ID or contract
 
 - State: `candidate`
 - Kind: `Tests`
@@ -135,19 +160,19 @@ corrections do not authorise any change.
 - `selection.rs:94-108` selects `contract = "language.case_c"`. A prefix or substring predicate
   still yields only `case_c`, because no other contract contains `language.case_c`.
 - No other test sets `case_id` or `contract` on `TestRunnerOptions`:
-  - `fixture.rs:350-356` sets only `backend_filter`.
+  - `tests/fixture.rs:350-356` sets only `backend_filter`.
   - `cli_tests.rs:288-320` checks parsing only.
   - `tests/runner.rs` never sets a filter.
 
 #### Counter-explanation tested
 
-- *"The implementation is plainly `==`, so the risk is negligible."* That holds today, but the
-  Tests evidence bar asks which assertion fails under a realistic wrong implementation. A
-  family-selection convenience is a plausible change. Contracts are dotted hierarchies (for
-  example `testing.mtf:313`'s `language.bindings.alias_final_use_allows_mutable_rebinding`),
-  and the suite already reasons about "contract families" (`testing.mtf:299-301`). A prefix
-  match on `--contract` would violate `testing.mtf:327` silently. A substring `--case` would
-  silently run extra cases.
+- *"The implementation is plainly `==`, so the risk is negligible."* That holds at the
+  baseline, but the Tests evidence bar asks which assertion fails under a realistic wrong
+  implementation. A family-selection convenience is a plausible change. Contracts are dotted
+  hierarchies (for example `testing.mtf:313`'s
+  `language.bindings.alias_final_use_allows_mutable_rebinding`), and the suite already reasons
+  about "contract families" (`testing.mtf:299-301`). A prefix match on `--contract` would
+  violate `testing.mtf:327` silently. A substring `--case` would silently run extra cases.
 - *"The CLI tests protect it."* They do not. `cli_tests.rs:288-320` asserts only that the
   strings reach `TestRunnerOptions`.
 - *"Display-name decoy covers exactness."* `selection.rs:46` proves selection reads `case_id`
@@ -156,7 +181,7 @@ corrections do not authorise any change.
 
 What would disprove this: an existing test whose fixture set contains a near-miss ID or
 contract (for example `case_a` with `case_a_extra`, or `language.case_a` with
-`language.case_a.more`) and asserts its exclusion. None was found in the files searched.
+`language.case_a.more`) and asserts its exclusion. None was found in the searched scope.
 
 #### Violated contract or cost
 
@@ -181,13 +206,15 @@ assertions.
 
 #### Required validation
 
-`cargo test -p moth --lib integration_test_runner::tests::selection` (targeted).
+`cargo test -p moth --lib integration_test_runner::tests::selection`, plus a temporary
+mutation (prefix or substring matching in `select_cases`) to show that the strengthened
+assertion fails, removed before commit.
 
 #### Linked findings
 
-DRAFT-F02 (same fixture set).
+AUD-0065-F02 (same fixture set).
 
-### DRAFT-F02: Tag-filter tests pass with tags ignored or composed as OR
+### AUD-0065-F02: Tag-filter tests pass with tags ignored or composed as OR
 
 - State: `candidate`
 - Kind: `Tests`
@@ -199,7 +226,7 @@ DRAFT-F02 (same fixture set).
 - `selection.rs:94-108` (`repeated_tags_compose_as_logical_and_with_other_filters`) combines
   tags `["borrows", "diagnostics"]` with `contract = "language.case_c"` and `backend = Html`.
   In the fixture set (`selection.rs:42-73`), contract `language.case_c` alone already narrows
-  the result to `case_c [html]`. The assertion (`selection.rs:106-107`, one case, `case_c`)
+  the result to `case_c [html]`. The assertion (`selection.rs:106-107`: one case, `case_c`)
   holds when the tag predicate is:
   - correct (AND)
   - OR (`any`)
@@ -215,9 +242,9 @@ DRAFT-F02 (same fixture set).
   fixture case has one requested tag but not the other while also passing the other filters.
 - *"OR would be an obvious bug."* `any` versus `all` is a one-token change. A tag filter that
   is silently ignored would make `--tag x` run the whole suite. That failure is invisible in a
-  green run and wastes the narrowing the contract promises.
-- *"`fixture.rs` tests cover tags."* `fixture.rs:330-360` filters only by backend, and
-  `fixture.rs:362-402` checks that tags survive expansion, not that they select.
+  green run and loses the narrowing the contract promises.
+- *"`fixture.rs` tests cover tags."* `tests/fixture.rs:330-360` filters only by backend, and
+  `tests/fixture.rs:362-402` checks that tags survive expansion, not that they select.
 
 What would disprove this: any assertion that runs `select_cases` with tags only, where at least
 one case carries a strict subset of the requested tags and is excluded.
@@ -244,13 +271,14 @@ protects a distinct property: filters compose.
 
 #### Required validation
 
-`cargo test -p moth --lib integration_test_runner::tests::selection`.
+`cargo test -p moth --lib integration_test_runner::tests::selection`, plus temporary `any`
+and no-tag-predicate mutations to show the strengthened assertion fails, removed before commit.
 
 #### Linked findings
 
-DRAFT-F01.
+AUD-0065-F01.
 
-### DRAFT-F03: No runner-level test covers the filtered execution set or the empty-selection rejection
+### AUD-0065-F03: No runner-level test covers the filtered execution set or the empty-selection rejection
 
 - State: `candidate`
 - Kind: `Tests`
@@ -276,20 +304,21 @@ DRAFT-F01.
     (`cli.rs:635-641`). `cli_tests.rs:719-737` checks only non-empty summaries.
   - **Filter not applied to execution.** If execution consumed `suite.cases` instead of the
     selected `cases`, every selection test would still pass. `selection.rs` and
-    `fixture.rs:350` call `select_cases` directly and never go through `run_loaded_suite`.
+    `tests/fixture.rs:350` call `select_cases` directly and never go through
+    `run_loaded_suite`.
 
 #### Counter-explanation tested
 
 - *"This is wiring; one shared call makes list and run equal by construction."* True for the
-  present structure, and that is why list/run *set* equality is recorded as clean below. The
-  finding is narrower. The two runner-owned behaviours that the selection contract depends on
-  (the empty-selection rejection and execution consuming the selected set) have no owner. The
-  rejection is real logic with its own error kind, and its removal changes the CLI exit status
-  from failure to success.
+  present structure, which is why list/run *set* equality is recorded as clean below. The
+  finding is narrower. Two runner-owned behaviours that the selection contract depends on have
+  no owner: the empty-selection rejection and execution consuming the selected set. The
+  rejection is real logic with its own error kind, and removing it would change the CLI exit
+  status from failure to success.
 - *"Unit tests of `select_cases` suffice."* They prove the filter function, not that
   `run_loaded_suite` uses its result or rejects an empty one.
 - *"The no-match case is deliberate convenience."* `runner.rs:92-96` shows the opposite intent
-  for execution. See unverified lead DRAFT-L01 for the contract silence about `--list`.
+  for execution. Unverified lead L01 records that the contract is silent about `--list`.
 
 What would disprove this: a `run_loaded_suite` test with a multi-case suite and a filter that
 asserts which cases the execution callback received, or one that asserts
@@ -319,7 +348,7 @@ parameter and the `AtomicBool`/panic callbacks already in `tests/runner.rs`):
    `case_id`/backend pairs.
 
 Assert the set of executed cases, not execution order. Execution ordering internals are
-outside this draft.
+outside this audit.
 
 #### Fix scope and preserved invariants
 
@@ -332,9 +361,9 @@ existing pre-callback rejection tests.
 
 #### Linked findings
 
-DRAFT-L01 (contract question about list behaviour on an empty selection).
+Unverified lead L01 (contract question about list behaviour on an empty selection).
 
-### DRAFT-F04: Suite-level case-major order across manifest cases and backends is unprotected, and listing depends on it
+### AUD-0065-F04: Suite-level case-major order across manifest cases and backends is unprotected, and listing depends on it
 
 - State: `candidate`
 - Kind: `Tests`
@@ -351,8 +380,8 @@ DRAFT-L01 (contract question about list behaviour on an empty selection).
     declaration order (`types.rs:288-291`).
 - `format_case_listing` (`reporting.rs:100-115`) groups **consecutive** entries with equal
   `case_id`. If the list were backend-major (`a[html], b[html], a[html_wasm]`), `--list` would
-  print `case_id: a` twice, each block with partial backends. Testing.mtf:330-331 requires the
-  listing to report each canonical ID with its selected backend blocks.
+  print `case_id: a` twice, each block with only some of its backends. `testing.mtf:330-331`
+  requires the listing to report each canonical ID with its selected backend blocks.
 - Existing assertions only cover the order in isolated pieces:
   - `tests/manifest.rs:209-233` checks manifest order with HTML-only fixtures (written by
     `write_success_fixture`, `tests/manifest.rs:33-43`). A backend-major loader would pass.
@@ -365,17 +394,17 @@ DRAFT-L01 (contract question about list behaviour on an empty selection).
 
 #### Counter-explanation tested
 
-- *"The loop structure makes case-major order inevitable."* It does today. The regression would
-  be a loader or expansion rewrite, for example collecting per backend for a backend filter, or
-  a parallel load. No test notices that, although listing correctness and the manifest-order
-  contract (`testing.mtf:288,329`) both depend on the invariant.
+- *"The loop structure makes case-major order inevitable."* It does at the baseline. The
+  regression would be a loader or expansion rewrite, for example collecting per backend for a
+  backend filter, or a parallel load. No test would notice, although listing correctness and
+  the manifest-order contract (`testing.mtf:288,329`) both depend on the invariant.
 - *"Listing grouping is the real bug if order changes."* Grouping by consecutive ID is a valid
   design only under the case-major invariant. This finding is about the missing protection of
   that invariant, not the grouping code.
 - *"Backend order should follow authored TOML order."* Not established. `testing.mtf:329` says
   "manifest/backend order" without defining whether backend order is canonical or authored.
   This finding asks only for protection of the current canonical order. The definition question
-  is DRAFT-L02.
+  is unverified lead L02.
 
 What would disprove this: a suite-level test that loads at least two manifest cases with two
 backends each and asserts the full interleaved order, or a listing test over such a suite.
@@ -403,7 +432,7 @@ and assert one block per ID. Do not change production ordering.
 #### Fix scope and preserved invariants
 
 Test-only. Preserve the manifest-order and per-case expansion tests. Do not define authored
-backend order until DRAFT-L02 is resolved.
+backend order until lead L02 is resolved.
 
 #### Required validation
 
@@ -413,9 +442,9 @@ added).
 
 #### Linked findings
 
-DRAFT-L02.
+Unverified lead L02.
 
-### DRAFT-F05: Duplicate manifest case-ID rejection has no test, and exact `--case` selection depends on it
+### AUD-0065-F05: Duplicate manifest case-ID rejection has no test, although exact case selection depends on it
 
 - State: `candidate`
 - Kind: `Tests`
@@ -423,8 +452,8 @@ DRAFT-L02.
 #### Evidence
 
 - `manifest.rs:161-167` rejects a duplicate `id` and is the only uniqueness guard on case IDs.
-  `validate_canonical_fixture_root_uniqueness` (`fixture.rs:84+`) keys by fixture root, and
-  policy keys by contract and role.
+  `validate_canonical_fixture_root_uniqueness` (`fixture.rs:84` onward) keys by fixture root,
+  and policy keys by contract and role.
 - A search of `src/` and `crates/` finds the "duplicate case id" message only in production
   (`manifest.rs:163`). `tests/manifest.rs` has tests for duplicate tags (`:322-336`) and
   duplicate canonical roots (`:401-435`), but none for duplicate IDs.
@@ -441,12 +470,12 @@ DRAFT-L02.
   canonical-root uniqueness (`tests/manifest.rs:401-435`). Duplicate IDs have no second
   defence.
 - *"This belongs to manifest validation, not selection."* The guard is what makes `--case`
-  exact in the sense of selecting one canonical case. It is in scope as the precondition of the
-  exact-ID contract. Wider manifest validation was not audited.
-- *"The canonical manifest has no duplicates."* Possibly, but the current data is not
-  regression protection, and this draft did not inspect the full manifest.
+  select exactly one canonical case. It is in scope as the precondition of the exact-ID
+  contract. Wider manifest validation was not audited.
+- *"The canonical manifest has no duplicates."* Possibly, but current data is not regression
+  protection, and this audit did not inspect the full manifest.
 
-What would disprove this: a test, anywhere in the repository, that asserts duplicate-ID
+What would disprove this: a test anywhere in the repository that asserts duplicate-ID
 rejection. Only `src/` and `crates/` were searched.
 
 #### Violated contract or cost
@@ -475,16 +504,18 @@ Test-only. Preserve the existing manifest error kind and message shape.
 
 #### Linked findings
 
-DRAFT-F01 (exactness of `--case`).
+AUD-0065-F01 (exactness of `--case`).
 
 ## Unverified leads and contract questions (not findings)
 
-These lack an established violated contract or execution evidence. Each needs owner input or a
-reproduction before it can be filed. They are not Tests findings. Under the audit guide,
-out-of-kind items belong in `docs/bug-reports.md`, which this draft may not edit. The manager
-should route them.
+These are not Tests findings and are not listed in the open-findings index. Each lacks an
+established violated contract or execution evidence and needs owner input or a reproduction
+before anyone files it. The audit guide routes out-of-kind discoveries to `docs/bug-reports.md`.
+This formalisation was limited to the report, the open-findings index and the audit log, so
+the leads are **not yet routed**. The audit manager or the `testing.mtf` owner should route
+them.
 
-### DRAFT-L01: `--list` and execution disagree on an empty selection
+### L01: `--list` and execution disagree on an empty selection
 
 - Observation: with filters that match nothing, `--list` prints
   "No test cases matched the selection filters." and returns `Ok`
@@ -492,14 +523,13 @@ should route them.
   (`cli.rs:386`, `cli.rs:635-641`). Execution with the same filters returns
   `TestRunnerErrorKind::Selection` and exits with failure (`runner.rs:92-96`, `cli.rs:387-397`).
 - Contract status: `testing.mtf:316-335` does not specify either outcome. Two readings are
-  possible. Listing is informational (an empty list is a valid answer), or list and run should
+  possible: listing is informational (an empty list is a valid answer), or list and run should
   agree.
-- Not verified: actual CLI exit codes. No command was run.
+- Not verified: the actual CLI exit codes. No command was run for this lead.
 - Route: a contract question for the `testing.mtf` owner. If the owner requires agreement, it
-  becomes a Correctness or Diagnostics item for `docs/bug-reports.md`.
-  `tests/reporting.rs:110-115` currently pins the listing text.
+  becomes a bug-queue item. `tests/reporting.rs:110-115` currently pins the listing text.
 
-### DRAFT-L02: Meaning of "backend order" is undefined
+### L02: Meaning of "backend order" is undefined
 
 - Observation: `ExpectationToml.backends` is a `BTreeMap` (`expectations.rs:40`), so authored
   TOML order is discarded and backends always appear as `html`, then `html_wasm`. That matches
@@ -507,11 +537,11 @@ should route them.
 - Contract status: `testing.mtf:329` says filters "preserve manifest/backend order" without
   saying whether backend order is canonical (`BackendId`) or authored. Manifest order is
   explicitly authored (`:288`).
-- Not a defect today: no evidence shows that authored order was intended.
-- Route: a documentation or contract clarification for the `testing.mtf` owner. DRAFT-F04
+- Not a defect at the baseline: no evidence shows that authored order was intended.
+- Route: a documentation or contract clarification for the `testing.mtf` owner. AUD-0065-F04
   deliberately protects only the current canonical order.
 
-### DRAFT-L03: CLI value domain is narrower and looser than the manifest's
+### L03: CLI value domain is narrower and looser than the manifest's
 
 - Observations:
   - The CLI rejects selection values beginning with `--` (`cli.rs:773,788,803,818`). Manifest
@@ -521,11 +551,10 @@ should route them.
   - The CLI accepts whitespace-padded values, checking only `trim().is_empty()`. The manifest
     rejects padded values, so a padded CLI value can never match and falls into the no-match
     path.
-- Evidence of impact: none. A metadata-only grep of `tests/cases/manifest.toml` found no `id`,
-  `contract` or `tags` value beginning with `-`. Padded CLI input is already reported as a
-  no-match by execution, but not by `--list` (DRAFT-L01).
-- Status: latent and low. It is recorded only so that a later audit does not rediscover it
-  unprompted. No Tests finding.
+- Evidence of impact: none. A metadata-only search of `tests/cases/manifest.toml` found no
+  `id`, `contract` or `tags` value beginning with `-`. Execution already reports padded CLI
+  input as a no-match, but `--list` does not (L01).
+- Status: latent and low. Recorded only so a later audit does not rediscover it unprompted.
 
 ## Checked and clean
 
@@ -536,7 +565,7 @@ should route them.
   `tests/runner.rs:52-94,124-205,293-376` and `cli_tests.rs:273-286,340-362,793-800`.
 - **List/run selected set.** A single `select_cases` call (`runner.rs:85`) feeds both
   `--list` (`:87-90`) and execution (`:122-132`), so the two cannot select different sets
-  under the current structure. The missing runner-level assertion is DRAFT-F03.
+  under the current structure. The missing runner-level assertion is AUD-0065-F03.
 - **Metadata rather than display text.** Selection reads `case_id`, `tags`, `contract` and
   `backend_id` (`runner.rs:262-286`), never `display_name`. `selection.rs:46,75-92` proves this
   for case ID with a decoy display name. Metadata survives backend expansion
@@ -545,7 +574,7 @@ should route them.
   `types.rs:294-303`). It is protected through loader output by `tests/fixture.rs:330-360` and
   at the CLI by `cli_tests.rs:257-271,384-393`. With only two enum values, there is no partial
   match to discriminate.
-- **CLI argument policy** (`testing.mtf:332-333`):
+- **CLI argument policy** (`testing.mtf:332-333`), read as boundary context:
   - Duplicate singletons: `cli_tests.rs:322-338`.
   - Duplicate tags: `:365-372`.
   - Missing values for all four selection options: `:375-381`.
@@ -561,32 +590,40 @@ should route them.
   tags are rejected (`manifest.rs:85-117`, tested at `tests/manifest.rs:46-66,288-336`), so
   tag matching operates on normalised values. Empty or padded contracts are rejected
   (`manifest.rs:119-135`, tested at `tests/manifest.rs:125-144,288-320`).
-- **Selection tests run.** `tests` is `#[cfg(test)]` (`mod.rs:20-21`) and `selection` is
-  registered without an extra gate (`tests/mod.rs:15`), so the default `cargo test -p moth`
-  lane compiles it. That it actually ran was **not** verified.
+- **Selection tests are selected and execute.** `tests` is `#[cfg(test)]` (`mod.rs:20-21`)
+  and `selection` is registered without an extra gate (`tests/mod.rs:15`). The manager's
+  baseline run of `integration_test_runner::tests::selection` executed and passed all three
+  tests. Whether the other cited test modules pass at the baseline was not checked.
 
 ## Limitations
 
-- **No execution.** Checklist §3 commands (`tests --audit`, `tests --list --contract <id>`,
-  focused `--case`/`--backend` runs) and all Cargo tests were not run. Every "would pass" claim
-  above comes from reading the assertions. None was demonstrated by a mutation.
-- **Revision not independently verified.** Line numbers come from the working tree as read.
-  The commit identity is the manager's statement.
+- **Partial coverage.** Only the selection, listing and list/run subset of `tests.harness` was
+  audited. Not audited:
+  - `policy.rs`, the inventory sections of `reporting.rs` (`:141` onward) and terse reporting
+  - most of `tests/fixture.rs` and `tests/manifest.rs` beyond the cited ranges, and
+    `tests/expectations.rs`
+  - `fixture.rs` path containment
+  - `src/compiler_tests/{test_support,test_fs,test_diagnostics}.rs` and
+    `src/compiler_frontend/tests/frontend_pipeline_tests.rs`
 - **Excluded by instruction:**
   - fixture contents (`tests/cases/*/input`, `expect.toml`, goldens)
-  - execution internals (`execution.rs`, `assertions/**`, Node harness, the parallel scheduling
-    and index re-sort at `runner.rs:110-134`)
+  - execution internals (`execution.rs`, `assertions/**`, the Node harness, and the parallel
+    scheduling and index re-sort at `runner.rs:110-134`)
   - security reproduction
-  - active implementation owners, including the remediation branch `fcd972e3b`
-- **Overlap unknown.** Findings AUD-0027–AUD-0064 on `fcd972e3b` were not read and may already
-  cover any of DRAFT-F01–F05 or L01–L03. Check before promotion.
-- **Not audited:** `policy.rs`; the inventory sections of `reporting.rs` (`:141` onward); terse
-  reporting; most of `tests/fixture.rs` and `tests/manifest.rs` beyond the cited ranges;
-  `fixture.rs` path containment; `tests/expectations.rs`; and the remaining `tests.harness`
-  surfaces (`test_support`, `test_fs`, `test_diagnostics`, `frontend_pipeline_tests.rs`).
+  - active implementation owners
+- **Execution evidence is minimal.** Only the manager's targeted `selection` run exists (3
+  passed). The checklist §3 commands and focused integration runs were not executed. Every
+  "would still pass" claim comes from reading the assertions. None was demonstrated by
+  mutation.
+- **Validation scope.** The documentation release-build gate passed; neither `just validate`
+  nor `just validate-full` ran.
+- **Late reservation.** Discovery and drafting preceded the AUD-0065 reservation (see
+  Reservation and run history).
+- **Overlap check is index-level.** The integrated head `d606641c0` was checked through its
+  open-findings index and audit log only. The AUD-0027–AUD-0064 reports were not read.
 - **Search scope.** Absence claims ("no test asserts …") rest on searches of `src/` and
-  `crates/` (and `xtask/` for `select_cases`/`run_loaded_suite`). Integration fixtures cannot
-  call these Rust functions, so this scope is believed sufficient. It is still a search result,
-  not a proof.
-- **Coverage is not complete.** This draft records no coverage. A formal run must reserve an
-  ID, establish the baseline and re-challenge each candidate on the then-current tree.
+  `crates/` (and `xtask/` for `select_cases` and `run_loaded_suite`). Integration fixtures
+  cannot call these Rust functions, so this scope is believed sufficient. It is still a search
+  result, not a proof.
+- **Leads not routed.** L01–L03 are not recorded in `docs/bug-reports.md` (see Unverified
+  leads).
