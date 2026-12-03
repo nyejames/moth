@@ -202,8 +202,6 @@ pub(crate) fn use_of_uninitialized_local_message(
     )
 }
 
-/// WHAT: renders a use of an uninitialized local from its compact place.
-/// WHY: the stored place decodes to the `DiagnosticPlace` that `use_of_uninitialized_local_message` takes.
 pub(crate) fn render_use_of_uninitialized_local(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UseOfUninitializedLocalView,

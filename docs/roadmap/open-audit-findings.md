@@ -277,12 +277,6 @@ None.
 - [AUD-0047-F07: The direct-special-file message re-derives the config file name from rendered path text](./audits/open_audits/AUD-0047-diagnostic-render-redundancy.md#aud-0047-f07-the-direct-special-file-message-re-derives-the-config-file-name-from-rendered-path-text)
   - `Redundancy` | `frontend.compiler_messages.render`
 
-- [AUD-0048-F01: Render entry-point headers misstate where prose lives and give no module map](./audits/open_audits/AUD-0048-diagnostic-render-comments.md#aud-0048-f01-render-entry-point-headers-misstate-where-prose-lives-and-give-no-module-map)
-  - `Comments` | `frontend.compiler_messages.render`
-- [AUD-0048-F02: Four doc comments state facts the code contradicts](./audits/open_audits/AUD-0048-diagnostic-render-comments.md#aud-0048-f02-four-doc-comments-state-facts-the-code-contradicts)
-  - `Comments` | `frontend.compiler_messages.render`
-- [AUD-0048-F03: Boilerplate WHAT/WHY doc comments on forwarding renderers restate the call they make](./audits/open_audits/AUD-0048-diagnostic-render-comments.md#aud-0048-f03-boilerplate-whatwhy-doc-comments-on-forwarding-renderers-restate-the-call-they-make)
-  - `Comments` | `frontend.compiler_messages.render`
 
 - [AUD-0049-F01: Logical-row derivation allocates a sort key and fallback root that most registration lanes discard](./audits/open_audits/AUD-0049-source-database-performance.md#aud-0049-f01-logical-row-derivation-allocates-a-sort-key-and-fallback-root-that-most-registration-lanes-discard)
   - `Performance` | `frontend.source_database`

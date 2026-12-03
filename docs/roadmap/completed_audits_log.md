@@ -8,6 +8,7 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 ## Closed reports
 
+- [AUD-0048: Diagnostic rendering comments](./audits/closed_audits/AUD-0048-diagnostic-render-comments.md)
 - [AUD-0025: Numeric proof side-table style](./audits/closed_audits/AUD-0025-numeric-proofs-style.md)
 - [AUD-0024: Numeric proof side-table comments](./audits/closed_audits/AUD-0024-numeric-proofs-comments.md)
 - [AUD-0022: Numeric proof side-table redundancy](./audits/closed_audits/AUD-0022-numeric-proofs-redundancy.md)
@@ -38,6 +39,8 @@ Historical formal audit resolutions and the index of reports with no outstanding
 - [AUD-0023: Numeric proof side-table performance](./audits/closed_audits/AUD-0023-numeric-proofs-performance.md)
 
 ## Resolution records
+
+- AUD-0048 closed after correcting the renderer map and four stale claims, and removing redundant forwarding comments. Independent review confirmed the diff changes comments only. Scoped Rust formatting and diff checks passed.
 
 - AUD-0022, AUD-0024 and AUD-0025 were accepted and closed. Discharge and proofs
   share checked interval arithmetic without sharing proof facts. JS lowering,

@@ -38,8 +38,6 @@ use crate::compiler_frontend::symbols::string_interning::{StringId, StringTableR
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use moth_lexical::numeric::parse::NumberLiteralErrorReason;
 
-/// WHAT: renders an expected-token diagnostic from its compact facts.
-/// WHY: the record stores the expected and found tokens that `expected_token_message` consumes.
 pub(crate) fn render_expected_token(
     _diagnostic: &DiagnosticView<'_>,
     facts: &ExpectedTokenView,
@@ -55,8 +53,6 @@ pub(crate) fn render_expected_token(
     }
 }
 
-/// WHAT: renders the typed reason for an invalid expression.
-/// WHY: the compact row stores the reason `invalid_expression_message` consumes.
 pub(crate) fn render_invalid_expression(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidExpressionView,
@@ -304,8 +300,6 @@ pub(crate) fn unknown_directive_message(
     }
 }
 
-/// WHAT: renders an unknown-directive diagnostic from its compact fact view.
-/// WHY: the row stores both string ids and the occurrence needed by the message helper.
 pub(crate) fn render_unknown_directive(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UnknownDirectiveView,
@@ -601,8 +595,6 @@ pub(crate) fn missing_operator_operand_message(
     }
 }
 
-/// WHAT: renders the missing operator's position and authored spelling.
-/// WHY: the compact row retains only the string id and the three-way operand position.
 pub(crate) fn render_missing_operator_operand(
     _diagnostic: &DiagnosticView<'_>,
     facts: &MissingOperatorOperandView,
@@ -637,8 +629,6 @@ pub(crate) fn invalid_standalone_statement_message(
     }
 }
 
-/// WHAT: renders an invalid standalone statement from its compact reason code.
-/// WHY: the compact view carries the reason `invalid_standalone_statement_message` consumes.
 pub(crate) fn render_invalid_standalone_statement(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidStandaloneStatementView,
@@ -678,8 +668,6 @@ pub(crate) fn invalid_scope_layout_message(reason: InvalidScopeLayoutReason) -> 
     }
 }
 
-/// WHAT: renders an invalid scope layout from its typed reason.
-/// WHY: the compact row stores the reason code that `invalid_scope_layout_message` consumes.
 pub(crate) fn render_invalid_scope_layout(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidScopeLayoutView,
@@ -726,8 +714,6 @@ pub(crate) fn unclosed_source_scope_message(construct: SourceScopeConstruct) -> 
     .to_string()
 }
 
-/// WHAT: renders an unclosed source scope from its typed construct.
-/// WHY: the compact row stores the construct that `unclosed_source_scope_message` consumes.
 pub(crate) fn render_unclosed_source_scope(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UnclosedSourceScopeView,
@@ -739,8 +725,6 @@ pub(crate) fn render_unclosed_source_scope(
     }
 }
 
-/// WHAT: renders the fixed symbol-led-statement message.
-/// WHY: the family has no payload facts, and its fixed message is not empty.
 pub(crate) fn render_expected_symbol_statement(
     _diagnostic: &DiagnosticView<'_>,
     _facts: &ExpectedSymbolStatementView,
@@ -756,8 +740,6 @@ pub(crate) fn missing_collection_item_message() -> String {
     "Expected a collection item after the comma".to_string()
 }
 
-/// WHAT: renders the fixed missing-collection-item message.
-/// WHY: the family has no payload facts, and its fixed message is not empty.
 pub(crate) fn render_missing_collection_item(
     _diagnostic: &DiagnosticView<'_>,
     _facts: &MissingCollectionItemView,
@@ -792,8 +774,6 @@ pub(crate) fn invalid_match_arm_message(reason: InvalidMatchArmReason) -> String
     }
 }
 
-/// WHAT: renders an invalid match arm from its compact reason code.
-/// WHY: the compact view carries the reason `invalid_match_arm_message` consumes.
 pub(crate) fn render_invalid_match_arm(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidMatchArmView,
@@ -981,8 +961,6 @@ pub(crate) fn invalid_statement_position_message(reason: InvalidStatementPositio
     }
 }
 
-/// WHAT: renders an invalid statement position from its compact reason code.
-/// WHY: the compact view carries the reason `invalid_statement_position_message` consumes.
 pub(crate) fn render_invalid_statement_position(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidStatementPositionView,

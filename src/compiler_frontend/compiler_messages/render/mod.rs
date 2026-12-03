@@ -1,8 +1,12 @@
-//! Diagnostic render boundary.
+//! Renders structured diagnostics for terminal, terse and dev-server views.
 //!
-//! WHAT: owns user-visible text generation for typed diagnostics.
-//! WHY: frontend stages emit facts; this module is the only normal place where those facts become
-//! prose, terminal output, terse records, or dev-server HTML.
+//! `subject` exposes a record view and dispatches its family schema row to a renderer;
+//! family renderers produce a shared payload before the output views format it. `context`
+//! resolves retained identities and labels and also renders some families. `paths` handles
+//! path presentation, and `suggestions` ranks names. Family prose also lives in this file
+//! and the family-named files, including `payload`; unit fallible-handling reasons still
+//! supply prose from diagnostics. `infrastructure` presents `InfrastructureErrors`, including
+//! operational and compiler-defect classifications, in a separate failure lane.
 
 pub(crate) mod dev_server;
 pub(crate) mod infrastructure;
@@ -127,8 +131,6 @@ pub(crate) fn render_malformed_css_template(
     }
 }
 
-/// WHAT: renders a compact HTML-template warning through `malformed_template_message`.
-/// WHY: each HTML warning is fully represented by its one-word reason code.
 pub(crate) fn render_malformed_html_template(
     _diagnostic: &crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView<
         '_,
@@ -229,8 +231,6 @@ pub(crate) fn invalid_generic_application_message(
     }
 }
 
-/// WHAT: renders an invalid generic application from its unit reason.
-/// WHY: the compact row stores the reason `invalid_generic_application_message` consumes.
 pub(crate) fn render_invalid_generic_application(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidGenericApplicationView,
@@ -356,8 +356,6 @@ pub(crate) fn invalid_map_literal_message(reason: InvalidMapLiteralReason) -> St
         }
     }
 }
-/// WHAT: renders a map-literal diagnostic from its unit reason.
-/// WHY: the compact row stores the reason `invalid_map_literal_message` consumes.
 pub(crate) fn render_invalid_map_literal(
     _diagnostic: &DiagnosticView<'_>,
     view: &InvalidMapLiteralView,
@@ -761,7 +759,6 @@ pub(crate) fn unsupported_operator_types_message(
     }
 }
 
-/// Renders operator failure from its typed operator and type-display facts.
 pub(crate) fn render_unsupported_operator_types(
     diagnostic: &DiagnosticView<'_>,
     facts: &UnsupportedOperatorTypesView,
@@ -925,7 +922,6 @@ pub(crate) fn unsupported_external_function_message(
     }
 }
 
-/// Renders an unsupported external function from its name, optional package and backend facts.
 pub(crate) fn render_unsupported_external_function(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UnsupportedExternalFunctionView,
@@ -954,7 +950,6 @@ fn unsupported_backend_feature_message(
     )
 }
 
-/// Renders a backend limitation from its backend and reason facts.
 pub(crate) fn render_unsupported_backend_feature(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UnsupportedBackendFeatureView,
@@ -1271,8 +1266,6 @@ pub(crate) fn unsupported_builder_package_message(
          Use a builder that exposes this core package or remove the dependency clause."
     )
 }
-/// WHAT: renders an unsupported builder package from its compact path fact.
-/// WHY: the package path is the message's only variable data.
 pub(crate) fn render_unsupported_builder_package(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UnsupportedBuilderPackageView,
@@ -1308,8 +1301,6 @@ pub(crate) fn invalid_html_slot_contribution_message(
         ),
     }
 }
-/// WHAT: renders one invalid HTML builder slot contribution from its slot and reason facts.
-/// WHY: `invalid_html_slot_contribution_message` owns both substitutions.
 pub(crate) fn render_invalid_html_slot_contribution(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidHtmlSlotContributionView,
