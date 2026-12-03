@@ -15,6 +15,15 @@ use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use std::sync::Arc;
 
+#[test]
+fn string_escape_keeps_nul_separate_from_following_digits() {
+    for digit in '0'..='9' {
+        let input = format!("a\0{digit}");
+        let escaped = crate::backends::js::escape_js_string(&input);
+        assert_eq!(escaped, format!("\"a\\u0000{digit}\""));
+    }
+}
+
 // Clone / explicit copy tests [clone]
 // ---------------------------------------------------------------------------
 

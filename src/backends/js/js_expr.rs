@@ -646,7 +646,6 @@ pub(crate) fn escape_js_string(value: &str) -> String {
             '\n' => escaped.push_str("\\n"),
             '\r' => escaped.push_str("\\r"),
             '\t' => escaped.push_str("\\t"),
-            '\0' => escaped.push_str("\\0"),
             control if control.is_control() => {
                 escaped.push_str(&format!("\\u{:04X}", control as u32));
             }

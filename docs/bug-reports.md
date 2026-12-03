@@ -132,12 +132,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: `helpers/utils.moth` declares `insert #= [$in style: [: red]]`, `helpers/@mod.moth` exports `@utils insert` and `@entry.moth` uses `@helpers insert` as `render |value String = insert| -> String`. The compiler reports one MOTH-SYNTAX-0022 on the `insert` reference in the default at `@entry.moth:3:24`. It does not point to the authored `$in` at `helpers/utils.moth:2:5`.
 - Investigate: carry diagnostic provenance for the donor `$in` site on public const templates, separate from semantic equality and fingerprints. Attach it as a related label and keep the primary at the invalid use site. The fallback to the use-site span is correct when no authored site is available.
 
-### JavaScript string escaping can join NUL with a following digit
-
-- Found: JS error-helper review, 2026-12. The JavaScript literal issue is confirmed. Reachability from a current Moth input is unverified.
-- Where: `escape_js_string` in `src/backends/js/js_expr.rs` renders NUL as `\0`. A following digit can turn that spelling into an invalid escape in a JavaScript module.
-- Investigate: check current source and MON string paths, then use an unambiguous NUL escape at the shared encoder if the input is reachable.
-
 ### Generated functions without a configured name get no JS symbol
 
 - Found: 2026-12 audit sweep (AUD-0029 lead). Unverified.
