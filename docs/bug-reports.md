@@ -202,12 +202,17 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: LIR has no entry field, so the emitter picks the block with zero predecessors and otherwise the smallest block id. If the HIR entry is a loop header with a back-edge, the fallback may not choose the entry.
 - Investigate: check whether HIR guarantees the entry has no predecessors and the lowest id on both whole-module and selected-block paths, then build a function whose first block is a loop header.
 
-### Dev server serves `.htm` pages a report client that can never report
+### Dev event stream allows cross-origin reads
 
-- Found: 2026-12 audit sweep (AUD-0039 lead). Low impact.
-- Where: `src/projects/dev_server/http.rs:675-702` treats `.htm` as HTML and injects the report-capable client; `is_known_entry` in `src/projects/dev_server/static_files.rs:78-81` admits only `.html`.
-- Observed: runtime reports from `.htm` pages always get 409.
-- Investigate: whether `.htm` should be an entry or receive only the reload client. Separately confirm whether the SSE stream needs `Access-Control-Allow-Origin: *` (`sse.rs:85-91`) when the dev protocol is same-origin.
+- Found: AUD-0039 follow-up. Existing browser-client requirement is unverified.
+- Where: `src/projects/dev_server/sse.rs` sets `Access-Control-Allow-Origin: *` on generation events.
+- Investigate: check whether supported clients ever connect from another origin. The current same-origin reporting contract is separate from the SSE response policy.
+
+### Long published HTML entry paths may lose report identity
+
+- Found: `.htm` reporting fix review, 2026-12. Unverified through a live browser.
+- Where: `validated_html_entries` in `src/projects/dev_server/static_files.rs` accepts exact portable entry paths, while `src/projects/dev_server/dev_client.rs` clips the entry to 1,024 UTF-8 bytes and server admission compares it with the full published key.
+- Investigate: use an ordinary portable HTML path longer than 1,024 bytes on a filesystem that supports it. Establish a consistent entry identity boundary without weakening report body limits or changing reload.
 
 ### Single-file discovery counts local files as source-package clauses
 

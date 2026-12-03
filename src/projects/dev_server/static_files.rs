@@ -43,8 +43,13 @@ pub enum ResolvedRequest {
 ///
 /// The HTTP handler passes freshly captured output bytes for each response, so authored content
 /// that happens to contain `DEV_CLIENT_MARKER` is not evidence of an earlier injection.
-pub fn inject_dev_client(html: &str, origin: &str, build_version: u64, entry: &str) -> String {
-    let snippet = dev_client_snippet(origin, build_version, Some(entry));
+pub fn inject_dev_client(
+    html: &str,
+    origin: &str,
+    build_version: u64,
+    entry: Option<&str>,
+) -> String {
+    let snippet = dev_client_snippet(origin, build_version, entry);
     let lowercase_html = html.to_ascii_lowercase();
     // Install at the start of the generated head, before even head-local classic scripts.
     // This also avoids mistaking commented-out script tags in authored head content for code.

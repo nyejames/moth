@@ -685,19 +685,16 @@ fn prepare_static_response(
                 );
             }
         };
-        // The entry key is the validated output spelling, matching the published entry set.
-        let Ok(entry) =
-            parse_native_relative_path(relative_path).map(|portable| portable.portable_spelling())
-        else {
-            // An unrepresentable output name was never published as a known entry, so serve the
-            // page without injecting a client whose reports could never be accepted.
-            return PreparedResponse::text("200 OK", content_type, html.to_owned());
-        };
+        // Only published entries can report; every HTML page still needs the reload handshake.
+        let entry = parse_native_relative_path(relative_path)
+            .ok()
+            .map(|portable| portable.portable_spelling())
+            .filter(|entry| build_state.served_html_entries.contains(entry));
         let injected_html = static_files::inject_dev_client(
             html,
             &build_state.html_site_config.origin,
             build_state.served_artifacts_version,
-            &entry,
+            entry.as_deref(),
         );
         return PreparedResponse::text("200 OK", content_type, injected_html);
     }

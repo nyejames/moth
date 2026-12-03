@@ -100,7 +100,7 @@ fn spawn_loopback_request_server(
 
 #[cfg(unix)]
 #[test]
-fn unrepresentable_output_name_serves_html_without_dev_injection() {
+fn unrepresentable_output_name_serves_html_with_reload_only() {
     let _tmp_root = tempfile::tempdir().expect("should create temp dir");
     let root = _tmp_root.path().to_path_buf();
     let output_dir = root.join("dev");
@@ -119,13 +119,50 @@ fn unrepresentable_output_name_serves_html_without_dev_injection() {
             status_line, body, ..
         } => {
             assert_eq!(status_line, "200 OK");
-            assert_eq!(
-                body, "<html><body>raw</body></html>",
-                "a page without a validated entry must be served without the dev client"
-            );
+            assert!(body.contains("<body>raw"));
+            assert!(body.contains("new EventSource("));
+            assert!(!body.contains("globalThis.__moth_record_entry_failure"));
         }
         PreparedResponse::Bytes { .. } => panic!("html page should be served as text"),
         PreparedResponse::Redirect { .. } => panic!("html page should not redirect"),
+    }
+}
+
+#[test]
+fn html_assets_only_receive_report_hooks_when_published_as_entries() {
+    let output = tempfile::tempdir().expect("should create output dir");
+    for name in ["page.htm", "page.html"] {
+        fs::write(
+            output.path().join(name),
+            "<html><head></head><body>page</body></html>",
+        )
+        .expect("should write page");
+    }
+    let build_state = configure_build_state(output.path(), None, true);
+    assert!(!build_state.served_html_entries.contains("page.htm"));
+    assert!(build_state.served_html_entries.contains("page.html"));
+
+    for (name, reportable) in [("page.htm", false), ("page.html", true)] {
+        let PreparedResponse::Text {
+            status_line,
+            content_type,
+            body,
+        } = prepare_static_response(&format!("/{name}"), None, &build_state)
+        else {
+            panic!("HTML asset should be served as text");
+        };
+        assert_eq!(status_line, "200 OK");
+        assert_eq!(content_type, "text/html; charset=utf-8");
+        assert!(
+            body.contains("new EventSource("),
+            "{name} must retain live reload"
+        );
+        assert_eq!(
+            body.contains("globalThis.__moth_record_entry_failure"),
+            reportable,
+            "report hooks must match the published entry set for {name}"
+        );
+        assert!(body.contains("<body>page</body>"));
     }
 }
 
