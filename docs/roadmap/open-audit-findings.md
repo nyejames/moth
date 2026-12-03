@@ -161,19 +161,6 @@ None.
 - [AUD-0039-F09: Dev host path and failure helpers are duplicated or only forward](./audits/open_audits/AUD-0039-dev-server-redundancy.md#aud-0039-f09-dev-host-path-and-failure-helpers-are-duplicated-or-only-forward)
   - `Redundancy` | `projects.dev_server`
 
-- [AUD-0040-F01: The hidden-directory predicate's doc comment describes behaviour the code does not have](./audits/open_audits/AUD-0040-dev-server-comments.md#aud-0040-f01-the-hidden-directory-predicates-doc-comment-describes-behaviour-the-code-does-not-have)
-  - `Comments` | `projects.dev_server`
-- [AUD-0040-F02: The module map omits `static_files`, misplaces report deduplication and does not state the publication flow](./audits/open_audits/AUD-0040-dev-server-comments.md#aud-0040-f02-the-module-map-omits-static_files-misplaces-report-deduplication-and-does-not-state-the-publication-flow)
-  - `Comments` | `projects.dev_server`
-- [AUD-0040-F03: Build publication relies on a single publisher, which no comment states](./audits/open_audits/AUD-0040-dev-server-comments.md#aud-0040-f03-build-publication-relies-on-a-single-publisher-which-no-comment-states)
-  - `Comments` | `projects.dev_server`
-- [AUD-0040-F04: The routing doc sits on a test-only wrapper, leaving the production resolver's existence contract undocumented](./audits/open_audits/AUD-0040-dev-server-comments.md#aud-0040-f04-the-routing-doc-sits-on-a-test-only-wrapper-leaving-the-production-resolvers-existence-contract-undocumented)
-  - `Comments` | `projects.dev_server`
-- [AUD-0040-F05: `BuildState` does not explain its latest-attempt and last-known-good split](./audits/open_audits/AUD-0040-dev-server-comments.md#aud-0040-f05-buildstate-does-not-explain-its-latest-attempt-and-last-known-good-split)
-  - `Comments` | `projects.dev_server`
-- [AUD-0040-F06: The rebuild limit comment names the wrong mechanism and omits that changes made during a pause are absorbed](./audits/open_audits/AUD-0040-dev-server-comments.md#aud-0040-f06-the-rebuild-limit-comment-names-the-wrong-mechanism-and-omits-that-changes-made-during-a-pause-are-absorbed)
-  - `Comments` | `projects.dev_server`
-
 - [AUD-0041-F01: Entry assembly re-implements the facade cross-module reachability walk](./audits/open_audits/AUD-0041-build-project-config-redundancy.md#aud-0041-f01-entry-assembly-re-implements-the-facade-cross-module-reachability-walk)
   - `Redundancy` | `build.project_config`
 - [AUD-0041-F02: Config bootstrap failures are finalised by two paths with divergent policies](./audits/open_audits/AUD-0041-build-project-config-redundancy.md#aud-0041-f02-config-bootstrap-failures-are-finalised-by-two-paths-with-divergent-policies)

@@ -46,7 +46,8 @@ Context read but not audited: `src/compiler_frontend/paths/path_normalization.rs
 
 ### AUD-0040-F01: The hidden-directory predicate's doc comment describes behaviour the code does not have
 
-- State: `candidate`
+- State: `closed`
+- Resolution: Documented the existing-directory test on the final path component and the extra rebuild a removal may cause.
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - the doc at `watch.rs:148-155` claims an extension heuristic while the code uses `path.is_dir()` and the inline comment at `:157-159` states the real trade-off.
 
@@ -88,7 +89,8 @@ AUD-0039-F02 (the predicate duplicates the source-discovery rule, so a consolida
 
 ### AUD-0040-F02: The module map omits `static_files`, misplaces report deduplication and does not state the publication flow
 
-- State: `candidate`
+- State: `closed`
+- Resolution: Documented request routing, HTTP report deduplication, worker isolation and snapshot publication.
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `mod.rs:3-10` omits `static_files` and attributes deduplication to `state`, which only declares `RuntimeReports`/`RuntimeReportKey`; the dedup, bound and stale reset run in `http.rs:430-456`.
 
@@ -130,7 +132,8 @@ None.
 
 ### AUD-0040-F03: Build publication relies on a single publisher, which no comment states
 
-- State: `candidate`
+- State: `closed`
+- Resolution: Documented initial publication, sole ownership of later publications and the two lock acquisitions around rendering.
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `publish_build_outcome` reads the next version and origin under one lock and publishes under a second; the only production callers are the initial build and the single watch thread spawned afterwards, and no comment records that precondition.
 
@@ -171,7 +174,8 @@ None.
 
 ### AUD-0040-F04: The routing doc sits on a test-only wrapper, leaving the production resolver's existence contract undocumented
 
-- State: `candidate`
+- State: `closed`
+- Resolution: Moved the routing contract to the production resolver and documented snapshot-backed existence checks.
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - the routing doc sits on the `#[cfg(test)]` `resolve_request` wrapper, while production `resolve_request_with_file_exists` is undocumented and its sole caller (`http.rs:585-596`) answers `file_exists` from `served_artifacts`.
 
@@ -210,7 +214,8 @@ AUD-0039-F06.
 
 ### AUD-0040-F05: `BuildState` does not explain its latest-attempt and last-known-good split
 
-- State: `candidate`
+- State: `closed`
+- Resolution: Documented the latest-attempt status and version alongside the retained successful output metadata and artifact generation.
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `BuildState` has no struct doc and the generation, output-root and status fields have no docs separating latest-attempt from last-known-good state.
 
@@ -253,7 +258,8 @@ AUD-0039-F01, AUD-0039-F08.
 
 ### AUD-0040-F06: The rebuild limit comment names the wrong mechanism and omits that changes made during a pause are absorbed
 
-- State: `candidate`
+- State: `closed`
+- Resolution: Named watch revisions as the rebuild trigger and documented how the scheduler consumes revisions after a capped run.
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - `run_builds_until_stable` compares watch revisions, fingerprints exist only in the polling backend, and `build_loop.rs:708` silently absorbs revisions accumulated during a capped run.
 
@@ -353,5 +359,11 @@ None.
 
 - Date: 2026-12, independent verifier.
 - Re-checked: each cited comment and the code it describes in `watch.rs`, `mod.rs`, `state.rs`, `build_loop.rs`, `server.rs`, `http.rs` and `static_files.rs`, against the style guide comment rules and `build-system-design.md` dev publication contract.
-- Result: 6 confirmed (F01-F06), 0 corrected, 1 rejected (F07: its fix conflicts with the style guide's comment requirement for invariant-backed `expect`). F01-F06 remain open candidates.
+- Result: 6 confirmed (F01-F06), 0 corrected, 1 rejected (F07: its fix conflicts with the style guide's comment requirement for invariant-backed `expect`). F01-F06 were open candidates at the end of the original review.
 - Static verification only: cited lines were re-read and callers checked by repository-wide `grep` over `src`, `crates`, `xtask` and tests; no builds, tests or lints were run, so reachability and equivalence claims remain unexecuted.
+
+### Remediation verification
+
+Independent review traced the watched path predicate, worker and publication lock boundaries, routing and served generations through their production callers. A second pass confirmed the revised wording distinguishes the initial publication from all later watch-loop publications. A source comparison confirmed the patch changes only comments.
+
+Pinned `cargo fmt --all -- --check`, `git diff --check` and `moth build docs --release` passed. The release build emitted 95 files. No additional runtime tests ran for the comment corrections.

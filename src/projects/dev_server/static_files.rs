@@ -237,11 +237,7 @@ fn hex_digit_value(byte: u8) -> Option<u8> {
     }
 }
 
-/// Resolve a request using the effective HTML routing policy from the latest successful build.
-///
-/// WHAT: decodes the raw site-local request path once, applies strict path sanitization, exact-file
-/// asset lookup, and page canonicalization.
-/// WHY: page routes and assets must remain separate so canonical redirects never affect assets.
+/// Test routing against files on disk.
 #[cfg(test)]
 pub fn resolve_request(
     request_path: &str,
@@ -260,6 +256,13 @@ pub fn resolve_request(
     )
 }
 
+/// Resolve a request using the effective HTML routing policy from the latest successful build.
+///
+/// WHAT: decodes the raw site-local request path once, applies strict path sanitization, exact-file
+/// asset lookup, and page canonicalization.
+/// WHY: page routes and assets must remain separate so canonical redirects never affect assets.
+/// Production callers must answer `file_exists` from the published artifact snapshot so routing
+/// and response bytes use the same generation.
 pub(crate) fn resolve_request_with_file_exists(
     request_path: &str,
     request_query: Option<&str>,

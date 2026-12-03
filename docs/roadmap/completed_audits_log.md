@@ -8,6 +8,7 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 ## Closed reports
 
+- [AUD-0040: Dev server comments](./audits/closed_audits/AUD-0040-dev-server-comments.md)
 - [AUD-0056: Public interface projection comments](./audits/closed_audits/AUD-0056-public-interface-comments.md)
 - [AUD-0048: Diagnostic rendering comments](./audits/closed_audits/AUD-0048-diagnostic-render-comments.md)
 - [AUD-0025: Numeric proof side-table style](./audits/closed_audits/AUD-0025-numeric-proofs-style.md)
@@ -40,6 +41,8 @@ Historical formal audit resolutions and the index of reports with no outstanding
 - [AUD-0023: Numeric proof side-table performance](./audits/closed_audits/AUD-0023-numeric-proofs-performance.md)
 
 ## Resolution records
+
+- AUD-0040 closed after six comment corrections covering watch filtering, module ownership, serial publication, snapshot routing, attempt and artifact generations and rebuild caps. Independent source verification confirmed the operational contracts and comment-only changes. The original rejection of F07 stands.
 
 - AUD-0056 closed after correcting interface ordering, provider binding and projection comments, along with one internal missing-name message. Independent review confirmed the publication and re-export ownership. Scoped formatting and an external-package SDK build and render test passed.
 

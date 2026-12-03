@@ -147,16 +147,12 @@ impl WatchTarget {
 
 /// Whether a watched path enters an excluded `_` directory below its watch root.
 ///
-/// A terminal file name is never a directory component, so `_helper.moth` and `_intro.mtf` stay
-/// watchable. Deleted paths have no metadata, so an extensionless spelling is treated as a
-/// directory for the final component.
+/// The final component is checked only when the path currently exists as a directory, so
+/// underscore-prefixed files stay watchable. A removed hidden directory may cause an extra rebuild.
 ///
 /// Canonical ancestry is checked in addition to the lexical spelling so a visible symlink alias
 /// cannot reintroduce hidden physical content after a filesystem change.
 fn path_enters_hidden_directory(path: &Path, watch_root: &Path) -> bool {
-    // Removal events have no metadata. Ignoring the terminal component in that case can cause an
-    // extra rebuild for a removed hidden directory, but it never admits excluded content and keeps
-    // underscore-prefixed files watchable.
     let include_final = path.is_dir();
     let lexical_hidden = path
         .strip_prefix(watch_root)
