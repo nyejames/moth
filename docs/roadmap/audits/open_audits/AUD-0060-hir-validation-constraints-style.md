@@ -40,7 +40,7 @@ Context read but not audited: `hir/statements.rs`, `hir/numeric.rs`, `hir/utils.
 
 ### AUD-0060-F01: `validate_numeric_result_local` takes a `failure_mode` it never validates
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Style`
 - Verification: confirmed with correction - `validate_numeric_result_local` (`blocks.rs:716-738`) uses `failure_mode` only in its error text, and `LoopStepFailure` derives `range_guard(..)` only to pass it. Correction: at `FastStoreConversion` the `required_failure_mode()` call also performs the permitted-class rejection, so that derivation is not dead; only its use as an argument is unused.
 
@@ -81,6 +81,10 @@ Preserve every rejection the helper performs today and the pinned test message (
 #### Linked findings
 
 AUD-0059-F07 (the float helpers that call it). AUD-0060-F02 (the same helper's unreachable branch).
+
+#### Resolution 2026-12-03
+
+The result-local helper checks only the declared success type. Statements that carry a failure mode retain it in their diagnostic context. Fast store conversion still checks the permitted conversion class before inspecting operands. Fast store and loop step result diagnostics omit their derived delivery mode.
 
 ### AUD-0060-F02: Local and field type lookups re-test presence already enforced, leaving unreachable error branches
 

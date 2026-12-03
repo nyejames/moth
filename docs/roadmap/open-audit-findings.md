@@ -280,11 +280,7 @@ None.
   - `Redundancy` | `frontend.hir.validation_constraints`
 - [AUD-0059-F06: The HIR validator re-checks or rebuilds facts that earlier passes already established](./audits/open_audits/AUD-0059-hir-validation-constraints-redundancy.md#aud-0059-f06-the-hir-validator-re-checks-or-rebuilds-facts-that-earlier-passes-already-established)
   - `Redundancy` | `frontend.hir.validation_constraints`
-- [AUD-0059-F07: `FormatFloat` and `ValidateFloat` validation is split across two near-identical helpers](./audits/open_audits/AUD-0059-hir-validation-constraints-redundancy.md#aud-0059-f07-formatfloat-and-validatefloat-validation-is-split-across-two-near-identical-helpers)
-  - `Redundancy` | `frontend.hir.validation_constraints`
 
-- [AUD-0060-F01: `validate_numeric_result_local` takes a `failure_mode` it never validates](./audits/open_audits/AUD-0060-hir-validation-constraints-style.md#aud-0060-f01-validate_numeric_result_local-takes-a-failure_mode-it-never-validates)
-  - `Style` | `frontend.hir.validation_constraints`
 - [AUD-0060-F02: Local and field type lookups re-test presence already enforced, leaving unreachable error branches](./audits/open_audits/AUD-0060-hir-validation-constraints-style.md#aud-0060-f02-local-and-field-type-lookups-re-test-presence-already-enforced-leaving-unreachable-error-branches)
   - `Style` | `frontend.hir.validation_constraints`
 - [AUD-0060-F03: Unexplained panicking lookups in the validator's call-operand and dominance passes](./audits/open_audits/AUD-0060-hir-validation-constraints-style.md#aud-0060-f03-unexplained-panicking-lookups-in-the-validators-call-operand-and-dominance-passes)

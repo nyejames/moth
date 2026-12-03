@@ -312,7 +312,7 @@ AUD-0059-F01, AUD-0060-F02.
 
 ### AUD-0059-F07: `FormatFloat` and `ValidateFloat` validation is split across two near-identical helpers
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed with correction - the two single-caller helpers (`blocks.rs:666-687`, `695-714`) and the two `Infallible` rejections (`524-555`) duplicate as described. Correction: their source-type error messages render identically today; only the spelling (formatted name versus literal) differs.
 
@@ -349,6 +349,10 @@ Preserve the message pinned at `hir/tests/hir_validation_tests.rs:2442` ("Format
 #### Linked findings
 
 AUD-0060-F01.
+
+#### Resolution 2026-12-03
+
+FormatFloat and ValidateFloat share the discharged-mode guard and exact binary-float source check. Formatting requires a String result. Validation requires the source precision as its result type. The existing diagnostic sequence and explicit-mode wording are preserved.
 
 ## Checked and clean
 
