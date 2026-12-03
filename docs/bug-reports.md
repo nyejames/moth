@@ -227,13 +227,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: these are used only by tests but are kept under unexplained `#[allow(dead_code)]` or `pub` rather than `#[cfg(test)]`.
 - Investigate: apply the style guide's `Warnings and lints` rule.
 
-### Diagnostic data-layout authority drifted from the record code
-
-- Found: 2026-12 audit sweep (AUD-0045 lead). Documentation drift.
-- Where: `docs/compiler-data-layout-design.md` (size table, `Extra-data indirection`, `Single diagnostic schema authority`) against `compiler_messages/diagnostics/extras.rs:60-71` and `labels.rs:140-149`.
-- Observed: the authority describes a 28-byte `DiagnosticExtraRecord` without `primary_label` and four universal label roles. The code asserts 32 bytes, has the field and adds `CONST_CALL_SITE`.
-- Investigate: confirm the change was approved and update the authority.
-
 ### Type display snapshots can render a raw `TypeId(N)`
 
 - Found: 2026-12 audit sweep (AUD-0045 and AUD-0047 leads). Unverified.
