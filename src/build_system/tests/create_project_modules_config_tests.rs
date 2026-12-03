@@ -928,7 +928,7 @@ fn project_local_package_folder_does_not_register_source_metadata() {
 
     let mut string_table = StringTable::new();
     let _path_fork = PathInternerFork::empty();
-    let resolver = super::project_roots::build_project_path_resolver(
+    let resolver = super::build_project_path_resolver(
         &config,
         &crate::builder_surface::SourcePackageRegistry::default(),
         &crate::builder_surface::SourceFileKindRegistry::default(),
@@ -967,7 +967,7 @@ fn ordinary_package_folder_does_not_collide_with_source_packages() {
 
     let mut string_table = StringTable::new();
     let _path_fork = PathInternerFork::empty();
-    let result = super::project_roots::build_project_path_resolver(
+    let result = super::build_project_path_resolver(
         &config,
         &crate::builder_surface::SourcePackageRegistry::default(),
         &crate::builder_surface::SourceFileKindRegistry::default(),
@@ -1453,7 +1453,7 @@ fn project_local_lib_directory_is_ignored_as_source_package_root() {
     let config = Config::new(root.clone());
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
-    let resolver = super::project_roots::build_project_path_resolver(
+    let resolver = super::build_project_path_resolver(
         &config,
         &crate::builder_surface::SourcePackageRegistry::default(),
         &crate::builder_surface::SourceFileKindRegistry::default(),
@@ -1520,7 +1520,7 @@ fn builder_package_prefix_is_independent_of_ordinary_lib_directory() {
         )
         .expect("test source root should register");
 
-    let result = super::project_roots::build_project_path_resolver(
+    let result = super::build_project_path_resolver(
         &config,
         &builder_frontend_surface,
         &crate::builder_surface::SourceFileKindRegistry::default(),

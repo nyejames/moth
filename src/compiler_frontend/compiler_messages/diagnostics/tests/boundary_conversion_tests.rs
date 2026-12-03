@@ -1209,11 +1209,31 @@ fn preparation_capture_validates_source_identity_without_encoding_or_rebinding()
         .expect("spans from the prepared source validate");
     assert_eq!(draft.primary_span(), Some(primary));
     assert_eq!(draft.label_span(0), Some(related));
-    let error = validate_preparation_draft_spans(&draft, other_source)
-        .expect_err("foreign source span is rejected");
-    assert_eq!(error.kind, InfrastructureFailureKind::Internal);
-    assert_eq!(draft.primary_span(), Some(primary));
-    assert_eq!(draft.label_span(0), Some(related));
+
+    let foreign = exact_span_in_source(other_source, 20, 2, &mut builder);
+    let foreign_primary = token_lexical::unterminated_string_literal(Some(foreign));
+    let foreign_label =
+        token_lexical::unterminated_string_literal(Some(primary)).with_label(Some(foreign), None);
+    for (draft, expected_spans, rejection) in [
+        (
+            foreign_primary,
+            (Some(foreign), None),
+            "a foreign primary span is rejected",
+        ),
+        (
+            foreign_label,
+            (Some(primary), Some(foreign)),
+            "a foreign label on a local primary is rejected",
+        ),
+    ] {
+        let error = validate_preparation_draft_spans(&draft, source).expect_err(rejection);
+        assert_eq!(
+            error.kind,
+            InfrastructureFailureKind::Internal,
+            "{rejection}"
+        );
+        assert_eq!((draft.primary_span(), draft.label_span(0)), expected_spans);
+    }
 }
 
 #[test]

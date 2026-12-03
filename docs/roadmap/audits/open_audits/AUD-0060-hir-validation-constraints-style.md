@@ -221,7 +221,9 @@ AUD-0060-F06 (the same unformatted arms).
 
 ### AUD-0060-F05: Large inline test modules in `proof.rs` and `constraint_verification.rs`
 
-- State: `candidate`
+- State: `closed`
+- Resolution: Moved the existing proof and constraint-verification test bodies to their own files under `hir/tests/`, retaining their original child module names.
+- Remediation verification: All 14 original test identities and same formatted bodies were verified against the baseline. The combined 91-test constraint filter passed.
 - Kind: `Style`
 - Verification: confirmed (2026-12, independent verifier) - inline `#[cfg(test)] mod tests` blocks occupy `proof.rs:251-711` (of 711 lines) and `constraint_verification.rs:1248-1377`. `hir/tests/constraint_facts_tests.rs` exists, and `validation.rs:19-21` shows the `#[path]` pattern.
 

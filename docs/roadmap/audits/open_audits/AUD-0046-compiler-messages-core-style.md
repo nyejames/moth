@@ -120,7 +120,9 @@ None.
 
 ### AUD-0046-F03: `draft.rs` carries an in-file test module
 
-- State: `candidate`
+- State: `closed`
+- Resolution: Consolidated the preparation-span tests in the existing boundary-conversion owner. Same-source and spanless acceptance, foreign primary rejection and foreign secondary rejection each retain coverage.
+- Remediation verification: All 26 boundary-conversion tests passed. The named boundary tests are identical to the baseline, with two duplicate inline wrappers removed. Independent review confirmed the production file prefix is byte-identical.
 - Kind: `Style`
 - Verification: confirmed (2026-12, independent verifier) - draft.rs:831-882 is the only in-file test module in the area, two of its cases duplicate boundary_conversion_tests.rs:1199-1227, and testing.mtf requires tests outside production files.
 

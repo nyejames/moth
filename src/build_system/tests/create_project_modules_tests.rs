@@ -8,6 +8,7 @@ use super::module_artifact_store::ModuleArtifactStore;
 use super::module_identity::ModuleId;
 use super::prepared_source::{PreparedSourceInput, PreparedSourceKind};
 use super::project_module_graph::ProjectModuleGraph;
+use super::project_roots::build_project_path_resolver_with_index;
 use super::resource_inputs::ResourceInputRegistry;
 use super::source_discovery::{ResolvedDependencyEdge, ResolvedSourcePackageDependency};
 use super::*;
@@ -16,7 +17,9 @@ use crate::build_system::create_project_modules::module_namespace::{
     DirectoryDependencyResolution, ModuleNamespaceSet, ResolvedDependency,
 };
 use crate::build_system::create_project_modules::source_package_discovery::build_source_package_boundary_indexes;
-use crate::build_system::create_project_modules::source_tree_index::SourceTreeIndex;
+use crate::build_system::create_project_modules::source_tree_index::{
+    SourceTreeIndex, SourceTreeProjectContext,
+};
 use crate::build_system::project_config::{
     ProjectConfigFailure, ProjectConfigParseServices, compile_project_config_file,
     load_project_config,
@@ -27,7 +30,9 @@ use crate::builder_surface::external_import_providers::provider::{
     ResolvedExternalImport, RuntimeAssetIdentity,
 };
 use crate::builder_surface::external_import_providers::registry::ExternalImportProviderRegistry;
-use crate::builder_surface::{PackageOrigin, SourceFileKind};
+use crate::builder_surface::{
+    PackageOrigin, SourceFileKind, SourceFileKindRegistry, SourcePackageRegistry,
+};
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 use crate::compiler_frontend::analysis::numeric_proofs::NumericProofs;
 use crate::compiler_frontend::compiler_errors::{
@@ -132,6 +137,30 @@ fn root_directory_name(path: &Path) -> &str {
 
     name.to_str()
         .unwrap_or_else(|| panic!("module root name {name:?} should be valid UTF-8"))
+}
+
+/// Build only the resolver for callers that don't need the directory module inventory.
+fn build_project_path_resolver(
+    config: &Config,
+    builder_source_packages: &SourcePackageRegistry,
+    source_file_kinds: &SourceFileKindRegistry,
+    string_table: &mut StringTable,
+) -> Result<ProjectPathResolver, PreparedFailure> {
+    // Test-only resolver construction defaults to no external import providers; tests that
+    // exercise provider-owned indexing call `build_project_path_resolver_with_index` directly.
+    let external_import_providers = ExternalImportProviderRegistry::default();
+    build_project_path_resolver_with_index(
+        config,
+        SourceTreeProjectContext {
+            validated_output_settings: None,
+            config_source: None,
+        },
+        builder_source_packages,
+        source_file_kinds,
+        &external_import_providers,
+        string_table,
+    )
+    .map(|setup| setup.resolver)
 }
 
 fn configured_resolver(config: &Config) -> ProjectPathResolver {

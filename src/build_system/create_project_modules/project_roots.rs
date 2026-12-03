@@ -44,31 +44,6 @@ pub(super) struct ProjectPathResolverSetup {
     pub(super) source_package_boundary_indexes: SourcePackageBoundaryIndexes,
 }
 
-/// Build only the resolver for callers that don't need the directory module inventory.
-#[cfg(test)]
-pub(super) fn build_project_path_resolver(
-    config: &Config,
-    builder_source_packages: &SourcePackageRegistry,
-    source_file_kinds: &SourceFileKindRegistry,
-    string_table: &mut StringTable,
-) -> Result<ProjectPathResolver, PreparedFailure> {
-    // Test-only resolver construction defaults to no external import providers; tests that
-    // exercise provider-owned indexing call `build_project_path_resolver_with_index` directly.
-    let external_import_providers = ExternalImportProviderRegistry::default();
-    build_project_path_resolver_with_index(
-        config,
-        SourceTreeProjectContext {
-            validated_output_settings: None,
-            config_source: None,
-        },
-        builder_source_packages,
-        source_file_kinds,
-        &external_import_providers,
-        string_table,
-    )
-    .map(|setup| setup.resolver)
-}
-
 /// Build the canonical path resolver for a directory project.
 ///
 /// WHY: the selected project directory is both the build root and the source tree; canonicalizing

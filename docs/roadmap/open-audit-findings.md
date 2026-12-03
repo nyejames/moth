@@ -230,8 +230,6 @@ None.
   - `Style` | `frontend.compiler_messages.core`
 - [AUD-0046-F02: Path-table pairing check lives in the infrastructure-failure module, away from its only caller](./audits/open_audits/AUD-0046-compiler-messages-core-style.md#aud-0046-f02-path-table-pairing-check-lives-in-the-infrastructure-failure-module-away-from-its-only-caller)
   - `Style` | `frontend.compiler_messages.core`
-- [AUD-0046-F03: `draft.rs` carries an in-file test module](./audits/open_audits/AUD-0046-compiler-messages-core-style.md#aud-0046-f03-draftrs-carries-an-in-file-test-module)
-  - `Style` | `frontend.compiler_messages.core`
 - [AUD-0046-F06: `CompilerStage` lint suppression gives the wrong reason and is broader than needed](./audits/open_audits/AUD-0046-compiler-messages-core-style.md#aud-0046-f06-compilerstage-lint-suppression-gives-the-wrong-reason-and-is-broader-than-needed)
   - `Style` | `frontend.compiler_messages.core`
 
@@ -314,8 +312,6 @@ None.
   - `Style` | `frontend.module_compilation`
 - [AUD-0054-F03: Read-only constraint phases borrow the generated transaction mutably](./audits/open_audits/AUD-0054-module-compilation-style.md#aud-0054-f03-read-only-constraint-phases-borrow-the-generated-transaction-mutably)
   - `Style` | `frontend.module_compilation`
-- [AUD-0054-F04: Constraint convergence keeps a 285-line test module inside the production file](./audits/open_audits/AUD-0054-module-compilation-style.md#aud-0054-f04-constraint-convergence-keeps-a-285-line-test-module-inside-the-production-file)
-  - `Style` | `frontend.module_compilation`
 - [AUD-0054-F05: Source path rendering hides a panic inside a fallible-looking iterator chain](./audits/open_audits/AUD-0054-module-compilation-style.md#aud-0054-f05-source-path-rendering-hides-a-panic-inside-a-fallible-looking-iterator-chain)
   - `Style` | `frontend.module_compilation`
 - [AUD-0054-F06: The preparation anchor path is cloned only to be reborrowed](./audits/open_audits/AUD-0054-module-compilation-style.md#aud-0054-f06-the-preparation-anchor-path-is-cloned-only-to-be-reborrowed)
@@ -387,8 +383,6 @@ None.
 - [AUD-0060-F03: Unexplained panicking lookups in the validator's call-operand and dominance passes](./audits/open_audits/AUD-0060-hir-validation-constraints-style.md#aud-0060-f03-unexplained-panicking-lookups-in-the-validators-call-operand-and-dominance-passes)
   - `Style` | `frontend.hir.validation_constraints`
 - [AUD-0060-F04: Long inline `crate::...` paths in signatures and patterns despite the import rule](./audits/open_audits/AUD-0060-hir-validation-constraints-style.md#aud-0060-f04-long-inline-crate-paths-in-signatures-and-patterns-despite-the-import-rule)
-  - `Style` | `frontend.hir.validation_constraints`
-- [AUD-0060-F05: Large inline test modules in `proof.rs` and `constraint_verification.rs`](./audits/open_audits/AUD-0060-hir-validation-constraints-style.md#aud-0060-f05-large-inline-test-modules-in-proofrs-and-constraint_verificationrs)
   - `Style` | `frontend.hir.validation_constraints`
 - [AUD-0060-F06: Owning-function lookup is an inline linear scan repeated in six places](./audits/open_audits/AUD-0060-hir-validation-constraints-style.md#aud-0060-f06-owning-function-lookup-is-an-inline-linear-scan-repeated-in-six-places)
   - `Style` | `frontend.hir.validation_constraints`

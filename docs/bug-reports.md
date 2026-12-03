@@ -118,13 +118,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Where: `src/projects/dev_server/sse.rs` sets `Access-Control-Allow-Origin: *` on generation events.
 - Investigate: check whether supported clients ever connect from another origin. The current same-origin reporting contract is separate from the SSE response policy.
 
-### Production files carry inline test modules
-
-- Found: 2026-12 audit sweep (AUD-0043, AUD-0046, AUD-0054 and AUD-0060 leads). Test-placement lead.
-- Where: `#[cfg(test)] mod tests` in `src/build_system/create_project_modules/source_discovery.rs` (about 290 lines) and `source_loading.rs`, with `build_project_path_resolver` in `project_roots.rs`. AUD-0046-F03, AUD-0054-F04 and AUD-0060-F05 file the same pattern formally in their areas.
-- Observed: `AGENTS.md` and `testing.mtf` place focused tests in the module's test directory.
-- Investigate: move these with a Tests audit rather than case by case.
-
 ### Cold generic span checks can run before their source owner is available
 
 - Found: follow-up to AUD-0049 during the installed-donor span fix. Confirmed by source trace.

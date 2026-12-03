@@ -191,7 +191,9 @@ AUD-0053-F06, AUD-0054-F04.
 
 ### AUD-0054-F04: Constraint convergence keeps a 285-line test module inside the production file
 
-- State: `candidate`
+- State: `closed`
+- Resolution: Moved the existing constraint-convergence tests to `generated/tests/constraint_convergence_tests.rs` and kept the original child module name.
+- Remediation verification: Independent review confirmed identical production code and the same two test bodies after formatting. The combined 91-test constraint filter passed.
 - Kind: `Style`
 - Verification: confirmed with correction - the inline module at `constraint_convergence.rs:489-774` holds four fixture helpers and two tests, not two fixtures. Its tests call only `converge_constraint_summaries`, and it is the only inline `mod tests {` in `module_compilation`.
 
