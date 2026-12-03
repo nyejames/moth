@@ -520,13 +520,14 @@ impl ProjectCompilation {
                 })
                 .collect::<Vec<_>>();
             linked_modules.sort_by_key(|linked| linked.module_ref);
-            let mut resource_union = ResourceOriginUnion::new();
-            append_entry_module_resources(&mut resource_union, module, &reachability)?;
+            let mut resource_union = ResourceOriginUnion::for_entry();
+            append_entry_module_resources(&mut resource_union, module, &reachability, None)?;
             for linked in &linked_modules {
                 append_reachable_resource_uses(
                     &mut resource_union,
                     module_at(linked.module_ref),
                     &linked.reachability,
+                    source_domain_for_module_ref(&source_packages, linked.module_ref),
                 )?;
             }
 
@@ -684,17 +685,7 @@ impl ProjectCompilation {
         &self,
         module_ref: CompiledModuleRef,
     ) -> Option<&StablePackageIdentity> {
-        match module_ref {
-            CompiledModuleRef::Project(_) | CompiledModuleRef::GeneratedProject(_) => None,
-            CompiledModuleRef::SourcePackage { package_id, .. }
-            | CompiledModuleRef::GeneratedSourcePackage { package_id, .. } => Some(
-                &self
-                    .source_packages
-                    .package(package_id)
-                    .expect("validated linked module must reference a retained source package")
-                    .package_identity,
-            ),
-        }
+        source_domain_for_module_ref(&self.source_packages, module_ref)
     }
 
     /// Move the build-only resource registry into the output-emission owner.
@@ -985,6 +976,22 @@ fn generated_owner_for<'a>(
     }
 }
 
+fn source_domain_for_module_ref(
+    source_packages: &CompletedSourcePackageRegistry,
+    module_ref: CompiledModuleRef,
+) -> Option<&StablePackageIdentity> {
+    match module_ref {
+        CompiledModuleRef::Project(_) | CompiledModuleRef::GeneratedProject(_) => None,
+        CompiledModuleRef::SourcePackage { package_id, .. }
+        | CompiledModuleRef::GeneratedSourcePackage { package_id, .. } => Some(
+            &source_packages
+                .package(package_id)
+                .expect("validated linked module must reference a retained source package")
+                .package_identity,
+        ),
+    }
+}
+
 /// Build-owned activation record for one compiled module's dormant root work.
 ///
 /// The dense module ref is private to the owning `ProjectCompilation`; backends receive only the
@@ -1050,12 +1057,18 @@ fn assemble_project_package(
 
     let mut resource_union = ResourceOriginUnion::new();
     append_exported_interface_resources(&mut resource_union, facade_interface)?;
-    append_reachable_resource_uses(&mut resource_union, facade_module, &facade_reachability)?;
+    append_reachable_resource_uses(
+        &mut resource_union,
+        facade_module,
+        &facade_reachability,
+        None,
+    )?;
     for linked in &linked_modules {
         append_reachable_resource_uses(
             &mut resource_union,
             boundary_module_at(project, source_packages, linked.module_ref)?,
             &linked.reachability,
+            None,
         )?;
     }
 

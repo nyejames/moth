@@ -116,13 +116,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: `project #= (name = "optional_probe")` followed by `@project author, license` reports `MOTH-IMPORT-0011` at the author import. The canonical project record lists both fields as published optional Strings with `none` defaults.
 - Investigate: verify omitted settings and no-config directory projects through the same synthetic interface. Preserve explicit absence, private input contracts and single-file policy.
 
-### The HTML resource planner re-walks resource unions to collect spans
-
-- Found: 2026-12 audit sweep (AUD-0041 lead). Redundancy lead outside the audited areas.
-- Where: `src/projects/html_project/resource_output_plan.rs:540-584` against `append_reachable_resource_uses` and `append_const_fragment_resources` in `src/build_system/resource_unions.rs`.
-- Observed: the planner repeats the reachable-use and const-fragment walks because the union stores no spans.
-- Investigate: whether the union should carry the spans its only consumer needs, or the walk should be shared.
-
 ### `ExternalWasmLowering` is never constructed
 
 - Found: 2026-12 audit sweep (AUD-0033 lead; linked to AUD-0033-F03).

@@ -96,7 +96,7 @@ fn reachable_resource_use_reads_only_live_origins_through_its_table() {
         });
 
     let mut union = ResourceOriginUnion::new();
-    append_reachable_resource_uses(&mut union, &module, &reachability)
+    append_reachable_resource_uses(&mut union, &module, &reachability, None)
         .expect("the supplied module owns the reachable resource handle");
 
     assert_eq!(union.origins(), &[live]);
@@ -130,7 +130,7 @@ fn entry_union_includes_named_const_fragment_resource_without_executable_use() {
         });
 
     let mut union = ResourceOriginUnion::new();
-    append_entry_module_resources(&mut union, &module, &HirReachability::default())
+    append_entry_module_resources(&mut union, &module, &HirReachability::default(), None)
         .expect("an empty executable reachability still permits metadata planning");
 
     assert_eq!(union.origins(), &[fragment_resource]);
