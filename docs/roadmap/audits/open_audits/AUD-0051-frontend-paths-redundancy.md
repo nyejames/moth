@@ -246,7 +246,7 @@ AUD-0052-F01 (the method name), AUD-0052-F03 (validation helpers it calls).
 
 ### AUD-0051-F05: The explicit-extension rule for path components is implemented twice inside the area
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - has_explicit_extension (resource_identity.rs:83-96) applies the same Some(0)|None / dot+1<len rule as explicit_extension (file_references.rs:125-132) to the final component, and resource identity relies on the two agreeing for the diagnostic-versus-infrastructure split.
 
@@ -285,6 +285,10 @@ Preserve dotfile and trailing-dot behaviour and the `InfrastructureFailure` lane
 #### Linked findings
 
 None.
+
+#### Resolution 2026-12-03
+
+Resource paths, file values and authored dependency components share the exact final-dot rule. Portable component extraction and native spelling retain their existing owners. Twenty resource-path and file-reference tests, the provider-extension test and three exact CLI cases passed.
 
 ### AUD-0051-F06: `ResolvedFileReferenceTable::validate` re-proves map invariants that only `push` can establish
 

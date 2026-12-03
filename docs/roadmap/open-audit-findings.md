@@ -231,8 +231,6 @@ None.
   - `Redundancy` | `frontend.paths`
 - [AUD-0051-F04: `resolve_dependency_as_compile_time_path` exposes a base kind that only tests read](./audits/open_audits/AUD-0051-frontend-paths-redundancy.md#aud-0051-f04-resolve_dependency_as_compile_time_path-exposes-a-base-kind-that-only-tests-read)
   - `Redundancy` | `frontend.paths`
-- [AUD-0051-F05: The explicit-extension rule for path components is implemented twice inside the area](./audits/open_audits/AUD-0051-frontend-paths-redundancy.md#aud-0051-f05-the-explicit-extension-rule-for-path-components-is-implemented-twice-inside-the-area)
-  - `Redundancy` | `frontend.paths`
 - [AUD-0051-F06: `ResolvedFileReferenceTable::validate` re-proves map invariants that only `push` can establish](./audits/open_audits/AUD-0051-frontend-paths-redundancy.md#aud-0051-f06-resolvedfilereferencetablevalidate-re-proves-map-invariants-that-only-push-can-establish)
   - `Redundancy` | `frontend.paths`
 
