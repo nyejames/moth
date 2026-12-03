@@ -926,11 +926,11 @@ fn handle_provider_capable_dependency(
 
     // `@project` is a reserved synthetic provider, not a source/package path. Keep the exact
     // root out of filesystem discovery and external-package registration only for the owning
-    // project boundary; source packages must receive the structured reserved-path diagnostic.
+    // project boundary. Source packages and synthetic file builds diagnose this reserved path.
     if is_project_globals_namespace(dependency_path, path_fork, string_table) {
         let is_owning_project_root = resolution
             .as_ref()
-            .is_none_or(|resolution| resolution.is_project_boundary());
+            .is_some_and(|resolution| resolution.is_project_boundary());
         if is_project_globals_dependency(dependency_path, path_fork, string_table)
             && is_owning_project_root
         {

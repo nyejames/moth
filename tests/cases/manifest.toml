@@ -21026,6 +21026,13 @@ contract = "language.entry.explicit_single_file_facade_selection_is_not_an_entry
 role = "primary"
 
 [[case]]
+id = "single_file_project_globals_reserved"
+path = "single_file_project_globals_reserved"
+tags = ["integration", "project-structure", "diagnostics", "single-file"]
+contract = "language.configuration.single_file_project_globals_reserved"
+role = "primary"
+
+[[case]]
 id = "single_file_selected_entry_export_directive_rejected"
 path = "single_file_selected_entry_export_directive_rejected"
 tags = ["integration", "html", "single-file", "diagnostics", "root-roles"]
