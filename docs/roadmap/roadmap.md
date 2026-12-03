@@ -21,7 +21,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 ## Ongoing in parallel 
 
-- [Release CI and open audit remediation](./plans/ci-and-open-audit-remediation-plan.md) - **PROPOSED.** Qualify macOS release packaging first, then fix verified open findings in bounded checkpoints without blocking independent work on design questions.
+- [Release CI and open audit remediation](./plans/ci-and-open-audit-remediation-plan.md) - **ACTIVE.** Qualify macOS release packaging first, then fix verified open findings in bounded checkpoints without blocking independent work on design questions.
 
 - [First-party Core and Builder package programme](./plans/packages/first-party-package-programme.md). Partially complete and underway. **PAUSED**
 
