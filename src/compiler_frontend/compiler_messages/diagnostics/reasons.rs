@@ -1382,7 +1382,6 @@ pub enum InvalidDeclarationReason {
     MissingInitializerExpression,
     DeclarationRequiresModuleTopLevel,
     ConstFunctionCannotBeGeneric,
-    ConstFunctionCannotBeReceiverMethod,
     ConstFunctionUnsupportedParameter { parameter_name: StringId },
     ConstFunctionCannotReturnError,
     ConstFunctionCannotReturnNever,
@@ -1568,6 +1567,7 @@ pub enum InvalidReceiverCallReason {
     /// `~` authored with no receiver call following it.
     MutableMarkerOnNonReceiverCall,
     AmbiguousGenericBoundMethod,
+    ConstSignatureDependencyUnresolved,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

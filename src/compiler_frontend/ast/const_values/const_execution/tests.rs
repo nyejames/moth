@@ -143,6 +143,7 @@ pub(super) fn returning(
     slots: &[TypeId],
 ) -> ConstFunctionExecutable {
     ConstFunctionExecutable {
+        callees: Vec::new(),
         parameters: Vec::new(),
         return_slots: slots.to_vec(),
         instructions,
@@ -1409,7 +1410,7 @@ fn call_depth_refusal_keeps_each_mixed_donor_owner() {
     let mut strings = StringTable::new();
     let mut constants = ConstValueStore::default();
     let mut builder = AstExpressionBuilder::new().expect("builder");
-    let i32_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
+    let slots = [builtin_type_ids::BOOL];
     let root_to_a_span = SourceSpan::new(
         SourceId::COMPILATION_ROOT,
         LocalSpan::exact_inline(10, 18).expect("root call span"),
@@ -1422,73 +1423,54 @@ fn call_depth_refusal_keeps_each_mixed_donor_owner() {
         SourceId::COMPILATION_ROOT,
         LocalSpan::exact_inline(210, 218).expect("package B call span"),
     );
-    let a_path = PathId::try_from_index(10).expect("package A path");
-    let b_path = PathId::try_from_index(11).expect("package B path");
-    let call_a_from_root = builder
-        .function_call_with_evaluation_and_typed_arguments(
-            a_path,
-            CallableEvaluation::Const,
-            vec![],
-            vec![i32_type],
-            Some(root_to_a_span),
-        )
-        .expect("project call into package A")
-        .id();
-    let call_b_from_a = builder
-        .function_call_with_evaluation_and_typed_arguments(
-            b_path,
-            CallableEvaluation::Const,
-            vec![],
-            vec![i32_type],
-            Some(a_to_b_span),
-        )
-        .expect("package A call into package B")
-        .id();
-    let call_a_from_b = builder
-        .function_call_with_evaluation_and_typed_arguments(
-            a_path,
-            CallableEvaluation::Const,
-            vec![],
-            vec![i32_type],
-            Some(b_to_a_span),
-        )
-        .expect("package B call into package A")
-        .id();
     let a_donor = FrozenIdentityHandle::new();
     let b_donor = FrozenIdentityHandle::new();
-    let root_caller = ConstFunctionExecutable {
-        parameters: Vec::new(),
-        return_slots: vec![i32_type],
-        instructions: Rc::from(vec![ConstInstruction {
-            kind: ConstInstructionKind::Return(vec![call_a_from_root]),
-            span: None,
-        }]),
-        handler_bodies: Rc::new(FxHashMap::default()),
-        donor_identity: None,
-    };
-    let a_executable = ConstFunctionExecutable {
-        parameters: Vec::new(),
-        return_slots: vec![i32_type],
-        instructions: Rc::from(vec![ConstInstruction {
-            kind: ConstInstructionKind::Return(vec![call_b_from_a]),
-            span: None,
-        }]),
-        handler_bodies: Rc::new(FxHashMap::default()),
-        donor_identity: Some(a_donor.clone()),
-    };
-    let b_executable = ConstFunctionExecutable {
-        parameters: Vec::new(),
-        return_slots: vec![i32_type],
-        instructions: Rc::from(vec![ConstInstruction {
-            kind: ConstInstructionKind::Return(vec![call_a_from_b]),
-            span: None,
-        }]),
-        handler_bodies: Rc::new(FxHashMap::default()),
-        donor_identity: Some(b_donor.clone()),
-    };
+    let path = |index| PathId::try_from_index(index + 10).expect("callee path");
     let mut executables = FxHashMap::default();
-    executables.insert(a_path, a_executable);
-    executables.insert(b_path, b_executable);
+    let result = builder
+        .bool(&mut constants, true, None, ValueMode::ImmutableOwned)
+        .expect("last body's result");
+    let mut body = returning(
+        Rc::from([ConstInstruction {
+            kind: ConstInstructionKind::Return(vec![result.id()]),
+            span: None,
+        }]),
+        &slots,
+    );
+    // Distinct functions in alternating donors form a finite chain one call past the limit.
+    // A repeated function would be a declaration cycle, which has its own source diagnostic.
+    for depth in (0..=MAX_CALL_DEPTH).rev() {
+        body.donor_identity = Some(if depth % 2 == 0 {
+            a_donor.clone()
+        } else {
+            b_donor.clone()
+        });
+        executables.insert(path(depth), body);
+        let span = match depth {
+            0 => root_to_a_span,
+            depth if depth % 2 == 1 => a_to_b_span,
+            _ => b_to_a_span,
+        };
+        let call = builder
+            .function_call_with_evaluation_and_typed_arguments(
+                path(depth),
+                CallableEvaluation::Const,
+                vec![],
+                slots.to_vec(),
+                Some(span),
+            )
+            .expect("call to the next distinct body")
+            .id();
+        body = returning(
+            Rc::from([ConstInstruction {
+                kind: ConstInstructionKind::Return(vec![call]),
+                span: None,
+            }]),
+            &slots,
+        );
+        body.callees.push(path(depth));
+    }
+    let root_caller = body;
 
     let scope = empty_module_scope();
     let paths = PathInternerFork::empty();
@@ -1588,6 +1570,7 @@ fn budget_refusal_after_nested_provider_call_keeps_the_callers_span_and_donor() 
     let caller_donor = FrozenIdentityHandle::new();
     let callee_donor = FrozenIdentityHandle::new();
     let caller = ConstFunctionExecutable {
+        callees: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![
@@ -1605,6 +1588,7 @@ fn budget_refusal_after_nested_provider_call_keeps_the_callers_span_and_donor() 
         donor_identity: Some(caller_donor.clone()),
     };
     let callee = ConstFunctionExecutable {
+        callees: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![ConstInstruction {
@@ -1694,6 +1678,7 @@ fn budget_refusal_on_provider_entry_uses_the_provider_span_and_donor() {
     let caller_donor = FrozenIdentityHandle::new();
     let provider_donor = FrozenIdentityHandle::new();
     let caller = ConstFunctionExecutable {
+        callees: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![
@@ -1710,6 +1695,7 @@ fn budget_refusal_on_provider_entry_uses_the_provider_span_and_donor() {
         donor_identity: Some(caller_donor),
     };
     let provider = ConstFunctionExecutable {
+        callees: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![ConstInstruction {
@@ -1800,6 +1786,7 @@ fn failed_rewrite_restores_the_handler_it_replaced() {
     }]);
     let callee = PathId::try_from_index(4).expect("callee path");
     let executable = ConstFunctionExecutable {
+        callees: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::clone(&instructions),
@@ -1984,6 +1971,7 @@ fn nested_scalar_calls_preserve_values_and_provenance_across_iterations() {
     };
     let callee = PathId::try_from_index(4).expect("callee path");
     let callee_executable = ConstFunctionExecutable {
+        callees: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![
@@ -2086,6 +2074,7 @@ fn nested_scalar_calls_preserve_values_and_provenance_across_iterations() {
         span: None,
     }]);
     let caller = ConstFunctionExecutable {
+        callees: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![

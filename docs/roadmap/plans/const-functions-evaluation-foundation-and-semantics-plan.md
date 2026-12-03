@@ -12,7 +12,7 @@
 
 **Status:** Foundation Phases A–C, Phases 0–4 and const live-execution checkpoints C1–C5 are complete. C4 preserves shared allocation identity through runtime publication and supported folded imports. C5 verified the integrated path at unchanged limits.
 **Approved C1 decisions:** Retain read-only stored referents and publish owned graphs that preserve observable allocation sharing. Fresh runtime materialisation uses ordinary runtime receiving and access rules.
-**Current work:** The copy/freeze depth correction (`7a116f67a`) and arena accounting correction (`4e5bff17a`) preserve the existing C5 limits. Both [replacement 20,000-iteration workloads](../../../benchmarks/const-execution/README.md) produced `660026` from release JavaScript at 16 MiB. The archived inputs and their invocation remain unavailable. The historical C5 measurements below describe the original projects. Phase 5 adds local and imported immutable const receiver methods together. The [accepted runtime checker](./production-borrow-checker-bc06-redesign.md#resume-point) on `014c2fad4` supports this work. Its generated-relay performance targets remain unmet and unwaived. The owner deferred ordered width-12/16 work. Phase 5 includes neither optimisation. `just validate-full` remains the merge-readiness gate.
+**Current work:** The copy/freeze depth correction (`7a116f67a`) and arena accounting correction (`4e5bff17a`) preserve the existing C5 limits. Both [replacement 20,000-iteration workloads](../../../benchmarks/const-execution/README.md) produced `660026` from release JavaScript at 16 MiB. The archived inputs and their invocation remain unavailable. The historical C5 measurements below describe the original projects. The Phase 5 worktree implements local and imported immutable const receiver methods together. The fixed-capacity signature dependency described in Phase 5 keeps the phase open. The [accepted runtime checker](./production-borrow-checker-bc06-redesign.md#resume-point) on `014c2fad4` supports this work. Its generated-relay performance targets remain unmet and unwaived. The owner deferred ordered width-12/16 work. Phase 5 includes neither optimisation. `just validate-full` remains the merge-readiness gate.
 
 ## Global constraints
 
@@ -1112,6 +1112,48 @@ These results predate generational access validation. The [C5 checkpoint](#c5-ch
 - [ ] Cover imported receiver types, method visibility, runtime receiver refusal, mutable receiver rejection, generic rejection and invalid ownership. Add positive/negative regressions for every declaration, resolution, eligibility and call-rewrite gate, including ordinary runtime methods on data-only const records.
 - [ ] Cover template/string values returned by a const receiver method without making runtime templates legal.
 - [ ] Check receiver and argument evaluation order, failures and source provenance. Cover projected receivers, stale receiver access, returned aliases, imported methods and copies through the same dynamic checks.
+
+**Open signature dependency:** A const method can name a folded `#I32` in a fixed-capacity parameter or return type. The exact receiver can be selected before that capacity is ready. The following acyclic program should render `2`. It currently reports `MOTH-RULE-0047` at `size_b`.
+
+```moth
+Point = |value I32|
+
+capacity_a #I32 = calculate()
+capacity_b #I32 = 2
+
+calculate #|| -> I32:
+    items {2 I32} = {1, 2}
+    return Point(1).size_b(items)
+;
+
+size_a #|this Point, items {capacity_a I32}| -> I32:
+    return items.length()
+;
+
+size_b #|this Point, items {capacity_b I32}| -> I32:
+    return items.length()
+;
+
+~[:[capacity_a]]
+```
+
+A cycle through the selected signature reports `MOTH-RULE-0033`. Complete the exact type prerequisite before typing arguments. Stage 4 currently holds a declaration snapshot during parsing and requires exclusive access to publish a declaration. Resolving the prerequisite at method lookup needs a live publication view and access to the current parser services.
+
+To reproduce from the repository root, extract the program above and check it with the handoff compiler.
+
+```sh
+cargo build -p moth-cli --bin moth
+mkdir -p tmp
+awk '
+    /^\*\*Open signature dependency:/ { section = 1 }
+    section && /^```moth$/ { emit = 1; next }
+    emit && /^```$/ { exit }
+    emit { print }
+' docs/roadmap/plans/const-functions-evaluation-foundation-and-semantics-plan.md > tmp/phase5-capacity-chain.moth
+target/debug/moth check tmp/phase5-capacity-chain.moth --terse
+```
+
+The handoff worktree passed `just validate` with `TMPDIR` set to a writable workspace directory. The run passed 8,584 Moth unit tests and 4,195 integration cases. The release documentation build produced 95 files. Both preserved C5 replacements printed `660026` at 16 MiB.
 
 **Phase 5 exit:** Eligible immutable const methods use the same prepared executable and value evaluator as free const functions. No parallel dispatch or execution representation exists.
 

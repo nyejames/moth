@@ -16,6 +16,48 @@ use crate::compiler_frontend::synthetic_interface_provenance::{
 };
 
 #[test]
+fn ordinary_program_const_call_reserves_its_argument_schedule_before_reading_operands() {
+    use crate::compiler_frontend::ast::expressions::call_argument::{CallAccessMode, CallArgument};
+
+    let mut builder = AstExpressionBuilder::new().expect("builder");
+    let mut constants = ConstValueStore::default();
+    let value = builder
+        .bool(&mut constants, true, None, ValueMode::ImmutableOwned)
+        .expect("operand");
+    let argument = CallArgument::positional(value, CallAccessMode::Shared, None);
+    let call = builder
+        .function_call_with_evaluation_and_typed_arguments(
+            PathId::ROOT,
+            CallableEvaluation::Const,
+            vec![argument; 256],
+            vec![builtin_type_ids::BOOL],
+            None,
+        )
+        .expect("wide call")
+        .id();
+    let meter = constants.execution_meter();
+    meter.borrow_mut().limits.max_attempt_memory_bytes = 1024;
+    meter.borrow_mut().limits.max_total_steps = 0;
+    let result = super::super::rewrite_required_const_calls(
+        ConstExecutionServices {
+            builder: &mut builder,
+            constants: &mut constants,
+            executables: &FxHashMap::default(),
+            scope: &empty_module_scope(),
+            string_table: &mut StringTable::new(),
+            types: &TypeEnvironment::default(),
+            path_fork: &PathInternerFork::empty(),
+        },
+        call,
+    );
+    assert!(
+        matches!(result, Err(ConstantFoldError::Budget(failure)) if failure.category == ConstBudgetCategory::Memory)
+    );
+    assert_eq!(meter.borrow().steps, 0);
+    assert_eq!(meter.borrow().retained_memory_bytes, 0);
+}
+
+#[test]
 fn refused_frame_growth_does_not_allocate_a_writable_binding() {
     use super::super::storage::LiveStorage;
 

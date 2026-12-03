@@ -1,0 +1,15 @@
+Box = |values {I32}|
+
+parts #|this Box| -> {I32}, I32:
+    return this.values, this.values.length()
+;
+
+observe #|| -> I32:
+    item ~= Box({3, 4})
+    saved, before = item.parts()
+    ~item.values.push(8)
+    return saved.length() + before
+;
+
+result #I32 = observe()
+~[:result=[result]]

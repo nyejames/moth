@@ -569,7 +569,7 @@ fn invalid_trait_conformance_message(
             )
         }
         Shape::MissingMethod => format!(
-            "'{target}' cannot conform{trait_text} because same-file receiver method '{}' is missing.",
+            "'{target}' cannot conform{trait_text} because same-file runtime receiver method '{}' is missing.",
             reason_name()
         ),
         Shape::ReceiverMutabilityMismatch => format!(

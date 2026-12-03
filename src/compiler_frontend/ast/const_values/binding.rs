@@ -7,7 +7,7 @@
 //! which only reads the bound content afterwards.
 
 use crate::compiler_frontend::ast::ast_nodes::Declaration;
-use crate::compiler_frontend::ast::const_eval::FoldServices;
+use crate::compiler_frontend::ast::const_eval::{ConstantFoldError, FoldServices};
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstTemplateValue, ConstValueId, ConstValueStore,
     ConstValueStoreError,
@@ -21,12 +21,12 @@ use crate::compiler_frontend::ast::templates::template::{
     SlotKey, Template, TemplateConstValueKind, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_folding::{
-    TemplateEmission, TirFoldContext,
+    TemplateEmission, TirCallExecution, TirFoldContext,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     FoldedConstTemplatePiece, SlotOccurrenceId, TemplatePreparation, TemplatePreparationMode,
     TemplatePreparationOutcome, TemplateTirPhase, TirView, TirViewIdentity,
-    fold_prepared_const_template_pattern, prepare_tir_view,
+    fold_prepared_const_template_pattern, prepare_tir_view, prepare_tir_view_with_source_scope,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -38,6 +38,7 @@ use crate::compiler_frontend::folded_value::{
     PublicConstTemplateSlot, PublicTemplateSlotKey, project_const_template_default,
 };
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
+use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -277,6 +278,88 @@ pub(crate) fn project_const_template_value(
         TemplatePreparationMode::ConstRequired,
         registry,
     )?;
+    let mut fold_context = TirFoldContext::new(
+        string_table,
+        expression_builder,
+        const_values,
+        registry,
+        template_const_loop_iteration_limit,
+    );
+    project_prepared_const_template(view, prepared, &mut fold_context, module_resources)
+}
+
+/// Finish one retained header/default template through ordinary AST projection. Only calls
+/// reached at selected sites enter const execution. The enclosing text and wrapper structure
+/// have the same ownership as any other header template.
+pub(crate) fn complete_initializer_template(
+    expression: ExprId,
+    builder: &mut AstExpressionBuilder,
+    constants: &mut ConstValueStore,
+    scope: &ScopeContext,
+    strings: &mut StringTable,
+    types: &TypeEnvironment,
+    paths: &PathInternerFork,
+) -> Result<ExprId, ConstantFoldError> {
+    let original = builder.view(expression)?;
+    let ExpressionOperationView::Template(template) = original.operation() else {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "staged template completion requires a typed template",
+        )
+        .into());
+    };
+    let reference = template.tir_reference;
+    let store = scope.template_ir_store.borrow();
+    let view = TirView::new(&store, reference.root, reference.phase, reference.context)?;
+    let preparation = prepare_tir_view_with_source_scope(
+        &view,
+        builder,
+        constants,
+        TemplatePreparationMode::ConstRequired,
+        scope,
+    )?;
+    let resources = scope
+        .file_value_resolution
+        .as_ref()
+        .map(|services| services.module_resources.borrow());
+    let mut fold_context = scope.new_tir_fold_context(strings, builder, constants);
+    fold_context.required_call_rewriter = Some(TirCallExecution::Initializer { types, paths });
+    let projected = project_prepared_const_template(
+        view,
+        preparation,
+        &mut fold_context,
+        resources.as_deref(),
+    )?;
+    let original = builder.view(expression)?;
+    let ExpressionOperationView::Template(template) = original.operation() else {
+        unreachable!("projection cannot change the original template row");
+    };
+    let content = const_template_value_from_projection(projected, template)?;
+    let value = constants.insert_template_value(original, content)?;
+    let provenance = constants
+        .metadata(value)
+        .expect("inserted template")
+        .synthetic_interface_provenance
+        .clone();
+    let replacement = builder.constant(
+        value,
+        original.value_type_id()?,
+        original.span(),
+        original.value_mode(),
+    )?;
+    Ok(builder
+        .with_synthetic_interface_provenance(replacement, provenance)?
+        .id())
+}
+
+/// Project the exact prepared view with the caller's fold services. A scheduled header may
+/// supply its executing TIR site rewriter so wrapper slots and structural strings survive.
+fn project_prepared_const_template(
+    view: TirView<'_>,
+    prepared: TemplatePreparation,
+    fold_context: &mut TirFoldContext<'_>,
+    module_resources: Option<&ModuleResourceTable>,
+) -> Result<ProjectedConstTemplateValue, ConstValueStoreError> {
     let kind = prepared.facts.final_value_kind;
     let publish = matches!(prepared.outcome, TemplatePreparationOutcome::Foldable)
         || matches!(
@@ -291,28 +374,19 @@ pub(crate) fn project_const_template_value(
             provenance: SyntheticInterfaceProvenance::empty(),
         });
     }
-    let (public, emission, provenance) = {
-        let mut fold_context = TirFoldContext::new(
-            &mut *string_table,
-            expression_builder,
-            const_values,
-            registry,
-            template_const_loop_iteration_limit,
-        );
-        let mut visiting = FxHashSet::default();
-        let projected = project_const_template_view(
-            view,
-            prepared,
-            &mut fold_context,
-            &mut visiting,
-            module_resources,
-        )?;
-        (projected.template, projected.emission, projected.provenance)
-    };
+    let projected = project_const_template_view(
+        view,
+        prepared,
+        fold_context,
+        &mut FxHashSet::default(),
+        module_resources,
+    )?;
     let folded = match kind {
         TemplateConstValueKind::RenderableString | TemplateConstValueKind::WrapperTemplate => {
-            Some(match emission {
-                TemplateEmission::NoOutput => ConstStringValue::Text(string_table.intern("")),
+            Some(match projected.emission {
+                TemplateEmission::NoOutput => {
+                    ConstStringValue::Text(fold_context.string_table.intern(""))
+                }
                 TemplateEmission::Output(value) => value,
             })
         }
@@ -321,9 +395,9 @@ pub(crate) fn project_const_template_value(
 
     Ok(ProjectedConstTemplateValue {
         kind,
-        public: Some(public),
+        public: Some(projected.template),
         folded,
-        provenance,
+        provenance: projected.provenance,
     })
 }
 
@@ -620,13 +694,23 @@ fn project_wrapper_set(
 
     for reference in references {
         let wrapper_view = parent_view.wrapper(*reference)?;
-        let prepared = prepare_tir_view(
-            &wrapper_view,
-            &*fold_context.expression_builder,
-            &*fold_context.const_values,
-            TemplatePreparationMode::ConstRequired,
-            fold_context.external_package_registry,
-        )?;
+        let prepared = if let Some(scope) = fold_context.source_scope {
+            prepare_tir_view_with_source_scope(
+                &wrapper_view,
+                fold_context.expression_builder,
+                fold_context.const_values,
+                TemplatePreparationMode::ConstRequired,
+                scope,
+            )?
+        } else {
+            prepare_tir_view(
+                &wrapper_view,
+                &*fold_context.expression_builder,
+                &*fold_context.const_values,
+                TemplatePreparationMode::ConstRequired,
+                fold_context.external_package_registry,
+            )?
+        };
         wrappers.push(
             project_const_template_view(
                 wrapper_view,

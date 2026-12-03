@@ -363,11 +363,6 @@ pub(crate) fn invalid_declaration_message(
                 "Const function {name_text} cannot declare generic parameters. Use a concrete signature or make it an ordinary function."
             )
         }
-        InvalidDeclarationReason::ConstFunctionCannotBeReceiverMethod => {
-            format!(
-                "Const function {name_text} cannot be a receiver method. Declare it as a free function."
-            )
-        }
         InvalidDeclarationReason::ConstFunctionUnsupportedParameter { parameter_name } => {
             format!(
                 "Const function {name_text} cannot use parameter '{}'. Const parameters must be ordinary immutable values, so remove any mutable marker or Wiring/Route contract.",

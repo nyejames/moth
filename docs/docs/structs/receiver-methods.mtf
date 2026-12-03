@@ -59,7 +59,22 @@ receiver methods are not available on the const record itself.
 Use one projected field when runtime code needs the value. See
 @../constants/#const-records (Const records) for the const-record contract.
 
-A non-generic const receiver method uses the ordinary const marker and shared `this T` on an eligible same-file nominal struct or choice. Its receiver and arguments must be available at compile time. The receiver is evaluated once before the explicit arguments and follows the same shared access and generational validation as an ordinary const parameter. The method may return one or more success values through the same const execution path. Mutable and generic const receiver methods are not part of this contract. Eligible nominal constant receivers do not make anonymous data-only records method-capable or enable runtime methods on const records. See @../functions/function-declarations (Function declarations) and @../progress (Progress).
+An eligible nominal struct or choice can declare a const method in the same file:
+
+[codeblock, $code "moth":
+    Point = |x I32|
+
+    offset #|this Point, amount I32 = 1| -> I32:
+        return this.x + amount
+    ;
+
+    origin #= Point(4)
+    next #= origin.offset()
+]
+
+The receiver and explicit arguments must be available at compile time. The compiler evaluates the receiver once, then evaluates explicit arguments in source order, including named arguments. If a later argument invalidates the shared receiver, the call reports the overlapping write. The method can return one or more success values through the ordinary const call rules.
+
+A consumer can call a const method on a value that carries the nominal type. Mutable and generic const methods are unsupported. Anonymous const records have no receiver methods. See @../functions/function-declarations (Function declarations).
 
 ### Visibility
 

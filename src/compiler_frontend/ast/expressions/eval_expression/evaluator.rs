@@ -13,6 +13,7 @@ use crate::compiler_frontend::ast::const_eval::{
 use crate::compiler_frontend::ast::const_values::const_execution::{
     ConstExecutionServices, rewrite_required_const_calls,
 };
+use crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
 use crate::compiler_frontend::ast::expressions::expression_rpn::{
@@ -92,6 +93,30 @@ pub fn evaluate_expression(
     if context.is_const_body() || !context.has_const_functions() {
         return Ok(root);
     }
+    if has_deferred_required_call(root.id(), expressions, context)? {
+        return Ok(root);
+    }
+    complete_required_const_calls(
+        context,
+        root,
+        type_interner.environment(),
+        expressions,
+        const_values,
+        string_table,
+        path_fork,
+    )
+}
+
+/// Complete a typed expression once the declaration walk has prepared its required callees.
+pub(crate) fn complete_required_const_calls(
+    context: &ScopeContext,
+    root: OwnedExpr,
+    types: &TypeEnvironment,
+    expressions: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    path_fork: &PathInternerFork,
+) -> Result<OwnedExpr, ExpressionTypingError> {
     // The map is attached once the environment knows the module's const callables; it can still
     // be empty while bodies are being prepared, which leaves this expression unchanged.
     let Some(executables) = context.const_function_executables() else {
@@ -106,7 +131,7 @@ pub fn evaluate_expression(
             executables: &registry,
             scope: context,
             string_table,
-            types: type_interner.environment(),
+            types,
             path_fork,
         },
         original,

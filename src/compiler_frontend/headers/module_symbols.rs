@@ -275,6 +275,9 @@ pub(crate) struct ModuleSymbols {
     // WHY: header stage needs to distinguish receiver methods from ordinary functions for
     //      namespace-record shape and direct-selection dependency routing without re-resolving signatures.
     pub(crate) receiver_method_paths: FxHashSet<PathId>,
+    /// Concrete Stage 3 prerequisites for modules whose local const methods can be demanded
+    /// during typed receiver resolution. Other modules consume the original linear order.
+    pub(crate) const_method_ordering_dependencies: Option<FxHashMap<PathId, Vec<PathId>>>,
     // Best-effort receiver type name from the parsed signature.
     // WHY: binding a struct also binds same-surface methods for that struct only. The header
     //      stage has not resolved semantic receiver types yet, but the parsed receiver name is
@@ -438,6 +441,7 @@ impl ModuleSymbols {
             struct_source_by_path: FxHashMap::default(),
             folded_defaults_by_field_path: FxHashMap::default(),
             receiver_method_paths: FxHashSet::default(),
+            const_method_ordering_dependencies: None,
             receiver_method_receiver_names: FxHashMap::default(),
             type_alias_paths: FxHashSet::default(),
             nominal_type_paths: FxHashSet::default(),

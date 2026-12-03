@@ -6,6 +6,14 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### An imported generic body loses its private free const helper
+
+A provider with a private `read_value #|box Box| -> I32` and an exported ordinary generic function calling `read_value(Box(6))` checks locally. Instantiating the generic from a consumer reports `MOTH-RULE-0034` for `read_value`. Reproduced with the pre-Phase 5 compiler. Trace the provider's private free callable binding through generic-body materialisation.
+
+### Required const calls in struct field defaults
+
+A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declaration `Box = |n I32 = one()|` reports `MOTH-RULE-0030` at `one()` on the pre-Phase 5 compiler. Compare the timing of struct field default folding with the function parameter default path. The canonical struct contract requires field defaults to evaluate at compile time.
+
 ### Function-local constant inserts are rejected before composition
 
 - Found: runtime template helper escape fix review, 2026-11. Confirmed by a source probe. Reported as pre-existing.

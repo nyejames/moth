@@ -104,7 +104,7 @@ pub(crate) struct ModuleMaterialisationContext {
     /// Sorted by `function_path`; exported rows carry their public origin and private helpers
     /// carry `None`. A consumer materialises only the rows reachable from the entries it
     /// requests, and reuses them once per provider identity.
-    pub(super) const_functions: Box<[ConstFunctionArtefact]>,
+    pub(super) const_functions: Arc<[ConstFunctionArtefact]>,
     pub(super) module_origin: Option<StableModuleOriginIdentity>,
     pub(super) frozen_identity_handle: FrozenIdentityHandle,
     /// The complete path table that issued this context's retained `PathId`s.
@@ -210,7 +210,7 @@ impl ModuleMaterialisationContext {
         // Const rows retain paths in their own issuing domain. Publication remaps surrounding
         // module facts, but these rows rebase only when a consumer materialises them.
         if self.const_path_table.is_none() || self.const_source_string_table.is_none() {
-            for function in &mut self.const_functions {
+            for function in Arc::make_mut(&mut self.const_functions) {
                 function.remap_path_ids(remap);
             }
         }
@@ -630,6 +630,7 @@ impl GenericTemplateArtefact {
             &[],
             AstEnvironmentInput {
                 module_symbols,
+                declaring_const_methods: Some((context, &self.const_receiver_rows)),
                 binding_environment,
                 source_token_owners: FxHashMap::default(),
             },
@@ -989,7 +990,37 @@ impl GenericTemplateArtefact {
             }
         }
 
+        for (path, _) in &self.const_receiver_rows {
+            let lookups = Rc::get_mut(&mut environment.lookups)
+                .expect("AST environment lookups are uniquely owned before materialisation");
+            let resolved = lookups
+                .resolved_function_signatures_by_path
+                .get(path)
+                .cloned()
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::GenericMaterialisation,
+                        "Captured const method has no restored signature",
+                    )
+                })?;
+            let receiver =
+                materialised_receiver_key(&resolved.signature, &environment.type_environment)?;
+            register_materialised_receiver_method(
+                lookups,
+                *path,
+                receiver,
+                resolved.signature,
+                path_fork,
+                true,
+                resolved.evaluation,
+            )?;
+        }
+
         for method in &self.visibility.receiver_methods {
+            // Const methods have already been restored through retained rows or nominal imports.
+            if method.evaluation == CallableEvaluation::Const {
+                continue;
+            }
             let method_path = method.local_path;
             if context
                 .artefacts
@@ -1078,6 +1109,7 @@ impl GenericTemplateArtefact {
                     signature.clone(),
                     path_fork,
                     true,
+                    CallableEvaluation::Runtime,
                 )?;
             }
             Rc::make_mut(&mut lookups.declaration_semantics)
@@ -1404,6 +1436,7 @@ impl GenericTemplateArtefact {
                     signature.clone(),
                     path_fork,
                     value_carried,
+                    CallableEvaluation::Runtime,
                 )?;
             }
             if lookups
@@ -1591,6 +1624,7 @@ fn register_materialised_receiver_method(
     signature: FunctionSignature,
     path_fork: &crate::compiler_frontend::symbols::path_interner::PathInternerFork,
     value_carried: bool,
+    evaluation: CallableEvaluation,
 ) -> Result<(), InfrastructureFailure> {
     let method_name = path_fork.component(function_path).ok_or_else(|| {
         InfrastructureFailure::internal(
@@ -1600,7 +1634,9 @@ fn register_materialised_receiver_method(
     })?;
     let entry = ReceiverMethodEntry {
         function_path,
-        receiver: receiver.clone(),
+        evaluation,
+        imported_origin: None,
+        receiver,
         source_file: path_fork.parent(function_path).unwrap_or(PathId::ROOT),
         receiver_mutable: signature
             .parameters
@@ -1609,22 +1645,7 @@ fn register_materialised_receiver_method(
         value_carried,
         signature,
     };
-    let receiver_methods = Rc::make_mut(&mut lookups.receiver_methods);
-    receiver_methods
-        .by_receiver_and_name
-        .entry((receiver, method_name))
-        .or_default()
-        .push(entry.clone());
-    receiver_methods
-        .by_method_name
-        .entry(method_name)
-        .or_default()
-        .push(entry.clone());
-    if receiver_methods
-        .by_function_path
-        .insert(function_path, entry)
-        .is_some()
-    {
+    if !Rc::make_mut(&mut lookups.receiver_methods).insert_unique(method_name, entry) {
         return Err(InfrastructureFailure::internal(
             CompilerStage::GenericMaterialisation,
             "Materialised receiver method path was registered more than once",

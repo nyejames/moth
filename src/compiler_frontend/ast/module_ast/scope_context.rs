@@ -35,6 +35,7 @@ use crate::compiler_frontend::ast::AstFastOperationWitness;
 use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, Declaration};
 use crate::compiler_frontend::ast::const_values::const_execution::ConstFunctionExecutable;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
 use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionInstanceKey, GenericFunctionInstantiationRequest, GenericRequestRange,
     GenericRequestSlot, GenericRequestTicket,
@@ -435,8 +436,24 @@ pub(crate) type ConstFunctionExecutables = Rc<RefCell<FxHashMap<PathId, ConstFun
 /// WHAT: the same live map handle the environment builder keeps growing during the Stage 3 walk.
 /// WHY: const bodies parse before the canonical lookup table exists, so they read this table and
 ///      must observe rows appended after their scope was cloned.
-pub(crate) type EarlyConstFunctionSignatures =
-    Rc<RefCell<FxHashMap<PathId, ResolvedFunctionSignature>>>;
+pub(crate) type EarlyConstFunctionSignatures = Rc<RefCell<ConstSignaturePreparation>>;
+
+#[derive(Default)]
+pub(crate) struct ConstSignaturePreparation {
+    pub(crate) signatures: FxHashMap<PathId, ResolvedFunctionSignature>,
+    /// An exact nominal method whose signature still needs a declaration to finish.
+    pub(crate) pending_receivers: FxHashMap<(ReceiverKey, StringId), (PathId, Option<SourceSpan>)>,
+    pub(crate) declaration_schedule: Option<ConstSignatureDependencyContext>,
+    /// Authored defaults are available for argument routing before their syntax is typed.
+    /// Typed roots remain here until declaration-time folding publishes their content.
+    pub(crate) pending_defaults: FxHashMap<PathId, Option<ExprId>>,
+}
+
+/// The ordered declaration prerequisites and active chain of the current preparation pass.
+pub(crate) struct ConstSignatureDependencyContext {
+    pub(crate) prerequisites: Rc<FxHashMap<PathId, Vec<PathId>>>,
+    pub(crate) active: Vec<(PathId, Option<SourceSpan>)>,
+}
 
 /// Shared state common to a scope and all its cloned children.
 ///
@@ -463,6 +480,8 @@ pub struct ScopeShared {
     /// WHY: ordinary expression completion checks this flag before borrowing the executables map,
     ///      so modules with no const function pay neither the borrow nor the call rewrite.
     pub(crate) has_const_functions: bool,
+    /// The declaration walk needs typed call identities before it can schedule execution.
+    pub(crate) defer_required_const_calls: bool,
     /// Prepared const executables available to every expression that may contain a required call.
     ///
     /// WHAT: attached once the module's executable table is known, possibly still empty; rows are
@@ -699,6 +718,10 @@ impl ScopeContext {
     /// Whether this module declared any const function, even if execution is deferred.
     pub(crate) fn has_const_functions(&self) -> bool {
         self.shared.has_const_functions
+    }
+
+    pub(crate) fn defer_required_const_calls(&mut self) {
+        Rc::make_mut(&mut self.shared).defer_required_const_calls = true;
     }
 
     /// Prepared required-call executables attached to this scope, when the module has any.
@@ -1073,6 +1096,7 @@ impl ScopeContext {
             early_const_function_signatures: None,
             const_function_executables: None,
             has_const_functions: false,
+            defer_required_const_calls: false,
             top_level_declarations,
             external_package_registry,
             style_directives: StyleDirectiveRegistry::built_ins(),

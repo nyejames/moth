@@ -75,7 +75,12 @@ never receives a runtime body.
 - Const functions admit immutable ordinary-value parameters and one or more
   ordinary success slots. Zero success slots, mutable parameters, fallible
   return channels, Never contracts and recursive dependency cycles are rejected.
-  Const receiver methods and generic const declarations are not yet supported.
+  Generic const declarations are rejected.
+- A non-generic struct or choice can declare a const method with a shared
+  `this T` parameter. A caller can use the methods carried by an imported value.
+  The receiver is evaluated once, followed by explicit arguments in source order.
+  The receiver must still be valid when the method starts. See
+  @../structs/receiver-methods (Receiver methods).
 - A const function with several success slots follows the ordinary
   @#returns-and-multiple-values (multi-return rules). Each call runs once at
   its receiving site and delivers every slot in order.

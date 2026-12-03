@@ -677,7 +677,10 @@ pub(super) fn fold_tir_loop(
             // Capture the live source before resolving the step. The host-only path still
             // extracts immutable expressions, but the executor must not freeze unvisited edges.
             let (source, source_len, resolved_iterable_provenance) = if let Some(rewriter) =
-                fold_context.required_call_rewriter.as_deref_mut()
+                fold_context
+                    .required_call_rewriter
+                    .as_mut()
+                    .and_then(|execution| execution.body_rewriter())
             {
                 let capture = rewriter.capture_collection(
                     iterable_ref,
@@ -791,7 +794,8 @@ pub(super) fn fold_tir_loop(
                     TirCollectionSource::Live(capture) => {
                         let item = fold_context
                             .required_call_rewriter
-                            .as_deref_mut()
+                            .as_mut()
+                            .and_then(|execution| execution.body_rewriter())
                             .ok_or_else(|| {
                                 InfrastructureFailure::internal(
                                     CompilerStage::AstConstruction,

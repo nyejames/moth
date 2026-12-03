@@ -556,6 +556,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             &mut self.context.const_values,
             string_table,
             SignatureTypeFallbackPolicy::StrictCapacity,
+            crate::compiler_frontend::ast::statements::functions::SignatureDefaultMode::FoldNow,
             self.path_fork,
         )?;
         for warning in signature_context.take_emitted_warnings() {

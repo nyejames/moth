@@ -52,7 +52,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     ConstRangeCursor, TemplateBindingValue, const_iteration_index,
 };
 use crate::compiler_frontend::ast::templates::template_folding::{
-    RequiredCallSiteRewriter, TemplateEmission, TirSiteInputs,
+    RequiredCallSiteRewriter, TemplateEmission, TirCallExecution, TirSiteInputs,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     TemplatePreparationMode, TemplatePreparationOutcome, TemplateTirPhase, TirView,
@@ -60,8 +60,10 @@ use crate::compiler_frontend::ast::templates::tir::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::invalid_template_structure;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    choices_control_flow, project_config,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, CompilerStage, InvalidTemplateStructureReason,
@@ -1324,11 +1326,28 @@ impl ConstInterpreter<'_> {
         super::places::fallible_handler_instructions(self.builder, self.state, expression)
     }
 
-    /// Enter one interpreted call, converting a depth refusal into its budget diagnostic.
+    /// Enter an acyclic call, checking the hard depth bound on the existing frame stack.
     ///
     /// WHY: the budget owns the frame stack and its hard bound, while this interpreter owns the
     ///      executables table that resolves each call site's declaring-domain owner.
-    pub(super) fn enter_call(&mut self, span: Option<SourceSpan>) -> Result<(), ConstantFoldError> {
+    pub(super) fn enter_call(
+        &mut self,
+        callee: PathId,
+        span: Option<SourceSpan>,
+    ) -> Result<(), ConstantFoldError> {
+        // An initializer can execute while declarations are still being prepared. A repeated
+        // active body is already an exact cycle, even before the module-wide graph is complete.
+        if self.state.current_body == Some(callee)
+            || self
+                .budget
+                .call_stack
+                .iter()
+                .any(|frame| frame.owner_body == Some(callee))
+        {
+            return Err(ConstantFoldError::Diagnostic(
+                project_config::circular_dependency(callee, span),
+            ));
+        }
         self.budget
             .enter_call(span, self.state.current_body)
             .map_err(|refusal| ConstantFoldError::Budget(self.call_depth_exhaustion(refusal)))
@@ -1479,7 +1498,7 @@ impl ConstInterpreter<'_> {
                     .new_tir_fold_context(string_table, builder, constants);
             fold_context.template_output_limits = Some(template_output_limits);
             fold_context.template_work = Some(template_work);
-            fold_context.required_call_rewriter = Some(&mut site_rewriter);
+            fold_context.required_call_rewriter = Some(TirCallExecution::Body(&mut site_rewriter));
             fold_prepared_template(&preparation, tir_view, &mut fold_context)?
         };
         let mut result = result;

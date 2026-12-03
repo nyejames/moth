@@ -1102,10 +1102,7 @@ fn add_package_receiver_method_roots(
         _ => return Ok(()),
     };
     for method in methods {
-        if matches!(
-            &method.category,
-            crate::compiler_frontend::public_interface::PublicReceiverMethodCategory::GenericTemplate(_)
-        ) {
+        if !method.has_concrete_runtime_body() {
             continue;
         }
         add_package_function_root(

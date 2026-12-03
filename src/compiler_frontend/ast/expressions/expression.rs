@@ -553,13 +553,14 @@ impl AstExpressionBuilder {
         &mut self,
         receiver: (OwnedExpr, CallAccessMode),
         name: PathId,
+        evaluation: CallableEvaluation,
         args: impl Into<ExpressionInputs<'a, CallArgument, CallArgument<OwnedExpr>>>,
         slots: Vec<TypeId>,
         span: Option<SourceSpan>,
     ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
         self.call_with_target(
             ResolvedCallableTarget::Function(name),
-            CallableEvaluation::Runtime,
+            evaluation,
             Some(receiver),
             args,
             slots,

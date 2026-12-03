@@ -497,7 +497,7 @@ fn builder_produces_declaration_centric_draft_covering_every_category() {
 }
 
 #[test]
-fn builder_attaches_receiver_methods_to_struct_record() {
+fn builder_attaches_const_receiver_without_a_runtime_origin() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut env = TypeEnvironment::new();
@@ -514,14 +514,27 @@ fn builder_attaches_receiver_methods_to_struct_record() {
     let receiver_path = path("Counter", &mut string_table, &mut path_fork);
     let method_fn_path = path("render", &mut string_table, &mut path_fork);
     let signature = FunctionSignature {
-        parameters: vec![],
-        return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),
+        parameters: vec![FunctionParameter {
+            id: path("this", &mut string_table, &mut path_fork),
+            type_id: struct_type_id,
+            value_mode: ValueMode::ImmutableOwned,
+            default: None,
+            binding_span: None,
+            contract:
+                crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
+        }],
+        return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
+            [struct_type_id],
+            None,
+        )),
     };
-    let entry = receiver_entry(
+    let mut entry = receiver_entry(
         method_fn_path,
         ReceiverKey::Struct(receiver_path),
         signature,
     );
+
+    entry.evaluation = CallableEvaluation::Const;
 
     let root = struct_root(
         "Counter",
@@ -532,7 +545,7 @@ fn builder_attaches_receiver_methods_to_struct_record() {
     );
     let root_table = ResolvedPublicTypeRootTable {
         roots: vec![root],
-        receiver_methods: vec![entry.clone()],
+        receiver_methods: vec![entry],
         trait_source_facts: FxHashMap::default(),
     };
 
@@ -558,9 +571,6 @@ fn builder_attaches_receiver_methods_to_struct_record() {
     let export_seed =
         DirectExportSeed::new(module_origin(), vec![binding], nominal_origins.clone());
 
-    let mut catalog = ReceiverMethodCatalog::default();
-    catalog.by_function_path.insert(method_fn_path, entry);
-
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
         trait_roots: vec![],
@@ -569,7 +579,7 @@ fn builder_attaches_receiver_methods_to_struct_record() {
     };
 
     let registry = ExternalPackageRegistry::new();
-    let draft = PublicInterfaceDraftBuilder::new(PublicInterfaceDraftBuilderInput {
+    let built = PublicInterfaceDraftBuilder::new(PublicInterfaceDraftBuilderInput {
         path_fork: &path_fork,
         export_seed,
         public_interface_projection_input: projection_input,
@@ -583,8 +593,9 @@ fn builder_attaches_receiver_methods_to_struct_record() {
         module_resources: None,
     })
     .build()
-    .expect("draft with receiver method builds")
-    .draft;
+    .expect("draft with receiver method builds");
+    assert!(built.function_origin_seeds.is_empty());
+    let draft = built.draft;
 
     assert_eq!(draft.declarations.len(), 1);
     let record = &draft.declarations[0];
@@ -595,6 +606,10 @@ fn builder_attaches_receiver_methods_to_struct_record() {
     if let PublicDeclarationSemantics::Struct(semantics) = &record.semantics {
         assert_eq!(semantics.receiver_methods.len(), 1);
         assert_eq!(semantics.receiver_methods[0].method_origin, method_origin);
+        assert_eq!(
+            semantics.receiver_methods[0].evaluation,
+            CallableEvaluation::Const
+        );
     }
 }
 

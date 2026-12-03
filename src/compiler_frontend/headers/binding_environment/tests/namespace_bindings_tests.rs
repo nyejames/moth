@@ -28,6 +28,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::{
     view::DiagnosticView,
 };
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, ReservedNameOwner};
+use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
     ExternalAbiType, ExternalConstantDef, ExternalConstantId, ExternalConstantValue,
@@ -2304,6 +2305,7 @@ fn struct_provider_with_receiver_method() -> PublicSemanticInterface {
                 generic_parameters: Vec::new(),
                 fields: Vec::new(),
                 receiver_methods: vec![PublicReceiverMethodSemantics {
+                    evaluation: CallableEvaluation::Runtime,
                     method_origin: method_origin.clone(),
                     category: PublicReceiverMethodCategory::ConcreteLocal,
                     parameters: Vec::new(),

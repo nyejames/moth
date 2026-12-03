@@ -589,10 +589,12 @@ fn validate_evidence_method_shape(
             evidence_identity, requirement.name, method.method_origin
         )));
     };
-    if !receiver_type_matches_evidence_target(
-        &receiver.type_identity,
-        evidence_identity.target_type_identity(),
-    ) {
+    if !method.evaluation.has_runtime_body()
+        || !receiver_type_matches_evidence_target(
+            &receiver.type_identity,
+            evidence_identity.target_type_identity(),
+        )
+    {
         return Err(evidence_shape_error(evidence_identity, requirement, method));
     }
 
@@ -834,9 +836,10 @@ fn collect_expected_callable_summaries<'a>(
                     "declaration category was validated before callable collection"
                 );
             };
-            collect_expected_receiver_summaries(
+            validate_receiver_methods_and_collect_summaries(
                 receiver_origin,
                 &structure.receiver_methods,
+                !structure.generic_parameters.is_empty(),
                 expected,
             )?;
         }
@@ -847,9 +850,10 @@ fn collect_expected_callable_summaries<'a>(
                     "declaration category was validated before callable collection"
                 );
             };
-            collect_expected_receiver_summaries(
+            validate_receiver_methods_and_collect_summaries(
                 receiver_origin,
                 &choice.receiver_methods,
+                !choice.generic_parameters.is_empty(),
                 expected,
             )?;
         }
@@ -860,19 +864,31 @@ fn collect_expected_callable_summaries<'a>(
     Ok(())
 }
 
-fn collect_expected_receiver_summaries<'a>(
+fn validate_receiver_methods_and_collect_summaries<'a>(
     receiver_origin: &OriginTypeId,
     methods: &'a [PublicReceiverMethodSemantics],
+    generic_receiver: bool,
     expected: &mut FxHashMap<&'a OriginFunctionId, CallSignature<'a>>,
 ) -> Result<(), InfrastructureFailure> {
+    let mut origins = FxHashSet::default();
     for method in methods {
-        if method.method_origin.receiver() != Some(receiver_origin) {
+        if methods.len() > 1 && !origins.insert(&method.method_origin) {
+            return Err(publication_error(format!(
+                "duplicate receiver method origin {:?}",
+                method.method_origin
+            )));
+        }
+        if method.method_origin.receiver() != Some(receiver_origin)
+            || method.method_origin.module_origin() != receiver_origin.module_origin()
+        {
             return Err(publication_error(format!(
                 "receiver method {:?} is attached to incompatible receiver {:?}",
                 method.method_origin, receiver_origin
             )));
         }
-        if matches!(method.category, PublicReceiverMethodCategory::ConcreteLocal) {
+        if !method.evaluation.has_runtime_body() {
+            validate_const_receiver_contract(receiver_origin, method, generic_receiver)?;
+        } else if method.has_concrete_runtime_body() {
             insert_expected_summary(
                 &method.method_origin,
                 CallSignature {
@@ -882,6 +898,49 @@ fn collect_expected_receiver_summaries<'a>(
                 expected,
             )?;
         }
+    }
+    Ok(())
+}
+
+fn validate_const_receiver_contract(
+    receiver_origin: &OriginTypeId,
+    method: &PublicReceiverMethodSemantics,
+    generic_receiver: bool,
+) -> Result<(), InfrastructureFailure> {
+    if generic_receiver
+        || matches!(
+            method.category,
+            PublicReceiverMethodCategory::GenericTemplate(_)
+        )
+    {
+        return Err(publication_error(format!(
+            "generic const receiver method {:?}",
+            method.method_origin
+        )));
+    }
+    if !matches!(method.parameters.first().map(|parameter| &parameter.type_identity),
+        Some(CanonicalTypeIdentity::SourceNominal(origin)) if origin == receiver_origin)
+    {
+        return Err(publication_error(format!(
+            "const method {:?} requires its nominal receiver parameter at slot zero",
+            method.method_origin
+        )));
+    }
+    if !method.parameters.iter().all(|parameter| {
+        parameter.access == PublicCallParameterAccess::Shared
+            && parameter.contract == PublicParameterContract::Value
+    }) {
+        return Err(publication_error(format!(
+            "const method {:?} requires shared value parameters",
+            method.method_origin
+        )));
+    }
+    if !matches!(&method.return_contract, PublicCallableReturnContract::Returns { success, error: None } if !success.is_empty())
+    {
+        return Err(publication_error(format!(
+            "const method {:?} requires one or more success results and no error channel",
+            method.method_origin
+        )));
     }
     Ok(())
 }

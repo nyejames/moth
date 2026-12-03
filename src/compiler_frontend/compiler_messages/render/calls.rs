@@ -621,6 +621,9 @@ pub(crate) fn invalid_receiver_call_message(
                 "Const records are data-only and do not support runtime method calls like {method_text}."
             )
         }
+        InvalidReceiverCallReason::ConstSignatureDependencyUnresolved => {
+            format!("Const method {method_text} has a signature whose compile-time dependencies are still unresolved.")
+        }
         InvalidReceiverCallReason::MutableReceiverMissingMarker => {
             let method = backtick_name(method_name, string_table, "this method");
             match receiver_kind {

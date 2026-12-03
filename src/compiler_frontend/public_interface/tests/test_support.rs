@@ -166,6 +166,8 @@ pub(crate) fn receiver_entry(
         receiver,
         source_file: PathId::ROOT,
         receiver_mutable: false,
+        evaluation: crate::compiler_frontend::datatypes::CallableEvaluation::Runtime,
+        imported_origin: None,
         value_carried: true,
         signature,
     }

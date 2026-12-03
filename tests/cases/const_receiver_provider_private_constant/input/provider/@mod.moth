@@ -1,0 +1,17 @@
+Point = |x I32|
+
+read #|this Point| -> I32:
+    return this.x
+;
+
+start #= Point(7)
+
+$export
+coordinate #|| -> I32:
+    return start.read()
+;
+
+$export
+caption #|| -> String:
+    return [:value=[start.read()]]
+;

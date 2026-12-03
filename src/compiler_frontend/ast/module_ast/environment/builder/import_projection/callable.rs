@@ -12,7 +12,8 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 
 use crate::compiler_frontend::ast::generic_functions::{
-    ConstFunctionMaterialisationTarget, materialise_imported_const_function,
+    ConstFunctionMaterialisationTarget, ModuleMaterialisationContext,
+    materialise_imported_const_function, materialise_retained_const_function,
 };
 use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::nominal::imported_nominal_path;
 use crate::compiler_frontend::ast::statements::functions::{
@@ -149,14 +150,17 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             if function.evaluation == CallableEvaluation::Const {
                 // Constant initializers in this module can parse before the whole-module lookup
                 // table exists, so imported const callables also need the early signature row.
-                self.early_const_function_signatures.borrow_mut().insert(
-                    local_path,
-                    ResolvedFunctionSignature {
-                        receiver: None,
-                        signature: signature.clone(),
-                        evaluation: function.evaluation,
-                    },
-                );
+                self.early_const_function_signatures
+                    .borrow_mut()
+                    .signatures
+                    .insert(
+                        local_path,
+                        ResolvedFunctionSignature {
+                            receiver: None,
+                            signature: signature.clone(),
+                            evaluation: function.evaluation,
+                        },
+                    );
                 let OriginDeclarationId::Function(const_origin) = &origin else {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
@@ -164,40 +168,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     )
                     .into());
                 };
-                // The registry is present for canonical module compilation. Generated and
-                // config-only AST builds import no source const callables, so absence here stays
-                // the pre-existing signature-only path.
-                if let Some(registry) = self.context.provider_materialisations {
-                    self.has_const_functions = true;
-                    let mut target = ConstFunctionMaterialisationTarget {
-                        declaration_table: &mut self.declaration_table,
-                        resolved_constants: &mut self.resolved_module_constants,
-                        early_const_function_signatures: &self.early_const_function_signatures,
-                        const_function_executables: &self.const_function_executables,
-                        type_environment: &mut self.type_environment,
-                        expression_builder: &mut self.context.expression_builder,
-                        const_values: &mut self.context.const_values,
-                        string_table,
-                        path_fork: self.path_fork,
-                        external_package_registry: &self.context.external_package_registry,
-                        style_directives: self.context.style_directives,
-                        file_value_resolution: self.context.file_value_resolution.as_ref(),
-                        template_ir_store: &self.context.template_ir_store,
-                        provider_materialisations: self.context.provider_materialisations,
-                        materialised_const_provider_origins: &mut self
-                            .materialised_const_provider_origins,
-                        materialised_const_function_paths: &mut self
-                            .materialised_const_function_paths,
-                        materialised_const_constant_paths: &mut self
-                            .materialised_const_constant_paths,
-                    };
-                    materialise_imported_const_function(
-                        const_origin,
-                        local_path,
-                        registry,
-                        &mut target,
-                    )?;
-                }
+                self.materialise_projected_const_function(const_origin, local_path, string_table)?;
                 continue;
             }
 
@@ -237,6 +208,81 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             );
         }
 
+        Ok(())
+    }
+
+    fn const_materialisation_target<'a>(
+        &'a mut self,
+        string_table: &'a mut StringTable,
+    ) -> ConstFunctionMaterialisationTarget<'a> {
+        ConstFunctionMaterialisationTarget {
+            declaration_table: &mut self.declaration_table,
+            resolved_constants: &mut self.resolved_module_constants,
+            early_const_function_signatures: &self.early_const_function_signatures,
+            const_function_executables: &self.const_function_executables,
+            type_environment: &mut self.type_environment,
+            expression_builder: &mut self.context.expression_builder,
+            const_values: &mut self.context.const_values,
+            string_table,
+            path_fork: self.path_fork,
+            external_package_registry: &self.context.external_package_registry,
+            style_directives: self.context.style_directives,
+            file_value_resolution: self.context.file_value_resolution.as_ref(),
+            template_ir_store: &self.context.template_ir_store,
+            provider_materialisations: self.context.provider_materialisations,
+            materialised_const_provider_origins: &mut self.materialised_const_provider_origins,
+            materialised_const_function_paths: &mut self.materialised_const_function_paths,
+            materialised_const_constant_paths: &mut self.materialised_const_constant_paths,
+        }
+    }
+
+    pub(in crate::compiler_frontend::ast::module_ast::environment) fn materialise_declaring_const_methods(
+        &mut self,
+        declaring: &ModuleMaterialisationContext,
+        methods: &[(PathId, usize)],
+        string_table: &mut StringTable,
+    ) -> Result<(), InfrastructureFailure> {
+        for &(path, row) in methods {
+            self.has_const_functions = true;
+            materialise_retained_const_function(
+                declaring,
+                row,
+                false,
+                path,
+                &mut self.const_materialisation_target(string_table),
+            )?;
+            let resolved = self
+                .early_const_function_signatures
+                .borrow()
+                .signatures
+                .get(&path)
+                .cloned()
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "Materialised const method has no installed signature",
+                    )
+                })?;
+            self.resolved_function_signatures_by_path
+                .insert(path, resolved);
+        }
+        Ok(())
+    }
+
+    fn materialise_projected_const_function(
+        &mut self,
+        origin: &OriginFunctionId,
+        local_path: PathId,
+        string_table: &mut StringTable,
+    ) -> Result<(), ExpressionParseError> {
+        // The registry is present for canonical module compilation. Generated and
+        // config-only AST builds import no source const callables, so absence here stays
+        // the pre-existing signature-only path.
+        if let Some(registry) = self.context.provider_materialisations {
+            self.has_const_functions = true;
+            let mut target = self.const_materialisation_target(string_table);
+            materialise_imported_const_function(origin, local_path, registry, &mut target)?;
+        }
         Ok(())
     }
 
@@ -359,28 +405,31 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     ResolvedFunctionSignature {
                         receiver: Some(receiver.clone()),
                         signature: signature.clone(),
-                        evaluation: CallableEvaluation::Runtime,
+                        evaluation: method.evaluation,
                     },
                 );
 
-                if let PublicReceiverMethodCategory::GenericTemplate(descriptor) = &method.category
-                {
-                    if self
-                        .projected_imported_receiver_methods_by_local_path
-                        .insert(method_path, method.method_origin.clone())
-                        .is_some()
-                    {
-                        return Err(InfrastructureFailure::internal(
-                            CompilerStage::AstConstruction,
-                            "Imported receiver method path was projected more than once",
-                        )
-                        .into());
-                    }
-                    self.index_imported_receiver_method_path(
-                        method.method_origin.clone(),
+                if method.evaluation == CallableEvaluation::Const {
+                    self.register_projected_receiver_method(
+                        &method.method_origin,
                         method_path,
                         string_table,
-                    );
+                    )?;
+                    self.materialise_projected_const_function(
+                        &method.method_origin,
+                        method_path,
+                        string_table,
+                    )?;
+                    continue;
+                }
+
+                if let PublicReceiverMethodCategory::GenericTemplate(descriptor) = &method.category
+                {
+                    self.register_projected_receiver_method(
+                        &method.method_origin,
+                        method_path,
+                        string_table,
+                    )?;
                     let owner_list_id = receiver_generic_parameter_list_id.ok_or_else(|| {
                         InfrastructureFailure::internal(CompilerStage::AstConstruction,
                             "Imported generic receiver method has no receiver generic parameter list",
@@ -439,22 +488,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     function_type_id,
                     signature.return_contract.clone(),
                 )?;
-                if self
-                    .projected_imported_receiver_methods_by_local_path
-                    .insert(method_path, method.method_origin.clone())
-                    .is_some()
-                {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "Imported receiver method path was projected more than once",
-                    )
-                    .into());
-                }
-                self.index_imported_receiver_method_path(
-                    method.method_origin.clone(),
+                self.register_projected_receiver_method(
+                    &method.method_origin,
                     method_path,
                     string_table,
-                );
+                )?;
                 self.projected_imported_functions_by_local_path
                     .insert(method_path, contract);
             }
@@ -517,15 +555,25 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         })
     }
 
-    fn index_imported_receiver_method_path(
+    fn register_projected_receiver_method(
         &mut self,
-        method_origin: crate::compiler_frontend::semantic_identity::OriginFunctionId,
+        method_origin: &OriginFunctionId,
         method_path: PathId,
         string_table: &StringTable,
-    ) {
+    ) -> Result<(), InfrastructureFailure> {
+        if self
+            .projected_imported_receiver_methods_by_local_path
+            .insert(method_path, method_origin.clone())
+            .is_some()
+        {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Imported receiver method path was projected more than once",
+            ));
+        }
         let replace = self
             .imported_receiver_method_paths_by_origin
-            .get(&method_origin)
+            .get(method_origin)
             .is_none_or(|existing| {
                 self.path_fork
                     .render_portable(method_path, string_table, &mut Vec::new())
@@ -535,8 +583,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             });
         if replace {
             self.imported_receiver_method_paths_by_origin
-                .insert(method_origin, method_path);
+                .insert(method_origin.clone(), method_path);
         }
+        Ok(())
     }
 
     fn project_imported_callable_signature(

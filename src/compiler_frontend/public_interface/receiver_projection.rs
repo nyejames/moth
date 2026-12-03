@@ -231,7 +231,7 @@ pub(crate) fn build_callable_seed_table(
                 entry.function_path,
                 method_origin,
                 generic_template,
-                CallableEvaluation::Runtime,
+                entry.evaluation,
                 CallableSeedKind::ReceiverMethod {
                     receiver_origin: receiver_origin.clone(),
                     method_index,
@@ -482,6 +482,7 @@ pub(super) fn receiver_method_semantics_from_seed(
         })?;
     Ok(PublicReceiverMethodSemantics {
         method_origin: seed.origin.clone(),
+        evaluation: seed.evaluation,
         category: if seed.generic_template {
             PublicReceiverMethodCategory::GenericTemplate(PublicGenericTemplateDescriptor {
                 generic_parameters: signature.generic_parameters.clone(),

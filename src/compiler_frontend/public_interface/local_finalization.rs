@@ -219,6 +219,9 @@ fn finalize_receiver_method_summaries(
                 ),
             ));
         }
+        if !method.evaluation.has_runtime_body() {
+            continue;
+        }
         match method.category {
             PublicReceiverMethodCategory::ConcreteLocal => {
                 finalize_callable_summary(

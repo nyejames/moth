@@ -236,6 +236,9 @@ pub(crate) enum SignatureDefaultMode {
     /// shells, whose defaults can name module constants that are not published yet; the strict
     /// struct pass folds them.
     KeepAuthored,
+    /// Publish only a const callable's parameter types. Its retained default range is parsed
+    /// once in declaration order, with the other local callable contracts available.
+    DeferParameterDefaults,
     /// Parse and fold the default now to `DeclarationValue::Default`.
     FoldNow,
 }
@@ -256,6 +259,7 @@ pub(crate) fn function_signature_from_syntax_with_unresolved_types(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     fallback_policy: SignatureTypeFallbackPolicy,
+    default_mode: SignatureDefaultMode,
     path_fork: &mut PathInternerFork,
 ) -> SignatureResult<UnresolvedFunctionSignature> {
     let mut parameters = Vec::with_capacity(syntax.parameters.len());
@@ -269,7 +273,7 @@ pub(crate) fn function_signature_from_syntax_with_unresolved_types(
             const_values,
             string_table,
             fallback_policy,
-            SignatureDefaultMode::FoldNow,
+            default_mode,
             path_fork,
             TypeMismatchContext::Declaration,
         )?;
@@ -429,35 +433,23 @@ pub(crate) fn signature_member_to_declaration(
     };
 
     let member_span = member.span;
-    let value = if member.default_range.is_none() {
+    let value = if member.default_range.is_none()
+        || default_mode == SignatureDefaultMode::DeferParameterDefaults
+    {
         DeclarationValue::Absent
     } else {
-        let parsed = parse_signature_default_expression(
+        let default = parse_signature_default_expression(
             member,
             source_owner,
             type_id,
+            destination_resolved.then_some(mismatch_context),
             expression_context,
             type_interner,
             expression_builder,
             const_values,
             string_table,
             path_fork,
-        )
-        .map_err(|error| signature_member_error_with_span(error, member))?;
-        let default = if destination_resolved {
-            // Defaults receive the declared boundary; the declaration retains its
-            // annotation independently of the resulting coercion expression.
-            normalise_resolved_signature_default(
-                parsed,
-                type_id,
-                expression_builder,
-                type_interner,
-                member,
-                mismatch_context,
-            )?
-        } else {
-            parsed
-        };
+        )?;
         if default_mode == SignatureDefaultMode::KeepAuthored {
             DeclarationValue::Initializer(default.id())
         } else {
@@ -512,7 +504,7 @@ fn normalise_resolved_signature_default(
 }
 
 /// Complete compile-time defaults before a callable or constructor contract retains them.
-fn fold_signature_default(
+pub(crate) fn fold_signature_default(
     expression: OwnedExpr,
     scope: &ScopeContext,
     type_interner: &AstTypeInterner<'_>,
@@ -645,7 +637,7 @@ fn fold_signature_default(
 /// identity is still available through the active scope.
 ///
 /// Source-authored spans are retained directly; nested consumers can refine the exact range.
-fn signature_member_error_with_span(
+pub(crate) fn signature_member_error_with_span(
     error: ExpressionParseError,
     member: &SignatureMemberSyntax,
 ) -> ExpressionParseError {
@@ -820,10 +812,11 @@ fn resolve_signature_type_fallback(
     clippy::too_many_arguments,
     reason = "default parsing keeps the member, owner, type, scope and mutable state as separate inputs"
 )]
-fn parse_signature_default_expression(
+pub(crate) fn parse_signature_default_expression(
     member: &SignatureMemberSyntax,
     source_owner: &AstCursor,
     type_id: TypeId,
+    receiving_boundary: Option<TypeMismatchContext>,
     expression_context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
@@ -877,7 +870,20 @@ fn parse_signature_default_expression(
             allow_expected_result_evidence: true,
         },
     );
-    create_expression_with_trailing_newline_policy(input)
+    let parsed = create_expression_with_trailing_newline_policy(input)
+        .map_err(|error| signature_member_error_with_span(error, member))?;
+    if let Some(context) = receiving_boundary {
+        normalise_resolved_signature_default(
+            parsed,
+            type_id,
+            expression_builder,
+            type_interner,
+            member,
+            context,
+        )
+    } else {
+        Ok(parsed)
+    }
 }
 
 #[cfg(test)]

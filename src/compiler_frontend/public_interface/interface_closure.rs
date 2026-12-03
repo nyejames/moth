@@ -938,7 +938,7 @@ fn collect_concrete_receiver_origins(
     origins: &mut Vec<OriginFunctionId>,
 ) {
     for method in methods {
-        if matches!(method.category, PublicReceiverMethodCategory::ConcreteLocal) {
+        if method.has_concrete_runtime_body() {
             origins.push(method.method_origin.clone());
         }
     }

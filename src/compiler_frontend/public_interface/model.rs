@@ -341,7 +341,7 @@ pub(crate) struct PublicFunctionSemantics {
 
 /// The explicit callable category for one exported receiver method.
 ///
-/// WHAT: distinguishes a directly defined concrete-local receiver method, which receives exactly
+/// WHAT: distinguishes a directly defined non-generic method, whose runtime body receives exactly
 /// one concrete summary after borrow validation, from a generic-template receiver method, which
 /// is a declaration contract whose generated concrete summaries belong to sidecars. The generic
 /// variant carries the method's own generic parameter surfaces and bounds, as a generic free
@@ -352,8 +352,7 @@ pub(crate) struct PublicFunctionSemantics {
 /// nominal alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PublicReceiverMethodCategory {
-    /// A directly defined non-generic receiver method. Receives exactly one concrete summary
-    /// after borrow validation.
+    /// A directly defined non-generic receiver method. Only runtime methods have a borrow summary.
     ConcreteLocal,
     /// A generic-template receiver method. Never receives a base concrete summary.
     GenericTemplate(PublicGenericTemplateDescriptor),
@@ -366,8 +365,17 @@ pub(crate) struct PublicReceiverMethodSemantics {
     pub(crate) method_origin: OriginFunctionId,
     /// The callable category: concrete-local or generic-template.
     pub(crate) category: PublicReceiverMethodCategory,
+    pub(crate) evaluation: CallableEvaluation,
     pub(crate) parameters: Vec<PublicParameterTypeSlot>,
     pub(crate) return_contract: PublicCallableReturnContract,
+}
+
+impl PublicReceiverMethodSemantics {
+    /// Concrete runtime methods have both a local HIR body and a published borrow summary.
+    pub(crate) fn has_concrete_runtime_body(&self) -> bool {
+        self.evaluation.has_runtime_body()
+            && matches!(self.category, PublicReceiverMethodCategory::ConcreteLocal)
+    }
 }
 
 /// The semantic facts for one exported nominal struct: generic parameters/bounds, fields and

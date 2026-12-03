@@ -682,7 +682,7 @@ fn direct_const_call_in_collection_capacity_keeps_the_existing_grammar() {
     );
 }
 
-const GRAPH_ENTRY: &str = r#"@builder/test/parity package_graph, packaged
+const GRAPH_ENTRY: &str = r#"@builder/test/parity package_graph, packaged, graph_source
 
 local_graph #|| -> {{I32}}:
     child ~= {1}
@@ -711,8 +711,9 @@ runtime_length |items {{I32}}| -> I32:
 local_count #= observe(local_graph())
 called_count #= observe(package_graph(true))
 imported_count #= observe(packaged)
+method_count #= observe(graph_source.graph())
 distinct_count #= observe(package_graph(false))
-[:[local_count]/[called_count]/[imported_count]/[distinct_count]]
+[:[local_count]/[called_count]/[imported_count]/[distinct_count]/[method_count]]
 
 local_value = local_graph()
 called_value = package_graph(true)
@@ -732,6 +733,16 @@ $export
 package_graph #|shared Bool| -> {{I32}}:
     return private_graph(shared)
 ;
+
+$export
+GraphSource = |shared Bool|
+
+graph #|this GraphSource| -> {{I32}}:
+    return private_graph(this.shared)
+;
+
+$export
+graph_source #= GraphSource(true)
 
 $export
 packaged #= private_graph(true)
@@ -759,7 +770,7 @@ fn local_and_package_const_graphs_keep_shared_allocations_without_const_runtime_
         // The tens digit records the copied sibling's length; the units digit the original's.
         assert_eq!(
             counts.value,
-            OwnedFoldedString::Text("21/21/21/11".to_owned())
+            OwnedFoldedString::Text("21/21/21/11/21".to_owned())
         );
 
         assert_ordinary_local_target(entry, strings, "runtime_length", 3);
@@ -868,11 +879,17 @@ relay #|value String| -> String:
     return value
 ;
 
-caption || -> String:
-    return relay([:[name]/[label]/[@assets/logo.svg]/[@/]])
+Caption = |text String|
+
+render #|this Caption| -> String:
+    return relay(this.text)
 ;
 
-[:[relay([:[@assets/logo.svg][@/]])]]
+caption || -> String:
+    return Caption([:[name]/[label]/[@assets/logo.svg]/[@/]]).render()
+;
+
+[:[Caption([:[@assets/logo.svg][@/]]).render()]]
 ~[:[caption()]]
 "#;
 

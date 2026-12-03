@@ -244,78 +244,59 @@ impl AstFinalizer<'_, '_> {
         // violation, and the set classifies catalog signatures that join no root entry.
         let root_receiver_paths = unique_root_receiver_paths(&root_table.receiver_methods)?;
 
-        // Ordinary receiver roots join one emitted signature. Generic and imported signatures
-        // already carry canonical folded defaults and retain their existing contract.
-        for root_entry in &mut root_table.receiver_methods {
-            // Imported receiver contracts have no consumer-emitted declaration node to
-            // synchronize against.
-            if self
-                .environment
-                .lookups
-                .imported_functions_by_local_path
-                .contains_key(&root_entry.function_path)
-            {
-                continue;
-            }
-            if generic_function_templates_by_path.contains_key(&root_entry.function_path) {
-                // Generic receiver method: must have no emitted node.
-                if normalized_function_signatures_by_path.contains_key(&root_entry.function_path) {
-                    return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                        "public default synchronization: a generic receiver method at {:?} has an emitted declaration node; generic functions must not emit an ordinary declaration",
-                        root_entry.function_path
-                    ))
-                    .into());
+        // Imported, const and generic signatures retain the defaults folded at their
+        // declaration boundary. Local const and generic declarations also own no runtime node.
+        let uses_retained_defaults =
+            |entry: &ReceiverMethodEntry| -> Result<bool, InfrastructureFailure> {
+                let path = entry.function_path;
+                if entry.imported_origin.is_some()
+                    || self
+                        .environment
+                        .lookups
+                        .imported_functions_by_local_path
+                        .contains_key(&path)
+                {
+                    return Ok(true);
                 }
-            } else {
-                // Non-generic receiver method: must have exactly one emitted node.
+                if entry.evaluation != CallableEvaluation::Const
+                    && !generic_function_templates_by_path.contains_key(&path)
+                {
+                    return Ok(false);
+                }
+                if normalized_function_signatures_by_path.contains_key(&path) {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        format!(
+                            "public default synchronization: a const or generic receiver method at {path:?} has an emitted runtime declaration"
+                        ),
+                    ));
+                }
+                Ok(true)
+            };
+
+        for entry in &mut root_table.receiver_methods {
+            if !uses_retained_defaults(entry)? {
                 let normalized = normalized_function_signatures_by_path
-                    .get(&root_entry.function_path)
+                    .get(&entry.function_path)
                     .copied()
                     .ok_or_else(|| {
                         InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                            "public default synchronization: a non-generic receiver method at {:?} has no emitted declaration node; only generic functions may omit an emitted node",
-                            root_entry.function_path
+                            "public default synchronization: a concrete runtime receiver method at {:?} has no emitted declaration",
+                            entry.function_path
                         ))
                     })?;
-                root_entry.signature = normalized.clone();
+                entry.signature = normalized.clone();
             }
         }
-
-        // Private generic methods have no emitted declaration, even when they have no root.
-        // Check that declaration-identity invariant without cloning their folded defaults.
-        for catalog_entry in self
+        for entry in self
             .environment
             .lookups
             .receiver_methods
             .by_function_path
             .values()
         {
-            // Public receiver identities were checked by the root join above.
-            if root_receiver_paths.contains(&catalog_entry.function_path) {
-                continue;
-            }
-
-            // Imported receiver contracts keep the provider's normalized defaults.
-            if self
-                .environment
-                .lookups
-                .imported_functions_by_local_path
-                .contains_key(&catalog_entry.function_path)
-            {
-                continue;
-            }
-
-            // Ordinary receiver methods joined their emitted declaration above.
-            if !generic_function_templates_by_path.contains_key(&catalog_entry.function_path) {
-                continue;
-            }
-
-            if normalized_function_signatures_by_path.contains_key(&catalog_entry.function_path) {
-                return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                    "public default synchronization: a generic receiver method at {:?} has an emitted declaration node; generic functions must not emit an ordinary declaration",
-                    catalog_entry.function_path
-                ))
-                .into());
+            if !root_receiver_paths.contains(&entry.function_path) {
+                uses_retained_defaults(entry)?;
             }
         }
 

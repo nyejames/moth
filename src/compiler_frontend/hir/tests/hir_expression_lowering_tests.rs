@@ -42,6 +42,7 @@ use crate::compiler_frontend::builtins::casts::targets::{
 };
 use crate::compiler_frontend::builtins::maps::MapBuiltinOp;
 use crate::compiler_frontend::compiler_errors::{InfrastructureFailure, InfrastructureFailureKind};
+use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::definitions::{ChoiceTypeDefinition, TypeDefinition};
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
@@ -1806,6 +1807,7 @@ fn lowers_receiver_method_call_with_receiver_as_first_argument() {
         .method_call_with_typed_arguments(
             (expressions.own(receiver), CallAccessMode::Mutable),
             method_path,
+            CallableEvaluation::Runtime,
             vec![CallArgument::positional(
                 expressions.own(seven),
                 CallAccessMode::Shared,
@@ -1876,6 +1878,7 @@ fn lowers_builtin_scalar_receiver_method_call_with_receiver_as_first_argument() 
         .method_call_with_typed_arguments(
             (expressions.own(receiver), CallAccessMode::Shared),
             method_path,
+            CallableEvaluation::Runtime,
             vec![],
             vec![builtin_type_ids::fixed_scalar(FixedScalar::I32)],
             span,

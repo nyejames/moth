@@ -1622,27 +1622,7 @@ impl ConstValueStore {
             }
             ExpressionOperationView::Template(template) => {
                 let result = template_builder(template)?;
-                let (payload, kind, provenance) = match result {
-                    ConstTemplateValue::Folded { value, provenance } => (
-                        ConstValuePayload::String(value),
-                        ConstValueKind::RenderableTemplate,
-                        provenance,
-                    ),
-                    ConstTemplateValue::Public {
-                        template,
-                        kind,
-                        folded,
-                        provenance,
-                    } => (
-                        ConstValuePayload::Template { template, folded },
-                        kind,
-                        provenance,
-                    ),
-                };
-                let mut metadata = Self::metadata_from_view(expression, kind)?;
-                metadata.synthetic_interface_provenance =
-                    metadata.synthetic_interface_provenance.union(&provenance);
-                self.insert_value(metadata, payload).map(Some)
+                self.insert_template_value(expression, result).map(Some)
             }
             _ => Err(InfrastructureFailure::internal(
                 CompilerStage::ConstantEvaluation,
@@ -1650,6 +1630,34 @@ impl ConstValueStore {
             )
             .into()),
         }
+    }
+
+    pub(crate) fn insert_template_value(
+        &mut self,
+        expression: ExpressionView<'_>,
+        result: ConstTemplateValue,
+    ) -> Result<ConstValueId, ConstValueStoreError> {
+        let (payload, kind, provenance) = match result {
+            ConstTemplateValue::Folded { value, provenance } => (
+                ConstValuePayload::String(value),
+                ConstValueKind::RenderableTemplate,
+                provenance,
+            ),
+            ConstTemplateValue::Public {
+                template,
+                kind,
+                folded,
+                provenance,
+            } => (
+                ConstValuePayload::Template { template, folded },
+                kind,
+                provenance,
+            ),
+        };
+        let mut metadata = Self::metadata_from_view(expression, kind)?;
+        metadata.synthetic_interface_provenance =
+            metadata.synthetic_interface_provenance.union(&provenance);
+        self.insert_value(metadata, payload)
     }
 
     /// Build one composite row once its children are complete on top of `results`.

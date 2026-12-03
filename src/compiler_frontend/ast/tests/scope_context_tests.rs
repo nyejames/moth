@@ -1181,8 +1181,6 @@ fn early_const_signature_lookup_reads_the_live_shared_map() {
         CallableEvaluation, CallableReturnShape, FunctionReturnContract,
     };
     use crate::compiler_frontend::value_mode::ValueMode;
-    use rustc_hash::FxHashMap;
-    use std::cell::RefCell;
 
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -1191,7 +1189,7 @@ fn early_const_signature_lookup_reads_the_live_shared_map() {
         .try_intern_portable_path("callable", &mut string_table)
         .expect("test callable path should intern");
 
-    let signatures: EarlyConstFunctionSignatures = Rc::new(RefCell::new(FxHashMap::default()));
+    let signatures = EarlyConstFunctionSignatures::default();
     let context = ScopeContext::new_for_tests(
         ContextKind::Function,
         scope,
@@ -1217,7 +1215,7 @@ fn early_const_signature_lookup_reads_the_live_shared_map() {
     assert!(context.source_callable_contract(&declaration).is_none());
     let children: Vec<ScopeContext> = (0..128).map(|_| context.clone()).collect();
 
-    signatures.borrow_mut().insert(
+    signatures.borrow_mut().signatures.insert(
         callable_path,
         ResolvedFunctionSignature {
             receiver: None,

@@ -583,6 +583,7 @@ impl Ast {
             .build(
                 &headers,
                 AstEnvironmentInput {
+                    declaring_const_methods: None,
                     module_symbols,
                     binding_environment,
                     source_token_owners: source_token_owners.clone(),

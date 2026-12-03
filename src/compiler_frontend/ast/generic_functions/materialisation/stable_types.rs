@@ -82,6 +82,8 @@ pub(crate) struct GenericTemplateArtefact {
     pub(super) visibility: StableFileVisibility,
     pub(super) declarations: Box<[StableDeclarationBinding]>,
     pub(super) local_declarations: Box<[PathId]>,
+    /// Template-local call paths paired with dense const rows in the same declaring context.
+    pub(super) const_receiver_rows: Box<[(PathId, usize)]>,
     pub(super) callables: Box<[StableCallableBinding]>,
     pub(super) nominals: Box<[StableNominalBinding]>,
     pub(super) nominal_blueprints:
@@ -101,15 +103,15 @@ pub(crate) struct ConstFunctionArtefact {
     pub(crate) origin: Option<OriginFunctionId>,
     /// Provider-local declaration path, rebased to the consumer domain on materialisation.
     pub(crate) function_path: PathId,
+    /// Whether parameter zero supplies the nominal receiver when this signature is materialised.
+    pub(super) has_receiver: bool,
     pub(super) body: StableBodySyntax,
     pub(super) signature: StableFunctionSignature,
     pub(super) visibility: StableFileVisibility,
-    pub(super) declarations: Box<[StableDeclarationBinding]>,
     pub(super) constants: Box<[StableLocalConstant]>,
     pub(super) aliases: Box<[StableLocalAlias]>,
-    /// Provider-local const function bodies this body can call.
-    pub(super) closure: Box<[PathId]>,
-    pub(super) callables: Box<[StableCallableBinding]>,
+    /// Direct resolved calls, with a stable origin when the callee belongs to another provider.
+    pub(super) callees: Box<[(PathId, Option<OriginFunctionId>)]>,
     pub(super) nominals: Box<[StableNominalBinding]>,
     pub(super) nominal_blueprints:
         FxHashMap<CanonicalTypeIdentity, NominalMaterialisationBlueprint>,
@@ -120,20 +122,14 @@ impl ConstFunctionArtefact {
         self.function_path = remap.get(self.function_path);
         self.body.remap_path_ids(remap);
         self.visibility.remap_path_ids(remap);
-        for declaration in &mut self.declarations {
-            declaration.remap_path_ids(remap);
-        }
         for constant in &mut self.constants {
             constant.local_path = remap.get(constant.local_path);
         }
         for alias in &mut self.aliases {
             alias.local_path = remap.get(alias.local_path);
         }
-        for path in &mut self.closure {
+        for (path, _) in &mut self.callees {
             *path = remap.get(*path);
-        }
-        for callable in &mut self.callables {
-            callable.remap_path_ids(remap);
         }
         for nominal in &mut self.nominals {
             nominal.remap_path_ids(remap);
@@ -165,6 +161,9 @@ impl GenericTemplateArtefact {
         self.visibility.remap_path_ids(remap);
         for declaration in &mut self.declarations {
             declaration.remap_path_ids(remap);
+        }
+        for (path, _) in &mut self.const_receiver_rows {
+            *path = remap.get(*path);
         }
         for path in &mut self.local_declarations {
             *path = remap.get(*path);

@@ -1133,6 +1133,7 @@ fn package_union_roots_receiver_method_from_facade_closed_nominal() {
             generic_parameters: Vec::new(),
             fields: Vec::new(),
             receiver_methods: vec![PublicReceiverMethodSemantics {
+                evaluation: CallableEvaluation::Runtime,
                 method_origin: render_origin.clone(),
                 category: PublicReceiverMethodCategory::ConcreteLocal,
                 parameters: Vec::new(),

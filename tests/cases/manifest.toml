@@ -6205,7 +6205,7 @@ role = "primary"
 [[case]]
 id = "receiver_method_nonlocal_imported_type_rejected"
 path = "receiver_method_nonlocal_imported_type_rejected"
-tags = ["integration", "receivers", "receiver-methods", "dependencies", "diagnostics"]
+tags = ["const", "integration", "receivers", "receiver-methods", "dependencies", "diagnostics"]
 contract = "language.generics.nonlocal_receiver_method_rejected"
 role = "boundary"
 
@@ -9418,7 +9418,7 @@ role = "primary"
 [[case]]
 id = "receiver_direct_selection_method_alias_rejected"
 path = "receiver_direct_selection_method_alias_rejected"
-tags = ["integration", "receiver-methods", "dependencies", "aliases"]
+tags = ["const", "integration", "receiver-methods", "dependencies", "aliases"]
 contract = "language.structs.receiver_method_alias_dependency_rejected"
 role = "primary"
 
@@ -15632,10 +15632,10 @@ contract = "language.constants.anonymous_const_record_return_rejected"
 role = "primary"
 
 [[case]]
-id = "anonymous_const_record_receiver_rejected"
-path = "anonymous_const_record_receiver_rejected"
-tags = ["const-records"]
-contract = "language.constants.anonymous_const_record_receiver_rejected"
+id = "nominal_const_record_runtime_method_rejected"
+path = "nominal_const_record_runtime_method_rejected"
+tags = ["const", "const-records"]
+contract = "language.constants.nominal_const_record_runtime_method_rejected"
 role = "primary"
 
 [[case]]
@@ -20900,13 +20900,6 @@ contract = "language.functions.const_function_rejects_generic_parameters"
 role = "primary"
 
 [[case]]
-id = "const_function_receiver_rejected"
-path = "const_function_receiver_rejected"
-tags = ["integration", "functions", "const", "diagnostics"]
-contract = "language.functions.const_function_rejects_receiver_methods"
-role = "primary"
-
-[[case]]
 id = "release_ordinary_scalar_alias_mutation_parity"
 path = "release_ordinary_scalar_alias_mutation_parity"
 tags = ["integration", "functions", "release", "aliasing", "const"]
@@ -25205,3 +25198,164 @@ path = "runtime_call_slot_field_relay_accepted"
 tags = ["integration", "functions", "borrows", "runtime"]
 contract = "language.functions.relay_permission_prerequisite_is_conservatively_kept"
 role = "smoke"
+
+[[case]]
+id = "const_receiver_nominal_success"
+path = "const_receiver_nominal_success"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.const_methods_accept_projected_nominal_records_and_choice_receivers"
+role = "primary"
+
+[[case]]
+id = "const_receiver_template_sites"
+path = "const_receiver_template_sites"
+tags = ["integration", "functions", "const", "receivers", "templates"]
+contract = "language.functions.const_method_template_sites_execute_selected_calls_with_independent_attempts"
+role = "primary"
+
+[[case]]
+id = "const_receiver_carried_import_success"
+path = "const_receiver_carried_import_success"
+tags = ["integration", "functions", "const", "receivers", "imports"]
+contract = "language.functions.const_methods_materialise_carried_struct_and_choice_bodies"
+role = "primary"
+
+[[case]]
+id = "const_receiver_mutable_rejected"
+path = "const_receiver_mutable_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_methods_require_shared_receiver"
+role = "primary"
+
+[[case]]
+id = "const_receiver_generic_rejected"
+path = "const_receiver_generic_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_methods_reject_generic_receiver_declarations"
+role = "primary"
+
+[[case]]
+id = "const_receiver_uncalled_runtime_operation_rejected"
+path = "const_receiver_uncalled_runtime_operation_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_methods_check_eligibility_of_uncalled_bodies"
+role = "primary"
+
+[[case]]
+id = "const_receiver_runtime_receiver_rejected"
+path = "const_receiver_runtime_receiver_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_methods_require_a_compile_time_receiver"
+role = "primary"
+
+[[case]]
+id = "const_receiver_runtime_argument_rejected"
+path = "const_receiver_runtime_argument_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_methods_require_a_compile_time_argument"
+role = "primary"
+
+[[case]]
+id = "const_receiver_anonymous_rejected"
+path = "const_receiver_anonymous_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.anonymous_records_cannot_use_nominal_const_methods"
+role = "primary"
+
+[[case]]
+id = "const_receiver_disjoint_argument_success"
+path = "const_receiver_disjoint_argument_success"
+tags = ["integration", "functions", "const", "receivers", "borrowing"]
+contract = "language.functions.const_method_receiver_survives_disjoint_argument_mutation"
+role = "primary"
+
+[[case]]
+id = "const_receiver_stale_after_argument_rejected"
+path = "const_receiver_stale_after_argument_rejected"
+tags = ["integration", "functions", "const", "receivers", "borrowing", "diagnostics"]
+contract = "language.functions.const_methods_revalidate_held_receiver_after_argument_mutation"
+role = "primary"
+
+[[case]]
+id = "const_receiver_named_order_rejected"
+path = "const_receiver_named_order_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_method_arguments_fail_in_authored_order"
+role = "primary"
+
+[[case]]
+id = "const_function_receiver_trait_evidence_rejected"
+path = "const_function_receiver_trait_evidence_rejected"
+tags = ["integration", "functions", "const", "receivers", "traits", "diagnostics"]
+contract = "language.functions.const_methods_cannot_supply_runtime_trait_evidence"
+role = "primary"
+
+[[case]]
+id = "const_receiver_retained_result_rejected"
+path = "const_receiver_retained_result_rejected"
+tags = ["integration", "functions", "const", "receivers", "borrowing", "diagnostics"]
+contract = "language.functions.const_method_return_keeps_receiver_projection_witness"
+role = "primary"
+
+[[case]]
+id = "const_receiver_forward_dependencies"
+path = "const_receiver_forward_dependencies"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.resolved_nominal_methods_order_independent_declarations"
+role = "primary"
+
+[[case]]
+id = "const_receiver_self_cycle"
+path = "const_receiver_self_cycle"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.unused_const_method_cannot_depend_on_itself"
+role = "primary"
+
+[[case]]
+id = "const_receiver_called_cycle"
+path = "const_receiver_called_cycle"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.required_const_methods_report_an_executing_dependency_cycle"
+role = "primary"
+
+[[case]]
+id = "const_receiver_mutual_cycle"
+path = "const_receiver_mutual_cycle"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.unused_const_method_cannot_depend_on_a_recursive_free_call"
+role = "primary"
+
+[[case]]
+id = "const_receiver_private_generic_context"
+path = "const_receiver_private_generic_context"
+tags = ["integration", "functions", "const", "receivers", "generics", "imports"]
+contract = "language.functions.generic_caller_can_use_declaring_private_nominal_const_methods"
+role = "primary"
+
+[[case]]
+id = "const_receiver_same_name_order"
+path = "const_receiver_same_name_order"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.const_initializer_orders_only_the_selected_receiver_method"
+role = "primary"
+
+[[case]]
+id = "const_receiver_initializer_cycle"
+path = "const_receiver_initializer_cycle"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.const_method_and_initializer_share_one_dependency_cycle"
+role = "primary"
+
+[[case]]
+id = "const_receiver_signature_cycle"
+path = "const_receiver_signature_cycle"
+tags = ["integration", "const", "receivers", "functions"]
+contract = "language.functions.const_method_signature_capacity_cannot_depend_on_the_same_call"
+role = "primary"
+
+[[case]]
+id = "const_receiver_provider_private_constant"
+path = "const_receiver_provider_private_constant"
+tags = ["integration", "functions", "const", "receivers", "imports"]
+contract = "language.functions.provider_const_method_receiver_can_read_private_nominal_constants"
+role = "primary"
