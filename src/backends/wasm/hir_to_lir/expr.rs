@@ -285,6 +285,10 @@ pub(crate) fn lower_expression(
                 expression_id,
                 statements,
             ),
+            // Fixed and growable collection views have the same Wasm handle.
+            BuiltinCastPolicyId::FoldedCollectionCapacityErasure => {
+                lower_expression(context, *source, statements)
+            }
             // Unreachable: `validate_wasm_runtime_casts` rejects every reachable cast policy
             // outside the arms above before lowering (`RuntimeCasts`).
             _ => crate::compiler_bug!(

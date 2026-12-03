@@ -17,6 +17,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::external_packages::CanonicalBindingSymbolIdentity;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_call_summary::{PublicCallParameterAccess, PublicCallSummary};
 use crate::compiler_frontend::semantic_identity::{
     ExportBinding, OriginDeclarationId, OriginFunctionId, PublicExportRoute,
@@ -25,6 +26,7 @@ use crate::compiler_frontend::semantic_identity::{
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::value_mode::ValueMode;
+use std::sync::Arc;
 
 // ===========================================================================
 //  Public semantic leaf vocabulary
@@ -588,6 +590,7 @@ pub(crate) struct LocalPublicInterface {
     /// Exactly one record per concrete-local public callable, in stable-origin order. Generic
     /// declarations and private callables never appear here.
     pub(crate) concrete_call_summaries: Vec<ConcreteCallSummaryRecord>,
+    pub(crate) ordered_call_descriptors: Vec<OrderedCallDescriptorRecord>,
 }
 
 /// Immutable semantic surface published to modules in later graph waves.
@@ -607,9 +610,23 @@ pub(crate) struct PublicSemanticInterface {
     pub(crate) declarations: Vec<PublicDeclarationRecord>,
     pub(crate) reusable_evidence: Vec<PublicEvidenceRecord>,
     pub(crate) concrete_call_summaries: Vec<ConcreteCallSummaryRecord>,
+    /// Qualified-only structural publications, sorted by stable provider key.
+    pub(crate) ordered_call_descriptors: Vec<OrderedCallDescriptorRecord>,
 }
 
+pub(crate) type OrderedCallDescriptorRecord = (OriginFunctionId, Arc<OrderedDescriptor>);
+
 impl PublicSemanticInterface {
+    pub(crate) fn ordered_call_descriptor(
+        &self,
+        origin: &OriginFunctionId,
+    ) -> Option<&Arc<OrderedDescriptor>> {
+        self.ordered_call_descriptors
+            .binary_search_by(|(key, _)| key.cmp(origin))
+            .ok()
+            .map(|index| &self.ordered_call_descriptors[index].1)
+    }
+
     pub(crate) fn declaration(
         &self,
         origin: &OriginDeclarationId,

@@ -49,14 +49,90 @@ recoverable from Git.
 | 2 | Bounded operational oracle | complete | Provides an independent executable check against unsound experimental acceptance |
 | 3 | [Conflict-directed relational refinement](./boracle-conflict-directed-relational-refinement-plan.md) | proposed, inactive | Implements the core coarse-solve then targeted-refinement architecture |
 | 4 | [Loop generation epochs](./boracle-loop-generation-epochs-and-edge-last-use-plan.md) | proposed, inactive | Adds iteration-sensitive generations and edge-specific last-use reasoning |
-| 5 | [Call summaries and deferred exclusive access](./boracle-call-summary-and-deferred-exclusive-access-plan.md) | proposed, inactive | Explores per-result, outcome-sensitive, recursive summaries and reserved exclusive arguments |
+| 5 | [Call summaries and projected reservation research](./boracle-call-summary-and-deferred-exclusive-access-plan.md) | proposed, inactive | Explores per-result, outcome-sensitive and recursive summaries, and whether two-phase reservation can extend to projections |
 | 6 | [Aggregate copy and builtin storage provenance](./boracle-aggregate-copy-and-builtin-storage-provenance-plan.md) | proposed, inactive | Models deep-copy topology, fixed projection precision and compiler-known storage effects |
+
+### Inactive proposal: consolidate packages 3–6 after BC-06 and const publication
+
+**Decision:** The owner approved this sequence as the direction for a future
+dedicated plan. Retain the individual plans as evidence. This decision opens no
+package, changes no reference verdict and sets no production acceptance
+requirement. After BC-06 and the const shared-graph publication foundation
+stabilise, re-anchor the cases against merged HIR and the normalized event owners.
+Use that evidence to write the new owning plan before activation.
+
+**Evidence:** The [BC-06 reference record](../../../developer-docs/memory-management/boracle/boracle-reference-solver.mtf#bc-06-evidence-cells-referents-and-call-outcomes)
+distinguishes slot replacement, place retargeting and write-through. The [oracle replay record](../../../developer-docs/memory-management/boracle/boracle-operational-oracle.mtf#bc-06-replay-evidence-and-limits)
+separates measured disagreements from missing replay data. The [caller-cell stop](../production-borrow-checker-bc06-redesign.md#caller-cell-stop)
+shows why a missing store can't make a continuation dead. [Const C1](../const-functions-evaluation-foundation-and-semantics-plan.md#c1-findings-and-approved-decisions)
+shows why equal values, independent result cells and shared allocations need separate identities.
+
+1. **Start with an independent replay contract, drawing narrowly from packages 5 and 6.**
+   Extract ordered accesses, receiving writes, captured destinations and sources from validated
+   HIR and independently specified semantic contracts. Distinguish cell replacement, alias
+   retargeting, write-through and fixed-edge retirement. Keep store effects separate from
+   per-result provenance and keep success and error effects separate. Preserve sharing and
+   permission through stored children, detached results and frozen graphs without importing
+   interpreter handles, runtime borrow facts or production verdicts. An unresolved call or lane
+   stays explicitly unknown. Keep `MissingSummary` for missing result provenance and
+   `Inconclusive(OpaqueCallStores)` for opaque stores in the oracle. Neither implies a no-op
+   or an unreachable edge. The oracle still executes normalized events independently of static
+   solving.
+   Historical scalar escape replay returned `CompleteSafe` on events that omitted
+   the shared callee-local cell. Source mode now refuses unsupported scalar
+   transitions independently. Preserve that rejection of incomplete input,
+   the explicit scalar value-only control and supported direct replay.
+2. **Apply package 3 only to conflicts that survive correct representation.** First replay the
+   retarget and direct controls, the whole-replacement continuation, the assigned-alias store,
+   W3/W4 and L4, and the disjoint and shared sibling controls. Use W7's disjoint/shared outcome
+   twins and shared-result publication as further checks. Keep a deterministic coarse analysis.
+   Add conflict-directed refinement only when a reduced witness shows that a correct coarse may-set
+   lost a useful correlation. Join alternatives may distinguish exit-specific sharing, but no
+   refinement can recover an omitted effect. Compare normalized events and exact conflict sites
+   before claiming an acceptance improvement. Keep unmeasured or incomplete replays out of the
+   safety count.
+3. **Gate package 4 and the rest of packages 5 and 6 on separate evidence.** Add loop epochs or
+   edge-specific last use only for reduced cases that still need them after local identity and
+   effects work. Bounded enumeration never proves unbounded safety. Require separate witnesses
+   before pursuing recursive summary specialisation, projected two-phase reservation, general
+   dynamic-index reasoning or broader allocation modelling. Don't expand into allocation
+   families, retained-edge cardinality, cleanup or REC selection.
+
+Before any promotion, record reductions, required semantics, actual reference and oracle
+outcomes (including typed unknowns), and any remaining production differences. Measure coarse-path
+cost separately from summary convergence and conflict refinement. The older B2 convergence
+regression motivates that split, but no stopped draft measures the cost or benefit of this proposal.
 
 ### Additional exploratory research - group-aware place precision and stability effects
 
 [Group-aware place precision and stability-effect research](./group-aware-place-and-stability-effects-research.md) records Zeta-inspired index-disjointness proofs, conditional and iterator stability, narrow operation effects and lessons from Valen, Carbon, Ante and Rust. It is inactive research, not package 7 and not an amendment to packages 3-6. Initial experiments preserve Moth's exclusive-access, no-data-race and lifetime-topology guarantees. More permissive collection receiver contracts, aliasable mutation and parallel APIs require separate semantic approval.
 
 This topic should be re-anchored when native-result foundations are available and the relevant Boracle soundness gaps have been resolved or isolated. The [production companion](../production-borrow-checker.md) tracks activation and any eventual production implications.
+
+### Inactive exploratory goal: more permissive universal runtime access semantics
+
+The owner approved exploring whether exclusive access could start when
+code exercises a mutable capability. The
+[call-summary plan](./boracle-call-summary-and-deferred-exclusive-access-plan.md#related-exploration-universal-runtime-access)
+owns activation and call boundaries. The
+[group-aware stability research](./group-aware-place-and-stability-effects-research.md#8-universal-runtime-access-and-stability)
+owns const-inspired invalidation, isolation and narrow mutation effects.
+The [projected reservation goal](./boracle-call-summary-and-deferred-exclusive-access-plan.md#phase-4-inactive-research-goal-projected-two-phase-reservation)
+tests a narrower question about activation at dispatch and feeds findings
+into this broader inquiry. The BC-06 closeout doesn't implement projected
+reservation. Broader Boracle implementation stays inactive and waits for
+BC-06, const publication and the necessary representation improvements.
+
+### Inactive research evidence: generated-relay access obligations
+
+`tmp/bc06-review/b2x/closeout/m3/inv2-mandatory-equivalence.md` records the
+bounded one-dispatch proof, the optional-transfer veto and aliased-holder
+negative controls and measured replay reductions. The proof doesn't extend
+to arbitrary bodies or deliveries. The
+[proposed production milestone](../production-borrow-checker.md#proposed-milestone-generated-relay-performance)
+owns any future work on general access-obligation equivalence. This entry
+records evidence only: it opens no package, activates no Boracle research
+and changes no reference or oracle verdict.
 
 ### Package 1 result
 
@@ -227,17 +303,13 @@ A future checked tier may permit delayed widening or richer loop invariants, but
 
 Per-result provenance, outcome-sensitive effects and recursive SCC solving all depend on a stable local relation model.
 
-Deferred exclusive activation is kept as a named experiment:
-
-```text
-argument evaluation
-    -> ReservedExclusive
-
-call effect starts
-    -> ActiveExclusive
-```
-
-It does not inspect callee internals or change ordinary mutable alias rules.
+Under the [accepted runtime language rule](../../../developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf#calls-and-receiver-methods),
+whole mutable arguments and receivers reserve against competing mutation at
+their written positions and activate exclusive access at dispatch. Projected
+mutable arguments and receivers hold their captured cells exclusively from
+their written positions. Future Boracle replay should model this baseline.
+Only the proposed extension of two-phase reservation to projected places
+remains a research goal.
 
 A future checked caller may authorise more context-sensitive summary specialisation. Separate compilation and stable semantic summaries remain mandatory.
 

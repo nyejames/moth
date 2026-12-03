@@ -1878,6 +1878,7 @@ pub(super) fn compiled_package(prefix: &str) -> CompiledSourcePackage {
                     declarations: Vec::new(),
                     reusable_evidence: Vec::new(),
                     concrete_call_summaries: Vec::new(),
+                    ordered_call_descriptors: Vec::new(),
                 }),
                 support_interface: None,
             },

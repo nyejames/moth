@@ -23,7 +23,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
     self, InvalidExpressionView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
-    self, UnsupportedOperatorTypesView,
+    self, InvalidMutableAccessView, ReadOnlyAccess, UnsupportedOperatorTypesView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
@@ -40,19 +40,19 @@ use crate::compiler_frontend::compiler_messages::render::{
 use crate::compiler_frontend::compiler_messages::{
     BuiltinFailureOriginKind, BuiltinFailureWitness, CompileTimeEvaluationErrorReason,
     DeferredFeatureReason, DependencyClauseKind, DiagnosticBag,
-    DiagnosticCompoundAssignmentOperator, DiagnosticOperator, DiagnosticSeverity,
+    DiagnosticCompoundAssignmentOperator, DiagnosticOperator, DiagnosticPlace, DiagnosticSeverity,
     ExternalJsAnnotationDirective, ExternalJsDeclarationKind, GenericApplicationErrorReason,
     InvalidAssignmentTargetReason, InvalidBuiltinCallReason, InvalidCallShapeReason,
     InvalidCastReason, InvalidChoiceVariantReason, InvalidCollectionTypeReason,
     InvalidConfigReason, InvalidDependencyClauseReason, InvalidExportRouteReason,
     InvalidExpressionReason, InvalidExternalModuleReason, InvalidFallibleHandlingReason,
     InvalidFunctionSignatureReason, InvalidGenericParameterReason, InvalidImportPathReason,
-    InvalidReceiverCallReason, InvalidSignatureMemberReason, InvalidStandaloneStatementReason,
-    InvalidStatementPositionReason, InvalidStringEscapeReason, InvalidTemplateDirectiveReason,
-    InvalidTemplateStructureReason, InvalidTraitKeywordUsageReason, InvalidTypeAnnotationReason,
-    NameNamespace, NamespaceMemberRole, NamespaceRecordKind, NamespaceTypeValueMisuseKind,
-    PathKind, ReceiverCallKind, TypeAnnotationContext, TypeMismatchContext, UnknownTypeNameSite,
-    ValueReceiverContext,
+    InvalidMutableAccessReason, InvalidReceiverCallReason, InvalidSignatureMemberReason,
+    InvalidStandaloneStatementReason, InvalidStatementPositionReason, InvalidStringEscapeReason,
+    InvalidTemplateDirectiveReason, InvalidTemplateStructureReason, InvalidTraitKeywordUsageReason,
+    InvalidTypeAnnotationReason, NameNamespace, NamespaceMemberRole, NamespaceRecordKind,
+    NamespaceTypeValueMisuseKind, PathKind, ReceiverCallKind, TypeAnnotationContext,
+    TypeMismatchContext, UnknownTypeNameSite, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::definitions::StructTypeDefinition;
 use crate::compiler_frontend::datatypes::display::{TypeDisplayShape, TypeDisplayView};
@@ -68,6 +68,82 @@ use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use moth_lexical::numeric::parse::NumberLiteralErrorReason;
 use std::path::Path;
 use std::sync::Arc;
+
+#[test]
+fn immutable_place_renders_the_read_only_restriction_and_source() {
+    let mut string_table = StringTable::new();
+    let actor = string_table.intern("result");
+    let source = string_table.intern("items");
+    let cases = [
+        (
+            None,
+            None,
+            "Cannot mutably access immutable local `result`.",
+        ),
+        (
+            Some(ReadOnlyAccess::Inherited),
+            Some(source),
+            "Cannot mutably access `result` through read-only access inherited from `items`.",
+        ),
+        (
+            Some(ReadOnlyAccess::Inherited),
+            None,
+            "Cannot mutably access `result` because this access path is read-only.",
+        ),
+        (
+            Some(ReadOnlyAccess::RetainedReference),
+            Some(source),
+            "Cannot mutate the value stored in `result` through a read-only reference from `items`.",
+        ),
+        (
+            Some(ReadOnlyAccess::RetainedReference),
+            None,
+            "Cannot mutate the value stored in `result` because its retained reference is read-only.",
+        ),
+    ];
+
+    for (restriction, source, expected) in cases {
+        let source = source.map(DiagnosticPlace::Local);
+        let draft = if let Some(restriction) = restriction {
+            types_borrows_targets::read_only_mutable_access(
+                DiagnosticPlace::Local(actor),
+                restriction,
+                source.clone(),
+                None,
+            )
+        } else {
+            types_borrows_targets::invalid_mutable_access(
+                DiagnosticPlace::Local(actor),
+                InvalidMutableAccessReason::ImmutablePlace,
+                None,
+                None,
+                None,
+            )
+        };
+        let compact = compact_bag_for_test(DiagnosticBag::from(draft), None);
+        let view = compact.first().expect("permission diagnostic compacts");
+        let facts = view
+            .family_view::<InvalidMutableAccessView>()
+            .expect("permission facts");
+        assert_eq!(
+            facts.place.diagnostic_place(),
+            DiagnosticPlace::Local(actor)
+        );
+        assert_eq!(facts.reason, InvalidMutableAccessReason::ImmutablePlace);
+        assert_eq!(facts.read_only_access, restriction);
+        assert_eq!(
+            facts.related_place.map(|place| place.diagnostic_place()),
+            source
+        );
+        assert_eq!(
+            view.reason_key(),
+            Some("invalid_mutable_access.immutable_place")
+        );
+
+        let context = DiagnosticRenderContext::new(&string_table);
+        assert_eq!(terminal::format_guidance_view(view, context), [expected]);
+    }
+}
 
 #[test]
 fn severity_override_on_a_family_changes_only_the_severity_letter() {

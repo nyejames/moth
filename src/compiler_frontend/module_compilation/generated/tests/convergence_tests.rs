@@ -1,11 +1,14 @@
 use super::*;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 
-use crate::build_system::BuildProfile;
 use crate::build_system::create_project_modules::ProjectFrontendCompilation;
 use crate::build_system::create_project_modules::compile_project_frontend;
 use crate::builder_surface::BuilderSurface;
-use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
+use crate::compiler_frontend::analysis::borrow_checker::{
+    BorrowCheckReport, check_borrows_with_projection_for_test,
+    summarize_call_allocations_with_projection,
+};
+use crate::compiler_frontend::ast::generic_functions::registered_type_projection;
 use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
@@ -15,7 +18,8 @@ use crate::compiler_frontend::compiler_messages::diagnostic_bag::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::InvalidFallibleHandlingView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
-    TypeMismatchView, type_mismatch,
+    InvalidMutableAccessView, ReadOnlyAccess, SharedMutableConflictView, TypeMismatchView,
+    type_mismatch,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
@@ -23,7 +27,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLab
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
-use crate::compiler_frontend::compiler_messages::{CompilerStage, TypeMismatchContext};
+use crate::compiler_frontend::compiler_messages::{
+    CompilerStage, DiagnosticSeverity, InvalidMutableAccessReason, TypeMismatchContext,
+};
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalFunctionId};
 use crate::compiler_frontend::hir::blocks::HirBlock;
@@ -44,8 +50,15 @@ use crate::compiler_frontend::module_compilation::generated::test_fixtures::{
 use crate::compiler_frontend::module_compilation::generated::transaction::{
     GeneratedFunctionTransaction, GeneratedRequestEntry, GeneratedRequestFacts,
 };
+use crate::compiler_frontend::public_call_summary::typed::{
+    CellPort, CellPost, EntryPort, ExportPort, FamilyPort, FamilyPost, ObjectRef, Occurrence,
+    PathAccess, PortId, Post, SupportId, TypedCallAllocationFacts, ValueRef, ValueSource,
+    guard::{IdentityKind, Predicate},
+    lane::{Component, Lane, Product},
+};
 use crate::compiler_frontend::public_call_summary::{
-    FunctionReturnAliasSummary, PublicCallSummary,
+    CallField, CallResultPath, FunctionReturnAliasSummary, PublicCallMutationEffect,
+    PublicCallParameterAccess, PublicCallParameterSummary, PublicCallSummary,
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedDeclarationIdentity, GeneratedFunctionIdentity, ModulePrivateExecutableCategory,
@@ -54,7 +67,9 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
 use crate::projects::html_project::external_js::js_import_provider::JsExternalImportProvider;
 use crate::projects::settings::Config;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
@@ -69,7 +84,7 @@ fn module_origin() -> StableModuleOriginIdentity {
     )
 }
 
-fn generated_identity(name: &str) -> GeneratedFunctionIdentity {
+pub(super) fn generated_identity(name: &str) -> GeneratedFunctionIdentity {
     GeneratedFunctionIdentity::new(
         GeneratedDeclarationIdentity::ModulePrivate(ModulePrivateExecutableIdentity::new(
             module_origin(),
@@ -99,10 +114,19 @@ fn origin(name: &str) -> OriginFunctionId {
     OriginFunctionId::new_free(module_origin(), name.to_owned())
 }
 
-fn summary(return_alias: FunctionReturnAliasSummary) -> PublicCallSummary {
+fn empty_summary(error_reachable: bool) -> PublicCallSummary {
     PublicCallSummary {
         parameters: Vec::new(),
-        return_alias,
+        return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            success: Lane::Returning(Product::default()),
+            error: if error_reachable {
+                returning_post(builtin_error_post())
+            } else {
+                Lane::Bottom
+            },
+            support_count: 1,
+            ..Default::default()
+        })),
         escapes_builtin_failure: false,
         uses_fast_semantics: false,
         may_trap: false,
@@ -110,7 +134,133 @@ fn summary(return_alias: FunctionReturnAliasSummary) -> PublicCallSummary {
     }
 }
 
-fn link_facts_for_calls(targets: Vec<CallTarget>) -> HirModuleLinkFacts {
+pub(super) fn summary() -> PublicCallSummary {
+    empty_summary(false)
+}
+
+fn summary_with_error_lane() -> PublicCallSummary {
+    empty_summary(true)
+}
+
+fn entry_value(parameter: usize, path: &[CallField]) -> EntryPort {
+    EntryPort::Value {
+        parameter,
+        path: path.into(),
+    }
+}
+
+fn allocation_value(object: ObjectRef) -> ValueRef {
+    ValueRef {
+        source: ValueSource::Allocation(object),
+        access: PathAccess {
+            restriction: None,
+            derived_from: None,
+        },
+        dependencies: Vec::new(),
+    }
+}
+
+fn builtin_error_post() -> Post {
+    let error = ObjectRef::Exact(ExportPort::Result(CallResultPath {
+        slot: 0,
+        path: Vec::new(),
+    }));
+    Post {
+        results: vec![(0, allocation_value(error.clone()))],
+        retained: vec![(
+            error,
+            Some(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error)),
+        )],
+        ..Default::default()
+    }
+}
+
+fn returning_post(post: Post) -> Lane {
+    Lane::Returning(
+        Product::new(vec![Component {
+            support: SupportId(0),
+            alternatives: vec![post],
+        }])
+        .unwrap(),
+    )
+}
+
+fn lane_has_post(lane: &Lane, predicate: impl FnMut(&Post) -> bool) -> bool {
+    lane_has_post_for(lane, |_| None, predicate)
+}
+
+fn lane_has_post_for(
+    lane: &Lane,
+    mut observe: impl FnMut(Predicate) -> Option<bool>,
+    mut predicate: impl FnMut(&Post) -> bool,
+) -> bool {
+    lane.visit_compatible(
+        crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::empty(),
+        |test| Ok(observe(test)),
+        |_, product| {
+            if product
+                .components()
+                .iter()
+                .flat_map(|component| &component.alternatives)
+                .any(&mut predicate)
+            {
+                return Err(());
+            }
+            Ok(())
+        },
+    )
+    .is_err()
+}
+
+fn entry_is(facts: &TypedCallAllocationFacts, object: &ObjectRef, port: &EntryPort) -> bool {
+    matches!(object, ObjectRef::Entry(id) if facts.ports.get(id.0 as usize) == Some(port))
+}
+
+fn is_fresh(source: &ValueSource) -> bool {
+    matches!(source, ValueSource::Allocation(object) if !matches!(object, ObjectRef::Entry(_)))
+}
+
+fn has_element_store(
+    facts: &TypedCallAllocationFacts,
+    lane: &Lane,
+    parameter: usize,
+    source_matches: impl Fn(&ValueSource) -> bool,
+) -> bool {
+    let holder = entry_value(parameter, &[]);
+    lane_has_post(lane, |post| {
+        post.families.iter().any(|(port, edit)| {
+            if port.selector != CallField::Elem || !entry_is(facts, &port.receiver, &holder) {
+                return false;
+            }
+            let (FamilyPost::Extend(values) | FamilyPost::ReplaceAll(values)) = edit;
+            values
+                .iter()
+                .any(|(value, _)| source_matches(&value.source))
+        })
+    })
+}
+
+pub(super) fn stores_parameter(
+    facts: &TypedCallAllocationFacts,
+    lane: &Lane,
+    target: usize,
+    source: usize,
+) -> bool {
+    let source = entry_value(source, &[]);
+    has_element_store(
+        facts,
+        lane,
+        target,
+        |value| matches!(value, ValueSource::Allocation(object) if entry_is(facts, object, &source)),
+    )
+}
+
+pub(super) fn link_facts_for_calls(targets: Vec<CallTarget>) -> HirModuleLinkFacts {
+    collect_module_function_link_facts(&hir_for_calls(targets))
+        .expect("test HIR should produce link facts")
+}
+
+fn hir_for_calls(targets: Vec<CallTarget>) -> HirModule {
     let mut module = HirModule::new();
     module.functions.push(HirFunction {
         id: FunctionId(0),
@@ -147,7 +297,7 @@ fn link_facts_for_calls(targets: Vec<CallTarget>) -> HirModuleLinkFacts {
             kind: RuntimeFailureKind::NoMatchFallback,
         },
     });
-    collect_module_function_link_facts(&module).expect("test HIR should produce link facts")
+    module
 }
 
 fn base_hir(
@@ -188,6 +338,78 @@ fn report(
     let mut report = BorrowCheckReport::default();
     report.analysis.public_call_summaries.extend(summaries);
     report
+}
+
+#[test]
+fn direct_callers_are_exact_across_local_and_stable_targets() {
+    let local = CallTarget::Local(FunctionId(0));
+    let private = CallTarget::ModulePrivate(private_identity("helper"));
+    let public_origin = origin("active");
+    let public = CallTarget::CrossModule(public_origin.clone());
+    let provider = CallTarget::CrossModule(origin("provider"));
+    let generated = CallTarget::Generated(Box::new(generated_identity("callee")));
+    let mut hir = hir_for_calls(vec![
+        generated.clone(),
+        private.clone(),
+        public.clone(),
+        provider.clone(),
+        local.clone(),
+        CallTarget::External(ExternalFunctionId::Synthetic(1)),
+    ]);
+    let mut second = hir.functions[0].clone();
+    second.id = FunctionId(1);
+    second.entry = BlockId(1);
+    hir.function_provenance
+        .insert(second.id, Default::default());
+    hir.functions.push(second);
+
+    let mut generated_call_block = hir.blocks[0].clone();
+    generated_call_block.statements.truncate(1);
+    generated_call_block.id = BlockId(1);
+    hir.blocks.push(generated_call_block.clone());
+    generated_call_block.id = BlockId(2);
+    hir.blocks.push(generated_call_block);
+    hir.blocks[0].terminator = HirTerminator::Jump {
+        target: BlockId(2),
+        args: Vec::new(),
+    };
+
+    let links = collect_module_function_link_facts(&hir).unwrap();
+    let expected_edges = [
+        (FunctionId(0), local.clone()),
+        (FunctionId(0), public.clone()),
+        (FunctionId(0), provider),
+        (FunctionId(0), private.clone()),
+        (FunctionId(0), generated.clone()),
+        (FunctionId(1), generated.clone()),
+        (FunctionId(0), generated.clone()),
+    ];
+    assert_eq!(
+        links.direct_call_edges().collect::<Vec<_>>(),
+        expected_edges
+    );
+    assert_eq!(
+        links.direct_call_targets().collect::<Vec<_>>(),
+        expected_edges.map(|(_, target)| target),
+    );
+
+    let callers = direct_callers_by_target(&links, |origin| origin == &public_origin);
+    let sidecar_links = link_facts_for_calls(vec![generated.clone(), private.clone()]);
+    let sidecar_callers =
+        direct_callers_by_target(&sidecar_links, |origin| origin == &public_origin);
+    assert_eq!(sidecar_callers[&generated], [FunctionId(0)]);
+    assert_eq!(sidecar_callers[&private], [FunctionId(0)]);
+    assert_eq!(
+        callers,
+        [
+            (local, vec![FunctionId(0)]),
+            (private, vec![FunctionId(0)]),
+            (public, vec![FunctionId(0)]),
+            (generated, vec![FunctionId(0), FunctionId(1)]),
+        ]
+        .into_iter()
+        .collect(),
+    );
 }
 
 #[test]
@@ -390,16 +612,16 @@ fn convergence_base_changes_enqueue_only_callers_with_changed_direct_inputs() {
         &[private_a.clone(), private_b.clone()],
     );
     let previous = report([
-        (FunctionId(0), summary(FunctionReturnAliasSummary::Fresh)),
-        (FunctionId(1), summary(FunctionReturnAliasSummary::Fresh)),
-        (FunctionId(2), summary(FunctionReturnAliasSummary::Fresh)),
-        (FunctionId(3), summary(FunctionReturnAliasSummary::Fresh)),
+        (FunctionId(0), summary()),
+        (FunctionId(1), summary()),
+        (FunctionId(2), summary()),
+        (FunctionId(3), summary()),
     ]);
     let next = report([
-        (FunctionId(0), summary(FunctionReturnAliasSummary::Unknown)),
-        (FunctionId(1), summary(FunctionReturnAliasSummary::Fresh)),
-        (FunctionId(2), summary(FunctionReturnAliasSummary::Unknown)),
-        (FunctionId(3), summary(FunctionReturnAliasSummary::Fresh)),
+        (FunctionId(0), summary_with_error_lane()),
+        (FunctionId(1), summary()),
+        (FunctionId(2), summary_with_error_lane()),
+        (FunctionId(3), summary()),
     ]);
     let changes = base_summary_changes(
         &base_hir,
@@ -455,8 +677,8 @@ fn convergence_install_reports_changes_and_preserves_provider_summaries() {
     let active_private = private_identity("active_private");
     let provider_private = private_identity("provider_private");
     let generated = generated_identity("generated");
-    let stale = summary(FunctionReturnAliasSummary::Fresh);
-    let widened = summary(FunctionReturnAliasSummary::Unknown);
+    let stale = summary();
+    let widened = summary_with_error_lane();
     let mut hir = HirModule::new();
     hir.imported_call_summaries
         .insert(active_public.clone(), stale.clone());
@@ -465,8 +687,7 @@ fn convergence_install_reports_changes_and_preserves_provider_summaries() {
     hir.module_private_call_summaries
         .insert(provider_private.clone(), stale.clone());
 
-    // Each case installs a complete direct-summary set and expects the change result that
-    // decides whether the node's borrow report may be reused.
+    // Inputs outside the current dependency set stay installed until final link pruning.
     let generated_stale = [(generated.clone(), stale.clone())];
     let generated_widened = [(generated.clone(), widened.clone())];
     let public_widened = [(active_public.clone(), widened.clone())];
@@ -496,7 +717,13 @@ fn convergence_install_reports_changes_and_preserves_provider_summaries() {
             &[],
             true,
         ),
-        ("generated removal", &[], &public_widened, &[], true),
+        (
+            "latent generated retained",
+            &[],
+            &public_widened,
+            &[],
+            false,
+        ),
         (
             "private insertion",
             &[],
@@ -519,20 +746,20 @@ fn convergence_install_reports_changes_and_preserves_provider_summaries() {
             false,
         ),
     ];
-    for (case, generated_summaries, public_summaries, private_summaries, expected) in cases {
-        assert_eq!(
-            install_convergence_summaries(
-                &mut hir,
-                generated_summaries,
-                public_summaries,
-                private_summaries,
-            ),
-            expected,
-            "{case}"
-        );
+    for (case, generated_summaries, public_summaries, private_summaries, allocation_changes) in
+        cases
+    {
+        let changes = install_convergence_summaries(
+            &mut hir,
+            generated_summaries,
+            public_summaries,
+            private_summaries,
+        )
+        .unwrap();
+        assert_eq!(changes.allocations_changed(), allocation_changes, "{case}");
     }
 
-    assert!(hir.generated_call_summaries.is_empty());
+    assert_eq!(hir.generated_call_summaries.get(&generated), Some(&widened));
     assert_eq!(
         hir.imported_call_summaries.get(&active_public),
         Some(&widened)
@@ -554,6 +781,91 @@ fn convergence_install_reports_changes_and_preserves_provider_summaries() {
 }
 
 #[test]
+fn installing_settled_bottom_then_retention_only_refreshes_the_direct_caller() {
+    let target = generated_identity("retain");
+    let mut pending = summary();
+    pending.parameters.push(PublicCallParameterSummary {
+        access: PublicCallParameterAccess::Shared,
+        mutation: PublicCallMutationEffect::NoWrite,
+    });
+    pending.return_alias = FunctionReturnAliasSummary::Pending;
+    let bottom = PublicCallSummary {
+        return_alias: FunctionReturnAliasSummary::Known(Box::default()),
+        ..pending.clone()
+    };
+    let retaining = PublicCallSummary {
+        return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            may_retain: vec![0],
+            ..Default::default()
+        })),
+        ..pending.clone()
+    };
+    let links = link_facts_for_calls(vec![CallTarget::Generated(Box::new(target.clone()))]);
+    let callers = direct_callers_by_target(&links, |_| false);
+    let mut hir = HirModule::new();
+    hir.generated_call_summaries.insert(target.clone(), pending);
+
+    let settled = [(target.clone(), bottom)];
+    let changes = install_convergence_summaries(&mut hir, &settled, &[], &[]).unwrap();
+    assert!(!changes.allocations_changed());
+    assert_eq!(hir.generated_call_summaries[&target], settled[0].1);
+
+    let widened = [(target.clone(), retaining)];
+    let changes = install_convergence_summaries(&mut hir, &widened, &[], &[]).unwrap();
+    assert!(changes.allocations_changed());
+    assert_eq!(
+        callers[&CallTarget::Generated(Box::new(target.clone()))],
+        vec![FunctionId(0)]
+    );
+    assert!(!changes.failure);
+    assert!(!changes.mutation);
+    assert_eq!(hir.generated_call_summaries[&target], widened[0].1);
+    assert!(
+        !install_convergence_summaries(&mut hir, &widened, &[], &[])
+            .unwrap()
+            .allocations_changed()
+    );
+}
+
+#[test]
+fn failure_only_convergence_updates_use_inference_without_allocation_extraction() {
+    let mut hir = HirModule::new();
+    let generated = generated_identity("producer");
+    let private = private_identity("producer");
+    let public = origin("producer");
+    let stable = summary();
+    install_convergence_summaries(
+        &mut hir,
+        &[(generated.clone(), stable.clone())],
+        &[(public.clone(), stable.clone())],
+        &[(private.clone(), stable.clone())],
+    )
+    .unwrap();
+    let mut escaping = stable;
+    escaping.escapes_builtin_failure = true;
+    let generated_change = [(generated.clone(), escaping.clone())];
+    let public_change = [(public.clone(), escaping.clone())];
+    let private_change = [(private.clone(), escaping.clone())];
+    let changes =
+        install_convergence_summaries(&mut hir, &generated_change, &public_change, &private_change)
+            .unwrap();
+    assert_eq!(
+        changes,
+        CallInputChanges {
+            failure: true,
+            ..Default::default()
+        }
+    );
+    assert!(matches!(
+        BorrowVisit::select(ConvergencePhase::Failure, false, &changes),
+        Some(BorrowVisit::InferFailure)
+    ));
+    assert_eq!(hir.generated_call_summaries[&generated], escaping);
+    assert_eq!(hir.imported_call_summaries[&public], escaping);
+    assert_eq!(hir.module_private_call_summaries[&private], escaping);
+}
+
+#[test]
 fn convergence_direct_summaries_read_exact_active_base_report_facts() {
     let active_public = origin("active_public");
     let active_private = private_identity("active_private");
@@ -563,8 +875,8 @@ fn convergence_direct_summaries_read_exact_active_base_report_facts() {
         std::slice::from_ref(&active_private),
     );
     let base_report = report([
-        (FunctionId(0), summary(FunctionReturnAliasSummary::Unknown)),
-        (FunctionId(1), summary(FunctionReturnAliasSummary::Fresh)),
+        (FunctionId(0), summary_with_error_lane()),
+        (FunctionId(1), summary()),
     ]);
     let base_facts = link_facts_for_calls(Vec::new());
     let generated_facts = link_facts_for_calls(vec![
@@ -593,28 +905,31 @@ fn convergence_direct_summaries_read_exact_active_base_report_facts() {
     assert_eq!(direct.generated, Vec::new());
     assert_eq!(
         direct.active_public,
-        vec![(active_public, summary(FunctionReturnAliasSummary::Unknown))]
+        vec![(active_public, summary_with_error_lane())]
     );
-    assert_eq!(
-        direct.module_private,
-        vec![(active_private, summary(FunctionReturnAliasSummary::Fresh))]
-    );
+    assert_eq!(direct.module_private, vec![(active_private, summary())]);
 }
 
 #[test]
 fn convergence_base_changes_reject_a_narrowing_report() {
     let public_origin = origin("public");
-    let hir = base_hir(&[public_origin], &[]);
-    let previous = report([(FunctionId(0), summary(FunctionReturnAliasSummary::Unknown))]);
-    let next = report([(FunctionId(0), summary(FunctionReturnAliasSummary::Fresh))]);
+    let hir = base_hir(std::slice::from_ref(&public_origin), &[]);
+    let previous = report([(FunctionId(0), summary_with_error_lane())]);
+    let next = report([(FunctionId(0), summary())]);
 
-    let error = base_summary_changes(
+    let widened = base_summary_changes(
+        &hir,
+        &next.analysis.public_call_summaries,
+        &previous.analysis.public_call_summaries,
+    )
+    .expect("adding the same error outcome must be a valid widening");
+    assert_eq!(widened.public, [public_origin]);
+    base_summary_changes(
         &hir,
         &previous.analysis.public_call_summaries,
         &next.analysis.public_call_summaries,
     )
     .expect_err("a narrowing base summary must stop convergence");
-    assert!(error.message.contains("narrowed"));
 }
 
 #[test]
@@ -625,7 +940,7 @@ fn builtin_failure_widening_uses_existing_base_change_lane() {
         std::slice::from_ref(&public),
         std::slice::from_ref(&private),
     );
-    let initial = summary(FunctionReturnAliasSummary::Fresh);
+    let initial = summary();
     let mut escaping = initial.clone();
     escaping.escapes_builtin_failure = true;
     let previous = report([(FunctionId(0), initial.clone()), (FunctionId(1), initial)]);
@@ -652,7 +967,7 @@ fn builtin_failure_widening_uses_existing_base_change_lane() {
 #[test]
 fn missing_base_summary_is_not_an_infallible_summary() {
     let hir = base_hir(&[origin("public")], &[]);
-    let complete = report([(FunctionId(0), summary(FunctionReturnAliasSummary::Fresh))]);
+    let complete = report([(FunctionId(0), summary())]);
     let missing = BorrowCheckReport::default();
 
     assert_compiler_bug(
@@ -682,7 +997,7 @@ fn missing_base_summary_is_not_an_infallible_summary() {
 #[test]
 fn builtin_failure_inference_requires_semantic_facts_and_call_summary() {
     let hir = base_hir(&[origin("public")], &[]);
-    let mut complete = report([(FunctionId(0), summary(FunctionReturnAliasSummary::Fresh))]);
+    let mut complete = report([(FunctionId(0), summary())]);
     let mut missing = BorrowCheckReport::default();
 
     assert_compiler_bug(
@@ -749,7 +1064,7 @@ fn numeric_failure_contributor_rejects_empty_or_non_implicit_catalog_codes() {
         );
         facts.contributors[0].codes = codes;
         hir.function_failure_facts.insert(FunctionId(0), facts);
-        let mut report = report([(FunctionId(0), summary(FunctionReturnAliasSummary::Fresh))]);
+        let mut report = report([(FunctionId(0), summary())]);
         assert_compiler_bug(
             CompilerStage::ProjectBuildAssembly,
             "implicit numeric failure contributor must carry nonempty implicit builtin failure codes",
@@ -773,7 +1088,7 @@ fn authored_cast_failure_contributor_accepts_cast_policy_codes_only() {
         );
         facts.contributors[0].codes = vec![code];
         hir.function_failure_facts.insert(FunctionId(0), facts);
-        let mut report = report([(FunctionId(0), summary(FunctionReturnAliasSummary::Fresh))]);
+        let mut report = report([(FunctionId(0), summary())]);
 
         if accepted {
             infer_builtin_failure_summaries(&hir, &mut report);
@@ -809,12 +1124,7 @@ fn builtin_failure_inference_reaches_local_recursive_fixed_point() {
             failure_facts(HirBuiltinFailureBoundary::InferPrivate, sources),
         );
     }
-    let mut report = report((0..3).map(|index| {
-        (
-            FunctionId(index),
-            summary(FunctionReturnAliasSummary::Fresh),
-        )
-    }));
+    let mut report = report((0..3).map(|index| (FunctionId(index), summary())));
     infer_builtin_failure_summaries(&hir, &mut report);
     assert!(
         report
@@ -838,7 +1148,7 @@ fn declared_error_and_export_boundaries_never_forward_builtin_failure_bit() {
             FunctionId(0),
             failure_facts(boundary, vec![HirBuiltinFailureSource::NumericOperation]),
         );
-        let mut report = report([(FunctionId(0), summary(FunctionReturnAliasSummary::Fresh))]);
+        let mut report = report([(FunctionId(0), summary())]);
         infer_builtin_failure_summaries(&hir, &mut report);
         assert!(!report.analysis.public_call_summaries[&FunctionId(0)].escapes_builtin_failure);
         assert_eq!(
@@ -982,17 +1292,12 @@ fn builtin_failure_witness_resolves_local_private_and_generated_hops_in_order() 
         hir.function_failure_facts
             .insert(FunctionId(index as u32), facts);
     }
-    let mut escaping = summary(FunctionReturnAliasSummary::Fresh);
+    let mut escaping = summary();
     escaping.escapes_builtin_failure = true;
     hir.module_private_call_summaries
         .insert(private, escaping.clone());
     hir.generated_call_summaries.insert(generated, escaping);
-    let mut report = report((0..4).map(|index| {
-        (
-            FunctionId(index),
-            summary(FunctionReturnAliasSummary::Fresh),
-        )
-    }));
+    let mut report = report((0..4).map(|index| (FunctionId(index), summary())));
 
     infer_builtin_failure_summaries(&hir, &mut report);
 
@@ -1031,12 +1336,7 @@ fn builtin_failure_witness_keeps_three_calls_and_origin_after_elided_middle_hops
         facts.contributors[0].span = Some(failure_witness_span(index + 6));
         hir.function_failure_facts.insert(FunctionId(index), facts);
     }
-    let mut report = report((0..6).map(|index| {
-        (
-            FunctionId(index),
-            summary(FunctionReturnAliasSummary::Fresh),
-        )
-    }));
+    let mut report = report((0..6).map(|index| (FunctionId(index), summary())));
 
     infer_builtin_failure_summaries(&hir, &mut report);
 
@@ -1073,12 +1373,7 @@ fn builtin_failure_witness_skips_recursive_back_edge_to_reach_later_origin() {
     recursive.contributors[0].span = Some(failure_witness_span(3));
     recursive.contributors[1].span = Some(failure_witness_span(4));
     hir.function_failure_facts.insert(FunctionId(1), recursive);
-    let mut report = report((0..2).map(|index| {
-        (
-            FunctionId(index),
-            summary(FunctionReturnAliasSummary::Fresh),
-        )
-    }));
+    let mut report = report((0..2).map(|index| (FunctionId(index), summary())));
 
     infer_builtin_failure_summaries(&hir, &mut report);
 
@@ -1124,12 +1419,7 @@ fn builtin_failure_witness_skips_mutual_recursion_to_reach_later_origin() {
     );
     second.contributors[0].span = Some(failure_witness_span(5));
     hir.function_failure_facts.insert(FunctionId(2), second);
-    let mut report = report((0..3).map(|index| {
-        (
-            FunctionId(index),
-            summary(FunctionReturnAliasSummary::Fresh),
-        )
-    }));
+    let mut report = report((0..3).map(|index| (FunctionId(index), summary())));
     infer_builtin_failure_summaries(&hir, &mut report);
 
     // The mutual cycle (first -> second -> first) carries no origin of its own: the witness
@@ -1176,12 +1466,7 @@ fn builtin_failure_witness_expands_each_recursive_body_once_before_late_origin()
         }
         hir.function_failure_facts.insert(FunctionId(body), facts);
     }
-    let mut report = report((0..=BODY_COUNT).map(|index| {
-        (
-            FunctionId(index),
-            summary(FunctionReturnAliasSummary::Fresh),
-        )
-    }));
+    let mut report = report((0..=BODY_COUNT).map(|index| (FunctionId(index), summary())));
     infer_builtin_failure_summaries(&hir, &mut report);
 
     let boundary_call = &hir.function_failure_facts[&FunctionId(0)].contributors[0];
@@ -1226,15 +1511,12 @@ fn builtin_failure_witness_never_classifies_candidates_after_an_early_terminal_l
     let mut helper = failure_facts(HirBuiltinFailureBoundary::InferPrivate, sources);
     helper.contributors[0].span = Some(failure_witness_span(2));
     hir.function_failure_facts.insert(FunctionId(1), helper);
-    let mut escaping = summary(FunctionReturnAliasSummary::Fresh);
+    let mut escaping = summary();
     escaping.escapes_builtin_failure = true;
     hir.imported_call_summaries
         .insert(foreign, escaping.clone());
     // Inference would classify every helper contributor, so the escape bit is installed directly.
-    let report = report([
-        (FunctionId(0), summary(FunctionReturnAliasSummary::Fresh)),
-        (FunctionId(1), escaping),
-    ]);
+    let report = report([(FunctionId(0), summary()), (FunctionId(1), escaping)]);
 
     let boundary_call = &hir.function_failure_facts[&FunctionId(0)].contributors[0];
     let mut entered = FxHashSet::from_iter([FunctionId(0)]);
@@ -1266,12 +1548,7 @@ fn builtin_failure_witness_keeps_origin_free_recursion_free_of_numeric_failure()
     );
     recursive.contributors[0].span = Some(failure_witness_span(3));
     hir.function_failure_facts.insert(FunctionId(1), recursive);
-    let mut report = report((0..2).map(|index| {
-        (
-            FunctionId(index),
-            summary(FunctionReturnAliasSummary::Fresh),
-        )
-    }));
+    let mut report = report((0..2).map(|index| (FunctionId(index), summary())));
     infer_builtin_failure_summaries(&hir, &mut report);
 
     // Skipping back-edges must not invent an origin: a purely recursive graph converges to
@@ -1293,11 +1570,11 @@ fn builtin_failure_witness_stops_at_cross_module_summary_and_requires_that_summa
     facts.span = Some(failure_witness_span(0));
     facts.contributors[0].span = Some(failure_witness_span(1));
     hir.function_failure_facts.insert(FunctionId(0), facts);
-    let mut escaping = summary(FunctionReturnAliasSummary::Fresh);
+    let mut escaping = summary();
     escaping.escapes_builtin_failure = true;
     hir.imported_call_summaries
         .insert(foreign.clone(), escaping);
-    let report = report([(FunctionId(0), summary(FunctionReturnAliasSummary::Fresh))]);
+    let report = report([(FunctionId(0), summary())]);
 
     let witness = exported_failure_witness(&hir, &report);
     assert_eq!(witness.call_spans, vec![Some(failure_witness_span(1))]);
@@ -1341,15 +1618,10 @@ fn builtin_failure_witness_stops_at_unavailable_call_before_later_origin() {
     helper.contributors[0].span = Some(failure_witness_span(3));
     helper.contributors[1].span = Some(failure_witness_span(4));
     hir.function_failure_facts.insert(FunctionId(1), helper);
-    let mut escaping = summary(FunctionReturnAliasSummary::Fresh);
+    let mut escaping = summary();
     escaping.escapes_builtin_failure = true;
     hir.imported_call_summaries.insert(foreign, escaping);
-    let mut report = report((0..2).map(|index| {
-        (
-            FunctionId(index),
-            summary(FunctionReturnAliasSummary::Fresh),
-        )
-    }));
+    let mut report = report((0..2).map(|index| (FunctionId(index), summary())));
     infer_builtin_failure_summaries(&hir, &mut report);
 
     let witness = exported_failure_witness(&hir, &report);
@@ -1381,12 +1653,7 @@ fn assertion_message_candidates_validate_without_forwarding_failure() {
             vec![HirBuiltinFailureSource::NumericOperation],
         ),
     );
-    let mut report = report((0..2).map(|index| {
-        (
-            FunctionId(index),
-            summary(FunctionReturnAliasSummary::Fresh),
-        )
-    }));
+    let mut report = report((0..2).map(|index| (FunctionId(index), summary())));
     infer_builtin_failure_summaries(&hir, &mut report);
     assert!(!report.analysis.public_call_summaries[&FunctionId(0)].escapes_builtin_failure);
     assert!(builtin_failure_diagnostic(&hir, &report, FunctionId(0)).is_some());
@@ -1408,7 +1675,7 @@ fn omitted_assertion_calls_use_existing_generated_reverse_dependencies() {
 
     let identity = generated_identity("assertion");
     let private = private_identity("producer");
-    let initial = summary(FunctionReturnAliasSummary::Fresh);
+    let initial = summary();
     let mut sidecar = test_sidecar(identity.clone(), initial.clone());
     let mut facts = failure_facts(HirBuiltinFailureBoundary::InferPrivate, vec![]);
     facts
@@ -1435,15 +1702,10 @@ fn omitted_assertion_calls_use_existing_generated_reverse_dependencies() {
     let base_links = link_facts_for_calls(vec![]);
     let private_identities = FxHashSet::from_iter([private.clone()]);
     let public_origins = FxHashSet::default();
-    let mut model = ConvergenceModel::from_link_facts_for_base_callees(
-        &base_links,
-        transaction.completed_link_facts(),
-        &public_origins,
-        &private_identities,
-    );
-    model.include_deferred_validation_dependencies(
+    let model = ConvergenceModel::for_active_transaction(
         &base,
-        &mut transaction,
+        &base_links,
+        &transaction,
         &public_origins,
         &private_identities,
     );
@@ -1482,7 +1744,7 @@ fn omitted_assertion_calls_use_existing_generated_reverse_dependencies() {
 #[test]
 fn generated_constraint_bits_must_not_narrow() {
     let identity = generated_identity("trap");
-    let mut trapping = summary(FunctionReturnAliasSummary::Fresh);
+    let mut trapping = summary();
     trapping.may_trap = true;
     let sidecar = test_sidecar(identity.clone(), trapping.clone());
     let published = PublishedBoundary::empty();
@@ -1495,7 +1757,7 @@ fn generated_constraint_bits_must_not_narrow() {
     transaction.enter(request);
     transaction.complete(request, trapping, sidecar, Default::default());
 
-    let narrowed = summary(FunctionReturnAliasSummary::Fresh);
+    let narrowed = summary();
     let error = update_generated_summary(&mut transaction, &identity, narrowed)
         .expect_err("a generated summary must not narrow its trap bit");
     assert!(
@@ -1506,11 +1768,266 @@ fn generated_constraint_bits_must_not_narrow() {
 }
 
 #[test]
+fn generated_error_store_widens_pending_and_cannot_be_removed() {
+    let identity = generated_identity("storing");
+    let mut pending = summary();
+    pending.parameters = vec![
+        PublicCallParameterSummary {
+            access: PublicCallParameterAccess::Mutable,
+            mutation: PublicCallMutationEffect::Writes,
+        },
+        PublicCallParameterSummary {
+            access: PublicCallParameterAccess::Shared,
+            mutation: PublicCallMutationEffect::NoWrite,
+        },
+    ];
+    pending.return_alias = FunctionReturnAliasSummary::Pending;
+    let sidecar = test_sidecar(identity.clone(), pending.clone());
+    let published = PublishedBoundary::empty();
+    let mut transaction = GeneratedFunctionTransaction::new(published.view());
+    let request = transaction.register_requests([GeneratedRequestFacts {
+        identity: identity.clone(),
+        display_name: "storing".to_owned(),
+        call_span: None,
+    }])[0];
+    transaction.enter(request);
+
+    let without_store = PublicCallSummary {
+        parameters: pending.parameters.clone(),
+        return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            ports: vec![entry_value(0, &[]), entry_value(1, &[])],
+            support_count: 1,
+            success: Lane::Returning(Product::default()),
+            error: returning_post(builtin_error_post()),
+            ..Default::default()
+        })),
+        ..summary()
+    };
+    transaction.complete(request, pending, sidecar, Default::default());
+    assert!(update_generated_summary(&mut transaction, &identity, without_store.clone()).unwrap());
+
+    let mut with_store = without_store.clone();
+    let FunctionReturnAliasSummary::Known(facts) = &mut with_store.return_alias else {
+        panic!("the fixture establishes both lanes");
+    };
+    let mut storing = builtin_error_post();
+    storing.families.push((
+        FamilyPort {
+            receiver: ObjectRef::Entry(PortId(0)),
+            selector: CallField::Elem,
+        },
+        FamilyPost::Extend(vec![(
+            allocation_value(ObjectRef::Entry(PortId(1))),
+            Occurrence::MaybeMany,
+        )]),
+    ));
+    facts.error = facts.error.union(&returning_post(storing));
+    assert!(update_generated_summary(&mut transaction, &identity, with_store.clone()).unwrap());
+    assert!(update_generated_summary(&mut transaction, &identity, without_store).is_err());
+    assert_eq!(transaction.summary(&identity), Some(&with_store));
+}
+
+/// All variants have identical declaration and allocation coordinates. Their only
+/// difference is which source the exact store places in the mutable terminal.
+pub(super) fn publication_store_summary(sources: &[u32]) -> PublicCallSummary {
+    let mut row = summary();
+    row.parameters = (0..4)
+        .map(|index| PublicCallParameterSummary {
+            access: if index == 0 {
+                PublicCallParameterAccess::Mutable
+            } else {
+                PublicCallParameterAccess::Shared
+            },
+            mutation: if index == 0 {
+                PublicCallMutationEffect::Writes
+            } else {
+                PublicCallMutationEffect::NoWrite
+            },
+        })
+        .collect();
+    row.return_alias = FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+        ports: std::iter::once(EntryPort::Terminal(0))
+            .chain((1..4).map(|index| entry_value(index, &[])))
+            .collect(),
+        support_count: 1,
+        success: Lane::Returning(
+            Product::new(vec![Component {
+                support: SupportId(0),
+                alternatives: sources
+                    .iter()
+                    .map(|&source| Post {
+                        cells: vec![(
+                            CellPort::Terminal(PortId(0)),
+                            CellPost::Replace(vec![Some(allocation_value(ObjectRef::Entry(
+                                PortId(source),
+                            )))]),
+                        )],
+                        ..Default::default()
+                    })
+                    .collect(),
+            }])
+            .unwrap(),
+        ),
+        ..Default::default()
+    }));
+    row
+}
+
+#[test]
+fn installing_call_inputs_rejects_a_stale_private_row_without_publishing_other_inputs() {
+    let generated = generated_identity("generated");
+    let public = origin("public");
+    let private = private_identity("private");
+    let old = publication_store_summary(&[1]);
+    let stale = publication_store_summary(&[1, 3]);
+    let widened = publication_store_summary(&[1, 2]);
+    let mut hir = HirModule::new();
+    hir.generated_call_summaries
+        .insert(generated.clone(), old.clone());
+    hir.imported_call_summaries
+        .insert(public.clone(), old.clone());
+    hir.module_private_call_summaries
+        .insert(private.clone(), stale.clone());
+    let error = install_convergence_summaries(
+        &mut hir,
+        &[(generated.clone(), widened.clone())],
+        &[(public.clone(), widened.clone())],
+        &[(private.clone(), widened)],
+    )
+    .expect_err("a stale private input cannot drop one of its retained stores");
+    assert!(error.message.contains("typed call postconditions narrowed"));
+    assert_eq!(hir.generated_call_summaries[&generated], old);
+    assert_eq!(hir.imported_call_summaries[&public], old);
+    assert_eq!(hir.module_private_call_summaries[&private], stale);
+
+    hir.module_private_call_summaries
+        .insert(private.clone(), old);
+    let widened = publication_store_summary(&[1, 2]);
+    let changes = install_convergence_summaries(
+        &mut hir,
+        &[(generated.clone(), widened.clone())],
+        &[(public.clone(), widened.clone())],
+        &[(private.clone(), widened.clone())],
+    )
+    .unwrap();
+    assert!(changes.allocations_changed());
+    assert_eq!(hir.generated_call_summaries[&generated], widened);
+    assert_eq!(hir.imported_call_summaries[&public], widened);
+    assert_eq!(hir.module_private_call_summaries[&private], widened);
+}
+
+pub(super) fn cold_fixture_metadata(
+    fixture: &PreparedHirFixture,
+    hir: &HirModule,
+) -> BorrowCheckReport {
+    summarize_call_allocations_with_projection(
+        hir,
+        &fixture.hir.type_environment,
+        &fixture.packages,
+        &fixture.paths,
+        &fixture.strings,
+        &fixture.type_projection(),
+    )
+    .expect("cold fixture metadata must converge")
+}
+
+pub(super) fn fixture_function(fixture: &PreparedHirFixture, name: &str) -> FunctionId {
+    fixture
+        .hir
+        .functions
+        .iter()
+        .find(|function| {
+            fixture.hir.side_table.resolve_function_name(
+                function.id,
+                &fixture.paths,
+                &fixture.strings,
+            ) == Some(name)
+        })
+        .expect("fixture function must exist")
+        .id
+}
+
+#[test]
+fn first_call_input_must_fit_the_destination_outcome_before_any_inputs_are_installed() {
+    let fixture = PreparedHirFixture::new(
+        "returns_pair |source {I32}| -> I32, {I32}:\n    return 1, source\n;\n",
+    );
+    let provider = fixture_function(&fixture, "returns_pair");
+    let provider_contract = fixture
+        .hir
+        .functions
+        .iter()
+        .find(|function| function.id == provider)
+        .unwrap()
+        .return_contract
+        .clone();
+    let report = cold_fixture_metadata(&fixture, &fixture.hir);
+    let incoming = &report.analysis.public_call_summaries[&provider];
+    assert_eq!(
+        incoming
+            .return_alias
+            .facts()
+            .unwrap()
+            .success
+            .result_extent(),
+        2
+    );
+    let mut pending = incoming.clone();
+    pending.reset_graph_payload();
+
+    let generated = generated_identity("generated");
+    let public = origin("public");
+    let private = private_identity("private");
+    let target = CallTarget::ModulePrivate(private.clone());
+    let old = publication_store_summary(&[1]);
+    let generated_rows = [(generated.clone(), publication_store_summary(&[1, 2]))];
+    let public_rows = [(public.clone(), summary())];
+    let private_rows = [(private.clone(), incoming.clone())];
+    let first_slot = provider_contract.ordinary().unwrap().success()[0];
+    let short_contract =
+        HirFunctionReturnContract::Returns(CallableReturnShape::from_slots([first_slot], None));
+
+    for installed in [None, Some(&pending)] {
+        let mut hir = HirModule::new();
+        hir.generated_call_summaries
+            .insert(generated.clone(), old.clone());
+        if let Some(installed) = installed {
+            hir.module_private_call_summaries
+                .insert(private.clone(), installed.clone());
+        }
+        hir.call_result_contracts
+            .insert(target.clone(), short_contract.clone());
+        let error =
+            install_convergence_summaries(&mut hir, &generated_rows, &public_rows, &private_rows)
+                .expect_err("slot 1 does not exist at the destination");
+        assert!(
+            error
+                .message
+                .contains("invalid typed postcondition shape or reference")
+        );
+        assert_eq!(hir.generated_call_summaries[&generated], old);
+        assert!(!hir.imported_call_summaries.contains_key(&public));
+        assert_eq!(hir.module_private_call_summaries.get(&private), installed);
+
+        hir.call_result_contracts
+            .insert(target.clone(), provider_contract.clone());
+        install_convergence_summaries(&mut hir, &generated_rows, &public_rows, &private_rows)
+            .expect("the same delivery fits the two-slot declaration");
+        assert_eq!(
+            hir.generated_call_summaries[&generated],
+            generated_rows[0].1
+        );
+        assert_eq!(hir.imported_call_summaries[&public], public_rows[0].1);
+        assert_eq!(&hir.module_private_call_summaries[&private], incoming);
+    }
+}
+
+#[test]
 fn builtin_failure_call_resolution_preserves_exact_summary_bits() {
     let private = private_identity("private");
     let generated = generated_identity("generated");
     let imported = origin("imported");
-    let mut escaping = summary(FunctionReturnAliasSummary::Fresh);
+    let mut escaping = summary();
     escaping.escapes_builtin_failure = true;
     let mut hir = HirModule::new();
     install_convergence_summaries(
@@ -1518,7 +2035,8 @@ fn builtin_failure_call_resolution_preserves_exact_summary_bits() {
         &[(generated.clone(), escaping.clone())],
         &[(imported.clone(), escaping.clone())],
         &[(private.clone(), escaping.clone())],
-    );
+    )
+    .unwrap();
     let report = report([(FunctionId(0), escaping)]);
 
     for target in [
@@ -1631,7 +2149,7 @@ fn unchanged_generated_summary_counts_comparison_without_change() {
     let timing_session = start_benchmark_collection(true).expect("timing session should start");
 
     let identity = generated_identity("stable");
-    let stable = summary(FunctionReturnAliasSummary::Fresh);
+    let stable = summary();
     let published = PublishedBoundary::with_sidecar(
         identity.clone(),
         stable.clone(),
@@ -1702,12 +2220,7 @@ fn builtin_failure_witness_writeback_priority_is_local_to_its_arithmetic_at_each
                     failure_facts(HirBuiltinFailureBoundary::InferPrivate, vec![]),
                 );
             }
-            let mut report = report((0..2).map(|index| {
-                (
-                    FunctionId(index),
-                    summary(FunctionReturnAliasSummary::Fresh),
-                )
-            }));
+            let mut report = report((0..2).map(|index| (FunctionId(index), summary())));
             infer_builtin_failure_summaries(&hir, &mut report);
             let witness = exported_failure_witness(&hir, &report);
             assert_eq!(
@@ -1761,12 +2274,7 @@ fn builtin_failure_witness_skipped_back_edge_keeps_writeback_origin() {
     recursive.contributors[1].span = arithmetic_span;
     recursive.contributors[2].span = Some(failure_witness_span(6));
     hir.function_failure_facts.insert(FunctionId(1), recursive);
-    let mut report = report((0..2).map(|index| {
-        (
-            FunctionId(index),
-            summary(FunctionReturnAliasSummary::Fresh),
-        )
-    }));
+    let mut report = report((0..2).map(|index| (FunctionId(index), summary())));
     infer_builtin_failure_summaries(&hir, &mut report);
 
     let witness = exported_failure_witness(&hir, &report);
@@ -1821,8 +2329,7 @@ fn reachable_generated_sidecars_follow_final_live_call_edges() {
             transaction.enter(request_id),
             GeneratedRequestEntry::Materialise
         );
-        let mut sidecar =
-            test_sidecar(identity.clone(), summary(FunctionReturnAliasSummary::Fresh));
+        let mut sidecar = test_sidecar(identity.clone(), summary());
         sidecar.module.link_facts.functions = if identity == alpha {
             alpha_facts.clone()
         } else if identity == beta {
@@ -1831,12 +2338,7 @@ fn reachable_generated_sidecars_follow_final_live_call_edges() {
             orphan_facts.clone()
         };
         sidecar.module.executable.hir.expressions.freeze();
-        transaction.complete(
-            request_id,
-            summary(FunctionReturnAliasSummary::Fresh),
-            sidecar,
-            Default::default(),
-        );
+        transaction.complete(request_id, summary(), sidecar, Default::default());
     }
 
     let reachable = reachable_generated_sidecars(&base_facts, &transaction);
@@ -1846,7 +2348,7 @@ fn reachable_generated_sidecars_follow_final_live_call_edges() {
     );
 
     let mut hir = HirModule::new();
-    let expected_summary = summary(FunctionReturnAliasSummary::Fresh);
+    let expected_summary = summary();
     hir.generated_call_summaries
         .insert(alpha.clone(), expected_summary.clone());
     hir.generated_call_summaries
@@ -1903,7 +2405,6 @@ fn compile_owned_service_fixture(
     }
     let frontend = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &StyleDirectiveRegistry::built_ins(),
         &mut surface,
@@ -1913,6 +2414,319 @@ fn compile_owned_service_fixture(
     fs::write(&source_path, "no semantic source remains\n")
         .expect("the original source should be replaced");
     (frontend, warning_owner)
+}
+
+fn assert_final_allocation_facts_match_cold(
+    frontend: &ProjectFrontendCompilation,
+    strings: &StringTable,
+) {
+    let modules: Vec<_> = frontend.project.successful_module_views().collect();
+    let base = &modules[0].executable;
+    assert_eq!(
+        frontend
+            .project
+            .successful_artefacts_in_module_id_order()
+            .count(),
+        1,
+        "the cold oracle checks one base and its generated sidecars"
+    );
+    let table = &base.path_table;
+    // All the fixture's executable views share the published path domain.
+    let mut paths = PathInternerFork::empty();
+    for index in 1..table.len() {
+        let path = PathId::try_from_index(index).unwrap();
+        assert_eq!(
+            paths.try_intern_child(table.parent(path).unwrap(), table.component(path).unwrap()),
+            Some(path)
+        );
+    }
+
+    // Base convergence projects against the declaring arena, which has the private nominal
+    // registrations. Sidecar convergence projects against each sidecar's executable types.
+    let declaring_types = base
+        .borrow_analysis
+        .declaring_types_for_cold_check
+        .as_ref()
+        .expect("base compilation retains its declaring types for the cold oracle");
+    let projections: Vec<_> = modules
+        .iter()
+        .enumerate()
+        .map(|(index, module)| {
+            registered_type_projection(
+                if index == 0 {
+                    declaring_types
+                } else {
+                    &module.executable.type_environment
+                },
+                &module.link_facts.external_package_registry,
+            )
+        })
+        .collect();
+
+    let mut hirs: Vec<_> = modules
+        .iter()
+        .map(|module| module.executable.hir.clone())
+        .collect();
+    let generated_roots: FxHashMap<_, _> = hirs
+        .iter()
+        .enumerate()
+        .flat_map(|(index, hir)| {
+            hir.function_ids_by_generated
+                .iter()
+                .map(move |(identity, &id)| (identity.clone(), (index, id)))
+        })
+        .collect();
+    let mut allocations: Vec<FxHashMap<_, _>> = hirs
+        .iter()
+        .map(|hir| {
+            hir.functions
+                .iter()
+                .map(|function| (function.id, FunctionReturnAliasSummary::Pending))
+                .collect()
+        })
+        .collect();
+    // Full rounds over final HIR, independent of the production dirty queue. Replace only
+    // active allocation inputs; declaration contracts and true provider leaves remain exact.
+    let mut converged = false;
+    for _ in 0..16 {
+        let next: Vec<_> = modules
+            .iter()
+            .zip(&mut hirs)
+            .zip(&projections)
+            .map(|((module, hir), projection)| {
+                for (identity, summary) in &mut hir.imported_call_summaries {
+                    if let Some(id) = base.hir.function_ids_by_origin.get(identity) {
+                        summary.return_alias.clone_from(&allocations[0][id]);
+                    }
+                }
+                for (identity, summary) in &mut hir.module_private_call_summaries {
+                    if let Some(id) = base.hir.function_ids_by_private_origin.get(identity) {
+                        summary.return_alias.clone_from(&allocations[0][id]);
+                    }
+                }
+                for (identity, summary) in &mut hir.generated_call_summaries {
+                    if let Some(&(index, id)) = generated_roots.get(identity) {
+                        summary.return_alias.clone_from(&allocations[index][&id]);
+                    }
+                }
+                summarize_call_allocations_with_projection(
+                    hir,
+                    &module.executable.type_environment,
+                    &module.link_facts.external_package_registry,
+                    &paths,
+                    strings,
+                    projection,
+                )
+                .expect("local allocation facts must converge from scratch on final HIR")
+                .analysis
+                .public_call_summaries
+                .into_iter()
+                .map(|(id, summary)| (id, summary.return_alias))
+                .collect()
+            })
+            .collect();
+        if next == allocations {
+            converged = true;
+            break;
+        }
+        allocations = next;
+    }
+    assert!(
+        converged,
+        "cold base and generated allocations did not stabilize"
+    );
+
+    for ((module, cold), projection) in modules.iter().copied().zip(allocations).zip(&projections) {
+        let executable = &module.executable;
+        let hir = &executable.hir;
+        // Mutation effects need validated transfer. Recompute with final exact nonlocal inputs
+        // rather than validating against the deliberately incomplete intermediate rounds above.
+        let exact = check_borrows_with_projection_for_test(
+            hir,
+            &executable.type_environment,
+            &module.link_facts.external_package_registry,
+            &paths,
+            strings,
+            projection,
+        )
+        .expect("published HIR must independently pass borrow validation");
+        let published = &executable.borrow_analysis.analysis.public_call_summaries;
+        assert_eq!(cold.len(), hir.functions.len());
+        assert_eq!(published.len(), hir.functions.len());
+        for function in &hir.functions {
+            let name = hir
+                .side_table
+                .function_name_path(function.id)
+                .and_then(|path| paths.component(path))
+                .map(|name| strings.resolve(name));
+            let published = &published[&function.id];
+            assert_eq!(
+                published.return_alias, cold[&function.id],
+                "published allocation facts differ from a cold pass for {name:?}"
+            );
+            let exact = &exact.analysis.public_call_summaries[&function.id];
+            assert_eq!(
+                published.return_alias, exact.return_alias,
+                "published allocation facts differ with final installed inputs for {name:?}"
+            );
+            assert_eq!(published.parameters.len(), exact.parameters.len());
+            for (index, (published, exact)) in published
+                .parameters
+                .iter()
+                .zip(&exact.parameters)
+                .enumerate()
+            {
+                assert_eq!(
+                    published.mutation, exact.mutation,
+                    "published mutation differs from a cold pass for parameter {index} of {name:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn entry_and_routed_catch_metadata_do_not_requeue_allocation_extraction() {
+    const SOURCE: &str = r#"sample |ready Bool| -> I32, Error!:
+    if ready:
+        return 1
+    ;
+    return! Error("not ready")
+;
+result = sample(true) catch then 0
+~[:[result]]
+"#;
+    let (frontend, _) = compile_owned_service_fixture(SOURCE, true, &[]);
+    let CompilationOutcome::Success {
+        value: frontend, ..
+    } = frontend
+    else {
+        panic!("infallible entry fixture should compile");
+    };
+    let (executable, entry) = frontend
+        .successful_module_views()
+        .find_map(|module| {
+            let hir = &module.executable.hir;
+            let start = hir.start_function?;
+            let entry = hir.functions.iter().find(|function| function.id == start)?;
+            Some((&module.executable, entry))
+        })
+        .expect("the fixture must publish an entry");
+    assert!(entry.return_contract.ordinary().unwrap().error().is_none());
+    assert!(
+        executable.hir.blocks.iter().any(|block| matches!(
+            &block.terminator,
+            HirTerminator::Invoke {
+                operation: HirFallibleOperation::Call {
+                    target: CallTarget::Local(_),
+                    ..
+                },
+                ..
+            }
+        )),
+        "the typed catch keeps its already-routed call"
+    );
+    for function in &executable.hir.functions {
+        assert_eq!(
+            executable.borrow_analysis.metadata.visit_count(function.id),
+            1
+        );
+    }
+}
+
+#[test]
+fn fixed_numeric_range_fixture_converges_through_live_and_backedge_replay() {
+    const SOURCE: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/cases/fixed_numeric_range_runtime/input/@entry.moth",
+    ));
+    let (outcome, warnings) = compile_owned_service_fixture(SOURCE, false, &[]);
+    let CompilationOutcome::Success {
+        value: frontend, ..
+    } = outcome
+    else {
+        panic!("fixed numeric ranges must complete the production frontend");
+    };
+    assert!(frontend.successful_module_views().any(|module| {
+        let hir = &module.executable.hir;
+        hir.start_function
+            .is_some_and(|entry| hir.functions.iter().any(|function| function.id == entry))
+    }));
+    assert_final_allocation_facts_match_cold(&frontend, warnings.string_table());
+}
+
+#[test]
+fn forward_ordered_base_sidecar_chain_extracts_without_revisits() {
+    const SOURCE: &str = "top |value I32| -> I32:\n    return middle(\"tag\", value)\n;\n\
+        middle type T |tag T, value I32| -> I32:\n    return leaf(value)\n;\n\
+        leaf |value I32| -> I32:\n    return value\n;\n\
+        ~[:[top(7)]]\n";
+    let (outcome, _) = compile_owned_service_fixture(SOURCE, false, &[]);
+    let CompilationOutcome::Success {
+        value: frontend, ..
+    } = outcome
+    else {
+        panic!("the forward-ordered caller chain must compile");
+    };
+    let base = frontend.project.successful_module_views().next().unwrap();
+    let sidecar = frontend.project.generated.sidecars().next().unwrap();
+    assert_eq!(sidecar.identity.declaration().defining_name(), "middle");
+    let private_id = |name| {
+        base.executable
+            .hir
+            .function_ids_by_private_origin
+            .iter()
+            .find(|(identity, _)| identity.defining_name() == name)
+            .map(|(_, &id)| id)
+            .unwrap()
+    };
+    let top = private_id("top");
+    let leaf = private_id("leaf");
+    let root = sidecar.module.executable.hir.function_ids_by_generated[&sidecar.identity];
+    let position = |id| {
+        base.executable
+            .hir
+            .functions
+            .iter()
+            .position(|function| function.id == id)
+            .unwrap()
+    };
+    assert!(position(top) < position(leaf));
+    assert!(
+        base.link_facts.functions.direct_call_edges().any(|(caller, target)| {
+            caller == top && matches!(target, CallTarget::Generated(identity) if *identity == sidecar.identity)
+        })
+    );
+    assert!(
+        sidecar
+            .module
+            .link_facts
+            .functions
+            .direct_call_edges()
+            .any(|(caller, target)| {
+                caller == root
+                    && matches!(target, CallTarget::ModulePrivate(identity)
+                if base.executable.hir.function_ids_by_private_origin.get(&identity) == Some(&leaf))
+            })
+    );
+
+    let mut extractions = 0;
+    let mut revisits = 0;
+    for executable in [&base.executable, &sidecar.module.executable] {
+        for function in &executable.hir.functions {
+            let visits = executable.borrow_analysis.metadata.visit_count(function.id);
+            extractions += usize::from(visits != 0);
+            revisits += visits.saturating_sub(1);
+        }
+    }
+    assert_eq!(
+        extractions,
+        base.executable.hir.functions.len() + sidecar.module.executable.hir.functions.len()
+    );
+    assert_eq!(
+        revisits, 0,
+        "acyclic callers must wait for their pending callees"
+    );
 }
 
 #[test]
@@ -1991,7 +2805,7 @@ fn module_and_single_file_results_reconverge_recursive_failure_facts_after_servi
         let mut base_report = report(
             base.functions
                 .iter()
-                .map(|function| (function.id, summary(FunctionReturnAliasSummary::Fresh))),
+                .map(|function| (function.id, summary())),
         );
         infer_builtin_failure_summaries(base, &mut base_report);
         assert!(base_report.analysis.public_call_summaries[&helper].escapes_builtin_failure);
@@ -2234,7 +3048,7 @@ fn module_and_single_file_results_reconverge_recursive_failure_facts_after_servi
             generated
                 .functions
                 .iter()
-                .map(|function| (function.id, summary(FunctionReturnAliasSummary::Fresh))),
+                .map(|function| (function.id, summary())),
         );
         infer_builtin_failure_summaries(generated, &mut generated_report);
         assert!(generated_report.analysis.public_call_summaries[&root].escapes_builtin_failure);
@@ -2332,6 +3146,170 @@ result = probe(1)
         "the materialised annotated statement keeps its $safe_math boundary: {:?}",
         facts.constraint.boundaries
     );
+}
+
+#[test]
+fn generated_body_validates_admitted_alias_entries() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    for source in [
+        include_str!(
+            "../../../../../tests/cases/borrow_generated_alias_entry_retarget_rejected/input/@entry.moth"
+        ),
+        include_str!(
+            "../../../../../tests/cases/borrow_generated_alias_entry_call_retarget_rejected/input/@entry.moth"
+        ),
+    ] {
+        let (frontend, _) = compile_owned_service_fixture(source, false, &[]);
+        let CompilationOutcome::Diagnosed(reports) = frontend else {
+            panic!("the generated body must reject the later read through an admitted alias");
+        };
+        assert_eq!(reports.counts().errors, 1);
+        let (report, diagnostic) = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .next()
+            .expect("generated borrow diagnostic");
+        assert_eq!(diagnostic.descriptor().code, "MOTH-BORROW-0003");
+        assert!(
+            diagnostic
+                .family_view::<SharedMutableConflictView>()
+                .is_some()
+        );
+        let (span, identity) = match diagnostic.primary_site() {
+            SiteRef::Local(span) => (span, report.context()),
+            SiteRef::Foreign {
+                span,
+                context: Some(identity),
+                ..
+            } => (span, identity),
+            site => panic!("the primary site must resolve to the generic template: {site:?}"),
+        };
+        let read = source.find("dest.length()").unwrap();
+        assert_eq!(span.byte_range(identity).start() as usize, read);
+    }
+}
+
+#[test]
+fn generated_call_keeps_retained_path_authority() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let source = r#"Box = |items {I32}|
+push |right ~Box|:
+    ~right.items.push(5)
+;
+forward type T |marker T, right ~Box|:
+    push(~right)
+;
+items = {0}
+box ~= Box(items)
+forward(true, ~box)
+io.line([:[items.length()]])
+"#;
+    let (frontend, _) = compile_owned_service_fixture(source, false, &[]);
+    let CompilationOutcome::Diagnosed(reports) = frontend else {
+        panic!("the completed generated call must reject the read-only child");
+    };
+    assert_eq!(reports.counts().errors, 1);
+    let (report, diagnostic) = reports
+        .iter_severity(DiagnosticSeverity::Error)
+        .next()
+        .expect("the generated call has a permission diagnostic");
+    assert_eq!(diagnostic.descriptor().code, "MOTH-BORROW-0007");
+    let access = diagnostic
+        .family_view::<InvalidMutableAccessView>()
+        .expect("the diagnostic reports invalid mutable access");
+    assert_eq!(access.reason, InvalidMutableAccessReason::ImmutablePlace);
+    assert_eq!(
+        access.read_only_access,
+        Some(ReadOnlyAccess::RetainedReference)
+    );
+    assert!(
+        access.related_place.is_some(),
+        "the retained source is known"
+    );
+    let SiteRef::Local(span) = diagnostic.primary_site() else {
+        panic!("the primary site is the caller's local actual");
+    };
+    let actual = source.find("~box").expect("the caller supplies the box");
+    assert!(
+        (actual..actual + "~box".len())
+            .contains(&(span.byte_range(report.context()).start() as usize))
+    );
+}
+
+#[test]
+fn resultless_generic_store_keeps_the_nested_source_through_two_callers() {
+    use crate::compiler_frontend::public_call_summary::typed::ScalarSource;
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    const SOURCE: &str = r#"Leaf = |item I32|
+Source = |inner Leaf|
+Target = |item I32|
+put type T |dst ~Target, src Source, marker T|:
+    ~dst.item = src.inner.item
+;
+relay |dst ~Target, src Source| -> I32:
+    put(~dst, src, true)
+    return dst.item
+;
+top |dst ~Target, src Source| -> I32:
+    return relay(~dst, src)
+;
+dst ~= Target(0)
+src = Source(Leaf(17))
+result = top(~dst, src)
+~[:[result]]
+"#;
+    let (outcome, owner) = compile_owned_service_fixture(SOURCE, false, &[]);
+    let frontend = match outcome {
+        CompilationOutcome::Success { value, .. } => value,
+        CompilationOutcome::Diagnosed(reports) => panic!("nested resultless store: {reports:?}"),
+    };
+    assert_final_allocation_facts_match_cold(&frontend, owner.string_table());
+    let base = frontend.successful_module_views().next().unwrap();
+    assert!(frontend.successful_module_views().any(|module| {
+        module
+            .executable
+            .hir
+            .function_ids_by_generated
+            .keys()
+            .any(|identity| identity.declaration().defining_name() == "put")
+    }));
+    let executable = &base.executable;
+    let field = CallField::Field(0);
+    let predecessor = entry_value(1, &[field, field]);
+    let destination = entry_value(0, &[]);
+    for name in ["relay", "top"] {
+        let (_, id) = executable
+            .hir
+            .function_ids_by_private_origin
+            .iter()
+            .find(|(identity, _)| identity.defining_name() == name)
+            .unwrap_or_else(|| panic!("missing boundary {name}"));
+        let facts = executable.borrow_analysis.analysis.public_call_summaries[id]
+            .return_alias
+            .facts()
+            .unwrap();
+        let source = PortId(
+            facts
+                .ports
+                .iter()
+                .position(|port| *port == predecessor)
+                .unwrap() as u32,
+        );
+        assert!(
+            lane_has_post(&facts.success, |post| {
+                let [(0, returned)] = post.results.as_slice() else {
+                    return false;
+                };
+                returned.source == ValueSource::Scalar(ScalarSource::EntryValue(source))
+                    && post.cells.iter().any(|(location, edit)| {
+                        matches!(location, CellPort::Edge(holder, selector)
+                        if *selector == field && entry_is(facts, holder, &destination))
+                            && matches!(edit, CellPost::Replace(values)
+                            if matches!(values.as_slice(), [Some(value)] if value == returned))
+                    })
+            }),
+            "{name} lost the exact nested store: {facts:?}"
+        );
+    }
 }
 
 #[test]
@@ -2835,6 +3813,679 @@ fn final_generated_failure_lanes_keep_external_candidates_without_validation_onl
             );
         }
     }
+}
+
+#[test]
+fn rewritten_generated_handler_store_reaches_its_base_caller() {
+    const SOURCE: &str = "stash type T |marker T, rows ~{{I32}}, child {I32}| -> I32:\n\
+            ~rows.push(child)\n    return 3\n;\n\
+        forward type T |marker T, rows ~{{I32}}, child {I32}, value I32, again Bool| -> I32:\n\
+            if again:\n        return relay(~rows, child, value, false)\n    ;\n\
+            result = late(value) catch then stash(\"handler\", ~rows, child)\n\
+            return result\n;\n\
+        late |value I32| -> I32:\n    return value + 2147483647\n;\n\
+        relay |rows ~{{I32}}, child {I32}, value I32, again Bool| -> I32:\n\
+            return forward(\"caller\", ~rows, child, value, again)\n;\n\
+        rows ~{{I32}} = {{0}}\n\
+        result = relay(~rows, {1}, 2, true)\n~[:[result]]\n";
+    let (frontend, warning_owner) = compile_owned_service_fixture(SOURCE, false, &[]);
+    let CompilationOutcome::Success {
+        value: frontend, ..
+    } = frontend
+    else {
+        panic!("the generated handler fixture should compile");
+    };
+    assert_final_allocation_facts_match_cold(&frontend, warning_owner.string_table());
+    let mut sidecars = frontend.project.generated.sidecars();
+    let forward = sidecars
+        .find(|sidecar| sidecar.identity.declaration().defining_name() == "forward")
+        .expect("forward sidecar must be published");
+    let hir = &forward.module.executable.hir;
+    assert!(
+        forward
+            .module
+            .link_facts
+            .functions
+            .direct_call_targets()
+            .any(
+                |target| matches!(target, CallTarget::ModulePrivate(identity)
+                if identity.defining_name() == "relay")
+            ),
+        "forward must close the recursive edge to the base caller"
+    );
+    assert!(
+        forward
+            .module
+            .link_facts
+            .functions
+            .direct_call_targets()
+            .any(|target| matches!(target, CallTarget::Generated(identity)
+                if identity.declaration().defining_name() == "stash")),
+        "the newly routed handler must retain its generated dependency"
+    );
+    let root = hir.function_ids_by_generated[&forward.identity];
+    let summary = &forward
+        .module
+        .executable
+        .borrow_analysis
+        .analysis
+        .public_call_summaries[&root];
+    let FunctionReturnAliasSummary::Known(facts) = &summary.return_alias else {
+        panic!("forward must publish allocation facts");
+    };
+    assert!(facts.success.can_return());
+    assert!(!facts.error.can_return());
+    assert!(
+        stores_parameter(facts, &facts.success, 1, 2),
+        "the internally caught failure must publish its store on forward's success lane"
+    );
+    assert_eq!(
+        frontend.successful_module_views().find_map(|module| {
+            module
+                .executable
+                .hir
+                .generated_call_summaries
+                .get(&forward.identity)
+        }),
+        Some(summary),
+        "the base caller must install the refreshed generated root summary"
+    );
+    let relay_summary = frontend
+        .successful_module_views()
+        .find_map(|module| {
+            let executable = &module.executable;
+            let (_, function) = executable
+                .hir
+                .function_ids_by_private_origin
+                .iter()
+                .find(|(identity, _)| identity.defining_name() == "relay")?;
+            assert!(
+                module
+                    .link_facts
+                    .functions
+                    .callers_of(
+                        &FxHashSet::from_iter([&forward.identity]),
+                        &FxHashSet::default(),
+                        &FxHashSet::default(),
+                    )
+                    .contains(function),
+                "relay must call forward by its concrete generated identity"
+            );
+            executable
+                .borrow_analysis
+                .analysis
+                .public_call_summaries
+                .get(function)
+        })
+        .expect("relay must publish its summary");
+    assert_eq!(
+        relay_summary.parameters[0].mutation,
+        PublicCallMutationEffect::Writes
+    );
+    let FunctionReturnAliasSummary::Known(relay_facts) = &relay_summary.return_alias else {
+        panic!("relay must publish allocation facts");
+    };
+    assert!(relay_facts.success.can_return());
+    assert!(!relay_facts.error.can_return());
+    assert!(stores_parameter(relay_facts, &relay_facts.success, 0, 1));
+}
+
+#[test]
+fn routed_private_builtin_error_message_store_is_fresh() {
+    const SOURCE: &str = r#"risky_sum |value I32| -> I32:
+    return value + 2147483647
+;
+
+recover |messages ~{String}, value I32| -> I32:
+    return risky_sum(value) catch |problem|:
+        ~messages.push(problem.message)
+        then 0
+    ;
+;
+
+messages ~{String} = {}
+result = recover(~messages, 2)
+~[:[result]]
+"#;
+    let (frontend, warning_owner) = compile_owned_service_fixture(SOURCE, false, &[]);
+    let CompilationOutcome::Success {
+        value: frontend, ..
+    } = frontend
+    else {
+        panic!("the routed builtin error message store should compile");
+    };
+    assert_final_allocation_facts_match_cold(&frontend, warning_owner.string_table());
+    let executable = &frontend
+        .successful_module_views()
+        .next()
+        .unwrap()
+        .executable;
+    let function_named = |name| {
+        executable
+            .hir
+            .function_ids_by_private_origin
+            .iter()
+            .find_map(|(identity, &id)| (identity.defining_name() == name).then_some(id))
+            .unwrap_or_else(|| panic!("missing private function {name}"))
+    };
+    let checked = function_named("risky_sum");
+    assert!(executable.hir.blocks.iter().any(|block| matches!(
+        &block.terminator,
+        HirTerminator::Invoke {
+            operation: HirFallibleOperation::Call {
+                target: CallTarget::Local(target),
+                ..
+            },
+            ..
+        } if *target == checked
+    )));
+    let recover = function_named("recover");
+    let summary = &executable.borrow_analysis.analysis.public_call_summaries[&recover];
+    let FunctionReturnAliasSummary::Known(facts) = &summary.return_alias else {
+        panic!("recover must publish its allocation facts");
+    };
+    assert!(facts.success.can_return());
+    assert!(!facts.error.can_return());
+    assert!(has_element_store(facts, &facts.success, 0, is_fresh));
+    assert_eq!(
+        summary.parameters[0].mutation,
+        PublicCallMutationEffect::Writes
+    );
+}
+
+#[test]
+fn no_success_private_call_does_not_publish_structural_suffix_writes() {
+    assert_no_success_private_call_skips_suffix("value + 2147483647", true);
+}
+
+#[test]
+fn ordinary_no_success_call_does_not_publish_structural_suffix_writes() {
+    assert_no_success_private_call_skips_suffix("value", false);
+}
+
+fn assert_no_success_private_call_skips_suffix(total: &str, has_error_lane: bool) {
+    const SOURCE: &str = "stop |value I32| -> I32:\n\
+            total = TOTAL_EXPRESSION\n\
+            assert(false, [:stop [total]])\n\
+            return total\n;\n\
+        probe |rows ~{I32}, value I32|:\n\
+            stop(value)\n    ~rows.push(1)\n;\n\
+        ~[:ok]\n";
+    let source = SOURCE.replace("TOTAL_EXPRESSION", total);
+    let (frontend, _) = compile_owned_service_fixture(&source, false, &[]);
+    let CompilationOutcome::Success {
+        value: frontend, ..
+    } = frontend
+    else {
+        panic!("no-success private call fixture should compile");
+    };
+    let (module, probe) = frontend
+        .successful_module_views()
+        .find_map(|module| {
+            module
+                .executable
+                .hir
+                .function_ids_by_private_origin
+                .iter()
+                .find(|(identity, _)| identity.defining_name() == "probe")
+                .map(|(_, &function)| (module, function))
+        })
+        .expect("the private probe is analysed");
+    let executable = &module.executable;
+    let analysis = &executable.borrow_analysis.analysis;
+    let summary = &analysis.public_call_summaries[&probe];
+    let FunctionReturnAliasSummary::Known(facts) = &summary.return_alias else {
+        panic!("probe must publish its exact lane facts");
+    };
+    assert_eq!(facts.error.can_return(), has_error_lane);
+    assert!(!facts.success.can_return());
+    assert_eq!(
+        summary.parameters[0].mutation,
+        PublicCallMutationEffect::NoWrite
+    );
+
+    let entry = executable
+        .hir
+        .functions
+        .iter()
+        .find(|function| function.id == probe)
+        .unwrap()
+        .entry;
+    let entry = executable.hir.block(entry).unwrap();
+    let suffix = if has_error_lane {
+        let HirTerminator::Invoke {
+            operation:
+                HirFallibleOperation::Call {
+                    target: CallTarget::Local(_),
+                    ..
+                },
+            success,
+            ..
+        } = &entry.terminator
+        else {
+            panic!("the private stop call must install a failure lane");
+        };
+        executable.hir.block(*success).unwrap()
+    } else {
+        let call = entry
+            .statements
+            .iter()
+            .find(|statement| {
+                matches!(
+                    &statement.kind,
+                    HirStatementKind::Call {
+                        target: CallTarget::Local(_),
+                        ..
+                    }
+                )
+            })
+            .expect("the private stop call must remain an ordinary statement");
+        assert!(analysis.statement_facts.contains_key(&call.id));
+        entry
+    };
+    let write = suffix
+        .statements
+        .iter()
+        .find(|statement| {
+            matches!(
+                &statement.kind,
+                HirStatementKind::Call {
+                    target: CallTarget::External(ExternalFunctionId::CollectionPushGrowable),
+                    ..
+                }
+            )
+        })
+        .expect("the push must remain structurally present after the call");
+    assert!(!analysis.statement_facts.contains_key(&write.id));
+}
+
+#[test]
+fn private_lane_refresh_propagates_error_stores_around_local_recursion() {
+    const SOURCE: &str = r#"stop |value I32| -> I32:
+    total = value + 2147483647
+    assert(false, [:stop [total]])
+    return total
+;
+
+ping |rows ~{{I32}}, child {I32}, again Bool, value I32| -> I32:
+    if again:
+        return pong(~rows, child, true, value)
+    ;
+    return 7
+;
+
+pong |rows ~{{I32}}, child {I32}, fail Bool, value I32| -> I32:
+    if fail:
+        ~rows.push(child)
+        return stop(value)
+    ;
+    return ping(~rows, child, false, value)
+;
+
+pruned |rows ~{{I32}}, child {I32}, value I32| -> Bool:
+    result = calm(value) < calm(1) catch:
+        ~rows.push(child)
+        return true
+    ;
+    return result
+;
+
+calm |value I32| -> I32:
+    return value
+;
+
+~[:ok]
+"#;
+    use crate::compiler_frontend::hir::utils::for_each_terminator_target;
+    use crate::compiler_frontend::tests::external_package_support::default_external_package_registry;
+    use crate::compiler_frontend::tests::hir_fixture_support::lower_hir;
+    use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
+
+    let is_push = |statement: &HirStatement| {
+        matches!(
+            &statement.kind,
+            HirStatementKind::Call {
+                target: CallTarget::External(ExternalFunctionId::CollectionPushGrowable),
+                ..
+            }
+        )
+    };
+    {
+        let (ast, mut paths, mut strings) = parse_single_file_ast(SOURCE);
+        let registry = default_external_package_registry(&mut strings);
+        let hir = lower_hir(ast, &mut strings, &mut paths, &registry);
+        let handler = hir
+            .catch_handlers
+            .iter()
+            .find(|record| {
+                hir.side_table
+                    .function_name_path(record.owner)
+                    .and_then(|path| paths.component(path))
+                    .is_some_and(|name| strings.resolve(name) == "pruned")
+            })
+            .expect("the comparison must lower a handler before lane installation")
+            .handler
+            .block;
+        let block = hir.blocks.iter().find(|block| block.id == handler).unwrap();
+        assert!(block.statements.iter().any(is_push));
+        for block in &hir.blocks {
+            for_each_terminator_target(&block.terminator, |target| {
+                assert_ne!(target, handler, "the provisional handler must be unrouted");
+            });
+        }
+    }
+    let (frontend, warning_owner) = compile_owned_service_fixture(SOURCE, false, &[]);
+    let CompilationOutcome::Success {
+        value: frontend, ..
+    } = frontend
+    else {
+        panic!("the mutually recursive private calls must compile");
+    };
+    assert_final_allocation_facts_match_cold(&frontend, warning_owner.string_table());
+    let module = frontend.successful_module_views().next().unwrap();
+    let executable = &module.executable;
+    let hir = &executable.hir;
+    let function_named = |name| {
+        hir.function_ids_by_private_origin
+            .iter()
+            .find_map(|(identity, &id)| (identity.defining_name() == name).then_some(id))
+            .unwrap_or_else(|| panic!("missing local function {name}"))
+    };
+    let ping = function_named("ping");
+    let pong = function_named("pong");
+    let stop = function_named("stop");
+    let edges = &module.link_facts.functions;
+    assert!(edges.local_call_edges().any(|edge| edge == (ping, pong)));
+    assert!(edges.local_call_edges().any(|edge| edge == (pong, ping)));
+    assert!(hir.blocks.iter().any(|block| matches!(
+        &block.terminator,
+        HirTerminator::Invoke {
+            operation: HirFallibleOperation::Call {
+                target: CallTarget::Local(target),
+                ..
+            },
+            ..
+        } if *target == stop
+    )));
+
+    let summary = |function| &executable.borrow_analysis.analysis.public_call_summaries[&function];
+    for function in [ping, pong] {
+        let FunctionReturnAliasSummary::Known(facts) = &summary(function).return_alias else {
+            panic!("the recursive calls must publish allocation facts");
+        };
+        assert!(facts.success.can_return());
+        assert!(!has_element_store(facts, &facts.success, 0, |_| true));
+        assert!(facts.error.can_return());
+        assert!(stores_parameter(facts, &facts.error, 0, 1));
+    }
+
+    let pruned = summary(function_named("pruned"));
+    let FunctionReturnAliasSummary::Known(facts) = &pruned.return_alias else {
+        panic!("the ordinary comparison must publish allocation facts");
+    };
+    assert!(facts.success.can_return());
+    assert!(!has_element_store(facts, &facts.success, 0, |_| true));
+    assert!(!facts.error.can_return());
+    assert_eq!(
+        pruned.parameters[0].mutation,
+        PublicCallMutationEffect::NoWrite
+    );
+    let pushes = hir
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter(|statement| is_push(statement))
+        .count();
+    assert_eq!(
+        pushes, 1,
+        "only pong's push survives; the unrouted catch is pruned"
+    );
+}
+
+#[test]
+fn private_lane_handler_widens_result_topology_through_generated_caller() {
+    use crate::compiler_frontend::tests::borrow_fixture_support::summarize_prepared_call_allocations;
+    use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
+
+    const DECLARATIONS: &str = r#"Pair = |left {I32}, right {I32}|
+
+late |value I32| -> I32:
+    return value + 2147483647
+;
+
+select |flag Bool, a {I32}, b {I32}, value I32| -> Pair:
+    total = late(value) catch:
+        return Pair(a, a)
+    ;
+    if flag:
+        return Pair(a, b)
+    ;
+    return Pair(b, a)
+;
+"#;
+    let has_pair = |facts: &TypedCallAllocationFacts, parameters: [usize; 2]| {
+        let a = entry_value(1, &[]);
+        let b = entry_value(2, &[]);
+        let distinct_arguments = |predicate| {
+            let Predicate::Equal(IdentityKind::Allocation, left, right) = predicate else {
+                return None;
+            };
+            let left = facts.ports.get(left.0 as usize);
+            let right = facts.ports.get(right.0 as usize);
+            ((left == Some(&a) && right == Some(&b)) || (left == Some(&b) && right == Some(&a)))
+                .then_some(false)
+        };
+        lane_has_post_for(&facts.success, distinct_arguments, |post| {
+            let Some((_, result)) = post.results.iter().find(|(slot, _)| *slot == 0) else {
+                return false;
+            };
+            let ValueSource::Allocation(holder) = &result.source else {
+                return false;
+            };
+            [CallField::Field(0), CallField::Field(1)]
+                .into_iter()
+                .zip(parameters)
+                .all(|(field, parameter)| {
+                    let expected = entry_value(parameter, &[]);
+                    post.cells.iter().any(|(cell, edit)| {
+                        let CellPort::Edge(object, selector) = cell else {
+                            return false;
+                        };
+                        let (CellPost::Replace(values) | CellPost::WeakJoin(values)) = edit;
+                        object == holder
+                            && *selector == field
+                            && matches!(
+                                values.as_slice(),
+                                [Some(ValueRef { source: ValueSource::Allocation(source), .. })]
+                                    if entry_is(facts, source, &expected)
+                            )
+                    })
+                })
+        })
+    };
+    let fixture = PreparedHirFixture::new(DECLARATIONS);
+    let initial_hir = &fixture.hir;
+    let select = initial_hir
+        .functions
+        .iter()
+        .find(|function| {
+            initial_hir
+                .side_table
+                .function_name_path(function.id)
+                .and_then(|path| fixture.paths.component(path))
+                .is_some_and(|name| fixture.strings.resolve(name) == "select")
+        })
+        .expect("select must lower before lane installation")
+        .id;
+    let initial = summarize_prepared_call_allocations(&fixture)
+        .expect("initial allocation facts must converge");
+    let FunctionReturnAliasSummary::Known(before) =
+        &initial.analysis.public_call_summaries[&select].return_alias
+    else {
+        panic!("ordinary exits must publish their result sources");
+    };
+    assert!(before.success.can_return());
+    assert!(has_pair(before, [1, 2]));
+    assert!(has_pair(before, [2, 1]));
+    assert!(!has_pair(before, [1, 1]));
+
+    let source = format!(
+        "{DECLARATIONS}\n\
+        relay type T |flag Bool, a {{I32}}, b {{I32}}, value I32, marker T| -> Pair:\n\
+            return select(flag, a, b, value)\n;\n\
+        chosen = relay(true, {{1}}, {{2}}, 2, \"generated\")\n\
+        ~[:[chosen.left.length()]]\n"
+    );
+    let (frontend, warning_owner) = compile_owned_service_fixture(&source, false, &[]);
+    let CompilationOutcome::Success {
+        value: frontend, ..
+    } = frontend
+    else {
+        panic!("routed sharing witness must compile");
+    };
+    assert_final_allocation_facts_match_cold(&frontend, warning_owner.string_table());
+    let relay = frontend
+        .project
+        .generated
+        .sidecars()
+        .find(|sidecar| sidecar.identity.declaration().defining_name() == "relay")
+        .expect("the generated caller must be published");
+    let executable = &relay.module.executable;
+    let root = executable.hir.function_ids_by_generated[&relay.identity];
+    let FunctionReturnAliasSummary::Known(after) =
+        &executable.borrow_analysis.analysis.public_call_summaries[&root].return_alias
+    else {
+        panic!("the caller must publish its result topology");
+    };
+    assert!(has_pair(after, [1, 2]));
+    assert!(has_pair(after, [2, 1]));
+    assert!(has_pair(after, [1, 1]));
+    assert!(
+        executable
+            .hir
+            .module_private_call_summaries
+            .iter()
+            .any(|(identity, summary)| {
+                identity.defining_name() == "select"
+                    && summary
+                        .return_alias
+                        .facts()
+                        .is_some_and(|facts| has_pair(facts, [1, 1]))
+            })
+    );
+}
+
+#[test]
+fn private_lane_refresh_handles_a_write_through_a_newly_reachable_holder() {
+    const SOURCE: &str = r#"Holder = |items {I32}|
+
+produce |value I32| -> Holder:
+    total = value + 2147483647
+    empty {Holder} = {}
+    item = empty.get(total) catch:
+        assert(false, "empty")
+    ;
+    return item
+;
+
+recover |holder ~Holder, value I32| -> Holder:
+    return produce(value) catch then holder
+;
+
+probe |holder ~Holder, value I32| -> {I32}:
+    selected ~= recover(~holder, value)
+    ~selected.items = {7}
+    return selected.items
+;
+~[:ok]
+"#;
+    {
+        use crate::compiler_frontend::tests::borrow_fixture_support::summarize_prepared_call_allocations;
+        use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
+
+        // Before lane installation, the lookup on the known-empty literal cannot return a
+        // holder. Only installing `produce`'s escaping error makes the recovery arm reachable.
+        let fixture = PreparedHirFixture::new(SOURCE);
+        let hir = &fixture.hir;
+        let initial = summarize_prepared_call_allocations(&fixture)
+            .expect("initial allocation facts must converge");
+        let facts = |name: &str| {
+            let function = hir
+                .functions
+                .iter()
+                .find(|function| {
+                    hir.side_table
+                        .function_name_path(function.id)
+                        .and_then(|path| fixture.paths.component(path))
+                        .is_some_and(|component| fixture.strings.resolve(component) == name)
+                })
+                .expect("the function lowers before lane installation");
+            let FunctionReturnAliasSummary::Known(facts) =
+                &initial.analysis.public_call_summaries[&function.id].return_alias
+            else {
+                panic!("{name} must publish known facts before installation");
+            };
+            facts.clone()
+        };
+        for name in ["produce", "recover", "probe"] {
+            assert_eq!(
+                facts(name).success,
+                Lane::Bottom,
+                "{name} before lane installation"
+            );
+        }
+    }
+    let (frontend, warning_owner) = compile_owned_service_fixture(SOURCE, false, &[]);
+    let CompilationOutcome::Success {
+        value: frontend, ..
+    } = frontend
+    else {
+        panic!("the write through the recovered holder is valid and must converge to acceptance");
+    };
+    assert_final_allocation_facts_match_cold(&frontend, warning_owner.string_table());
+    let probe = frontend
+        .successful_module_views()
+        .find_map(|module| {
+            let (_, id) = module
+                .executable
+                .hir
+                .function_ids_by_private_origin
+                .iter()
+                .find(|(identity, _)| identity.defining_name() == "probe")?;
+            module
+                .executable
+                .borrow_analysis
+                .analysis
+                .public_call_summaries
+                .get(id)
+        })
+        .expect("the private probe must retain its summary");
+    let FunctionReturnAliasSummary::Known(facts) = &probe.return_alias else {
+        panic!("probe must publish its exact lane facts");
+    };
+    assert!(facts.success.can_return());
+    // A recovered holder allows the write to replace the old items, not join them.
+    let holder = entry_value(0, &[]);
+    assert!(lane_has_post(&facts.success, |post| {
+        let Some((_, returned)) = post.results.iter().find(|(slot, _)| *slot == 0) else {
+            return false;
+        };
+        is_fresh(&returned.source)
+            && post.cells.iter().any(|(cell, edit)| {
+                matches!(cell, CellPort::Edge(object, CallField::Field(0)) if entry_is(facts, object, &holder))
+                    && matches!(
+                        edit,
+                        CellPost::Replace(values)
+                            if matches!(values.as_slice(), [Some(value)] if value.source == returned.source)
+                    )
+            })
+    }));
+    let old_items = entry_value(0, &[CallField::Field(0)]);
+    assert!(!lane_has_post(&facts.success, |post| {
+        post.results.iter().any(|(_, result)| {
+            matches!(&result.source, ValueSource::Allocation(object) if entry_is(facts, object, &old_items))
+        })
+    }));
 }
 
 #[path = "constraint_summary_tests.rs"]

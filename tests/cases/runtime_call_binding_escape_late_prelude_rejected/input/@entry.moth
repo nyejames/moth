@@ -1,0 +1,16 @@
+marker || -> I32:
+    return 5
+;
+
+seed |first ~I32, second ~I32, stamp I32|:
+    local ~= 2
+    ~first = local
+    ~second = first
+;
+
+first ~= 0
+second ~= 1
+seed(~first, ~second, marker())
+observed = second
+~first = 9
+~[:seen=[observed] first=[first]]

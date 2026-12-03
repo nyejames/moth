@@ -1,7 +1,7 @@
 //! Public-export route and facade-name tests.
 //!
 //! WHAT: end-to-end Stage 0 and Stage 3 fixtures for namespaced `$export` routes, route collisions
-//! and facade publication through the real project frontend.
+//! and facade publication through the real project frontend, including const graph compatibility.
 //! WHY: these scenarios share the indexed registered-package and facade fixtures. Keeping them in
 //! one owner makes route publication, collision precedence and deterministic route bindings
 //! reviewable together.
@@ -17,9 +17,18 @@ use super::package_materialisation_tests::{
     diagnostic_sites,
 };
 use super::*;
+use crate::build_system::BuildProfile;
+use crate::build_system::backend_build_context::BackendBuildContext;
+use crate::build_system::build::{BackendInvocationFailure, BuildResult};
+use crate::compiler_frontend::Flag;
 use crate::compiler_frontend::compiler_messages::DiagnosticDiscoveryStops;
+use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
 use crate::compiler_frontend::compiler_messages::render::terminal::format_terminal_locations_for_test;
+use crate::compiler_frontend::hir::expressions::HirExpressionKind;
+use crate::compiler_frontend::hir::statements::HirWriteTarget;
+use crate::compiler_frontend::module_compilation::Module;
 use crate::compiler_frontend::public_interface::{
     PublicDeclarationSemantics, PublicFunctionCategory, PublicSemanticInterface,
 };
@@ -28,6 +37,9 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::source::ForcedSourceSnapshotLimitGuard;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
+use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
+use std::cell::RefCell;
+use std::convert::Infallible;
 
 /// Returns the normal interface that publishes the leaf `name` under `route`.
 fn normal_interface_with_route<'a>(
@@ -196,7 +208,6 @@ fn diagnosed_package_facade_is_prepared_once_and_reported_by_the_walk() {
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -304,7 +315,6 @@ fn unreferenced_descendant_local_provider_collides_with_package_route() {
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -415,7 +425,6 @@ fn route_collision_canonicalises_a_symlink_spelled_display_root() {
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -548,7 +557,6 @@ fn route_under_an_ambiguous_base_reports_the_base_collision() {
             ("src/b/forms/@package.moth", "$export @y\nvalue #= 2\n"),
         ],
         false,
-        BuildProfile::Dev,
     );
     let (primary, related) = diagnostic_sites(&result, "MOTH-IMPORT-0006");
     assert!(
@@ -577,7 +585,6 @@ fn ambiguous_base_route_overlapping_a_local_source_is_rejected_eagerly() {
             ("src/b/forms/@package.moth", "$export @cards\nvalue #= 3\n"),
         ],
         false,
-        BuildProfile::Dev,
     );
     let (primary, related) = diagnostic_sites(&result, "MOTH-IMPORT-0006");
     assert!(
@@ -609,7 +616,6 @@ fn unreferenced_route_colliding_with_child_facade_reports_both_sites() {
             ("src/vendor/forms/@mod.moth", "$export\nvalue #= 2\n"),
         ],
         false,
-        BuildProfile::Dev,
     );
     let (primary, related) = diagnostic_sites(&result, "MOTH-IMPORT-0006");
     assert!(
@@ -639,7 +645,6 @@ fn ambiguous_base_route_colliding_with_child_facade_reports_both_sites() {
             ("src/forms/cards/@mod.moth", "$export\nvalue #= 3\n"),
         ],
         false,
-        BuildProfile::Dev,
     );
     let (primary, related) = diagnostic_sites(&result, "MOTH-IMPORT-0006");
     assert!(
@@ -695,7 +700,6 @@ fn ambiguous_base_route_colliding_with_registered_binding_prefix_is_rejected() {
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -792,7 +796,6 @@ fn paired_support_alias_collision_names_the_support_facade() {
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -1188,7 +1191,6 @@ fn consumed_prepass_infrastructure_survives_route_collision_cleanup() {
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -1306,7 +1308,6 @@ fn package_internal_route_colliding_with_binding_package_is_rejected() {
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -2443,7 +2444,6 @@ fn published_package_route_colliding_with_local_provider_is_rejected_eagerly() {
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -2505,7 +2505,6 @@ fn local_facade_route_overlapping_registered_prefix_reports_package_facade() {
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -2565,7 +2564,6 @@ fn local_facade_route_colliding_with_package_route_reports_operand() {
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -2646,7 +2644,6 @@ fn ancestor_package_prefix_collision_reports_same_site_in_both_registration_orde
         let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
         let result = compile_project_frontend(
             &mut config,
-            BuildProfile::Dev,
             None,
             &style_directives,
             &mut frontend_surface,
@@ -2742,7 +2739,6 @@ fn package_route_collision_reports_both_sites_after_an_unrelated_package_boundar
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -3104,7 +3100,6 @@ fn single_file_package_inventory_lane_rejects_unreferenced_package_route_collisi
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -3534,7 +3529,6 @@ fn reexport_clause_before_declaration_reports_the_earlier_authored_route_site() 
             ("src/@mod.moth", FACADE),
         ],
         false,
-        BuildProfile::Dev,
     );
     let (primary, related) = diagnostic_site_facts(&result, "MOTH-RULE-0092");
     // Pass 1 records the later declaration first; the diagnostic must still point at the later
@@ -3562,7 +3556,6 @@ fn repeated_route_claims_keep_the_earliest_authored_operand() {
             ("src/@mod.moth", FACADE),
         ],
         false,
-        BuildProfile::Dev,
     );
     let (primary, related) = diagnostic_site_facts(&result, "MOTH-RULE-0092");
     // The final `@Forms` declaration is pass-1's first claim, but the earlier authored `@Forms`
@@ -3582,7 +3575,6 @@ fn duplicate_leaf_in_one_route_across_declaration_and_reexport_reports_both_site
             ),
         ],
         false,
-        BuildProfile::Dev,
     );
     assert_two_site_diagnostic(&result, "MOTH-RULE-0081");
 }
@@ -3601,7 +3593,6 @@ fn routed_facade_export_of_private_struct_field_type_is_rejected() {
             ),
         ],
         false,
-        BuildProfile::Dev,
     );
     assert_has_diagnostic_code(&result, "MOTH-RULE-0082");
 }
@@ -3648,7 +3639,6 @@ fn same_leaf_from_different_targets_across_routes_keeps_local_name_collision() {
             ),
         ],
         false,
-        BuildProfile::Dev,
     );
     assert_has_diagnostic_code(&result, "MOTH-IMPORT-0009");
 }
@@ -3754,7 +3744,6 @@ fn compile_route_reuse_family(
             ),
         ],
         false,
-        BuildProfile::Dev,
     )
 }
 
@@ -3850,6 +3839,506 @@ fn route_only_export_change_invalidates_the_provider_binding_and_rejects_the_sta
         interface_fingerprint_content(normal_interface_for(&followed, "bystander")),
         "a module outside the changed provider edge must keep an unchanged interface"
     );
+}
+
+const CONST_GRAPH_PACKAGE: &str = "builder/test/graphs";
+const CONST_GRAPH_PROFILES: [&[Flag]; 2] = [&[], &[Flag::Release]];
+
+const CONST_GRAPH_CONSUMER: &str = r"@builder/test/graphs/forms graph
+
+observe #|source {{I32}}| -> I32:
+    owned ~= copy source
+    child ~= ~owned.remove(0) catch:
+        return -1
+    ;
+    ~child.push(2)
+    sibling = owned.get(0) catch:
+        return -2
+    ;
+    return sibling.length()
+;
+
+$export @measure
+observed #I32 = observe(graph)
+";
+
+const CONST_GRAPH_ENTRY: &str = r"@builder/test/graphs/forms graph, make
+@consumer/measure observed
+
+run || -> I32:
+    pair ~= make()
+    ~pair.first.push(2)
+    return pair.second.length()
+;
+
+whole = graph
+outer_length = whole.length()
+~[:folded=[observed] callable=[run()] outer=[outer_length]]
+";
+
+fn const_graph_package_builder(package: &Path) -> RegisteredPackagesHtmlBuilder {
+    RegisteredPackagesHtmlBuilder {
+        packages: vec![(CONST_GRAPH_PACKAGE.to_owned(), package.to_path_buf())],
+    }
+}
+
+fn build_const_graph_project(
+    builder: &dyn BackendBuilder<Error = Infallible>,
+    project: &Path,
+    flags: &[Flag],
+) -> CompilationResult<BuildResult> {
+    let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+    build_project(
+        builder,
+        project
+            .to_str()
+            .expect("temporary project path must be UTF-8"),
+        flags,
+        &BuildConfigInputSet::new(),
+        &mut discovery_stops,
+    )
+    .unwrap_or_else(|never| match never {})
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ConstGraphHandoff {
+    provider: PublicSemanticInterface,
+    consumer: PublicSemanticInterface,
+    whole_runtime_shares_child: bool,
+}
+
+/// Inspect the real frontend handoff, then run the ordinary HTML builder on it.
+struct ConstGraphCaptureBuilder {
+    html: RegisteredPackagesHtmlBuilder,
+    handoff: RefCell<Option<ConstGraphHandoff>>,
+}
+
+/// Inspect the runtime materialisation of `whole = graph`, not the independent `make()` call.
+fn whole_runtime_shares_child(module: &Module, strings: &StringTable) -> bool {
+    let executable = &module.executable;
+    let hir = &executable.hir;
+    let whole = hir
+        .blocks
+        .iter()
+        .flat_map(|block| &block.locals)
+        .find(|local| {
+            hir.side_table
+                .local_name_path(local.id)
+                .and_then(|path| executable.path_table.component(path))
+                .is_some_and(|name| strings.resolve(name) == "whole")
+        })
+        .expect("the whole imported graph must have a runtime binding");
+    let initializer = |id| {
+        let mut values = hir
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter_map(|statement| match statement.kind {
+                HirStatementKind::Write {
+                    target: HirWriteTarget::DefineLocal(local),
+                    value,
+                } if local == id => Some(hir.expressions.expression(value)),
+                _ => None,
+            });
+        let value = values.next().expect("expected one runtime initializer");
+        assert!(values.next().is_none(), "initializer must be unique");
+        value
+    };
+    let HirExpressionKind::Collection(rows) = initializer(whole.id).kind else {
+        panic!("the whole import must initialize a collection");
+    };
+    let [left, right] = hir.expressions.values(rows) else {
+        panic!("the whole import must have two child collections");
+    };
+    let assert_child_payload = |rows| {
+        let [item] = hir.expressions.values(rows) else {
+            panic!("each child must be a singleton collection");
+        };
+        let HirExpressionKind::FixedScalar(value) = hir.expressions.expression(*item).kind else {
+            panic!("each child must contain the authored I32 literal");
+        };
+        assert_eq!(Some(value), FixedScalarValue::signed(FixedScalar::I32, 1));
+    };
+    match (
+        &hir.expressions.expression(*left).kind,
+        &hir.expressions.expression(*right).kind,
+    ) {
+        (HirExpressionKind::Load(first), HirExpressionKind::Load(second)) => {
+            assert_eq!(first, second, "both edges must load the same allocation");
+            assert!(first.projections.is_empty());
+            let HirExpressionKind::Collection(rows) = initializer(first.root).kind else {
+                panic!("the shared child must be initialized as a collection");
+            };
+            assert_child_payload(rows);
+            true
+        }
+        (HirExpressionKind::Collection(first), HirExpressionKind::Collection(second)) => {
+            assert_ne!(left, right, "each inline child must initialize separately");
+            assert_child_payload(*first);
+            assert_child_payload(*second);
+            false
+        }
+        _ => panic!("expected one shared child or two independent inline children"),
+    }
+}
+
+impl BackendBuilder for ConstGraphCaptureBuilder {
+    type Error = Infallible;
+
+    fn frontend_surface(&self) -> BuilderSurface {
+        self.html.frontend_surface()
+    }
+
+    fn validate_project_config(
+        &self,
+        config: &Config,
+        strings: &mut DiagnosticStringBuilder<'_>,
+    ) -> Result<(), ProjectConfigError> {
+        self.html.validate_project_config(config, strings)
+    }
+
+    fn build_backend(
+        &self,
+        compilation: ProjectCompilation,
+        config: &Config,
+        profile: BuildProfile,
+        flags: &[Flag],
+        context: &mut BackendBuildContext<'_>,
+    ) -> Result<Project, BackendInvocationFailure<Infallible>> {
+        let provider = compilation
+            .facade_artefacts()
+            .filter(|(package, _)| *package == Some(CONST_GRAPH_PACKAGE))
+            .map(|(_, artifact)| artifact)
+            .find(|artifact| artifact.support_interface.is_some())
+            .expect("the registered package must publish its support facade");
+        let interface = provider.support_interface.as_ref().unwrap();
+        let OriginDeclarationId::Function(make) =
+            route_binding(interface, "forms", "make").origin()
+        else {
+            panic!("the routed callable must publish its stable source origin");
+        };
+        let materialisation = provider
+            .module
+            .metadata
+            .materialisation_context
+            .as_ref()
+            .expect("the provider must retain const source for the importing module");
+        assert!(
+            materialisation
+                .const_function_rows()
+                .map(|(origin, _)| origin)
+                .eq(std::iter::once(make)),
+            "only the public entry may have a stable const publication origin"
+        );
+        assert!(
+            materialisation
+                .published_const_functions()
+                .iter()
+                .any(|row| row.origin.is_none()),
+            "the public const entry must retain its provider-private helper"
+        );
+        assert!(
+            provider.module.executable.hir.functions.is_empty(),
+            "neither the exported const callable nor its helper may produce a runtime body"
+        );
+        let entries = compilation.entries();
+        let [entry] = entries.as_slice() else {
+            panic!("the graph consumer must contribute a single runtime entry");
+        };
+        assert!(!entry.source_function_names.contains_key(make));
+        assert!(
+            entry
+                .reachability
+                .reachable_cross_module_functions
+                .is_empty()
+        );
+        assert!(
+            entry
+                .reachability
+                .reachable_module_private_functions
+                .is_empty()
+        );
+        assert!(entry.reachability.reachable_generated_functions.is_empty());
+        let executable = &entry.module.executable;
+        let hir = &executable.hir;
+        let start = hir
+            .start_function
+            .expect("the consumer must have a runtime start");
+        let run = hir
+            .functions
+            .iter()
+            .find(|function| {
+                hir.side_table
+                    .function_name_path(function.id)
+                    .and_then(|path| executable.path_table.component(path))
+                    .is_some_and(|name| context.strings().resolve(name) == "run")
+            })
+            .expect("the ordinary run function must remain executable")
+            .id;
+        assert_eq!(hir.functions.len(), 2, "only start and run may reach HIR");
+        assert_eq!(
+            entry
+                .module
+                .link_facts
+                .functions
+                .local_call_edges()
+                .collect::<Vec<_>>(),
+            [(start, run)],
+            "only the ordinary call may reach runtime link facts"
+        );
+
+        let consumer = compilation
+            .facade_artefacts()
+            .filter(|(package, _)| package.is_none())
+            .filter_map(|(_, artifact)| artifact.normal_interface.as_ref())
+            .find(|interface| {
+                interface
+                    .module_origin
+                    .logical_module_path()
+                    .ends_with("consumer")
+            })
+            .expect("the graph consumer must publish its folded observation");
+        *self.handoff.borrow_mut() = Some(ConstGraphHandoff {
+            provider: interface.clone(),
+            consumer: consumer.clone(),
+            whole_runtime_shares_child: whole_runtime_shares_child(entry.module, context.strings()),
+        });
+        self.html
+            .build_backend(compilation, config, profile, flags, context)
+    }
+}
+
+/// Assert the complete existing fingerprint changes only in the folded value of one constant.
+fn assert_only_exported_fold_changes(
+    before: &PublicSemanticInterface,
+    after: &PublicSemanticInterface,
+    route: &str,
+    name: &str,
+) {
+    let origin = route_binding(before, route, name).origin();
+    let Some(PublicDeclarationSemantics::Constant(before_value)) =
+        before.declaration(origin).map(|row| &row.semantics)
+    else {
+        panic!("{name} must publish a folded constant");
+    };
+    let mut updated = interface_fingerprint_content(after);
+    let Some(PublicDeclarationSemantics::Constant(after_value)) = updated
+        .declarations
+        .iter_mut()
+        .find(|row| &row.origin == origin)
+        .map(|row| &mut row.semantics)
+    else {
+        panic!("the changed build must preserve the constant's stable origin");
+    };
+    assert_ne!(before_value.folded_value, after_value.folded_value);
+    after_value.folded_value = before_value.folded_value.clone();
+    assert_eq!(interface_fingerprint_content(before), updated);
+}
+
+#[test]
+fn registered_package_const_graph_sharing_changes_the_contract_and_both_consumer_results() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let project = write_project_fixture(&[
+        ("@entry.moth", CONST_GRAPH_ENTRY),
+        ("consumer/@mod.moth", CONST_GRAPH_CONSUMER),
+    ]);
+    let package = tempfile::tempdir().expect("should create a registered package root");
+    let builder = ConstGraphCaptureBuilder {
+        html: const_graph_package_builder(package.path()),
+        handoff: RefCell::new(None),
+    };
+
+    // The consumer sources and the provider's authored public declarations never change. Editing
+    // only the private constructor changes allocation identity, not the two children or their types.
+    let [shared, distinct, shifted] =
+        [("", "items", 2), ("", "{1}", 1), ("\n\n", "{1}", 1)].map(
+            |(padding, second, expected)| {
+                let provider = format!(
+                    r"{padding}$export @forms
+Duo = |first {{I32}}, second {{I32}}|
+
+pair #|| -> Duo:
+    items {{I32}} = {{1}}
+    return Duo(first = items, second = {second})
+;
+
+$export @forms
+make #|| -> Duo:
+    return pair()
+;
+
+collect #|| -> {{{{I32}}}}:
+    made = pair()
+    return {{made.first, made.second}}
+;
+
+$export @forms
+graph #= collect()
+"
+                );
+                fs::write(package.path().join("@package.moth"), provider)
+                    .expect("should write this revision of the package facade");
+                let [debug, release] = CONST_GRAPH_PROFILES.map(|flags| {
+                    let mut built = successful_compilation_value(build_const_graph_project(
+                        &builder,
+                        project.path(),
+                        flags,
+                    ));
+                    let rendered =
+                        crate::compiler_tests::integration_test_runner::assertions::execute_html_harness_for_test(
+                            &mut built,
+                        )
+                        .expect("the graph consumer must execute");
+                    assert_eq!(rendered.runtime_error_message(), None);
+                    assert_eq!(
+                        rendered.combined_output(),
+                        format!("folded={expected} callable={expected} outer=2"),
+                        "the same consumer must observe the current allocation graph under {flags:?}"
+                    );
+                    builder
+                        .handoff
+                        .take()
+                        .expect("the real builder must receive both facades and the runtime binding")
+                });
+                assert_eq!(
+                    debug, release,
+                    "build profile must not change interfaces or runtime graph topology"
+                );
+                debug
+            },
+        );
+    assert!(shared.whole_runtime_shares_child);
+    assert!(!distinct.whole_runtime_shares_child);
+    assert_eq!(
+        distinct.whole_runtime_shares_child,
+        shifted.whole_runtime_shares_child
+    );
+
+    assert_only_exported_fold_changes(&shared.provider, &distinct.provider, "forms", "graph");
+    assert_only_exported_fold_changes(&shared.consumer, &distinct.consumer, "measure", "observed");
+    assert_ne!(
+        distinct.provider.export_diagnostic_provenance,
+        shifted.provider.export_diagnostic_provenance,
+        "the last revision must really move the authored provider spans"
+    );
+    assert_eq!(
+        interface_fingerprint_content(&distinct.provider),
+        interface_fingerprint_content(&shifted.provider)
+    );
+    assert_eq!(
+        interface_fingerprint_content(&distinct.consumer),
+        interface_fingerprint_content(&shifted.consumer)
+    );
+}
+
+#[test]
+fn registered_package_const_graph_donor_trace_keeps_canonical_source_owners() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let project = write_project_fixture(&[(
+        "@entry.moth",
+        "@builder/test/graphs/forms probe\nresult #I32 = probe()\n~[:[result]]\n",
+    )]);
+    let package = tempfile::tempdir().expect("should create a registered package root");
+    fs::write(
+        package.path().join("@package.moth"),
+        "$export @forms\nprobe #|| -> I32:\n    return stale()\n;\nstale #|| -> I32:\n    value ~= 1\n    view = value\n    ~value = 2\n    return view\n;\n",
+    )
+    .expect("should write the provider with a private stale access");
+    let builder = const_graph_package_builder(package.path());
+    let donor = package.path().join("@package.moth").canonicalize().unwrap();
+    let entry = project.path().join("@entry.moth").canonicalize().unwrap();
+
+    for flags in CONST_GRAPH_PROFILES {
+        let result = build_const_graph_project(&builder, project.path(), flags);
+        let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+        let mut errors = reports.iter_severity(DiagnosticSeverity::Error);
+        let (report, view) = errors
+            .next()
+            .expect("the private stale read must be diagnosed");
+        assert!(errors.next().is_none());
+        assert_eq!(view.descriptor().code, "MOTH-BORROW-0010");
+        assert_eq!(
+            view.reason_key(),
+            Some("invalid_const_access.invalidated_reference")
+        );
+        let context = DiagnosticRenderContext::for_report(report);
+        let site_facts = |site| {
+            let position = context
+                .site_position(site)
+                .expect("each const diagnostic site must resolve in its authored source");
+            assert_eq!(position.start.line, position.end.line);
+            (
+                position.host_path,
+                position.start.line,
+                position.start.column,
+                position.end.column,
+                position.line,
+            )
+        };
+        assert_eq!(
+            site_facts(view.primary_site()),
+            (Some(donor.as_path()), 8, 11, 15, "    return view")
+        );
+
+        let labels = view
+            .durable_labels()
+            .map(|label| {
+                let kind = match label.message {
+                    DurableLabelMessage::ConstReferenceAcquired => "acquired",
+                    DurableLabelMessage::ConstInvalidatingWrite => "write",
+                    DurableLabelMessage::ConstCallSite => "call",
+                    _ => panic!("unexpected const access label"),
+                };
+                (kind, site_facts(label.site))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            labels,
+            [
+                (
+                    "acquired",
+                    (Some(donor.as_path()), 6, 9, 10, "    view = value")
+                ),
+                ("write", (Some(donor.as_path()), 7, 5, 10, "    ~value = 2")),
+                (
+                    "call",
+                    (Some(donor.as_path()), 2, 11, 16, "    return stale()")
+                ),
+                (
+                    "call",
+                    (Some(entry.as_path()), 1, 14, 19, "result #I32 = probe()")
+                ),
+            ]
+        );
+    }
+}
+
+#[test]
+fn registered_package_const_graph_does_not_admit_a_whole_nominal_constant() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let project = write_project_fixture(&[(
+        "@entry.moth",
+        "@builder/test/graphs/forms point_value\nwhole = point_value\n",
+    )]);
+    let package = tempfile::tempdir().expect("should create a registered package root");
+    fs::write(
+        package.path().join("@package.moth"),
+        "$export @forms\nPoint = |x I32|\n\n$export @forms\npoint_value #= Point(1)\n",
+    )
+    .expect("should write the nominal constant provider");
+    let builder = const_graph_package_builder(package.path());
+    let entry = project.path().join("@entry.moth").canonicalize().unwrap();
+    let expected_path = portable_path_text(&entry);
+
+    for flags in CONST_GRAPH_PROFILES {
+        let result = build_const_graph_project(&builder, project.path(), flags);
+        const CODE: &str = "MOTH-RULE-0068";
+        assert_single_diagnostic(&result, CODE, "the whole nominal use must remain rejected");
+        assert_eq!(
+            diagnostic_canonical_sites(&result, CODE).0,
+            (expected_path.clone(), 1, 8)
+        );
+    }
 }
 
 /// Compiles one member of the routed private-body family.
@@ -4273,16 +4762,15 @@ fn namespaced_route_diagnostics_are_deterministic_across_creation_order() {
     let mut reversed = files.to_vec();
     reversed.reverse();
 
-    let diagnosed_reports =
-        |files: &[(&str, &str)]| match compile_fixture_result(files, false, BuildProfile::Dev) {
-            Ok(CompilationOutcome::Diagnosed(reports)) => reports,
-            Ok(CompilationOutcome::Success { .. }) => {
-                panic!("a case-conflicting public route must be rejected")
-            }
-            Err(errors) => {
-                panic!("source route conflicts must not reach infrastructure errors: {errors:?}")
-            }
-        };
+    let diagnosed_reports = |files: &[(&str, &str)]| match compile_fixture_result(files, false) {
+        Ok(CompilationOutcome::Diagnosed(reports)) => reports,
+        Ok(CompilationOutcome::Success { .. }) => {
+            panic!("a case-conflicting public route must be rejected")
+        }
+        Err(errors) => {
+            panic!("source route conflicts must not reach infrastructure errors: {errors:?}")
+        }
+    };
 
     let first = diagnosed_reports(&files);
     let second = diagnosed_reports(&reversed);

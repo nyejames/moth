@@ -5,15 +5,15 @@
 //! string vocabulary and [`convert_const_value_to_folded_value_with_provenance`], which maps
 //! the constant store through its iterative postorder visitor into an owned stable value with
 //! no donor-local identity. Public constants and parameter/field defaults share this conversion.
-//! The owned output vocabulary remains recursively structured.
+//! The recursive vocabulary carries inline definitions and backreferences only for shared graphs.
 //!
 //! WHY: public interfaces and runtime template handoffs both outlive donor-local AST and TIR
 //! storage. Keeping their portable string representation here prevents a second parallel piece
 //! enum or duplicate conversion implementation at either boundary.
 
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringPiece, ConstStringValue, ConstValueId, ConstValuePayload, ConstValueStore,
-    ConstValueVisit,
+    ConstStringPiece, ConstStringValue, ConstValueGraphVisit, ConstValueId, ConstValueMetadata,
+    ConstValuePayload, ConstValueStore, ConstValueVisit,
 };
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalTypeIdentity, CanonicalTypeProjectionContext, ExportedGenericParameterIdentity,
@@ -26,7 +26,9 @@ use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 use crate::compiler_frontend::datatypes::number::NumberValue;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
-use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
+use crate::compiler_frontend::paths::resource_identity::{
+    StableResourceOriginId, StableResourceOwnerId,
+};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
@@ -161,12 +163,12 @@ fn owned_folded_string_from_pieces(
 /// directly exported constants and retained function-parameter, receiver-parameter or
 /// struct-field defaults. Every leaf is an owned stable value: no `TypeId`,
 /// `NominalTypeId`, `StringId`,
-/// `PathId`, source location, AST/TIR identity, HIR ID, local choice tag/index or
+/// `PathId`, AST/TIR identity, HIR ID, local choice tag/index or
 /// absolute path crosses this boundary. Choice variants carry a stable variant name
 /// derived from the donor-local type environment while it is available, not a local tag
-/// index. Option presence is modeled by the recursive `OptionSome`/`OptionNone` variants, not
-/// by a residual coercion operation: the interface contains values, not conversion
-/// instructions.
+/// index. `OptionSome` and `OptionNone` describe option presence without a coercion. A retyping
+/// wrapper in a shared graph keeps the inner type and value so import can rebuild that
+/// allocation relationship.
 ///
 /// WHY: the public interface must own its folded values so downstream provider binding and
 /// cross-module consumers read one backend-neutral value shape instead of donor-local AST
@@ -219,6 +221,32 @@ pub(crate) enum PublicFoldedValue {
     OptionSome(Box<PublicFoldedValue>),
     /// An absent option value.
     OptionNone,
+    /// The first authored occurrence of an allocation reached more than once in this root.
+    AllocationDefinition {
+        index: usize,
+        definition: Box<FoldedAllocationDefinition>,
+    },
+    /// An occurrence of a completed definition in the same root, not a provider row ID.
+    AllocationReference {
+        index: usize,
+        provenance: SyntheticInterfaceProvenance,
+    },
+    /// A normally transparent retyping wrapper around a graph-bearing occurrence, or itself
+    /// shared. Retain the inner type so the receiver can reconstruct separate allocation nodes.
+    AllocationCoercion {
+        inner_type: Box<CanonicalTypeIdentity>,
+        value: Box<PublicFoldedValue>,
+        provenance: SyntheticInterfaceProvenance,
+    },
+}
+
+/// An inline, graph-local definition. Its provenance belongs to this first occurrence only.
+/// Physical source spans stay with their module, outside this semantic equality/hash domain.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct FoldedAllocationDefinition {
+    pub(crate) type_identity: CanonicalTypeIdentity,
+    pub(crate) value: PublicFoldedValue,
+    pub(crate) provenance: SyntheticInterfaceProvenance,
 }
 
 impl PublicFoldedValue {
@@ -258,13 +286,24 @@ impl PublicFoldedValue {
                 end.visit_type_identities(visitor);
             }
             Self::OptionSome(value) => value.visit_type_identities(visitor),
+            Self::AllocationDefinition { definition, .. } => {
+                definition.type_identity.visit(visitor);
+                definition.value.visit_type_identities(visitor);
+            }
+            Self::AllocationCoercion {
+                inner_type, value, ..
+            } => {
+                inner_type.visit(visitor);
+                value.visit_type_identities(visitor);
+            }
             Self::Number(_)
             | Self::FixedScalar(_)
             | Self::Bool(_)
             | Self::Char(_)
             | Self::String(_)
             | Self::ConstTemplate { .. }
-            | Self::OptionNone => {}
+            | Self::OptionNone
+            | Self::AllocationReference { .. } => {}
         }
     }
 }
@@ -341,6 +380,78 @@ pub(crate) struct PublicConstTemplateSlot {
     pub(crate) applied_child_wrappers: Vec<PublicConstTemplate>,
     pub(crate) child_wrappers: Vec<PublicConstTemplate>,
     pub(crate) skip_parent_child_wrappers: bool,
+}
+
+impl PublicConstTemplate {
+    /// Heap copied when an occurrence retains an independent projection of this template.
+    pub(crate) fn cloned_allocation_bytes(&self) -> usize {
+        let kind_bytes = match &self.kind {
+            PublicConstTemplateKind::Wrapper => 0,
+            PublicConstTemplateKind::SlotInsert(key) => slot_key_bytes(key),
+        };
+        kind_bytes
+            .saturating_add(cloned_slice_bytes(&self.pieces, template_piece_bytes))
+            .saturating_add(cloned_slice_bytes(
+                &self.conditional_child_wrappers,
+                Self::cloned_allocation_bytes,
+            ))
+    }
+}
+
+fn cloned_slice_bytes<T>(items: &[T], allocation: impl Fn(&T) -> usize) -> usize {
+    items
+        .iter()
+        .fold(std::mem::size_of_val(items), |bytes, item| {
+            bytes.saturating_add(allocation(item))
+        })
+}
+
+fn slot_key_bytes(key: &PublicTemplateSlotKey) -> usize {
+    match key {
+        PublicTemplateSlotKey::Named(name) => name.len(),
+        PublicTemplateSlotKey::Default | PublicTemplateSlotKey::Positional(_) => 0,
+    }
+}
+
+fn template_piece_bytes(piece: &PublicConstTemplatePiece) -> usize {
+    match piece {
+        PublicConstTemplatePiece::Text(string) => folded_string_bytes(string),
+        PublicConstTemplatePiece::SuppliedGuard { key, body } => {
+            slot_key_bytes(key).saturating_add(cloned_slice_bytes(body, template_piece_bytes))
+        }
+        PublicConstTemplatePiece::Slot(slot) => slot_key_bytes(&slot.key)
+            .saturating_add(slot.default.as_ref().map_or(0, folded_string_bytes))
+            .saturating_add(slot.default_provenance.cloned_allocation_bytes())
+            .saturating_add(cloned_slice_bytes(
+                &slot.applied_child_wrappers,
+                PublicConstTemplate::cloned_allocation_bytes,
+            ))
+            .saturating_add(cloned_slice_bytes(
+                &slot.child_wrappers,
+                PublicConstTemplate::cloned_allocation_bytes,
+            )),
+    }
+}
+
+fn folded_string_bytes(string: &OwnedFoldedString) -> usize {
+    match string {
+        OwnedFoldedString::Text(text) => text.len(),
+        OwnedFoldedString::Pieces(pieces) => cloned_slice_bytes(pieces, |piece| match piece {
+            OwnedFoldedStringPiece::Text(text) => text.len(),
+            OwnedFoldedStringPiece::SiteRoot => 0,
+            OwnedFoldedStringPiece::Resource(origin) => {
+                let owner_bytes = match origin.owner() {
+                    StableResourceOwnerId::Module(module) => {
+                        module.package().name().len() + module.logical_module_path().len()
+                    }
+                    StableResourceOwnerId::Provider(provider) => {
+                        provider.package().name().len() + provider.provider_kind().len()
+                    }
+                };
+                owner_bytes.saturating_add(origin.logical_path().as_str().len())
+            }
+        }),
+    }
 }
 
 // ===========================================================================
@@ -525,13 +636,30 @@ pub(crate) fn convert_const_value_to_folded_value(
 /// Convert one module-store value to the owned public folded-value vocabulary and collect the
 /// synthetic-interface provenance of every visited value node.
 ///
-/// WHAT: consumes the store's postorder visitor exactly once. The returned provenance is the
-/// canonical union of the root metadata and every nested folded node's metadata; the folded-value
-/// payload itself remains the existing [`PublicFoldedValue`] vocabulary.
+/// Walk authored edges in order, publishing one definition for each shared allocation and
+/// backreferences thereafter. The aggregate provenance includes both definitions and occurrences.
 pub(crate) fn convert_const_value_to_folded_value_with_provenance(
     const_values: &ConstValueStore,
     value_id: ConstValueId,
     context: &FoldedValueProjectionContext<'_>,
+) -> Result<(PublicFoldedValue, SyntheticInterfaceProvenance), InfrastructureFailure> {
+    project_folded_value(const_values, value_id, context, true)
+}
+
+/// Read-only configuration metadata consumes a value tree; it has no allocation semantics.
+pub(crate) fn convert_const_value_to_folded_tree(
+    const_values: &ConstValueStore,
+    value_id: ConstValueId,
+    context: &FoldedValueProjectionContext<'_>,
+) -> Result<PublicFoldedValue, InfrastructureFailure> {
+    project_folded_value(const_values, value_id, context, false).map(|(value, _)| value)
+}
+
+fn project_folded_value(
+    const_values: &ConstValueStore,
+    value_id: ConstValueId,
+    context: &FoldedValueProjectionContext<'_>,
+    preserve_sharing: bool,
 ) -> Result<(PublicFoldedValue, SyntheticInterfaceProvenance), InfrastructureFailure> {
     let type_environment = context.type_environment;
     let string_table = context.string_table;
@@ -542,11 +670,28 @@ pub(crate) fn convert_const_value_to_folded_value_with_provenance(
         owned_folded_string_from_store_string(value, context.resources, string_table)
     };
 
-    let value = const_values.fold_value(value_id, &mut |metadata, visit| {
+    let project_type = |type_id| {
+        project_type_id_to_canonical_identity(type_id, type_environment, projection_context)
+    };
+    let mut visitor = |metadata: &ConstValueMetadata,
+                       event: ConstValueGraphVisit<'_, PublicFoldedValue>| {
         provenance.merge(&metadata.synthetic_interface_provenance);
         increment_frontend_counter(FrontendCounter::PublicFoldedValueConversions);
 
-        match visit {
+        let (visit, definition, coerced_inner_type) = match event {
+            ConstValueGraphVisit::Value {
+                visit,
+                definition,
+                coerced_inner_type,
+            } => (visit, definition, coerced_inner_type),
+            ConstValueGraphVisit::Reference(index) => {
+                return Ok(PublicFoldedValue::AllocationReference {
+                    index,
+                    provenance: metadata.synthetic_interface_provenance.clone(),
+                });
+            }
+        };
+        let value = match visit {
             ConstValueVisit::Number(value) => {
                 project_number_value(value, metadata.type_id, type_environment)
             }
@@ -627,7 +772,29 @@ pub(crate) fn convert_const_value_to_folded_value_with_provenance(
                 start: Box::new(start),
                 end: Box::new(end),
             }),
-            ConstValueVisit::Coerced(value) => Ok(value),
+            ConstValueVisit::Coerced(value) => {
+                if let Some(inner_type) = coerced_inner_type
+                    && (definition.is_some()
+                        || matches!(
+                            value,
+                            PublicFoldedValue::AllocationDefinition { .. }
+                                | PublicFoldedValue::AllocationReference { .. }
+                                | PublicFoldedValue::AllocationCoercion { .. }
+                        ))
+                {
+                    Ok(PublicFoldedValue::AllocationCoercion {
+                        inner_type: Box::new(project_type(inner_type)?),
+                        value: Box::new(value),
+                        provenance: if definition.is_some() {
+                            SyntheticInterfaceProvenance::empty()
+                        } else {
+                            metadata.synthetic_interface_provenance.clone()
+                        },
+                    })
+                } else {
+                    Ok(value)
+                }
+            }
             ConstValueVisit::OptionSome(value) => {
                 Ok(PublicFoldedValue::OptionSome(Box::new(value)))
             }
@@ -636,8 +803,33 @@ pub(crate) fn convert_const_value_to_folded_value_with_provenance(
                 template: template.clone(),
                 folded: folded.map(owned_string).transpose()?,
             }),
-        }
-    })?;
+        }?;
+        Ok(match definition {
+            Some(index) => PublicFoldedValue::AllocationDefinition {
+                index,
+                definition: Box::new(FoldedAllocationDefinition {
+                    type_identity: project_type(metadata.type_id)?,
+                    value,
+                    provenance: metadata.synthetic_interface_provenance.clone(),
+                }),
+            },
+            None => value,
+        })
+    };
+    let value = if preserve_sharing {
+        const_values.fold_value_graph(value_id, &mut visitor)?
+    } else {
+        const_values.fold_value(value_id, &mut |metadata, visit| {
+            visitor(
+                metadata,
+                ConstValueGraphVisit::Value {
+                    visit,
+                    definition: None,
+                    coerced_inner_type: None,
+                },
+            )
+        })?
+    };
 
     Ok((value, provenance))
 }

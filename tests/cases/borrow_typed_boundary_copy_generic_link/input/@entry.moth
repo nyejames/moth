@@ -1,0 +1,8 @@
+f type T |b ~T, s T|:
+    t ~= copy s
+    ~b = t
+;
+p ~= {0}
+f(~p, {1, 2})
+~p.push(3)
+~[:[p.length()]]

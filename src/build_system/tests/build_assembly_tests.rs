@@ -310,6 +310,7 @@ fn empty_interface(module_origin: StableModuleOriginIdentity) -> PublicSemanticI
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -576,6 +577,7 @@ fn source_package_facade_rejects_project_context_reachable_private_helper() {
         declarations: vec![declaration],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
 
     let package_graph = ProjectModuleGraph::from_test_records(vec![
@@ -664,6 +666,7 @@ fn source_package_facade_rejects_project_context_public_declaration() {
         declarations: vec![declaration],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     let package_graph = ProjectModuleGraph::from_test_records(vec![module_record(
         "/synthetic/direct",
@@ -999,6 +1002,7 @@ fn package_union_follows_facade_export_and_excludes_hidden_child_export() {
         )],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     let child_interface = PublicSemanticInterface {
         module_origin: child_origin.clone(),
@@ -1022,6 +1026,7 @@ fn package_union_follows_facade_export_and_excludes_hidden_child_export() {
         ],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
 
     let graph = ProjectModuleGraph::from_test_records(vec![
@@ -1169,6 +1174,7 @@ fn package_union_roots_receiver_method_from_facade_closed_nominal() {
         declarations,
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
 
     let graph = ProjectModuleGraph::from_test_records(vec![

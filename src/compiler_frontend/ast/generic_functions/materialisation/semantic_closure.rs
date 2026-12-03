@@ -597,6 +597,7 @@ pub(super) fn install_private_semantic_closure(
                 continue;
             }
             callable.install_requester_callable(
+                context.ordered_call_descriptors.get(&callable.target),
                 environment,
                 services,
                 nominal_source,

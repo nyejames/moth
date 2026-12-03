@@ -41,7 +41,7 @@ use crate::compiler_frontend::module_compilation::ProviderMaterialisationRegistr
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
-    PublicCallParameterSummary, PublicCallTransferEffect,
+    PublicCallParameterSummary,
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedDeclarationIdentity, GeneratedFunctionIdentity,
@@ -142,7 +142,6 @@ impl ModuleMaterialisationPreparation {
                 path_fork,
                 style_directives: &self.style_directives,
                 provider_materialisations,
-                build_profile: self.build_profile,
                 template_const_loop_iteration_limit: self.template_const_loop_iteration_limit,
                 #[cfg(feature = "timers")]
                 timing_context,
@@ -672,6 +671,7 @@ where
                     method_path,
                     source_contract.materialise_requester_contract(
                         method_path,
+                        requester_context.ordered_call_descriptor(&source_contract.target),
                         environment,
                         services,
                         &nominal_source,
@@ -754,6 +754,8 @@ fn generated_requester_template_contract(
     Ok(AstImportedFunctionContract {
         target,
         summary: bootstrap_call_summary_from_signature(&template.signature),
+        ordered_descriptor: None,
+        function_type_id: None,
         return_contract: template.signature.return_contract.clone(),
     })
 }
@@ -1021,13 +1023,12 @@ pub(crate) fn bootstrap_call_summary_from_signature(
             PublicCallParameterSummary {
                 access,
                 mutation: PublicCallMutationEffect::NoWrite,
-                transfer_effect: PublicCallTransferEffect::MayConsume,
             }
         })
         .collect();
     PublicCallSummary {
         parameters,
-        return_alias: FunctionReturnAliasSummary::Fresh,
+        return_alias: FunctionReturnAliasSummary::Pending,
         escapes_builtin_failure: false,
         uses_fast_semantics: false,
         may_trap: false,

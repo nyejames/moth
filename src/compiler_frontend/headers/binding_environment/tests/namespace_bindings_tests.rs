@@ -53,6 +53,10 @@ use crate::compiler_frontend::headers::types::{
     DependencyBindingSyntax, DependencySelection, DependencySelectionRange, HeaderExportMode,
     RetainedDependencyClause,
 };
+use crate::compiler_frontend::public_call_summary::typed::{
+    TypedCallAllocationFacts,
+    lane::{Lane, Product},
+};
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallSummary,
 };
@@ -2028,6 +2032,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
             requirement_mappings: Vec::new(),
         }],
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     let beta_origin = StableModuleOriginIdentity::from_portable_path(
         StablePackageIdentity::project_local("beta"),
@@ -2062,6 +2067,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
             requirement_mappings: Vec::new(),
         }],
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     // Different requirement mappings claim the same canonical evidence identity.
     second_provider.reusable_evidence[0]
@@ -2195,6 +2201,7 @@ fn constant_provider(prefix: &str, names: &[&str]) -> PublicSemanticInterface {
             requirement_mappings: Vec::new(),
         }],
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -2228,6 +2235,7 @@ fn alias_provider(prefix: &str, name: &str) -> PublicSemanticInterface {
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -2259,6 +2267,7 @@ fn trait_provider(prefix: &str, name: &str) -> PublicSemanticInterface {
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -2306,11 +2315,17 @@ fn struct_provider_with_receiver_method() -> PublicSemanticInterface {
             }),
         }],
         reusable_evidence: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
         concrete_call_summaries: vec![ConcreteCallSummaryRecord {
             origin: method_origin,
             summary: PublicCallSummary {
                 parameters: Vec::new(),
-                return_alias: FunctionReturnAliasSummary::Fresh,
+                return_alias: FunctionReturnAliasSummary::Known(Box::new(
+                    TypedCallAllocationFacts {
+                        success: Lane::Returning(Product::default()),
+                        ..Default::default()
+                    },
+                )),
                 escapes_builtin_failure: false,
                 uses_fast_semantics: false,
                 may_trap: false,
@@ -2394,6 +2409,7 @@ fn binding_provider_with_members(
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -3617,7 +3633,10 @@ fn differing_provider_summaries_with_one_origin_fail_as_infrastructure_failure()
     let origin = OriginFunctionId::new_free(module_origin, "make".to_owned());
     let first = PublicCallSummary {
         parameters: Vec::new(),
-        return_alias: FunctionReturnAliasSummary::Fresh,
+        return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            success: Lane::Returning(Product::default()),
+            ..Default::default()
+        })),
         escapes_builtin_failure: false,
         uses_fast_semantics: false,
         may_trap: false,
@@ -3625,7 +3644,7 @@ fn differing_provider_summaries_with_one_origin_fail_as_infrastructure_failure()
     };
     let second = PublicCallSummary {
         parameters: Vec::new(),
-        return_alias: FunctionReturnAliasSummary::Unknown,
+        return_alias: FunctionReturnAliasSummary::Known(Box::default()),
         escapes_builtin_failure: false,
         uses_fast_semantics: false,
         may_trap: false,

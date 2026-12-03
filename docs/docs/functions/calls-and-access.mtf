@@ -22,6 +22,60 @@ Named arguments can skip earlier defaults.
 User functions, struct constructors, choice payload constructors and
 source-authored receiver methods share this routing policy.
 
+### Evaluation order
+
+Moth evaluates each argument once in the order you write it, then routes the
+results to their parameters. Named arguments don't change that order. A `copy`
+reads its source at its written position and gives the call an independent
+value. A plain shared place argument keeps its access until the call uses it.
+
+In this example, `replace` can replace `holder` after `copy holder.items` has
+finished. Without `copy`, `inspect` still needs the child when `replace` tries
+to change the parent, so Moth rejects the call.
+
+[codeblock, $code "moth":
+    Holder = |items {I32}|
+
+    replace |holder ~Holder| -> I32:
+        ~holder = Holder({8, 9})
+        return holder.items.length()
+    ;
+
+    inspect |next_length I32, old {I32}| -> I32:
+        return old.length() + next_length
+    ;
+
+    holder ~= Holder({1})
+    total = inspect(old = copy holder.items, next_length = replace(~holder))
+    ~[:[total]]
+]
+
+In a runtime call, a whole mutable argument such as `~holder` uses two-phase
+reservation. At its written position, it reserves the place against
+overlapping writes, replacements and other mutable accesses. Later arguments
+can still read the place if their shared access ends before dispatch. After
+all arguments finish evaluating, Moth activates exclusive access at dispatch.
+It rejects any overlapping shared access that the call or later code still
+needs. If argument evaluation abandons the call, Moth drops the reservation
+without activating it.
+
+The reservation preserves the binding the callee receives: a slot stays a
+slot and an alias stays an alias. It doesn't pin the slot's current value or
+turn the slot into an alias. The same rule applies to a whole mutable receiver
+such as `~values` in `~values.push(...)`.
+
+A mutable projection such as `~holder.items` instead captures the field's
+storage cell and holds it exclusively from its written position. The callee
+writes through to that cell. Capturing it doesn't copy its value.
+
+Moth checks what each access touches, not whether both paths start at the same
+name. Disjoint sibling fields can coexist. Accesses can conflict if they touch
+the same cell or if a parent access reaches a child that the call still needs.
+Even different field cells can conflict if both refer to the same child and
+the accesses overlap there. A lookup also depends on the receiver's entry:
+editing that receiver can conflict while the lookup remains live, even if the
+lookup result reaches storage separate from the receiver.
+
 Host functions and compiler-owned builtin member calls are positional-only.
 
 ### Implicit failure at calls

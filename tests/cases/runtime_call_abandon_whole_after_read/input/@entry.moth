@@ -1,0 +1,22 @@
+outer |target ~I32, number I32| -> I32:
+    ~target = 8
+    return number
+;
+
+later |old I32, fail Bool| -> I32, Error!:
+    if fail:
+        return! Error("later")
+    ;
+    return old
+;
+
+probe |fail Bool| -> I32:
+    slot ~= 2
+    result = outer(~slot, later(slot + 0, fail)) catch:
+        ~slot = 3
+        then 0
+    ;
+    return slot
+;
+
+~[:[probe(false)],[probe(true)]]

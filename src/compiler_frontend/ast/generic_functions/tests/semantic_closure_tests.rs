@@ -85,6 +85,7 @@ fn prepared_module(source: &str, package: &str) -> PreparedModule {
             declarations: Vec::new(),
             reusable_evidence: Vec::new(),
             concrete_call_summaries: Vec::new(),
+            ordered_call_descriptors: Vec::new(),
         },
         path_fork,
         string_table,

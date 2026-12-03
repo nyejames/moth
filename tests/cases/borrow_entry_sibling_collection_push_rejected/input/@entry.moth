@@ -1,0 +1,10 @@
+Leaf = |items {I32}|
+Pair = |left Leaf, right Leaf|
+outer |pr ~Pair| -> I32:
+    r = pr.right.items
+    ~pr.left.items.push(7)
+    return r.length()
+;
+x ~= Leaf({1})
+pr ~= Pair(x, x)
+io.line([: [outer(~pr)]])

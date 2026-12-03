@@ -16,8 +16,10 @@ use crate::compiler_frontend::module_compilation::generated::artefacts::{
 };
 use crate::compiler_frontend::module_compilation::generated::known::KnownGeneratedFunctions;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::semantic_identity::GeneratedFunctionIdentity;
 use crate::compiler_frontend::source::SourceSpan;
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -222,6 +224,34 @@ impl<'a> GeneratedFunctionTransaction<'a> {
             .or_else(|| self.known.summary(identity))
     }
 
+    pub(super) fn known_functions(&self) -> KnownGeneratedFunctions<'a> {
+        self.known
+    }
+
+    pub(super) fn ordered_descriptor(
+        &self,
+        identity: &GeneratedFunctionIdentity,
+    ) -> Option<&Arc<OrderedDescriptor>> {
+        self.summary_record(identity)?.ordered_descriptor()
+    }
+
+    pub(super) fn summary_record(
+        &self,
+        identity: &GeneratedFunctionIdentity,
+    ) -> Option<&CompletedGeneratedFunction> {
+        self.completed_record(identity)
+            .or_else(|| self.known.record(identity))
+    }
+
+    fn completed_record(
+        &self,
+        identity: &GeneratedFunctionIdentity,
+    ) -> Option<&CompletedGeneratedFunction> {
+        self.completed_by_identity
+            .get(identity)
+            .and_then(|id| self.completed_records.get(id.index()))
+    }
+
     pub(crate) fn completed_link_facts(
         &self,
     ) -> impl Iterator<Item = (&GeneratedFunctionIdentity, &HirModuleLinkFacts)> + '_ {
@@ -310,7 +340,7 @@ impl<'a> GeneratedFunctionTransaction<'a> {
         (sidecar, warnings)
     }
 
-    pub(crate) fn summary_mut(
+    pub(super) fn summary_mut(
         &mut self,
         identity: &GeneratedFunctionIdentity,
     ) -> &mut PublicCallSummary {
@@ -329,6 +359,16 @@ impl<'a> GeneratedFunctionTransaction<'a> {
                     "Generated transaction summary index for {identity:?} is out of range"
                 )
             })
+    }
+
+    /// Reset the authoritative unpublished roots before callers read final-graph inputs.
+    pub(super) fn reset_graph_payloads<'identity>(
+        &mut self,
+        dirty_roots: impl IntoIterator<Item = &'identity GeneratedFunctionIdentity>,
+    ) {
+        for identity in dirty_roots {
+            self.summary_mut(identity).reset_graph_payload();
+        }
     }
 
     /// Retain only completed sidecars reachable from the final executable call graph.

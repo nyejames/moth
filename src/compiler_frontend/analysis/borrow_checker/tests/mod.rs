@@ -15,3 +15,5 @@ mod borrow_checker_pipeline_tests;
 mod borrow_checker_scope_tests;
 mod borrow_checker_update_tests;
 mod state_tests;
+
+pub(super) mod borrow_checker_transfer_tests;

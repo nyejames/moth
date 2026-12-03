@@ -175,6 +175,7 @@ pub(crate) fn lower_statement(
             failure_mode,
             result,
         } => lower_validate_float(context, *source, *failure_mode, result.local(), statements),
+        HirStatementKind::ReserveCallOperand { .. } => Ok(()),
         HirStatementKind::Expr(expression) => {
             let _ = lower_expression(context, *expression, statements)?;
             Ok(())

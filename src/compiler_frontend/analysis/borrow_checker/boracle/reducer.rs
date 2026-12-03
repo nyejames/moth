@@ -704,6 +704,7 @@ fn remap_parts(parts: BorrowProblemParts, keep: &KeepRows) -> Option<BorrowProbl
             Some(Call {
                 id: mapped(&call_map, index)?,
                 label: call.label.clone(),
+                opaque_stores: call.opaque_stores,
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -989,6 +990,7 @@ fn remap_call_argument(
     Some(CallArgument {
         place: place(argument.place)?,
         access: argument.access,
+        reserve_then_activate: argument.reserve_then_activate,
         use_id: mapped(use_map, argument.use_id.index())?,
     })
 }
@@ -2067,9 +2069,10 @@ fn render_use(use_row: &Use) -> String {
 
 fn render_call(call: &Call) -> String {
     format!(
-        "Call {{ id: {}, label: {:?}.to_string() }}",
+        "Call {{ id: {}, label: {:?}.to_string(), opaque_stores: {} }}",
         render_call_id(call.id),
-        call.label
+        call.label,
+        call.opaque_stores,
     )
 }
 
@@ -2208,9 +2211,10 @@ fn render_aggregate_field(field: &AggregateField) -> String {
 
 fn render_call_argument(argument: &CallArgument) -> String {
     format!(
-        "CallArgument {{ place: {}, access: {}, use_id: {} }}",
+        "CallArgument {{ place: {}, access: {}, reserve_then_activate: {}, use_id: {} }}",
         render_place_id(argument.place),
         render_access_kind(argument.access),
+        argument.reserve_then_activate,
         render_use_id(argument.use_id)
     )
 }

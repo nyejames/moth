@@ -128,7 +128,9 @@ impl BlockLiteralFacts {
                 self.locals.insert(candidate_result.local(), None);
                 self.locals.insert(in_range_result.local(), None);
             }
-            HirStatementKind::Expr(_) | HirStatementKind::PushRuntimeFragment { .. } => {}
+            HirStatementKind::Expr(_)
+            | HirStatementKind::PushRuntimeFragment { .. }
+            | HirStatementKind::ReserveCallOperand { .. } => {}
         }
     }
 }

@@ -8,7 +8,9 @@
 use crate::compiler_frontend::ast::ast_nodes::AstNode;
 use crate::compiler_frontend::ast::ast_nodes::MatchExhaustiveness;
 use crate::compiler_frontend::ast::expressions::expression::FallibleHandling;
-use crate::compiler_frontend::ast::expressions::expression_store::{ExprId, OwnedExpr, PlaceId};
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    ExprId, ExpressionOperationView, ExpressionView, OwnedExpr, PlaceId,
+};
 use crate::compiler_frontend::ast::generic_functions::IfGenericRequestRanges;
 use crate::compiler_frontend::ast::numeric_construction::StatementExpression;
 use crate::compiler_frontend::ast::statements::match_patterns::MatchArm;
@@ -400,16 +402,16 @@ pub struct ValueIfBlock {
     pub result_type_ids: Vec<TypeId>,
 }
 
-/// One statically selected value-producing body.
+/// One scoped value-producing body, either a selected authored branch or folded call results.
 ///
-/// WHAT: preserves the authored branch body after Stage 4 removes its known Bool condition.
-/// WHY: HIR still needs the ordinary value-block target for `then` values, but must not receive
-/// a runtime branch or the inactive body.
+/// A selected branch keeps its authored scope and `then` target without a runtime condition.
+/// Only a folded call carrier groups its ordered constants into one materialisation.
 #[derive(Clone, Debug)]
 pub struct ValueLexicalScope {
     pub body: Vec<AstNode>,
     pub scope: PathId,
     pub result_type_ids: Vec<TypeId>,
+    pub(crate) folded_result: bool,
 }
 
 /// Full value-producing match block.
@@ -440,4 +442,15 @@ pub struct ValueCatchBlock {
     pub handled_value: ExprId,
     pub handler: FallibleHandling,
     pub result_type_ids: Vec<TypeId>,
+}
+
+/// A catch on a direct cast to an optional receiver produces the cast's inner target first.
+/// Both the converted and recovered values are wrapped after the catch.
+pub(crate) fn optional_cast_catch_target(protected: ExpressionView<'_>) -> Option<TypeId> {
+    match protected.operation() {
+        ExpressionOperationView::Cast { facts, .. } if facts.requires_optional_wrap_after_cast => {
+            Some(facts.target_type_id)
+        }
+        _ => None,
+    }
 }

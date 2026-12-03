@@ -182,7 +182,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         external_package_registry: &self.context.external_package_registry,
                         style_directives: self.context.style_directives,
                         file_value_resolution: self.context.file_value_resolution.as_ref(),
-                        build_profile: self.context.build_profile,
                         template_ir_store: &self.context.template_ir_store,
                         provider_materialisations: self.context.provider_materialisations,
                         materialised_const_provider_origins: &mut self
@@ -227,6 +226,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                                 "Imported concrete function has no shared call summary",
                             )
                         })?,
+                    ordered_descriptor: self
+                        .binding_environment
+                        .imported_ordered_descriptors
+                        .get(summary_origin(header_contract)?)
+                        .cloned(),
+                    function_type_id: Some(function_type_id),
                     return_contract: signature.return_contract.clone(),
                 },
             );
@@ -340,13 +345,15 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     .path_fork
                     .try_intern_child(imported_type_path, method_name)
                     .ok_or_else(token_lexical::logical_path_capacity)?;
-                let MaterialisedFunctionSignature { signature, .. } = self
-                    .project_imported_callable_signature(
-                        &method_path,
-                        &method.parameters,
-                        &method.return_contract,
-                        string_table,
-                    )?;
+                let MaterialisedFunctionSignature {
+                    signature,
+                    function_type_id,
+                } = self.project_imported_callable_signature(
+                    &method_path,
+                    &method.parameters,
+                    &method.return_contract,
+                    string_table,
+                )?;
                 self.resolved_function_signatures_by_path.insert(
                     method_path,
                     ResolvedFunctionSignature {
@@ -429,6 +436,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 let contract = self.projected_imported_receiver_method_contract(
                     method_path,
                     &method.method_origin,
+                    function_type_id,
                     signature.return_contract.clone(),
                 )?;
                 if self
@@ -468,6 +476,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         &self,
         method_path: PathId,
         method_origin: &OriginFunctionId,
+        function_type_id: TypeId,
         return_contract: FunctionReturnContract,
     ) -> Result<AstImportedFunctionContract, InfrastructureFailure> {
         let header_contract = self
@@ -498,6 +507,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         Ok(AstImportedFunctionContract {
             target,
             summary,
+            ordered_descriptor: self
+                .binding_environment
+                .imported_ordered_descriptors
+                .get(summary_key)
+                .cloned(),
+            function_type_id: Some(function_type_id),
             return_contract,
         })
     }

@@ -4,7 +4,9 @@
 //! constructing a complete TIR template.
 
 use super::*;
-use crate::compiler_frontend::ast::const_values::store::ConstExecutionMeter;
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstAttemptCounters, ConstExecutionMeter,
+};
 use crate::compiler_frontend::ast::templates::template_folding::{
     TemplateOutputMeter, TemplateWorkBudget,
 };
@@ -29,7 +31,10 @@ fn template_iterations_consume_the_shared_work_meter() {
         template_output_limits: None,
         template_work: Some(TemplateWorkBudget {
             meter: Rc::clone(&meter),
-            attempt_steps: Rc::new(Cell::new(9)),
+            attempt: Rc::new(ConstAttemptCounters {
+                steps: Cell::new(9),
+                ..ConstAttemptCounters::default()
+            }),
             span: None,
         }),
         bindings: vec![],
@@ -55,10 +60,8 @@ fn limits(max_bytes: usize, max_structural_pieces: usize) -> TemplateOutputLimit
     TemplateOutputLimits {
         max_bytes,
         byte_limit: max_bytes,
-        byte_aggregate: false,
         max_structural_pieces,
         piece_limit: max_structural_pieces,
-        piece_aggregate: false,
         span: None,
         meter: Rc::new(TemplateOutputMeter::default()),
     }
@@ -143,7 +146,6 @@ fn structural_piece_refusal_names_pieces() {
     assert_eq!(exhaustion.unit, ConstBudgetUnit::Pieces);
     assert_eq!(exhaustion.limit, 0);
     assert_eq!(exhaustion.setting, None);
-    assert!(!exhaustion.aggregate);
 }
 
 #[test]

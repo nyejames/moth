@@ -64,6 +64,7 @@ impl<T> CompilationOutcome<T> {
 
 /// Ordered infrastructure failures; the first cause remains primary.
 #[derive(Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct InfrastructureErrors {
     pub(crate) primary: InfrastructureFailure,
     pub(crate) additional: Vec<InfrastructureFailure>,
@@ -202,6 +203,7 @@ pub(crate) enum InfrastructureDetail {
 /// `InfrastructureFailureKind::class` selects its operational or compiler-bug introduction inside
 /// the infrastructure record. Violations of proven compiler invariants use `compiler_bug!` instead.
 #[derive(Debug, Clone)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct InfrastructureFailure {
     pub(crate) kind: InfrastructureFailureKind,
     pub(crate) stage: CompilerStage,

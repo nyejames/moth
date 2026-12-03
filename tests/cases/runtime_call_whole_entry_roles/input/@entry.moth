@@ -1,0 +1,19 @@
+assign |dest ~I32, source ~I32, marker I32|:
+    ~dest = source
+    ~dest = marker
+;
+
+mark || -> I32:
+    return 6
+;
+
+slot ~= 1
+slot_source ~= 2
+assign(~slot, ~slot_source, mark())
+
+original ~= 3
+alias ~= original
+alias_source ~= 4
+assign(~alias, ~alias_source, mark())
+
+~[:slot=[slot],[slot_source] alias=[original],[alias_source]]

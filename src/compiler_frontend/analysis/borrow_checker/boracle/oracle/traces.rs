@@ -16,6 +16,7 @@ pub(crate) struct TraceAccess {
     pub(crate) kind: AccessKind,
     pub(crate) target: RuntimeAccessTarget,
     pub(crate) definition: bool,
+    pub(crate) reservation: bool,
     pub(crate) exercised: Box<[RuntimeCapabilityId]>,
 }
 
@@ -27,6 +28,7 @@ pub(crate) struct TraceEntry {
     pub(crate) block: BlockId,
     pub(crate) access: Option<TraceAccess>,
     pub(crate) issued_capabilities: Box<[RuntimeCapabilityId]>,
+    pub(crate) activations: Box<[RuntimeCapabilityId]>,
     pub(crate) ended_capabilities: Box<[RuntimeCapabilityId]>,
 }
 
@@ -40,6 +42,7 @@ impl TraceEntry {
             access: None,
             issued_capabilities: Box::new([]),
             ended_capabilities: Box::new([]),
+            activations: Box::new([]),
         }
     }
 }
@@ -94,6 +97,24 @@ impl TraceBuilder {
         self.entries
             .push(TraceEntry::new(index, event, point, block));
         index
+    }
+
+    pub(crate) fn activate_call_reservations(
+        &mut self,
+        index: usize,
+        capabilities: &BTreeMap<RuntimeCapabilityId, RuntimeCapability>,
+    ) {
+        self.entries[index].activations = capabilities
+            .iter()
+            .filter(|(_, capability)| {
+                matches!(
+                    capability.source,
+                    super::state::CapabilitySource::CallReservation(_)
+                ) && capability.call_effect_index == Some(index)
+                    && capability.interval_end() >= index
+            })
+            .map(|(&id, _)| id)
+            .collect();
     }
 
     pub(crate) fn record_access(&mut self, index: usize, access: TraceAccess) {

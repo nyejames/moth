@@ -8,7 +8,8 @@ use super::super::schema::DiagnosticCategory;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::facts::{
-    OptPlaceFact, OptStringFact, OptTypeFact, PlaceFact, StringFact, TypeFact, UnitFact, unit_code,
+    OptPlaceFact, OptStringFact, OptTypeFact, OptUnitFact, PlaceFact, StringFact, TypeFact,
+    UnitFact, unit_code,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
     LabelDraftMessage, LabelMessageCode,
@@ -18,15 +19,15 @@ use crate::compiler_frontend::compiler_messages::diagnostics::schema::{
 };
 use crate::compiler_frontend::compiler_messages::render::{
     render_empty_collection_type_ambiguity, render_incompatible_choice_comparison,
-    render_invalid_mutable_access, render_invalid_route_output, render_multiple_mutable_borrows,
-    render_shared_mutable_conflict, render_type_mismatch, render_unsupported_backend_feature,
-    render_unsupported_external_function, render_unsupported_operator_types,
-    render_use_of_uninitialized_local,
+    render_invalid_const_access, render_invalid_mutable_access, render_invalid_route_output,
+    render_multiple_mutable_borrows, render_shared_mutable_conflict, render_type_mismatch,
+    render_unsupported_backend_feature, render_unsupported_external_function,
+    render_unsupported_operator_types, render_use_of_uninitialized_local,
 };
 use crate::compiler_frontend::compiler_messages::{
     BorrowAccessKind, DiagnosticOperator, DiagnosticPlace, DiagnosticSeverity,
-    IncompatibleChoiceComparisonReason, InvalidMutableAccessReason, InvalidRouteOutputReason,
-    TypeMismatchContext, UnsupportedBackendFeatureReason,
+    IncompatibleChoiceComparisonReason, InvalidConstAccessReason, InvalidMutableAccessReason,
+    InvalidRouteOutputReason, TypeMismatchContext, UnsupportedBackendFeatureReason,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -95,6 +96,28 @@ unit_code! {
         ImmutablePlace = 1,
         OverlappingAccess = 2,
         AliasedValueRequiresExclusiveAccess = 3,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadOnlyAccess {
+    /// The access path is read-only without a known restriction on a stored edge.
+    Inherited,
+    /// The path traverses a reference retained by an aggregate or collection.
+    RetainedReference,
+}
+
+unit_code! {
+    impl ReadOnlyAccess {
+        Inherited = 1,
+        RetainedReference = 2,
+    }
+}
+
+unit_code! {
+    impl InvalidConstAccessReason {
+        InvalidatedReference = 1,
+        ExpiredProjection = 2,
     }
 }
 
@@ -211,6 +234,26 @@ pub(crate) fn use_of_uninitialized_local(
     })
 }
 
+diagnostic_family! {
+    INVALID_CONST_ACCESS {
+        internal: 5010,
+        stable: "MOTH-BORROW-0010",
+        category: DiagnosticCategory::Borrow,
+        severity: DiagnosticSeverity::Error,
+        title: "Invalid const access",
+        facts: [reason: UnitFact<InvalidConstAccessReason>],
+        labels: [
+            LabelMessageCode::CONST_REFERENCE_ACQUIRED,
+            LabelMessageCode::CONST_INVALIDATING_WRITE,
+        ],
+        extra: None,
+        ctor: generated invalid_const_access,
+        reason_key: reason,
+        view: InvalidConstAccessView,
+        render: render_invalid_const_access,
+    }
+}
+
 pub(crate) fn incompatible_choice_comparison(
     reason: IncompatibleChoiceComparisonReason,
     lhs: TypeId,
@@ -285,12 +328,38 @@ pub(crate) fn invalid_mutable_access(
     conflicting_span: Option<SourceSpan>,
     span: Option<SourceSpan>,
 ) -> DiagnosticDraft {
-    let draft = DiagnosticDraft::with_facts(&INVALID_MUTABLE_ACCESS, span, |cursor| {
+    let draft = invalid_mutable_access_draft(place, reason, conflicting_place, None, span);
+    with_conflicting_access_label(draft, conflicting_span)
+}
+
+pub(crate) fn read_only_mutable_access(
+    place: DiagnosticPlace,
+    restriction: ReadOnlyAccess,
+    source: Option<DiagnosticPlace>,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    invalid_mutable_access_draft(
+        place,
+        InvalidMutableAccessReason::ImmutablePlace,
+        source,
+        Some(restriction),
+        span,
+    )
+}
+
+fn invalid_mutable_access_draft(
+    place: DiagnosticPlace,
+    reason: InvalidMutableAccessReason,
+    related_place: Option<DiagnosticPlace>,
+    read_only_access: Option<ReadOnlyAccess>,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    DiagnosticDraft::with_facts(&INVALID_MUTABLE_ACCESS, span, |cursor| {
         cursor.push::<PlaceFact>(&place)?;
         cursor.push::<UnitFact<InvalidMutableAccessReason>>(&reason)?;
-        cursor.push::<OptPlaceFact>(&conflicting_place)
-    });
-    with_conflicting_access_label(draft, conflicting_span)
+        cursor.push::<OptPlaceFact>(&related_place)?;
+        cursor.push::<OptUnitFact<ReadOnlyAccess>>(&read_only_access)
+    })
 }
 
 fn with_conflicting_access_label(
@@ -547,7 +616,10 @@ diagnostic_family! {
         facts: [
             place: PlaceFact,
             reason: UnitFact<InvalidMutableAccessReason>,
-            conflicting_place: OptPlaceFact,
+            // The permission source when read_only_access is present, the conflicting alias for
+            // AliasedValueRequiresExclusiveAccess and absent for the other cases.
+            related_place: OptPlaceFact,
+            read_only_access: OptUnitFact<ReadOnlyAccess>,
         ],
         labels: [LabelMessageCode::CONFLICTING_ACCESS],
         extra: None,
@@ -561,6 +633,7 @@ diagnostic_family! {
 pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES: &[FamilyRow] = &[
     TYPE_MISMATCH,
     USE_OF_UNINITIALIZED_LOCAL,
+    INVALID_CONST_ACCESS,
     EMPTY_COLLECTION_TYPE_AMBIGUITY,
     UNSUPPORTED_OPERATOR_TYPES,
     INCOMPATIBLE_CHOICE_COMPARISON,

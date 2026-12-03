@@ -140,7 +140,8 @@ impl<'hir> JsEmitter<'hir> {
                 | BuiltinCastPolicyId::ByteToU8
                 | BuiltinCastPolicyId::U8ToByte
                 | BuiltinCastPolicyId::NumericToString(_)
-                | BuiltinCastPolicyId::StringToNumeric(_) => {}
+                | BuiltinCastPolicyId::StringToNumeric(_)
+                | BuiltinCastPolicyId::FoldedCollectionCapacityErasure => {}
             }
         }
 

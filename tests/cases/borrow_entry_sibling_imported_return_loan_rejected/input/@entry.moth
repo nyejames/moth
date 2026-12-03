@@ -1,0 +1,7 @@
+@helper Leaf, Pair, g
+x ~= Leaf({1})
+pr ~= Pair(x, x)
+vv ~= {5}
+r = g(~pr, vv)
+~vv.push(1)
+io.line([: [r.length()]])

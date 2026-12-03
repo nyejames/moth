@@ -1,0 +1,10 @@
+f |a ~{I32}, b ~{I32}|:
+    t ~= copy a
+    ~a = copy b
+    ~b = t
+;
+o ~= {0, 0}
+l ~= o
+p ~= {1, 1, 1}
+f(~l, ~p)
+~[:[o.length()],[p.length()]]

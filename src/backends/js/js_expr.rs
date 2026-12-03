@@ -379,7 +379,28 @@ impl<'hir> JsEmitter<'hir> {
             HirBinOp::Or => "||",
         };
 
+        if matches!(
+            operator,
+            HirBinOp::Lt | HirBinOp::Le | HirBinOp::Gt | HirBinOp::Ge
+        ) {
+            return Ok(self.lower_ordered_comparison(&left, &right, left_type, js_operator));
+        }
         Ok(format!("({left} {js_operator} {right})"))
+    }
+
+    pub(crate) fn lower_ordered_comparison(
+        &self,
+        left: &str,
+        right: &str,
+        compared_type: TypeId,
+        operator: &str,
+    ) -> String {
+        if compared_type == self.type_environment.builtins().char {
+            // JS string ordering uses UTF-16 units. Moth Char orders Unicode scalar values.
+            format!("(({left}).codePointAt(0) {operator} ({right}).codePointAt(0))")
+        } else {
+            format!("({left} {operator} {right})")
+        }
     }
 
     fn option_equality_sides(
@@ -648,6 +669,8 @@ pub(super) fn js_cast_expression_for_policy(
                 .map(|conversion| conversion.expression(value, source, target))
         }
         BuiltinCastPolicyId::ByteToU8 | BuiltinCastPolicyId::U8ToByte => Ok(value.to_owned()),
+        // The fixed carrier owns this array. Selecting it preserves sharing across views.
+        BuiltinCastPolicyId::FoldedCollectionCapacityErasure => Ok(format!("({value}).items")),
         BuiltinCastPolicyId::NumericToString(NumericScalar::Number(scale)) => {
             Ok(format!("__moth_format_number({value}, {})", scale.get()))
         }

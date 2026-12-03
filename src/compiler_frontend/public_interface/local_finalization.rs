@@ -10,23 +10,25 @@
 //! point from the pre-HIR draft to the completed phase. Keeping finalization in its own module
 //! separates the post-borrow-validation step from the pre-HIR projection modules.
 
-use super::model::PublicParameterTypeSlot;
 use super::model::{
     ConcreteCallSummaryRecord, LocalPublicInterface, PublicDeclarationSemantics,
-    PublicFunctionCategory, PublicInterfaceDraft, PublicReceiverMethodCategory,
-    PublicReceiverMethodSemantics,
+    PublicFunctionCategory, PublicInterfaceDraft, PublicParameterTypeSlot,
+    PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
 };
 use crate::compiler_frontend::analysis::borrow_checker::BorrowAnalysis;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::hir::module::HirModule;
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_call_summary::{
-    PublicCallSummary, validate_public_call_summary,
+    PublicCallSummary, validate_public_call_parameter_contract,
 };
 use crate::compiler_frontend::semantic_identity::{
     FunctionOriginKind, OriginDeclarationId, OriginFunctionId, OriginTypeId,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::Arc;
 
 impl PublicInterfaceDraft {
     /// Finalize direct callable declaration records after borrow validation.
@@ -50,6 +52,7 @@ impl PublicInterfaceDraft {
             borrow_analysis,
             hir_module,
             &rustc_hash::FxHashSet::default(),
+            |_| None,
         )
     }
 
@@ -64,6 +67,7 @@ impl PublicInterfaceDraft {
         borrow_analysis: &BorrowAnalysis,
         hir_module: &HirModule,
         allowed_origins: &rustc_hash::FxHashSet<OriginFunctionId>,
+        ordered_descriptor: impl Fn(FunctionId) -> Option<Arc<OrderedDescriptor>>,
     ) -> Result<LocalPublicInterface, InfrastructureFailure> {
         // Transient construction-time indexes: validate uniqueness and join summaries by origin.
         // They are dropped before the `LocalPublicInterface` boundary, which stores only the
@@ -172,10 +176,18 @@ impl PublicInterfaceDraft {
             .map(|(origin, summary)| ConcreteCallSummaryRecord { origin, summary })
             .collect();
         concrete_call_summaries.sort_by(|left, right| left.origin.cmp(&right.origin));
+        let ordered_call_descriptors = concrete_call_summaries
+            .iter()
+            .filter_map(|record| {
+                ordered_descriptor(hir_module.function_ids_by_origin[&record.origin])
+                    .map(|descriptor| (record.origin.clone(), descriptor))
+            })
+            .collect();
 
         Ok(LocalPublicInterface {
             draft: self,
             concrete_call_summaries,
+            ordered_call_descriptors,
         })
     }
 }
@@ -232,7 +244,7 @@ fn finalize_receiver_method_summaries(
 
 fn finalize_callable_summary(
     origin: &OriginFunctionId,
-    signature_parameters: &[PublicParameterTypeSlot],
+    parameters: &[PublicParameterTypeSlot],
     concrete_call_summaries: &mut FxHashMap<OriginFunctionId, PublicCallSummary>,
     expected_origins: &mut FxHashSet<OriginFunctionId>,
     borrow_analysis: &BorrowAnalysis,
@@ -276,16 +288,25 @@ fn finalize_callable_summary(
                 origin, local_function_id
             ))
         })?;
-    let declared_parameter_access = signature_parameters
-        .iter()
-        .map(|parameter| parameter.access)
-        .collect::<Vec<_>>();
-    validate_public_call_summary(&declared_parameter_access, summary).map_err(|error| {
-        InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-            "public-interface finalization found an invalid call summary for stable origin {:?}: {}",
-            origin, error.message
-        ))
-    })?;
+    let invalid_summary = |message: &str| {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            format!(
+                "public-interface finalization found an invalid call summary for stable origin {origin:?}: {message}"
+            ),
+        )
+    };
+    validate_public_call_parameter_contract(
+        parameters.iter().map(|parameter| parameter.access),
+        summary,
+    )
+    .map_err(|error| invalid_summary(&error.message))?;
+    // Closure input checks layout-dependent facts after direct declaration records are assembled.
+    if summary.return_alias.facts().is_none() {
+        return Err(invalid_summary(
+            "completed callable still has pending facts",
+        ));
+    }
 
     if concrete_call_summaries
         .insert(origin.clone(), summary.clone())

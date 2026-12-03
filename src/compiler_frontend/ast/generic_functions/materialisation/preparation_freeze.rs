@@ -8,17 +8,16 @@ use super::semantic_closure::{
 };
 use super::sidecar_build::bootstrap_call_summary_from_signature;
 use super::stable_types::{
-    ConstFunctionArtefact, GenericTemplateArtefact, MaterialisationNominalOriginResolver,
-    MaterialisationNominalSource, StableCallableBinding, StableFunctionParameter,
-    StableFunctionReturnContract, StableFunctionSignature, StableFunctionTarget,
-    StableGenericCallableContract, StableGenericParameter, StableNominalBinding,
-    StableParameterContract, StableReceiverKey, StableReturns,
+    ConstFunctionArtefact, GenericTemplateArtefact, MaterialisationNominalSource,
+    StableCallableBinding, StableFunctionParameter, StableFunctionReturnContract,
+    StableFunctionSignature, StableFunctionTarget, StableGenericCallableContract,
+    StableGenericParameter, StableNominalBinding, StableParameterContract, StableReceiverKey,
+    StableReturns,
 };
 use super::visibility::{
     StableExternalSymbol, StableFileVisibility, StableNamespaceBinding, StableReceiverMethod,
     StableVisibleDeclaration,
 };
-use crate::compiler_frontend::FrontendBuildProfile;
 use crate::compiler_frontend::ast::AstImportedFunctionContract;
 use crate::compiler_frontend::ast::ast_nodes::Declaration;
 use crate::compiler_frontend::ast::const_values::store::{
@@ -60,6 +59,7 @@ use crate::compiler_frontend::headers::binding_environment::{
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_interface::{
     ConcreteCallSummaryRecord, PublicDeclarationRecord, PublicDeclarationSemantics,
     PublicEvidenceRecord, PublicReceiverMethodCategory, PublicSemanticInterface,
@@ -128,7 +128,6 @@ pub(crate) struct ModuleMaterialisationCapture {
     pub(crate) trait_evidence_environment: TraitEvidenceEnvironment,
     pub(crate) external_package_registry: Arc<ExternalPackageRegistry>,
     pub(crate) style_directives: StyleDirectiveRegistry,
-    pub(crate) build_profile: FrontendBuildProfile,
     pub(crate) template_const_loop_iteration_limit: usize,
 }
 
@@ -152,7 +151,6 @@ pub(crate) struct ModuleMaterialisationPreparation {
     pub(crate) trait_evidence_environment: TraitEvidenceEnvironment,
     pub(crate) external_package_registry: Arc<ExternalPackageRegistry>,
     pub(crate) style_directives: StyleDirectiveRegistry,
-    pub(crate) build_profile: FrontendBuildProfile,
     pub(crate) template_const_loop_iteration_limit: usize,
     /// Requester module's aggregate const-work meter.
     ///
@@ -325,8 +323,14 @@ impl ModuleMaterialisationPreparedBuilder {
         &self.context.callable_contracts
     }
 
-    pub(crate) fn update_callable_summary(&mut self, path: &PathId, summary: &PublicCallSummary) {
-        self.context.update_callable_summary(path, summary);
+    pub(crate) fn update_callable_summary(
+        &mut self,
+        path: &PathId,
+        summary: &PublicCallSummary,
+        ordered_descriptor: Option<&Arc<OrderedDescriptor>>,
+    ) {
+        self.context
+            .update_callable_summary(path, summary, ordered_descriptor);
     }
 
     pub(crate) fn freeze(
@@ -393,6 +397,13 @@ impl ModuleMaterialisationPreparedBuilder {
                     .any(|published: &crate::compiler_frontend::public_interface::ConcreteCallSummaryRecord| published.origin == summary.origin)
                 {
                     published_summaries.push(summary.clone());
+                    if let Some(descriptor) = public_interface.ordered_call_descriptor(&summary.origin) {
+                        let target = StableFunctionTarget::Imported(summary.origin.clone());
+                        context.ordered_call_descriptors.insert(target, descriptor.clone());
+                    } else if !context.ordered_call_descriptors.is_empty() {
+                        let target = StableFunctionTarget::Imported(summary.origin.clone());
+                        context.ordered_call_descriptors.remove(&target);
+                    }
                 }
             }
         }
@@ -474,11 +485,32 @@ impl ModuleMaterialisationPreparation {
             .find(|contract| &contract.function_path == path)
     }
 
-    pub(crate) fn update_callable_summary(&mut self, path: &PathId, summary: &PublicCallSummary) {
+    pub(super) fn ordered_call_descriptor(
+        &self,
+        target: &super::stable_types::StableFunctionTarget,
+    ) -> Option<&Arc<OrderedDescriptor>> {
+        self.stable_context.ordered_call_descriptors.get(target)
+    }
+
+    fn update_callable_summary(
+        &mut self,
+        path: &PathId,
+        summary: &PublicCallSummary,
+        ordered_descriptor: Option<&Arc<OrderedDescriptor>>,
+    ) {
         let stable_context = Arc::make_mut(&mut self.stable_context);
         for contract in &mut self.callable_contracts {
             if &contract.local_path == path {
                 contract.summary = summary.clone();
+                if let Some(descriptor) = ordered_descriptor {
+                    stable_context
+                        .ordered_call_descriptors
+                        .insert(contract.target.clone(), descriptor.clone());
+                } else {
+                    stable_context
+                        .ordered_call_descriptors
+                        .remove(&contract.target);
+                }
                 if let super::stable_types::StableFunctionTarget::Imported(origin) =
                     &contract.target
                 {
@@ -587,12 +619,38 @@ impl ModuleMaterialisationCapture {
             .binding_environment
             .imported_call_summaries_by_origin
             .clone();
+        use super::stable_types::StableFunctionTarget;
+        let mut ordered_call_descriptors = FxHashMap::default();
+        ordered_call_descriptors.extend(
+            self.binding_environment
+                .imported_ordered_descriptors
+                .iter()
+                .map(|(origin, descriptor)| {
+                    (
+                        StableFunctionTarget::Imported(origin.clone()),
+                        descriptor.clone(),
+                    )
+                }),
+        );
         if let Some(context) = &self.inherited_stable_context {
+            ordered_call_descriptors.extend(
+                context
+                    .ordered_call_descriptors
+                    .iter()
+                    .map(|(target, descriptor)| (target.clone(), descriptor.clone())),
+            );
             for summary in &context.concrete_call_summaries {
                 bootstrap_summaries.insert(summary.origin.clone(), summary.summary.clone());
             }
         }
         for contract in self.imported_functions_by_local_path.values() {
+            if let Some(descriptor) = &contract.ordered_descriptor
+                && let Some(target) = StableFunctionTarget::capture(&contract.target)
+            {
+                ordered_call_descriptors
+                    .entry(target)
+                    .or_insert_with(|| descriptor.clone());
+            }
             if let SourceFunctionTarget::Imported { origin, .. } = &contract.target {
                 bootstrap_summaries
                     .entry(origin.clone())
@@ -713,6 +771,7 @@ impl ModuleMaterialisationCapture {
             declaration_closure: declaration_closure.into_boxed_slice(),
             evidence: evidence.into_boxed_slice(),
             concrete_call_summaries,
+            ordered_call_descriptors,
             semantic_closure,
             artefacts: artefacts.into_boxed_slice(),
             const_functions,
@@ -737,7 +796,6 @@ impl ModuleMaterialisationCapture {
                 trait_evidence_environment: self.trait_evidence_environment,
                 external_package_registry: self.external_package_registry,
                 style_directives: self.style_directives,
-                build_profile: self.build_profile,
                 template_const_loop_iteration_limit: self.template_const_loop_iteration_limit,
                 const_execution_meter: const_values.execution_meter(),
                 nominal_blueprints: self.nominal_blueprints,
@@ -1259,12 +1317,9 @@ impl ModuleMaterialisationCapture {
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
     ) -> Result<PublicFoldedValue, InfrastructureFailure> {
-        let nominal_origins = MaterialisationNominalOriginResolver {
-            type_environment: &self.type_environment,
-        };
         let generic_parameter_origins = FoldedValueGenericParameterResolver;
         let projection_context = CanonicalTypeProjectionContext::new(
-            &nominal_origins,
+            &self.type_environment,
             &generic_parameter_origins,
             &self.external_package_registry,
         );
@@ -1361,12 +1416,9 @@ impl ModuleMaterialisationCapture {
                 "Retained module constant has no store metadata",
             )
         })?;
-        let nominal_origins = MaterialisationNominalOriginResolver {
-            type_environment: &self.type_environment,
-        };
         let generic_parameter_origins = FoldedValueGenericParameterResolver;
         let projection_context = CanonicalTypeProjectionContext::new(
-            &nominal_origins,
+            &self.type_environment,
             &generic_parameter_origins,
             &self.external_package_registry,
         );
@@ -1968,6 +2020,10 @@ impl ModuleMaterialisationCapture {
                 AstImportedFunctionContract {
                     target,
                     summary: bootstrap_call_summary_from_signature(&resolved.signature),
+                    ordered_descriptor: None,
+                    // This capture-only row freezes `resolved.signature` across domains;
+                    // defining HIR takes its ABI from the declared parameter locals.
+                    function_type_id: None,
                     return_contract: resolved.signature.return_contract.clone(),
                 },
             );
@@ -2320,7 +2376,6 @@ impl ModuleMaterialisationCapture {
             trait_evidence_environment: (*lookups.trait_evidence_environment).clone(),
             external_package_registry: Arc::clone(&lookups.external_package_registry),
             style_directives: lookups.style_directives.clone(),
-            build_profile: lookups.build_profile,
             template_const_loop_iteration_limit,
         }
     }
