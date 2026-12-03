@@ -22,6 +22,7 @@ use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::hir::hir_side_table::HirLocation;
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId, LocalId};
 use crate::compiler_frontend::hir::numeric::{HirNumericOperands, NumericFailureMode};
+use crate::compiler_frontend::hir::patterns::HirPattern;
 use crate::compiler_frontend::hir::statements::{
     HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
 };
@@ -826,11 +827,21 @@ impl<'a> HirValidator<'a> {
             HirTerminator::Match { scrutinee, arms } => {
                 self.validate_expression(*scrutinee, anchor)?;
                 let scrutinee = self.expression_row(*scrutinee)?;
-                let pattern_subject_type_id = self
-                    .type_environment
-                    .option_inner_type(scrutinee.ty)
-                    .unwrap_or(scrutinee.ty);
+                let option_inner_type = self.type_environment.option_inner_type(scrutinee.ty);
+                let pattern_subject_type_id = option_inner_type.unwrap_or(scrutinee.ty);
                 for arm in arms {
+                    if option_inner_type.is_none()
+                        && matches!(
+                            &arm.pattern,
+                            HirPattern::OptionNone
+                                | HirPattern::OptionValue { .. }
+                                | HirPattern::OptionRelational { .. }
+                                | HirPattern::OptionPresent
+                        )
+                    {
+                        return Err(self
+                            .error_with_hir("HIR option pattern requires an optional scrutinee"));
+                    }
                     self.validate_match_arm(block_id, arm, pattern_subject_type_id, anchor)?;
                 }
             }

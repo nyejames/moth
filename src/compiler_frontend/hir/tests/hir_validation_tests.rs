@@ -3468,6 +3468,33 @@ fn validator_rejects_fixed_match_relational_type_different_from_scrutinee() {
 }
 
 #[test]
+fn validator_rejects_option_value_pattern_on_non_option_scrutinee() {
+    let (string_table, mut module, type_environment) = minimal_lowered_hir_module();
+    let u8_type = fixed_type(FixedScalar::U8);
+    inject_fixed_scalar_match_pattern(
+        &mut module,
+        u8_type,
+        u8_type,
+        FixedScalarValue::unsigned(FixedScalar::U8, 2).expect("2 fits in U8"),
+        |value| HirPattern::OptionValue { value },
+    );
+
+    let error = validate_module_for_tests(
+        &module,
+        &string_table,
+        &type_environment,
+        &ExternalPackageRegistry::new(),
+    )
+    .expect_err("an option value pattern requires an option scrutinee");
+    assert_eq!(error.kind, InfrastructureFailureKind::HirTransformation);
+    assert!(
+        error
+            .message
+            .contains("option pattern requires an optional scrutinee")
+    );
+}
+
+#[test]
 fn validator_rejects_option_labelled_fixed_scalar_match_pattern() {
     let (string_table, mut module, mut type_environment) = minimal_lowered_hir_module();
     let u8_type = fixed_type(FixedScalar::U8);

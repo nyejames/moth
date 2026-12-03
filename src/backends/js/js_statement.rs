@@ -1271,12 +1271,17 @@ impl<'hir> JsEmitter<'hir> {
                 format!("({scrutinee_expression}).tag === \"none\"")
             }
             HirPattern::OptionValue { value } => {
-                let value_type = self.hir.expressions.expression(*value).ty;
-                let literal = self.lower_expr(*value)?;
                 let inner_type = self
                     .type_environment
                     .option_inner_type(scrutinee_type)
-                    .unwrap_or(value_type);
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::BackendLowering,
+                            "JS option value pattern requires an optional scrutinee",
+                        )
+                    })?;
+                let value_type = self.hir.expressions.expression(*value).ty;
+                let literal = self.lower_expr(*value)?;
                 let inner_equality = self.lower_typed_equality(
                     format!("({scrutinee_expression}).value"),
                     inner_type,

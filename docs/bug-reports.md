@@ -104,12 +104,12 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: for each emitted function the emitter can scan the public, module-private and generated identity maps. The build boundary supplies stable names for all generated sidecars on supported production paths.
 - Investigate: measure symbol construction on a large module before deciding whether to reuse an existing reverse lookup. Preserve stable generated names across module boundaries and the order of fallback name allocation.
 
-### JS structured lowering omits plain `Relational` patterns and silently falls back on non-option scrutinees
+### JS structured lowering omits plain `Relational` patterns
 
-- Found: 2026-12 audit sweep (AUD-0029 lead). Unverified.
-- Where: the structured-lowering pattern allow-list in `src/backends/js/js_function.rs:724-733`; `lower_match_arm_condition` in `src/backends/js/js_statement.rs:1285-1288`.
-- Observed: `HirPattern::Relational` is supported by `lower_match_arm_condition` but absent from the allow-list, so those matches always take the dispatcher. Separately, an `OptionValue` arm whose scrutinee is not an option type uses `.unwrap_or(value_type)` instead of treating the state as a broken invariant.
-- Investigate: check whether the omission is intentional, and whether HIR validation guarantees an option scrutinee (then use `compiler_bug!`).
+- Found: 2026-12 audit sweep (AUD-0029 lead). Confirmed by source trace with unmeasured performance cost.
+- Where: the structured-lowering pattern allow-list in `src/backends/js/js_function.rs`.
+- Observed: ordinary relational patterns take the dispatcher. Both paths use the same condition lowerer, and the ordinary `match_relational_int` integration case passes.
+- Investigate: measure comparable acyclic numeric matches before changing dispatch strategy. Preserve comparison types, guard ordering and fallthrough.
 
 ### `ExternalWasmLowering` is never constructed
 
