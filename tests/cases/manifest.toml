@@ -25212,3 +25212,17 @@ path = "runtime_call_slot_field_relay_accepted"
 tags = ["integration", "functions", "borrows", "runtime"]
 contract = "language.functions.relay_permission_prerequisite_is_conservatively_kept"
 role = "smoke"
+
+[[case]]
+id = "borrow_direct_aggregate_readonly_child_rejected"
+path = "borrow_direct_aggregate_readonly_child_rejected"
+tags = ["integration", "borrows", "diagnostics"]
+contract = "language.borrows.direct_aggregate_readonly_child_rejected"
+role = "primary"
+
+[[case]]
+id = "borrow_direct_aggregate_copy_and_replace_allowed"
+path = "borrow_direct_aggregate_copy_and_replace_allowed"
+tags = ["integration", "borrows", "runtime"]
+contract = "language.borrows.direct_aggregate_copy_and_replace_allowed"
+role = "primary"
