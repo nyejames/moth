@@ -336,8 +336,9 @@ AUD-0041-F01.
 
 ### AUD-0041-F08: Empty entry-path defaulting is copied at three `check_if_valid_path` callers
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
+- Resolution: Check, Boracle and frontend benchmarking share the blank-path default at the path-validation boundary. Dev resolves its working directory before canonicalisation. The filesystem validator reports missing paths using the supplied nonblank spelling.
 - Verification: confirmed (2026-12, independent verifier) - the identical empty-path defaulting sits at `check.rs:270-272`, `boracle.rs:70` and `benchmarking/frontend.rs:631`, while `build_project` and the dev server diverge.
 
 #### Evidence

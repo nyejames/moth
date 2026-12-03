@@ -12,7 +12,7 @@ use crate::build_system::build::{
 use crate::build_system::create_project_modules::{
     FrontendCompilationMode, compile_project_frontend_with_inputs,
 };
-use crate::build_system::path_validation::check_if_valid_path;
+use crate::build_system::path_validation::{check_if_valid_path, normalize_entry_path};
 use crate::capture_command_duration;
 use crate::command_timing_scope;
 use crate::compiler_frontend::build_config::BuildConfigInputSet;
@@ -265,10 +265,6 @@ fn execute_check_messages_with_record_limit(
             warning_owner
         },
     )
-}
-
-fn normalize_entry_path(path: &str) -> &str {
-    if path.trim().is_empty() { "." } else { path }
 }
 
 #[cfg(test)]

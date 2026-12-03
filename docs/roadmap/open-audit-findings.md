@@ -184,8 +184,6 @@ None.
   - `Redundancy` | `build.project_config`
 - [AUD-0041-F07: Execution owner maps are discarded after assembly and rebuilt for native requirements](./audits/open_audits/AUD-0041-build-project-config-redundancy.md#aud-0041-f07-execution-owner-maps-are-discarded-after-assembly-and-rebuilt-for-native-requirements)
   - `Redundancy` | `build.project_config`
-- [AUD-0041-F08: Empty entry-path defaulting is copied at three `check_if_valid_path` callers](./audits/open_audits/AUD-0041-build-project-config-redundancy.md#aud-0041-f08-empty-entry-path-defaulting-is-copied-at-three-check_if_valid_path-callers)
-  - `Redundancy` | `build.project_config`
 
 - [AUD-0042-F01: `build.rs` combines link assembly with command orchestration in one 2351-line file](./audits/open_audits/AUD-0042-build-project-config-style.md#aud-0042-f01-buildrs-combines-link-assembly-with-command-orchestration-in-one-2351-line-file)
   - `Style` | `build.project_config`

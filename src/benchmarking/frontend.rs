@@ -18,7 +18,7 @@ use crate::build_system::create_project_modules::compiled_boundary::FrozenRender
 use crate::build_system::create_project_modules::{
     FrontendCompilationMode, compile_project_frontend_with_inputs,
 };
-use crate::build_system::path_validation::check_if_valid_path;
+use crate::build_system::path_validation::{check_if_valid_path, normalize_entry_path};
 use crate::compiler_frontend::build_config::{
     BuildCommandLocation, BuildConfigInputEntry, BuildConfigInputSet, BuildConfigInputValue,
     BuildConfigValueLocation, BuildInputName, PrimitiveBuildValue,
@@ -628,9 +628,7 @@ fn run_frontend_benchmark_with_configured_warning_owner(
             ),
         )
     })?;
-    let normalized = if path.trim().is_empty() { "." } else { path };
-
-    let valid_path = match check_if_valid_path(normalized) {
+    let valid_path = match check_if_valid_path(normalize_entry_path(path)) {
         Ok(path) => path,
         Err(error) => {
             let messages: CompilationResult<()> = Err(error.into());
