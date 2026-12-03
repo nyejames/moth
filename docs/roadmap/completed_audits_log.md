@@ -8,6 +8,7 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 ## Closed reports
 
+- [AUD-0050: Source database comments](./audits/closed_audits/AUD-0050-source-database-comments.md)
 - [AUD-0032: JS runtime helper comments](./audits/closed_audits/AUD-0032-js-runtime-comments.md)
 - [AUD-0040: Dev server comments](./audits/closed_audits/AUD-0040-dev-server-comments.md)
 - [AUD-0056: Public interface projection comments](./audits/closed_audits/AUD-0056-public-interface-comments.md)
@@ -42,6 +43,8 @@ Historical formal audit resolutions and the index of reports with no outstanding
 - [AUD-0023: Numeric proof side-table performance](./audits/closed_audits/AUD-0023-numeric-proofs-performance.md)
 
 ## Resolution records
+
+- AUD-0050 F01–F09 closed after source, span, line-index and frozen-context comment corrections. Independent review covered ownership and bounds. Scoped formatting and exact noncomment comparison passed.
 
 - AUD-0032 closed after correction of helper placement, prelude initialisation, console display, fast integer multiplication and binary-float negation comments. Independent source review and a line comparison confirmed that this checkpoint changes Rust comments only.
 - AUD-0040 closed after six comment corrections covering watch filtering, module ownership, serial publication, snapshot routing, attempt and artifact generations and rebuild caps. Independent source verification confirmed the operational contracts and comment-only changes. The original rejection of F07 stands.

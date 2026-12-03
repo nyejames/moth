@@ -7,11 +7,11 @@ use std::ops::Range;
 
 /// Borrowed line and column conversion over retained source text.
 ///
-/// The line-start slice inherits the 1C1 table shape: a non-empty snapshot starts with `0`,
-/// every later entry is the byte immediately after a tokenizer line break, a final terminator
-/// does not start a phantom line, and an empty snapshot has no entries. The line-break set is
-/// the tokenizer's `newline_handling.rs` policy: `\n`, `\r\n` and a bare `\r`. This intentionally
-/// differs from `str::lines()`, which splits on `\n` and leaves a bare `\r` in authored text.
+/// The line-start table begins at byte `0` in a non-empty snapshot. Each later entry names the
+/// byte after a tokenizer line break that starts a line. A final terminator creates no phantom
+/// line, and an empty snapshot has no entries. The tokenizer's `newline_handling.rs` counts
+/// `\n`, `\r\n` and a bare `\r` as line breaks. In contrast, `str::lines()` splits on `\n` and keeps
+/// a bare `\r` in authored text.
 /// This module decides how those exact byte ranges become source-facing positions. A line's
 /// visible text strips one trailing `\r\n`, lone `\n` or lone `\r`.
 ///

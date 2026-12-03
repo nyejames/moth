@@ -55,7 +55,7 @@ Context read to verify comment claims, not audited:
 
 ### AUD-0050-F01: Two doc comments are attached to the wrong items
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - the late-bound-owner paragraph sits on FrozenSitePathDisplay (frozen_identity.rs:31-44) while FrozenIdentityHandle (46-57) has no type doc, and the compilation-root paragraph opens the SourceDatabaseBuilder doc (database.rs:1028-1030) instead of documenting compilation_root_slot; the tokenizer never names FrozenIdentityHandle.
 
@@ -117,7 +117,7 @@ None.
 
 ### AUD-0050-F02: `SourceId` docs call its slot index a "source-record" index
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - id.rs:1, 8, 33, 43 and 50 call the slot index a source-record index although record.rs:1-5 and database.rs:46-48 separate slots (addressed by SourceId) from the dense loaded-record array.
 
@@ -178,7 +178,7 @@ None.
 
 ### AUD-0050-F03: Frozen-identity docs name the test-only `from_parts` as the production root freeze
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - from_parts is cfg(test) (frozen_identity.rs:176-177), yet the module doc (8-18) and from_shared_strings doc (186-190) name it as the creator of the shared allocation; production contexts come only from freeze.rs:56-60 through from_shared_strings and from_frozen_sources.
 
@@ -237,7 +237,7 @@ None.
 
 ### AUD-0050-F04: `source/mod.rs` omits two submodules and contradicts `line_index` ownership
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - the mod.rs map omits registration and frozen_identity, and mod.rs:14 denies line/column policy that line_index.rs:10-25 and mod.rs:24 assign to this module.
 
@@ -299,7 +299,7 @@ None.
 
 ### AUD-0050-F05: The cold load-failure rationale states a stale payload width
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - record.rs:82 says a read failure is 192 bytes wide, but the stored payload is InfrastructureFailure (database.rs:56), asserted at most 56 bytes at compiler_errors.rs:215.
 
@@ -348,7 +348,7 @@ None.
 
 ### AUD-0050-F06: Span docs present resolver qualification as the global-span contract, but only test code qualifies resolvers
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed with correction - SourceSpan::resolve_with is the only resolver-taking global span operation and is test-only, resolver_for is cfg(test), no production caller of ExtendedSpanResolver::for_source exists and production goes through byte_range; the mod.rs:12-13 citation was removed because LocalSpan::resolve_with is used by production producers, so that sentence is accurate.
 
@@ -411,7 +411,7 @@ None.
 
 ### AUD-0050-F07: `LineIndex` doc cites an undefined "1C1 table shape"
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed with correction - line_index.rs:10 still cites '1C1'; the evidence now notes the one other occurrence in benchmarks/frontend-optimization-results.md, which records 1C1 as a landed slice of a retired plan and so supports the finding.
 
@@ -455,7 +455,7 @@ None.
 
 ### AUD-0050-F08: `logical_path_in_fork` doc opens with an ungrammatical sentence
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - database.rs:440-441 merges two clauses ('while discovery is assembling the closure is complete'), losing the lifetime condition that explains why the path is re-interned by components.
 
@@ -501,7 +501,7 @@ None.
 
 ### AUD-0050-F09: Dense-index `expect` calls state their assumption without the bound that proves it
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Comments`
 - Verification: confirmed (2026-12, independent verifier) - record.rs:46-50 and 66-70 expect on u32 conversion with messages that restate the assumption but not the SourceId::try_from_index slot bound (database.rs:867-869) that proves authored input cannot reach them, as style-guide 'No user-input panics' requires.
 
@@ -603,3 +603,13 @@ None.
 - Scope: re-opened every cited comment and the code it describes in `source/mod.rs`, `id.rs`, `record.rs`, `database.rs`, `span.rs`, `line_index.rs` and `frozen_identity.rs`, plus `compiler_messages/compiler_errors.rs:215` and `compiler_messages/diagnostics/freeze.rs:50-65`. Re-ran whole-repo searches for `from_parts`, `from_shared_strings`, `for_source`, `resolver_for`, `.resolve_with(`, `FrozenIdentityHandle` in the tokenizer and `1C1` (including `benchmarks/` and git history).
 - Result: 7 confirmed (F01, F02, F03, F04, F05, F08, F09), 2 confirmed with correction (F06, F07), 0 rejected.
 - Limitation: static verification only. No builds or rustdoc generation were run.
+
+## Resolution 2026-12-03
+
+F01–F09 are closed. The seven Rust files now document the reserved compilation
+root, slot identity, shared frozen contexts, line and span ownership, the boxed
+failure carrier, path-fork exhaustion and the bounds used by dense indexes.
+The test-only resolver guidance still describes that helper's required input.
+An independent source audit and Rust QA checked the wording. Comparison after
+excluding comment lines found identical Rust code, and scoped formatting and
+whitespace checks passed.

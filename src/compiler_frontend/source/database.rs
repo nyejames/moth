@@ -437,10 +437,10 @@ impl SourceDatabase {
 
     /// Re-intern a registered source's logical path into a caller-owned path fork.
     ///
-    /// Source registration owns its own append-only table while discovery is assembling the
-    /// closure is complete. Tokenization and header preparation may use a different fork, so the
-    /// numeric source path must be walked by components rather than copied as a foreign
-    /// `PathId`. Fork-table exhaustion is the same authored capacity rejection as registration.
+    /// Registration appends to its own path table until discovery has assembled the source
+    /// closure. Tokenization and header preparation may use a different fork, so re-interning
+    /// walks the path components to obtain an identity in that fork. Fork-table exhaustion has
+    /// the same authored capacity diagnostic as registration.
     pub(crate) fn logical_path_in_fork(
         &self,
         source: SourceId,
@@ -1025,9 +1025,6 @@ fn compilation_root_slot() -> SourceSlot {
     }
 }
 
-/// The reserved compilation-root slot keeps no snapshot and never loads. Its database-backed
-/// span resolution accepts only the exact empty range `[0, 0)` and is owned by the span module.
-///
 /// Exclusive source ownership until all preparation and semantic producers have finished.
 ///
 /// Span states use the database's private dense loaded-record index. Registration-only slots
