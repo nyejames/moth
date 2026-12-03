@@ -244,8 +244,6 @@ None.
   - `Redundancy` | `frontend.compiler_messages.core`
 - [AUD-0045-F03: Root-domain failure capture is rebuilt at six call sites, four with an unreachable error branch](./audits/open_audits/AUD-0045-compiler-messages-core-redundancy.md#aud-0045-f03-root-domain-failure-capture-is-rebuilt-at-six-call-sites-four-with-an-unreachable-error-branch)
   - `Redundancy` | `frontend.compiler_messages.core`
-- [AUD-0045-F04: Primary-label handling duplicates every secondary-label walk](./audits/open_audits/AUD-0045-compiler-messages-core-redundancy.md#aud-0045-f04-primary-label-handling-duplicates-every-secondary-label-walk)
-  - `Redundancy` | `frontend.compiler_messages.core`
 - [AUD-0045-F05: `StoredPlace` mirrors `DiagnosticPlace` and every reader converts it back](./audits/open_audits/AUD-0045-compiler-messages-core-redundancy.md#aud-0045-f05-storedplace-mirrors-diagnosticplace-and-every-reader-converts-it-back)
   - `Redundancy` | `frontend.compiler_messages.core`
 - [AUD-0045-F06: Two private forwarders add a navigation step without a boundary](./audits/open_audits/AUD-0045-compiler-messages-core-redundancy.md#aud-0045-f06-two-private-forwarders-add-a-navigation-step-without-a-boundary)

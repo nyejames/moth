@@ -593,10 +593,9 @@ impl DiagnosticDraft {
         }
 
         let mut label_updates = Vec::new();
-        let mut primary_label_update = None;
         let mut substitution_updates = Vec::new();
         if let Some(extra) = self.extra.as_deref() {
-            for (index, label) in extra.labels.iter().enumerate() {
+            for (index, label) in extra.label_drafts().enumerate() {
                 if label.pending_types == 0 {
                     continue;
                 }
@@ -607,17 +606,6 @@ impl DiagnosticDraft {
                     }
                 }
                 label_updates.push((index, data));
-            }
-            if let Some(label) = &extra.primary_label
-                && label.pending_types != 0
-            {
-                let mut data = label.data;
-                for (slot, word) in data.iter_mut().enumerate() {
-                    if is_marked(label.pending_types, slot) {
-                        *word = captured_word(rewrite, *word)?;
-                    }
-                }
-                primary_label_update = Some(data);
             }
             for (index, entry) in extra.substitutions.iter().enumerate() {
                 if let DraftType::Pending(word) = entry.concrete {
@@ -630,18 +618,13 @@ impl DiagnosticDraft {
         self.core.facts = facts;
         self.core.pending_facts = 0;
         if let Some(extra) = self.extra.as_deref_mut() {
-            for (index, data) in label_updates {
-                let label = &mut extra.labels[index];
-                label.data = data;
-                label.pending_types = 0;
-            }
-            if let Some(data) = primary_label_update {
-                let label = extra
-                    .primary_label
-                    .as_mut()
-                    .expect("a primary label update names the captured label");
-                label.data = data;
-                label.pending_types = 0;
+            let mut updates = label_updates.into_iter().peekable();
+            for (index, label) in extra.label_drafts_mut().enumerate() {
+                if updates.peek().is_some_and(|(updated, _)| *updated == index) {
+                    let (_, data) = updates.next().expect("the update was just checked");
+                    label.data = data;
+                    label.pending_types = 0;
+                }
             }
             for (index, word) in substitution_updates {
                 extra.substitutions[index].concrete = DraftType::Captured(word);
@@ -663,14 +646,7 @@ impl DiagnosticDraft {
         );
         if let Some(extra) = self.extra.as_deref() {
             assert!(
-                extra.labels.iter().all(|label| label.pending_types == 0),
-                "type-display rebasing needs `capture_types` to run first"
-            );
-            assert!(
-                extra
-                    .primary_label
-                    .as_ref()
-                    .is_none_or(|label| label.pending_types == 0),
+                extra.label_drafts().all(|label| label.pending_types == 0),
                 "type-display rebasing needs `capture_types` to run first"
             );
             assert!(
@@ -689,14 +665,7 @@ impl DiagnosticDraft {
         }
 
         if let Some(extra) = self.extra.as_deref() {
-            for label in &extra.labels {
-                for (slot, &word) in label.data.iter().enumerate() {
-                    if is_marked(label.type_words, slot) {
-                        rebased_type_word(word, base)?;
-                    }
-                }
-            }
-            if let Some(label) = &extra.primary_label {
+            for label in extra.label_drafts() {
                 for (slot, &word) in label.data.iter().enumerate() {
                     if is_marked(label.type_words, slot) {
                         rebased_type_word(word, base)?;
@@ -722,15 +691,7 @@ impl DiagnosticDraft {
         }
 
         if let Some(extra) = self.extra.as_deref_mut() {
-            for label in &mut extra.labels {
-                for (slot, word) in label.data.iter_mut().enumerate() {
-                    if is_marked(label.type_words, slot) {
-                        *word = rebased_type_word(*word, base)
-                            .expect("type-display rebase preflight checked every label");
-                    }
-                }
-            }
-            if let Some(label) = &mut extra.primary_label {
+            for label in extra.label_drafts_mut() {
                 for (slot, word) in label.data.iter_mut().enumerate() {
                     if is_marked(label.type_words, slot) {
                         *word = rebased_type_word(*word, base)

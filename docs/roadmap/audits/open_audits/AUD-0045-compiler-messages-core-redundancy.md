@@ -173,9 +173,10 @@ AUD-0041 (build-config redundancy) records the caller-side view; this finding is
 
 ### AUD-0045-F04: Primary-label handling duplicates every secondary-label walk
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - every cited walk (capture_types, three rebase passes, assert_captured, assert_label_roles, plan, write, remap_ids) repeats its secondary-label body for primary_label, and only families/constraints.rs and families/templates.rs use a primary label.
+- Resolution: draft capture, rebasing, remapping, role checks and capacity planning share secondary-first label traversal. Compaction shares the payload write and retains separate primary and secondary storage in primary-first order. The focused mixed-label test verifies transactional failure and stored payload order. All 201 focused diagnostic tests passed.
 
 #### Evidence
 
