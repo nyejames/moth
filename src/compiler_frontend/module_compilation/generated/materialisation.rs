@@ -10,8 +10,17 @@
 use crate::compiler_frontend::CompilerFrontend;
 use crate::compiler_frontend::analysis::numeric_proofs::NumericProofs;
 use crate::compiler_frontend::ast::AstBuildResult;
+use crate::compiler_frontend::ast::ast_nodes::AstFunctionIdentity;
+use crate::compiler_frontend::ast::authored_failure_validation::{
+    AuthoredFailureCallee, AuthoredFailureValidation,
+};
+use crate::compiler_frontend::ast::expressions::failure_classification::AuthoredFailureEquation;
 use crate::compiler_frontend::ast::generic_functions::{
-    MaterialisedGenericAst, ModuleMaterialisationInput, ModuleMaterialisationPreparation,
+    GenericFunctionInstantiationRequest, ModuleMaterialisationCapture,
+};
+use crate::compiler_frontend::ast::generic_functions::{
+    GenericMaterialisationPurpose, MaterialisedGenericAst, MaterialisedGenericBody,
+    ModuleMaterialisationInput, ModuleMaterialisationPreparation,
     recursive_generic_function_instantiation,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -36,6 +45,7 @@ use crate::compiler_frontend::module_compilation::generated::never_proofs::Gener
 use crate::compiler_frontend::module_compilation::generated::provider_materialisations::{
     DeclaringMaterialisation, declaring_materialisation,
 };
+use crate::compiler_frontend::module_compilation::generated::requests::canonicalize_generated_request;
 use crate::compiler_frontend::module_compilation::generated::requests::install_generated_request_contracts;
 use crate::compiler_frontend::module_compilation::generated::transaction::{
     GeneratedFunctionTransaction, GeneratedRequestEntry, GeneratedRequestFacts, GeneratedRequestId,
@@ -45,29 +55,222 @@ use crate::compiler_frontend::module_metadata::HirLoweringResult;
 use crate::compiler_frontend::semantic_identity::{
     GeneratedDeclarationIdentity, GeneratedFunctionIdentity,
 };
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 
+use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
+use crate::compiler_frontend::symbols::path_interner::PathId;
+use rustc_hash::FxHashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 /// The identity and call-site span one generated request needs while materialising.
-struct MaterialisingRequest {
-    identity: GeneratedFunctionIdentity,
-    display_name: String,
-    call_span: Option<SourceSpan>,
+pub(super) struct MaterialisingRequest {
+    pub(super) identity: GeneratedFunctionIdentity,
+    pub(super) display_name: String,
+    pub(super) call_span: Option<SourceSpan>,
     #[cfg(feature = "timers")]
-    timing_context: Option<crate::timing::TimingContext>,
+    pub(super) timing_context: Option<crate::timing::TimingContext>,
 }
+
+pub(super) enum GeneratedFailureCallee {
+    Bound {
+        target: SourceFunctionTarget,
+        imported_escape: Option<bool>,
+    },
+    Generated {
+        identity: GeneratedFunctionIdentity,
+        #[cfg(test)]
+        sites: Vec<Option<SourceSpan>>,
+    },
+    Unavailable,
+}
+
+pub(super) struct GeneratedFailureValidation {
+    pub(super) instance_path: PathId,
+    pub(super) equation: AuthoredFailureEquation,
+    pub(super) callees: FxHashMap<PathId, GeneratedFailureCallee>,
+    pub(super) requester: Option<ModuleMaterialisationPreparation>,
+    pub(super) source_owner: FrozenIdentityHandle,
+}
+
+/// Detached authored facts from every sidecar produced by the existing transaction.
+///
+/// Both executable and assertion-validation requests materialise source owners. Pure failure
+/// demands use the separate detacher and contribute equations without adding source owners here.
+pub(in crate::compiler_frontend::module_compilation) struct SelectedGeneratedFailureFacts {
+    entries: FxHashMap<Rc<GeneratedFunctionIdentity>, GeneratedFailureValidation>,
+}
+
+impl SelectedGeneratedFailureFacts {
+    pub(in crate::compiler_frontend::module_compilation) fn new() -> Self {
+        Self {
+            entries: FxHashMap::default(),
+        }
+    }
+
+    pub(super) fn into_obligations_and_memo(
+        self,
+    ) -> (
+        Vec<Rc<GeneratedFunctionIdentity>>,
+        FxHashMap<Rc<GeneratedFunctionIdentity>, GeneratedFailureValidation>,
+    ) {
+        let obligations = self
+            .entries
+            .iter()
+            .filter(|(_, facts)| {
+                !facts.equation.inactive_catches.is_empty()
+                    || !facts.equation.inactive_assertions.is_empty()
+            })
+            .map(|(identity, _)| Rc::clone(identity))
+            .collect();
+        (obligations, self.entries)
+    }
+}
+
+/// Resolve every occurrence of a failure-demand path to the same concrete identity.
+pub(super) fn canonicalize_failure_requests(
+    rows: &[GenericFunctionInstantiationRequest],
+    capture: &ModuleMaterialisationCapture,
+) -> Result<GeneratedFunctionIdentity, InfrastructureFailure> {
+    let (first, remaining) = rows.split_first().ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::GenericMaterialisation,
+            "Generated failure demand has no checked request occurrence",
+        )
+    })?;
+    let canonical_identity = |request| {
+        canonicalize_generated_request(
+            request,
+            capture,
+            capture.generic_function_templates(),
+            &capture.external_package_registry,
+        )
+        .map(|(identity, _)| identity)
+    };
+    let identity = canonical_identity(first)?;
+    for row in remaining {
+        if canonical_identity(row)? != identity {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::GenericMaterialisation,
+                "Generated failure demand maps one local path to different concrete identities",
+            ));
+        }
+    }
+    Ok(identity)
+}
+
+/// Detach a concrete failure equation without entering the executable transaction.
+pub(super) fn materialise_generated_failure_validation(
+    context: &ModuleCompilationContext<'_>,
+    request: &MaterialisingRequest,
+    requester_context: &ModuleMaterialisationPreparation,
+    compiler: &mut CompilerFrontend<'_>,
+) -> Result<GeneratedFailureValidation, PreparedFailure> {
+    let (_, materialised) = materialise_declaring_ast(
+        context,
+        request,
+        requester_context,
+        compiler,
+        GenericMaterialisationPurpose::FailureValidation,
+    )?;
+    let MaterialisedGenericBody::FailureValidation {
+        validation,
+        requester: capture,
+        instance_path,
+        source_owner,
+    } = materialised
+    else {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::GenericMaterialisation,
+            "Generated failure demand returned an executable AST",
+        )
+        .into());
+    };
+    let mut facts = detach_generated_failure_validation(
+        validation,
+        instance_path,
+        source_owner,
+        capture.as_ref().map(|capture| capture.builder.context()),
+    )?;
+    if let Some(capture) = capture {
+        facts.requester = Some(capture.builder.finish_preparation(
+            &capture.constants,
+            &capture.resources.borrow(),
+            &compiler.path_fork,
+        )?);
+    }
+    Ok(facts)
+}
+
+/// Canonicalise the typed failures of an original generated body before its capture is released.
+fn detach_generated_failure_validation(
+    mut validation: AuthoredFailureValidation,
+    instance_path: PathId,
+    source_owner: FrozenIdentityHandle,
+    capture: Option<&ModuleMaterialisationCapture>,
+) -> Result<GeneratedFailureValidation, InfrastructureFailure> {
+    let equation = validation
+        .equations
+        .remove(&AstFunctionIdentity::Authored(instance_path))
+        .ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::GenericMaterialisation,
+                "Generated failure demand omitted its root equation",
+            )
+        })?;
+    let mut callees = FxHashMap::default();
+    // Consume local paths in order so a malformed binding cannot pick a randomized error.
+    let mut bindings = validation.callees.into_iter().collect::<Vec<_>>();
+    bindings.sort_unstable_by_key(|(path, _)| *path);
+    for (path, callee) in bindings {
+        let callee = match callee {
+            AuthoredFailureCallee::Bound {
+                target,
+                imported_escape,
+            } => GeneratedFailureCallee::Bound {
+                target,
+                imported_escape,
+            },
+            AuthoredFailureCallee::Generated(rows) => {
+                let capture = capture.ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::GenericMaterialisation,
+                        "Generated failure demand dropped its nested requester capture",
+                    )
+                })?;
+                GeneratedFailureCallee::Generated {
+                    identity: canonicalize_failure_requests(&rows, capture)?,
+                    #[cfg(test)]
+                    sites: rows.into_iter().map(|row| row.call_span).collect(),
+                }
+            }
+            AuthoredFailureCallee::Unavailable => GeneratedFailureCallee::Unavailable,
+        };
+        callees.insert(path, callee);
+    }
+    Ok(GeneratedFailureValidation {
+        instance_path,
+        equation,
+        callees,
+        requester: None,
+        source_owner,
+    })
+}
+
+#[cfg(test)]
+#[path = "tests/materialisation_tests.rs"]
+mod tests;
 
 /// Materialise every request this module emitted from its own AST.
 ///
 /// `never_proofs` already holds the requester's translated exact-target Never nodes and receives
 /// each completed sidecar's nodes in materialisation order. The caller checks the accumulated
-/// graph once every request has completed.
+/// graph once every request has completed. The separate failure collector retains authored
+/// equations from those bodies before HIR consumes their ASTs.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the root driver keeps the module context, request list, transaction, requester preparation, Never proof accumulator, frontend, entry path and the timers-only context separate; the timers parameter pushes feature builds over clippy's threshold"
+    reason = "the root driver keeps the executable transaction, authored failure facts and Never proof accumulator separate from the compiler and requester context"
 )]
 pub(in crate::compiler_frontend::module_compilation) fn materialise_generated_request_roots<
     'build,
@@ -75,6 +278,7 @@ pub(in crate::compiler_frontend::module_compilation) fn materialise_generated_re
     context: &ModuleCompilationContext<'build>,
     request_ids: &[GeneratedRequestId],
     transaction: &mut GeneratedFunctionTransaction<'_>,
+    selected_failure_facts: &mut SelectedGeneratedFailureFacts,
     requester_context: &ModuleMaterialisationPreparation,
     never_proofs: &mut GeneratedNeverProofs,
     compiler: &mut CompilerFrontend<'_>,
@@ -94,6 +298,7 @@ pub(in crate::compiler_frontend::module_compilation) fn materialise_generated_re
                 timing_context,
             },
             transaction,
+            selected_failure_facts,
             requester_context,
             never_proofs,
             compiler,
@@ -104,13 +309,14 @@ pub(in crate::compiler_frontend::module_compilation) fn materialise_generated_re
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "one generated request keeps its module context, identity, transaction, requester preparation, Never proof accumulator, frontend and entry path separate"
+    reason = "one generated request carries the executable transaction, authored failure facts and Never proof accumulator independently"
 )]
 fn materialise_generated_request<'build>(
     context: &ModuleCompilationContext<'build>,
     request_id: GeneratedRequestId,
     request: &MaterialisingRequest,
     transaction: &mut GeneratedFunctionTransaction<'_>,
+    selected_failure_facts: &mut SelectedGeneratedFailureFacts,
     requester_context: &ModuleMaterialisationPreparation,
     never_proofs: &mut GeneratedNeverProofs,
     compiler: &mut CompilerFrontend<'_>,
@@ -139,127 +345,21 @@ fn materialise_generated_request<'build>(
         }
         GeneratedRequestEntry::Materialise => {}
     }
-    let declaring_context = declaring_materialisation(
-        context.provider_materialisations,
-        request.identity.declaration(),
+    let (declaring_source_identity_handle, materialised) = materialise_declaring_ast(
+        context,
+        request,
         requester_context,
-    )
-    .ok_or_else(|| {
-        PreparedFailure::from(InfrastructureFailure::internal(CompilerStage::ProjectBuildAssembly, format!(
-            "Generated request for '{}' has no completed declaring-module materialisation context",
-            request.identity.declaration().defining_name()
-        )))
-    })?;
-    let (declaring_source_identity_handle, materialised) = match &declaring_context {
-        DeclaringMaterialisation::Prepared(prepared) => {
-            let (declaring_context, _) = prepared
-                .declaring_context_for_identity(request.identity.declaration())
-                .ok_or_else(|| {
-                    PreparedFailure::from(InfrastructureFailure::internal(
-                        CompilerStage::ProjectBuildAssembly,
-                        "Prepared generic request lost its selected declaring context",
-                    ))
-                })?;
-            let declaring_source_identity_handle = declaring_context.frozen_identity_handle();
-            let materialised = prepared.materialise_ast(
-                &request.identity,
-                requester_context,
-                request.call_span,
-                &mut compiler.string_table,
-                &mut compiler.path_fork,
-                context.provider_materialisations,
-                #[cfg(feature = "timers")]
-                request.timing_context,
-            )?;
-            (declaring_source_identity_handle, materialised)
-        }
-        DeclaringMaterialisation::Published {
-            context: declaring_context,
-            template_index,
-            rebase_required,
-        } => {
-            let declaring_source_identity_handle = declaring_context.frozen_identity_handle();
-            let retained_identity_tables = declaring_context
-                .retained_identity_tables()
-                .map_err(PreparedFailure::from)?;
-            // A same-boundary provider may have been published after this requester's preparation
-            // fork was created. Its paths are then in the live boundary domain, but its retained
-            // context deliberately has no growing table snapshot. Rebase from the boundary pair
-            // for this request; only a completed package retains its own foreign pair.
-            let boundary_rebase_available = retained_identity_tables.is_none()
-                && context.global_path_table.is_some()
-                && context.global_string_table.is_some();
-            let materialised = if *rebase_required || boundary_rebase_available {
-                let rebased_context = if let Some((path_table, source_strings)) =
-                    retained_identity_tables
-                {
-                    declaring_context.rebased_for_requester_with(
-                        path_table,
-                        source_strings,
-                        &mut compiler.path_fork,
-                        &mut compiler.string_table,
-                    )
-                } else if let (Some(path_table), Some(source_strings)) =
-                    (context.global_path_table, context.global_string_table)
-                {
-                    declaring_context.rebased_for_requester_with(
-                        path_table,
-                        source_strings,
-                        &mut compiler.path_fork,
-                        &mut compiler.string_table,
-                    )
-                } else {
-                    declaring_context
-                        .rebased_for_requester(&mut compiler.path_fork, &mut compiler.string_table)
-                }
-                .map_err(PreparedFailure::from)?;
-                rebased_context.materialise_ast_at(
-                    *template_index,
-                    ModuleMaterialisationInput {
-                        identity: &request.identity,
-                        requester_context,
-                        requester_call_span: request.call_span,
-                        string_table: &mut compiler.string_table,
-                        path_fork: &mut compiler.path_fork,
-                        external_package_registry: &context.external_packages,
-                        style_directives: context.style_directives,
-                        provider_materialisations: context.provider_materialisations,
-                        template_const_loop_iteration_limit: context
-                            .options
-                            .template_const_loop_iteration_limit,
-                        #[cfg(feature = "timers")]
-                        timing_context: request.timing_context,
-                    },
-                )
-            } else {
-                declaring_context.materialise_ast_at(
-                    *template_index,
-                    ModuleMaterialisationInput {
-                        identity: &request.identity,
-                        requester_context,
-                        requester_call_span: request.call_span,
-                        string_table: &mut compiler.string_table,
-                        path_fork: &mut compiler.path_fork,
-                        external_package_registry: &context.external_packages,
-                        style_directives: context.style_directives,
-                        provider_materialisations: context.provider_materialisations,
-                        template_const_loop_iteration_limit: context
-                            .options
-                            .template_const_loop_iteration_limit,
-                        #[cfg(feature = "timers")]
-                        timing_context: request.timing_context,
-                    },
-                )
-            }?;
-            (declaring_source_identity_handle, materialised)
-        }
-    };
+        compiler,
+        GenericMaterialisationPurpose::Executable,
+    )?;
     let MaterialisedGenericAst {
         build_result,
         instance_path,
-    } = materialised;
+        source_owner,
+    } = materialised.into_executable();
     let AstBuildResult {
         ast: mut generated_ast,
+        authored_failure_validation,
         materialisation_context: generated_context_builder,
         deferred_generic_requests: nested_requests,
         assertion_validation_generic_requests: nested_validation_requests,
@@ -273,6 +373,24 @@ fn materialise_generated_request<'build>(
             "generated AST finalization did not retain its sidecar resource table",
         ))
     })?;
+    let authored_failure_validation = authored_failure_validation.ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::GenericMaterialisation,
+            "Selected generated AST has no authored failure equation",
+        )
+    })?;
+    let mut failure_validation = detach_generated_failure_validation(
+        authored_failure_validation,
+        instance_path,
+        source_owner,
+        generated_context_builder
+            .as_ref()
+            .map(|builder| builder.context()),
+    )?;
+    let needs_failure_requester = failure_validation
+        .callees
+        .values()
+        .any(|callee| matches!(callee, GeneratedFailureCallee::Generated { .. }));
     // Nested executable requests and inert assertion validation both need their declaring
     // preparation until concrete summaries converge. Only executable reachability publishes
     // their completed sidecars.
@@ -365,14 +483,17 @@ fn materialise_generated_request<'build>(
                         timing_context: request.timing_context,
                     },
                     transaction,
+                    selected_failure_facts,
                     &generated_context,
                     never_proofs,
                     &mut generated_compiler,
                 )?;
             }
-            // Nested materialisation consumes only detached facts. Release its requester services
-            // before lowering takes sole ownership of the sidecar resources.
-            drop(generated_context);
+            // Preparation holds only detached data. Keep it for later failure demands when
+            // needed, after executable recursion finishes borrowing the same owner.
+            if needs_failure_requester {
+                failure_validation.requester = Some(generated_context);
+            }
         }
         let mut generated_warnings =
             DiagnosticBag::from_diagnostics(std::mem::take(&mut generated_ast.warnings));
@@ -492,6 +613,10 @@ fn materialise_generated_request<'build>(
     compiler.path_fork = requester_path_fork;
     let (generated_module, generated_warnings) = lowered?;
 
+    selected_failure_facts
+        .entries
+        .insert(Rc::new(request.identity.clone()), failure_validation);
+
     // The boundary install tail replaces each sidecar placeholder with the one final path table
     // after all publications, so successful materialisation does not snapshot the growing table.
     let summary = generated_root_summary(&request.identity, &generated_module).clone();
@@ -503,4 +628,132 @@ fn materialise_generated_request<'build>(
         generated_warnings,
     );
     Ok(())
+}
+
+/// Open the selected declaring body in the requester's live identity domain.
+fn materialise_declaring_ast(
+    context: &ModuleCompilationContext<'_>,
+    request: &MaterialisingRequest,
+    requester_context: &ModuleMaterialisationPreparation,
+    compiler: &mut CompilerFrontend<'_>,
+    purpose: GenericMaterialisationPurpose,
+) -> Result<(FrozenIdentityHandle, MaterialisedGenericBody), PreparedFailure> {
+    let declaring_context = declaring_materialisation(
+        context.provider_materialisations,
+        request.identity.declaration(),
+        requester_context,
+    )
+    .ok_or_else(|| {
+        PreparedFailure::from(InfrastructureFailure::internal(CompilerStage::ProjectBuildAssembly, format!(
+            "Generated request for '{}' has no completed declaring-module materialisation context",
+            request.identity.declaration().defining_name()
+        )))
+    })?;
+    match &declaring_context {
+        DeclaringMaterialisation::Prepared(prepared) => {
+            let (declaring_context, _) = prepared
+                .declaring_context_for_identity(request.identity.declaration())
+                .ok_or_else(|| {
+                    PreparedFailure::from(InfrastructureFailure::internal(
+                        CompilerStage::ProjectBuildAssembly,
+                        "Prepared generic request lost its selected declaring context",
+                    ))
+                })?;
+            let declaring_source_identity_handle = declaring_context.frozen_identity_handle();
+            let materialised = prepared.materialise_ast_for(
+                &request.identity,
+                requester_context,
+                request.call_span,
+                &mut compiler.string_table,
+                &mut compiler.path_fork,
+                context.provider_materialisations,
+                purpose,
+                #[cfg(feature = "timers")]
+                request.timing_context,
+            )?;
+            Ok((declaring_source_identity_handle, materialised))
+        }
+        DeclaringMaterialisation::Published {
+            context: declaring_context,
+            template_index,
+            rebase_required,
+        } => {
+            let declaring_source_identity_handle = declaring_context.frozen_identity_handle();
+            let retained_identity_tables = declaring_context
+                .retained_identity_tables()
+                .map_err(PreparedFailure::from)?;
+            // A same-boundary provider may have been published after this requester's preparation
+            // fork was created. Its paths are then in the live boundary domain, but its retained
+            // context deliberately has no growing table snapshot. Rebase from the boundary pair
+            // for this request; only a completed package retains its own foreign pair.
+            let boundary_rebase_available = retained_identity_tables.is_none()
+                && context.global_path_table.is_some()
+                && context.global_string_table.is_some();
+            let materialised = if *rebase_required || boundary_rebase_available {
+                let rebased_context = if let Some((path_table, source_strings)) =
+                    retained_identity_tables
+                {
+                    declaring_context.rebased_for_requester_with(
+                        path_table,
+                        source_strings,
+                        &mut compiler.path_fork,
+                        &mut compiler.string_table,
+                    )
+                } else if let (Some(path_table), Some(source_strings)) =
+                    (context.global_path_table, context.global_string_table)
+                {
+                    declaring_context.rebased_for_requester_with(
+                        path_table,
+                        source_strings,
+                        &mut compiler.path_fork,
+                        &mut compiler.string_table,
+                    )
+                } else {
+                    declaring_context
+                        .rebased_for_requester(&mut compiler.path_fork, &mut compiler.string_table)
+                }
+                .map_err(PreparedFailure::from)?;
+                rebased_context.materialise_ast_at_for(
+                    *template_index,
+                    ModuleMaterialisationInput {
+                        identity: &request.identity,
+                        requester_context,
+                        requester_call_span: request.call_span,
+                        string_table: &mut compiler.string_table,
+                        path_fork: &mut compiler.path_fork,
+                        external_package_registry: &context.external_packages,
+                        style_directives: context.style_directives,
+                        provider_materialisations: context.provider_materialisations,
+                        template_const_loop_iteration_limit: context
+                            .options
+                            .template_const_loop_iteration_limit,
+                        #[cfg(feature = "timers")]
+                        timing_context: request.timing_context,
+                    },
+                    purpose,
+                )
+            } else {
+                declaring_context.materialise_ast_at_for(
+                    *template_index,
+                    ModuleMaterialisationInput {
+                        identity: &request.identity,
+                        requester_context,
+                        requester_call_span: request.call_span,
+                        string_table: &mut compiler.string_table,
+                        path_fork: &mut compiler.path_fork,
+                        external_package_registry: &context.external_packages,
+                        style_directives: context.style_directives,
+                        provider_materialisations: context.provider_materialisations,
+                        template_const_loop_iteration_limit: context
+                            .options
+                            .template_const_loop_iteration_limit,
+                        #[cfg(feature = "timers")]
+                        timing_context: request.timing_context,
+                    },
+                    purpose,
+                )
+            }?;
+            Ok((declaring_source_identity_handle, materialised))
+        }
+    }
 }

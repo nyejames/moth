@@ -36,6 +36,7 @@
 // implement the AST pipeline. The rest of the AST surface is split by concern
 // (expressions, statements, templates, field access, etc.).
 pub(crate) mod ast_nodes;
+pub(crate) mod authored_failure_validation;
 pub(crate) mod const_eval;
 pub(crate) mod const_values;
 pub(crate) mod cursor;
@@ -464,19 +465,23 @@ pub(crate) fn can_root_ordered_formal(types: &TypeEnvironment, ty: TypeId) -> bo
     }
 }
 
-/// Closed typed AST construction result carrying executable `Ast` and the three semantic
-/// side results consumed before HIR lowering.
+/// Closed typed AST construction result carrying executable `Ast` and its semantic side results.
 ///
 /// WHAT: the single result of AST construction. `ast` holds executable state only;
 ///       `public_interface_projection_input` feeds public-interface projection,
 ///       `module_resources` retains the module-local resource table for the HIR executable lane,
-///       and `materialisation_context` retains validated generic templates with their closed
-///       declaring-module semantic context.
+///       `materialisation_context` retains validated generic templates with their closed
+///       declaring-module semantic context, and `authored_failure_validation` carries detached
+///       source obligations into module-owned convergence.
 /// WHY: these side results have distinct downstream owners and do not belong to executable `Ast`;
 ///      direct Moth-template compilation discards them after folded AST data is produced.
 pub struct AstBuildResult {
     /// Executable AST state consumed by HIR lowering.
     pub ast: Ast,
+
+    /// Detached source-validation facts in the AST owner's local identity and type domain.
+    pub(crate) authored_failure_validation:
+        Option<authored_failure_validation::AuthoredFailureValidation>,
 
     /// Direct public-interface projection input consumed by the public-interface draft builder.
     pub public_interface_projection_input: AstPublicInterfaceProjectionInput,

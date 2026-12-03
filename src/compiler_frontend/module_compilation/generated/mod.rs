@@ -28,6 +28,7 @@
 pub(in crate::compiler_frontend::module_compilation) mod artefacts;
 pub(in crate::compiler_frontend::module_compilation) mod constraint_convergence;
 pub(in crate::compiler_frontend::module_compilation) mod convergence;
+pub(in crate::compiler_frontend::module_compilation) mod failure_validation;
 pub(in crate::compiler_frontend::module_compilation) mod known;
 pub(in crate::compiler_frontend::module_compilation) mod materialisation;
 pub(in crate::compiler_frontend::module_compilation) mod never_proofs;

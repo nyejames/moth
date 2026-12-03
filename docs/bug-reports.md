@@ -39,23 +39,12 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: a selected `@entry.moth` or `@mod.moth` builds a `ProjectModuleGraph` and project namespaces only to validate reserved-root claims, then discards them. The registered-prefix collision probe for an ordinary selected file can list the same parent directories again for each registered source package prefix. No user-visible cost has been measured.
 - Investigate only if measurements show a material cost. Bounded single-file mode uses the graph and namespaces to validate reserved-root claims, then discards them. Later synthetic traversal resolves dependencies from inventory keys and filesystem facts, so there are no later project namespaces to reuse. For ordinary files, the prefix probe already shares the root listing. Measure repeated listings below that root before grouping prefixes by shared parents.
 
-### Deferred catch eligibility skipped in inactive static-`if` branches
+### A dormant safety handler can widen a live private failure lane
 
-- Found: failure-fact retention review follow-up, 2026-11. Confirmed defect predating this branch. The remediation plan records the approved validation boundary.
-- Where: `StaticIfCandidate::publish` in `src/compiler_frontend/ast/module_ast/finalization/static_if_specialization.rs` rewrites the AST before `AstBuiltinFailureSummaries::compute` in `src/compiler_frontend/ast/module_ast/finalization/finalizer.rs`, so a discarded branch never reaches failure classification.
-- Observed: a catch whose eligibility needs the deferred private-call check is rejected when live but accepted in an inactive static-`if` branch. Example: `flaky(1, 2) catch then 0` where an infallible generic `flaky` returns its divisor, placed inside `if false:`. Debug and release both accept it. Syntax, type and immediate catch-eligibility checks still run while parsing, so only the deferred private-call check is lost. The same ordering exists on `main` (read from code, not re-executed there), so this is not a `bug-fixes` regression.
-- Attempted fix (reverted, 2026-11): collect the discarded branch's deferred checks before selection and validate them in AST finalisation against the retained summaries, using a conservative Active/Unknown/Inactive call graph.
-  - Five review rounds each found a false rejection, where an inactive branch rejected what the live form accepts. Each came from AST summaries that differ from live convergence:
-    - trait-bound generic instances;
-    - unmaterialised generic instances reached through ordinary callers;
-    - recursion into the callable that owns the discarded region;
-    - handler reachability through that owner (`helper` comparing two `probe` calls under a safety catch);
-    - a caller with its own escaping failure that depends on the owner.
-  - Making every such dependency `Unknown` also skips live rejections for inactive custom-error compatibility and assertion-message checks.
-  - A scope-parenting slip in `create_branch` also leaked discarded `$safe_math` evidence into HIR (`inactive_static_branch_evidence_is_pruned_while_the_selected_branch_is_kept`).
-- Investigate: capture the authored facts before selection and validate discarded checks against exact ordinary and generated call summaries. Reuse the assertion validation machinery where its demands match. The validation facts must leave inactive executable HIR, generated requests, links, effects and target requirements absent.
-
-  `docs/docs/branching/statement-if.mtf` requires both bodies to be frontend-validated before a known `Bool` selects one, and `tests/cases/catch_and_inactive_branch_source_validation_rejected` already pins syntax and type validation in discarded branches. Add matching debug/release rejection cases.
+- Found: inactive static-if failure validation review, 2026-12. Confirmed with ordinary `moth check` on the baseline.
+- Where: `AstBuiltinFailureSummaries` in `src/compiler_frontend/ast/expressions/failure_classification.rs` classifies unknown generated calls provisionally. `active_builtin_failure_contributor` in `src/compiler_frontend/module_compilation/generated/convergence.rs` later uses the retained arithmetic contributors as unconditional facts.
+- Observed: use two infallible `identity<I32>` calls under a comparison safety catch and checked multiplication in its handler. A separate single-call catch on the helper still passes in the selected branch after the generated calls prove infallible. The handler cannot run, so its checked multiplication must not supply that outer catch's eligibility. The same summary is used for private return-lane installation before handler pruning.
+- Investigate: project the positive reachability condition for each retained live contributor with its exact call targets. Use it during failure inference and witness selection before installing lanes. Check that an otherwise-valid caller has no inferred Error lane, executable handler or target requirement, and preserve the corresponding control with a genuinely fallible generated call.
 
 ### Projected alias write targets keep the holder cell as a conservative identity
 

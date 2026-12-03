@@ -1634,6 +1634,50 @@ fn builtin_failure_witness_stops_at_unavailable_call_before_later_origin() {
 }
 
 #[test]
+fn deferred_catch_uses_only_the_first_escaping_candidate() {
+    let targets = [0, 1, 2].map(|index| CallTarget::Local(FunctionId(index)));
+    let candidates = targets
+        .iter()
+        .enumerate()
+        .map(|(index, target)| HirBuiltinFailureContributor {
+            source: HirBuiltinFailureSource::Call(target.clone()),
+            span: Some(failure_witness_span(index as u32 + 2)),
+            codes: Vec::new(),
+        })
+        .collect();
+    let catch = HirDeferredCustomCatchCheck {
+        catch_span: Some(failure_witness_span(0)),
+        error_type_id: crate::compiler_frontend::datatypes::ids::builtin_type_ids::BOOL,
+        typed_producer_span: Some(failure_witness_span(1)),
+        candidates,
+        eligibility_only: false,
+    };
+    let draft = deferred_builtin_failure_diagnostic(std::slice::from_ref(&catch), &[], |target| {
+        assert_ne!(
+            target, &targets[2],
+            "later candidates cannot change the witness"
+        );
+        Some(target == &targets[1])
+    })
+    .expect("a custom catch with an escaping private call must be diagnosed");
+    let diagnostics = compact_bag_for_test(DiagnosticBag::from(draft), None);
+    let diagnostic = diagnostics.first().expect("the catch diagnostic compacts");
+    assert_eq!(
+        diagnostic.reason_key(),
+        Some("invalid_fallible_handling.custom_error_mixed_with_implicit_failure"),
+    );
+    let labels = diagnostic.durable_labels().collect::<Vec<_>>();
+    assert!(matches!(
+        labels.as_slice(),
+        [typed, implicit]
+            if matches!(typed.message, DurableLabelMessage::TypedFailureProducer { .. })
+                && matches!(typed.site, SiteRef::Local(span) if span == failure_witness_span(1))
+                && matches!(implicit.message, DurableLabelMessage::ImplicitFailureProducer)
+                && matches!(implicit.site, SiteRef::Local(span) if span == failure_witness_span(3))
+    ));
+}
+
+#[test]
 fn assertion_message_candidates_validate_without_forwarding_failure() {
     let mut hir = base_hir(
         &[],
@@ -2045,12 +2089,18 @@ fn builtin_failure_call_resolution_preserves_exact_summary_bits() {
         CallTarget::ModulePrivate(private),
         CallTarget::Generated(Box::new(generated)),
     ] {
-        assert!(call_escapes_builtin_failure(&hir, &report, &target));
+        assert_eq!(retained_call_failure(&hir, &report, &target), Some(true));
     }
+    let missing_local = CallTarget::Local(FunctionId(1));
     assert_compiler_bug(
         CompilerStage::ProjectBuildAssembly,
         "implicit builtin failure contributor has no exact call summary for Local(FunctionId(1))",
-        || call_escapes_builtin_failure(&hir, &report, &CallTarget::Local(FunctionId(1))),
+        || {
+            require_call_failure(
+                &missing_local,
+                retained_call_failure(&hir, &report, &missing_local),
+            )
+        },
     );
     let missing_generated = CallTarget::Generated(Box::new(generated_identity("missing")));
     assert_compiler_bug(
@@ -2058,7 +2108,12 @@ fn builtin_failure_call_resolution_preserves_exact_summary_bits() {
         &format!(
             "implicit builtin failure contributor has no exact call summary for {missing_generated:?}"
         ),
-        || call_escapes_builtin_failure(&hir, &report, &missing_generated),
+        || {
+            require_call_failure(
+                &missing_generated,
+                retained_call_failure(&hir, &report, &missing_generated),
+            )
+        },
     );
 }
 
@@ -3440,6 +3495,111 @@ fn completed_service_diagnoses_retained_generic_assertion_and_custom_catch_sites
             }
         }
     }
+}
+
+#[test]
+fn completed_service_keeps_inactive_generic_catch_out_of_executable_facts() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let source = r#"selected #= false
+
+multiply type T |marker T, operand I32| -> I32:
+    io.line("discarded-generic-runtime-marker")
+    return operand * 2
+;
+
+recover |value I32| -> I32:
+    if selected:
+        return multiply(true, value) catch then -7
+    ;
+    return value
+;
+
+~[: proof:[recover(3)]]
+"#;
+    let (frontend, _) = compile_owned_service_fixture(source, false, &[]);
+    let CompilationOutcome::Success {
+        value: frontend, ..
+    } = frontend
+    else {
+        panic!("the discarded catch is valid for the exact concrete multiply body");
+    };
+    let artefacts = frontend
+        .project
+        .successful_artefacts_in_module_id_order()
+        .collect::<Vec<_>>();
+    let [artefact] = artefacts.as_slice() else {
+        panic!("the fixture publishes one base module");
+    };
+    assert!(frontend.project.generated.sidecars().next().is_none());
+
+    let module = &artefact.module;
+    let hir = &module.executable.hir;
+    let recover = hir
+        .function_ids_by_private_origin
+        .iter()
+        .find(|(identity, _)| identity.defining_name() == "recover")
+        .map(|(_, function)| *function)
+        .expect("the real recover callable should survive publication");
+    assert!(
+        hir.function_failure_facts[&recover]
+            .deferred_custom_catches
+            .is_empty()
+    );
+    assert!(hir.generated_call_summaries.is_empty());
+    let discarded_call = |target: &CallTarget| {
+        matches!(
+            target,
+            CallTarget::Generated(_) | CallTarget::External(ExternalFunctionId::IoLine)
+        )
+    };
+    for block in &hir.blocks {
+        for statement in &block.statements {
+            assert!(
+                !matches!(&statement.kind, HirStatementKind::Call { target, .. }
+                if discarded_call(target))
+            );
+        }
+        assert!(!matches!(&block.terminator,
+            HirTerminator::Invoke {
+                operation: HirFallibleOperation::Call { target, .. },
+                ..
+            } | HirTerminator::NeverCall { target, .. } if discarded_call(target)));
+    }
+
+    let links = &module.link_facts.functions;
+    assert!(
+        !links
+            .direct_call_targets()
+            .any(|target| discarded_call(&target))
+    );
+    assert!(
+        links
+            .direct_external_calls()
+            .all(|call| call.function_id != ExternalFunctionId::IoLine)
+    );
+    let io_package = module
+        .link_facts
+        .external_package_registry
+        .resolve_function_package_id(ExternalFunctionId::IoLine)
+        .expect("the fixture resolves the Core IO package");
+    assert!(
+        module
+            .link_facts
+            .external_import_candidates
+            .iter()
+            .all(|candidate| candidate.package_id != io_package)
+    );
+    let entry = hir.start_function.expect("the fixture has an entry");
+    let reachable = collect_reachability_from_function_link_facts(links, &[entry])
+        .expect("the completed link facts should select the entry");
+    assert!(reachable.backend_selection().contains_function(recover));
+    assert!(reachable.reachable_generated_functions.is_empty());
+    assert!(
+        !reachable
+            .reachable_external_functions
+            .contains(&ExternalFunctionId::IoLine)
+    );
+    assert!(reachable.reachable_numeric_ops.is_empty());
 }
 
 #[test]

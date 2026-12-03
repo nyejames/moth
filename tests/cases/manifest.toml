@@ -16868,6 +16868,27 @@ contract = "language.results.generic_infallible_catch_rejected"
 role = "primary"
 
 [[case]]
+id = "implicit_failure_inactive_generic_catch_rejected"
+path = "implicit_failure_inactive_generic_catch_rejected"
+tags = ["integration", "results", "diagnostics", "generics", "static-if", "html-wasm"]
+contract = "language.results.inactive_generic_catch_rejected"
+role = "primary"
+
+[[case]]
+id = "implicit_failure_inactive_catch_in_assertion_validation_rejected"
+path = "implicit_failure_inactive_catch_in_assertion_validation_rejected"
+tags = ["integration", "results", "diagnostics", "generics", "assertions", "static-if"]
+contract = "language.results.inactive_catch_in_assertion_validation_rejected"
+role = "boundary"
+
+[[case]]
+id = "implicit_failure_inactive_generic_catch_omits_runtime_work"
+path = "implicit_failure_inactive_generic_catch_omits_runtime_work"
+tags = ["integration", "results", "generics", "static-if", "js-backend", "html-wasm"]
+contract = "language.results.inactive_generic_catch_omits_runtime_work"
+role = "primary"
+
+[[case]]
 id = "implicit_failure_forward_infallible_catch_rejected"
 path = "implicit_failure_forward_infallible_catch_rejected"
 tags = ["integration", "results", "diagnostics"]

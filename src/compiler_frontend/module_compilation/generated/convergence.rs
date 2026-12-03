@@ -13,6 +13,8 @@
 
 mod allocation;
 
+use super::failure_validation::{FailureValidationInput, ModuleFailureValidation, capture_failure};
+use super::materialisation::SelectedGeneratedFailureFacts;
 use crate::compiler_frontend::CompilerFrontend;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 #[cfg(feature = "detailed_timers")]
@@ -22,16 +24,17 @@ use crate::compiler_frontend::ast::expressions::failure_facts::{
     WitnessCandidates, retain_bounded_witness_hops, select_failure_witness,
 };
 use crate::compiler_frontend::ast::generic_functions::{
-    ModuleMaterialisationPreparedBuilder, StableFunctionTarget,
+    ModuleMaterialisationPreparation, ModuleMaterialisationPreparedBuilder, StableFunctionTarget,
 };
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeProjectionContext;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::invalid_fallible_handling;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::{
+    custom_catch_mixed_failure, invalid_fallible_handling,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::invalid_trait_conformance;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
-use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::{
     BuiltinFailureOriginKind, BuiltinFailureWitness, DiagnosticBag, InvalidFallibleHandlingReason,
     InvalidTraitConformanceReason, PreparedFailure,
@@ -44,7 +47,7 @@ use crate::compiler_frontend::hir::constraint_verification::{
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::failure_facts::{
     HirBuiltinFailureBoundary, HirBuiltinFailureContributor, HirBuiltinFailureSource,
-    HirFunctionFailureFacts,
+    HirDeferredCustomCatchCheck, HirFunctionFailureFacts,
 };
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::private_failure_lane::{
@@ -86,6 +89,14 @@ use crate::compiler_frontend::module_compilation::stages::{
     check_borrows, refresh_call_mutation_effects,
 };
 use crate::timed_stage_attributed;
+
+/// Authored obligations use the same convergence barrier as selected failure checks.
+pub(in crate::compiler_frontend::module_compilation) struct DeferredAuthoredFailureValidation<'a> {
+    pub(in crate::compiler_frontend::module_compilation) validation: ModuleFailureValidation,
+    pub(in crate::compiler_frontend::module_compilation) selected: SelectedGeneratedFailureFacts,
+    pub(in crate::compiler_frontend::module_compilation) requester:
+        &'a ModuleMaterialisationPreparation,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum ConvergenceNode {
@@ -585,6 +596,7 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
     type_environment: &mut TypeEnvironment,
     warnings: &mut DiagnosticBag,
     base_projection: &crate::compiler_frontend::canonical_type_identity::CanonicalTypeProjectionContext<'_>,
+    mut authored_failure_validation: Option<DeferredAuthoredFailureValidation<'_>>,
     #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
 ) -> Result<BorrowCheckReport, PreparedFailure> {
     #[cfg(feature = "detailed_timers")]
@@ -626,13 +638,35 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
             if matches!(phase, ConvergencePhase::Diagnostics) {
                 break;
             }
-            let receipts = install_convergence_lanes(
+            validate_convergence_failure_boundaries(
                 compiler,
                 hir_module,
                 generated_transaction,
                 &borrow_analysis,
                 type_environment,
                 warnings,
+                &convergence_model,
+            )?;
+            if let Some(authored) = authored_failure_validation.take() {
+                authored.validation.validate(
+                    authored.selected,
+                    generated_transaction,
+                    hir_module,
+                    type_environment,
+                    warnings,
+                    FailureValidationInput {
+                        context,
+                        compiler,
+                        base_requester: Some(authored.requester),
+                    },
+                )?;
+            }
+            let receipts = install_convergence_lanes(
+                compiler,
+                hir_module,
+                generated_transaction,
+                &borrow_analysis,
+                type_environment,
                 &convergence_model,
                 #[cfg(feature = "timers")]
                 timing_context,
@@ -1139,21 +1173,15 @@ fn reachable_generated_sidecars(
     reachable
 }
 
-/// Validate inferred failure boundaries, then install lanes once and retain each exact receipt.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "lane installation needs the existing convergence owners without taking ownership"
-)]
-fn install_convergence_lanes(
+fn validate_convergence_failure_boundaries(
     compiler: &mut CompilerFrontend<'_>,
-    hir: &mut HirModule,
+    hir: &HirModule,
     transaction: &mut GeneratedFunctionTransaction<'_>,
     report: &BorrowCheckReport,
-    type_environment: &mut TypeEnvironment,
+    type_environment: &TypeEnvironment,
     warnings: &mut DiagnosticBag,
     model: &ConvergenceModel,
-    #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
-) -> Result<Vec<PrivateFailureLaneReceipt>, PreparedFailure> {
+) -> Result<(), PreparedFailure> {
     validate_builtin_failure_boundaries(compiler, hir, report, type_environment, warnings, None)?;
     for (_, identity) in model.generated_nodes() {
         let source_owner = FrozenIdentityHandle::for_domain(
@@ -1170,7 +1198,19 @@ fn install_convergence_lanes(
             Some(&source_owner),
         )?;
     }
+    Ok(())
+}
 
+/// Install lanes only after source obligations are closed, retaining each exact receipt.
+fn install_convergence_lanes(
+    compiler: &mut CompilerFrontend<'_>,
+    hir: &mut HirModule,
+    transaction: &mut GeneratedFunctionTransaction<'_>,
+    report: &BorrowCheckReport,
+    type_environment: &mut TypeEnvironment,
+    model: &ConvergenceModel,
+    #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
+) -> Result<Vec<PrivateFailureLaneReceipt>, PreparedFailure> {
     let mut receipts = Vec::with_capacity(model.node_count());
     receipts.push(install_validated_failure_lanes(
         compiler,
@@ -1654,12 +1694,12 @@ fn install_call_inputs<K: Clone + Eq + std::hash::Hash>(
 ///
 /// A missing summary is left to each caller's contract: a required summary is a compiler bug,
 /// while a deferred assertion message diagnoses when it cannot prove non-fallibility.
-fn retained_call_summary<'a>(
-    hir: &'a HirModule,
-    report: &'a BorrowCheckReport,
+fn retained_call_failure(
+    hir: &HirModule,
+    report: &BorrowCheckReport,
     target: &CallTarget,
-) -> Option<&'a PublicCallSummary> {
-    match target {
+) -> Option<bool> {
+    let summary = match target {
         CallTarget::Local(function) => report.analysis.public_call_summaries.get(function),
         CallTarget::CrossModule(origin) => hir.imported_call_summaries.get(origin),
         CallTarget::ModulePrivate(identity) => hir.module_private_call_summaries.get(identity),
@@ -1670,22 +1710,17 @@ fn retained_call_summary<'a>(
                 "external call cannot contribute an implicit builtin failure"
             );
         }
-    }
+    }?;
+    Some(summary.escapes_builtin_failure)
 }
 
-fn call_escapes_builtin_failure(
-    hir: &HirModule,
-    report: &BorrowCheckReport,
-    target: &CallTarget,
-) -> bool {
-    retained_call_summary(hir, report, target)
-        .unwrap_or_else(|| {
-            crate::compiler_bug!(
-                CompilerStage::ProjectBuildAssembly,
-                "implicit builtin failure contributor has no exact call summary for {target:?}"
-            )
-        })
-        .escapes_builtin_failure
+fn require_call_failure(target: &CallTarget, failure: Option<bool>) -> bool {
+    failure.unwrap_or_else(|| {
+        crate::compiler_bug!(
+            CompilerStage::ProjectBuildAssembly,
+            "implicit builtin failure contributor has no exact call summary for {target:?}"
+        )
+    })
 }
 
 fn active_builtin_failure_contributor<'a>(
@@ -1763,7 +1798,9 @@ fn builtin_failure_contributor_is_active(
             }
             true
         }
-        HirBuiltinFailureSource::Call(target) => call_escapes_builtin_failure(hir, report, target),
+        HirBuiltinFailureSource::Call(target) => {
+            require_call_failure(target, retained_call_failure(hir, report, target))
+        }
     }
 }
 
@@ -1951,13 +1988,13 @@ fn builtin_failure_reason_witness(witness: &BuiltinFailureWitness) -> Box<Builti
     })
 }
 
-pub(crate) fn builtin_failure_diagnostic(
-    hir: &HirModule,
-    report: &BorrowCheckReport,
-    function: FunctionId,
+/// Check source obligations against the exact failure decisions for their call sites.
+fn deferred_builtin_failure_diagnostic(
+    catches: &[HirDeferredCustomCatchCheck],
+    assertion_message_calls: &[HirBuiltinFailureContributor],
+    mut call_failure: impl FnMut(&CallTarget) -> Option<bool>,
 ) -> Option<DiagnosticDraft> {
-    let facts = function_failure_facts(hir, function);
-    for check in &facts.deferred_custom_catches {
+    for check in catches {
         let mut eligible = false;
         for candidate in &check.candidates {
             let HirBuiltinFailureSource::Call(target) = &candidate.source else {
@@ -1966,30 +2003,17 @@ pub(crate) fn builtin_failure_diagnostic(
                     "deferred custom catch contributor is not a private call"
                 );
             };
-            if call_escapes_builtin_failure(hir, report, target) {
+            if require_call_failure(target, call_failure(target)) {
                 eligible = true;
                 if check.eligibility_only {
                     break;
                 }
-                let reason = InvalidFallibleHandlingReason::CustomErrorMixedWithImplicitFailure {
-                    error_type_id: check.error_type_id,
-                    typed_producer_span: check.typed_producer_span,
-                    implicit_producer_span: candidate.span,
-                };
-                let mut draft = invalid_fallible_handling(reason, check.catch_span);
-                if let Some(span) = check.typed_producer_span {
-                    draft = draft.with_label(
-                        Some(span),
-                        Some(LabelDraftMessage::TypedFailureProducer {
-                            error_type_id: check.error_type_id,
-                        }),
-                    );
-                }
-                if let Some(span) = candidate.span {
-                    draft = draft
-                        .with_label(Some(span), Some(LabelDraftMessage::ImplicitFailureProducer));
-                }
-                return Some(draft);
+                return Some(custom_catch_mixed_failure(
+                    check.catch_span,
+                    check.error_type_id,
+                    check.typed_producer_span,
+                    candidate.span,
+                ));
             }
         }
         if check.eligibility_only && !eligible {
@@ -1999,21 +2023,35 @@ pub(crate) fn builtin_failure_diagnostic(
             ));
         }
     }
-    for contributor in &facts.assertion_message_calls {
+    for contributor in assertion_message_calls {
         let HirBuiltinFailureSource::Call(target) = &contributor.source else {
             crate::compiler_bug!(
                 CompilerStage::ProjectBuildAssembly,
                 "deferred assertion message contributor is not a call"
             );
         };
-        if retained_call_summary(hir, report, target)
-            .is_none_or(|summary| summary.escapes_builtin_failure)
-        {
+        if call_failure(target).unwrap_or(true) {
             return Some(invalid_fallible_handling(
                 InvalidFallibleHandlingReason::AssertionMessageCannotEscape,
                 contributor.span,
             ));
         }
+    }
+    None
+}
+
+pub(crate) fn builtin_failure_diagnostic(
+    hir: &HirModule,
+    report: &BorrowCheckReport,
+    function: FunctionId,
+) -> Option<DiagnosticDraft> {
+    let facts = function_failure_facts(hir, function);
+    if let Some(diagnostic) = deferred_builtin_failure_diagnostic(
+        &facts.deferred_custom_catches,
+        &facts.assertion_message_calls,
+        |target| retained_call_failure(hir, report, target),
+    ) {
+        return Some(diagnostic);
     }
     let contributor = active_builtin_failure_contributor(hir, report, function)?;
     // Evidence was selected before lowering. Discharge its promise only against the closed
@@ -2087,24 +2125,16 @@ fn validate_builtin_failure_boundaries(
     source_owner: Option<&FrozenIdentityHandle>,
 ) -> Result<(), PreparedFailure> {
     for function in &hir.functions {
-        let Some(mut diagnostic) = builtin_failure_diagnostic(hir, report, function.id) else {
+        let Some(diagnostic) = builtin_failure_diagnostic(hir, report, function.id) else {
             continue;
         };
-        if let Some(owner) = source_owner {
-            for warning in warnings.iter_mut() {
-                warning.attach_frozen_identity_handle_if_missing(owner.clone());
-            }
-            diagnostic.attach_frozen_identity_handle_if_missing(owner.clone());
-        }
-        warnings.push(diagnostic);
-        let batch = PreparedDiagnosticBatch::capture_with_required_paths(
-            std::mem::take(warnings),
-            compiler.string_table.take_for_handoff(),
+        return Err(capture_failure(
+            diagnostic,
+            warnings,
             Some(type_environment),
-            || Some(Arc::new(compiler.path_fork.shared_table())),
-        )
-        .map_err(PreparedFailure::from)?;
-        return Err(PreparedFailure::Diagnosed(batch));
+            source_owner,
+            compiler,
+        ));
     }
     Ok(())
 }

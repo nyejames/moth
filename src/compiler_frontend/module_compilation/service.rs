@@ -42,10 +42,14 @@ use crate::compiler_frontend::module_compilation::context::ModuleCompilationCont
 use crate::compiler_frontend::module_compilation::external_imports::collect_external_import_candidates;
 use crate::compiler_frontend::module_compilation::generated::artefacts::GeneratedFunctionDelta;
 use crate::compiler_frontend::module_compilation::generated::convergence::{
-    install_exact_concrete_call_summaries, run_generated_summary_convergence,
+    DeferredAuthoredFailureValidation, install_exact_concrete_call_summaries,
+    run_generated_summary_convergence,
 };
+use crate::compiler_frontend::module_compilation::generated::failure_validation::ModuleFailureValidation;
 use crate::compiler_frontend::module_compilation::generated::known::KnownGeneratedFunctions;
-use crate::compiler_frontend::module_compilation::generated::materialisation::materialise_generated_request_roots;
+use crate::compiler_frontend::module_compilation::generated::materialisation::{
+    SelectedGeneratedFailureFacts, materialise_generated_request_roots,
+};
 use crate::compiler_frontend::module_compilation::generated::never_proofs::GeneratedNeverProofs;
 use crate::compiler_frontend::module_compilation::generated::requests::install_generated_request_contracts;
 use crate::compiler_frontend::module_compilation::generated::transaction::{
@@ -571,6 +575,7 @@ fn run_semantic_stages(
     // feed the draft and extraction owners, while only the executable `Ast` reaches HIR.
     let AstBuildResult {
         ast: mut module_ast,
+        authored_failure_validation,
         public_interface_projection_input,
         mut support_public_interface_projection_input,
         module_resources,
@@ -719,6 +724,24 @@ fn run_semantic_stages(
         .map(|(path, origin)| PrivateFunctionOriginSeed { path, origin })
         .collect::<Vec<_>>();
 
+    // Resolve validation-only descriptors against the original AST type and identity owner.
+    // They never enter the executable contract table or the generated transaction.
+    let authored_failure_validation = if request == SemanticStageRequest::Complete {
+        authored_failure_validation
+            .map(|authored| {
+                ModuleFailureValidation::new(
+                    module_origin.clone(),
+                    authored,
+                    materialisation_context_builder.context(),
+                    &public_origins_by_path,
+                    &private_function_origin_seeds,
+                )
+            })
+            .transpose()?
+    } else {
+        None
+    };
+
     // Inert assertion witnesses need exact concrete summaries, not executable demand. Install
     // their stable targets beside active contracts so HIR can own those validation edges after
     // AST release. Active occurrences win shared-instance diagnostic sites; convergence drops
@@ -735,6 +758,7 @@ fn run_semantic_stages(
         &compiler.path_fork,
         &mut module_ast,
     )?;
+    let mut selected_generated_failure_facts = SelectedGeneratedFailureFacts::new();
     let generated_request_ids =
         generated_transaction.register_requests(generated_requests.iter().map(|request| {
             GeneratedRequestFacts {
@@ -938,6 +962,7 @@ fn run_semantic_stages(
             context,
             &generated_request_ids,
             &mut generated_transaction,
+            &mut selected_generated_failure_facts,
             materialisation_context_builder.context(),
             &mut generated_never_proofs,
             compiler,
@@ -984,6 +1009,13 @@ fn run_semantic_stages(
                     &mut type_environment,
                     &mut warning_bag,
                     projection,
+                    authored_failure_validation.map(|validation| {
+                        DeferredAuthoredFailureValidation {
+                            validation,
+                            selected: selected_generated_failure_facts,
+                            requester: materialisation_context_builder.context(),
+                        }
+                    }),
                     #[cfg(feature = "timers")]
                     timing_context,
                 )

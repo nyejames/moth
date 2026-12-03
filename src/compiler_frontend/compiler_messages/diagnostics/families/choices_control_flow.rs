@@ -9,7 +9,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticD
 use crate::compiler_frontend::compiler_messages::diagnostics::facts::{
     CountPair, OptCountFact, OptStringFact, OptTypeFact, OptUnitFact, UnitFact, unit_code,
 };
-use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelMessageCode;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
+    LabelDraftMessage, LabelMessageCode,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::schema::{
     FamilyRow, diagnostic_family,
 };
@@ -660,6 +662,32 @@ pub(crate) fn invalid_fallible_handling(
         cursor.push::<OptCountFact>(&count)
     })
 }
+
+/// Describe the same incompatible producers for executable and authored-only catches.
+pub(crate) fn custom_catch_mixed_failure(
+    catch_span: Option<SourceSpan>,
+    error_type_id: TypeId,
+    typed_producer_span: Option<SourceSpan>,
+    implicit_producer_span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    let reason = InvalidFallibleHandlingReason::CustomErrorMixedWithImplicitFailure {
+        error_type_id,
+        typed_producer_span,
+        implicit_producer_span,
+    };
+    let mut draft = invalid_fallible_handling(reason, catch_span);
+    if let Some(span) = typed_producer_span {
+        draft = draft.with_label(
+            Some(span),
+            Some(LabelDraftMessage::TypedFailureProducer { error_type_id }),
+        );
+    }
+    if let Some(span) = implicit_producer_span {
+        draft = draft.with_label(Some(span), Some(LabelDraftMessage::ImplicitFailureProducer));
+    }
+    draft
+}
+
 diagnostic_family! {
     NON_EXHAUSTIVE_MATCH {
         internal: 3050,

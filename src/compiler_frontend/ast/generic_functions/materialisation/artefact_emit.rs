@@ -1,5 +1,7 @@
 //! Frozen artefact reconstruction and generated sidecar input emission.
 use super::super::GenericFunctionTemplate;
+#[cfg(test)]
+use super::MaterialisedGenericAst;
 use super::alias_projection;
 use super::frozen_syntax::MaterialisedBody;
 use super::nominal_blueprints::{
@@ -15,7 +17,7 @@ use super::stable_types::{
     const_store_error_into_prepared_failure, generated_file_value_resolution_services,
     import_canonical_folded_value,
 };
-use super::{MaterialisedGenericAst, ModuleMaterialisationInput};
+use super::{GenericMaterialisationPurpose, MaterialisedGenericBody, ModuleMaterialisationInput};
 use crate::builder_surface::PackageOrigin;
 use crate::compiler_frontend::arena::FrontendArenaCapacityEstimate;
 use crate::compiler_frontend::ast::AstBuildContext;
@@ -277,11 +279,26 @@ impl ModuleMaterialisationContext {
     }
 
     /// Materialise the exact template row selected by the boundary publication index.
+    #[cfg(test)]
     pub(crate) fn materialise_ast_at<'a>(
         &self,
         template_index: usize,
         input: ModuleMaterialisationInput<'a>,
     ) -> Result<MaterialisedGenericAst, PreparedFailure> {
+        self.materialise_ast_at_for(
+            template_index,
+            input,
+            GenericMaterialisationPurpose::Executable,
+        )
+        .map(MaterialisedGenericBody::into_executable)
+    }
+
+    pub(crate) fn materialise_ast_at_for(
+        &self,
+        template_index: usize,
+        input: ModuleMaterialisationInput<'_>,
+        purpose: GenericMaterialisationPurpose,
+    ) -> Result<MaterialisedGenericBody, PreparedFailure> {
         let artefact = self.artefacts.get(template_index).ok_or_else(|| {
             PreparedFailure::from(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,
@@ -290,7 +307,7 @@ impl ModuleMaterialisationContext {
         })?;
         check_materialisation_row_identity(artefact, input.identity)
             .map_err(PreparedFailure::from)?;
-        artefact.materialise_ast(self, input)
+        artefact.materialise_ast(self, input, purpose)
     }
 
     /// Attach the complete identity tables that issued this context's retained identities.
@@ -534,7 +551,8 @@ impl GenericTemplateArtefact {
         &self,
         context: &ModuleMaterialisationContext,
         input: ModuleMaterialisationInput<'a>,
-    ) -> Result<MaterialisedGenericAst, PreparedFailure> {
+        purpose: GenericMaterialisationPurpose,
+    ) -> Result<MaterialisedGenericBody, PreparedFailure> {
         let ModuleMaterialisationInput {
             identity,
             requester_context,
@@ -653,7 +671,7 @@ impl GenericTemplateArtefact {
             Some(materialised_body),
         )?;
 
-        let (build_result, instance_path) = emit_materialised_sidecar(
+        emit_materialised_sidecar(
             phase_context,
             environment,
             GeneratedSidecarRequest {
@@ -666,11 +684,8 @@ impl GenericTemplateArtefact {
             self,
             path_fork_ref,
             string_table_ref,
-        )?;
-        Ok(MaterialisedGenericAst {
-            build_result,
-            instance_path,
-        })
+            purpose,
+        )
     }
 
     fn materialise_binding_environment(

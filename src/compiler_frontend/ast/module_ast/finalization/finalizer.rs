@@ -9,10 +9,14 @@
 
 use super::super::build_context::AstPhaseContext;
 use super::super::emission::AstEmission;
-use super::super::environment::AstModuleEnvironment;
+use super::super::environment::{AstModuleEnvironment, AstModuleLookups, ResolvedPublicTraitRoot};
 use super::normalize_ast::{TemplateNormalizationError, discard_nonexecutable_template_artifacts};
 use super::static_if_specialization::{StaticIfCandidate, StaticIfSpecialization};
 use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, AstNode, NodeKind};
+use crate::compiler_frontend::ast::authored_failure_validation::{
+    AuthoredFailureCallee, AuthoredFailureValidation,
+};
+use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStoreError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionFreezeRoots, PlaceId,
@@ -49,7 +53,10 @@ use crate::compiler_frontend::compiler_messages::{
     BuiltinFailureOriginKind, BuiltinFailureWitness, DiagnosticBag, DiagnosticDraft,
     InvalidFallibleHandlingReason, InvalidTraitConformanceReason, PreparedFailure,
 };
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::folded_value::{OwnedFoldedString, PublicConstTemplate};
 use crate::compiler_frontend::headers::parse_file_headers::TopLevelConstFragment;
+use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::source::FrozenIdentityHandle;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -57,6 +64,7 @@ use crate::compiler_frontend::traits::environment::CoreTraitKind;
 use crate::compiler_frontend::traits::evidence::environment::InfallibleCastEvidenceContract;
 use crate::timing_scope_attributed_opt;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -86,6 +94,15 @@ pub(in crate::compiler_frontend::ast) struct AstFinalizer<'context, 'services> {
 pub(in crate::compiler_frontend::ast) enum MaterialisationContextRetention {
     Always,
     ForDeferredRequests,
+}
+
+type DefaultConstTemplates = FxHashMap<PathId, (PublicConstTemplate, Option<OwnedFoldedString>)>;
+
+/// Transient owners needed to detach the generated leaves of a typed equation.
+pub(crate) struct AuthoredFailureRequesterCapture {
+    pub(crate) builder: ModuleMaterialisationPreparationBuilder,
+    pub(crate) constants: ConstValueStore,
+    pub(crate) resources: Rc<RefCell<ModuleResourceTable>>,
 }
 
 /// Failure facts one builtin-failure boundary pass reads.
@@ -183,63 +200,36 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             self.context.timing_metric_family.module_constant(),
             self.context.timing_context
         );
-        let default_const_templates =
-            self.project_default_const_templates(string_table)
-                .map_err(|error| {
-                    self.template_normalization_error_messages(
-                        error,
-                        &mut emitted.warnings,
-                        string_table,
-                    )
-                })?;
-        // Content has been owned by the phase since declaration/default construction. Module
-        // rows bind header-resolved values into that same owner, never a second graph.
-        let mut const_values = std::mem::take(&mut self.context.const_values);
-        const_values
-            .populate_from_declaration_table(
-                &self.environment.lookups.declaration_table,
-                &self.environment.lookups.resolved_module_constants,
-            )
-            .map_err(|error| {
-                self.const_value_store_error_messages(error, &mut emitted.warnings, string_table)
-            })?;
-        self.context.const_values = const_values;
+        let default_const_templates = self.prepare_emitted_constants(&mut emitted, string_table)?;
 
-        // ----------------------------
-        //  Prepare static-control-flow candidate
-        // ----------------------------
-        // Selection runs transactionally on a projection. When it finds a known Bool, the
-        // authored AST remains the validation authority and the candidate becomes durable only
-        // after every authored template and type boundary has passed below.
-        let mut static_candidate = StaticIfCandidate::prepare(
-            &emitted.ast,
-            &mut self.context.const_values,
-            &mut self.context.expression_builder,
-            Rc::clone(&self.context.template_ir_store),
-            string_table,
-            &self.environment.type_environment,
-            Some(self.context.external_package_registry.as_ref()),
-        )
-        .map_err(|error| {
-            self.template_normalization_error_messages(error, &mut emitted.warnings, string_table)
-        })?;
-
+        let mut static_candidate =
+            self.prepare_authored_static_if_candidate(&mut emitted, string_table)?;
+        let authored_failure_validation = {
+            let generic_demand = emitted.deferred_generic_requests.iter().any(|slot| {
+                matches!(
+                    slot,
+                    GenericRequestSlot::Concrete(_) | GenericRequestSlot::AssertionValidation(_)
+                )
+            });
+            // A generated body can participate through an ordinary bound method without
+            // containing choices or requests of its own.
+            let generated_body = matches!(
+                materialisation_retention,
+                MaterialisationContextRetention::ForDeferredRequests
+            );
+            if generated_body || !static_candidate.selections().is_empty() || generic_demand {
+                Some(self.project_authored_failure(
+                    &mut emitted,
+                    &static_candidate,
+                    string_table,
+                )?)
+            } else {
+                None
+            }
+        };
         if static_candidate.has_selections() {
-            // Normalize and validate the untouched authored tree first. This copy is never
-            // published, but must still satisfy the ordinary AST-to-HIR boundary.
-            self.normalize_ast_templates_for_hir(&mut emitted.ast, string_table)
-                .map_err(|error| {
-                    self.template_normalization_error_messages(
-                        error,
-                        &mut emitted.warnings,
-                        string_table,
-                    )
-                })?;
-            self.validate_no_unresolved_executable_types(&emitted.ast, &self.context.const_values)
-                .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
-
-            // The candidate owns its exact annotated TIR contexts. Normalize those active views,
-            // validate the completed HIR-boundary shape and publish the candidate atomically.
+            // The selected projection owns its exact annotated TIR contexts. Normalize and
+            // validate those active views before publishing it.
             self.normalize_ast_templates_for_hir(static_candidate.ast_mut(), string_table)
                 .map_err(|error| {
                     self.template_normalization_error_messages(
@@ -253,19 +243,6 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 &self.context.const_values,
             )
             .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
-        } else {
-            // The common runtime-only path retains the existing single normalization owner. The
-            // unchanged projection is discarded without allocating normalization overlays.
-            self.normalize_ast_templates_for_hir(&mut emitted.ast, string_table)
-                .map_err(|error| {
-                    self.template_normalization_error_messages(
-                        error,
-                        &mut emitted.warnings,
-                        string_table,
-                    )
-                })?;
-            self.validate_no_unresolved_executable_types(&emitted.ast, &self.context.const_values)
-                .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
         }
 
         // Const bodies never reach the runtime-template materialization pass, so promote their
@@ -479,50 +456,21 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 MaterialisationContextRetention::ForDeferredRequests => {
                     !committed_generic_requests.executable.is_empty()
                         || !committed_generic_requests.assertion_validation.is_empty()
+                        || authored_failure_validation
+                            .as_ref()
+                            .is_some_and(Self::failure_validation_needs_requester)
                 }
             };
         let materialisation_context = if retain_materialisation_context {
-            let mut materialisation_public_trait_roots = resolved_public_trait_roots.clone();
-            if let Some(support_trait_roots) = support_public_trait_roots.as_ref() {
-                materialisation_public_trait_roots.extend(support_trait_roots.iter().cloned());
-            }
-            let context = ModuleMaterialisationPreparationBuilder::from_environment(
-                ModuleMaterialisationEnvironmentInput {
-                    lookups: &owned_lookups,
-                    type_environment: &type_environment,
-                    public_trait_roots: &materialisation_public_trait_roots,
-                    default_const_templates_by_path: default_const_templates,
-                    module_origin: self
-                        .context
-                        .file_value_resolution
-                        .as_ref()
-                        .and_then(|services| services.module_origin.clone()),
-                    public_source_trait_origins: self
-                        .context
-                        .file_value_resolution
-                        .as_ref()
-                        .map(|services| {
-                            std::sync::Arc::clone(&services.public_source_trait_origins)
-                        })
-                        .unwrap_or_default(),
-                    stage0_resolution_facts: self
-                        .context
-                        .file_value_resolution
-                        .as_ref()
-                        .and_then(|services| services.stage0_resolution_facts.clone()),
-                    frozen_identity_handle: self
-                        .context
-                        .file_value_resolution
-                        .as_ref()
-                        .map(|services| services.frozen_identity_handle.clone())
-                        .unwrap_or_else(FrozenIdentityHandle::new),
-                    string_table,
-                    template_const_loop_iteration_limit: self
-                        .context
-                        .template_const_loop_iteration_limit,
-                },
-            );
-            Some(context)
+            Some(Self::capture_materialisation_context(
+                &self.context,
+                &owned_lookups,
+                &type_environment,
+                resolved_public_trait_roots.clone(),
+                support_public_trait_roots.as_deref(),
+                default_const_templates,
+                string_table,
+            ))
         } else {
             None
         };
@@ -613,6 +561,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             .as_ref()
             .map(|services| Rc::clone(&services.module_resources));
         Ok(AstBuildResult {
+            authored_failure_validation,
             ast: Ast {
                 nodes: emitted.ast,
                 expressions,
@@ -640,6 +589,193 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             assertion_validation_generic_requests: committed_generic_requests.assertion_validation,
             exact_never_proofs,
         })
+    }
+
+    /// Finish only the typed authored input needed to answer a generated failure query.
+    pub(in crate::compiler_frontend::ast) fn finalize_for_failure_validation(
+        mut self,
+        mut emitted: AstEmission,
+        string_table: &mut StringTable,
+    ) -> Result<
+        (
+            AuthoredFailureValidation,
+            Option<AuthoredFailureRequesterCapture>,
+        ),
+        PreparedFailure,
+    > {
+        let defaults = self.prepare_emitted_constants(&mut emitted, string_table)?;
+        let candidate = self.prepare_authored_static_if_candidate(&mut emitted, string_table)?;
+        let mut validation =
+            self.project_authored_failure(&mut emitted, &candidate, string_table)?;
+        // Demand dependencies contribute equations. Inactive source obligations belong to
+        // their actual compilation roots and can refer to that root's diagnostic type arena.
+        let mut demands = FxHashSet::default();
+        for equation in validation.equations.values_mut() {
+            equation.inactive_catches.clear();
+            equation.inactive_assertions.clear();
+            demands.extend(equation.demanded_paths());
+        }
+        validation.callees.retain(|path, _| demands.contains(path));
+        let requester = if Self::failure_validation_needs_requester(&validation) {
+            let resources = self
+                .context
+                .file_value_resolution
+                .as_ref()
+                .map(|services| Rc::clone(&services.module_resources))
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::GenericMaterialisation,
+                        "Generated failure validation has no sidecar-local resource table",
+                    )
+                })?;
+            Some(AuthoredFailureRequesterCapture {
+                builder: Self::capture_materialisation_context(
+                    &self.context,
+                    &self.environment.lookups,
+                    &self.environment.type_environment,
+                    self.environment.resolved_public_trait_roots,
+                    self.environment.support_public_trait_roots.as_deref(),
+                    defaults,
+                    string_table,
+                ),
+                constants: self.context.const_values,
+                resources,
+            })
+        } else {
+            None
+        };
+        Ok((validation, requester))
+    }
+
+    fn failure_validation_needs_requester(validation: &AuthoredFailureValidation) -> bool {
+        validation
+            .callees
+            .values()
+            .any(|callee| matches!(callee, AuthoredFailureCallee::Generated(_)))
+    }
+
+    fn prepare_emitted_constants(
+        &mut self,
+        emitted: &mut AstEmission,
+        string_table: &mut StringTable,
+    ) -> Result<DefaultConstTemplates, PreparedFailure> {
+        let default_const_templates =
+            self.project_default_const_templates(string_table)
+                .map_err(|error| {
+                    self.template_normalization_error_messages(
+                        error,
+                        &mut emitted.warnings,
+                        string_table,
+                    )
+                })?;
+        // Content has been owned by the phase since declaration/default construction. Module
+        // rows bind header-resolved values into that same owner, never a second graph.
+        let mut const_values = std::mem::take(&mut self.context.const_values);
+        const_values
+            .populate_from_declaration_table(
+                &self.environment.lookups.declaration_table,
+                &self.environment.lookups.resolved_module_constants,
+            )
+            .map_err(|error| {
+                self.const_value_store_error_messages(error, &mut emitted.warnings, string_table)
+            })?;
+        self.context.const_values = const_values;
+        Ok(default_const_templates)
+    }
+
+    fn project_authored_failure(
+        &self,
+        emitted: &mut AstEmission,
+        candidate: &StaticIfCandidate,
+        string_table: &StringTable,
+    ) -> Result<AuthoredFailureValidation, PreparedFailure> {
+        let templates = self.context.template_ir_store.borrow();
+        AuthoredFailureValidation::project(
+            &emitted.ast,
+            &templates,
+            &self.context.const_values,
+            &self.context.expression_builder,
+            candidate.selections(),
+            &self.environment.lookups.imported_functions_by_local_path,
+            &emitted.deferred_generic_requests,
+        )
+        .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))
+    }
+
+    fn capture_materialisation_context(
+        services: &AstPhaseContext<'_>,
+        lookups: &AstModuleLookups,
+        type_environment: &TypeEnvironment,
+        mut public_trait_roots: Vec<ResolvedPublicTraitRoot>,
+        support_trait_roots: Option<&[ResolvedPublicTraitRoot]>,
+        default_const_templates: DefaultConstTemplates,
+        string_table: &StringTable,
+    ) -> ModuleMaterialisationPreparationBuilder {
+        if let Some(support_trait_roots) = support_trait_roots {
+            public_trait_roots.extend_from_slice(support_trait_roots);
+        }
+        ModuleMaterialisationPreparationBuilder::from_environment(
+            ModuleMaterialisationEnvironmentInput {
+                lookups,
+                type_environment,
+                public_trait_roots: &public_trait_roots,
+                default_const_templates_by_path: default_const_templates,
+                module_origin: services
+                    .file_value_resolution
+                    .as_ref()
+                    .and_then(|services| services.module_origin.clone()),
+                public_source_trait_origins: services
+                    .file_value_resolution
+                    .as_ref()
+                    .map(|services| Arc::clone(&services.public_source_trait_origins))
+                    .unwrap_or_default(),
+                stage0_resolution_facts: services
+                    .file_value_resolution
+                    .as_ref()
+                    .and_then(|services| services.stage0_resolution_facts.clone()),
+                frozen_identity_handle: services
+                    .file_value_resolution
+                    .as_ref()
+                    .map(|services| services.frozen_identity_handle.clone())
+                    .unwrap_or_else(FrozenIdentityHandle::new),
+                string_table,
+                template_const_loop_iteration_limit: services.template_const_loop_iteration_limit,
+            },
+        )
+    }
+
+    /// Record static choices and validate the authored tree while both arms are still present.
+    fn prepare_authored_static_if_candidate(
+        &mut self,
+        emitted: &mut AstEmission,
+        string_table: &mut StringTable,
+    ) -> Result<StaticIfCandidate, PreparedFailure> {
+        // Selection edits its projection. Validate the original arms while the authored
+        // tree and its deferred request ledger are still intact.
+        let candidate = StaticIfCandidate::prepare(
+            &emitted.ast,
+            &mut self.context.const_values,
+            &mut self.context.expression_builder,
+            Rc::clone(&self.context.template_ir_store),
+            string_table,
+            &self.environment.type_environment,
+            Some(self.context.external_package_registry.as_ref()),
+        )
+        .map_err(|error| {
+            self.template_normalization_error_messages(error, &mut emitted.warnings, string_table)
+        })?;
+
+        self.normalize_ast_templates_for_hir(&mut emitted.ast, string_table)
+            .map_err(|error| {
+                self.template_normalization_error_messages(
+                    error,
+                    &mut emitted.warnings,
+                    string_table,
+                )
+            })?;
+        self.validate_no_unresolved_executable_types(&emitted.ast, &self.context.const_values)
+            .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
+        Ok(candidate)
     }
 
     fn diagnostic_failure(
