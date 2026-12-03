@@ -158,12 +158,12 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Where: declaration lookup in `src/compiler_frontend/public_interface/model.rs` uses stable origin order. Closure sorts the completed interface, and the direct `@project` producer sorts its same-module constant origins by name. Publication checks duplicates and explicitly checks ordering for call descriptors.
 - Investigate: if another completed producer is introduced, consider checking the stable order at publication without restricting the transient closure input. The external-package helper re-export probe passed through SDK compilation and rendered its aliased value.
 
-### HIR lowering side-table and index gaps
+### HIR match capture provenance and catch merge inputs
 
-- Found: 2026-12 audit sweep (AUD-0057 leads). Unverified; the first is latent with no known reachable path.
-- Where: `discard_unreachable_empty_block` in `hir/hir_statement/control_flow.rs`; `hir/hir_statement/match_captures.rs:61-110`; merge arguments in `hir/hir_expression/fallible/catch.rs`.
-- Observed: discarding a block does not update `local_index_by_id` for locals in later blocks, which `local_type_id_or_error` and the multi-bind lookup at `hir_statement.rs:480` read. Match capture locals skip `map_local_source`, `bind_local_origin` and `map_ast_to_hir`. The catch success path defines merge temps without the Place-to-RValue materialisation that `ThenValue` applies.
-- Investigate: whether a discard can follow local allocation in later blocks, whether capture diagnostics or provenance degrade, and whether a Place-kind success value can reach a merge argument.
+- Found: 2026-12 audit sweep (AUD-0057 leads). The effect on authored diagnostics or merge inputs remains unverified.
+- Where: `hir/hir_statement/match_captures.rs` and the catch-success merge in `hir/hir_expression/fallible/catch.rs`.
+- Observed: match capture locals retain their names and declaration spans but skip `map_local_source`, `bind_local_origin` and `map_ast_to_hir`. Catch success feeds merge temps directly. `ThenValue` materializes Place-kind results before its merge.
+- Investigate: measure the capture metadata difference through an ordinary choice or option diagnostic, and find a fallible protected expression that produces a Place-kind success result. Keep the loop-pruning performance finding AUD-0058-F03 separate.
 
 ### Stale comments found outside audited Comments areas
 

@@ -1179,8 +1179,12 @@ impl<'a> HirBuilder<'a> {
         self.block_index_by_id.remove(&block_id);
         self.discard_block_call_operand_sites(block_id);
         for position in index..self.module.blocks.len() {
-            let remaining_id = self.module.blocks[position].id;
-            self.block_index_by_id.insert(remaining_id, position);
+            let remaining = &self.module.blocks[position];
+            self.block_index_by_id.insert(remaining.id, position);
+            for (local_index, local) in remaining.locals.iter().enumerate() {
+                self.local_index_by_id
+                    .insert(local.id, (position, local_index));
+            }
         }
         Ok(true)
     }
