@@ -3505,7 +3505,7 @@ fn const_closure_rebase_records_requester_remap_ledger_totals() {
         provider_path_table,
         provider_source_strings,
     );
-    context.const_functions[0].function_path = provider_function_path;
+    Arc::make_mut(&mut context.const_functions)[0].function_path = provider_function_path;
 
     let mut requester_fork = PathInternerFork::empty();
     let mut requester_strings = StringTable::new();
