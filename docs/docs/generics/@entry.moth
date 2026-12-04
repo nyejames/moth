@@ -27,7 +27,7 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Generics
 
-    Generics let one declaration describe a family of concrete structs, choices
+    Generics let one declaration describe a family of concrete Custom Types
     or functions. Moth specialises each use statically and doesn't expose erased
     generic values at runtime.
 

@@ -4,7 +4,7 @@ Unconstrained generic code can move values around but cannot assume type-specifi
 
 - pass values through
 - return them
-- store them in generic structs or choices
+- store them in generic Custom Types
 - forward them to another generic function when immediate evidence solves the call
 - use generic parameters in local annotations
 
@@ -21,10 +21,10 @@ A trait bound may enable the unique receiver behaviour provided by its static co
 
 [codeblock, $code "moth":
     DISPLAY_TEXT must {
-        display |This| -> String
+        display (This) -> String
     }
 
-    render type Item is DISPLAY_TEXT |item Item| -> String {
+    render type Item is DISPLAY_TEXT (item Item) -> String {
         return item.display()
     }
 ]
@@ -32,12 +32,21 @@ A trait bound may enable the unique receiver behaviour provided by its static co
 ### Current implementation limits
 
 - explicit call-site generic syntax
-- inline generic parameter sugar such as `|value type A|`
+- inline generic parameter sugar such as `(value type A)`
 - recursive generic types
 - receiver methods on concrete instances
 - generic external package functions and types
 - nested inline `of` applications beyond the accepted single application
 - public `Option`/`Result` constructors
+
+### Custom Types V1 boundaries
+
+Standalone hidden anonymous values cannot serve as arbitrary generic arguments.
+A named type can contain declaration-owned anonymous children and still serve
+as an ordinary generic argument. Inline children inherit the enclosing type
+parameters. Their defaults must be semantically independent of those parameters.
+See @../custom-types/#anonymous-custom-types (Anonymous custom types) and
+@../custom-types/#construction-and-fields (Construction and fields).
 
 ### Outside generic design scope
 

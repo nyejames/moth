@@ -111,7 +111,7 @@ An independent result graph has no retained Moth reference to pre-existing stora
 
 ### Aggregate storage
 
-Existing values stored in structs, choices, collections, maps, tuples, templates or other aggregates retain shared reference semantics by default. `copy` creates independent storage.
+Existing values stored in Custom Types, collections, maps, templates or other aggregates retain shared reference semantics by default. `copy` creates independent storage.
 
 Maps own their entry structure while keys and values follow the same shared/copy/inferred-transfer rules. Map lookup keys are borrowed. `get` returns a shared alias. `remove` returns the removed value under normal lifetime and ownership rules.
 

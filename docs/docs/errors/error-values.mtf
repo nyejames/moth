@@ -29,7 +29,7 @@ The Progress matrix owns current compiler and backend support:
 `Error!` in a function signature marks an error return channel. It does not
 create a panic path and it is not a separate ordinary value type.
 
-Custom structs and other compatible types may also be used as explicit error
+Custom Types and other compatible types may also be used as explicit error
 slot types. Under the accepted implicit-failure contract, built-in `Error!`
 materialises escaping checked failure. A custom `E!` slot requires local
 recovery or explicit mapping instead.

@@ -16,7 +16,7 @@ A literal pattern must be compatible with the scrutinee type.
 One statically typed match can't mix unrelated `I32`, `String` and `Bool`
 literal patterns.
 
-### Choice variants
+### Custom Type variants
 
 [codeblock, $code "moth":
     if status is {
@@ -25,16 +25,67 @@ literal patterns.
     }
 ]
 
-### Choice payload captures
+An unqualified variant name resolves against the subject's exact Custom Type.
+A qualified name must name that same nominal type. Keep `Type::Variant`
+adjacent, with no whitespace, line break or comment around `::`. An anonymous
+subject uses its contextual variant name and has no synthetic type qualifier.
+
+### Named selective captures
 
 [codeblock, $code "moth":
     if response is {
         case Success: io.line("done")
-        case Err(message): io.line(message)
-        case Pending(retry_count, message as pending_message):
+        case Err |message|: io.line(message)
+        case Pending |message as pending_message, retry_count|:
             io.line(pending_message)
     }
 ]
+
+A capture names a declared common field or a field of the selected variant.
+Select fields in any order and omit fields the arm doesn't need. A bare
+`case Pending:` tests the tag without capturing any fields.
+
+- The source name must identify a common or selected payload field.
+- `field as local_name` changes only the local binding name.
+- `~field` requests a mutable capture. Combine the forms as `~field as local_name`.
+- Repeated source fields, repeated local names and ordinary shadowing violations are invalid.
+- `field = name`, positional captures and `_` placeholders are invalid.
+- Nested patterns, recursive pattern coverage and destructuring assignment remain outside V1.
+
+An unmarked capture is a shared alias or observation of the selected storage.
+It does not copy the field. A mutable capture writes through to an eligible
+authored mutable place and preserves the incoming permissions of referenced
+children. A computed temporary can supply shared captures but doesn't gain
+mutation authority from being stored in a compiler-generated local.
+
+[codeblock, $code "moth":
+    if response is Pending |~retry_count as attempts| {
+        ~attempts += 1
+    }
+]
+
+Captures belong to the selected arm or loop iteration. Ordinary last-potential-use
+and lifetime rules govern dependent references. A live overlapping capture can
+prevent whole-value replacement. See @../custom-types/#mutable-receivers
+(Mutable receivers) and @../memory (Memory).
+
+### Common-only patterns
+
+An unqualified capture list selects common fields from the exact Custom Type:
+
+[codeblock, $code "moth":
+    if position is |x, y| {
+        io.line([: [x], [y]])
+    }
+
+    if request is |url| {
+        io.line(url)
+    }
+]
+
+This pattern is irrefutable whether the type has variants or only common
+fields. It exposes no payload fields. A fieldless type needs no synthetic
+field, and an empty capture list is not a wildcard.
 
 ### Option patterns
 
@@ -43,7 +94,15 @@ Options support:
 - `none`
 - literal present-value patterns
 - relational present-value patterns
-- `|name|` to capture any present value
+- `|name|` to capture any present value through shared access
+- `|~name|` to request mutable access to the contained value
+
+The subject type selects the meaning of a pipe capture. For an option, the
+name binds its entire present value. It does not recursively destructure that
+value. For a Custom Type, the names select declared common fields.
+
+Option captures follow the same access and guard phases as Custom Type
+captures. See @#pattern-matching (Pattern matching).
 
 An option match may omit `else:` only when it has both:
 
@@ -75,7 +134,7 @@ type. A `Dec` pattern must be exactly representable at the subject's scale.
 
 ### The catch-all arm
 
-`else:` is the only full-match catch-all. A bare unknown name in choice
+`else:` is the full-match catch-all. A bare unknown name in variant
 pattern position is treated as an unknown or invalid variant. A bare name in
 other full-match pattern positions is invalid syntax.
 
@@ -90,31 +149,22 @@ General bare-name capture has been removed from full-match positions, and
 `String` is not a relational pattern subject. See @../progress (Progress) for
 current backend and coverage status.
 
-### Choice payload capture contract
-
-- Payload captures must list every declared field.
-- Captures stay in declaration order.
-- The source name before `as` must exactly match the declared field name.
-- `as local_name` changes only the arm-local binding.
-- Duplicate local bindings are invalid.
-- Wildcard payload captures aren't supported.
-- Named assignment syntax such as `Err(message = text)` isn't payload-pattern syntax.
-- Nested payload patterns are deferred.
-
 ### Exhaustiveness
 
-- An ordinary non-choice full match requires `else:`.
+- An ordinary scalar full match requires `else:`. A finite list of literal or relational patterns does not prove complete scalar coverage.
 - An option match may instead use unguarded `none` plus unguarded `|name|`.
-- A choice match may omit `else:` only when every variant is covered.
-- Any guarded choice arm requires `else:`.
-- Several arms can test the same choice variant. Only an unguarded arm covers the whole variant, so an arm after that coverage is redundant.
-- Payload exhaustiveness is tag-level. One unguarded payload capture arm covers every value of that variant.
+- An unguarded variant arm covers its whole tag, regardless of omitted fields.
+- An unguarded common-only pattern covers the entire exact Custom Type.
+- A guarded arm contributes no unconditional coverage. A later unguarded arm can complete coverage without `else:`.
+- Several arms can test the same variant. An unguarded arm makes a later arm for that covered variant redundant.
+- A full match requires `else:` only when the unguarded arms leave its ordinary coverage incomplete.
 - A statement match may use bodyless `else:`.
 - A value-producing match must produce the required values on every selected path or leave the value-producing block through a return, divergence or an enclosing-loop exit.
 
 ### Single-predicate value matches
 
-Inline and block single-predicate value matches are a narrower subset: one
-option-present capture or one choice variant, plus a required `else`. They are
-not exhaustive full matches. They cannot omit `else` even when the predicate
-looks total.
+Inline and block single-predicate value matches use one option-present capture,
+variant pattern or common-field pattern. Each requires a bare `else`, including
+an irrefutable common-only predicate. An ordinary statement predicate may omit
+`else`. Full value-producing matches can omit `else:` when exhaustive and retain
+their ordinary result, terminality and receiving-site requirements.

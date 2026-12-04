@@ -108,7 +108,7 @@ Expression evaluation finds an expression's **natural type** and stays strict. *
 - declarations and assignments
 - returns
 - concrete function parameters
-- struct and choice fields
+- common and payload fields of Custom Types
 - default values
 - typed collection and map entries
 - template and string content
@@ -187,7 +187,7 @@ Diagnostic transport and rendering wait for the diagnostics article. The semanti
 
 - **Accepted design:** AST resolves source meaning and emits typed semantic facts.
 - **Current implementation:** progress rows for type, coercion and language coverage.
-- **Queued work:** runtime anonymous records may add type-identity examples without changing the ownership boundary.
+- **Queued work:** unified Custom Types add declaration-owned anonymous identities, contextual literal construction and shared field patterns at this same semantic boundary.
 - **Deferred or outside scope:** HIR and backend type reconstruction from source.
 
 ## Exit state

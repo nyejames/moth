@@ -45,16 +45,16 @@ The intended data flow:
       -> @builder/web/dom update
 ]
 
-A message domain can use an ordinary choice:
+A message domain can use a Custom Type with variants:
 
 [codeblock, $code "moth":
     -- Illustrative future event domain
 
-    SidebarEvent = {
+    SidebarEvent = (:
         Scrolled,
         Resized,
-        Expanded | open Bool |,
-    }
+        Expanded = ( open Bool ),
+    )
 ]
 
 The accepted Channel direction provides separate reader and writer endpoints:

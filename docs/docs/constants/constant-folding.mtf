@@ -15,7 +15,7 @@ A constant may depend on:
 - imported constants
 - foldable operators
 - foldable casts
-- foldable struct construction
+- foldable Custom Type construction
 - foldable templates
 - other compile-time values
 

@@ -16,20 +16,21 @@ Trait names are invalid as ordinary:
 - returns
 - collection elements
 - map types
-- choice payloads
+- variant payloads
 - alias targets
 
-Use a generic bound for static reuse. Use a choice for runtime heterogeneity.
+Use a generic bound for static reuse. Use a Custom Type with variants for
+runtime heterogeneity.
 
 [codeblock, $code "moth":
     -- Static reuse
-    render type Item is DISPLAY_TEXT |item Item| -> String
+    render type Item is DISPLAY_TEXT (item Item) -> String
 
     -- Runtime heterogeneity
-    Renderable = {
-        LabelItem | value Label |,
-        ButtonItem | value Button |,
-    }
+    Renderable = (:
+        LabelItem = (value Label),
+        ButtonItem = (value Button),
+    )
 ]
 
 Static traits are backend-independent. Backends do not receive trait objects, erased dispatch or runtime evidence tables.
@@ -60,5 +61,5 @@ Do not treat compiler-owned test-only or scaffold traits as public language feat
 
 ### Concepts related to trait design scope
 
-- For runtime heterogeneity see @../choices (Choices).
+- For runtime heterogeneity see @../custom-types (Custom Types).
 - For generic bounds see @#generic-trait-bounds (Generic trait bounds).

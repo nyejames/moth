@@ -31,8 +31,8 @@ listed = sync_navigation(sidebar_id)!
     conflict with the language design.
 
     These distinctions prevent an unsupported feature from looking like a design
-    promise, and they explain why Moth chooses constrained templates, choices and
-    static traits over broader mechanisms found in other languages.
+    promise, and they explain why Moth chooses constrained templates, Custom
+    Type variants and static traits.
 ]
 
 [section:

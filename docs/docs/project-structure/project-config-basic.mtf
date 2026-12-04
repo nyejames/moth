@@ -1,4 +1,4 @@
-Project and builder settings use top-level compile-time constants in the optional `@config.moth`. `$config` marks typed external inputs, not the settings records.
+Project and builder settings use top-level compile-time constants in the optional `@config.moth`. `$config` marks typed external inputs, not the settings values.
 
 `@config.moth` is optional at the selected build root and is one self-contained compile-time source with no source dependencies. A nested `@config.moth` has no effect on its enclosing build. The filename is reserved but is not a module root or importable module. A helper named `config.moth` is ordinary source, and `@config` resolves that helper.
 
@@ -13,7 +13,7 @@ Project and builder settings use top-level compile-time constants in the optiona
     html #= ()
 ]
 
-The `project` record is optional. Omitting `name` uses the selected directory name and omitting `version` means unversioned. The HTML builder section is also optional and uses defaults when omitted. The command selects the builder; these records never select one. There is no `entry_root` setting.
+The `project` value is optional. Omitting `name` uses the selected directory name and omitting `version` means unversioned. The HTML builder section is also optional and uses defaults when omitted. The command selects the builder; these values never select one. There is no `entry_root` setting.
 
 ### Typed configuration inputs
 

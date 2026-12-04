@@ -18,6 +18,17 @@ Add `else` for the other path:
 
 One closing brace ends the whole conditional. Each branch has its own scope.
 
+An `is` pattern can select a Custom Type variant and read only the fields the
+body needs:
+
+[codeblock, $code "moth":
+    if response is Complete |body| {
+        io.line(body)
+    }
+]
+
+If the variant doesn't match, execution continues after the conditional.
+
 Moth does not have an `else if` chain. Nest another `if` inside `else`, or use pattern matching when several cases belong to one value.
 
 A `$config`-marked Bool input can specialise this same ordinary `if` before HIR; both branches remain

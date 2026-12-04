@@ -1,0 +1,180 @@
+An anonymous Custom Type has ordinary Custom Type semantics without an
+independently writable source type name. Its hidden nominal identity belongs
+either to an inline declaration or to a static value-literal site.
+
+Identical fields do not make independently declared anonymous types
+compatible. Named and anonymous values share the same access, copy, equality
+and compile-time rules.
+
+### Declaration-owned anonymous types
+
+An inline field declaration supplies a stable hidden type for that field:
+
+[codeblock, $code "moth":
+    Window = (
+        title String,
+        bounds = (
+            width I32,
+            height I32,
+        ),
+    )
+
+    window = Window("Game", bounds = (width = 1280, height = 720))
+    bounds = window.bounds
+]
+
+Every `Window.bounds` uses the identity owned by that declaration.
+The fresh literal receives that exact type from the field. Projecting it into
+the local `bounds` preserves its type and alias relationship.
+
+An already inferred value keeps its own identity:
+
+[codeblock, $code "moth":
+    other_bounds = (width = 1280, height = 720)
+
+    -- Rejected: other_bounds has a different hidden nominal type.
+    invalid_window = Window("Game", bounds = other_bounds)
+]
+
+Context supplies the type of a new literal. It does not convert an existing
+value by matching its shape. A named field-only type still requires its
+named constructor.
+
+Inline declarations use the full Custom Type grammar, including common
+fields and one variant section. Their anonymous descendants have their own
+declaration-owned identities. Distinct member paths, including fields in
+different variants, remain distinct declarations.
+
+### Literal-owned anonymous types
+
+Without an established anonymous receiver, each static literal site creates
+one hidden nominal type:
+
+[codeblock, $code "moth":
+    show_state (title String) {
+        child = (count = 3)
+        state ~= (
+            title = title,
+            saved = child,
+            fresh = (enabled = true),
+        )
+
+        ~state.fresh.enabled = false
+        independent = copy state
+        count = independent.saved.count
+    }
+]
+
+Repeated execution of the same site reuses that type. Aliases and explicit
+copies preserve it. A separately authored site remains a different type even
+when its labels, order and leaf types match.
+
+Entries have unique names and value expressions. They carry no type
+annotations or field access qualifiers. Initialisers use the surrounding
+scope and run once in source order. Earlier field labels introduce no local
+bindings for later initialisers.
+
+Runtime entries may use ordinary runtime expressions. `#` requires their
+values to complete at compile time without selecting another type family.
+An independently inferred literal needs enough evidence to type its values.
+It cannot infer an optional type from bare `none`, an element type from
+an otherwise untyped empty collection or a callback signature from a bare
+closure.
+
+`()` is a valid empty anonymous value. Independent empty literal sites
+still have distinct identities. It is not a universal tuple or unit type,
+and ordinary no-value function completion remains separate.
+
+### Context through value-producing branches
+
+An established anonymous receiver can type a fresh literal through a
+value-producing conditional:
+
+[codeblock, $code "moth":
+    size ~= (width = 1280, height = 720)
+
+    ~size = if wide {
+        then (width = 1920, height = 1080)
+    else
+        then (width = 1280, height = 720)
+    }
+]
+
+Both branches construct the already established type of `size`.
+Without that receiving type, independently authored branch literals keep
+their distinct identities. The compiler does not choose the first branch's
+type for the others, infer fields from sibling expressions or infer a closed
+variant set from values.
+
+Known inline field types also supply their declared field receivers and
+defaults. See @#construction-and-fields (Construction and fields).
+
+### Crossing ordinary boundaries
+
+A named Custom Type carries its anonymous children through ordinary function
+arguments, results and module boundaries. The permission includes transitively
+nested children:
+
+[codeblock, $code "moth":
+    window_width (window Window) -> I32 {
+        return window.bounds.width
+    }
+]
+
+The parameter names `Window`, whose declaration already establishes
+`bounds`. A receiver can project and bind that hidden child locally.
+The hidden identity remains the same in another module.
+
+An exported anonymous constant also preserves its original identity through
+imports, aliases and re-exports. Eligible whole constants can become runtime
+values. See @../constants/#constant-custom-values (Constant Custom Type values).
+
+These boundaries introduce no spelling for an independently authored hidden
+parameter type, result type, alias or trait-conformance target. Anonymous
+types have no directly attached methods.
+
+V1 does not admit a standalone hidden value as an arbitrary generic argument
+or independently infer anonymous collection or map element types. It adds
+no inline type syntax in arbitrary type expressions. A named type containing
+anonymous children can occupy otherwise valid collection, option and generic
+positions through its visible named boundary.
+
+Publishing a hidden child with its named owner or constant does not make an
+unrelated private named type public. Ordinary public-interface restrictions
+still apply.
+
+### Enclosing generics
+
+Inline anonymous declarations inherit the named owner's generic parameters.
+Their identity includes the declaration origin and enclosing concrete
+specialisation. Corresponding children of `Envelope of String` and
+`Envelope of I32` are different types, even when that child's own fields
+are concrete.
+
+[codeblock, $code "moth":
+    Envelope type T = (
+        payload = (
+            value T,
+        ),
+    )
+
+    envelope = Envelope(payload = (value = "Hello"))
+]
+
+The declared relationship between `payload.value` and `T` supports
+ordinary immediate inference of `String`. It does not infer undeclared
+structure or inspect a function body. A literal in a generic body belongs
+to that body's concrete materialisation. See
+@../generics/#generic-inference (Generic inference).
+
+### Access and capabilities
+
+Anonymous values follow ordinary reference, mutation, copy, borrow and lifetime
+rules. Nesting creates no implicit copy, new region or lifetime exemption.
+A mutable container can replace an eligible slot without gaining authority
+to mutate a readonly child stored there.
+
+Declared callback slots follow the separate @../closures/ (closure contract),
+including inside anonymous common or payload fields. A literal can receive
+such a declared slot, but it cannot independently infer a callback signature.
+Sharing notation with MON adds no source serialisation operation.

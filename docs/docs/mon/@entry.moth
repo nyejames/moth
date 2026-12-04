@@ -32,9 +32,8 @@ listed = sync_navigation(sidebar_id)!
     codec support. Moth-native operations, `$mon`, automatic schema extraction
     and the static project builder remain deferred separately.
     The format below specifies square-bracket collections and maps plus schema
-    defaults for choice payloads. Consult @../progress (Progress) for codec
-    implementation status. In data, a contextual `::Variant` takes its choice
-    from the schema. Moth source qualifies the variant with its choice name.
+    defaults for common and active payload fields. Consult @../progress (Progress) for codec
+    implementation status. In data, contextual `::Variant` takes its Custom Type from the schema. In accepted Moth source it takes the type from an already known receiver. Explicit `Type::Variant` checks or selects the named type in its own context.
 
     The Rust API uses explicit exact numeric schemas without profile selection
     or aliases. Schemas select the width or scale directly, independently of

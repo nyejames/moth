@@ -1,11 +1,11 @@
 A generic declaration can use the same code with more than one type. Here `A` stands for the concrete type a caller will use.
 
-### A generic struct
+### A generic Custom Type
 
 [codeblock, $code "moth":
-    Box type A = |
+    Box type A = (
         value A,
-    |
+    )
 ]
 
 In a `Box of I32`, the field `value` holds an I32. In a `Box of String`, it holds a String.
@@ -13,7 +13,7 @@ In a `Box of I32`, the field `value` holds an I32. In a `Box of String`, it hold
 ### A generic function
 
 [codeblock, $code "moth":
-    identity type A |value A| -> A {
+    identity type A (value A) -> A {
         return value
     }
 ]

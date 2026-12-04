@@ -3,9 +3,9 @@ Use `of` to choose the concrete type for a generic declaration.
 ### One argument
 
 [codeblock, $code "moth":
-    Box type A = |
+    Box type A = (
         value A,
-    |
+    )
 
     text_box Box of String = Box("hello")
 ]
@@ -13,10 +13,10 @@ Use `of` to choose the concrete type for a generic declaration.
 ### Several arguments
 
 [codeblock, $code "moth":
-    Pair type A, B = |
+    Pair type A, B = (
         first A,
         second B,
-    |
+    )
 
     item Pair of String, I32 = Pair("count", 3)
 ]

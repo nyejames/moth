@@ -1,0 +1,133 @@
+@custom-type-declarations content as custom_type_declarations
+@custom-type-declarations-basic content as custom_type_declarations_basic
+@construction-and-fields content as construction_and_fields
+@construction-and-fields-basic content as construction_and_fields_basic
+@anonymous-custom-types content as anonymous_custom_types
+@anonymous-custom-types-basic content as anonymous_custom_types_basic
+@variants content as variants
+@variants-basic content as variants_basic
+@payload-patterns content as payload_patterns
+@payload-patterns-basic content as payload_patterns_basic
+@equality content as equality
+@equality-basic content as equality_basic
+@receiver-methods content as receiver_methods
+@receiver-methods-basic content as receiver_methods_basic
+@mutable-receivers content as mutable_receivers
+@mutable-receivers-basic content as mutable_receivers_basic
+@docs_styles navbar,
+    section,
+    language_theme_head,
+    doc_level,
+    doc_pager,
+    sidebar,
+    sync_navigation,
+    sidebar_id
+
+[$in title:["Custom Types"]]
+[$in description:["Declare nominal Custom Types with common fields, variants, anonymous children and receiver methods in Moth."]]
+[$in head:[language_theme_head]]
+
+[navbar]
+[sidebar]
+listed = sync_navigation(sidebar_id)!
+[section, $md:
+    # Custom Types
+
+    A Custom Type gives related values one nominal identity. Common fields
+    belong to every value, while an optional variant section describes
+    alternatives with their own payloads. Named and anonymous types share
+    the same construction, access and copy rules.
+
+    These pages show the accepted design and final grammar. The coordinated
+    compiler cutover is pending. See @../progress (Progress) for current
+    implementation and backend support.
+]
+
+[section:
+    [doc_level:
+        [$in key:custom-type-declarations]
+        [$in title:Custom Type declarations]
+        [$in advanced:[custom_type_declarations]]
+
+        [custom_type_declarations_basic]
+    ]
+]
+
+[section:
+    [doc_level:
+        [$in key:construction-and-fields]
+        [$in title:Construction and fields]
+        [$in advanced:[construction_and_fields]]
+
+        [construction_and_fields_basic]
+    ]
+]
+
+[section:
+    [doc_level:
+        [$in key:variants]
+        [$in title:Variants]
+        [$in advanced:[variants]]
+
+        [variants_basic]
+    ]
+]
+
+[section:
+    [doc_level:
+        [$in key:anonymous-custom-types]
+        [$in title:Anonymous Custom Types]
+        [$in advanced:[anonymous_custom_types]]
+
+        [anonymous_custom_types_basic]
+    ]
+]
+
+[section:
+    [doc_level:
+        [$in key:payload-patterns]
+        [$in title:Payload patterns]
+        [$in advanced:[payload_patterns]]
+
+        [payload_patterns_basic]
+    ]
+]
+
+[section:
+    [doc_level:
+        [$in key:equality]
+        [$in title:Equality]
+        [$in advanced:[equality]]
+
+        [equality_basic]
+    ]
+]
+
+[section:
+    [doc_level:
+        [$in key:receiver-methods]
+        [$in title:Receiver methods]
+        [$in advanced:[receiver_methods]]
+
+        [receiver_methods_basic]
+    ]
+]
+
+[section:
+    [doc_level:
+        [$in key:mutable-receivers]
+        [$in title:Mutable receivers]
+        [$in advanced:[mutable_receivers]]
+
+        [mutable_receivers_basic]
+    ]
+]
+
+[section:
+    [doc_pager:
+        [$in previous_path:../loops/]
+        [$in previous_title:Loops]
+        [$in next_path:../errors/]
+        [$in next_title:Errors, options and assertions]
+    ]
+]

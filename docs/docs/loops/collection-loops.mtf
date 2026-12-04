@@ -92,7 +92,7 @@ index `0`.
 A statement loop executes the statements inside braces. To collect output, place the loop in a bracket head and separate it from the body with a colon.
 
 [codeblock, $code "moth":
-    positives |items [I32]| -> [I32] {
+    positives (items [I32]) -> [I32] {
         return [loop items |item|:
             [if item > 0:[item]]
         ]

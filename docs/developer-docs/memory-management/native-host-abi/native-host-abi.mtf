@@ -54,7 +54,7 @@ Guest code trusts fields the host adapter writes, because the adapter validates 
 
 Binary floats follow the external numeric contract. Import arguments, export arguments and export results must be finite and the receiving side checks them. A float result from a host import crosses as its raw carrier. HIR's external binary-float guard validates it at the resolved precision before Moth code observes it. Through a declared `Error!` channel a non-finite result becomes builtin `Error` code `304`. Otherwise the integrity guard halts. The adapter never faults on a non-finite import result. See @../../../docs/packages/#external-binding-contracts (External binding contracts).
 
-`F16` isn't part of the V1 host profile, because the host-packages Rust profile has no `F16` shape and V1 defines no binary16 conversion. `Dec` values, records, choices, collections, maps, tuples and functions have no V1 host encoding.
+`F16` isn't part of the V1 host profile, because the host-packages Rust profile has no `F16` shape and V1 defines no binary16 conversion. `Dec` values, named or anonymous Custom Types, collections, maps and functions have no V1 host encoding. Multiple result slots retain the explicit frame contract below and are not tuples.
 
 ## Strings
 
@@ -186,7 +186,7 @@ The guest stores tokens as plain values. It never stores host pointers or borrow
 
 V1 host bindings accept resources only as `&T` and `&mut T` parameters, as host-packages defines them. The host resource API creates and closes resources on the Rust side. A token reaches the guest as an export argument. Resource results, optional resources and guest-side close bindings have a fixed carrier and no V1 Rust mapping.
 
-For example, Rust creates a `Window` through the host resource API and receives a token. It calls a selected export `open_ui |window ~Window|` and passes the token as one `i64` argument. Moth later calls the host binding `resize(~window, 800, 600)` with that token. The adapter resolves it in the instance's table, takes exclusive access for the call and releases the access when Rust returns.
+For example, Rust creates a `Window` through the host resource API and receives a token. It calls a selected export `open_ui (window ~Window)` and passes the token as one `i64` argument. Moth later calls the host binding `resize(~window, 800, 600)` with that token. The adapter resolves it in the instance's table, takes exclusive access for the call and releases the access when Rust returns.
 
 ## Import and export identity
 
@@ -285,7 +285,7 @@ The manifest is a compiler-owned value. A serialised form is deferred until pers
 | Several ordered success slots on host imports | Layout fixed. Registration rejects them in V1 |
 | Several ordered success slots on exports | Supported. Lappet's Rust call API is later runtime design |
 | Byte buffers | Deferred |
-| Records, choices, collections including `["[Byte]"]`, maps, tuples | Deferred |
+| Named and anonymous Custom Types, collections including `["[Byte]"]` and maps | Deferred |
 | Callbacks, async calls, re-entry | Excluded from V1 |
 
 A deferred family needs its own approved layout before any binding accepts it. A V1 binding never maps it implicitly.

@@ -661,6 +661,13 @@ context. Retained token ranges distinguish code from quoted and raw content.
 Keep the resolved construction kind, slot types and branch scopes with the
 semantic owners. Punctuation carries no inferred type in `TokenShape`.
 
+Custom Type and callable declarations likewise retain exact parenthesis and
+member-colon spans, with callback pipes and closure arrows in their own
+contexts. One declaration-shell owner classifies the source and retains its
+ranges. Neither token storage nor diagnostic rendering reparses a member list
+to decide whether it is a type, signature or value. This adds no common token
+payload or layout change.
+
 ### Source-owned token store
 
 ```rust
@@ -1261,18 +1268,20 @@ pub(super) struct DiagnosticTypeRecord {
 }
 ```
 
-Typed side ranges supply variable arguments and choice-variant summaries.
+Typed side ranges supply variable arguments and Custom Type member and variant summaries.
 
 The store and its record layout live in `diagnostic_types/type_display_snapshot.rs`, and the builder
 lives in `diagnostic_types/type_display_snapshot_builder.rs`. One formatter in
 `datatypes/display.rs` renders spellings for both the live and snapshot paths, so user-visible
 text stays identical.
 
-The store must represent every current user-visible type spelling:
+The store represents the user-visible spellings supplied by the semantic type
+owner. The accepted Custom Types cutover requires these shapes without changing
+the compact record or retaining complete semantic definitions for rendering:
 
 - builtins
-- structs and const records
-- choices, including variant names and whether a variant has payload
+- named and hidden nominal Custom Types, with useful declaration or literal-origin context
+- common fields and optional variant summaries, including whether a selected value has fields
 - options
 - growable and fixed collections
 - ordered maps
@@ -1287,6 +1296,14 @@ Callable result shape is a signature fact, not a synthetic tuple or fallible-car
 Display records preserve slot order, arity and each slot's type separately from the error channel.
 They must not reconstruct removed transport types merely to render a diagnostic. Genuine aggregate
 types still use their normal type-display records.
+
+A hidden origin remains nominal even when two diagnostics render the same
+field shape. A useful mismatch retains each origin's display context and
+relevant source site without exposing a local numeric ID as a public type
+name. Constness and access are separate diagnostic facts, never alternate
+Custom Type display families. Nested default, runtime-eligibility and capture
+errors retain typed member-path and related-site facts through the existing
+compact schema and cold stores.
 
 ### Snapshot algorithm
 
@@ -1455,7 +1472,7 @@ them into an owned path segment or error detail, and this includes rejected
 names: a reserved label, qualifier or variant, or a reserved schema field,
 reports `DecodedBudget` instead of copying a spelling that exceeds the remaining
 budget. Borrowed name recognition that copies nothing is not charged.
-When completion succeeds, programmatic records and choices reuse the one
+When completion succeeds, programmatic records and variant values reuse the one
 charged name copy from the validation path in the completed value.
 Reader and schema validation share one allocation-free borrowed effective-scale
 rule; each path keeps its own span, error code and detail context. These are
@@ -1473,6 +1490,16 @@ source. The local decoder adds no source-language change.
 
 ### Immutable prepared schema and owned result
 
+The accepted nominal schema has one Custom Type shape with ordered common
+fields, optional variants and an optional qualifier. Preparation stores common
+fields once and creates the borrowed merged view used by the reader,
+programmatic validator, default completion and writer. It validates every
+possible field before a value selects a variant. This semantic cutover leaves
+the codec's input, numeric, span, error and bounded-allocation owners intact.
+A separate data-record schema and the physical `Value::Record` form still
+serve literal records and document roots. They are not another Moth source
+type family.
+
 The caller builds an immutable `Schema` once and shares the validated
 `PreparedSchema` across calls. Preparation validates the static schema and its
 prevalidated default data before any document is processed; schema misuse is a
@@ -1483,6 +1510,14 @@ no deep merge and no replacement of a supplied `none`. Typed encoding emits all
 completed fields in schema declaration order. Public `encode_document` and
 `encode_value` emit compact output; pretty formatting is private to writer tests,
 not a public mode.
+
+A host-declared required field remains required even when its child's fields
+all have defaults. Source-derived inline defaults arrive as completed schema
+values through a future compiler extraction boundary. The standalone codec
+never evaluates Moth expressions, derives a parent default from a child shape
+or chooses a default variant. Completion and encoding use common fields then
+active payload fields in declaration order, with the total selected field
+count governing constructor parentheses.
 
 Results are owned trees with no alias or allocation-identity promise: repeated
 shared source values encode at each occurrence, and decoding preserves no alias

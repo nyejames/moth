@@ -13,7 +13,8 @@ configuration, but they cannot become a user-extensible macro system.
 ### General function values and higher-order polymorphism
 
 The accepted @../closures/ (closure design) restricts each literal to a
-declared callback parameter or named struct field. General function values,
+declared callback parameter or Custom Type field, including declared anonymous
+children and variant payloads. General function values,
 generic function values, higher-order polymorphism and implicit event-handler
 closures remain outside scope.
 
@@ -21,7 +22,7 @@ closures remain outside scope.
 
 Dynamic trait values and trait objects require erased wrappers, runtime
 dispatch, dynamic-safety rules, backend-specific runtime support and a second
-meaning for trait names. Use choices for runtime heterogeneity and generic
+meaning for trait names. Use Custom Type variants for runtime heterogeneity and generic
 trait bounds for static reuse.
 
 ### Trait-level programming
@@ -68,20 +69,35 @@ types must use free functions.
 
 User-defined `HASHABLE`, custom map hashers or comparers and user-defined keys
 for builtin maps stay outside the language. Builtin map syntax stays
-scalar-keyed. More sophisticated maps belong in packages as ordinary structs.
+scalar-keyed. More sophisticated maps belong in packages as ordinary Custom Types.
 
 Builtin keys remain limited to `String`, `Bool`, `Char`, fixed-width integers and
 `Byte`. The builtin map surface excludes the binary floats `F16`, `F32` and
-`F64`, `Dec`, structs, choices, collections, maps, traits, functions, external
+`F64`, `Dec`, Custom Types, collections, maps, traits, functions, external
 opaque types and generic parameters as key families. It also excludes hashset
-syntax, map equality, indexing syntax, mutable entry APIs, const maps,
-fixed-capacity maps and specialised map variants.
+syntax, map equality, indexing syntax, mutable entry APIs, fixed-capacity maps
+and specialised map variants.
+
+Existing folded map values keep their ordinary support. Additional
+const-function map operations and map feature expansion are outside Custom
+Types V1.
 
 ### First-class result values
 
 First-class public `Result` values and result pattern matching stay outside the
 language. `Error!`, postfix `!` and `catch` form the error path. Authors can
-define ordinary choices when they want explicit result-like domain values.
+define ordinary Custom Types with variants for explicit result-like domain values.
+
+### Structural aggregate conversion
+
+Custom Types preserve nominal identity. Matching labels and field types do not
+create structural compatibility, shape conversion or record spreading. A fresh
+anonymous literal can construct an already established hidden receiving type,
+but an existing same-shaped value does not convert to it. Separate literals
+also keep separate identities when a branch has no established receiver.
+
+`()` can construct an empty anonymous value. It does not introduce a universal
+unit or tuple type, and ordinary no-value function completion remains separate.
 
 ### User-defined cast extensions
 
@@ -206,7 +222,7 @@ facades. See @../project-structure/#public-api (Public API).
 
 `$test` is a deferred root-purpose direction. Runner, command and lifecycle
 details are not yet defined. A separate custom-metadata directive remains open
-design. The closed `project` record remains the interim boundary.
+design. The closed `project` configuration schema remains the interim boundary.
 
 ### Read next on excluded language families
 

@@ -45,7 +45,7 @@ Square brackets construct collections, maps and strings. A String collection rec
     ]
 ]
 
-Structs, choices, collections, maps and generic instances add richer value
+Custom Types, collections, maps and generic instances add richer value
 shapes without changing the basic annotation form.
 
 Binding mutability and access mode are separate from semantic type identity.

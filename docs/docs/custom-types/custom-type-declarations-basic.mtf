@@ -1,0 +1,34 @@
+Use a Custom Type when values belong together. A game can keep a player's
+name and score in one value.
+
+[codeblock, $code "moth":
+    Player = (
+        name String,
+        score I32 = 0,
+    )
+]
+
+Parentheses enclose the fields. Each ordinary field declares a name and type.
+The score has a default, so the constructor can take just a name:
+
+[codeblock, $code "moth":
+    player = Player("Priya")
+]
+
+A colon adds alternatives. Each value selects one variant while keeping all
+the common fields.
+
+[codeblock, $code "moth":
+    Request = (
+        url String,
+    :
+        Pending,
+        Complete = (response String),
+    )
+]
+
+Both variants have a URL. Only `Complete` has a response.
+Declaring another type with the same fields still creates a different type.
+
+The examples show the accepted syntax. The compiler cutover is pending.
+See @../progress (Progress) for current support.

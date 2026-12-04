@@ -62,7 +62,7 @@ After this loop, `count` is `3`.
 ### Build one result per item
 
 [codeblock, $code "moth":
-    greetings |names [String]| -> [String] {
+    greetings (names [String]) -> [String] {
         return [loop names |name|:
             [: Hello, [name]!]
         ]

@@ -15,6 +15,12 @@ Companion authorities:
 
 The source language stays small: existing values use shared access by default, copies are explicit and runtime moves are inferred by the compiler. Runtime mutation requires explicit exclusive access. Const execution retains mutation permissions but permits overlapping mutable aliases under dynamic generational access validation.
 
+Named and anonymous Custom Types share these rules across common fields and
+selected payloads. Pattern captures alias storage, guarded captures begin as
+readonly views and whole-value replacement respects live projections.
+@./access-and-aliasing (Access and aliasing) owns the complete contract,
+including const selection witnesses and independent frozen-value materialisation.
+
 These pages record the accepted memory model and target backend architecture. They include design decisions that are not yet implemented, particularly around lifetime-topology validation, retained-edge liveness, declared regions, Retained Edge Counting and collector-free backend lowering.
 
 They are not an implementation-status report. Use `docs/docs/progress/@entry.moth` for general support, and `docs/roadmap/plans/production-borrow-checker.md` for the verified current borrow-checker inventory and its work queue.

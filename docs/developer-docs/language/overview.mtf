@@ -71,20 +71,21 @@ observable semantics for their topics.
 - `docs/docs/loops/range-loops.mtf`
 - `docs/docs/loops/loop-control.mtf`
 
-### Structs and methods
+### Custom Types
 
-- `docs/docs/structs/struct-declarations.mtf`
-- `docs/docs/structs/construction-and-fields.mtf`
-- `docs/docs/structs/anonymous-records.mtf`
-- `docs/docs/structs/receiver-methods.mtf`
-- `docs/docs/structs/mutable-receivers.mtf`
+- `docs/docs/custom-types/custom-type-declarations.mtf`
+- `docs/docs/custom-types/construction-and-fields.mtf`
+- `docs/docs/custom-types/anonymous-custom-types.mtf`
+- `docs/docs/custom-types/variants.mtf`
+- `docs/docs/custom-types/payload-patterns.mtf`
+- `docs/docs/custom-types/equality.mtf`
+- `docs/docs/custom-types/receiver-methods.mtf`
+- `docs/docs/custom-types/mutable-receivers.mtf`
 
-### Choices
-
-- `docs/docs/choices/choice-declarations.mtf`
-- `docs/docs/choices/variant-construction.mtf`
-- `docs/docs/choices/payload-patterns.mtf`
-- `docs/docs/choices/choice-equality.mtf`
+These references own one nominal compound type family. Common fields, optional
+variants and declared anonymous children share construction and value semantics.
+Branching owns general matching and guards. Constants owns evaluation time and
+materialisation.
 
 ### Errors, options and assertions
 
@@ -132,7 +133,7 @@ and `$doc`/`$todo` declaration or statement attachment.
 `$infallible` placement, meanings, proof policy, trusted external evidence and
 the trap boundary. `docs/developer-docs/numeric-backend-contract/` owns the
 ordinary and fast numeric operation contract consumed by backends. Exact named
-`project` and active-builder record fields plus the `$config` input contract stay in the
+`project` and active-builder configuration fields plus the `$config` input contract stay in the
 project-structure references. Root file roles are fixed at `@mod.moth`,
 `@package.moth` and `@entry.moth`. A source annotation never selects an entry.
 Capability-checked runtime title mutation remains deferred.
@@ -142,7 +143,7 @@ Capability-checked runtime title mutation remains deferred.
 
 - `docs/docs/constants/constant-bindings.mtf`
 - `docs/docs/constants/constant-folding.mtf`
-- `docs/docs/constants/const-records.mtf`
+- `docs/docs/constants/constant-custom-values.mtf`
 - `docs/docs/constants/const-templates.mtf`
 
 ### Resources and file values
@@ -178,8 +179,8 @@ Capability-checked runtime title mutation remains deferred.
 
 - `docs/docs/closures/closures.mtf`
 
-This reference owns contextual closure literals, callback parameters and named
-struct fields, invocation, capture access, borrowed results and retention.
+This reference owns contextual closure literals, callback parameters and declared Custom Type fields, including common, payload
+and anonymous child fields, invocation, capture access, borrowed results and retention.
 
 ### Channels
 
@@ -283,10 +284,9 @@ Builder packages have paired Advanced and Basic pages:
 `docs/compiler-design-overview.md` defines the compiler stages, semantic owners and cross-stage handoff for the language surface.
 
 For MON work, read `language-overview/mon-syntax.mtf`, `functions/calls-and-access.mtf`,
-`constants/const-records.mtf` and `structs/anonymous-records.mtf` under `docs/docs/`
+`constants/constant-custom-values.mtf` and `custom-types/anonymous-custom-types.mtf` under `docs/docs/`
 together with the durable literal-data format authority `docs/docs/mon/mon-format.mtf`
-(and teaching `mon-format-basic.mtf`). The shared notation does not merge call-slot validation, folded records
-and hidden runtime nominal types into one semantic representation. Moth MON source
+(and teaching `mon-format-basic.mtf`). Call routing, source type completion and literal-data validation keep distinct owners. Compile-time and runtime Custom Type values share nominal identity and completed field contracts. Moth MON source
 syntax allows ordinary expressions according to the receiving context; MON serialised
 data is self-contained literal data only, and a MON reader never evaluates Moth
 expressions, including foldable ones. The literal-data format and implemented
@@ -302,7 +302,7 @@ suite at `src/compiler_tests/mon_syntax_parity/` checks the common notation unde
 equivalent exact receiving types.
 The accepted format uses square brackets for literal sequences and maps.
 The Alpha source parser and the standalone codec still require a coordinated
-cutover, including empty maps and choice field defaults. Unicode escapes
+cutover, including empty maps, unified Custom Type schemas and common/payload defaults. Unicode escapes
 beyond the existing five and contextual `::Variant` source construction have
 separate parity gaps. Moth-native `$mon`, schema extraction and the static
 asset builder remain planned work.

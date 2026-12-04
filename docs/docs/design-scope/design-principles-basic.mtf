@@ -1,7 +1,7 @@
 Moth favours syntax that lets you answer a question where it comes up. To see what a call can change, look at the parameter and the argument.
 
 [codeblock, $code "moth":
-    increment |count ~I32| {
+    increment (count ~I32) {
         ~count += 1
     }
 
@@ -11,7 +11,10 @@ Moth favours syntax that lets you answer a question where it comes up. To see wh
 
 The parameter asks for mutable access. The caller grants it by writing `~total`. After the call, `total` holds 3. You can see which existing value the function may change before you read its body.
 
-Moth also reuses the same rules where two operations take arguments. A named struct constructor and an ordinary function call both accept positional arguments followed by named arguments. Once you know how to supply arguments to one, you can read the other. See @../language-overview/ (Language basics) for an example of each.
+Moth also reuses the same rules where two operations take arguments. A Custom
+Type constructor and an ordinary function call both accept positional arguments
+followed by named arguments. Once you know how to supply arguments to one, you
+can read the other. See @../language-overview/ (Language basics) for examples.
 
 ### Write against a package contract
 
@@ -35,4 +38,4 @@ Source cannot query a physical target, OS, architecture or backend. Builder
 identity is not physical target identity. Excluded regions still need a sound
 structural boundary before unknown syntax can be skipped.
 
-The proposed `$layout` directive would constrain how a type is stored while preserving its identity. The proposed `$test` root purpose also remains deferred. Today `$export` marks public declarations and re-exports on a facade. Project configuration uses a closed named record. Custom metadata remains an open question.
+The proposed `$layout` directive would constrain how a type is stored while preserving its identity. The proposed `$test` root purpose also remains deferred. Today `$export` marks public declarations and re-exports on a facade. Project configuration uses a closed value schema. Custom metadata remains an open question.

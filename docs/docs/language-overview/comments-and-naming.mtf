@@ -24,20 +24,20 @@ declarations. See @../directives (Directives).
 ### Naming conventions
 
 - Variables and functions use `regular_snake_case`.
-- Structs, choices, type aliases and generic parameters use `PascalCase`.
+- Custom Types, variants, type aliases and generic parameters use `PascalCase`.
 - Trait names use all-caps identifiers such as `DISPLAY_TEXT`.
 - Names should describe their role rather than their storage or implementation detail.
 
 [codeblock, $code "moth":
     retry_count = 3
 
-    load_profile |user_id String| -> String {
+    load_profile (user_id String) -> String {
         return "profile"
     }
 
-    UserProfile = |
+    UserProfile = (
         display_name String,
-    |
+    )
 ]
 
 ### Name collisions
@@ -56,9 +56,7 @@ case-sensitive, including `this` and `This`. `moth-lexical` owns one shared
 source-word inventory and user-name predicate for Moth and MON, including
 reserved-only names. The predicate strips leading underscores and
 matches reserved words without regard to ASCII case. It applies no Unicode
-normalisation or XID substitution. Naming conventions above describe style, not
-lexical validity: a style mismatch can produce a warning without making an
-otherwise valid identifier invalid.
+normalisation or XID substitution. Lexical validity and declaration categories are separate checks. In Custom Type grammar, `PascalCase` selects a named type or variant and `snake_case` identifies a field. The wrong category is a declaration error. The colon remains mandatory before variants, so case never turns a field before the colon into an implicit variant.
 
 The shared policy reserves the numeric names `I8`, `I16`, `I32`, `I64`, `U8`,
 `U16`, `U32`, `U64`, `F16`, `F32`, `F64` and `Byte`. It also reserves the Dec
@@ -84,7 +82,7 @@ legacy `Number` type alias.
 
 ### Configuration names
 
-Source directives use the `$` marker. `$export` marks public declarations and direct-selection re-exports in `@mod.moth` and `@package.moth`. `$config` marks typed build inputs, `$doc` records declaration documentation and `$todo` annotates source statements or declarations. They can share one line or occupy consecutive lines before the same target, but duplicate names are invalid. Project and active-builder settings remain ordinary named records, so `$project`, `$builder` and `$html_builder` are not directives.
+Source directives use the `$` marker. `$export` marks public declarations and direct-selection re-exports in `@mod.moth` and `@package.moth`. `$config` marks typed build inputs, `$doc` records declaration documentation and `$todo` annotates source statements or declarations. They can share one line or occupy consecutive lines before the same target, but duplicate names are invalid. Project and active-builder settings remain ordinary named configuration values, so `$project`, `$builder` and `$html_builder` are not directives.
 
 Directive spellings do not reserve ordinary identifiers. Names such as `export`, `project`, `html_builder` and `entry` are available outside directive syntax.
 The reserved build-only filename `@config.moth` and the dependency root `@project` retain their separate path and package semantics.
@@ -95,9 +93,9 @@ and leading-underscore variants. This also applies to MON names.
 `import` is not a keyword. `Import` is an ordinary valid PascalCase user name:
 
 [codeblock, $code "moth":
-    Import = |
+    Import = (
         source String,
-    |
+    )
 ]
 
 Ordinary dependency clauses do not use an `import` keyword.

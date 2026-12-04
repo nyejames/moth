@@ -1,0 +1,98 @@
+Values of the same Custom Type support `is` and `is not` when every
+possible field supports equality. This applies equally to named and anonymous
+types, with or without variants.
+
+[codeblock, $code "moth":
+    Position = (x I32, y I32)
+
+    left = Position(10, 20)
+    right = Position(10, 20)
+
+    same = left is right
+    different = left is not right
+]
+
+`same` is true and `different` is false. Matching field shapes do not
+make different nominal types comparable.
+
+### Value comparison
+
+Equality compares the selected variant tag when present, then the common
+fields and active payload fields using their ordinary equality rules.
+Types without variants need no tag.
+
+[codeblock, $code "moth":
+    Status = (
+        source String,
+    :
+        Ready,
+        Failed = (code I32),
+    )
+
+    first = Status::Failed("network", 503)
+    second = Status::Failed("network", 503)
+    other_source = Status::Failed("cache", 503)
+    other_tag = Status::Ready("network")
+]
+
+`first` equals `second`. Changing the common field or selected variant
+makes the other values unequal. A differing active payload field does too.
+
+Two values of the same empty nominal type compare equal:
+
+[codeblock, $code "moth":
+    Marker = ()
+    same = Marker() is Marker()
+]
+
+Anonymous values need the same hidden identity. An alias or explicit copy
+preserves that identity. Two independent empty literals remain different
+types and cannot be compared merely because both have no fields.
+
+### Equality eligibility
+
+Eligibility is a static property of the complete type. It includes every
+common field and every possible payload field after generic substitution.
+An unsupported field disables equality even when its variant is inactive.
+
+Supported leaves retain their existing equality rules:
+
+- Fixed-width signed and unsigned integers.
+- Binary floats `F16`, `F32` and `F64`.
+- `Byte`, `Bool`, `Char` and `String`.
+- `Dec` and `Dec1` through `Dec256`.
+- Other Custom Types whose possible fields support equality.
+- Options whose inner type supports equality.
+
+Numeric fields follow @../numbers (Numbers), including exact numeric
+identities and comparison rules.
+
+Collections, maps, callbacks and external opaque types do not gain equality
+through an enclosing Custom Type. A callback-bearing alternative therefore
+disables equality for the whole type, even while inactive.
+Pattern matching remains available for types without equality.
+
+Custom Types have no ordering operators or user-defined equality operation.
+This contract adds neither custom map keys nor general cyclic graph equality.
+
+### Explicit copy
+
+`copy place` preserves the nominal type and creates an independent value
+graph. Ordinary aliasing does not become a copy because a type is anonymous.
+
+[codeblock, $code "moth":
+    original ~= Position(10, 20)
+    independent ~= copy original
+    ~independent.x = 30
+]
+
+The copy keeps internal sharing but shares no mutable allocation with
+`original`. Copy eligibility includes all possible fields and variants,
+while the operation traverses only the value's actual reachable graph.
+A callback in an inactive variant still makes the whole type noncopyable.
+An eligible data projection can still be copied.
+
+The full copy-place, resource and cycle rules belong to
+@../memory/#copy-and-exclusive-access (Copy and exclusive access).
+Equality and copy are separate capabilities. For example, a collection can
+be copyable without supporting equality.

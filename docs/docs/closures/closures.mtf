@@ -3,13 +3,14 @@ pending. See @../progress (Compiler progress).
 
 ### Declaring and invoking a callback
 
-A callback parameter or a callback field on a named struct declares a
-signature. The closure supplied to that slot gets its argument types, access
-modes and result from the signature. A trait requirement can declare a method
-with a callback parameter under the same rules.
+A callback parameter or declared Custom Type field supplies a signature. The
+closure received by that slot gets its argument types, access modes and result
+from the declaration. Common fields and variant payload fields can declare
+callbacks, including fields inside declaration-owned anonymous types. A trait
+requirement can declare a method with a callback parameter under the same rules.
 
 [codeblock, $code "moth":
-    row_label |title String, format_label |text String| -> String| -> String {
+    row_label (title String, format_label |text String| -> String) -> String {
         return format_label(text = title)
     }
 
@@ -22,6 +23,9 @@ Here `label` holds `"Action: Save"`. The *invoker* names the argument
 `caption` and captures `prefix` from the surrounding scope. Its argument
 names obey the ordinary no-shadowing rule.
 
+The named function's outer parameter list uses parentheses. Callback signatures
+and closure parameters keep pipes, including `||` for no arguments.
+
 After `=>`, write one expression. Moth checks it as a return expression.
 A callback can produce zero or one success value, including an optional value.
 Omit the result arrow for zero values. Call a named helper when the work needs
@@ -31,6 +35,11 @@ callback on its own. V1 provides no general function type, callable trait or
 const closure. A callback signature can declare ordinary value parameters but
 cannot itself declare a callback parameter in V1.
 
+An independently inferred anonymous literal cannot infer a callback signature
+from a bare closure. A declared anonymous field slot can receive one under the
+same contextual rule as a named type's field. This adds no callback support to
+the restricted foreign-function ABI.
+
 ### Capturing for the duration of a call
 
 A plain callback parameter is valid for the receiving call. The receiver can
@@ -39,13 +48,13 @@ that call. Forming a closure identifies the outer places it uses. Invoking it
 evaluates its body. Other arguments still evaluate in their written order.
 
 [codeblock, $code "moth":
-    increment |value ~I32| {
+    increment (value ~I32) {
         ~value += 1
     }
 
-    twice |
+    twice (
         step ||,
-    | {
+    ) {
         step()
         step()
     }
@@ -87,10 +96,10 @@ A retained handler can't capture an outside place exclusively. To edit
 mutable state directly, lend it as an argument each time you call the handler.
 
 [codeblock, $code "moth":
-    Draft = | title String |
-    Editor = | on_edit |model ~Draft, text String| |
+    Draft = (title String)
+    Editor = (on_edit |model ~Draft, text String|)
 
-    rename |document ~Draft, replacement String| {
+    rename (document ~Draft, replacement String) {
         ~document.title = replacement
     }
 
@@ -103,15 +112,55 @@ mutable state directly, lend it as an argument each time you call the handler.
 The editor can live between edits. Only this invocation borrows `current`
 exclusively. The caller can read `Minutes` as soon as the call completes.
 
+### Anonymous child fields and pattern captures
+
+A declared anonymous child can contain a callback slot:
+
+[codeblock, $code "moth":
+    Editor = (
+        hooks = (
+            on_message |text String|,
+        ),
+    :
+        Ready,
+        Failed = (
+            on_retry ||,
+        ),
+    )
+
+    editor = Editor::Ready(
+        hooks = (on_message = |message| => io.line(message)),
+    )
+
+    editor.hooks.on_message("Ready")
+
+    if editor is Failed |on_retry| {
+        on_retry()
+    }
+]
+
+The `hooks.on_message` declaration supplies the literal's callback signature.
+The `on_retry` pattern borrows a callable slot. It does not create a first-class
+function value. Such a capture can invoke the callback or forward it to a plain
+call-bounded callback parameter. An eligible mutable capture can replace the
+slot with a contextually typed closure.
+
+Capturing a slot preserves its retention, capture-lifetime, borrowed-result and
+suspension restrictions. @../branching/#pattern-matching (Pattern matching)
+owns guard phases and @../custom-types/#anonymous-custom-types
+(Anonymous custom types) owns the child's nominal identity.
+
 ### Copying a component or making its handler optional
 
-A stored callback is non-copyable, even with no captures. If `panel.row.on_edit`
-holds one, `copy panel` and `copy panel.row` both fail. You can copy an
+A callback slot is non-copyable, even with no captures. Every common and possible
+payload field contributes to whole-type copy eligibility, so a callback in an
+inactive variant also prevents copying the whole value. If `panel.row.on_edit`
+is such a slot, `copy panel` and `copy panel.row` both fail. You can copy an
 eligible data field such as `copy panel.row.title`. An ordinary binding or a
 legal return can still refer to the same owner.
 
 [codeblock, $code "moth":
-    Suggestion = | suggest || -> String? |
+    Suggestion = (suggest || -> String?)
 
     disabled Suggestion? = none
     installed Suggestion? = Suggestion(|| => "Untitled")

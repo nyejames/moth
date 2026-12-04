@@ -18,15 +18,15 @@ second element explicitly. Style helpers can share their receiver's head.
 ### Carry a stylesheet with a component
 
 A shared support package can return markup and a tracked stylesheet as an
-ordinary struct. This example defines its own component API.
+ordinary Custom Type. This example defines its own component API.
 
 [codeblock, $code "moth":
     -- components/@package.moth
     $export
-    HtmlPart = | body String, stylesheet String |
+    HtmlPart = ( body String, stylesheet String )
 
     $export
-    docs_sidebar #|heading String| -> HtmlPart {
+    docs_sidebar #(heading String) -> HtmlPart {
         return HtmlPart(
             body = [$html:<aside class="docs-sidebar"><h2>[heading]</h2></aside>],
             stylesheet = @sidebar.css

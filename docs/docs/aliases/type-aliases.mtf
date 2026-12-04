@@ -26,7 +26,7 @@ The syntax is `AliasName as ExistingType`. Alias names follow type-name casing. 
 An alias target may be:
 
 - a builtin scalar such as `I32`, `U32`, `F64`, `Bool`, `Char` or `String`
-- a struct or choice declared in the same file
+- a named Custom Type declared in the same file
 - an option such as `String?`
 - a growable collection such as `["[String]"]`
 - a fixed collection such as `["[4 I32]"]`
@@ -35,6 +35,11 @@ An alias target may be:
 - a dependency-bound type, dependency-bound type alias or external package type
 
 Concrete generic aliases are supported. Parameterized aliases and partial generic application are outside the current language scope.
+
+Hidden anonymous types have no independently writable type name or alias-target
+spelling. A named type can contain anonymous children while remaining an
+ordinary alias target. See @../custom-types/#anonymous-custom-types
+(Anonymous custom types).
 
 ### Transparency
 
@@ -47,23 +52,25 @@ Concrete generic aliases are supported. Parameterized aliases and partial generi
 
 Because `UserId` is transparent, assigning a `UserId` value to an `I32` binding is valid. The reverse is also valid: an `I32` value can be used where `UserId` is expected.
 
-### Contrast with a struct
+### Distinct nominal types
 
 [codeblock, $code "moth":
     UserId as I32
 
-    User = |
+    User = (
         id I32,
-    |
+    )
 ]
 
-`UserId` is another name for `I32`. `User` is a distinct nominal struct type with its own constructor and fields. Use a struct when the domain concept needs its own identity. Use an alias when only the annotation name matters.
+`UserId` is another name for `I32`. `User` is a distinct Custom Type with its own
+constructor and fields. Use a Custom Type when the domain concept needs its own
+identity. Use an alias when only the annotation name matters.
 
 ### Alias versus nominal domain type
 
 An alias improves spelling and readability, but it doesn't isolate a domain
 value from its target type. `UserId as I32` still allows an ordinary `I32`
-where `UserId` is expected. Use a wrapper struct today when distinct nominal
+where `UserId` is expected. Use a wrapper Custom Type when distinct nominal
 identity matters.
 
 Moth has no accepted primitive-backed nominal wrapper syntax. Such a wrapper
@@ -101,12 +108,12 @@ Alias cycles are invalid. The compiler reports a circular dependency.
 
 An alias does not create a new constructor. The alias name is not callable even when the alias targets a constructible nominal type. Construct the target type using its canonical nominal name.
 
-For struct aliases, only the struct's canonical name constructs:
+For a field-only type, construct through the named type declaration:
 
 [codeblock, $code "moth":
-    Person = |
+    Person = (
         name String,
-    |
+    )
 
     MainPerson as Person
 
@@ -117,13 +124,13 @@ For struct aliases, only the struct's canonical name constructs:
     -- person MainPerson = MainPerson("Priya")
 ]
 
-For choice aliases, only the choice's canonical name constructs variants:
+For a type with variants, qualify construction with the named type declaration:
 
 [codeblock, $code "moth":
-    Status = {
+    Status = (:
         Ready,
-        Failed | message String |,
-    }
+        Failed = (message String),
+    )
 
     State as Status
 
@@ -136,6 +143,9 @@ For choice aliases, only the choice's canonical name constructs variants:
 ]
 
 Aliases to scalar or otherwise non-constructible targets are not callable for the same reason: the alias name is a type, not a value.
+
+A dependency alias of a constructor remains a constructor binding under the
+ordinary import rules. It is distinct from the transparent type aliases above.
 
 ### Visibility and module public surfaces
 

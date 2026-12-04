@@ -6,7 +6,7 @@ One optional `@package.moth` at the selected project directory is the external p
 
 The directory may also contain `@mod.moth`, `@entry.moth` and `@config.moth`. The project can be an application and a package at the same time.
 
-The support root may publish functions, structs, choices, type aliases, traits, compile-time constants and direct-selection re-exports with `$export`. Each publication may sit at the facade root or under one public route. Helpers are shared with the other roots, but no root can import another root's local declarations.
+The support root may publish functions, Custom Types, type aliases, traits, compile-time constants and direct-selection re-exports with `$export`. Each publication may sit at the facade root or under one public route. Helpers are shared with the other roots, but no root can import another root's local declarations.
 
 ### Facade restrictions
 

@@ -46,6 +46,7 @@ roadmap entry.
 - target helper selection and reachability are explicit
 - target validation rejects unsupported reachable operations before lowering
 - named and default argument routing has one shared AST owner
+- parenthesised callable declarations and unified Custom Type identity, variants and default completion are delivered
 - collection mutation, borrow validation and retained-edge summaries are stable
 - Core package capability identities and fingerprints are deterministic
 - exact numeric identities, runtime Byte and exact scalar comparison/layout are delivered
@@ -108,27 +109,27 @@ The declaration-like contract is:
 ```moth
 T #Type
 
-sort |
+sort (
     this ~[T],
     stable Bool = true,
     memory SortMemory = SortMemory::Automatic,
-|
+)
 ```
 
 This is a compiler-owned member rather than a source function copied into each module. The same
 member is available on fixed `[N T]` collections. A fixed collection sorts only its logical occupied
 range and keeps its capacity.
 
-`SortMemory` is a closed compiler-owned policy choice:
+`SortMemory` is a closed compiler-owned policy Custom Type:
 
 ```moth
-SortMemory = {
+SortMemory = (:
     Automatic,
     Minimal,
-}
+)
 ```
 
-It uses normal nominal choice identity and unit-variant semantics. The compiler reserves the type
+It uses normal nominal Custom Type identity and fieldless-variant semantics. The compiler reserves the type
 and makes it visible wherever compiler-owned collection members are visible. Do not encode it as a
 `String`, `Bool`, integer or backend flag.
 
@@ -235,7 +236,7 @@ F16 storage through an f32 carrier does not change the element type or stride.
 Sorting moves values without arithmetic or rerounding. D15's per-operation
 F16 completion remains the arithmetic owner's contract, not a sorting step.
 
-Initial ineligible types include `Bool`, `String`, structs, choices, options, collections, maps,
+Initial ineligible types include `Bool`, `String`, Custom Types, options, collections, maps,
 external opaque types and unconstrained generic parameters.
 
 `String` stays ineligible because Moth has no accepted natural String ordering. Do not silently pick
@@ -458,7 +459,7 @@ Re-anchor the plan after mixed JavaScript and Wasm work lands.
 - [ ] Confirm each hard prerequisite.
 - [ ] Inventory final collection layouts, builtin parsing, AST, HIR, borrow facts, retained-edge
   summaries, link facts, target validation and helper emission.
-- [ ] Inventory compiler-owned choice identity and default folding for `SortMemory`.
+- [ ] Inventory compiler-owned Custom Type identity and default folding for `SortMemory`.
 - [ ] Inventory natural scalar comparison classification on both targets, including every exact numeric width, Byte and Char.
 - [ ] Inventory `@core/collections` registration, tests and benchmarks.
 - [ ] Search for stale whole-module Wasm, private-memory or target-rejected collection paths.
@@ -485,7 +486,7 @@ Establish the complete source API before sorting reaches HIR.
 ## Work
 
 - [ ] Add canonical reserved `SortMemory` identity and normal unit variants.
-- [ ] Reuse normal choice representation, canonical identity, remap and display owners.
+- [ ] Reuse the unified Custom Type representation, canonical identity, remap and display owners. Preserve the ordinary no-common-field, fieldless-variant shape.
 - [ ] Expose it through the compiler-owned collection surface without a direct host-package import.
 - [ ] Reject redeclaration and shadowing through the reserved-name diagnostic owner.
 - [ ] Add one declarative builtin signature for `sort` with named slots and defaults.

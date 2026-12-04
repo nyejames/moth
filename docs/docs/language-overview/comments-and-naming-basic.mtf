@@ -16,7 +16,7 @@ Use `regular_snake_case` for values and functions:
 [codeblock, $code "moth":
     player_score = 10
 
-    double_score |score I32| -> I32 {
+    double_score (score I32) -> I32 {
         return score * 2
     }
 ]
@@ -24,9 +24,9 @@ Use `regular_snake_case` for values and functions:
 Use `PascalCase` for named types:
 
 [codeblock, $code "moth":
-    PlayerScore = |
+    PlayerScore = (
         value I32,
-    |
+    )
 ]
 
 Clear names beat short names. `player_score` is easier to understand than

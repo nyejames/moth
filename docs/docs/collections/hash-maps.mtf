@@ -38,8 +38,7 @@ Invalid key families include:
 
 - the binary floats `F16`, `F32` and `F64`
 - `Dec`, `Dec0` and `Dec1` through `Dec256`
-- structs
-- choices
+- Custom Types
 - collections
 - maps
 - traits
@@ -80,7 +79,7 @@ Check duplicate literal keys after materialising them at the selected exact key
 type.
 
 [codeblock, $code "moth":
-    accept_scores |scores [U64 = U64]| {
+    accept_scores (scores [U64 = U64]) {
     }
 
     scores = [1 = 2, 3 = 4]
@@ -253,18 +252,22 @@ contract is explained for users in
 edges). Compiler implementation details live in
 @../../developer-docs/memory-management/retained-edge-counting (Retained Edge Counting).
 
+### Compile-time map values
+
+Supported folded map values retain their ordinary exact key/value identities and publication rules. Custom Type unification preserves them when a map is nested in an eligible constant or default. It adds no new const-function map operations or map evaluator. Required const callables keep their declared eligibility limits.
+
 ### Outside the builtin map surface
 
 - hashset syntax
 - map equality
 - indexing syntax
 - mutable entry APIs
-- const maps (a separate future extension, not part of bracket construction)
+- new const-function map operations beyond the delivered const surface
 - fixed-capacity maps
 - specialised map variants
 - user-defined key types
 
-More sophisticated maps belong in ordinary package structs.
+More sophisticated maps belong in ordinary package Custom Types.
 
 ### Inline nesting limit
 

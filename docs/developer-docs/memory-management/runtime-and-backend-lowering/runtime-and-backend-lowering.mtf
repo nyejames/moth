@@ -86,6 +86,42 @@ family and move no layout ownership: aggregate layout, allocation and every
 cleanup, count, ownership and coalescing decision remain with the
 `ValidatedMemoryPlan`. Other targets provide their own physical layout policy.
 
+## Custom Type layout and materialisation
+
+The semantic type owner supplies one Custom Type definition for named and
+hidden nominal values, with common fields and an optional closed set of
+variants. Each value of a variant-bearing type selects one variant and carries
+its payload. The physical plan supplies field locations, any discriminant storage and
+allocation-family relationships. Common fields have one semantic identity
+across variants. Types without variants need no discriminant.
+
+Construction, projection, pattern aliases, equality, copy and whole-value
+replacement consume the same resolved field mapping. Pattern captures retain
+their actual place and family base. A scalar payload capture cannot silently
+become a detached value when its contract is a write-through alias. Guards
+preserve the ordered readonly-view and mutable-activation control flow already
+present in HIR.
+
+Equality uses the active tag, common fields and active payload after static
+eligibility has checked every possible field. Copy uses the actual reachable
+graph, preserves internal sharing and shares no mutable allocation with the
+source. Constant and default materialisation instead consumes an owned frozen
+graph and creates one new runtime graph per independent receiving occurrence.
+Repeated references remain shared within that graph and equal independent
+allocations remain distinct. Interpreter handles and generations never cross
+this boundary.
+
+JavaScript representation metadata stays separate from user field keys.
+`tag` remains an ordinary field, and any accepted `__proto__` field must remain
+data without prototype mutation. One layout map governs all construction and
+access operations so a special key cannot disagree between reading, matching,
+equality and copy.
+
+Reachable aggregate or mutable-alias operations require the target's explicit
+capability. Wasm rejects them through ordinary target validation until the
+required lowering exists. These contracts do not claim full Wasm aggregate,
+ownership or memory-plan implementation. The progress matrix owns support.
+
 ## Planning order
 
 Physical memory strategy is chosen after target assignment, not before it.

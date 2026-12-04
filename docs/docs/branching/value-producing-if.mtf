@@ -8,13 +8,15 @@ A value-producing `if` sends values to an immediate receiving site.
 
 The inline `then` and `else` form stays on one logical line.
 
-### Inline option and choice predicates
+### Inline pattern predicates
 
-The inline form also supports option-present capture and choice-variant predicates:
+The inline form supports option-present capture, variant predicates and
+common-field patterns:
 
 [codeblock, $code "moth":
     label = if maybe_name is |name| then name else "guest"
     score = if status is Ready then 1 else 0
+    horizontal = if position is |x| then x else 0
 ]
 
 ### Block form
@@ -33,9 +35,9 @@ A single brace pair encloses both branches. The bare `else` starts the second br
 
 The block form with `then` is supported at the same closed receiving sites as the inline form: declarations, assignments, multi-bind and returns.
 
-### Block option and choice predicates
+### Block pattern predicates
 
-The block form also supports option-present capture and choice-variant predicates:
+The block form supports the same option and Custom Type patterns:
 
 [codeblock, $code "moth":
     label = if maybe_name is |name| {
@@ -51,7 +53,9 @@ The block form also supports option-present capture and choice-variant predicate
     }
 ]
 
-These are one-arm single-predicate value matches, not full `if value is { ... }` matches. Each one requires a bare `else`.
+These are single-predicate value matches. Each requires a bare `else`, including
+an irrefutable common-field pattern. Full `if value is { ... }` matches instead
+use their exhaustiveness rules.
 
 ### Receiving sites
 
@@ -97,7 +101,7 @@ A standalone Never call may complete a block-form branch because that branch
 diverges rather than producing a value:
 
 [codeblock, $code "moth":
-    fatal |message String| -> ! {
+    fatal (message String) -> ! {
         assert(false, message)
     }
 
@@ -133,4 +137,25 @@ Both branches must satisfy normal completeness, receiving arity and type rules f
 
 The selected body keeps its child scope. Calls and other executable work from the inactive body do not reach generated materialisation, HIR or later analysis.
 
-Option-present and choice-predicate inline and block forms use the same receiving-site model and are covered by the pattern references.
+Option-present and Custom Type predicates use the same receiving-site model
+and the rules in @#patterns-and-exhaustiveness (Patterns and exhaustiveness).
+
+### Anonymous result identity
+
+An established anonymous receiving type propagates into fresh literals in
+each producing branch:
+
+[codeblock, $code "moth":
+    size ~= (width = 1280, height = 720)
+
+    ~size = if wide {
+        then (width = 1920, height = 1080)
+    else
+        then (width = 1280, height = 720)
+    }
+]
+
+Without that receiver, separately authored anonymous literals keep distinct
+nominal identities. Matching field names do not unify them and the first branch
+does not establish the other branch's type. See
+@../custom-types/#anonymous-custom-types (Anonymous custom types).

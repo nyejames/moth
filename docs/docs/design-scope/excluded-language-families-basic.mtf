@@ -11,13 +11,13 @@ system.
 
 A library can declare the callback it needs, and a caller can supply a
 closure there. This planned feature keeps the signature visible at the
-parameter or named struct field. Passing functions around as ordinary values
+parameter or declared Custom Type field. Passing functions around as ordinary values
 falls outside Moth's design. See @../closures/ (Closures).
 
 ### No dynamic trait values
 
 Dynamic trait values need runtime dispatch and hidden wrappers. Moth uses
-choices for runtime variety and generic bounds for static reuse.
+Custom Type variants for runtime variety and generic bounds for static reuse.
 
 ### No operator overloading
 
@@ -43,7 +43,7 @@ silently disable code. Excluded regions still need a sound structural boundary
 before unknown syntax can be skipped.
 
 Future `$layout` preserves nominal identity, and `$test` remains a deferred root purpose. `$export` is the source modifier for explicit public-facade declarations and re-exports. Custom
-metadata remains open design. Project configuration stays a closed named record.
+metadata remains open design. Project configuration stays a closed value schema.
 
 ### No explicit lifetime and ownership type system
 

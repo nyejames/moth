@@ -8,7 +8,7 @@ Implement the HTML project builder mixed JavaScript and Wasm backend strategy, f
 
 - Status: queued.
 - Current slice: activation inventory not started.
-- Blockers: delivered canonical module/link inputs, dense HIR with native result channels, unified numeric semantics and the required physical-layout/runtime capabilities.
+- Blockers: delivered canonical module/link inputs, dense HIR with native result channels, unified Custom Type construction and pattern places, unified numeric semantics and the required physical-layout/runtime capabilities.
 - Next action: refresh owners and record the activation revision and validation results in local working notes.
 
 ## Hard prerequisites
@@ -23,6 +23,7 @@ Implement the HTML project builder mixed JavaScript and Wasm backend strategy, f
 
 - delivered host-integrated Channels V1 on HTML-JS, compiler suspension/transfer/cleanup facts and a reviewed portable continuation/host ABI handoff with native mechanism evidence
 - delivered complete physical memory planning for Channels and ordinary values, including full-control collector-free strategy and verification contracts
+- delivered unified Custom Type identities, common/payload fields, hidden public closure, resolved capture places and sharing-preserving constant materialisation, with ordinary borrow/lifetime facts
 
 These are capability gates, not a requirement to wait for every later optimisation in the compiler
 foundation work. Confirm the required checkpoints have merged and refresh actual target support at
@@ -40,6 +41,7 @@ lowering. The completed compact typed-expression and native result-channel found
   emission quality and compiler versus runtime optimisation ownership
 - canonical package/module references for the graph contract
 - canonical numeric and cast references for exact widths, bounded numeric inference, plain cast, Byte and Dec semantics
+- `docs/docs/custom-types/` and `docs/docs/constants/constant-custom-values.mtf` for nominal layout inputs, construction, pattern places, copying, equality and completed constant graphs
 
 ## Activation snapshot to refresh
 
@@ -91,7 +93,7 @@ Consume these completed compiler/build inputs. The referenced permanent document
 - backend config fingerprints (see `docs/build-system-design.md` "Physical variants")
 - output manifest ownership (see `docs/build-system-design.md` "Output ownership")
 - direct const `@entry.moth` builder-slot destinations, entry-presence facts and runtime-fragment counts from compiled module metadata (see `docs/build-system-design.md` "Builder slots and entry roots" and "Entry candidates and selection")
-- validated `$layout` representation contracts when delivered. ABI and struct-lowering phases honour offsets, alignment and those contracts without inventing a new nominal type category
+- validated `$layout` representation contracts when delivered. ABI and aggregate-lowering phases honour offsets, alignment and those contracts without inventing a new nominal type category
 - canonical exact numeric identities, scalar size/alignment/stride facts and explicit numeric failure/conversion HIR, with no pending inference state
 - dense HIR stores and typed ranges, native result shapes and the final success/error CFG after private failure-channel convergence
 
@@ -354,13 +356,13 @@ Context: consume the delivered scalar ABI and complete aggregate/runtime lowerin
 - Remove any remaining unconditional legacy default-integer-as-I64 bridge. Use exact I32/I64/U32/U64 types and their validated carriers. Preserve the signed-64-bit decimal formatter and explicit I64/U64 support.
 - Consolidate redundant legacy `StringFromI64` bridge instructions into semantic numeric formatting when general scalar formatting lands. Preserve the complete signed-64-bit decimal formatter and direct I32 input handling rather than replacing every 64-bit formatter with `StringFromI32`.
 - Preserve the delivered no-result contract as an empty result list. Extend the supported aggregate and cross-target ABI from native zero/one/multiple success slots plus the separate error channel, without reintroducing `Void` or a semantic carrier.
-- Consume scalar ABI mappings and complete mappings for handles, strings, collections, structs, choices, options and errors.
-- Consume compiler-owned physical struct layouts: field offsets, alignment, scalar widths/strides and representation constraints. Lower construction, field access, mutation and ownership hooks from those facts.
+- Consume scalar ABI mappings and complete mappings for handles, strings, collections, unified Custom Types, options and errors.
+- Consume compiler-owned physical Custom Type layouts: common fields, selected payload, optional discriminant, field offsets, alignment, scalar widths/strides and representation constraints. Lower construction, field access, mutation and ownership hooks from those facts. Hidden anonymous identities use the same layout owner as named types.
 - Honour compiler-owned `$layout` contracts when present. Do not manufacture a new nominal type category, a universal C ABI or SoA layout here.
 - Preserve one-byte Byte/U8/I8 fields, two-byte I16/U16/F16 fields and compact scalar collection strides rather than widening stored values to their carrier width.
 - Error payloads retain `code U32 = 0` with i32 carrier semantics. Values above I32::MAX remain valid.
 - Document-title capability belongs to JavaScript affinity where the host advertises it. This mixed-backend plan does not implement `io.set_title`, feature selection or `$export` migration.
-- Complete Wasm choice lowering from validated tag/payload layouts: construction, equality, matching and generic choices.
+- Complete Wasm Custom Type lowering from validated common-field/tag/payload layouts: construction, nominal equality, resolved shared/mutable pattern projections, whole-value replacement and generic instances. Preserve source-field/discriminant separation and graph-sharing facts. Retire reachable aggregate/access rejections only when executable coverage proves the delivered operations.
 - Design runtime string model: allocation, UTF-8 layout, interpolation helpers, host string extraction and release hooks. Keep backend ownership here. Defer profiling-led string-building work to its existing owner without moving output assembly into TIR.
 - Complete supported numeric conversions and recoverable numeric error channels through the existing checked operation and Error owners. Replace their reachable rejections only with covered lowerings.
 - Deliver the arbitrary-precision Dec runtime and its exact conversion, scale and per-operation rounding contracts through ordinary runtime ownership.

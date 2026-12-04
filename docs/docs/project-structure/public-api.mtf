@@ -7,7 +7,7 @@ instead.
 
 [codeblock, $code "moth":
     -- @mod.moth
-    private_helper || -> String {
+    private_helper () -> String {
         return "private"
     }
 
@@ -15,7 +15,7 @@ instead.
     public_name #= "Moth"
 
     $export
-    render || -> String {
+    render () -> String {
         return private_helper()
     }
 ]
@@ -30,7 +30,7 @@ line breaks attachment. It is valid only in the two facade files, including when
 both exist in one directory. It does not apply in `@entry.moth`, ordinary helper
 files or the build-only `@config.moth`, which has no export surface.
 
-The directive can mark a function, struct, choice, transparent type alias,
+The directive can mark a function, Custom Type, transparent type alias,
 trait or compile-time `#` constant. The `#` marker controls when a constant is
 evaluated, not whether it is public.
 
@@ -50,17 +50,17 @@ facade root stays the default:
     root_value #= "root"
 
     $export @forms
-    button #|label String| -> String {
+    button #(label String) -> String {
         return label
     }
 
     $export @forms
-    badge #|label String| -> String {
+    badge #(label String) -> String {
         return [:badge:[label]]
     }
 
     $export @forms/validation
-    validate |value String| -> String {
+    validate (value String) -> String {
         return value
     }
 ]
@@ -197,6 +197,8 @@ See @#module-roots (Module roots) for file roles and @../packages/#module-visibi
 ### Public API contracts
 
 An exported signature must not expose private types, inaccessible trait requirements or project-private context. Exported functions and public receiver methods also need closed error contracts: implicit built-in failures must be handled or delivered through an explicit built-in `Error!` result. A custom error result needs local recovery or explicit mapping. The same rules apply to re-exports and routed publications.
+
+A named public Custom Type carries the hidden identities of its declared anonymous children. Exported anonymous constants and re-exports retain their defining identity. These are reachable parts of the public value contract, not independently authored public type names. Their inclusion does not expose an unrelated private named type or permit a hidden type as an independent signature or conformance. See @../custom-types/#anonymous-custom-types (Anonymous custom types).
 
 See @../functions/#returns-and-multiple-values (Returns and multiple values) and @../errors/#propagation (Error propagation) for error handling.
 

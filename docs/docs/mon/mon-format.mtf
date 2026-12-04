@@ -27,7 +27,7 @@ omitted. These forms have the same record meaning:
     )
 ]
 
-A lone scalar, collection or choice is not a document. Put it in a named root
+A lone scalar, collection or variant is not a document. Put it in a named root
 field. The explicit empty root is `()`. Empty and comments-only input denotes
 an empty root record. Validation still checks every required field.
 
@@ -41,7 +41,7 @@ invalid. The file and in-memory document grammars are identical.
 
 Values nest recursively subject to resource limits and the receiving schema.
 Supported values are records, ordered collections, maps, quoted strings,
-characters, booleans, numeric literal data, `none`, literal choices and
+characters, booleans, numeric literal data, `none`, literal variant values and
 qualified nominal record data.
 
 Record fields have unique identifier labels and explicit `= value` entries.
@@ -110,7 +110,7 @@ or a map. Quote an empty String as `""`.
 Moth and MON apply the shared name law from
 @../language-overview/#comments-and-naming (Comments and naming) to user names.
 It covers record labels, named arguments and nominal qualifiers. It also
-covers choice and variant names plus schema field and payload names. Schema
+covers Custom Type and variant names plus schema field and payload names. Schema
 preparation and text reading enforce the rule. Validation and encoding also
 enforce it for programmatic values and defaults.
 The format rejects invalid names such as `__LoOp`,
@@ -209,7 +209,7 @@ see @../numbers/#numeric-types (Numeric types) and
 formatting. The source compiler and MON schema independently select their
 receivers. Source expression context never permits MON arithmetic.
 
-### Structs and choices
+### Custom Types
 
 Both nested record forms are accepted:
 
@@ -225,14 +225,13 @@ follows the shared constructor argument rules without invoking user code.
 A qualifier is one identifier: Unicode alphabetic or underscore start,
 Unicode alphanumeric or underscore continuation, case-sensitive. Dotted paths,
 aliases and registry lookup are invalid. As in Moth source, a qualified variant
-is one lexical header: write `Choice::Variant` with no whitespace, line break
+is one lexical header: write `Type::Variant` with no whitespace, line break
 or comment on either side of `::`. The receiving schema determines the
-expected nominal type. An explicit qualifier is an additional checked
+expected nominal type. An unnamed anonymous Custom Type schema has no qualifier name and accepts contextual `::Variant` only. It never exposes a synthetic compiler name. An explicit qualifier is an additional checked
 assertion, never ignored and never used to select another schema. Matching
 payload shapes do not make unrelated nominal types interchangeable.
 
-Choice data uses Moth-shaped variants rather than an invented tagged-record
-mapping:
+A Custom Type schema has ordered common fields and an optional closed variant set. A field-only type decodes record data. A type with variants selects its active alternative with the following forms:
 
 [codeblock, $code "text":
     widgets = [
@@ -242,19 +241,18 @@ mapping:
     ],
 ]
 
-A unit variant has no parentheses and a payload variant requires them.
+Count common fields and the selected payload together. A zero-field alternative has no parentheses. Every alternative with fields requires them, including a bare declared variant with common fields and an all-defaulted constructor.
 
-For both nominal and choice payloads, `(` must follow the constructor name or
+For both field-only and variant-bearing Custom Types, `(` must follow the constructor name or
 variant on the same logical line, with only horizontal whitespace between.
 A line break or `--` comment means the head has no payload; the remaining input
 fails through ordinary parsing. This intentionally tightens MON's earlier
 acceptance of payload openers after line breaks or comments.
-`::Text(...)` uses the expected choice from the receiving schema, while an
-explicit `Widget` qualifier must name that same expected choice. An unknown
+`::Text(...)` uses the expected Custom Type from the receiving schema, while an
+explicit `Widget` qualifier must name that same expected Custom Type. An unknown
 or mismatching explicit name fails.
 
-Positional arguments precede named arguments and fill fields in declaration
-order. Each field accepts one value. Unknown variants, unknown labels,
+Positional arguments precede named arguments and fill common fields first, then active payload fields, each in declaration order. Each field accepts one value. Unknown variants, unknown labels,
 duplicate arguments, extra arguments and missing required fields fail.
 
 [codeblock, $code "text":
@@ -265,16 +263,14 @@ duplicate arguments, extra arguments and missing required fields fail.
 
 Suppose the schema declares `Size` and the `Resized` variant of `WindowEvent`
 with a required `width I32` and a default `height I32 = 720`. Both supplied
-widths receive that validated height. A payload variant needs parentheses even
-when all its fields have defaults. A unit variant rejects them.
+widths receive that validated height. A variant with any common or active payload fields needs parentheses even when all its fields have defaults. A zero-field alternative rejects them.
 
 Typed encoding checks an explicit qualifier before omitting it. It prefers
-unqualified named records and named choice payload fields.
+unqualified named records and named common and active payload fields.
 
 ### Schemas, defaults and options
 
-Schemas define ordinary data shapes, field types, nominal identities, choice
-variants and explicit default values. They do not define a second expression
+Schemas define ordinary data shapes, field types, nominal Custom Type identities, common fields, variants and explicit default values. They do not define a second expression
 language. Records are closed: every unknown field fails, including a
 misspelling of a field whose correct name has a default. Maps provide the
 explicit dynamic-key surface. Each schema declares its own numeric types by
@@ -312,15 +308,15 @@ an exact decimal that cannot fit its declared scale. The same inexact supplied
 decimal reports `NumericScale`. Resource-budget failures retain their budget
 codes in either context.
 
-For a parent field `layout` with no default, omission fails even when every
-field inside the Layout schema has a default. Supplying `layout = ()`
+A host-declared required field stays required. For a parent field `layout` with no schema default, omission fails even when every field inside the Layout schema has a default. Supplying `layout = ()`
 permits those inner defaults to apply. If `layout` itself has a default,
 omission uses that complete value. `()` remains an empty record at the format
 level; it becomes a completed default-valued record only when its receiving
 schema permits every omission.
 
-Normal typed encoding emits all completed fields, including explicit `none`
-and values equal to defaults.
+Compiler-derived anonymous defaults are projected as ordinary prevalidated schema defaults. The standalone codec never infers them from a child shape or invokes the Moth evaluator. Compiler-owned schema extraction remains separate future integration.
+
+Normal typed encoding emits all completed common and active payload fields, including explicit `none` and values equal to defaults.
 
 ### Trees, not graphs
 

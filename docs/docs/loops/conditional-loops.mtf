@@ -24,7 +24,7 @@ its body while that condition remains `true`.
 - `break` exits the nearest active loop.
 - `continue` skips the rest of the current body and starts the next condition check.
 
-### Repeat while an option is present
+### Repeated pattern predicates
 
 [codeblock, $code "moth":
     loop ~scanner.next_token() is |token| {
@@ -32,7 +32,33 @@ its body while that condition remains `true`.
     }
 ]
 
-Moth evaluates the option-producing expression before each attempted iteration. A present value binds an immutable capture for that iteration. An absent value ends the loop. A `continue` tries the header again and a `break` exits immediately. A channel can use the same header to drain a reader. See @../async (Channels and readiness).
+Moth evaluates the subject once before each attempted iteration. A present
+option binds its contained value for that iteration. Absence ends the loop.
+A `continue` evaluates the header again and a `break` exits immediately. A
+channel can use the same header to drain a reader. See @../async
+(Channels and readiness).
+
+A Custom Type predicate uses the same execution model:
+
+[codeblock, $code "moth":
+    loop next_event() is Message |text| {
+        io.line(text)
+    }
+]
+
+A mismatch terminates the loop. The header does not skip unmatched values or
+keep searching for another one. Each successful iteration gets fresh capture
+bindings and retires those local bindings on normal exit, `break` or `continue`.
+A valid derived or retained reference keeps its ordinary provenance and access
+activity beyond the lexical binding. Ending an iteration cannot discard a
+still-live loan.
+
+The subject's known type selects option-present or Custom Type field capture.
+Unmarked captures use shared access. A mutable capture requires an eligible
+authored mutable place, so a computed result such as `next_event()` does not
+gain mutation authority from a hidden temporary. Capture and guard semantics
+come from @../branching/#pattern-matching (Pattern matching) and
+@../branching/#patterns-and-exhaustiveness (Patterns and exhaustiveness).
 
 ### Divergence proof
 
@@ -51,9 +77,12 @@ runtime condition to decide that the loop stays true forever.
 
 ### Header classification
 
+A contextual `is` pattern uses the subject's known type. Its capture pipes
+belong to that pattern, rather than marking a collection iteration suffix.
+
 A top-level `to` marker makes the header a range loop.
 
-Without a range marker, a top-level `by` step or an explicit `|...|` suffix marks
+For the remaining headers, a top-level `by` step or an explicit `|...|` suffix marks
 a collection loop. Without bindings or a step, a collection-typed header is still
 a collection loop. Every other header must type-check as a `Bool` condition. A
 `by` step on a `Bool` condition is rejected instead of being treated as a

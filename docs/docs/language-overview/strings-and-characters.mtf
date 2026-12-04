@@ -85,7 +85,7 @@ ordinary typed boundaries. They share:
 
 - parameter and return compatibility
 - equality
-- choice payload equality
+- Custom Type field equality
 - collection and map value use
 - `String` map-key use
 - casts

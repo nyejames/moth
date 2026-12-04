@@ -6,10 +6,10 @@ Concrete generic instances are created with `of` in type position.
     number_box Box of I32 = Box(42)
     text_box Box of String = Box("hello")
 
-    Pair type A, B = |
+    Pair type A, B = (
         first A,
         second B,
-    |
+    )
 
     item Pair of String, I32 = Pair("count", 3)
 ]

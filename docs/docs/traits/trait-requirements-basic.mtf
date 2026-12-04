@@ -4,7 +4,7 @@ Trait requirements describe the methods a conforming type must have. The receive
 
 [codeblock, $code "moth":
     DISPLAY_TEXT must {
-        display |This| -> String
+        display (This) -> String
     }
 ]
 
@@ -14,7 +14,7 @@ Trait requirements describe the methods a conforming type must have. The receive
 
 [codeblock, $code "moth":
     RESETTABLE must {
-        reset |~This|
+        reset (~This)
     }
 ]
 
@@ -24,7 +24,7 @@ Trait requirements describe the methods a conforming type must have. The receive
 
 [codeblock, $code "moth":
     SAME must {
-        equals |This, other This| -> Bool
+        equals (This, other This) -> Bool
     }
 ]
 

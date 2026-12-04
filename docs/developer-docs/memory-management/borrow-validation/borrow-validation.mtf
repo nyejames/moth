@@ -92,6 +92,33 @@ Value origins and preliminary provenance identify where a value came from and wh
 
 These are analysis lattice states. They are not Moth source types and do not directly prescribe one backend runtime representation.
 
+## Custom Type capture places
+
+HIR supplies resolved common-field and selected-payload projections for named
+and anonymous Custom Types. A capture aliases those places. It is not a
+detached payload result or an implicit copy. A computed subject has one shared
+temporary per attempt, which creates no authored mutation authority.
+
+Guarded selection arrives as explicit phases and edges. Readonly capture
+views and selection-validity facts protect the selected tag and projections
+through guard execution. Requested mutable access begins only on success.
+The false edge retires that attempt's views before the next arm. The checker
+permits proven disjoint sibling access without treating every selection as
+a whole-object loan. Shared child provenance still defeats a false disjointness
+claim based only on different field names.
+
+An overlapping whole-value replacement conflicts with a capture while that
+capture or a permitted derived reference may still be used. The ordinary
+last-potential-use proof can allow replacement afterwards. Fresh bindings on
+each repeated predicate-loop attempt prevent stale capture state from a
+previous iteration, while a retained derived loan keeps its normal lifetime.
+Every fallthrough, `continue`, `break` and failed-predicate edge keeps those
+ordinary liveness rules.
+
+The @../access-and-aliasing (Access and aliasing) reference owns observable
+guard and replacement behaviour. Const execution implements it with dynamic
+generational checks and publishes no runtime borrow facts.
+
 ## Access roots and aliases
 
 Every analysed place resolves to one or more storage roots. A solver may conservatively use a base root for fields or indexes. Alias bindings can carry root sets and merged control flow can union them. Shared and mutable conflicts are checked against overlapping storage when a solver uses this approximation.
@@ -261,6 +288,13 @@ The alpha side table may emit advisory `DropIfOwned` drop candidates. `DropIfOwn
 The permanent conceptual conditional operation is `discharge_if_owned`. The memory planner owns final transfer, discharge, destroy and bulk-reclaim plans.
 
 ## Callback captures and results
+
+A Custom Type pattern may borrow a declared callable slot from common or
+selected payload storage, including inside a declaration-owned anonymous type.
+Invocation and forwarding retain that slot's callback signature and retention
+contract. A mutable capture can replace an eligible callable slot only after
+guard success and ordinary conflict checking. It gains no independent function
+value, additional capture authority or suspension permission.
 
 Closure formation establishes the accesses needed for its lexical captures. Check resolved
 places for overlap with other captures and arguments. A shared capture permits reads. An

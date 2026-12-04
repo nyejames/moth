@@ -1,10 +1,12 @@
-Project and builder settings are ordinary top-level compile-time constants in an optional `@config.moth` at the selected build root. The `project` and selected builder records hold settings. `$config` separately marks typed external inputs those constants can use.
+Project and builder settings are ordinary top-level compile-time constants in an optional `@config.moth` at the selected build root. The `project` and selected builder values hold settings. `$config` separately marks typed external inputs those constants can use.
 
 `@config.moth` is one self-contained compile-time source at the selected project root. It has no source dependencies, package resolution or authored file-value paths. A nested `@config.moth` is inert to an enclosing build.
 
 `@config.moth` is a reserved compiler filename, not a module root. It has no normal or support facade, entry, export surface or importable namespace. Selecting it for single-file compilation is rejected. Case variants such as `@Config.moth` are invalid. An ordinary helper named `config.moth` keeps ordinary source rules, so a dependency path such as `@config` resolves that helper and never the build-only file. When `@config.moth` is a symlink to another file in the project, such as `actual_config.moth`, that target is the config source, not an ordinary module or helper. File-value references that resolve to it are rejected as reserved (`MOTH-RULE-0063`).
 
-### Named project and builder records
+These settings are anonymous custom values evaluated at compile time. Configuration schemas validate their recognised fields without creating a separate source type family.
+
+### Named project and builder settings
 
 [codeblock, $code "moth":
     project #= (
@@ -15,11 +17,11 @@ Project and builder settings are ordinary top-level compile-time constants in an
     html #= ()
 ]
 
-The `project` record is optional. An omitted name uses the selected directory name, and an omitted version means the project is unversioned. The active builder section follows its existing required/optional presence rule; HTML permits an omitted `html` record and applies its defaults. The selected directory is the source root.
+The `project` value is optional. An omitted name uses the selected directory name, and an omitted version means the project is unversioned. The active builder section follows its existing required/optional presence rule; HTML permits an omitted `html` value and applies its defaults. The selected directory is the source root.
 
 Use an earlier `$config` input to provide a configurable value. A field is not itself an input declaration.
 
-### Project record
+### Project settings
 
 The optional `project #= (...)` constant accepts these named fields:
 
@@ -95,7 +97,7 @@ The optional `project #= (...)` constant accepts these named fields:
     ]
 ]
 
-The record's recognised settings schema is closed. Arbitrary fields, misspelled standard fields and `metadata = ...` are rejected. `@project` publishes `name`, `version`, `author`, `license` and an explicitly configured `template_const_loop_iteration_limit`. It does not publish the const-execution controls or the diagnostic limits; those are compiler controls.
+The value's recognised settings schema is closed. Arbitrary fields, misspelled standard fields and `metadata = ...` are rejected. `@project` publishes `name`, `version`, `author`, `license` and an explicitly configured `template_const_loop_iteration_limit`. It does not publish the const-execution controls or the diagnostic limits; those are compiler controls.
 
 `name`, `template_const_loop_iteration_limit`, `const_work_limit`, `const_memory_limit_mb`,
 `max_errors_per_module` and `max_errors_per_project` remain fixed-only, including through helper
@@ -109,9 +111,9 @@ constants. An omitted `name` defaults to the selected directory name and is vali
 
 A present value must be an `I32` from 1 to 2147483647. Zero, negative values and other types are rejected. Omitting a setting uses its default. An explicit `none` disables that one count and leaves the other unchanged. Warnings, notes and related labels never count. Neither setting disables the compiler's fixed recovery-work guard or changes program meaning.
 
-### HTML builder settings record
+### HTML builder settings
 
-An HTML directory project may use the named `html #= (...)` compile-time record. The command selects the builder first; this record never selects a backend or platform. Omitting the record applies its schema defaults.
+An HTML directory project may use the named `html #= (...)` compile-time value. The command selects the builder first; this value never selects a backend or platform. Omitting the value applies its schema defaults.
 
 The recognised setting names and defaults are:
 
@@ -211,7 +213,7 @@ The recognised setting names and defaults are:
 
 `page_url_style` accepts `trailing_slash`, `no_trailing_slash` or `ignore`. `html_favicon` accepts a compile-time String containing an untracked URL, not necessarily a string literal. Tracked file resources belong in a direct root builder slot because `@config.moth` rejects authored file-value paths.
 
-Names other than the selected builder's recognised settings section remain ordinary config constants; they do not implicitly configure another builder. The active settings record is checked against the selected builder's existing schema. Synthetic single-file operations without authored `@config.moth` keep their explicit synthetic path and do not invent source settings.
+Names other than the selected builder's recognised settings section remain ordinary config constants; they do not implicitly configure another builder. The active settings value is checked against the selected builder's existing schema. Synthetic single-file operations without authored `@config.moth` keep their explicit synthetic path and do not invent source settings.
 
 ### Example with typed inputs
 
@@ -232,9 +234,9 @@ A project can use typed external inputs alongside its top-level settings constan
     html #= ()
 ]
 
-The `project` record may omit `name` or `version`. HTML settings are also optional and use the builder defaults.
+The `project` value may omit `name` or `version`. HTML settings are also optional and use the builder defaults.
 
-The diagnostic limits use fixed-only `I32?` values. Use a typed constant for `none` because the record does not infer a type for an absent value. See Diagnostic limits above for bounds, defaults and scheduling rules.
+The diagnostic limits use fixed-only `I32?` values. Use a typed constant for `none` because the value does not infer a type for an absent value. See Diagnostic limits above for bounds, defaults and scheduling rules.
 
 ### Concepts related to project config
 

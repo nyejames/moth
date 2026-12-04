@@ -85,7 +85,7 @@ The ordinary binding, assignment, option inspection and postfix `?` rules apply.
 
 The loop reevaluates the receive on each attempt, binds a fresh present payload and exits on absence. This uses the general statement-level repeated-option loop, not a channel iterator or generator.
 
-A top-level optional payload needs two independently representable states of absence (a sent absence and end-of-stream). V1 must not flatten them. Until a nested-option contract is accepted, use a nominal choice wrapping the optional payload instead. Nested optionals are a separate language design, not a hidden channel result shape.
+A top-level optional payload needs two independently representable states of absence (a sent absence and end-of-stream). V1 must not flatten them. Until a nested-option contract is accepted, use a nominal Custom Type wrapping the optional payload instead. Nested optionals are a separate language design, not a hidden channel result shape.
 
 ### Selecting a ready operation
 
@@ -119,12 +119,12 @@ Selection commits at most one operation. Readiness and commit form one scheduler
 ### Function-scoped concurrency
 
 [codeblock, $code "moth":
-    produce |writer ChannelWriter of String| -> Error! {
+    produce (writer ChannelWriter of String) -> Error! {
         "Priya" >> writer
         "Rob" >> writer
     }
 
-    run || -> Error! {
+    run () -> Error! {
         reader, writer Channel of String = Channel()
         >> produce(writer)
         writer.close()

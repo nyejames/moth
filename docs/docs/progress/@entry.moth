@@ -20,7 +20,7 @@ listed = sync_navigation(sidebar_id)!
     compiler, build-system and backend design. Package APIs and project-builder-specific behaviour
     are tracked separately in @./packages-and-builders (Packages and Builders Progress).
 
-    The language reference uses the new syntax. The compiler and standalone MON reader on this branch still use the preceding grammar. Rows marked implemented describe capabilities on that compiler. The coordinated syntax change is pending.
+    The language reference uses the accepted syntax, including Custom Types, parenthesised function parameters and pipe-based field captures. The compiler and standalone MON reader on this branch still use the preceding grammar. Rows marked implemented describe capabilities on that compiler. The coordinated syntax and Custom Types cutover is pending and follows the integrated const and borrow foundations when this branch becomes primary.
 
     Accepted deferred surfaces may appear here. Open design questions and outside-scope
     mechanisms do not. Permanent language exclusions live in @../design-scope (Design scope).
@@ -251,7 +251,7 @@ template comment, valid only as a template-body child. Presentation roles includ
         ]
 
         [data:
-            [: Plain Markdown [$html:<code>.md</code>] content assets]
+            [: Field-only Custom Types (Alpha structs)]
             [: Supported]
             [: Broad parser, constructor, default, receiver, cross-file, borrow and diagnostics coverage.]
             [: JS / HTML]
@@ -259,11 +259,19 @@ template comment, valid only as a template-body child. Presentation roles includ
         ]
 
         [data:
-            [: Choices]
+            [: Variant-bearing Custom Types (Alpha choices)]
             [: Supported]
             [: Broad declaration, constructor, dependency, return, assignment, match, payload, JS carrier-shape and structural equality coverage. Targeted adversarial traces observe every loop variant, small/large nested-handler outcomes and successful/caught-error choice results.]
             [: JS / HTML]
-            [: Unit and record-payload variants are supported. Payload fields are immutable. Accepted incomplete work includes direct payload field access with narrowing, nested payload patterns and recursive choices.]
+            [: Unit and record-payload variants work in the Alpha choice representation. Payload captures remain immutable. The accepted unified representation, common fields, selective alias captures, payload mutation and common-field equality are pending. Payload dot access and flow narrowing are outside Custom Types V1. Nested patterns and recursive types retain their separate deferred design.]
+        ]
+
+        [data:
+            [: Unified Custom Types and anonymous custom types]
+            [: Planned]
+            [: Accepted contract and implementation acceptance families are documented. No new grammar or semantic execution coverage is claimed by the documentation checkpoint.]
+            [: Frontend / HIR / JS / HTML / MON]
+            [$md: One nominal type model replaces separate structs, choices and const/runtime anonymous records. Pending work includes parenthesised declarations and parameters, common and payload defaults, declaration-owned anonymous children, contextual literals, whole-value constant materialisation, exported hidden identities, selective mutable captures, guard access and shared equality/copy rules. The standalone codec consumes prepared common/payload schemas. See @../custom-types (Custom Types) and @../constants/#constant-custom-values (Constant Custom Type values).]
         ]
 
         [data:
@@ -303,7 +311,7 @@ template comment, valid only as a template-body child. Presentation roles includ
             [: Supported]
             [$md: Broad constant, dependency sorting, template, numeric, const-record, external constant, config and diagnostic coverage. @https://github.com/nyejames/moth/tree/main/tests/cases/numeric_module_constants_generic_identity_runtime (numeric_module_constants_generic_identity_runtime) covers imported exact identities. Constant inference boundary fixtures reject later retyping.]
             [: Frontend]
-            [$md: Constants fully fold and resolve numeric types at their declaration boundary. Later runtime receivers cannot retype them. Numeric folding retains exact types and configuration provenance and diagnoses known failures at the authored operation. Const records remain compile-time field groups, with exported and imported folded records supported. Anonymous const records use named-only entries and permit nested folded records without declaring constructable types. See @../constants (Constants).]
+            [$md: Constants fully fold and resolve numeric types at their declaration boundary. Later runtime receivers cannot retype them. Numeric folding retains exact types and configuration provenance and diagnoses known failures at the authored operation. The current Alpha const-record path still exposes compile-time field groups, including exported and imported folded records. Replacing that separate path with ordinary Custom Type identity and eligible whole-value runtime materialisation is accepted and pending. See @../constants (Constants).]
         ]
 
         [data:
@@ -620,7 +628,7 @@ See @../directives (Directives).]
         ]
 
         [data:
-            [: Struct layout directives]
+            [: Custom Type layout directives]
             [: Deferred]
             [: None]
             [: Frontend / target validation]
@@ -748,14 +756,14 @@ See @../directives (Directives).]
             [: MON standalone Rust codec]
             [: Partial]
             [$md: Broad public API, codec and bounded hardening coverage. @https://github.com/nyejames/moth/blob/main/crates/moth-mon/tests/public_api/numeric.rs (MON public numeric tests) covers all eleven exact scalar identities, Byte, F16 edge bits, signed zero, U32 Error fields and retained Integer/Decimal values. @https://github.com/nyejames/moth/tree/main/src/compiler_tests/mon_syntax_parity (MON/source syntax parity tests) distinguishes shared syntax from data-only capabilities.]
-            [$md: The standalone moth-mon crate and moth::mon re-export expose one Rust-only codec with explicit schemas, exact-width values, immutable prepared defaults, strict field/choice/map routing and bounded failure handling. Integer and Decimal remain lossless data families. Fixed float ingress rounds directly at its declared precision. @../mon (MON) owns the schema and data contracts. Shared lexical rules retain reserved-name and entry-spacing validation, under the current codec. The square-bracket format and shared choice field defaults await the codec migration. This codec supplies no Moth source/runtime operations or static asset builder.]
+            [$md: The standalone moth-mon crate and moth::mon re-export expose one Rust-only codec with explicit schemas, exact-width values, immutable prepared defaults, strict field/choice/map routing and bounded failure handling. Integer and Decimal remain lossless data families. Fixed float ingress rounds directly at its declared precision. @../mon (MON) owns the schema and data contracts. Shared lexical rules retain reserved-name and entry-spacing validation, under the current codec. The square-bracket format, unified Custom Type schemas and common/payload defaults await the coordinated codec migration. This codec supplies no Moth source/runtime operations or static asset builder.]
         ]
 
         [data:
             [: Moth-native MON integration]
             [: Deferred]
             [: None]
-            [: Separate accepted follow-up for compiler-owned [$html:<code>$mon</code>] convenience, schemas derived from ordinary Moth types, checked anonymous-record generation, source/runtime encode/decode operations and the static [$html:<code>.mon</code>] asset builder. Exact directive and command syntax remains undecided. Unicode escapes and contextual [$html:<code>::Variant</code>] construction remain undelivered despite their availability in MON data.]
+            [: Separate accepted follow-up for compiler-owned [$html:<code>$mon</code>] convenience, schemas derived from ordinary Moth types, checked anonymous-custom-type generation, source/runtime encode/decode operations and the static [$html:<code>.mon</code>] asset builder. Exact directive and command syntax remains undecided. Unicode escapes and contextual [$html:<code>::Variant</code>] construction remain undelivered despite their availability in MON data.]
         ]
 
         [data:
@@ -823,21 +831,21 @@ See @../directives (Directives).]
         ]
 
         [data:
-            [: Choice payload field access]
+            [: Custom Type payload mutation and selective captures]
             [: Deferred]
             [: Targeted direct-field-access diagnostic coverage.]
-            [: Use pattern matching to extract payload fields until variant narrowing/refinement is designed.]
+            [: Accepted access selects common or active payload fields by name in pipes, with mutable aliases from eligible existing places. Direct payload dot access and flow narrowing are outside V1. Current Alpha captures remain immutable and positional.]
         ]
 
         [data:
-            [: Choice nested payload patterns and richer exhaustiveness]
+            [: Custom Type nested payload patterns]
             [: Deferred]
             [: Targeted nested-pattern deferred diagnostics.]
-            [: Exhaustiveness is checked at tag level. General pattern binding renames are also deferred outside choice payload capture renames.]
+            [: Nested patterns remain deferred. Selective field captures, common-only patterns and guarded-then-unguarded coverage belong to the accepted unified Custom Type work above.]
         ]
 
         [data:
-            [: Choice recursive types]
+            [: Recursive Custom Types]
             [: Deferred]
             [: Targeted recursive declaration deferred diagnostics.]
             [: Requires layout and indirection design.]

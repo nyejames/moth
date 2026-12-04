@@ -35,6 +35,7 @@ For every compiler task, read the authority text and `Architectural invariants`.
 | Generics and generated sidecars | `Generated concrete functions` and Stage 4 > `Generics` | Build design > `Generated-function boundary` |
 | Tokens, headers, source kinds and local ordering | Relevant Stage 1, 2 or 3 section | Build design > `Prepared-source orchestration` |
 | Typing, calls, directives, constants or casts | Relevant Stage 4 subsection | The feature's accepted language contract |
+| Custom Types, hidden nominal origins, defaults or patterns | `Type identity`, `Public semantic interfaces` and Stage 4 > `Custom Types` | [Custom Type reference](docs/custom-types/custom-type-declarations.mtf), constant-value and memory references |
 | Multiple results and Core constant evaluation | Stage 4 > `Result slots and receiving boundaries` and `Core external constant evaluation` | Stage 5 > `Result channels` and routed memory references |
 | Callable Never contracts, standalone Never calls or HIR `NeverCall` | Stage 4 > `Callable return contracts` and Stage 5 > `Never functions and terminating calls` | Canonical function, call, trait, generic and external-binding references |
 | Constrained closures | Stage 4 > `Constrained closures` and Stage 5 > `Call targets` | [Closure reference](docs/closures/closures.mtf) and the memory authority's borrow and lifetime rules |
@@ -57,7 +58,8 @@ For every compiler task, read the authority text and `Architectural invariants`.
 - AST semantics builds compact typed expression nodes addressed by owner-local IDs. Parser scratch, declarations, callable contracts, constants and diagnostic facts keep their own lifetimes rather than sharing one universal expression record.
 - Stage 0 schedules compiler services. The compiler alone sequences local semantic stages and owns their outputs. Build code never mutates HIR or installs semantic summaries.
 - Source preparation and provider binding are separate. Each preparation lane retains its token and declaration syntax for all later consumers.
-- Shared argument parsing supports distinct signature-slot and record-field routing. Sharing punctuation never merges their semantic contracts.
+- Shared argument parsing supports callable slots and Custom Type fields through their own resolved contracts. Every Custom Type constructor uses one common-field and selected-payload view.
+- Named, declaration-owned anonymous and literal-owned anonymous types share one Custom Type definition and value model. Constness, variants, access and lifetime ownership create no separate nominal family.
 - Cross-module facts use stable origins and canonical types, not donor-local indexes. Published module artefacts and generated sidecars are immutable.
 - Moth-source modules and packages use Moth semantic interfaces even when emitted as Wasm. WIT is a foreign component boundary, not a replacement interface.
 - Semantic stages and validated HIR serve the official native-Wasm and browser-JavaScript/Wasm families. Target-specific analysis and optimisation may exploit this finite set after shared language meaning is fixed. Tooling overlays reuse the compiler without defining another execution target.
@@ -265,7 +267,7 @@ Full table cloning is reserved for genuinely independent identity boundaries. Pr
 
 ### Origin identities and export bindings
 
-A declaration's semantic origin identifies its defining package, module and declaration. Source aliases do not change it. Private declarations gain no consumer-visible public identity. Donor-local AST, HIR and type indexes never cross semantic module boundaries.
+A declaration's semantic origin identifies its defining package, module and declaration. Source aliases do not change it. Private named declarations gain no consumer-visible public identity. Reachable hidden Custom Type definitions instead travel with their permitted named owner or exported constant, preserving the compiler-owned origins below. Donor-local AST, HIR and type indexes never cross semantic module boundaries.
 
 An export binding separately identifies the exporting module, the facade-relative public route, the public leaf name and the original declaration. The route sits beside the leaf and uses owned canonical `/`-joined spelling across module boundaries. It never enters the declaration's origin, so the same declaration published under several routes keeps one origin and one backend identity. Distinct names merge into one route, while a repeated leaf in one route is a collision. Re-exporting under another name or route preserves the origin. Renaming the public alias or moving the binding between routes changes the exporter's public-interface fingerprint, not the declaration's origin.
 
@@ -277,13 +279,17 @@ Moving an exported declaration between ordinary files in one module preserves id
 
 ### Type identity
 
-Each compiled module owns one `TypeEnvironment`. Module-local semantic equality compares its `TypeId` handles. Interfaces instead carry canonical identities for builtins, nominal structs and choices, transparent aliases, constructed types such as options/collections/maps, concrete generic instances, exported generic parameters and binding-backed external types. Numeric identities retain exact width, signedness, precision or scale as applicable. Construction-only numeric unknowns never become `TypeId`s or canonical identities.
+Each compiled module owns one `TypeEnvironment`. Module-local semantic equality compares its `TypeId` handles. Interfaces instead carry canonical identities for builtins, named and hidden nominal Custom Types, transparent aliases, constructed types such as options/collections/maps, concrete generic instances, exported generic parameters and binding-backed external types. Numeric identities retain exact width, signedness, precision or scale as applicable. Construction-only numeric unknowns never become `TypeId`s or canonical identities.
 
 A consumer interns dependency types into local handles with a canonical-origin map. Cross-module equality compares canonical identity, never rendered names or unrelated local handles. Authored type syntax resolves directly to `TypeId`s and stays with its retained declaration or signature syntax where deferred resolution or authored-name diagnostics need it. No owned type tree duplicates a resolved `TypeId`, and diagnostics render types from the `TypeId` through the diagnostic render context. Mutability and shared/exclusive access remain classifications, not manufactured type shapes.
 
 Growable `[T]` and fixed `[N T]` collections are distinct canonical shapes. Fixed capacity is semantic identity, not an allocation hint. A map `[K = V]` retains its key and value identities directly. String has its own identity, distinct from byte and character sequences. Later stages query semantic shapes instead of parse syntax or private duplicate tables.
 
-AST registers nominal identity and generic parameters early, then completes fields and variants after their type shells resolve. Body emission may intern derived or dependency-bound types but cannot mutate completed nominal declarations. Member queries borrow resolved views rather than cloning lists. Unmapped external parameters use an explicit unknown-external state, not sentinel valid IDs.
+One `TypeDefinition::Custom(CustomTypeDefinition)` owns an ordered common-field list and an optional closed ordered variant list with ordered payload fields. Common fields are stored once. A variant belongs to that definition and has no separate `TypeId`. Constness never becomes a Custom Type flag or alternate definition. Construction and member queries borrow the common-plus-selected-payload view instead of cloning merged lists.
+
+AST registers nominal identity and generic parameters early, then completes members after their type shells resolve. Registration is not completion: an unresolved shell is not a completed empty type. Completing an owner refreshes previously interned substituted views, including hidden descendants. Body emission may intern derived or dependency-bound types but cannot mutate completed nominal declarations. Unmapped external parameters use an explicit unknown-external state, not sentinel valid IDs.
+
+A declaration-owned anonymous origin consists of its enclosing nominal origin and semantic member route. Routes distinguish common fields from fields under each variant. Concrete enclosing generic arguments qualify every inherited hidden origin, including a child whose own fields are concrete. A literal-owned origin belongs to its static literal site and owning body or concrete materialisation. Repeated execution, aliases and copies preserve that origin. An exported anonymous constant roots its hidden closure in its stable declaration origin, preserved by imports and re-exports. Local numeric IDs, field shape, consumer aliases and raw source offsets are not portable nominal identities.
 
 No `TypeId` identifies Never. Divergence is a callable contract, not a type shape. Function types intern an explicit return-contract variant. The function type itself remains an ordinary `TypeId`. Interning, equality, hashing, substitution and display include that variant. There is no `DataType::Never`, parsed Never type or canonical Never identity.
 
@@ -336,9 +342,9 @@ A public interface contains the complete semantic facts observable by consumers:
 
 - exported origin identities and export bindings, each binding carrying its owned public route beside the leaf name
 - canonical exported type shapes
-- owned folded constants, including completed collections and maps, structural resource/site-root pieces and exact numeric width, precision or scale
+- owned frozen constant graphs, including allocation sharing, completed collections and maps, structural resource/site-root pieces and exact numeric width, precision or scale
 - for open wrappers, the stable output type, one receiving type per slot key, completed defaults and portable composition data
-- typed field defaults for exported struct and choice constructors
+- ordered common fields, variants and payload fields with completed typed defaults and the transitive reachable hidden-type closure
 - generic templates, bounds and required evidence
 - exported traits and reusable conformance evidence
 - receiver surfaces and visible methods
@@ -365,7 +371,9 @@ Validation transitively covers every interface fact above, including signatures,
 
 Public closure and interface fingerprints include a wrapper's output and slot types, even when the output type doesn't mention a slot type. Importers rebuild any needed structure with consumer-local identities.
 
-An export cannot expose a private nominal type, private trait/evidence identity, private receiver surface, hidden runtime anonymous-record identity or project-context fact prohibited by package policy.
+A named Custom Type may expose its declaration-owned anonymous descendants transitively. An exported anonymous constant may expose its literal-owned hidden closure. Interfaces publish the reachable definitions, callback signatures and completed defaults once under their original canonical origins. Importers intern that closure into consumer-local handles without re-inferring shapes or creating another identity for a re-export.
+
+These permissions do not expose an unrelated private named type, private trait/evidence identity, private receiver surface or project-context fact prohibited by package policy. A hidden child can be projected locally after its named owner crosses an ordinary call or module boundary. It gains no standalone authored signature, alias, conformance or arbitrary generic-argument spelling.
 
 The compiler records project provenance through folded values, compile-time-derived implementation facts and source/generated call edges. The build system owns external-package eligibility, including rejection when an exported function reaches a private project-dependent helper. Implementation-only dependence is not an escape from that policy.
 
@@ -392,6 +400,8 @@ Each successful base module has five distinct fingerprint domains. Semantic inte
 | Documentation | Public documentation, editor metadata and API-index data. |
 
 A binding's public export route belongs to the public interface, so adding, removing or changing a route changes that fingerprint. It changes neither the declaration-origin identity nor the implementation fingerprint of an unchanged body.
+
+Custom Type fingerprints preserve canonical hidden origins, ordered common and payload fields, selected tags, reachable callback contracts and completed defaults. Constant graphs preserve sharing and distinct equal allocations in their normalised identity inputs. Structural equality is not permission to merge nominal types or allocations. Donor-local indexes are remapped at publication rather than hashed as portable meaning.
 
 Generated requests come from the active specialised AST. They are materialisation dependencies carried with link data, not runtime-dependency fingerprint contents. A changed request set follows implementation invalidation and updates the generated sidecars. Sidecars retain their own implementation, runtime and compatibility fingerprints.
 
@@ -443,7 +453,7 @@ Preparation is the sole owner of module-wide top-level declaration discovery. `P
 
 - tokens or source-kind payloads and source locations
 - dependency/re-export clauses, direct selections and aliases
-- declaration shells for constants, functions, structs, choices, aliases, traits and conformances
+- declaration shells for constants, functions, Custom Types, aliases, traits and conformances
 - source directive runs and their authored names, operand ranges and target attachment, including `$config` input-contract shells, `$export` visibility with its optional facade-relative public route and `$doc`/`$todo` annotation syntax
 - entry-root const fragments and slot contributions with balanced template ranges
 - root-local declaration and visibility scope facts for each present root
@@ -452,7 +462,9 @@ Preparation is the sole owner of module-wide top-level declaration discovery. `P
 - conservative local declaration-ordering hints
 - diagnostics and identity/remap data
 
-A shell retains its opener, closer and nested boundaries. In the accepted grammar a named struct has a pipe-delimited field list and a choice has a braced list of variants. Payload fields retain their declared types and any default expression ranges for Stage 4.
+A Custom Type shell retains one parenthesised member list with ordered common fields, an optional single variant colon and variant payload lists. Inline anonymous field declarations recursively use that same shell owner. Payloads retain field lists, never another variant section at the payload's own depth. Fields retain declared types, callback signatures and default expression ranges for Stage 4. Callback pipes, nested parentheses and colons keep their own depth.
+
+Ordinary functions, receiver methods, const functions, trait requirements and foreign signatures use parenthesised outer parameter lists. Callback slots and contextual closures retain pipes. Name category, explicit markers and signature/body shape classify declarations before parsing their contents. One retained-shell parser owns this decision, with no parse-failure retry or competing syntax scanner. `=>` remains the contextual expression-only closure arrow and is absent from match and readiness arm grammar.
 
 Source-kind adapters may synthesise ordinary declarations. The `@mod` and `@package` roles reject authored root runtime/output activity. `@entry` retains the corresponding dormant work and fragment facts.
 
@@ -460,7 +472,7 @@ Preparation retains public visibility and its route as one fact, `HeaderExportMo
 
 Preparation neither checks executable bodies nor folds expressions. It attaches one contiguous run of distinct source directives to the immediately following header declaration or eligible dependency clause. Multiple directives may share a line without commas. Every repeated name is rejected with both source sites. A new directive terminates a previous operand only at the outer source-expression depth, while the target must begin on a following line. Blank lines and scope boundaries break attachment. AST statement parsing owns equivalent annotation runs inside executable bodies, without introducing a second header scan. Each directive validates its own target and semantic requirements independently of other directives and source order.
 
-At an executable direct entry-root statement boundary, a bare `TEMPLATE_HEAD` begins a const-required synthetic fragment declaration. A `~` marker followed on the same line by a template head begins the existing runtime capture, with the marker consumed before AST sees the template. Both captures leave the cursor after the closing bracket. In the entry root the next token must end the line or the file. A `;` passes to the top-level closer check, and any other code reports MOTH-SYNTAX-0030 at its first token, because each top-level construct starts its own line. Other file roles keep their own fragment rejection, which names the unsupported construct rather than its layout. No runtime fallback is inferred from an unmarked template and the old direct `#[...]` spelling is invalid. Preparation retains directive operands and template ranges for their existing AST expression/TIR owners rather than parsing a parallel argument language. File classification reads retained tokens and dense path rows, not surrounding expressions.
+At an executable direct entry-root statement boundary, a bare `TEMPLATE_HEAD` begins a const-required synthetic fragment declaration. A `~` marker followed on the same line by a template head begins the existing runtime capture, with the marker consumed before AST sees the template. Both captures leave the cursor after the closing bracket. In the entry root the next token must end the line or the file. Retired semicolon closers receive their syntax diagnostic. Other code reports MOTH-SYNTAX-0030 at its first token, because each top-level construct starts its own line. Other file roles keep their own fragment rejection, which names the unsupported construct rather than its layout. No runtime fallback is inferred from an unmarked template and the old direct `#[...]` spelling is invalid. Preparation retains directive operands and template ranges for their existing AST expression/TIR owners rather than parsing a parallel argument language. File classification reads retained tokens and dense path rows, not surrounding expressions.
 
 Input-contract shells do not create provider edges. Config compilation precedes source-graph construction, so an authored file-value path in `@config.moth` is diagnosed rather than resolved into a graph edge.
 
@@ -489,7 +501,7 @@ A qualified expression occurrence contributes a structural provider reference an
 
 At top level, an unassigned `@module symbol, other` remains an ordinary dependency clause rather than a qualified expression primary. The qualified expression form applies in value positions, including template heads.
 
-Local edges cover alias targets, field and signature types, explicit constant types, constant initialisers, fixed capacities, structurally visible const-template controls and trait/conformance references that require local ordering. Declaration-shell parsing is shared with body-local declaration parsing where the syntax is equivalent.
+Local edges cover alias targets, common and payload field types and defaults, inline anonymous descendants, signature types, explicit constant types, constant initialisers, fixed capacities, structurally visible const-template controls and trait/conformance references that require local ordering. Inactive variants still contribute authored declaration dependencies. Declaration-shell parsing is shared with body-local declaration parsing where the syntax is equivalent.
 
 #### Source-kind adapters
 
@@ -575,7 +587,7 @@ Handler types and fallback constraints are validated before failure analysis, ev
 
 Each ordinary concrete function body, including a concrete receiver method, is fail-fast. Its first primary error is reported with useful related labels and the rest of the body is abandoned. Body-local nested constructs belong to their containing body and are not separate recovery roots.
 
-After that first error, AST may check later ordinary concrete bodies in sorted header order through the existing signatures, bound visibility and bounded body token ranges. It never rescans for a function boundary or recovers statement by statement. A header needing no further semantic work, such as an already resolved struct shell, is passed over. Recovery ends at the first header that needs another semantic producer, such as generic-template validation, a const template or the entry-root start, and at the first unavailable prerequisite. A shared-store capacity diagnostic also ends recovery, keeping the diagnostics already collected. These endings are fail-fast scope boundaries rather than budget stops, so they record no stop reason. Environment construction, declaration and signature completion, generated materialisation and const-template producers keep their fail-fast boundaries. Templates and generic calls inside an eligible body create no extra recovery root.
+After that first error, AST may check later ordinary concrete bodies in sorted header order through the existing signatures, bound visibility and bounded body token ranges. It never rescans for a function boundary or recovers statement by statement. A header needing no further semantic work, such as an already resolved Custom Type shell, is passed over. Recovery ends at the first header that needs another semantic producer, such as generic-template validation, a const template or the entry-root start, and at the first unavailable prerequisite. A shared-store capacity diagnostic also ends recovery, keeping the diagnostics already collected. These endings are fail-fast scope boundaries rather than budget stops, so they record no stop reason. Environment construction, declaration and signature completion, generated materialisation and const-template producers keep their fail-fast boundaries. Templates and generic calls inside an eligible body create no extra recovery root.
 
 A valid signature stays usable when its body fails, so a wrong argument elsewhere remains an independent error. Checks that need body-derived failure, effect or other semantic facts from a failed or unvisited body are withheld. Recovery never installs a fabricated successful or infallible callee. A missing infallibility fact keeps its conservative may-fail meaning and produces no follow-on diagnostic.
 
@@ -621,7 +633,7 @@ Separate these responsibilities at their real owners:
 | Callable and constructor contracts | Resolved parameter types, access/capability requirements, defaults, receiver information and the whole return contract (`Returns` with success/error slots, or `Never`). Parsing, inference and validation borrow the same contract and retain one argument-slot mapping. |
 | Semantic expression store | Resolved value-producing operations, compact graph edges and authoritative result shapes. Zero results remain a real shape, distinct from a missing default. |
 | Constant owner | Immutable value content and its resolved classification, including exact numeric values and structural strings. Repeated uses refer to content without expanding it into owned expression subtrees. `ConstValueStore` is the one module-local folded-value authority, and each dense `ConstValueId` names one node in its graph. |
-| Occurrence and cold facts | Authored locations, diagnostic evidence, failure contributors, catch eligibility, const-record classification and synthetic-interface provenance where required. Shared constant content does not absorb occurrence-specific evidence. |
+| Occurrence and cold facts | Authored locations, diagnostic evidence, failure contributors, catch eligibility, required-const and runtime-content eligibility and synthetic-interface provenance where required. Shared constant content does not absorb occurrence-specific evidence. |
 | TIR | Template structure and exact-view authority during AST semantics, under `Templates and TIR`. |
 
 The common expression record does not carry declaration-only fields, cloned type syntax, absent-default sentinels or rare feature payloads. Underlying semantic types remain `TypeId`s. Authored type syntax stays with retained declarations and source ranges. Diagnostic compaction captures needed display facts into each report's `TypeDisplaySnapshot` before the module-local `TypeEnvironment` can be released. Frozen report views render from that snapshot and the frozen identity context, so no live `TypeEnvironment` or expression store is retained solely for diagnostic display.
@@ -642,7 +654,7 @@ Rejected representations include pointer tagging, a generic allocator framework,
 
 An expression produces zero, one or multiple ordered result slots. The common zero/single representation is allocation-free. A multiple-result payload contains at least two slot types. There is one authoritative resolved result shape per expression, not a duplicated call-local return list.
 
-An optional `none` is one result. Zero results do not imply divergence. Never is a callable contract, not a result shape. Terminality remains a separate control-flow fact. A single collection or record is also one result, not a way to transport multiple returns.
+An optional `none` is one result. Zero results do not imply divergence. Never is a callable contract, not a result shape. Terminality remains a separate control-flow fact. A single collection or Custom Type value is also one result, not a way to transport multiple returns.
 
 Single-value consumers validate exactly one slot. Multi-bind, returns and value-producing control flow validate arity and coercion per slot. A producer executes once regardless of result count. Folded multi-result producers use ordered ordinary single-valued constants through the same receiving path, without a synthetic tuple type or an external-only value hierarchy.
 
@@ -722,11 +734,33 @@ Operations use deterministic work/output limits and checked capacities through t
 
 The closed operation vocabulary contains only registered operations with real consumers. Registration checks the complete signature before installation, and evaluation validates every returned slot. Provider JavaScript, Builder and Dependency registrations cannot select compiler-owned Rust evaluation. A runtime call may retain individually folded arguments without losing their evaluation order or effects.
 
+#### Custom Types
+
+The [Custom Type references](docs/custom-types/custom-type-declarations.mtf) own exact syntax and observable behaviour. Stage 4 completes the single nominal definition described under `Type identity`. A declaration has ordered common fields and may add a closed variant set. Declaration-owned anonymous fields recursively use that definition. Variants have no independent type, generic parameters or receiver namespace. The accepted declared-recursion boundary remains unchanged.
+
+One constructor finisher consumes a borrowed view of common fields followed by the selected payload fields. It validates positional and named routing, duplicates, unknown labels, exact receiving types and required fields. Supplied expressions execute once in authored order before their values occupy declaration-ordered slots. Raw numeric leaves receive their declared exact type through the ordinary numeric owner. Optional fields without defaults remain required, and a supplied `none` is never replaced. Named field-only types require their named constructor. A variant-bearing type always selects a variant. Parentheses depend on the selected value's total common-plus-payload field count, not payload arity alone.
+
+Field defaults are required compile-time expressions checked in the declaring environment even when every caller supplies a value. One completion walk derives an inline anonymous field-only default exactly when all descendants have explicit or derived defaults. A named child still needs an explicit field default. An inline child with variants stays required and never selects an implicit tag. Omission errors retain the nested member path. Construction consumes completed defaults without runtime expression evaluation or a recursive search for missing values.
+
+Defaults cannot depend on generic parameters for their type, evaluation or value construction. A concrete inline subtree can derive a default within a generic declaration. Materialisation rebinds its hidden identity to the concrete enclosing instance without evaluating a generic-dependent expression. Derivation, freezing, import and runtime materialisation use the existing bounded constant graph owner. Applying a default has its own allocation scope. Repeated references inside it remain shared, while independent applications, including applying one child default to two derived parent fields, remain independent.
+
+Without an established anonymous receiver, a named-entry literal creates the literal-owned nominal origin described under `Type identity`. Nested values complete before parent fields. Initialisers use the surrounding scope and run once in source order. Labels create no local bindings. Empty `()` is valid at its own site and creates no universal unit or tuple type. Runtime and required-const construction use the same type, with constness decided by the evaluation boundary.
+
+An established hidden receiver types a fresh anonymous literal, including fresh branches of a value-producing conditional. An already inferred value retains its own identity, and independent branch sites do not unify by shape. Declared nested field relationships may infer an enclosing generic argument through the existing immediate inference owner. The compiler introduces no general row inference, implicit conversion to named types or inference of a closed variant set. Standalone hidden generic arguments and independently inferred anonymous collection/map element types remain outside V1. `Public semantic interfaces` owns the permitted named-parent and exported-constant crossings.
+
+Common fields project directly. Payload fields require a successful resolved pattern, including when another expression already reveals the selected tag. AST records a field selector that distinguishes common storage from a selected variant's payload storage. One pattern resolver serves subject matches, single-predicate conditionals, repeated statement predicate loops and existing conditional template heads. It validates the exact qualifier, selected field names, optional renames, access requests, duplicate selections, local names and scope rules. Capture order is independent of declaration order and omitted fields create no capture. A common-only pattern is irrefutable for the exact Custom Type. Nested destructuring and positional all-field capture are outside this contract.
+
+Captures preserve storage projections and shared or mutable alias semantics. A computed subject evaluates once into a shared temporary and cannot supply authored mutation authority. A mutable container can replace an eligible field slot without making a readonly child allocation writable. Guarded selection tests the tag, establishes readonly capture views, evaluates the guard and activates requested mutable access only on its successful edge. A false guard retires that attempt's views and continues in source order with earlier effects intact. The memory authority owns overlap, selected-tag validity and runtime versus const access checks. AST retains those resolved phases for lowering instead of asking a backend to reconstruct them.
+
+Only unguarded coverage closes an alternative. A later unguarded arm may close one tested earlier by a guard, and an unguarded common-only pattern covers the whole known Custom Type. Existing option, literal and relational coverage rules remain with their normal owner. A single-predicate value conditional still needs an `else` value. Repeated statement predicates evaluate the subject once per attempt, stop on mismatch and give each successful body fresh bindings. Fallthrough and `continue` re-evaluate the producer, while `break` does not. This creates no collection-valued statement loop or new repeating bracket host.
+
+Receiver methods belong to the whole same-file named type. Anonymous types and variants have no directly attached methods. Generic alignment and explicit trait conformance use existing owners, and method names are checked against every common and payload field. A named value materialised from a constant retains this method surface. `~this = value` is an ordinary same-type whole-place replacement through the caller's mutable place. It commits after the right-hand side succeeds, supplies or defaults common fields again and carries no implicit old-field retention.
+
+Equality and copy eligibility inspect the complete substituted type, including every inactive payload alternative. Equality compares a tag when present, common fields and only the active payload. Equal values of one empty type compare equal. Copy traverses the actual reachable graph while preserving internal sharing and separating mutable storage from the source. A callback in any possible field disables whole-type copy and equality. This adds no collection/map equality, structural type equality or general cyclic equality.
+
 #### Call-shaped syntax and assertion intrinsics
 
-Struct and choice constructors share field routing. Stage 4 strictly folds field defaults in their declaring environment, validates their types even when callers supply every field and fills only omitted slots. Each construction must supply every required field. A pattern sees the completed payload.
-
-One shared argument owner parses delimiters, commas, multiline whitespace, positional/named entries, mutable-access markers and expression boundaries. Signatures route values to parameter slots and retain that mapping for default, type and access validation. Anonymous records use named-only field routing instead. No consumer reroutes the source list or manufactures a callee signature merely to parse a record.
+One shared argument owner parses delimiters, commas, multiline whitespace, positional/named entries, mutable-access markers and expression boundaries. Signatures route values to parameter slots and retain that mapping for default, type and access validation. Custom Type constructors use the unified field contract above. Anonymous value literals use named-only entries with that same construction owner, without a fabricated callee signature. No consumer reroutes the source list.
 
 A call whose declared contract is Never is valid only as a standalone statement. AST rejects it in every value-consuming position, including arguments, operators, constructors, casts, templates, collections, maps, conditions, assertion arguments, postfix `!`/`?`/`catch` and member continuation. The shared argument owner still routes its arguments. Never does not add a second call grammar.
 
@@ -737,7 +771,7 @@ Handler directives take at most one bare compile-time operand, reject escaping o
 `assert` is a reserved statement intrinsic with compiler-owned expectations equivalent to:
 
 ```moth
-assert |condition Bool, message String? = none|
+assert (condition Bool, message String? = none)
 ```
 
 These expectations create no importable, shadowable or first-class function. Shared call validation handles argument shape, defaults, types and access. Assertion semantics handle placement, completed-statement suffix rejection and the prohibition on escaping message evaluation through implicit failure, `!`, `?`, `return`, `break` or `continue`.
@@ -772,25 +806,21 @@ Generic Never calls infer from immediate arguments only. They have no result sha
 
 Binding-backed Never requires explicit `@moth.sig ... -> !`. Mixed annotation forms are rejected. The compiler does not inspect the foreign body.
 
-#### Constants, build configuration and const records
+#### Constants, build configuration and Custom Type values
 
 Header preparation discovers constant dependencies. AST checks and folds them. Source directives include `$config`, `$export`, `$doc` and `$todo`. `$config` marks an explicitly typed top-level compile-time binding in `@config.moth` or a selected source module as an input contract. `$export` publishes an eligible declaration or strict direct-selection dependency clause in `@mod.moth` or `@package.moth`. `$doc` attaches one compile-time String to a declaration's stable semantic identity as documentation metadata, including eligible local declarations. `$todo` validates one compile-time String on a declaration or complete executable statement, then discards it without runtime work, builder output or retained TODO metadata. The binding name is a `$config` input key, its declared type is its contract and its initializer is the fallback; only a `$config`-marked binding may omit one. Project fields and ordinary helpers never supply or block inputs implicitly. Source directive names cannot repeat on one target.
 
 Bootstrap defaults fold within the config service. Source defaults remain self-contained primitive literals or `none`, resolved after graph discovery and before module AST semantics. The resolved value is an ordinary folded constant, with no runtime wrapper, HIR category or visibility rule. The build document owns the exact domain, precedence and matching contract.
 
-A module folds each ordinary constant and const template once. Exported facts are owned backend-neutral values. Consumers do not parse or fold provider templates again.
+A module folds each ordinary constant and const template once. Exported facts are owned backend-neutral value graphs. Consumers do not parse or fold provider templates again. Required constness changes the evaluation boundary, not nominal identity or the value family.
 
 An explicit `#` constant read by a runtime expression folds through one owner, `explicit_constant_operand`. Numeric constants replace numeric operator operands. String constants replace `is` and `is not` operands and runtime template interpolations. Plain text then folds; resource-bearing and site-root strings stay structural until URL rendering, so their comparisons and interpolations still render the page-relative URL. String operands of other operators keep their runtime operands, and a mixed expression keeps the runtime operation for its non-constant operands.
 
-Fully folded structs and anonymous records may form const records. Anonymous const records use named-only `(name = value)` entries and permit an empty record. Fields may contain inline nested anonymous values, bound values and explicit nominal constructions. They declare no nested types and imply no conversion. Whole const records are field-access-only compile-time groups, not runtime objects that can be passed, returned, stored at runtime or used through runtime methods.
+Named and anonymous Custom Type constants retain their ordinary nominal identities, completed common fields, selected tag and active payload. Their contents may include nested anonymous values, bound values and explicit named constructions. A value expression declares no nested type syntax and creates no shape conversion. Existing required-const callable, map, callback, resource and opaque-value eligibility still applies.
 
-#### Runtime anonymous records
+An eligible whole constant can become an ordinary runtime value with that same type. Each independent receiving occurrence materialises a fresh graph. A single materialisation preserves repeated references and distinct equal allocations from its frozen graph. Reading an already materialised binding follows ordinary alias semantics and creates no additional graph. Named values retain their methods. Hidden values retain the placement and publication rules under `Custom Types` and `Public semantic interfaces`.
 
-A runtime anonymous record uses an ordinary hidden nominal struct, distinct from a const record. Each static literal site has one type per owning compiled body, qualified by module/body and concrete materialisation identity where needed. Repeated execution reuses that type. Different sites remain distinct even with identical fields. Copies and aliases preserve identity.
-
-Resolve nested children before registering ordered parent fields. Hidden anonymous parents may contain hidden children, including an existing child value. This exception does not allow hidden types in authored nominal fields, function arguments/returns, exported surfaces, collections/maps or generic arguments. Check restrictions recursively through parents, optionals and captures. An extracted ordinary leaf retains its normal uses.
-
-Empty runtime records are invalid. Constant-looking fields alone do not select the const-record path. Ordinary struct construction, projection, copy, access and lifetime rules apply, with no anonymous-specific HIR/backend node or structural type unification. See `docs/docs/structs/anonymous-records.mtf` and `docs/roadmap/plans/runtime-anonymous-records-plan.md` for the full local-use contract.
+Runtime-content validation reports the precise path of a compile-time-only or unsupported nested member. It does not impose an anonymous-value marker or blanket whole-value ban. Permitted projections and compile-time consumers remain available without materialising an ineligible whole value. The [constant Custom Type reference](docs/constants/constant-custom-values.mtf) owns the source contract. `Required const execution and deterministic eager folding` owns freezing and publication, and HIR consumes its completed graph without interpreter storage handles.
 
 #### Static Bool control-flow specialisation
 
@@ -805,6 +835,8 @@ Structural references were already graph-active before selection. Frontend error
 #### Generics
 
 The declaring module validates immutable generic templates. At a call, AST infers concrete arguments through the declared signature and eligible immediate receivers, resolves trait evidence for each concrete argument type and diagnoses failures at that call site. An existing numeric origin may remain linked through a signature parameter/result equality or a direct generic constructor until body-local receivers resolve it. This does not add result-only inference, callee-body inspection, trait search or outer expected-type forwarding into a nested generic call. A Never generic call has no result shape, so inference uses arguments only.
+
+Declared inline Custom Type shapes participate in that immediate inference. Substitution reaches common fields, payload fields, hidden descendants, defaults, callbacks and method surfaces through one nominal owner. It preserves enclosing-specialisation identity even for concrete children and refreshes views created before member completion. Defaults provide no generic inference and introduce no generic-dependent const evaluation.
 
 `ModuleMaterialisationPreparation` is retained separately from the executable `Ast` and its expression store. Before HIR lowering consumes the `Ast` or that store is released, project the generic body to stable owned syntax and capture canonical owned callable signatures, receiver/type facts, folded defaults and module constants. The preparation contains no expression IDs, expression views or borrows into the completed expression store. Keep it through same-module generated requests and summary convergence. Freeze the stable generic context after those readers finish, then release preparation.
 
@@ -891,7 +923,7 @@ AST finalisation:
 
 The TIR store is dropped before the completed AST leaves the stage.
 
-A stored `$in` helper read through an identifier, a namespace leaf or a const-record field stays a reference or field read that finalisation cannot classify. AST construction therefore rejects that read where it is parsed unless the parsing context is a template or constant context. The gate keys on the context kind rather than the composition position, so a statement-root `~[...]` template keeps its enclosing kind and a nested runtime position inside a template context is not covered.
+A stored `$in` helper keeps its compiler-owned value classification through an identifier, namespace leaf or Custom Type field projection. AST accepts it only at a permitted structural composition position and rejects a standalone runtime value before HIR. The decision follows the receiving position and resolved value, including within explicit runtime templates, rather than a broad enclosing parser-context label. Aliases and projections neither hide the helper nor grant another runtime capability.
 
 Root-local bare `[$in name: ...]` builder contributions fold through this AST/TIR path into `ModuleCompilerMetadata`, retaining their destination, authored span and structural value. Declaration-attached `$doc` operands also fold through ordinary const expression/template evaluation. Their compiled documentation text retains the declaration's stable identity and authored span in non-HIR metadata, not a detached entry fragment. `$todo` is validated and discarded. Both `$doc` and `$todo` remain source directives, not template comments.
 
@@ -942,7 +974,7 @@ Direct content constants use retained local ordering edges. Actual content-depen
 
 A structural string is an ordinary `String` whose ordered pieces include Text, Resource or SiteRoot. The anchor pieces preserve identity until the builder supplies final characters. Such strings remain legal mutable values, parameters, returns, optionals, collection elements and exported constants. Their presence alone causes no rejection.
 
-One module-local folded-value owner supports the plain-text fast path and structural pieces. Its postorder visitor uses an explicit heap stack as the sole conversion route into public values and direct-template results. Public values retain independently owned outputs. Projection uses no memoisation, which preserves authored field order, provenance and independently owned repeated-child outputs. Consumers never reconstruct the string from AST expressions or TIR.
+One module-local folded-value owner supports the plain-text fast path and structural pieces. Bounded graph projection uses an explicit heap stack and an identity map to publish owned values and direct-template results. It preserves authored field order, provenance, repeated references and distinct equal allocations. The published graph owns its data without retaining interpreter storage or donor-local handles. Resource pieces keep their stable origins and order through that same projection. Consumers never reconstruct the string from AST expressions or TIR.
 
 Composition preserves pieces through assignment, copying, storage, interpolation, concatenation, slots/wrappers, export/re-export and calls/returns. Observation needs concrete characters: equality, length, search/prefix/suffix tests, parsing, String casts, hashing, compile-time map keys/duplicate checks and character-inspecting formatters or host operations.
 
@@ -954,13 +986,13 @@ The direct `.mtf` service has no containing output artefact or route. It returns
 
 #### Constrained closures
 
-The [closure reference](docs/closures/closures.mtf) owns the accepted source contract. A callback parameter or named struct field supplies a closure literal's signature. AST resolves the invocation parameters and lexical captures once and types the single body expression in return context.
+The [closure reference](docs/closures/closures.mtf) owns the accepted source contract. A callback parameter or declared common or payload field supplies a closure literal's signature, including fields of declaration-owned anonymous Custom Types. AST resolves the invocation parameters and lexical captures once and types the single body expression in return context.
 
 Public interfaces, trait conformance, fingerprints and generic materialisation preserve the full receiving signature. This includes invocation parameter names and access modes, zero or one result and any permitted retention destination. Imports rebuild these contracts from stable identities, including nominal types reachable only through the callback. Capture storage and local place IDs stay with their executable.
 
 The compiler verifies non-suspension through the closure body, its callees and implicit child joins. An opaque callback invocation may fail implicitly, trap or use fast arithmetic. The ordinary error boundary handles recoverable failure at the invocation that ran the body. Forming or storing the closure does not execute it.
 
-Borrow analysis checks captures against each other and the other arguments. A plain parameter permits use of the callback for the duration of the call. Each storing or forwarding path for a retained callback must respect its declared owner. Lifetime validation proves each shared referent, including nested references, stays valid while the owner can retain it. A stored field can release its old environment on replacement. An outstanding result borrow keeps its own sources live. Retained callbacks cannot capture an external place exclusively. Graph-copy checking rejects a stored callback even if it has no captures.
+Borrow analysis checks captures against each other and the other arguments. A plain parameter permits use of the callback for the duration of the call. Each storing or forwarding path for a retained callback must respect its declared owner. Lifetime validation proves each shared referent, including nested references, stays valid while the owner can retain it. A stored field can release its old environment on replacement. An outstanding result borrow keeps its own sources live. Retained callbacks cannot capture an external place exclusively. Whole-type copy and equality eligibility reject a possible callback field even when its variant is inactive or the callback has no captures. A pattern capture borrows the actual callable slot, so invocation, call-bounded forwarding and mutable replacement preserve its signature, retention and result-borrow constraints. Guard views remain readonly until selection succeeds. An independently inferred anonymous field cannot infer a signature from a bare closure.
 
 #### Required const execution and deterministic eager folding
 
@@ -973,7 +1005,7 @@ numeric, cast, collection and template semantics retain their established owners
 
 The accepted const access contract lives in `docs/developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf` > `Const execution: generational access validation`. The interpreter preserves real reference relationships, including projected places, shared aggregate children, binding cells and allocation identity. Its attempt-local storage distinguishes live reference handles from immutable value IDs. A checked mutation clock (or equivalent generation facts) tracks successful overlapping writes. Mutable aliases may coexist, while subsequent use of an invalidated immutable reference is a non-catchable source diagnostic. Static type, eligibility and mutation permissions remain authoritative. No runtime HIR, static borrow or lifetime proof, affine transfer, REC or physical planning is required for const bodies. Unexecuted bodies and paths receive normal static checks but no dynamic access verdict.
 
-Nested calls, value blocks, handlers and templates resolve actual storage and preserve reference identity and access witnesses until the surrounding evaluation's required publication boundary. Freeze validated finite data into the existing folded-value owner, preserving exact types, slot order, provenance and internal allocation sharing across fields and result slots. Equal contents do not imply shared allocation identity. The published graph owns its data and contains no live storage, handles, generations or donor-local identities. HIR materialises each shared allocation once per runtime graph and exposes those relationships to ordinary borrow and lifetime validation. Runtime receiving modes determine access to the new allocations.
+Nested calls, value blocks, handlers and templates resolve actual storage and preserve reference identity and access witnesses until the surrounding evaluation's required publication boundary. Freeze validated finite data into the existing folded-value owner, preserving exact types, slot order, provenance and internal allocation sharing across fields and result slots. Equal contents do not imply shared allocation identity. Frozen allocation identities remain distinct from interned equal content and expression IDs. The published graph owns its data and contains no live storage, handles, generations or donor-local identities. HIR materialises each shared allocation once within each independent receiving occurrence and exposes those relationships to ordinary borrow and lifetime validation. Runtime receiving modes determine access to the new allocations.
 
 The interpreter is not a second numeric, type, constant-value or template language. The existing deterministic work and memory policy bounds storage, generation tracking, graph traversal and publication.
 
@@ -1056,6 +1088,8 @@ HIR expressions live in module-owned dense storage addressed by `HirValueId`. St
 
 A place consists of a root local and an ordered projection range. Indexed projections refer to expression IDs rather than owning recursive expressions. One builder appends during construction. IDs/ranges survive vector reallocation and compact conversions reject overflow. Completed HIR freezes to fixed dense ownership before publication.
 
+Custom Type projections distinguish common fields from payload fields of a resolved variant. A pattern binding retains that place and access mode instead of receiving a detached payload rvalue. A computed subject has one shared temporary per attempt. Definition and assignment preserve the distinction between replacing a captured slot and mutating the allocation it references. Hidden nominal origin is a type fact, never a second aggregate expression or place family.
+
 All visitors, remappers, validators, side tables and lowerers consume the same store. Numeric value payloads retain their full width/precision/scale and are not mistaken for expression graph edges. The storage contract creates no persistent-cache, mmap, unsafe-pointer or general allocator framework. `Compiler storage and capacity` owns capacity estimation and lifetime barriers. Summary-dependent private failure rewrites complete before final immutable publication, and published link facts describe the resulting CFG.
 
 #### Lowering boundary
@@ -1065,6 +1099,10 @@ HIR owns explicit control flow, local/place access, lexical regions and terminat
 HIR functions carry `HirFunctionReturnContract::Returns` or `HirFunctionReturnContract::Never`. Never is not encoded as missing results.
 
 Effectful expression work is linearised into ordered statement preludes and temporary locals before its final value is used. Plain binary expressions remain valid for booleans and comparisons. Scalar arithmetic and negation use explicit checked numeric operations. Template strings use explicit append operations. Validation rejects work left in the wrong representation.
+
+Custom Type construction evaluates authored arguments once before populating resolved common and selected payload slots. Guarded patterns lower tag selection, readonly views, guard execution and successful mutable activation as explicit ordered control flow. The false edge retires that attempt's views before the next arm without undoing effects. Repeated statement predicates return to the producer on fallthrough or `continue`, never on `break`, and create fresh capture bindings on each success. Lexical retirement does not kill a loan retained by a derived value.
+
+Whole-value replacement, including `~this = value`, writes through the resolved mutable place only after the replacement value succeeds. HIR exposes the commit and failure paths to access and retained-edge analysis. A failure before commit preserves the existing value while earlier right-hand-side effects keep their ordinary meaning. Frozen constant and default materialisation preserve allocation sharing within each receiving occurrence and independence between occurrences.
 
 Range loops and explicitly stepped collection loops commit their next counter or source index through one `RangeCandidate` statement rather than an ordinary checked arithmetic operation. It carries `current` and `end` in the counter domain, `step` in its own signed type, the static `inclusive` flag and the counter domain. The step sign selects the direction-specific header test, so a wrong-direction range is empty. The candidate guard proves each later successor lies within the bound before the commit, so no out-of-domain successor is materialised. A range loop optionally binds a zero-based `I32` ordinal. Its checked update is emitted only when the header binds the ordinal and the body can reach the step block by falling through or executing `continue`. A collection loop's second binding is the actual `I32` source index rather than a visit ordinal. Operand widening keeps the step at its own width, so signed minima, full-width unsigned distances and both endpoints are compared exactly before any counter update. A dynamic zero step fails through the loop-step failure channel. In a range loop, an in-range no-progress candidate and an `I32` ordinal overflow fail at runtime too, and under `$fast_math` all three trap instead. A stepped collection loop keeps the ordinary zero-step failure under `$fast_math`. A literal zero step stays a compile-time diagnostic in both loop forms.
 
@@ -1212,6 +1250,8 @@ Closed external profiles restrict transfer: WIT value-only and restricted host-v
 
 Fresh rvalues passed to mutable call slots become hidden locals before checking, without becoming legal mutable receivers merely because they were materialised.
 
+Custom Type pattern captures consume HIR's actual common or payload projections. Guard views protect selected storage and tag validity until the guard resolves, with mutable activation confined to success. Proven disjoint siblings remain available, while different field names alone cannot prove disjoint referenced allocations. Live captures block overlapping whole-value replacement until their last potential use. The access and borrow memory references own these contracts, including derived loans that survive a capture binding's scope.
+
 GC-native targets may ignore physical affine-cleanup facts but cannot skip access or lifetime-topology validation. Collector choice preserves these source-law decisions. Exact numeric operations are target-independent; unsupported reachable operations receive target diagnostics rather than different semantic widths.
 
 ## Lifetime-region and escape validation
@@ -1308,6 +1348,8 @@ NeverCall arguments and targets follow ordinary call checks. Never is not reject
 
 Unreachable private functions and statically removed executable branches impose no target requirements. Their authored source still received frontend validation. Target rejection never changes source meaning or hides an invalid inactive branch.
 
+Reachable Custom Type construction, frozen-graph materialisation, projection, equality, copy and mutable pattern aliases require explicit target support. A Wasm target without the required aggregate or mutable-alias lowering rejects that reachable operation here. Unified source semantics add no implicit Wasm capability and never permit a weaker copy or alias representation as a fallback.
+
 An assertion message needing runtime construction requires a target that can execute it faithfully. Otherwise validation reports the authored message location. Default or fully folded values may use static trap lowering where their source-visible work is complete. Lowerers cannot discard reachable evaluation silently.
 
 Reachable site-root strings and browser document-title calls likewise require explicit host policies/capabilities. A backend name alone does not prove a browser host or a meaningful site root.
@@ -1357,7 +1399,7 @@ adapters, `NumericScalar`/`TypeId` projections and `NumberValue` with its
 arbitrary-precision arithmetic. Compiler diagnostic codes, payload construction
 and renderers remain local, while the shared numeric-text reason vocabulary
 sits in `moth-lexical`. The compiler-local call-argument owner continues to
-serve source calls, constructors, directives and named records. The
+serve source calls, unified Custom Type constructors, directives and anonymous value entries. The
 compiler-local declaration-shell owner continues to serve headers and
 body-local declarations. MON uses neither parser.
 
@@ -1367,13 +1409,15 @@ body-local declarations. MON uses neither parser.
 
 The literal reader uses a bounded MON cursor, not AST expression parsing, compiler tokens, TIR or compiler identity tables. It consumes the token-free numeric service described under `Stage 5: HIR and validation` > `Numeric ownership`, while retaining MON-local traversal and escape decoding. Syntax sharing never authorises expression evaluation or widens source-language escapes.
 
-A caller prepares and validates its finite schema/default tree once, then reuses it immutably. Schema eligibility is transitive. Owned decoded values remain valid after the caller releases input, with no public borrowed document view, alias preservation or cyclic value graph. Internal borrowing during a call is permitted.
+A caller prepares and validates its finite schema/default tree once, then reuses it immutably. A Custom Type schema owns common fields, an optional closed variant set and an optional qualifier. It stores common fields once and prepares the common-plus-selected-payload lookup used by decoding, programmatic validation, completion and writing. Schema eligibility includes every possible field. Owned decoded values remain valid after the caller releases input, with no public borrowed document view, alias preservation or cyclic value graph. Internal borrowing during a call is permitted.
 
 MON is schema-directed literal data, not source inference. A prepared schema records concrete receiver contracts, never a stored source semantic profile or `Schema::with_profile` selection. Explicit-width schema variants retain their own range/precision limits. `SchemaType::Integer` names the MON receiver contract, not the removed Moth source `Int`; lossless `Integer` and `Decimal` value data remain owned MON values without source-type aliases. Shared `moth-lexical` materialisation applies the chosen receiver directly, while MON preserves its independent bounded parsing, finite/default checks, negative zero, integer map-key identity, insertion order, duplicate-key behavior and owned output/error contexts.
 
 ### Publication and receiving contracts
 
-Document/value encoders share one writer. Strings encode as quoted data, never trusted raw MON fragments. The accepted codec grammar reads bracketed sequences and keyed maps, with `[=]` for the empty map. The literal syntax identifies the container kind. The prepared schema checks element, key and value types and supplies validated field defaults. The decoder applies a validated default only to an omitted record or choice payload field. A qualifier must match its nominal schema. Wrappers, splices and calls never execute in MON. Optionality alone does not allow omission. Supplied `none` is not replaced and nested records do not deep-merge with defaults.
+Document/value encoders share one writer. Strings encode as quoted data, never trusted raw MON fragments. The accepted codec grammar reads bracketed sequences and keyed maps, with `[=]` for the empty map. The literal syntax identifies the container kind. The prepared schema checks element, key and value types and supplies validated defaults for omitted common or selected payload fields. Selected Custom Type values follow the same total-field parenthesis rule as source construction. A qualifier must match the schema, while an anonymous schema adds no synthetic qualifier. Wrappers, splices and calls never execute in MON. Optionality alone does not allow omission. Supplied `none` is not replaced and nested values do not deep-merge with defaults.
+
+A standalone host field marked required stays required even when every field of its child schema has a default. Only the source compiler's declaration completion derives inline anonymous defaults, then supplies their completed values to a future extraction boundary. MON adds no default-variant selection or source evaluator. The document root remains a field record, distinct from the unified nominal schema. A codec data-record schema and the existing `Value::Record` physical shape remain valid and do not reintroduce a separate Moth source family.
 
 Resource and site-root pieces must have final characters before conversion to MON data. Unresolved anchors fail conversion. The codec exposes no Resource value and never reconstructs dependencies from strings.
 

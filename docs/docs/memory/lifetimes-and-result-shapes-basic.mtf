@@ -25,9 +25,9 @@ When you read or pass an existing value, you get a shared alias:
 
 `view` and `original` point at the same data. No copy happens.
 
-### Values inside collections and structs
+### Values inside collections and Custom Types
 
-Values stored inside collections, maps and structs keep their shared reference
+Values stored inside collections, maps and Custom Types keep their shared reference
 semantics. Inserting a value into a collection doesn't copy it.
 
 [codeblock, $code "moth":

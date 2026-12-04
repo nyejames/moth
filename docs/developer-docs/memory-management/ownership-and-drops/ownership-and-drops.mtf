@@ -193,6 +193,13 @@ Deterministic cleanup is enabled where analysis supports it. Where individual di
 
 Aggregates may contain shared and independently owned children.
 
+Named and anonymous Custom Types use the same contract. Their actual stored
+edges consist of common fields and the active payload. Inactive alternatives
+affect static capabilities such as copy eligibility but create no runtime
+retained edges. Whole-value replacement changes the old and new edge sets at
+one successful semantic commit after its right-hand side completes. A live
+capture or derived reference still needs ordinary access and lifetime proof.
+
 - Insertion follows ordinary borrow/copy/transfer rules.
 - Explicit copy is required for independent duplication.
 - Removal may transfer responsibility out under normal lifetime rules.

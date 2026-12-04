@@ -21,7 +21,7 @@ BLOCKERS: normal serial roadmap position and the prerequisite capabilities below
 NEXT_ACTION: at the roadmap position after the foreign-binding trust foundation, refresh owners and establish evidence
 ```
 
-This position is before the currently listed struct-layout, collector-free memory and mixed-Wasm work. Those later programmes are not prerequisites for this entire plan. Deliver the scalar file-backed path without requiring general mixed-target partitioning, managed Wasm aggregates or a new allocator. Unsupported representation-dependent instances remain explicitly target-gated.
+This position is before the currently listed Custom Type layout, collector-free memory and mixed-Wasm work. Those later programmes are not prerequisites for this entire plan. Deliver the scalar file-backed path without requiring general mixed-target partitioning, managed Wasm aggregates or a new allocator. Unsupported representation-dependent instances remain explicitly target-gated.
 
 At initial activation, remove the deferred heading `## Generics, type-parametric Core bindings and file-backed JS/WAT` and its associated placeholder paragraphs. Transfer its numeric invariants and scope limits into the permanent owners as specified in Phase 0. Preserve adjacent headings, especially `## Optional catch tooling advisory`, and preserve the permanent `Numeric and generic extensions` handoff. Deletion is idempotent if the placeholder has already been consolidated.
 
@@ -72,10 +72,11 @@ Consume these capabilities when they are delivered at activation:
 3. The previously scheduled diagnostic and directive foundations, with their current failure lanes and source syntax.
 4. Never return contracts and their established terminality rules.
 5. Existing external-provider registration, artifact ownership, target validation and supported Wasm scalar execution.
+6. The coordinated parenthesised callable grammar and unified Custom Type definitions, hidden origins, constructor field views, defaults and pattern places. Consume [Custom Type declarations](../../docs/custom-types/custom-type-declarations.mtf), [anonymous types](../../docs/custom-types/anonymous-custom-types.mtf) and [construction](../../docs/custom-types/construction-and-fields.mtf) without restoring separate struct/choice semantic families.
 
 Consume any delivered trusted Core constant evaluator without constructing another evaluator. Adding evaluation of arbitrary Moth, JavaScript or WAT source is outside this plan.
 
-The explicit user-approved changes below supersede old generic declaration syntax, constructor-only inference and the previous exclusion of closed compiler-owned numeric limits. They do not supersede unrelated numeric, memory, result, visibility or source-selection contracts.
+The explicit user-approved changes below supersede old generic declaration syntax, constructor-only inference and the previous exclusion of closed compiler-owned numeric limits when this later work activates. Until then, Custom Types retains the established generic headers and declared-structure constructor inference. The later G11/G12 cutover changes generic introduction and receiving requirements, while preserving the unified nominal model, contextual anonymous construction and hidden-child identity. It does not supersede unrelated numeric, memory, result, visibility or source-selection contracts.
 
 ### 1.2 Global implementation constraints
 
@@ -119,7 +120,7 @@ Every code-bearing slice ends with the repository Slice review. Structured audit
 | G08 | `Item #Type`, `Number = NUMERIC` and `Number #Type = NUMERIC` are valid declaration forms. `Type` without compile-time mode is diagnosed. | Phase 1, D01-D06 |
 | G09 | V1 permits zero or one limit. No trait lists, alternatives, conjunctions, generic copying or generic aliasing. | Phases 1/5, D07-D08, N15 |
 | G10 | A repeated generic name means the same parameter within one signature. Different names mean independent parameters, even with identical limits. Each owning declaration and concrete instantiation is independent. | Phase 2, D15-D20, P07 |
-| G11 | Structs and choices use an explicit ordered list: `Pair of First, Second = ...` or `Maybe of Item = { ...`. | Phases 2/5, N01-N05, N14-N16 |
+| G11 | Custom Types use an explicit ordered list: `Pair of First, Second = (...)` or `Maybe of Item = (: ...)`. | Phases 2/5, N01-N05, N14-N16 |
 | G12 | A generic constructor needs an explicitly applied receiving type. Argument-only generic construction is removed. `of` stays in type positions, not function-call type arguments. | Phase 5, N06-N13 |
 | G13 | WAT annotations reuse JS Moth signature semantics. Imports, runtime capabilities and non-native adapters are explicit and validated. File authorship is not an unrestricted foreign ABI. | Phases 7/8, A01-A14, W01-W22 |
 | G14 | Core algorithms may live in JS/WAT files. Trusted registration connects semantic operations to target implementations without requiring Moth-source wrappers. | Phases 6-9, B07-B14, A14, M16 |
@@ -208,7 +209,7 @@ Within one signature, all occurrences of the same reusable declaration refer to 
 Left #Type
 Right #Type
 
-first |left Left, right Right| -> Left {
+first (left Left, right Right) -> Left {
     return left
 }
 ```
@@ -226,7 +227,7 @@ Functions collect their owner-local parameters from the declared signature, incl
 ```moth
 Item #Type
 
-identity |value Item| -> Item {
+identity (value Item) -> Item {
     return value
 }
 
@@ -241,11 +242,11 @@ text_copy = identity(text)
 ```moth
 Number = NUMERIC
 
-add |left Number, right Number| -> Number, Error! {
+add (left Number, right Number) -> Number, Error! {
     return left + right
 }
 
-greater |left Number, right Number| -> Bool {
+greater (left Number, right Number) -> Bool {
     return left > right
 }
 ```
@@ -258,7 +259,7 @@ Return-only parameters remain possible where an immediate concrete receiving con
 
 Ordinary source traits continue to use their established `This` and method requirements. This plan does not add generic traits, generic trait methods, defaults, associated types, associated constants or blanket conformance.
 
-### 3.5 Generic structs and choices
+### 3.5 Generic Custom Types
 
 Nominal declarations explicitly list previously declared generics in order:
 
@@ -266,10 +267,10 @@ Nominal declarations explicitly list previously declared generics in order:
 First #Type
 Second #Type
 
-Pair of First, Second = |
+Pair of First, Second = (
     first First,
     second Second,
-|
+)
 
 item Pair of I32, String = Pair(42, "hello")
 ```
@@ -277,16 +278,16 @@ item Pair of I32, String = Pair(42, "hello")
 ```moth
 Item #Type
 
-Maybe of Item = {
-    Some |value Item|,
+Maybe of Item = (:
+    Some = (value Item),
     Empty,
-}
+)
 
 present Maybe of String = Maybe::Some("hello")
 absent Maybe of String = Maybe::Empty
 ```
 
-The list creates the nominal declaration's own parameters. Repeated uses in fields or variant payloads refer to those parameters. The list is mandatory whenever generic names occur in the nominal field/payload contract. Its order is stable independently of field or variant ordering.
+The list creates the nominal declaration's own parameters. Repeated uses in common fields, variant payloads and declaration-owned anonymous descendants refer to those parameters. Inline descendants retain the enclosing origin/specialisation and gain no independent generic parameter list. The list is mandatory whenever generic names occur in the nominal field/payload contract. Its order is stable independently of field or variant ordering.
 
 Reject duplicate entries, an entry that is not a reusable generic declaration, a listed parameter unused by the nominal contract and a generic reference missing from the list. A nominal declaration does not acquire generic parameters from method bodies, default expressions or constructor calls.
 
@@ -299,11 +300,11 @@ Aligned receiver methods continue to use the nominal's corresponding parameter c
 ```moth
 Item #Type
 
-Box of Item = |
+Box of Item = (
     value Item,
-|
+)
 
-get |this Box of Item| -> Item {
+get (this Box of Item) -> Item {
     return this.value
 }
 ```
@@ -337,7 +338,7 @@ A concrete typed parameter can supply context to `consume_pair(Pair(...))`. An u
 The following function uses the `First`, `Second` and `Pair` declarations in Section 3.5:
 
 ```moth
-make_pair |first First, second Second| -> Pair of First, Second {
+make_pair (first First, second Second) -> Pair of First, Second {
     result Pair of First, Second = Pair(first, second)
     return result
 }
@@ -451,7 +452,7 @@ Raw literal spelling can receive an active generic numeric parameter at an eligi
 ```moth
 Number = NUMERIC
 
-increment |value Number| -> Number, Error! {
+increment (value Number) -> Number, Error! {
     return value + 1
 }
 ```
@@ -461,7 +462,7 @@ Every NUMERIC member can receive the raw whole literal 1. Addition still follows
 ```moth
 Count = INT_32_PLUS
 
-microseconds |seconds Count| -> Count, Error! {
+microseconds (seconds Count) -> Count, Error! {
     return seconds * 1_000_000
 }
 ```
@@ -658,7 +659,7 @@ An Error! annotation cannot invent a physical error convention. Accept it only w
 Use the same Moth-facing name and signature body in both hosts. For example, a concrete JS implementation can carry:
 
 ```javascript
-/** @moth.sig min_i32 |left I32, right I32| -> I32 */
+/** @moth.sig min_i32 (left I32, right I32) -> I32 */
 export function minI32(left, right) {
     return left < right ? left : right;
 }
@@ -668,7 +669,7 @@ The equivalent WAT authoring form is:
 
 ```wat
 (module
-  ;; @moth.sig min_i32 |left I32, right I32| -> I32
+  ;; @moth.sig min_i32 (left I32, right I32) -> I32
   (func $min_i32 (export "min_i32")
     (param $left i32) (param $right i32) (result i32)
     local.get $left
@@ -779,7 +780,7 @@ The declared Error! slot exists for every specialisation. An unsigned or floatin
 
 Number = NUMERIC
 
-magnitude |value Number| -> Number, Error! {
+magnitude (value Number) -> Number, Error! {
     return abs(value)!
 }
 ```
@@ -848,7 +849,7 @@ Paths beginning with `ast/`, `datatypes/`, `headers/`, `hir/` or `public_interfa
 | Performance | `benchmarks/`, `src/benchmarking/`, instrumentation, xtask scaling/validation and feature-lane metadata |
 | Documentation | Generic/type/trait/cast/numeric references, developer authorities, external-binding/Core Math references, both matrices, cheatsheet, roadmap and index |
 
-Refresh all paths at activation. Extend a moved owner rather than recreating an obsolete module at a familiar old path.
+Refresh all paths at activation. The table records inspected pre-cutover owners. Consume the delivered unified Custom Type declaration, constructor and public-projection owners rather than recreating `struct_instance.rs`, `choice_constructor.rs` or separate nominal families merely to match the historical map.
 
 ### 9.3 New responsibilities, not speculative structures
 
@@ -930,7 +931,7 @@ Package/provider work then builds on that frontend. The complete plan finishes w
 - [ ] Add independent-owner, repeated-name and multi-instantiation tests before changing parameter registration.
 - [ ] Build function parameter lists from declared signature references only. Use stable first-occurrence ordering and preserve ordinary type/return/error/access structure.
 - [ ] Register each owner-local parameter independently of the reusable file-local declaration. Keep the declaration's source link for diagnostics without using it as the substitution identity across functions.
-- [ ] Implement `StructName of GenericNames = ...` and `ChoiceName of GenericNames :: ...` using previously declared generics. Diagnose missing, duplicate, non-generic and unused list entries.
+- [ ] Implement `TypeName of GenericNames = (common_fields : variants)` through the delivered Custom Type declaration owner using previously declared generics. Diagnose missing, duplicate, non-generic and unused list entries.
 - [ ] Preserve explicit positional type application independently of field/variant order. Do not infer nominal list order from body scanning.
 - [ ] Carry limits into public interfaces, canonical generic keys, receiver contracts and imported template materialisation. Exported generic APIs must not export their reusable declaration symbols.
 - [ ] Check private-trait leakage independently from reusable-generic privacy. Preserve ordinary visible evidence and source-private implementation closure.
@@ -981,7 +982,7 @@ Package/provider work then builds on that frontend. The complete plan finishes w
 
 ### Phase 5 - contextual nominal construction and frontend migration gate
 
-**Primary owners:** constructor receiving sites, fields/defaults/choices, ordinary call validation, generic fixtures and documentation examples.
+**Primary owners:** constructor receiving sites, common/payload fields and defaults, ordinary call validation, generic fixtures and documentation examples.
 
 **Produces:** one final generic source surface with required nominal receiving applications and complete migrated frontend coverage.
 
@@ -990,8 +991,8 @@ Package/provider work then builds on that frontend. The complete plan finishes w
 - [ ] Remove the path that selects a generic nominal instance solely from its constructor arguments. Retain shared argument routing, default checking and known-shape completion used by legitimate contexts.
 - [ ] Preserve empty variants and empty containers with explicit types. Keep constructors distinct from aliases and from generic function calls returning concrete instances.
 - [ ] Ensure nested constructors can wait for independently resolved sibling/outer context without using their own argument types as the forbidden fallback.
-- [ ] Migrate old function, struct, choice and receiver syntax through production-generated snippets, test sources, source packages, examples, docs and benchmark generators.
-- [ ] For every removed constructor-inference fixture, retain its other contract assertions with explicit receiving types and add the corresponding intended rejection owner.
+- [ ] Migrate replaced generic function, Custom Type and receiver headers through production-generated snippets, test sources, source packages, examples, docs and benchmark generators.
+- [ ] For every removed constructor-inference fixture, retain its other contract assertions with explicit receiving types and add the corresponding intended rejection owner. Include the nested anonymous-child inference witness: supply the explicit enclosing nominal receiver while preserving contextual hidden-child construction, exact identity and generic specialisation.
 - [ ] Recheck optional/multi-result calls, generic error parameters, cast evidence, public privacy, same-file method conformance and inactive validated bodies.
 - [ ] Run the integrated frontend cutover gate, including the assertion-level ledger and relevant feature lanes. Remove old parser entry points, documentation and transitional metadata.
 
@@ -1277,7 +1278,7 @@ For I03-I07, use a real generic `empty` returning `[Item]` and a real source `pi
 | ID | Case | Required result |
 |---|---|---|
 | N01 | `Pair of First, Second = ...` | Explicit ordered nominal parameter list bound to existing reusable declarations |
-| N02 | `Maybe of Item = { ...` | Equivalent ordered choice parameter contract |
+| N02 | `Maybe of Item = (: ...)` | Ordered parameters on a variant-bearing Custom Type |
 | N03 | Bare `Pair First, Second` or old `Pair type ...` declaration | Reject replaced declaration spelling |
 | N04 | Missing, duplicate, non-generic or unused listed parameter | Precise nominal declaration diagnostic |
 | N05 | Reorder fields while keeping the `of` list unchanged | Stable type-argument interpretation and public parameter identity |
@@ -1393,7 +1394,7 @@ Beyond the named rows, preserve these properties wherever the new paths touch th
 - Inactive generic calls produce no durable executable request, target capability or helper after the correct summary-convergence boundary.
 - Published HIR, borrow/proof tables and link facts remain paired to the same final immutable executable after any rewrite.
 - Generic limits never become constraints directives, runtime Bool tests or source-visible physical target predicates.
-- Map keys, anonymous records, callback slots and fixed capacities retain their independent eligibility rules. Preserve the declared input types, access, result and retention destination when specialising a callback slot. A numeric family does not automatically admit generic map keys or previously forbidden anonymous shapes.
+- Map keys, anonymous custom values, callback slots and fixed capacities retain their independent eligibility rules. Preserve the declared input types, access, result and retention destination when specialising a callback slot. A numeric family does not automatically admit generic map keys or previously forbidden anonymous shapes.
 - Native result-slot arity, Never/terminality, optional handling and same-file trait conformance retain their permanent contracts.
 - Matching source semantics on debug/release and supported targets produces the same accepted types and specified values. Optional optimisation cannot remove a declared error-handling requirement.
 
@@ -1412,7 +1413,7 @@ Publish final-design contracts in their permanent owners during Phase 0 and keep
 | `docs/docs/generics/generic-limits.mtf` | Eight exact-case numeric families, ordinary single trait limit, universal operator/result/literal rules and V1 exclusions |
 | Generic `@entry.moth` and Basic page composition | Present the learning sequence below and link the detailed rules without duplicating a second capability catalogue |
 | `docs/docs/traits/generic-trait-bounds.mtf` and relevant trait pages | Convert source syntax and terminology to reusable generic declarations with one trait limit, preserve explicit conformance and explain that numeric families are compiler-owned limits rather than implementable traits |
-| Struct, choice, function and receiver references | New nominal declaration syntax, applied constructor receivers, signature-derived function parameters, aligned receiver rules and examples for empty/payload-free construction |
+| Custom Type, function and receiver references | Reusable generic headers on the existing unified declarations, applied constructor receivers, signature-derived function parameters and aligned receivers. Preserve hidden-child identity, recursive inline defaults and named pattern access. |
 | `docs/docs/aliases/type-aliases.mtf` | Preserve concrete aliases and explain that reusable generic copying/aliasing is excluded, with no reversal of ordinary alias syntax |
 | Binding and constant references | Separate generic declaration metadata from ordinary runtime or folded values, including the specific `#Type` role and invalid `Type` forms |
 | Numeric, cast and error references | Show generic uses of existing exact semantics without changing D15, generic-cast exclusions or ordinary explicit call-error handling |
@@ -1462,7 +1463,7 @@ Coordinate these existing owners by capability, not by creating links between te
 | Main roadmap | Exact insertion point, activation-only placeholder cleanup and no movement of unrelated entries |
 | Living first-party package programme and Core Math companion | Four delivered parametric consumers, file-backed ownership, uniform abs handling and a separate list of later generic opportunities |
 | Later mixed-Wasm implementation work | Existing scalar WAT/provider path, explicit unsupported managed/error/Dec instances, adapter contract and source/backend identity separation |
-| Later struct-layout and collector-free memory work | Concrete binding access/provenance and memory adapter requirements, without inventing a private Core allocator |
+| Later Custom Type layout and collector-free memory work | Concrete binding access/provenance and memory adapter requirements, without inventing a private Core allocator |
 | Package dependency/manager work | Canonical callable identities, file-private reusable declarations and implementation dependency fingerprints, without making those declarations importable |
 | Moth-native MON integration | Concrete nominal parameter/application changes and unchanged requirement that schemas describe concrete types, not reusable generic metadata |
 | Later constraints and fast-math consumers | Explicit limits are separate from directives and inferred effect summaries, with no change to checked ordinary operations or the uniform public abs error slot |

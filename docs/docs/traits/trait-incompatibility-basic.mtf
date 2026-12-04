@@ -4,11 +4,11 @@ Some trait contracts are mutually exclusive. A type cannot claim both.
 
 [codeblock, $code "moth":
     TEXT must {
-        text |This| -> String
+        text (This) -> String
     }
 
     FALLIBLE_TEXT must {
-        try_text |This| -> String, Error!
+        try_text (This) -> String, Error!
     }
 
     TEXT must not FALLIBLE_TEXT

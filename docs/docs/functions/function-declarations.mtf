@@ -1,11 +1,11 @@
 A source function forms a named top-level declaration.
 
 [codeblock, $code "moth":
-    greet |name String| {
+    greet (name String) {
         io.line([: Hello, [name]])
     }
 
-    double |value I32| -> I32 {
+    double (value I32) -> I32 {
         return value * 2
     }
 ]
@@ -13,22 +13,22 @@ A source function forms a named top-level declaration.
 ### Declaration shape
 
 [codeblock, $code "moth":
-    name |parameters| {
+    name (parameters) {
         body
     }
 
-    name |parameters| -> ReturnType {
+    name (parameters) -> ReturnType {
         body
     }
 
-    name |parameters| -> ! {
+    name (parameters) -> ! {
         body
     }
 ]
 
 - The function name comes first.
-- Parameters are enclosed by `|...|`.
-- `||` declares a function with no parameters.
+- Parameters are enclosed by parentheses.
+- `()` declares a function with no parameters.
 - `->` introduces the return contract: ordinary success and error slots, or
   the whole Never contract `-> !`.
 - Omit the arrow only when the function has no return slots at all.
@@ -39,6 +39,11 @@ A source function forms a named top-level declaration.
 - Function names use `regular_snake_case`.
 
 Scope placement follows @../language-overview/#blocks-and-statements (Blocks and statements).
+
+Ordinary functions, const functions, generic functions and receiver methods
+use the same outer parameter delimiters. Trait requirements and annotated
+foreign signatures do too. Callback signatures and closure literals retain
+pipes. This changes no callable return, error or access contract.
 
 Functions with required success values must return or otherwise terminate on
 every reachable path. Terminality is validated before HIR lowering.
@@ -62,7 +67,7 @@ A const function declares that every call is executed by the compiler and
 never receives a runtime body.
 
 [codeblock, $code "moth":
-    double #|value I32| -> I32 {
+    double #(value I32) -> I32 {
         return value * 2
     }
 
@@ -102,7 +107,7 @@ never receives a runtime body.
 Const functions use Moth's ordinary reference, mutation and explicit-copy rules, but their access checks differ from runtime code. They execute sequentially and can mutate local state. They cannot access external mutable state, perform IO or execute asynchronous work.
 
 [codeblock, $code "moth":
-    calculate #|| -> I32 {
+    calculate #() -> I32 {
         value ~= 10
         reader = value
         first ~= value
@@ -132,11 +137,11 @@ A callable that never returns control normally declares one whole return
 contract:
 
 [codeblock, $code "moth":
-    fatal |message String| -> ! {
+    fatal (message String) -> ! {
         assert(false, message)
     }
 
-    serve || -> ! {
+    serve () -> ! {
         loop true {
             io.line("ready")
         }
@@ -148,19 +153,19 @@ or a reserved keyword. It cannot mix with ordinary return slots:
 
 [codeblock, $code "moth":
     -- Invalid: Never mixed with a success slot
-    bad || -> String, ! {
+    bad () -> String, ! {
     }
 
     -- Invalid: Never mixed with an error slot
-    bad || -> Error!, ! {
+    bad () -> Error!, ! {
     }
 
     -- Invalid: Never followed by another slot
-    bad || -> !, String {
+    bad () -> !, String {
     }
 
     -- Invalid: Never combined with `!` error syntax
-    bad || -> !! {
+    bad () -> !! {
     }
 ]
 
@@ -208,7 +213,7 @@ proof coverage.
 Declaration-site generic parameters appear after the function name.
 
 [codeblock, $code "moth":
-    identity type A |value A| -> A {
+    identity type A (value A) -> A {
         return value
     }
 ]
@@ -218,7 +223,8 @@ Generic inference and bounds are documented by @../generics (Generics).
 ### Function values
 
 Source functions are named declarations. The planned closure design lets a
-caller supply an expression where a parameter or named struct field declares
-a callback. See @../closures/#closures-reference (Closures). Generic function
+caller supply an expression where a parameter or Custom Type field declares
+a callback, including an inline anonymous field's declared slots. See
+@../closures/#closures-reference (Closures). Generic function
 values and higher-order polymorphism remain outside scope. References to named,
 monomorphic, non-capturing functions remain an open design question.

@@ -90,9 +90,15 @@ The build system owns the bootstrap file selection, read and application of fold
 
 Completed config values use the compiler's ordinary constant projection. Applying them does not retain or reconstruct an expression graph. Source-span construction remains live for the later build validations described below, independently of the expression store's lifetime.
 
+Anonymous configuration values use the compiler's unified Custom Type and
+frozen-value owners. Build consumers read completed fields and provenance.
+They consume canonical hidden origins without inferring identity from field
+shape. Config still permits only its bounded compile-time source surface and
+publishes no ordinary module API.
+
 The source identity is registered upfront. Its live span owner survives config application and output-path validation on success and diagnosis, then freezes at the last producer boundary. The compiler/data-layout authorities define that handoff.
 
-Allowed source consists of earlier private helper constants, explicit `$config` bindings, at most one `project` record constant and the active builder's named configuration record. Helpers may use scalar/optional values, anonymous const records, supported folded collections and folded templates.
+Allowed source consists of earlier private helper constants, explicit `$config` bindings, at most one `project` record constant and the active builder's named configuration record. Helpers may use scalar/optional values, anonymous Custom Type constants, supported folded collections and folded templates.
 
 Reject source dependency clauses before path resolution, authored file-value paths, runtime or mutable declarations, functions, named support types, traits/conformances, public exports, standalone output templates, page fragments, module-root directives, nested config sources and inactive-builder settings retained as a holding area.
 
@@ -600,6 +606,14 @@ The accepted static MON builder direction consumes the standalone codec and emit
 
 Each module receives an immutable view of published generated identities/summaries. The compiler returns its completed generated delta atomically with the module result. Build code publishes, stores, places and reuses complete sidecars without mutating base/generated HIR or installing summaries.
 
+Named Custom Type interfaces and exported anonymous constants carry their
+compiler-owned transitive hidden-type closure, completed defaults and frozen
+allocation graphs. Canonical origins include the enclosing specialisation
+where required and survive import, aliasing and re-export. Build aggregation
+remaps owned facts once and never reconstructs those types from syntax, field
+names, donor-local indexes or rendered signatures. Ordinary private named-type
+and project-provenance restrictions still apply.
+
 The compiler completes native success/error channels, private failure rewrites and their final link-fact refresh before handing over the result. The compiler publishes callback signatures and retention destinations using stable identities. Linking consumes the compiler's dependencies for reachable closure bodies. Module-local expression IDs, binding identities and capture storage never become build-level or cross-module keys. Frozen generic syntax/context remains compiler-owned and can support later materialisation after an earlier validation body's expression storage has been released.
 
 Nested requests converge within the compiler transaction. They create no extra source jobs or wave edges. Cross-package instances belong to the consuming boundary and retain concrete canonical numeric types, evidence and applicable ABI/language compatibility. Active-request selection, semantic deduplication and diagnosed transaction rollback follow the compiler authority, not a build-side post-filter.
@@ -742,6 +756,12 @@ Partition rules:
 - Partitioning is independent of development/release mode and leaves canonical HIR shared.
 
 Source cannot inspect partition, target, OS or architecture. Unsupported numeric or aggregate runtime features are rejected through target contracts rather than silently weakened or assigned different semantic widths.
+
+Custom Type common fields, active payloads, hidden identities, frozen graph
+materialisation and mutable pattern aliases keep one semantic contract across
+the partition. A selected Wasm path requires the corresponding aggregate and
+alias capabilities. Source unification alone supplies none of that lowering.
+The compiler owns target rejection and the validated physical field mapping.
 
 ### Physical variants
 
@@ -933,6 +953,13 @@ URL maps and site-root policies follow the same physical/output separation. Reso
 Persisted modules, packages and generated artefacts preserve the same semantic boundaries. Reuse requires compatible compiler artefact/language versions, stable project/package identity, source/config fingerprints containing their exact typed facts, dependency interface fingerprints, used Core/Builder capabilities, frontend feature selection, relevant ABI/layout policy and generated request identity where applicable.
 
 A grammar cutover changes language compatibility. Changes to an exported typed wrapper or constructor default change the public semantic fingerprint used by consumers.
+
+The Custom Types cutover also changes compatible semantic and MON schema
+representations. Existing fingerprint owners include canonical hidden origins,
+ordered common and payload fields, defaults, callback contracts and frozen
+graph sharing where observable. Reuse cannot equate separately declared types
+or distinct equal allocations by shape. This creates no additional cache key
+family or compatibility migration path.
 
 Persisted physical variants also require the complete validated physical identity, including memory-plan and applicable URL-map/site-root fingerprints. Process-local IDs and absolute paths are not compatibility keys. Canonical identities and self-contained or remappable lookup data preserve meaning across processes.
 

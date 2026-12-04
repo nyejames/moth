@@ -19,9 +19,49 @@ A full match checks one value against a sequence of patterns.
 
 A new `case` starts an arm even if its colon is missing. The diagnostic belongs at that arm header. A line beginning with `is` can instead continue a comparison in the preceding statement. A colon inside a nested template belongs to the template. See @../language-overview/#blocks-and-statements (Blocks and statements).
 
+### Captures and guards
+
+Each arm tests its pattern before establishing read-only capture views. Its
+guard then runs. A successful guard activates any requested mutable captures
+for the body. A false guard discards that arm's views and continues to the next
+arm. Without a guard, the successful pattern activates the requested access
+before the body runs.
+
+[codeblock, $code "moth":
+    if connection is {
+        case Connected |~session_id| if should_refresh(~connection.retries):
+            ~session_id = 42
+        case Connected: io.line("already current")
+        case Disconnected: io.line("offline")
+    }
+]
+
+Here `retries` is an uncaptured common field and `should_refresh` takes an
+ordinary mutable parameter. A guard can mutate independent storage or fields
+when ordinary access analysis proves disjointness. It cannot mutate a captured
+field, replace the matched subject or invalidate the selected projections.
+Different field names alone do not prove that referenced child allocations are
+disjoint. A tag test does not take a blanket whole-object loan.
+
+Side effects of a false guard persist and later arms observe the committed
+state. A failing guard follows the ordinary error or control-flow contract.
+Failure does not mean `false`.
+
+Required const execution uses the same resolved fields and selected tag. Its
+generational access checks validate the selected projections after the guard
+on either result edge. An invalidating write cannot silently retarget a
+capture, even when the guard returns false. Runtime static exclusivity does
+not replace this executed const check.
+
+These phases also govern single-pattern statement and value predicates,
+option captures, repeated predicate loops and conditional template heads.
+Each host keeps its expression, constness, rendering and effect restrictions.
+Full multiarm matches remain ordinary code. See @#patterns-and-exhaustiveness
+(Patterns and exhaustiveness) for capture syntax and coverage.
+
 ### Default arm
 
-`else:` is the only catch-all arm.
+`else:` handles any remaining values without another pattern.
 
 [codeblock, $code "moth":
     if value is {
@@ -56,8 +96,10 @@ At least one selected path must produce values.
 
 ### Single-predicate value match
 
-A closed receiver can also use one option-present capture or one choice-variant
-predicate. Both forms require a bare `else`. The inline form keeps both results on one line. The block form encloses both branches in one brace pair.
+A closed receiver can also use one option-present, variant or common-field
+predicate. Each requires a bare `else`, including an irrefutable common-field
+pattern. The inline form keeps both results on one line. The block form
+encloses both branches in one brace pair.
 
 [codeblock, $code "moth":
     label = if maybe_name is |name| then name else "guest"

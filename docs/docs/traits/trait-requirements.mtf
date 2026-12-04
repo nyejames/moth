@@ -4,18 +4,19 @@ Trait requirements describe the method shapes a conforming type must provide. Th
 
 [codeblock, $code "moth":
     RESETTABLE must {
-        reset |~This|
+        reset (~This)
     }
 
     COMPARABLE_WITH_SELF must {
-        same |This, other This| -> Bool
-        clone_value |This| -> This
+        same (This, other This) -> Bool
+        clone_value (This) -> This
     }
 ]
 
 ### Exact trait requirement contract
 
 - Requirement receivers use `This` or `~This`.
+- Parentheses enclose the requirement's parameters. A declared callback parameter retains its own pipe signature.
 - Lowercase `this` is source-method syntax and invalid in a requirement.
 - Bare `This` and `~This` are valid only as the first receiver parameter.
 - `This` is a shared receiver.
@@ -37,8 +38,8 @@ A trait can contain several method requirements. Write each signature on its own
 
 [codeblock, $code "moth":
     NAMED must {
-        name |This| -> String
-        id |This| -> I32
+        name (This) -> String
+        id (This) -> I32
     }
 ]
 
@@ -46,7 +47,7 @@ A trait can contain several method requirements. Write each signature on its own
 
 [codeblock, $code "moth":
     SAME must {
-        equals |This, other This| -> Bool
+        equals (This, other This) -> Bool
     }
 ]
 

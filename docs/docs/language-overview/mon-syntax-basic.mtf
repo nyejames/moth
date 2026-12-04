@@ -1,10 +1,10 @@
-Moth uses constructor syntax for struct and choice arguments and for the named entries of an anonymous record. Pipes enclose a declaration's fields. Parentheses supply constructor arguments or group an expression.
+Moth uses parentheses for Custom Type declarations and for supplied values. `Size = (...)` declares fields. `Size(...)` supplies constructor arguments. `(width = 1280)` constructs an anonymous custom value, while `(value)` groups one expression.
 
 [codeblock, $code "moth":
-    Size = |
+    Size = (
         width I32,
         height I32,
-    |
+    )
 
     size = Size(width = 1280, height = 720)
 
@@ -14,14 +14,14 @@ Moth uses constructor syntax for struct and choice arguments and for the named e
     )
 ]
 
-Every anonymous field has a name and a value. Records can nest directly.
+Every supplied anonymous field has a name and a value. Anonymous custom types can nest directly.
 `#=` requires all their values to be known during compilation.
 
-`(value)` groups an expression. `(name = value)` constructs a one-field record.
+`(value)` groups an expression. `(name = value)` constructs a one-field anonymous custom value.
 Commas separate entries, and a final comma is optional. Moth has no tuple values.
 The label and `=` share one logical line. The value may start on the next line.
 
-Named types still need their constructors. An anonymous record with matching
+Named types still need their constructors. An anonymous custom value with matching
 fields does not become a `Size`.
 
 Moth Object Notation (MON) uses the same named entries for literal data.

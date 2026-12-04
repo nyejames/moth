@@ -2,7 +2,7 @@ String and sequence constructions support `if` and `loop` as final head
 suffixes. The receiver checks each selected contribution.
 
 [codeblock, $code "moth":
-    greet |names [String]| -> [String] {
+    greet (names [String]) -> [String] {
         return [loop names |name|:
             [: Hello, [name]!]
         ]
@@ -28,9 +28,7 @@ the control-flow suffix.
 
 ### Template `if`
 
-A template `if` conditionally includes one body. Its selector is either a `Bool`
-condition or an option-present capture. The captured value is scoped to the
-body.
+A template `if` conditionally includes one body. Its selector is a `Bool` condition or one pattern predicate. Custom Type variants, common-only field selection and option presence use the same selective capture resolver as ordinary predicates. Captures are scoped to the selected body. Mutable captures require an eligible existing mutable place and retain ordinary access and effect restrictions. A computed subject permits shared captures only.
 
 [codeblock, $code "moth":
     [if show:
@@ -42,8 +40,7 @@ body.
     ]
 ]
 
-Runtime templates evaluate only the selected body. A false condition or absent
-option produces structural no-output. Template control flow has no `else` or
+Runtime templates evaluate only the selected body. A false condition or non-matching pattern produces structural no-output. Template control flow has no `else` or
 `else if` form, and template loops have no `break` or `continue` controls.
 
 `$supplied` is not a runtime condition. It tests routed slot presence during
@@ -67,7 +64,7 @@ replacement.
 
 ### Template loops
 
-Template loops repeat their body using the ordinary loop-header families:
+Template loops repeat their body using the established template loop-header families. Repeated option or Custom Type producer predicates are statement-loop forms and do not acquire a bracket-loop form through this change:
 
 - conditional loops
 - collection loops

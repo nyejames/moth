@@ -1,0 +1,40 @@
+# Custom Types reference
+
+A Custom Type has one nominal identity, ordered common fields and an optional
+closed set of variants. Named and anonymous values share its construction,
+default, access, equality and copy rules. Compile-time evaluation does not
+create a separate source type family.
+
+## Canonical references
+
+- `custom-type-declarations.mtf` owns the declaration grammar, names and named identity.
+- `construction-and-fields.mtf` owns constructor arguments, defaults and common-field access.
+- `anonymous-custom-types.mtf` owns hidden identity, contextual literals and permitted boundaries.
+- `variants.mtf` owns variant declarations, selection and constructor shape.
+- `payload-patterns.mtf` owns selective field captures and their access to Custom Type storage.
+- `equality.mtf` owns whole-type equality eligibility and its relationship to explicit copy.
+- `receiver-methods.mtf` owns same-file method attachment, lookup and visibility.
+- `mutable-receivers.mtf` owns mutable receiver calls and whole-value replacement.
+- `docs/docs/constants/constant-custom-values.mtf` owns compile-time Custom Type values, runtime materialisation and public constants.
+
+Each topic has a paired `-basic.mtf` teaching page. The unsuffixed files own
+the full contract. `@entry.moth` composes the website and does not import
+this routing file.
+
+## Related owners
+
+- `docs/docs/branching/pattern-matching.mtf` and `patterns-and-exhaustiveness.mtf` own general matching, guard order and coverage.
+- `docs/docs/generics/` owns generic declarations, inference and concrete instances.
+- `docs/docs/functions/` owns callable signatures, argument routing and result rules.
+- `docs/docs/closures/closures.mtf` owns declared callback slots and contextual closures.
+- `docs/docs/memory/` explains reference, copy, borrow and lifetime rules.
+- `docs/developer-docs/memory-management/` owns the formal memory model.
+- `docs/docs/mon/mon-format.mtf` owns literal-data decoding and encoding.
+- `docs/docs/design-scope/` owns accepted deferred work and excluded language boundaries.
+
+## Status
+
+These references describe the accepted Custom Types contract and final source
+grammar. The coordinated compiler cutover is pending. Current executable
+support and backend limits remain in `docs/docs/progress/@entry.moth`.
+Rendering a quoted example does not establish compiler support.

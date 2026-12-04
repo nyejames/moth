@@ -151,7 +151,7 @@ These examples show why decimal operations round at their own result scale:
 - `Byte` supports equality and unsigned ordering with another `Byte`.
 - `Char` supports equality and ordering. `Bool` supports equality only.
 - `String` supports `is` and `is not`, not ordering.
-- Choices and options have additional equality rules in their own references.
+- Custom Types and options have additional equality rules in their own references.
 
 `+` adds numbers only. Use templates for string concatenation and
 interpolation. See @../language-overview/#strings-and-characters (Strings and

@@ -239,6 +239,21 @@ Inferred transfer is optional. When safe transfer is not proven on every relevan
 
 Interior projections remain rooted in their containing allocation family. Returning, storing, or escaping a projection retains that family. At a proven final use, analysis may transfer the containing allocation family. A child is independently releasable only when it was already established as a separately owned allocation before the escape.
 
+Custom Type common and selected-payload captures follow this rule equally for
+named and hidden types. Binding a hidden child locally changes neither its
+nominal identity nor its allocation family. A permitted retained reference
+derived from a capture can remain live after the capture's lexical binding
+ends. Repeated predicate-loop attempts cannot erase that obligation by reusing
+a static local ID.
+
+Whole-value replacement removes old stored edges and installs the replacement's
+edges at its successful semantic commit. It needs the ordinary borrow proof
+that no live selected projection is invalidated. Failure before commit keeps
+the old topology, with earlier right-hand-side effects accounted for normally.
+Fresh runtime materialisation of a frozen constant or default creates ordinary
+allocation families under the receiving lifetime. Hidden type identity and
+compile-time origin grant no lifetime exemption.
+
 A projection does not silently become an independent allocation or independent copy. Returning, storing or escaping a field or element alias retains the base family under the stored-edge rule.
 
 Field-sensitive allocation splitting may prove that a projected field is an independent allocation family with its own lifetime owner, after which strategy selection reruns for the new families. It applies only when the compiler establishes separate child ownership before the alias escapes. It is not retroactive interior projection detachment.

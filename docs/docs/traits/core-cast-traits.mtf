@@ -6,16 +6,16 @@ fallible trait when the conversion can reject a value.
 
 Suppose a configuration file supplies a port as text. You can always keep
 its original spelling, but reading a port number requires a valid `U16`.
-Define both methods in the same file as the struct.
+Define both methods in the same file as the type.
 
 [codeblock, $code "moth":
-    PortSetting = | text String |
+    PortSetting = (text String)
 
-    to_string |this PortSetting| -> String {
+    to_string (this PortSetting) -> String {
         return this.text
     }
 
-    try_to_u16 |this PortSetting| -> U16, Error! {
+    try_to_u16 (this PortSetting) -> U16, Error! {
         return cast this.text
     }
 
@@ -60,8 +60,8 @@ declaration or a generic bound. They can't serve as values and you can't
 redeclare, import, export, alias or shadow them. A matching method needs
 an explicit conformance declaration before `cast` can select it.
 
-A same-file struct or choice can declare conformance. A generic struct or
-choice can do so for its whole constructor when the method's type
+A same-file named Custom Type can declare conformance. A generic Custom Type
+can do so for its whole constructor when the method's type
 parameters match the declaration. See @#conformance (Conformance).
 
 An infallible method must handle any operation that could let failure

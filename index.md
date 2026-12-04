@@ -18,6 +18,9 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [VERSION](VERSION) and [release tooling](xtask/src/release.rs): one pinned Moth ObVer identity, prerelease policy and Git tag validation/publication.
 - [validate/bench/docs workflow](justfile)
 - [contributor workflow and validation commands](CONTRIBUTING.md)
+- [Custom Types language route](docs/docs/custom-types/@entry.moth) and [focused reference index](docs/docs/custom-types/overview.mtf): named and anonymous nominal types, common fields, variants, construction, patterns, equality and receiver methods. This replaces the separate Structs and Choices routes.
+- [Constant Custom Type values](docs/docs/constants/constant-custom-values.mtf): evaluation, graph-preserving materialisation and exported anonymous constants.
+- [Accepted language routing index](docs/developer-docs/language/overview.mtf) and [roadmap](docs/roadmap/roadmap.md): permanent semantic owners and sequenced implementation work.
 
 ## Lappet runtime and package infrastructure
 

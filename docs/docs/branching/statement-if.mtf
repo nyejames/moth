@@ -74,3 +74,23 @@ It can also test for absence:
 ]
 
 Without `else`, the unmatched case does nothing.
+
+### Custom Type statement capture
+
+A single pattern can select a variant and its fields, or capture common
+fields without testing a tag:
+
+[codeblock, $code "moth":
+    if response is Complete |body| {
+        io.line(body)
+    }
+
+    if position is |x, y| {
+        io.line([: [x], [y]])
+    }
+]
+
+The subject is evaluated once. The first body runs only for `Complete`. The
+common-field predicate is irrefutable for the exact Custom Type. Capture
+names, access and guards follow @#patterns-and-exhaustiveness
+(Patterns and exhaustiveness) and @#pattern-matching (Pattern matching).

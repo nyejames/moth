@@ -82,7 +82,7 @@ A resource file value is a normal `String`, so ordinary string rules apply.
 [codeblock, $code "moth":
     logo = @assets/logo.svg
 
-    logo_for |name String| -> String {
+    logo_for (name String) -> String {
         if name is "main" {
             return @assets/main.svg
         else

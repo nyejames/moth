@@ -1,0 +1,156 @@
+Match a Custom Type to select a variant and borrow the fields you need.
+Captures name declared common or payload fields, in any order.
+
+[codeblock, $code "moth":
+    Request = (
+        url String,
+    :
+        Pending,
+        Complete = (response String),
+        Failed = (reason String, code I32 = 0),
+    )
+
+    request = Request::Failed("/status", "offline", 503)
+
+    if request is {
+        case Complete |response, url|:
+            io.line([url, ": ", response])
+        case Failed |code, reason as message|:
+            io.line([: [code]: [message]])
+        case Pending:
+            io.line("pending")
+    }
+]
+
+`Failed` captures `code` before `reason` even though their declarations
+have the opposite order. It omits `url`. `Complete` combines a payload
+field with a common field. Bare `Pending` tests the tag without capturing
+any fields.
+
+### Selecting fields
+
+`field as local_name` gives a captured field another local name.
+`~field` requests mutable access and can combine with a rename as
+`~field as local_name`.
+
+Every selected field must exist in the common fields or selected variant.
+A source field can appear once and each local name must be unique.
+Ordinary no-shadowing rules apply. Captures are not positional and
+`field = local_name` is not pattern syntax.
+
+Qualified patterns such as `Request::Failed |reason|` check the qualifier
+against the subject's exact nominal type. Keep the qualified header together,
+without whitespace, line breaks or comments around `::`. Anonymous subjects
+use contextual variant names and acquire no source qualifier.
+
+### Common-only patterns
+
+Omit a variant name to select only common fields:
+
+[codeblock, $code "moth":
+    if request is |url| {
+        io.line(url)
+    }
+]
+
+This pattern is irrefutable for the exact Custom Type. It works both with
+and without variants, but exposes no payload fields.
+
+[codeblock, $code "moth":
+    Position = (x I32, y I32)
+    position = Position(10, 20)
+
+    if position is |y, x| {
+        io.line([: [x], [y]])
+    }
+]
+
+Omit fields you do not need. There is no `_` payload placeholder or empty
+capture pattern as another wildcard. A bare variant tests its tag and
+`else:` remains the full-match fallback.
+
+### Shared and mutable captures
+
+An unmarked capture is a shared alias or observation of the selected storage.
+It does not copy the field. A mutable capture writes through to an eligible
+mutable place:
+
+[codeblock, $code "moth":
+    request ~= Request::Failed("/status", "offline", 0)
+
+    if request is Failed |~code| {
+        ~code = 503
+    }
+]
+
+The write changes the request's payload. An immutable subject or computed
+temporary cannot grant this authority. A computed subject can still support
+shared captures after being evaluated once. A compiler-created temporary does
+not make a source expression mutable.
+
+Replacing a captured field slot and mutating a referenced child remain
+different operations. A mutable root cannot make a readonly child allocation
+writable. Captures keep ordinary borrow and lifetime obligations, including
+when a permitted derived reference outlives its local binding.
+
+### Guards and replacement
+
+A guard sees readonly capture views. Requested mutable captures become active
+only when that guard succeeds. A guard can mutate independently proven
+disjoint storage, including an uncaptured common field. It cannot mutate a
+captured field, change the selected tag or invalidate a selected projection.
+Different field names alone do not prove that referenced child storage is
+disjoint.
+
+The general ordered guard contract, false-guard effects and const access
+checks belong to @../branching/#pattern-matching (Pattern matching).
+Coverage belongs to
+@../branching/#patterns-and-exhaustiveness (Patterns and exhaustiveness).
+
+A live capture prevents an overlapping replacement of its subject or selected
+payload. Ordinary last-potential-use rules can allow replacement after the
+capture's final use. See @#mutable-receivers (Mutable receivers).
+
+### Other pattern hosts
+
+The same field selection works in single-predicate conditionals, repeated
+predicate loops and conditional template heads:
+
+[codeblock, $code "moth":
+    message = if request is Failed |reason| then reason else "ok"
+
+    loop next_event() is Message |text| {
+        io.line(text)
+    }
+
+    [if request is Complete |response|:
+        [response]
+    ]
+]
+
+Each host keeps its existing expression, effect, constness and control-flow
+rules. See @../loops/#conditional-loops (Conditional loops) and
+@../templates/#template-control-flow (Template control flow).
+Full multiarm matches belong in ordinary code.
+
+The subject's known type selects a pipe pattern's meaning. For an option,
+`|name|` binds the present inner value. For a Custom Type, it selects a
+common field named `name`. Option capture does not recursively destructure
+that inner value. See @../errors/#options (Options).
+
+### Payload access and boundaries
+
+Payload fields are available through a successful pattern capture.
+Direct `request.reason` access remains invalid, even after a constructor
+or preceding condition identifies `Failed`. Fields repeated across every
+variant become common only when declared before the colon.
+
+Nested patterns, recursive nested coverage, destructuring assignment and
+pattern parameters are outside V1. A nested value can be captured and matched
+in a separate statement.
+
+When callback fields are delivered, a capture borrows a callable slot.
+Invocation, call-bounded forwarding and mutable replacement retain the
+@../closures/ (closure contract). They do not create a first-class function
+value or relax retention, captured lifetime, borrowed result or suspension
+restrictions.

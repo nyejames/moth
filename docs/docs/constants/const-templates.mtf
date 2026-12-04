@@ -118,9 +118,11 @@ Named contributions keep their structural resources live, including on a page wi
 ]
 
 A const template `if` conditionally includes one body when its `Bool` condition
-is true. It can also test an option with `is |name|`, making the captured value
-available only inside the selected body. A false condition or absent option
-produces structural no-output. Template `if` has no `else` or `else if` form.
+is true. It can also use an option-present or Custom Type pattern, making its
+captures available only inside the selected body. A false condition or
+non-matching pattern produces structural no-output. Template `if` has no
+`else` or `else if` form. The shared pattern contract belongs to
+@../branching/#patterns-and-exhaustiveness (Patterns and exhaustiveness).
 
 The selector and body must be compile-time evaluable even when the body is not
 selected. A runtime expression in an inactive body is rejected. Only a selected

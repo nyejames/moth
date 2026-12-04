@@ -1,9 +1,9 @@
-A function declares **parameters** between pipes. At the call site, you supply
+A function declares **parameters** in parentheses. At the call site, you supply
 **arguments** in parentheses. Positional arguments fill parameters from left
 to right. A named argument identifies its parameter by name.
 
 [codeblock, $code "moth":
-    describe |subject String, prefix String = "item"| -> String {
+    describe (subject String, prefix String = "item") -> String {
         return [prefix, ": ", subject]
     }
 
@@ -13,12 +13,12 @@ to right. A named argument identifies its parameter by name.
 
 The first call uses the default prefix and returns `"item: apple"`. The second
 overrides it and returns `"fruit: apple"`. Put positional arguments before
-named arguments. Struct and choice constructors use the same argument order.
+named arguments. Custom Type constructors use the same argument order.
 
 ### Grant mutable access at the call
 
 [codeblock, $code "moth":
-    increment |value ~I32| {
+    increment (value ~I32) {
         ~value += 1
     }
 

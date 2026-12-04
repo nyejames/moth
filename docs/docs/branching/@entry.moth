@@ -26,9 +26,11 @@ listed = sync_navigation(sidebar_id)!
     # Branching
 
     Use statement `if` for a Boolean decision. Use a full match when one value
-    can take distinct literal, range, option or choice forms.
+    can take distinct literal, range, option or Custom Type forms.
 
-    A full match runs the first arm whose pattern and guard succeed. A final `else:` catches the cases that remain. An exhaustive choice or option match can cover every case explicitly.
+    A full match runs the first arm whose pattern and guard succeed. A final
+    `else:` catches the cases that remain. Unguarded patterns can instead cover
+    every variant, both option shapes or the common fields of an exact Custom Type.
 
     A third form, `if {`, selects a ready channel operation. See @../async (Channels and readiness) for its guards and fallback.
 ]

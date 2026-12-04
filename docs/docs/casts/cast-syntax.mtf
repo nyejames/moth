@@ -49,7 +49,7 @@ The cast target must come from its immediate concrete receiver, such as:
 - an annotated declaration or assignment
 - an explicit return slot
 - a concrete function parameter
-- a struct or choice field
+- a named Custom Type field
 - a default value
 - a typed collection or map entry
 - a compiler-owned typed assertion argument

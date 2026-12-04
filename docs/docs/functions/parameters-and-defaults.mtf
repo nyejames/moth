@@ -1,20 +1,22 @@
 A function signature gives each value parameter a name and an exact type.
 
 [codeblock, $code "moth":
-    describe |prefix String, subject String| -> String {
+    describe (prefix String, subject String) -> String {
         return [prefix, ": ", subject]
     }
 ]
 
-### Parameter brackets and callbacks
+### Parameters and contextual pipes
 
-A signature declares the names and types of its parameters between `|` marks. A loop, option test or `catch` already knows what type of value it supplies, so its parameter brackets only need local names.
+A named function declares parameter names and types in parentheses. A callback
+slot declares its own typed signature between pipes. Loops, pattern captures
+and `catch` also keep pipes for their contextual bindings.
 
 The planned closure design lets a function declare a callback parameter such
 as `format_label |text String| -> String`. The callback has its own parameter
 list inside the function's signature. A caller can supply a closure such as
 `|caption| => caption` to that slot. See @../closures/#closures-reference (Closures)
-for capture, invocation and storage in a named struct field.
+for capture, invocation and storage in a declared Custom Type field.
 
 ### Parameter forms
 
@@ -38,7 +40,7 @@ remains valid. Only directive syntax rejects an authored empty `()`.
 A default belongs to the declaration.
 
 [codeblock, $code "moth":
-    describe |prefix String = "item", subject String| -> String {
+    describe (prefix String = "item", subject String) -> String {
         return [prefix, ": ", subject]
     }
 ]
@@ -56,14 +58,15 @@ the call needs to reach a later parameter.
 
 ### Default value constraints
 
-A parameter default must be a compile-time value.
+A parameter default must be a compile-time value in the declaring environment.
+It is checked even when every call supplies that parameter.
 
 Accepted:
 
 [codeblock, $code "moth":
     DEFAULT_PREFIX #= "item"
 
-    describe |prefix String = DEFAULT_PREFIX, subject String| -> String {
+    describe (prefix String = DEFAULT_PREFIX, subject String) -> String {
         return [prefix, ": ", subject]
     }
 ]
@@ -74,16 +77,21 @@ Rejected:
 - runtime function calls
 - references to other parameters
 
-Struct fields and choice payload fields can also declare typed, compile-time defaults. An omitted field uses its declared default. Supplying `none` to an optional field keeps the absence.
+Custom Type fields can also declare compile-time defaults. Inline anonymous
+field declarations can derive a default from their children's defaults.
+@../custom-types/#construction-and-fields (Construction and fields) owns those
+rules, including required optional fields and the absence of default variant
+selection.
 
-Supplied values use
-@../language-overview/#mon-syntax (Constructor syntax). An anonymous const record requires
-an initializer for every field and declares no constructable type. Its entries
-are values, not parameters or defaults. See @../constants/#const-records (Const records).
-
-A default may contain nested value construction. It cannot declare a nested
-type or make an anonymous record compatible with a named parameter type.
+Anonymous literal entries supply values, while an inline anonymous field
+declaration supplies a hidden nominal type. A value default can contain nested
+construction but does not declare a type or convert a same-shaped value to a
+named parameter type. See @../custom-types/#anonymous-custom-types
+(Anonymous custom types).
 
 ### MON data boundary
 
-A MON schema applies a validated default only to an omitted struct or choice payload field. A supplied `none` stays absent. A supplied nested record uses its own field rules. See @../mon/#mon-format (MON format) and @../errors/#options (Options).
+A MON schema applies a validated default only to an omitted field. A supplied
+`none` stays absent and a supplied nested value uses its own field rules.
+The codec does not derive inline source defaults. See @../mon/#mon-format
+(MON format) and @../errors/#options (Options).

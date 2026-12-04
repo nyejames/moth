@@ -12,13 +12,11 @@ language design. Implementation may be absent, partial or target-limited. A
 deferred feature may appear in the progress matrix and may have a structured
 deferred-feature diagnostic. A roadmap plan owns sequencing, not semantics.
 
-- local runtime anonymous records with recursive composition and hidden nominal identity
-- @../closures/ (constrained closures) at callback parameters and named struct fields
+- @../custom-types (Custom Types), including common fields, variants, declared anonymous children and unified compile-time/runtime values
+- @../closures/ (constrained closures) at callback parameters and declared Custom Type fields
 - declared regions (`name { ... }` / `into name`)
 - mandatory lifetime-region and escape validation
-- choice payload field access without pattern matching
-- nested choice payload patterns
-- recursive choice types
+- nested patterns and recursive Custom Types as separate later work, outside Custom Types V1
 - generic external package functions and types
 - package manager, versions and lockfiles
 - broader standard trait taxonomy
@@ -61,10 +59,14 @@ compiler warning.
 ### Constructor syntax and MON data
 
 @../language-overview/#mon-syntax (Constructor syntax) describes the shared parenthesised
-notation. @../constants/#const-records (Const records) and
-@../structs/#anonymous-records (Runtime anonymous records) own the distinct
-compile-time and runtime contracts. Nominal construction stays explicit, and
-anonymous type declarations, structural conversion and tuples are not added.
+notation. @../custom-types (Custom Types) owns one nominal compound type model
+for named and anonymous values. `#` selects compile-time evaluation or binding,
+not a separate aggregate type family. @../constants/#constant-custom-values
+(Constant custom values) owns eligible runtime materialisation of those values.
+
+Inline anonymous field declarations and contextual construction are accepted.
+They preserve nominal identity and do not introduce structural conversion,
+general anonymous type expressions or tuple values.
 
 Moth constructor arguments can contain expressions. MON uses the literal-data forms of those constructors. The reader gets field types and defaults from a schema.
 
@@ -72,12 +74,13 @@ The standalone Rust `moth-mon` codec is implemented, with the same API and Rust
 types available through the supported `moth::mon` convenience re-export.
 See @../progress (Progress) for current support. Moth-native `$mon`, automatic
 schema extraction, source/runtime operations and the static project builder
-remain deferred separately. Source `["[=]"]` empty maps, Unicode escapes and
-contextual `::Variant` construction also remain undelivered. The Rust codec accepts the serialisable subset of values described by its schema. Engine and application schemas remain separate from
+remain deferred separately. Source parity and target support belong to the
+progress matrix. The Rust codec accepts the serialisable subset of values
+described by its schema. Engine and application schemas remain separate from
 the format contract.
 
 Accepted late Moth integration covers compiler-owned `$mon` convenience,
-automatic schemas from ordinary Moth types, checked anonymous-record
+automatic schemas from ordinary Moth types, checked anonymous-value
 generation, explicit source encode/decode operations and the static `.mon`
 asset builder, consuming the standalone `moth-mon` codec, shared
 `moth-lexical` identifier/reservation and numeric policies, and shared constructor
@@ -86,6 +89,38 @@ construction and loading, public borrowed views, streaming, binary formats,
 graph identity preservation, automatic migrations, custom serialisation
 traits, field-transformation frameworks and byte-canonical output remain
 outside v1 and are added only for a concrete accepted use case.
+
+### Custom Types V1 boundaries
+
+The accepted Custom Types contract keeps one ordered common-field list and at
+most one non-empty variant set. Variants are representations of the containing
+type, not subtypes or independent method and generic owners. Payload fields
+require a successful pattern capture. Common fields alone have ordinary direct
+dot access.
+
+V1 leaves these surfaces outside its implementation scope:
+
+- multiple independent variant sets and variants nested directly in a payload field list
+- per-variant methods or generic parameters and methods attached directly to anonymous types
+- general nested patterns, recursive coverage, destructuring assignment and pattern parameters
+- new recursive or mutually recursive type acceptance
+- general anonymous type expressions in signatures or arbitrary type positions
+- independent aliases or conformance targets naming hidden anonymous types
+- standalone hidden values as arbitrary generic arguments or independently inferred collection/map element types
+- generic-dependent defaults and generic const evaluation
+- implicit or explicitly annotated default selection for inline anonymous variants
+- block closures, standalone untyped closure inference, general function values and foreign callbacks
+- a universal tuple or unit value through `()`
+- general collection/map equality, Custom Type map keys and user-defined operators
+
+Named types may carry anonymous children across ordinary boundaries. Exported
+anonymous constants retain their identity and eligible values can materialise
+at runtime. These permissions do not make unrelated private named types public
+or add a way to name an arbitrary standalone hidden type.
+
+Moth-native MON integration, a formatter or LSP, full Wasm aggregates, Channels
+execution and new physical memory strategies remain separately sequenced work.
+Custom Types does not expand those capabilities.
 
 ### Open design question
 
@@ -96,6 +131,7 @@ compiler needn't provide a "coming later" diagnostic.
 
 Current open questions include:
 
+- default-variant syntax for inline anonymous fields, to revisit only if real usage shows useful demand
 - standalone braced blocks: an ordinary lexical scope or anonymous declared region. Neither form is part of the syntax migration.
 - distinct primitive-backed nominal wrapper or newtype syntax
 - narrow references to named, monomorphic, non-capturing functions
@@ -148,7 +184,7 @@ C order alone is not a complete ABI contract, and SoA is not automatically a
 scalar layout option. `$export` marks one eligible public-facade item. `$test` is a deferred
 root-purpose direction with runner, command and lifecycle details undefined.
 A separate custom-metadata directive remains open design. The named `project`
-record stays closed.
+configuration value stays closed.
 
 ### Outside scope
 

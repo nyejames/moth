@@ -1,22 +1,24 @@
 A pattern normally gives a captured field its declared name. Use `as` when that name already belongs to a visible binding or another name would explain the field's role in this arm.
 
-### Rename one payload field
+### Rename one field
 
 [codeblock, $code "moth":
-    Response = {
-        Err | message String |,
-        Success | value String |,
-    }
+    Response = (:
+        Err = (message String),
+        Success = (value String),
+    )
 
     response = Response::Err("oops")
 
     if response is {
-        case Err(message as error_message): io.line(error_message)
-        case Success(value as body): io.line(body)
+        case Err |message as error_message|: io.line(error_message)
+        case Success |value as body|: io.line(body)
     }
 ]
 
-The first arm reads the field named `message` through the local name `error_message`. The field keeps its declared name.
+The first arm reads the field named `message` through the local name
+`error_message`. The field keeps its declared name. The same syntax renames
+common fields and works with a mutable capture, such as `~code as failure_code`.
 
 ### Why rename?
 
@@ -24,7 +26,7 @@ The first arm reads the field named `message` through the local name `error_mess
     message = "outer message"
 
     if response is {
-        case Err(message as failure_message): io.line(failure_message)
+        case Err |message as failure_message|: io.line(failure_message)
         else: io.line(message)
     }
 ]

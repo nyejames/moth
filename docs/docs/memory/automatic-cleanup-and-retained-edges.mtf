@@ -15,7 +15,7 @@ validation.
 A local alias or a `get()` result borrows an existing value for a bounded period.
 Last-use analysis tracks that access, and REC never counts it.
 
-A value stored in a collection, map, struct field or other aggregate can outlive
+A value stored in a collection, map, Custom Type field or other aggregate can outlive
 the operation that inserted it. That stored reference forms a retained edge.
 The stored value contributes a retained-edge summary. A scalar can contribute
 zero obligations, a direct heap-backed value can contribute one, and an inline

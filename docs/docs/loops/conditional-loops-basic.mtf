@@ -33,3 +33,17 @@ A condition that never becomes `false` keeps the loop running forever.
 
 Use a conditional loop when repetition depends on a changing state rather than
 a collection or a known numeric range.
+
+### Repeat while a pattern matches
+
+[codeblock, $code "moth":
+    loop next_event() is Message |text| {
+        io.line(text)
+    }
+]
+
+The header calls `next_event()` once for each attempted iteration. A `Message`
+binds its `text` field for the body. Any other variant ends the loop.
+
+An optional result uses `is |value|` to bind its present value and ends on
+`none`. `continue` evaluates the header again and `break` leaves immediately.

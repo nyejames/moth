@@ -26,16 +26,17 @@ An alias is another spelling of the same type.
 `UserId as I32` makes annotations clearer, but it does not stop an ordinary
 `I32` from being used as `UserId`.
 
-### Alias versus struct
+### Alias versus Custom Type
 
-A struct creates a brand new type with its own fields and constructor. An alias does not.
+A Custom Type declaration creates a new nominal type with its own fields and
+constructors. An alias preserves an existing identity.
 
 [codeblock, $code "moth":
     UserId as I32
 
-    User = |
+    User = (
         id I32,
-    |
+    )
 ]
 
 `UserId` is `I32`. `User` is a separate type.

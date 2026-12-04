@@ -35,7 +35,7 @@ source-language obligations.
 
     [td:
         [: Runtime heterogeneity]
-        [: Choices]
+        [: Custom Types with variants]
     ]
 
     [td:
@@ -50,7 +50,7 @@ source-language obligations.
 
     [td:
         [: Explicit result-like domain values]
-        [: Ordinary choices]
+        [: Custom Types with variants]
     ]
 
     [td:
@@ -95,7 +95,7 @@ Source expresses stable semantics rather than target identity. Source cannot
 inspect the OS, architecture, backend or physical target, and cannot condition
 imports, declarations, exports or bodies on target identity. Ordinary `$config`
 values and static `if` are not structural selection mechanisms: they cannot
-remove declarations or dependencies. The closed `project` record and explicit
+remove declarations or dependencies. The closed `project` schema and explicit
 builder capabilities likewise do not expose physical target identity.
 
 Future `$feature` is the separate structural direction. It may select source
@@ -130,7 +130,7 @@ re-exports in the two facade roots. See @../project-structure/#public-api (Publi
 
 `$test` is a deferred root-purpose direction; its runner, command and
 lifecycle details are undefined. A separate custom-metadata directive remains
-open design. The named `project` record stays closed in the meantime.
+open design. The `project` configuration schema stays closed in the meantime.
 
 ### Literal data and small tooling
 

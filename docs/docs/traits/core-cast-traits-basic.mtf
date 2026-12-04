@@ -1,10 +1,10 @@
-You can teach `cast` how to convert a struct or choice you declare. For
+You can teach `cast` how to convert a Custom Type you declare. For
 example, a label can supply its text whenever a cast asks for a String.
 
 [codeblock, $code "moth":
-    Label = | text String |
+    Label = (text String)
 
-    to_string |this Label| -> String {
+    to_string (this Label) -> String {
         return this.text
     }
 

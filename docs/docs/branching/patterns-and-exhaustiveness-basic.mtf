@@ -1,4 +1,4 @@
-Patterns can match exact values, ranges, choice variants or option shapes.
+Patterns can match exact values, ranges, Custom Type variants or option shapes.
 
 [codeblock, $code "moth":
     if status is {
@@ -7,24 +7,40 @@ Patterns can match exact values, ranges, choice variants or option shapes.
     }
 ]
 
-A choice match can omit `else:` when it covers every variant with unguarded arms. A guarded choice match needs a fallback.
+A variant match can omit `else:` when unguarded arms cover every variant.
+A guarded arm covers only the values for which its guard succeeds. Later
+unguarded arms can still complete coverage.
 
 Payload variants expose their fields through captures:
 
 [codeblock, $code "moth":
     if response is {
         case Success: io.line("done")
-        case Err(message): io.line(message)
+        case Err |message|: io.line(message)
     }
 ]
 
-The capture name must match the field name.
+The capture names a declared common or payload field. Choose only the fields
+you need, in any order. A bare variant pattern tests its tag without capturing
+fields.
 
 Use `as` when the local name should be different:
 
 [codeblock, $code "moth":
-    case Err(message as error_text): io.line(error_text)
+    case Err |message as error_text|: io.line(error_text)
 ]
+
+An unqualified field pattern reads common fields without selecting a variant:
+
+[codeblock, $code "moth":
+    if position is |x, y| {
+        io.line([: [x], [y]])
+    }
+]
+
+Captures use shared access by default. `|~field|` requests a writable alias to
+an existing mutable field. Captures stay read-only while a guard runs. The
+requested mutable access becomes available in the selected body.
 
 Options have two complete shapes: absent and present.
 

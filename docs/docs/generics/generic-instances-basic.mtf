@@ -1,11 +1,11 @@
 When you apply concrete types to a generic declaration, you get a concrete instance.
 
-### A concrete generic struct
+### A concrete field-only type
 
 [codeblock, $code "moth":
-    Box type A = |
+    Box type A = (
         value A,
-    |
+    )
 
     int_box Box of I32 = Box(42)
     string_box Box of String = Box("hello")
@@ -13,13 +13,13 @@ When you apply concrete types to a generic declaration, you get a concrete insta
 
 `Box of I32` and `Box of String` are different types. You cannot assign one to the other.
 
-### A concrete generic choice
+### A concrete type with variants
 
 [codeblock, $code "moth":
-    Maybe type A = {
-        Some | value A |,
+    Maybe type A = (:
+        Some = (value A),
         Empty,
-    }
+    )
 
     name Maybe of String = Maybe::Some("Priya")
 ]

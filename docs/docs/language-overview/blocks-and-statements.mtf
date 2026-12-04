@@ -1,9 +1,9 @@
-Braces mark the block and the construct determines scope. They enclose the body of a function, control-flow construct, trait or declared region. In a choice declaration they enclose a comma-separated list of alternatives. Statements in an executable body run in source order until control flow exits or redirects execution.
+Braces mark the block and the construct determines scope. They enclose the body of a function, control-flow construct, trait or declared region. Custom Type declarations use parentheses, with a colon before their variants. Statements in an executable body run in source order until control flow exits or redirects execution.
 
 [codeblock, $code "moth":
-    Status = { Ready, Busy }
+    Status = (: Ready, Busy )
 
-    report |status Status| {
+    report (status Status) {
         if status is {
             case Ready: io.line("ready")
             case Busy: io.line("busy")
@@ -22,8 +22,8 @@ logical line. Formatting multiline blocks with a separate aligned closer is a
 convention rather than a grammar requirement.
 
 [codeblock, $code "moth":
-    tick || {}
-    run || { if ready { update() } }
+    tick () {}
+    run () { if ready { update() } }
 ]
 
 Each example has its own required declarations or receiving context.
@@ -39,7 +39,7 @@ An expressionless `if {` selects a ready channel operation. Its `case` headers o
 ### Producing a result
 
 [codeblock, $code "moth":
-    caption |ready Bool| -> String {
+    caption (ready Bool) -> String {
         label = if ready {
             then "Ready"
         else

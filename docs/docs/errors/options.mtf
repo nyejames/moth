@@ -57,7 +57,8 @@ Option patterns support:
 - `none`
 - compatible literal present-value patterns
 - compatible relational present-value patterns
-- `|name|` to capture any present value
+- `|name|` to capture any present value through shared access
+- `|~name|` to request mutable access to the contained value
 - guards
 - `else:`
 
@@ -65,6 +66,23 @@ An option match can be exhaustive without `else:` when it has both an
 unguarded `none` arm and an unguarded present-value capture.
 
 Direct fallback syntax such as `maybe_name else then "guest"` is invalid.
+
+The subject's known option type makes a pipe capture bind the whole contained
+value. For a Custom Type subject, the same pipes instead select declared
+common fields. Option captures do not recursively destructure the inner value.
+
+[codeblock, $code "moth":
+    if maybe_position is |~position| {
+        ~position.x += 10
+    }
+]
+
+The mutable form requires an eligible authored mutable place and retains the
+incoming permissions of referenced children. Captures stay read-only during
+a guard, then requested mutable access activates for the successful body.
+@../branching/#pattern-matching (Pattern matching) owns the shared execution
+and validity rules. @../loops/#conditional-loops (Conditional loops) uses the
+same capture resolver once per attempted iteration.
 
 ### Absence inspection
 
@@ -99,7 +117,7 @@ Postfix `?` unwraps a present value or returns `none` from the enclosing
 function.
 
 [codeblock, $code "moth":
-    get_display_name |id String| -> String? {
+    get_display_name (id String) -> String? {
         user = find_user(id)?
         return user.name
     }

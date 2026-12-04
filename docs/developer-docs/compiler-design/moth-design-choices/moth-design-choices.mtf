@@ -38,7 +38,7 @@ This coupling feels strange if you expect `package.json` scripts or a free-form 
 
 A String template can route slots, apply a wrapper and select output lazily. AST uses a temporary **Template IR (TIR)** to preserve those relationships. The accepted bracket design extends structural composition to typed sequences. Simple collection and map literals take their ordinary typed construction path.
 
-**Static traits**, **choices** and **concrete generated requests** push another bias: resolve what you can before HIR. A generic call becomes a request for a concrete function. Trait bounds become evidence and a concrete call target. HIR never carries trait objects or erased dispatch.
+**Static traits**, **Custom Type variants** and **concrete generated requests** push another bias: resolve what you can before HIR. A generic call becomes a request for a concrete function. Trait bounds become evidence and a concrete call target. HIR never carries trait objects or erased dispatch.
 
 Contrast a general macro system or a trait-object heavy design. Those keep doors open at runtime. Moth settles structure early so backends inherit fewer open questions.
 
@@ -70,7 +70,7 @@ Accepted boundaries or outside-scope families include:
 - no broad reflection or runtime type inspection
 - no general-purpose macro language inside the language
 
-A constrained closure takes its signature from a callback parameter or named struct field. This lets a library ask its caller for a particular operation.
+A constrained closure takes its signature from a callback parameter or declared Custom Type field. This lets a library ask its caller for a particular operation.
 
 If a feature would force solver-heavy reasoning, implicit behaviour or backend leakage into source, the design tends to refuse it. Deferred work still fits the model. Outside-scope work would need an explicit design change first.
 

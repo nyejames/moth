@@ -39,8 +39,7 @@ listed = sync_navigation(sidebar_id)!
 
     Data and compile-time construction:
 
-    - @../../docs/structs (Structs and methods)
-    - @../../docs/choices (Choices)
+    - @../../docs/custom-types (Custom Types and methods)
     - @../../docs/collections (Collections and maps)
     - @../../docs/templates (Templates)
     - @../../docs/template-directives (Template directives)

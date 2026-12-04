@@ -13,6 +13,10 @@ See @#package-origins-and-backing (Package origins and backing) and
 
 The HTML builder supports annotated single-file `.js` dependency clauses through `@moth.opaque`, `@moth.sig` and `@moth.const`. `@moth.sig` declares each exposed function and `@moth.const` declares each literal-backed constant. `@moth.opaque` is required only when signatures use foreign opaque handle types. A function-only module may use `@moth.sig` without `@moth.opaque` and a constant-only module may use `@moth.const` on its own. JavaScript export names are runtime implementation details. Moth names come from annotations.
 
+The examples use the accepted parenthesised parameter syntax. The annotation
+parser changes with the coordinated syntax cutover. See @../progress (Progress)
+for current compiler support.
+
 [codeblock, $code "moth":
     @vendor/drawing.js as drawing
 ]
@@ -21,7 +25,7 @@ The HTML builder supports annotated single-file `.js` dependency clauses through
 
 [codeblock, $code "js":
     /**
-     * @moth.sig emphasize |text String| -> String
+     * @moth.sig emphasize (text String) -> String
      */
     export const emphasize = (text) => {
         return `**${text}**`;
@@ -29,7 +33,7 @@ The HTML builder supports annotated single-file `.js` dependency clauses through
 
 
     /**
-     * @moth.sig join_label |prefix String, body String| -> String
+     * @moth.sig join_label (prefix String, body String) -> String
      */
     export function joinLabel(prefix, body) {
         return `${prefix}: ${body}`;
@@ -64,7 +68,7 @@ annotation to some later export:
 
 [codeblock, $code "js":
     /**
-     * @moth.sig emphasize |text String| -> String
+     * @moth.sig emphasize (text String) -> String
      */
     function emphasize(text) {
         return `**${text}**`;
@@ -106,7 +110,7 @@ validation.
 
 [codeblock, $code "js":
     /**
-     * @moth.sig halt |message String| -> !
+     * @moth.sig halt (message String) -> !
      */
     export function halt(message) {
         throw new Error(message);

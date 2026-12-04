@@ -36,7 +36,7 @@ Capacity in type position must be:
 
 Capacity position is not general expression position.
 
-Arithmetic, calls, field access, const-record projection, conditionals and
+Arithmetic, calls, field access, constant Custom Type field projection, conditionals and
 nested expressions are invalid there.
 
 Name the calculation first:
@@ -54,7 +54,7 @@ position, `["[8]"]` constructs one integer. In type position it lacks an
 element type.
 
 [codeblock, $code "moth":
-    append_last |prefix [3 I32], last I32| -> [4 I32] {
+    append_last (prefix [3 I32], last I32) -> [4 I32] {
         return [prefix, last]
     }
 ]

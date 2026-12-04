@@ -2,7 +2,7 @@
 
 **Status:** Queued syntax migration. Implementation follows the hard removal of Wire and Route and the settled const publication and access contracts in section 15. Closures V1 follows the completed syntax migration.
 
-**Date:** 26 November 2026. The bracket review is dated 25 November. The agreed surface syntax below records the subsequent design decisions.
+**Date:** Updated 4 December 2026. The bracket review is dated 25 November. The surrounding source syntax incorporates the accepted Custom Types design.
 
 **Repository evidence:** The review independently verified `main` at `d6b323082777e73663c8eacd6e03852f97d7e769` and `docs/const-foundation-profile-independent-semantics` at `e235a04c5d282e6cd41c0ec86b77a31c60055101`. These are review anchors, not a future implementation baseline. The branches have different const-evaluation and roadmap contracts (Part II). Reconfirm both on activation.
 
@@ -14,35 +14,35 @@ Unify String templates, collection literals and map literals around square brack
 
 The motivating uses are binary data, ordinary sequence construction and package-defined UI trees. A package can choose any HTML component representation and explicitly render it to String. The compiler must not privilege a particular component system.
 
-Square brackets replace the collection and map delimiters in Moth and MON. Moth uses the freed braces for blocks and choice declarations. Braces in raw template text, quoted Strings, comments and embedded languages retain their literal meaning.
+Square brackets replace the collection and map delimiters in Moth and MON. Moth uses the freed braces for executable blocks and trait declarations. Custom Type declarations and function parameters use parentheses. Braces in raw template text, quoted Strings, comments and embedded languages retain their literal meaning.
 
 The following decision record fixes the surrounding source syntax. The companion document Moth Surface Syntax After Unified Bracket Construction (`moth-surface-syntax-design.md`) gives the full control-flow, constructor and channel examples. Parts I to III cover bracket construction and its cutover. Section 34 records the settled source decisions and the remaining implementation checks.
 
-## Agreed surface syntax (26 November 2026)
+## Agreed surface syntax (4 December 2026)
 
 Moth reuses a small set of forms across the language. A field list describes what a constructor accepts. Constructor arguments supply those fields. Braces mark the block and the construct determines scope. A definition or executable block can contain several lexical scopes. Square brackets construct text, sequences and maps under the rules in Part I.
 
-### Named structs and choices
+### Custom Types and variants
 
-A named struct has one constructor named after its type. A choice declares its constructors inside braces. Each payload constructor uses the same typed field-list syntax as a struct.
+A Custom Type uses `Name = (...)`. Its common fields precede a mandatory colon when variants are present. A payload alternative uses `Variant = (fields)`, while a zero-payload alternative is a bare name. Functions and trait requirements also declare parameters in parentheses. Callback signatures and contextual captures retain pipes. [Custom Type declarations](docs/custom-types/custom-type-declarations.mtf) owns this grammar.
 
 ```moth
-Size = | width I32, height I32 = 720 |
+Size = ( width I32, height I32 = 720 )
 
-WindowEvent = {
+WindowEvent = (:
     Opened,
-    Resized | width I32, height I32 = 720 |,
-}
+    Resized = ( width I32, height I32 = 720 ),
+)
 
 size = Size(width = 1280)
 event = WindowEvent::Resized(width = 1280)
 ```
 
-Both values in this example have a height of 720. `Size(...)` produces a `Size`. `WindowEvent::Resized(...)` produces a `WindowEvent`. An explicitly declared choice retains its variant names even when it has just one variant. A unit variant such as `WindowEvent::Opened` takes no parentheses. A variant that declares fields uses parentheses even when every field has a default and its argument list is empty.
+Both values in this example have a height of 720. `Size(...)` produces a `Size`. `WindowEvent::Resized(...)` produces a `WindowEvent`. A type with variants requires variant selection even when it has one alternative. Count common fields and the selected payload together. With zero fields, as in `WindowEvent::Opened`, omit parentheses. With any fields, use parentheses even when defaults supply them all. A field-only type uses its named constructor.
 
-Each field has a unique name within its constructor, an explicit type and an optional default that must fully evaluate at compile time against that type. Positional arguments fill fields in declaration order. Named arguments follow and may skip a defaulted field. Each field can be supplied once. An explicit argument supplies its value, an omitted defaulted field receives its default and an omitted required field is an error. The same rules apply to struct fields and choice payload fields.
+Each field has a unique name within its constructor, an explicit type and an optional default that must fully evaluate at compile time against that type. Positional arguments fill fields in declaration order. Named arguments follow and may skip a defaulted field. Each field can be supplied once. An explicit argument supplies its value, an omitted defaulted field receives its default and an omitted required field is an error. The same rules apply to common and variant payload fields. Common fields precede the selected payload in positional routing and exist on every alternative. Inline anonymous declarations have the same member grammar. Their field-only subtrees may derive defaults when all leaves default, while named child fields need an explicit default and anonymous variant-bearing fields remain required.
 
-Patterns inspect the completed value. For example, `case Resized(width, height):` binds both fields even if the constructor call omitted `height`. Sharing field declarations does not introduce structural conversions, writable choice payloads or new equality rules. Ordinary record values and calls retain their parenthesised forms.
+Patterns inspect the completed value. For example, `case Resized |height, width|:` selects fields by name in any order, with omissions allowed. Common and active payload captures share alias and mutability rules. Whole-type equality and copy inspect eligibility across every possible field. Anonymous values and calls retain their parenthesised forms. The [Custom Types references](docs/custom-types/overview.mtf) own identity, defaults, access and value operations, while [Branching](docs/branching/patterns-and-exhaustiveness.mtf) owns coverage and guard execution.
 
 MON follows the same omission rule for literal data. With the corresponding prepared schema, `Size(width = 1280)` and `WindowEvent::Resized(width = 1280)` both materialise the default height. The codec uses the validated default value in its schema. It never executes Moth code. Optionality alone does not supply a default.
 
@@ -51,10 +51,10 @@ MON follows the same omission rule for literal data. With the corresponding prep
 A function or control-flow block uses one brace pair. A two-branch `if` keeps bare `else` inside that pair. A full match uses `if value is {`, line-initial `case pattern:` arms and `else:` for the fallback. The globally reserved `case` marker ends the preceding arm at the active arm-list depth even if the next header is malformed. Block layout and reserved names follow the companion design. The existing exhaustiveness rules determine when a fallback is required. A case pattern's captures are visible in its guard and body. The next arm starts a sibling scope.
 
 ```moth
-describe |event WindowEvent| -> String {
+describe (event WindowEvent) -> String {
     return if event is {
         case Opened: then "opened"
-        case Resized(width, height): then [: [width] x [height]]
+        case Resized |width, height|: then [: [width] x [height]]
     }
 }
 ```
@@ -236,7 +236,7 @@ text String = [[42]]
 mixed = [[1, 2], 3]
 ```
 
-A direct map value is a single element of an ordinary sequence, not a map splice. This does not add const maps or permit ordinary map bodies. Slot arguments are routed before contribution completion under section 10. Brackets inside ordinary call arguments or directive operands do not establish an outer row.
+A direct map value is a single element of an ordinary sequence, not a map splice. This does not add new const-function map operations or permit ordinary map bodies. Existing supported folded map values remain valid. Slot arguments are routed before contribution completion under section 10. Brackets inside ordinary call arguments or directive operands do not establish an outer row.
 
 A bracketed child in a body continues to contribute its constructed output. A child loop can therefore emit many items into its parent's sequence. Head nesting and body composition must remain distinguishable in the parser and the semantic representation.
 
@@ -328,13 +328,13 @@ chapters = ["intro" = 1, "install" = 2]
 drafts [String = I32] = [=]
 ```
 
-A direct entry's `=` establishes the map kind. An equals sign belonging to a call argument, record field, slot default or nested construction does not. Use existing map key eligibility, value typing, duplicate-key rules, order and error contracts. Preserve authored key-then-value evaluation and existing duplicate/error timing rather than batching or reordering keys for a faster builder. Map types retain the existing limitations on inline nesting and aliases unless independently revised.
+A direct entry's `=` establishes the map kind. An equals sign belonging to a call argument, anonymous field entry, slot default or nested construction does not. Use existing map key eligibility, value typing, duplicate-key rules, order and error contracts. Preserve authored key-then-value evaluation and existing duplicate/error timing rather than batching or reordering keys for a faster builder. Map types retain the existing limitations on inline nesting and aliases unless independently revised.
 
-Maps accept keyed entries in the head only. Moth maps remain runtime values. Compile-time map evaluation and publication are outside this migration. MON literal map data remains supported. This proposal does not add map splicing, template-body map construction, automatic map merging, new iteration behaviour or a new policy for overwriting duplicate keys. Reject mixtures of direct keyed and sequence entries. The map parser and ordinary map semantic owner may retain a distinct path after bracket classification.
+Maps accept keyed entries in the head only. Preserve runtime maps and already supported folded map values through const publication and materialisation. This migration adds no new const-function map operations. MON literal map data remains supported. This proposal does not add map splicing, template-body map construction, automatic map merging, new iteration behaviour or a new policy for overwriting duplicate keys. Reject mixtures of direct keyed and sequence entries. The map parser and ordinary map semantic owner may retain a distinct path after bracket classification.
 
 ### 10. Typed slots
 
-A slot collects ordered contributions. It does not require exactly one value. Use an ordinary parameter or struct field to express an exactly-one requirement.
+A slot collects ordered contributions. It does not require exactly one value. Use an ordinary parameter or Custom Type field to express an exactly-one requirement.
 
 The receiving wrapper establishes one stable receiving type per named, positional or default slot key. All uses of the same key must agree. A String consumer and a `[String]` consumer cannot implicitly reinterpret the same inserted values in different ways. Report the conflict at the wrapper definition with both receiving witnesses. A package that needs both representations can accept `[String]` and explicitly join it for text output.
 
@@ -366,7 +366,7 @@ navigation [HtmlNode] = [navigation_items:
 ]
 ```
 
-The wrapper collects nodes, and the completed result is `[HtmlNode]`. It is not a first-class wrapper object. V1 has no independent slot type annotation. Establish each key's type at the wrapper definition from its receiving uses and an explicit wrapper type when needed. If the definition does not provide enough evidence or has incompatible uses, diagnose it there. Callers never infer or change the published slot type. Revisit heterogeneous slot type declarations only with an example that justifies them over an ordinary typed function or struct.
+The wrapper collects nodes, and the completed result is `[HtmlNode]`. It is not a first-class wrapper object. V1 has no independent slot type annotation. Establish each key's type at the wrapper definition from its receiving uses and an explicit wrapper type when needed. If the definition does not provide enough evidence or has incompatible uses, diagnose it there. Callers never infer or change the published slot type. Revisit heterogeneous slot type declarations only with an example that justifies them over an ordinary typed function or Custom Type.
 
 ### 11. Wrappers and direct-child boundaries
 
@@ -397,7 +397,7 @@ A child wrapper applies once per direct child construction, not once per emitted
 
 For `$before` and `$after`, retain the existing one-operand and named-slot-only restrictions. Their typed counterparts prepend or append compatible output around direct child constructions without stringification. Do not assume a typed prefix/suffix turns a sequence into a nominal object. Such transformations belong to explicit calls. A sequence prefix or suffix may supply a compatible scalar or compatible sequence under ordinary store/splice rules. Use section 8's fixed-capacity proof rules for the resulting emissions. Slot and wrapper compatibility must be resolved before formatting or flattening; typed values cannot be coerced to text to conceal incompatible slots.
 
-A named open wrapper or insert helper remains a statically known template declaration. Open wrappers may be exported and imported with their stable schema. Named constants, including function-local constants, and constant-record fields may retain these structural helpers for direct composition. Ordinary collection elements and map keys and values must be completed values, even in constant construction. Reject unresolved helpers at the storage position, not at a later read. Direct composition into a wrapper producing a sequence remains valid because the wrapper routes contributions before constructing completed elements. This rule does not enable const maps. Const functions return completed values, not open wrappers, unresolved insert helpers or dynamically selected slot contracts. Wrapper factories and arbitrary first-class open-template values are outside this design.
+A named open wrapper or insert helper remains a statically known template declaration. Open wrappers may be exported and imported with their stable schema. Named constants, including function-local constants, and fields of compile-time anonymous custom values may retain these structural helpers for direct composition. A value containing such a helper cannot materialise as a whole runtime value. Ordinary collection elements and map keys and values must be completed values, even in constant construction. Reject unresolved helpers at the storage position, not at a later read. Direct composition into a wrapper producing a sequence remains valid because the wrapper routes contributions before constructing completed elements. This rule adds no new const-function map operations. Const functions return completed values, not open wrappers, unresolved insert helpers or dynamically selected slot contracts. Wrapper factories and arbitrary first-class open-template values are outside this design.
 
 ### 12. Control flow and directives
 
@@ -494,7 +494,7 @@ The lexer already distinguishes bracket heads from bodies. Keep that lexical tra
 - Replace brace collection/map grammar with bracket grammar in type and value positions. Keep the brace tokens used by blocks and declarations. Retire modes specific to brace-delimited collections and maps. Keep literal characters in text, strings, comments and formatter payloads intact.
 - Recognise direct nested plain ordered heads separately from independently established String and map contributions, preserving nested brackets in directive operands, calls, generic/type syntax, routed slot arguments and child bodies. Distinguish empty `[]`, body-opening `[:]` and empty map `[=]` without guessing a type.
 - Retain raw body text and its source spans until the semantic construction type is known. A typed sequence rejects non-layout text in its own body. Do not run the text through an expression lexer or infer its type from token spelling.
-- Disambiguate direct map entries at the bracket's own syntactic depth. An equals sign inside an argument, record field, slot default or nested expression is not a map discriminator. Reuse the existing delimiter and argument-routing owners.
+- Disambiguate direct map entries at the bracket's own syntactic depth. An equals sign inside an argument, anonymous field entry, slot default or nested expression is not a map discriminator. Reuse the existing delimiter and argument-routing owners.
 - Update grammar consumers that skip or capture balanced ranges, including declaration shells, signature/default parsing, generic bodies, config, source directives, orphan checking and entry capture. An entry's direct `[...]` and `~[...]` rules remain unchanged.
 - Preserve structural provider and file-reference discovery for all authored references, including inactive branches. The new bracket spelling must not cause resource paths or qualified occurrences to disappear from Stage 0 discovery or create accidental dependency clauses.
 - Preserve source identity and exact diagnostic ranges, including UTF-8 text and malformed nesting. Do not add a second lexical scanner in header preparation, a builder or the MON service.
@@ -517,7 +517,7 @@ Resolve in this order:
 
 `NumericConstructionState`, `numeric_known_shape.rs`, `statements/numeric_body_completion.rs` and `templates/tir/numeric_intake.rs` own unresolved numeric leaves and completion. Reuse that owner; do not introduce general unknown `TypeId`s, a second constraint solver or permanent inference recipes. Resume affected construction work without reparse or repeated subtree materialisation. Keep this local evidence separate from numeric-only equalities that can already extend across a body.
 
-`declaration_syntax/type_syntax/parse.rs` currently owns `parse_collection_type`, `collect_collection_inner_range`, `scan_top_level_assigns`, capacity classification and map-side parsing. Migrate that type grammar directly, including `token_can_start_type_specification` and generic argument termination. Reuse the bounded type token window instead of routing types through the template body lexer/parser. Audit aliases, generics, map nesting, optional forms, hidden anonymous records and type displays. Type parsing and value parsing share delimiters, not semantic inference. Preserve Stage 3 capacity/default ordering and canonical identity. Remove the obsolete brace-delimited collection and map type grammar and its diagnostics. Changed semantics need normal compatibility invalidation, not a new fingerprint family.
+`declaration_syntax/type_syntax/parse.rs` currently owns `parse_collection_type`, `collect_collection_inner_range`, `scan_top_level_assigns`, capacity classification and map-side parsing. Migrate that type grammar directly, including `token_can_start_type_specification` and generic argument termination. Reuse the bounded type token window instead of routing types through the template body lexer/parser. Audit aliases, generics, map nesting, optional forms, hidden anonymous custom types and type displays. Type parsing and value parsing share delimiters, not semantic inference. Preserve Stage 3 capacity/default ordering and canonical identity. Remove the obsolete brace-delimited collection and map type grammar and its diagnostics. Changed semantics need normal compatibility invalidation, not a new fingerprint family.
 
 ### 18. Ordinary collections and maps keep a cheap path
 
@@ -562,7 +562,7 @@ Measure reduction in graph construction, slot-layout walks, copies, retained pay
 
 ### 21. Const evaluation and completed value publication
 
-Use `ConstValueStore` for completed String and collection values. Const maps remain outside the accepted surface of this migration. Do not add a const map representation or evaluation/publication path. Open wrappers stay structural compile-time contracts. Required const calls operate over canonical typed expressions in Stage 4. Reuse the active frame machine's value/operation owners and bounded execution rather than invent an interpreter-only collection domain or a second TIR evaluator. The active branch's const execution uses live storage identities and projection-aware mutation generations; immutable folded publication is a separate boundary. Do not apply runtime HIR borrow validation to live const bodies or treat an immutable value graph as their mutable storage.
+Use `ConstValueStore` for completed String, collection and supported folded map values. Preserve the delivered map representation and publication rules. This migration adds no new const-function map operations or second evaluation/publication path. Open wrappers stay structural compile-time contracts. Required const calls operate over canonical typed expressions in Stage 4. Reuse the active frame machine's value/operation owners and bounded execution rather than invent an interpreter-only collection domain or a second TIR evaluator. The active branch's const execution uses live storage identities and projection-aware mutation generations; immutable folded publication is a separate boundary. Do not apply runtime HIR borrow validation to live const bodies or treat an immutable value graph as their mutable storage.
 
 The important integration prerequisite is correct publication of owned graphs preserving observable sharing and read-only retained referents. A fresh inner row must publish fresh membership; a splice or generic stored element must preserve the correct shared identities and permissions. Equal payloads are not proof of aliasing or disjointness. Required const evaluation, ordinary eager literal/template folding and runtime execution must agree on values, order and errors under their respective existing access contracts. Do not claim const and runtime access validation are identical mechanisms.
 
@@ -624,7 +624,7 @@ Apply the following feasibility and engineering gates during the queued syntax m
 
 **Gate D - evaluation and lowering.** Prove required const, eager ordinary folding and runtime results using the settled Stage 4 evaluator and validated runtime capture/retention contracts. Validate transaction rollback, resource-bearing values, imported wrappers, generated generic bodies and ordinary borrow/lifetime checks. Check actual backend capabilities without promising unimplemented aggregate lowering.
 
-**Gate E - syntax cutover and deletion.** Complete Moth and MON migration together. Delete old grammar and chain-only support. Confirm that collection and map consumers use brackets in both languages and that braced Moth blocks and choice declarations retain their own grammar. Check for duplicate collection interpretation. Validate the full docs build, standard packages, test fixtures, target checks, benchmark suite and architecture boundary checks.
+**Gate E - syntax cutover and deletion.** Complete Moth and MON migration together. Delete old grammar and chain-only support. Confirm that collection and map consumers use brackets in both languages and that braced executable Moth blocks and parenthesised Custom Type declarations retain their own grammar. Check for duplicate collection interpretation. Validate the full docs build, standard packages, test fixtures, target checks, benchmark suite and architecture boundary checks.
 
 Choose the smallest complete implementation at each gate. A temporary internal experiment is acceptable on a dedicated branch. Do not expose half a public grammar cutover, ship two permanent syntaxes or add compatibility layers that later become the authoritative implementation.
 
@@ -638,7 +638,7 @@ Benchmark ordinary collection-heavy code, text-heavy docs, mixed structural cons
 
 ### 27. Coordinated language cutover
 
-At the source cutover, replace brace collection and map syntax with square brackets everywhere in Moth source. No legacy aliases or transitional language mode are proposed. Classify brace use in context so that Moth blocks, choice declarations and embedded text keep their intended meaning.
+At the source cutover, replace brace collection and map syntax with square brackets everywhere in Moth source. No legacy aliases or transitional language mode are proposed. Classify brace use in context so that Moth blocks, Custom Type declarations and embedded text keep their intended meaning.
 
 The migration must be syntax-aware. A global substitution of `{` and `}` is unsafe because source contains HTML, CSS, JavaScript, embedded code, literal text, Rust examples and comments. It is also semantically incomplete because `[a, b]` may now concatenate Strings or splice existing collections.
 
@@ -661,7 +661,7 @@ An old collection literal that stored a collection-valued binding as an element 
 
 An old String template containing only numeric or Boolean head values may become a typed sequence unless its receiver or directive establishes String. A raw body continues to establish text where consistent with its head. Inspect ambiguous cases rather than insert an annotation indiscriminately. Empty templates that rely on the old default must receive an exact type, a suitable existing directive or a known receiving boundary.
 
-Existing ordinary value assignment, `.length`, collection methods, maps, range and collection loops, access markers and explicit `copy` keep their contracts. Migrate type and value spellings in traits, generics, choices, signatures, returns, defaults, casts where applicable, configuration, resource-related records and code examples. Do not introduce new collection operations simply to make the migration mechanical.
+Existing ordinary value assignment, `.length`, collection methods, maps, range and collection loops, access markers and explicit `copy` keep their contracts. Migrate type and value spellings in traits, generics, Custom Types, signatures, returns, defaults, casts where applicable, configuration, resource-related values and code examples. Do not introduce new collection operations simply to make the migration mechanical.
 
 ### 28. Migrate implicit wrapper chains carefully
 
@@ -723,7 +723,7 @@ Moth-native MON encoding/decoding and static MON builders retain their separate 
 Parts II and III identify the primary owners. During implementation, inventory the following additional consumers using `AGENTS.md`, `index.md`, token/operation references and actual imports. Record why an inspected owner needs no change rather than forcing a refactor.
 
 - **Lexical and source infrastructure:** shared `moth-lexical`, token schemas/storage, newline and delimiter scanning, retained ranges, header/default parsing, orphan units, diagnostic families, editor token classifications and escaped/raw payloads.
-- **Semantic surfaces:** declaration/receiver/generic/trait/choice/record types, API indexes, type pretty-printers, capacity/default ordering, const/generic projection and remapping, config/input validation and content-source adapters.
+- **Semantic surfaces:** declarations, receivers, generics, traits and unified Custom Types, API indexes, type pretty-printers, capacity/default ordering, const/generic projection and remapping, config/input validation and content-source adapters.
 - **Executable consumers:** expression visitors and freezing/compaction, HIR remapping/validation, borrow and lifetime summaries, target capabilities, runtime imports, JS/Wasm/native debug displays and memory/layout contracts. No physical layout change follows merely from syntax.
 - **Packages and tooling:** all shipped Core/Builder sources, annotated JS/WAT binding signatures where Moth syntax is used, external API examples, CLI scaffolds, SDK/Lappet consumers and any editor/formatter tooling actually present. Do not invent an integration for an absent tool.
 - **Data and tests:** MON code and schema examples, crate tests, generated fixture sources, expected diagnostics/outputs, samples, benchmarks and profiling workloads. Preserve host-language braces.
@@ -754,7 +754,7 @@ Update the following as part of the coordinated work:
 - `docs/docs/collections/`: square-bracket type/literal syntax, homogeneous inference, String distinction, nesting/splicing, explicit membership identity, fixed-capacity proof and map syntax. Retain access/error semantics.
 - `docs/docs/templates/`: heads/bodies, contextual construction, empty values, typed slots/defaults, guard-only slots, explicit wrapper nesting, control-flow and child-wrapper grouping. Clearly teach raw text as String-only.
 - `docs/docs/constants/`, function and generic references: constant values, const function returns, declared generic contribution roles and receiving-type behaviour. Follow the current const-function implementation and syntax.
-- Numeric, types, structs, choices, access/aliasing and memory references: new type spelling and exact receiving/retention semantics wherever affected. Keep numeric-only inference policy distinct from construction-kind inference.
+- Numeric, Custom Types, access/aliasing and memory references: new type spelling and exact receiving/retention semantics wherever affected. Keep numeric-only inference policy distinct from construction-kind inference.
 - `docs/docs/directives/`: output-type applicability and evidence from formatters. Preserve source attachment, child-only rules and compiler ownership.
 - `docs/docs/project-structure/` and resource references: top-level const-by-default `[ ... ]`, runtime `~[...]`, direct builder `$in` receiving contracts and structural String resource semantics. Do not revive `#[...]` as a direct entry spelling.
 - Core HTML/CSS package references and Moth Patterns: ordinary component types/functions, explicit node rendering to String, flat style utilities, reusable named style bundles and explicit element nesting. Update package paths to the current `@core/...` and `@builder/...` namespace policy. Leave proposed API names labelled as such.
@@ -771,7 +771,7 @@ Use the current testing guide. Extend existing tests instead of duplicating equi
 
 | Gate | Required coverage |
 |---|---|
-| A: grammar and evidence | Exact type and output for scalar/all-String heads, typed `[String]`, Byte/numeric receivers, mixed heads, directive conflicts, empty forms (`[]`, `[:]`, `[:   ]`, `[[]]`, `[=]`), both sibling-row orders, typed empty bodies, optional presence, raw-text rejection and layout whitespace. Direct map entries vs call arguments/slot defaults, plain nested heads vs independent String/map children and bodies/operands, unchanged type suffixes. Accept fixed types with a literal or named capacity and an explicit element type. Reject capacity-only annotations even with a non-empty literal. Preserve `[T]` as a growable type and `[8]` as a value expression. Diagnostics retain original spans. Reject brace-delimited collections and maps in type and value positions. Recognise the agreed braced blocks and declarations in their own positions. |
+| A: grammar and evidence | Exact type and output for scalar/all-String heads, typed `[String]`, Byte/numeric receivers, mixed heads, directive conflicts, empty forms (`[]`, `[:]`, `[:   ]`, `[[]]`, `[=]`), both sibling-row orders, typed empty bodies, optional presence, raw-text rejection and layout whitespace. Direct map entries vs call arguments/slot defaults, plain nested heads vs independent String/map children and bodies/operands, unchanged type suffixes. Accept fixed types with a literal or named capacity and an explicit element type. Reject capacity-only annotations even with a non-empty literal. Preserve `[T]` as a growable type and `[8]` as a value expression. Diagnostics retain original spans. Reject brace-delimited collections and maps in type and value positions. Recognise braced executable/trait bodies and parenthesised Custom Type/function declarations in their own positions. |
 | B: contribution semantics | One-level splice, fixed/growable sources, fresh nested membership vs stored rows, generic store/splice specialised to scalars/String/collections, shared read-only referents, internal sharing after explicit graph copy, correlated branch/call provenance and illegal topology rejection. Effectful operand once, dynamic lengths, early capture before later mutation (including `copy`), failures before/after other effects. Fixed proof from length/capacity, alternatives, repeated slots, loops and nesting. Insufficient bounds rejected across profiles. Preserve empty-fixed rules. |
 | C: structural composition | Local/imported typed wrappers, named/positional/default slots, consistent repeated slot types, missing/wrong inserts, defaults vs supplied empty, guard-only validation without evaluation, conditional no-output presence, repeated runtime-slot replay, prefix content and head-only open references vs closed applications. Direct-child loop grouping, `$before`/`$after` and `$fresh`. Multiple style utilities accepted, second receiver diagnosed, reusable warning style and real migrated Core HTML/docs fixtures. |
 | D: semantic publication and execution | Completed constant graphs, stable public slot/output type closure, re-export identity, private types and fingerprint changes; generic materialisation keeps declared roles. Const functions cannot return open wrappers/helpers. Required const and ordinary eager/runtime paths agree on output, order and applicable failures. Debug/release parity of validated semantics; no removed speculative-fold notes/budgets. Resource-bearing values and inactive dependency references survive correctly. HIR and borrow validation cover capture and retention; JS/Wasm/native execution or explicit reachable target refusal. No target-specific construction type. |
@@ -791,7 +791,7 @@ Implementation must verify those decisions rather than choose new source rules:
 - Benchmark and inspect actual owners before widening TIR, introducing HIR operations or extracting shared components. The cheap literal path and deletion of obsolete chain handling are required outcomes.
 - Reuse the compiler-owned directive registry for construction requirements. Verify existing placement, operand and composition contracts independently of output-type eligibility.
 
-Independently annotated slot types, const maps, standalone blocks, user-extensible template semantics, arbitrary nominal construction by implicit bracket function invocation, runtime open-template values, automatic ancestor-slot routing, arbitrary map splicing, transparent String/Byte equivalence, automatic HTML node rendering by the builder and a new component framework are outside this migration.
+Independently annotated slot types, new const-function map operations beyond delivered capabilities, standalone blocks, user-extensible template semantics, arbitrary nominal construction by implicit bracket function invocation, runtime open-template values, automatic ancestor-slot routing, arbitrary map splicing, transparent String/Byte equivalence, automatic HTML node rendering by the builder and a new component framework are outside this migration.
 
 Any further semantic choice that materially changes a worked example, public contract, evaluation order or source acceptance requires design review. Do not silently broaden the language to pass migrated tests.
 

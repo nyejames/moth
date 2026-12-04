@@ -1,0 +1,175 @@
+A Custom Type groups common fields and, optionally, one closed set of
+variants under a single nominal identity. Common fields exist on every value.
+A variant can add fields that exist only while that variant is selected.
+
+[codeblock, $code "moth":
+    Request = (
+        url String,
+        retries I32 = 0,
+    :
+        Pending,
+        Complete = (
+            response String,
+        ),
+        Failed = (
+            reason String,
+            code I32 = 0,
+        ),
+    )
+]
+
+`Pending`, `Complete` and `Failed` all produce a `Request`. Each value
+has `url` and `retries`. Only a failed request has `reason` and `code`.
+The colon separates common fields from variants.
+
+These pages describe accepted design awaiting the coordinated compiler
+cutover. See @../progress (Progress) for the source forms and backend
+capabilities available today.
+
+### Declaration forms
+
+Parentheses enclose declared members. Without a colon, every member is a
+common field and the type has no variants.
+
+[codeblock, $code "moth":
+    Position = (
+        x F64,
+        y F64 = 0.0,
+    )
+
+    Marker = ()
+
+    Direction = (:
+        North,
+        East,
+        South,
+        West,
+    )
+]
+
+A colon introduces exactly one non-empty variant section at that member
+depth. It is required even when there are no common fields. Common fields
+precede it and variants follow it. A second colon at the same depth or an
+empty variant section is invalid.
+
+Members are comma-separated and may have a trailing comma. A comma immediately
+before the variant colon is optional. The colon can follow a preceding
+closing parenthesis or occupy its own line. Its containing member depth
+determines its meaning. Indentation does not.
+
+Named type and function declarations stay at module top level. Methods are
+external receiver declarations in the type's source file. See
+@#receiver-methods (Receiver methods).
+
+### Field forms
+
+An ordinary field declares a name and type, with an optional compile-time
+default:
+
+[codeblock, $code "moth":
+    Player = (
+        name String,
+        score I32 = 0,
+    )
+]
+
+An inline anonymous field declares its own complete Custom Type:
+
+[codeblock, $code "moth":
+    Window = (
+        title String,
+        bounds = (
+            width I32,
+            height I32,
+        ),
+    )
+]
+
+Here `bounds = (...)` declares the field's type. It is not a default value.
+The scalar member `count = 1` is invalid because an ordinary field needs
+its type. In a value expression, `(width = 1280, height = 720)` instead
+supplies field values. See @#anonymous-custom-types (Anonymous Custom Types)
+for that receiving context.
+
+A callback field declares its signature between pipes:
+
+[codeblock, $code "moth":
+    Editor = (
+        on_message |text String|,
+    )
+]
+
+Declared callback slots may appear in common fields, variant payloads and
+declaration-owned anonymous types. Callback execution remains part of the
+separate @../closures/ (closure implementation).
+
+Field access follows the containing place. Ordinary fields use
+`name Type` or `name Type = default`, with no per-field mutability
+marker. `field ~Type` is invalid. Use a mutable binding, parameter or
+capture and mark writes with `~`.
+
+### Names and uniqueness
+
+Types and variants use type-name casing. Fields, ordinary bindings and
+functions follow the existing value-name convention. The shared Unicode and
+reserved-name rules still apply. See
+@../language-overview/#comments-and-naming (Comments and naming).
+
+At a declaration boundary, the name category and explicit markers distinguish
+these forms:
+
+[codeblock, $code "moth":
+    Marker = ()       -- named Custom Type
+    marker = ()       -- anonymous runtime value
+    MARKER #= ()      -- compile-time value
+]
+
+Inside a declaration, the colon decides whether a member is a field or
+variant. An uppercase field before the colon is a naming error, not an
+implicit variant.
+
+Common field names are unique. Each variant has a unique name and unique
+payload field names. A payload field cannot reuse a common field name, though
+different variants may reuse the same payload name. A receiver method cannot
+share a name with any common or payload field.
+
+`tag` remains an ordinary field name. Variant selection does not reserve a
+source field for its representation.
+
+### Type identity
+
+Each named declaration creates a distinct type:
+
+[codeblock, $code "moth":
+    Point = (x I32, y I32)
+    Position = (x I32, y I32)
+]
+
+`Point` and `Position` remain incompatible despite identical fields.
+Variants belong to their enclosing type and have no separate type identity,
+subtype relationship or method namespace.
+`Marker = ()` is an ordinary empty nominal type.
+
+A transparent type alias preserves identity. Its name does not become a
+callable constructor or variant qualifier. Dependency aliases follow the
+ordinary import binding rules. See @../aliases/#type-aliases (Type aliases).
+
+### Generic Custom Types
+
+A named declaration can introduce generic parameters:
+
+[codeblock, $code "moth":
+    Envelope type T = (
+        payload = (
+            value T,
+        ),
+    )
+]
+
+Inline declarations inherit their enclosing parameters and cannot declare
+their own. Variants have no independent generic parameters. Generic
+inference, concrete instances and numeric receiving rules belong to
+@../generics (Generics).
+
+Custom Types retain the existing declared-recursion boundary. Combining fields
+and variants does not add recursive or mutually recursive type declarations.

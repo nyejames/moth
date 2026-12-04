@@ -3,7 +3,7 @@ gives each named, positional or default key one receiving type. Every use of
 the same key must agree. Establish the type from receiving uses at the wrapper
 definition. V1 has no independent slot type annotation or caller-directed slot
 type inference. A String slot joins text and a sequence slot collects
-elements. Use a function parameter or struct field when exactly one value is
+elements. Use a function parameter or Custom Type field when exactly one value is
 required.
 
 [codeblock, $code "moth":
@@ -205,8 +205,8 @@ resolve into that routing. An insert with no matching immediate parent remains
 invalid.
 
 Function-local constants can hold stored inserts under the same rules as module
-constants. Imported wrappers, re-exports, namespace references and constant-record
-projections preserve their slot defaults and routing.
+constants. Imported wrappers, re-exports, namespace references and projections
+from compile-time custom values preserve their slot defaults and routing.
 
 A stored insert can be used as a direct contribution to the receiving wrapper.
 An ordinary operand or function argument is a value position even inside a
@@ -214,10 +214,12 @@ bracket construction. Complete the composition before using its result there.
 
 ### Storage of structural helpers
 
-Named constants and constant-record fields may retain open wrappers and stored
-inserts for direct composition. Ordinary collection elements and map keys and
-values must be completed values. This also applies to constant collections and
-does not make const maps legal.
+Named constants and fields of compile-time anonymous custom values may retain
+open wrappers and stored inserts for direct composition. A value containing
+such a helper cannot materialise as a whole runtime value. Ordinary collection
+elements and map keys and values must be completed values, including in
+supported folded collections and maps. This adds no new const-function map
+operations.
 
 For example:
 
@@ -255,7 +257,7 @@ binding cannot hold one:
 
 [codeblock, $code "moth":
     -- Error: the insert escapes as a function value
-    style_for |colour String| -> String {
+    style_for (colour String) -> String {
         return [$in style: [colour]]
     }
 ]
@@ -267,7 +269,7 @@ application. Here a runtime function produces CSS text that a direct `$in style`
 routes into the slot:
 
 [codeblock, $code "moth":
-    style_for |colour String| -> String {
+    style_for (colour String) -> String {
         return [:color: [colour];]
     }
 

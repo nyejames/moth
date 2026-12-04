@@ -34,6 +34,10 @@ Block form also inspects a present option:
 
 `then` provides the value for the surrounding assignment.
 
+The same forms can test a Custom Type variant or capture its common fields.
+A single-predicate value form always needs `else`, even when a common-field
+pattern always matches.
+
 Both branches must provide the value or leave the function through another valid path.
 
 A block-form branch can also diverge instead of producing a value, for

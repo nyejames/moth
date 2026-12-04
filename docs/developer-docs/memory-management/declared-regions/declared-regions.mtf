@@ -140,7 +140,7 @@ Rules:
 - Declared-region identity is not source type identity.
 - Declared region closure occurs on every exit: fallthrough, `return`, `return!`, `break`, recovery exit, and checked-operation failure path.
 
-The declared region name is local to the current executable body scope. It cannot collide with a visible value, type, dependency binding, constant or active declared region. A declared region is not a value. Declared regions are invalid in constants, config, signatures, fields, choices, traits and export surfaces.
+The declared region name is local to the current executable body scope. It cannot collide with a visible value, type, dependency binding, constant or active declared region. A declared region is not a value. Declared regions are invalid in constants, config, signatures, Custom Type members, traits and export surfaces.
 
 Ordinary declarations inside a declared region are not implicitly declared-region-owned. Only declarations with `into region_name` place fresh results or independent graphs into the declared region.
 
@@ -348,7 +348,7 @@ A fresh producer may avoid the copy by allocating directly into the destination 
 An interior alias rooted in declared-region-owned storage cannot escape its declared region by itself.
 
 [codeblock, $code "moth":
-    load_name |id String| -> String, Error! {
+    load_name (id String) -> String, Error! {
         scratch {
             user User into scratch = load_user(id)!
             return user.name -- invalid

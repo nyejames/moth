@@ -5,17 +5,17 @@ This cheatsheet describes Moth's target syntax. The @../progress (progress matri
 Moth reuses a few forms so you can work out what code does from the surrounding declaration, the call or the arm you are reading. Follow the width and height through this example.
 
 [codeblock, $code "moth":
-    Size = | width I32, height I32 = 720 |
+    Size = ( width I32, height I32 = 720 )
 
-    WindowEvent = {
+    WindowEvent = (:
         Opened,
-        Resized | width I32, height I32 = 720 |,
-    }
+        Resized = ( width I32, height I32 = 720 ),
+    )
 
-    describe |event WindowEvent| -> String {
+    describe (event WindowEvent) -> String {
         return if event is {
             case Opened: then "opened"
-            case Resized(width, height): then [:[width] x [height]]
+            case Resized |width, height|: then [:[width] x [height]]
         }
     }
 
@@ -23,11 +23,12 @@ Moth reuses a few forms so you can work out what code does from the surrounding 
     label = describe(WindowEvent::Resized(1280))
 ]
 
-- **Parameter brackets.** `|...|` declares typed parameters in a signature or fields in a struct or choice variant. A loop, option test or `catch` uses the brackets to give supplied values local names. After the syntax migration, closures follow this rule too. A callback declares `|item I32| -> I32` and a closure such as `|n| => n + offset` names its argument and captures the outer `offset`.
-- **Constructors and calls.** Parentheses supply arguments. Both constructors in the example use the declared height of 720. A named argument selects a field or parameter. Parentheses containing named entries can also construct an anonymous record. MON uses this constructor syntax for literal data.
-- **Choices and patterns.** `WindowEvent::Resized(1280)` selects a variant and constructs a value. In the match, `Resized(width, height)` gives the stored fields names for that arm.
+- **Declarations and parameters.** `Name = (...)` declares a Custom Type. Function and trait parameters also use parentheses. A mandatory colon separates common fields from variants, whose payload declarations use `Variant = (...)`.
+- **Contextual bindings.** Pipes name values supplied by patterns, loops, option tests and `catch`. Callback signatures keep `|item I32| -> I32`, and a contextual closure such as `|n| => n + offset` names its argument and captures `offset`.
+- **Constructors and calls.** Parentheses supply arguments. Both constructors in the example use the declared height of 720. A named argument selects a field or parameter. Parentheses containing named entries construct an anonymous custom value. MON uses this constructor syntax for literal data.
+- **Variants and patterns.** `WindowEvent::Resized(1280)` selects a variant and constructs a value. In the match, `Resized |width, height|` selects the stored fields by name for that arm.
 - **Brackets.** A bracket construction can produce a String, a collection or a map. Here the colon introduces a text body and the nested brackets insert its values. The call returns `"1280 x 720"`.
-- **Blocks and branches.** Braces mark the block and the construct determines scope. The choice body lists alternatives. The function body contains statements. One match block holds both arm scopes. Each line-initial reserved `case` starts an arm and its colon ends the header. A case requires a body. A statement fallback may be empty. A Boolean conditional uses bare `else`, while a match or channel readiness fallback uses `else:`.
+- **Blocks and branches.** Braces mark the block and the construct determines scope. The Custom Type declaration lists alternatives after its colon. The function body contains statements. One match block holds both arm scopes. Each line-initial reserved `case` starts an arm and its colon ends the header. A case requires a body. A statement fallback may be empty. A Boolean conditional uses bare `else`, while a match or channel readiness fallback uses `else:`.
 - **Results.** `then` supplies a result to the enclosing value-producing construct. `return` exits the function.
 
 ## Names and statements
@@ -86,7 +87,7 @@ Quoted text and String templates share the `String` type. Use templates for inte
 Quoted strings support `\\`, `\"`, `\n`, `\r` and `\t`. They can't span physical lines. `is`/`is not` compare string contents.
 Strings have no ordering, indexing or in-place character mutation. `Char` supports equality and ordering. `Bool` supports equality only.
 
-### Const records
+### Constant Custom Type values
 
 [codeblock, $code "moth":
     settings #= (
@@ -94,13 +95,13 @@ Strings have no ordering, indexing or in-place character mutation. `Char` suppor
         window = (width = 800, height = 600),
     )
     width #= settings.window.width
-    empty_record #= ()
+    runtime_settings = settings
+    empty_value = ()
 ]
 
-A const record is a compile-time group of named, folded values. Fields have unique labels with explicit values and don't see preceding field labels
-as bindings. Runtime code may read its ordinary fields but can't pass, return or store the whole record or call methods on it.
+`#` requires compile-time evaluation while preserving the same Custom Type identity and field rules. Eligible whole values materialise at runtime with fresh owned storage, preserving sharing inside each materialisation. Later ordinary aliases keep normal reference semantics. Unsupported compile-time-only members prevent whole-value materialisation and identify the offending member.
 
-Core functions with an explicit constant-evaluation contract and declared const functions can fold calls. Ordinary function calls stay runtime calls in every build profile. MON shares constructor syntax and decodes literal data against a receiving schema.
+Exported anonymous constants retain their defining identity. Named constant values retain their methods after materialisation. Core functions with an explicit constant-evaluation contract and declared const functions can fold calls. Ordinary function calls stay runtime calls in every build profile. MON decodes literal data against a receiving schema.
 
 ## References, copies and lifetimes
 
@@ -120,7 +121,7 @@ A mutable declaration from an existing mutable *place* creates a write-through a
 A value returned from a function gets a separate caller binding, even if it shares storage:
 
 [codeblock, $code "moth":
-    same_items |value [I32]| -> [I32] {
+    same_items (value [I32]) -> [I32] {
         return value
     }
 
@@ -132,7 +133,7 @@ A value returned from a function gets a separate caller binding, even if it shar
     ~returned = [3]  -- original still holds [2]
 ]
 
-`copy` deep-copies a binding, field or parenthesised place. It preserves internal sharing but shares no storage with the source.
+`copy` deep-copies a binding, field or parenthesised place. It preserves internal sharing but shares no mutable allocation with the source.
 Every member must be copyable. Opaque handles and resources need an independent-copy contract.
 Literals, templates and computed results are not copyable places.
 
@@ -160,7 +161,7 @@ Annotations, parameters, return types, fields and writes can constrain them befo
 Unlike Rust's broader inference, later uses can't retype a completed Moth expression.
 
 [codeblock, $code "moth":
-    accept_u64 |value U64| {
+    accept_u64 (value U64) {
     }
 
     count = 4_294_967_296
@@ -235,7 +236,7 @@ The operand keeps its own type. An untyped declaration or later use can't supply
     count U64 = cast octet  -- infallible widening
     label String = cast count
 
-    narrow_sum |left U32, right U32| -> U8 {
+    narrow_sum (left U32, right U32) -> U8 {
         value U8 = cast (left + right) catch then 0
         return value
     }
@@ -260,7 +261,7 @@ Custom conversions use explicit trait conformance (see **Custom cast conformance
 A `T?` cast target casts into `T` then wraps the result. Its handler must supply `T`, not `none`:
 
 [codeblock, $code "moth":
-    parse_optional |text String| -> I32? {
+    parse_optional (text String) -> I32? {
         value I32 = cast text catch {
             return none
         }
@@ -274,7 +275,7 @@ Custom error types need explicit recovery or mapping. Postfix `!` is for declare
 ## Functions and calls
 
 [codeblock, $code "moth":
-    describe |prefix String = "item", subject String| -> String {
+    describe (prefix String = "item", subject String) -> String {
         return [: [prefix]: [subject]]
     }
 
@@ -282,13 +283,13 @@ Custom error types need explicit recovery or mapping. Postfix `!` is for declare
     other_label = describe("fruit", subject = "pear")
 ]
 
-Parameters use `|...|`, or `||` when empty. Call with parentheses. Positional arguments precede named ones.
+Parameters use `(...)`, or `()` when empty. Calls also use parentheses. Positional arguments precede named ones.
 A named argument may skip a default, which must be compile-time evaluable and can't refer to other parameters.
 Builtin and host calls use positional arguments. Omit `->` for no success or error results. A function with only a failure slot writes `-> Error!`.
 A const function writes `#` between its name and parameter list. Every call must receive compile-time constants and is executed by the compiler:
 
 [codeblock, $code "moth":
-    double #|value I32| -> I32 {
+    double #(value I32) -> I32 {
         return value * 2
     }
 
@@ -302,7 +303,7 @@ Ordinary function calls stay runtime calls in every build profile, even with con
 Mutable parameters require `~place` for existing mutable storage, including named arguments. Fresh values and explicit copies stay unmarked:
 
 [codeblock, $code "moth":
-    increment |value ~I32| {
+    increment (value ~I32) {
         ~value += 1
     }
 
@@ -318,7 +319,7 @@ Shared parameters reject `~`. Mutable receiver calls require `~` on an existing 
 Multiple return slots remain **separate results, not a tuple**:
 
 [codeblock, $code "moth":
-    pair || -> String, I32 {
+    pair () -> String, I32 {
         return "Priya", 2
     }
 
@@ -333,11 +334,11 @@ There is no `Void` type and a no-success function may fall through.
 ### Never-returning calls: `-> !`
 
 [codeblock, $code "moth":
-    fatal |message String| -> ! {
+    fatal (message String) -> ! {
         assert(false, message)
     }
 
-    require_name |ready Bool| -> String {
+    require_name (ready Bool) -> String {
         name = if ready {
             then "Priya"
         else
@@ -359,14 +360,14 @@ their statement or branch and can't be received as values or handled with `!`,
 Optional values never unwrap implicitly.
 
 [codeblock, $code "moth":
-    find_name |id String| -> String? {
+    find_name (id String) -> String? {
         if id is "" {
             return none
         }
         return "Priya"
     }
 
-    load_label |id String| -> String? {
+    load_label (id String) -> String? {
         name = find_name(id)?  -- absent: return none immediately
         return [: User: [name]]
     }
@@ -397,14 +398,14 @@ Options support equality when their inner type does, but no ordering. There is n
 A final `E!` result slot declares typed failure. `return!` returns an error, postfix `!` propagates a compatible error and `catch` handles it.
 
 [codeblock, $code "moth":
-    load_user |id String| -> String, F64, Error! {
+    load_user (id String) -> String, F64, Error! {
         if id is "" {
             return! Error("Missing id", 404)
         }
         return "Priya", 1.0
     }
 
-    load_summary |id String| -> String, Error! {
+    load_summary (id String) -> String, Error! {
         name, score = load_user(id)!
         return [: [name]: [score]]
     }
@@ -417,7 +418,7 @@ A final `E!` result slot declares typed failure. `return!` returns an error, pos
 
 `Error` has `message String` and `code U32 = 0`. Code `0` is still an error. Custom error types are ordinary nominal types.
 An error-only `-> Error!` function succeeds by reaching the end. Error channels aren't first-class `Result` values.
-Use a choice for domain-level alternatives.
+Use Custom Type variants for domain-level alternatives.
 
 ### Implicit failure
 
@@ -427,17 +428,17 @@ A builtin `Error!` boundary turns them into `Error`. An exported function withou
 while a custom `E!` requires local recovery or explicit mapping.
 
 [codeblock, $code "moth":
-    product |left I32, right I32| -> I32 {
+    product (left I32, right I32) -> I32 {
         return left * right  -- implicit failure can travel through private calls
     }
 
     $export
-    checked_product |left I32, right I32| -> I32, Error! {
+    checked_product (left I32, right I32) -> I32, Error! {
         return product(left, right)
     }
 
     $export
-    product_or_zero |left I32, right I32| -> I32 {
+    product_or_zero (left I32, right I32) -> I32 {
         return product(left, right) catch then 0
     }
 ]
@@ -446,11 +447,11 @@ These boundaries also apply to methods, generic functions and re-exports. Ordina
 A transparent alias of `Error` retains builtin behaviour, but a custom wrapper doesn't.
 
 [codeblock, $code "moth":
-    GeometryError = {
+    GeometryError = (:
         InvalidDimensions,
-    }
+    )
 
-    area |width I32, height I32| -> I32, GeometryError! {
+    area (width I32, height I32) -> I32, GeometryError! {
         result = width * height catch {
             return! GeometryError::InvalidDimensions
         }
@@ -464,7 +465,7 @@ A transparent alias of `Error` retains builtin behaviour, but a custom wrapper d
 It evaluates work once, stops at the first failure and preserves earlier side effects. A handler's own failure propagates outward.
 
 [codeblock, $code "moth":
-    increment_or_zero |value I8| -> I8 {
+    increment_or_zero (value I8) -> I8 {
         return value + 1 catch then 0
     }
 ]
@@ -524,7 +525,7 @@ A producing `if` needs an `else`. Inline `then ... else ...` stays on one logica
 A full match starts with `if value is {`. It evaluates the subject once, then checks the arms in source order. Each `case pattern:` starts a logical line. A guard goes before the colon and can use the pattern captures. The final `else:` handles remaining cases.
 A bodyless `else:` ignores remaining cases in a statement match.
 
-- Ordinary matches need `else:`. A choice match may omit it when all variants appear unguarded. A guarded arm requires `else:`.
+- Ordinary matches need `else:`. A Custom Type match may omit it when unguarded arms cover every variant. Guarded arms add no coverage, but do not prevent later unguarded arms from making the match exhaustive.
 - An option match may omit it with both unguarded `none` and `|name|` arms. Literal matches alone don't cover every present value.
 - Relational patterns work with numbers, `Byte` and `Char`, not `String`. Patterns match the subject's type.
 
@@ -565,13 +566,13 @@ Inclusive endpoints and descending ranges stop without overflowing. `Byte` and `
     }
 ]
 
-An option-producing header runs before every attempted iteration, binding one immutable present payload or exiting on `none`.
+An option-producing header runs before every attempted iteration, binding one shared present payload or exiting on `none`. A mutable capture requires an eligible existing mutable place. Custom Type predicate loops use the same per-attempt matching rule.
 `continue` reevaluates the header, while `break` doesn't. It implies no special `next` method or consumption rule.
 
 ### Constructing a collection with a loop
 
 [codeblock, $code "moth":
-    greetings |names [String]| -> [String] {
+    greetings (names [String]) -> [String] {
         return [loop names |name|:
             [: Hello, [name]!]
         ]
@@ -580,86 +581,81 @@ An option-producing header runs before every attempted iteration, binding one im
 
 The loop body contributes a String for each name. A conditional child can skip a contribution and several children can contribute during one iteration. Layout whitespace between children contributes nothing to a sequence. Put raw text inside a String child. Use a braced statement loop for mutation, `break` or `continue`.
 
-## Structs and receiver methods
+## Custom Types and receiver methods
 
 [codeblock, $code "moth":
-    Person = | name String, age I32 = 0 |
+    Person = (name String, age I32 = 0)
 
-    birthday |this ~Person| {
+    birthday (this ~Person) {
         ~this.age += 1
     }
 
-    display_name |this Person| -> String {
+    display_name (this Person) -> String {
         return this.name
     }
 
     person ~= Person(name = "Priya", age = 30)
-    ~person.age += 1
-    ~person.birthday()  -- mutating receiver needs ~
+    ~person.birthday()
     person_name = person.display_name()
 ]
 
-Each field declares a type. A constructor uses its field default when the caller omits that argument. Each default must evaluate at compile time. The caller supplies every field without a default.
-Identical fields don't make distinct structs compatible. Field mutation requires mutable access.
+A Custom Type has ordered common fields and an optional closed set of variants. Fields have explicit types or inline anonymous declarations. Explicit defaults are checked at declaration, including unused defaults. Optional fields without defaults remain required. Field-slot mutation requires a mutable parent place and retains the access permissions of stored references.
 
-Receiver methods are top-level functions starting with `this T` or `this ~T`, defined in the receiver type's file.
-Methods are visible wherever their receiver type is visible. They can't be imported or exported on their own.
-Mutable methods need `~place.method(...)`.
+Receiver methods are top-level functions starting with `this T` or `this ~T`, defined in the named type's file. They belong to the whole type and are visible wherever it is visible. Mutable calls use `~place.method(...)`. A mutable method can replace its caller's whole value with `~this = replacement`, provided no live borrow is invalidated.
 
-### Runtime anonymous records
+### Variants and common fields
 
 [codeblock, $code "moth":
-    show_state |title String| {
-        child = (count = 3)
-        state ~= (
-            title = title,
-            saved = child,
-            fresh = (enabled = true),
-        )
-        ~state.fresh.enabled = false
-        independent = copy state
-        count = independent.saved.count
-    }
-]
+    Request = (
+        url String,
+        attempts I32 = 0,
+    :
+        Pending,
+        Complete = (response String),
+        Failed = (reason String, code I32 = 503),
+    )
 
-Runtime records use non-empty named fields, evaluated once in source order.
-Field labels aren't local bindings, type annotations or receiving contexts.
-Context-sensitive values such as `none`, `cast` and empty collections need an earlier typed value. Empty `()` is a const record only.
-
-**Each runtime record literal site has its own type**, even when fields match. Repeated execution, aliases and copies retain that identity.
-Records can nest and be copied locally. Hidden record types can't cross function arguments/results, nominal fields, exports,
-collection/map storage or generic arguments.
-Extracted ordinary fields retain their usual types.
-
-## Choices
-
-[codeblock, $code "moth":
-    Status = {
-        Ready,
-        Loading | progress F64 |,
-        Failed | message String, code I32 = 503 |,
-    }
-
-    ready = Status::Ready
-    failed Status = ::Failed(message = "offline")
+    pending = Request::Pending("/home")
+    failed Request = ::Failed(url = "/home", reason = "offline")
 
     if failed is {
-        case Ready: io.line("ready")
-        case Loading(progress): io.line([: [progress]%])
-        case Failed(message as reason, code): io.error([: [code]: [reason]])
+        case Pending: io.line("pending")
+        case Complete |response|: io.line(response)
+        case Failed |code, reason as message|: io.error([: [code]: [message]])
     }
 ]
 
-A choice declares one or more named variants. Even a single variant keeps its qualified name. A fieldless variant takes no parentheses. A variant with fields takes parentheses even when every field has a default.
-A struct or choice payload field can declare a compile-time default of its type. An omitted field uses that default. An optional field without a default requires an argument and an explicitly supplied `none` stays absent. Positional arguments precede named ones. When the receiver specifies the choice type, `::Variant(...)` can omit the type name.
-Write `Choice::Variant` with no whitespace around `::`.
+The colon is mandatory and a variant section contains at least one variant. Common fields exist in every alternative. A type with variants requires variant selection even when it has only one. It has no `Request(...)` constructor. Positional slots are common fields first, then the selected payload. Supplied expressions run once in authored order. Common and payload field names cannot collide.
 
-Patterns capture every exact field name in declaration order. `as` renames the immutable arm-local binding.
-Wildcards and named assignments are invalid. See **Branching** for guards/exhaustiveness.
+Count common and selected payload fields together. Zero fields use bare `Type::Variant`. Any fields require parentheses, even if all are defaulted. A payload declaration is non-empty, so write `Pending`, not `Pending = ()`. Keep `Type::Variant` together without whitespace around `::`.
 
-Same-type equality compares tag and payload only when every possible payload type supports equality.
-Scalars, decimals, qualifying choices/options work. Structs, collections, maps, functions and opaque types don't.
-One unsupported field disables whole-choice equality, including unit variants. Choices have no ordering.
+Common fields support dot access. Patterns select common and active payload fields by name in any order, with omissions allowed. `as` renames a capture and `|~code|` requests a mutable alias from an eligible existing place. Guard captures are read-only until the guard succeeds. Proven disjoint side effects are allowed and false-guard effects persist. A live payload alias prevents replacement of its subject or tag. A common-only predicate uses `if value is |url| { ... }`. See @../branching (Branching) for coverage and guards.
+
+### Anonymous custom types
+
+[codeblock, $code "moth":
+    Window = (
+        title String,
+        size = (width I32 = 800, height I32 = 600),
+    )
+
+    window = Window("Moth")
+    wide = Window("Moth", size = (width = 1280))
+    local = (name = "Priya", details = (active = true))
+    empty = ()
+]
+
+The inline `size` declaration owns a hidden nominal type. Because all its leaves have defaults, the field may be omitted. A named child field still requires an explicit default. An inline child with variants remains required in V1. Supplying a nested literal applies that child's own defaults, never a deep merge with a parent default. Defaults cannot depend on generic parameters.
+
+A fresh literal under a known anonymous receiver constructs that receiver's exact type. Without one, the static literal site owns its identity. Equal-shaped existing values never coerce and named types still require named constructors. Empty `()` is an ordinary anonymous custom value, not a universal unit type.
+
+Hidden children travel inside named enclosing values across function and module boundaries. Exported anonymous constants retain their defining identity. A hidden type has no independently authored signature, method, conformance or generic argument spelling. See @../custom-types/#anonymous-custom-types (Anonymous custom types) for boundary details.
+
+### Equality and copy
+
+Equality requires the same nominal identity and eligible types in every common field and every variant. It compares common fields, the active tag and active payload. Scalars, Dec, eligible Custom Types and options qualify. Collections, maps, callbacks and opaque handles retain their exclusions. There is no Custom Type ordering or graph-equality extension.
+
+Copy eligibility also checks every possible field. A copy duplicates the active graph, preserves sharing within that graph and shares no mutable allocation with its source. An unsupported inactive alternative still disables whole-value copy, while an eligible field projection may be copied separately.
 
 ## Type aliases and generics
 
@@ -667,32 +663,32 @@ One unsupported field disables whole-choice equality, including unit variants. C
     UserId as I32
     Names as [String]
     MaybeName as String?
-    User = | id I32 |
+    User = ( id I32 )
 ]
 
-Aliases are transparent (`UserId` is `I32`). Named structs and choices have their own identity regardless of matching fields.
+Aliases are transparent (`UserId` is `I32`). Named Custom Types have their own identity regardless of matching fields.
 Aliases may chain but not cycle and they create no new constructors.
 
 [codeblock, $code "moth":
-    identity type A |value A| -> A {
+    identity type A (value A) -> A {
         return value
     }
 
-    Box type A = | value A |
-    Maybe type A = {
-        Some | value A |,
+    Box type A = ( value A )
+    Maybe type A = (:
+        Some = ( value A ),
         Empty,
-    }
+    )
 
-    get type A |this Box of A| -> A {
+    get type A (this Box of A) -> A {
         return this.value
     }
 
-    empty type A || -> [A] {
+    empty type A () -> [A] {
         return []
     }
 
-    accept_u64 |value U64| {
+    accept_u64 (value U64) {
     }
 
     box Box of String = Box("Moth")
@@ -702,7 +698,7 @@ Aliases may chain but not cycle and they create no new constructors.
     missing Maybe of String = Maybe::Empty
 ]
 
-Generics apply to top-level structs, choices and free functions.
+Generics apply to top-level Custom Types and free functions. Hidden children belong to their enclosing concrete instance. Defaults may be concrete inside a generic declaration but cannot depend on its type parameters.
 Function type arguments come from call arguments or an immediately expected result, such as `["items [I32] = empty()"]`.
 As with ordinary numeric inference, an unresolved numeric literal can gain its type from later uses when the signature preserves it.
 Generic inference uses the declared signature, rather than the callee's body.
@@ -710,7 +706,7 @@ Generic inference uses the declared signature, rather than the callee's body.
 Use `of` to name concrete generic types. Nested `of` applications need an alias:
 
 [codeblock, $code "moth":
-    Pair type A, B = | first A, second B |
+    Pair type A, B = ( first A, second B )
     StringIntPair as Pair of String, I32
     paired Box of StringIntPair = Box(Pair("count", 3))
 ]
@@ -719,7 +715,7 @@ Use `of` to name concrete generic types. Nested `of` applications need an alias:
 Generic values can be passed, stored and returned without bounds:
 
 [codeblock, $code "moth":
-    make_box type A |value A| -> Box of A {
+    make_box type A (value A) -> Box of A {
         return Box(value)
     }
 
@@ -732,18 +728,18 @@ Operations that depend on `A`, such as comparing or displaying it, need trait bo
 
 [codeblock, $code "moth":
     DISPLAY_TEXT must {
-        display |This| -> String
+        display (This) -> String
     }
 
-    Label = | text String |
+    Label = ( text String )
 
-    display |this Label| -> String {
+    display (this Label) -> String {
         return this.text
     }
 
     Label must DISPLAY_TEXT
 
-    render type Item is DISPLAY_TEXT |item Item| -> String {
+    render type Item is DISPLAY_TEXT (item Item) -> String {
         return item.display()
     }
 ]
@@ -754,7 +750,7 @@ Conformance travels with the type, so callers can use bounded functions without 
 
 Requirements use `This` or `~This` receivers and may return `This` directly, but can't wrap `This` in another type.
 Signatures must match, including access and results.
-Traits are resolved statically. Use choices to represent runtime alternatives between concrete types.
+Traits are resolved statically. Use Custom Type variants to represent runtime alternatives between concrete types.
 
 `READABLE must not WRITABLE` makes the traits incompatible.
 
@@ -763,9 +759,9 @@ Traits are resolved statically. Use choices to represent runtime alternatives be
 A source type opts into a user-defined cast by declaring conformance to a Core cast trait and implementing its required method.
 
 [codeblock, $code "moth":
-    Label = | text String |
+    Label = ( text String )
 
-    to_string |this Label| -> String {
+    to_string (this Label) -> String {
         return this.text
     }
 
@@ -995,11 +991,11 @@ An expressionless `if` offers channel operations. Guards enable candidates. A re
 ## Closures
 
 Constrained closures are planned after the syntax migration. Declare the
-callback's signature on a parameter or named struct field. At the call site,
+callback's signature on a parameter or declared Custom Type field, including a common field, payload field or anonymous child field. At the call site,
 name its arguments between pipes and write one expression after `=>`.
 
 [codeblock, $code "moth":
-    label |caption String, format |text String| -> String| -> String {
+    label (caption String, format |text String| -> String) -> String {
         return format(caption)
     }
 
@@ -1077,7 +1073,7 @@ Helpers in ordinary `.moth` files are shared by every root, while each root keep
     greeting #= "Hello"
 
     $export
-    render || -> String {
+    render () -> String {
         return [: [greeting], [private_label]]
     }
 
@@ -1167,8 +1163,8 @@ boundary and no reachable Moth panic or trap runs. These guarantees never promis
 exhaustion and external termination. `catch` never handles a trap.
 See @../directives/#constraints (Constraints) and @../../developer-docs/numeric-backend-contract (Numeric backend contract).
 
-An authored project-root `@config.moth` contains compile-time values and configuration. It uses ordinary named records for the project and the selected
-builder. Source imports, functions and runtime work belong in ordinary modules:
+An authored project-root `@config.moth` contains compile-time values and configuration. Anonymous custom values hold the project settings and the selected
+builder's settings. Source imports, functions and runtime work belong in ordinary modules:
 
 [codeblock, $code "moth":
     project #= (
@@ -1297,7 +1293,7 @@ Foreign packages depend on the selected builder and target. For example, the HTM
 
 [codeblock, $code "js":
     /**
-     * @moth.sig emphasize |text String| -> String
+     * @moth.sig emphasize (text String) -> String
      */
     export function emphasize(text) {
         return `**${text}**`;
@@ -1307,7 +1303,7 @@ Foreign packages depend on the selected builder and target. For example, the HTM
 [codeblock, $code "moth":
     @vendor/format.js emphasize
 
-    label |text String| -> String {
+    label (text String) -> String {
         return emphasize(text)
     }
 ]

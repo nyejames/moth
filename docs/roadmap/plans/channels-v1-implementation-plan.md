@@ -2,7 +2,7 @@
 
 - **Status** Queued, accepted V1 design
 - **Current slice** None
-- **Blockers** Delivered post-retirement syntax and constrained-closure foundations, final memory compatibility brief, production memory safety foundations and repeated statement option-capture loops
+- **Blockers** Delivered post-retirement grammar, unified Custom Type construction/pattern places and constrained-closure foundations, final memory compatibility brief, production memory safety foundations and shared repeated statement predicate loops with option capture
 - **Next action** Verify the activation evidence below, then review the Phase 0 decisions
 
 Deliver function-owned cooperative tasks and host-integrated Channels on HTML-JS.
@@ -19,7 +19,7 @@ physical memory implementation and full Wasm execution follow on the roadmap.
   classification, the single migrated grammar and retired Wiring contracts,
   dense HIR, ordered native result slots, concrete generic
   targets and stable external binding classifications on the activation tree.
-  Exercise recursive messages only when their ordinary choice representation exists.
+  Consume the ordinary Custom Type message representation, including common and payload fields. Exercise recursive messages only if separately delivered type support already permits them. This plan does not infer new recursion support from unified types.
 - [ ] The memory brief identifies the bounded owners of child arguments, queue
   entries, pending operations, returns and host registrations. Require delivered
   production last-use, provenance, retained-edge, outlives and local/link
@@ -35,10 +35,7 @@ physical memory implementation and full Wasm execution follow on the roadmap.
   a disjoint shared control. Cover ordinary and fallible calls.
   Fix capture in its existing producer if still outstanding. Dispatch and
   selection consume those captures. Stage 6 cannot recover their original order.
-- [ ] Verify delivery of general repeated statement option capture before
-  activation. Test a side-effecting ordinary optional producer
-  first. Its loop owner supplies reevaluation, a fresh binding and nearest-loop
-  exits. Bracket collection construction is separate. Collection-producing statement loops remain an open design question.
+- [ ] Verify the delivered shared repeated statement predicate loop with option capture before activation, using the [conditional-loop contract](../../docs/loops/conditional-loops.mtf) and [payload-pattern access](../../docs/custom-types/payload-patterns.mtf). Test a side-effecting ordinary optional producer first. Its loop owner supplies once-per-attempt evaluation, a fresh binding, last-use/provenance facts and nearest-loop exits, including continue, break, return and propagation. Channels adds actual receive, suspension, exhaustion and join controls in its runtime phases. Bracket collection construction is separate. Collection-producing statement loops remain an open design question.
 
 ## Phase 0. Close the remaining design decisions
 
@@ -217,7 +214,7 @@ Paths below `src/compiler_frontend/` are relative to that directory.
   absence and last-reader teardown. Teardown disposes queued values and
   fails blocked sends with their payloads intact. After a successful handoff,
   cancellation cannot reverse ownership. Run the compiled producer/consumer
-  through a forwarded endpoint and a general repeated-option loop. Verify
+  through a forwarded endpoint and the delivered shared statement loop with option capture. Verify
   messages, absence and failure codes in debug and release.
 
 ## Phase 6. Select atomically and diagnose global deadlock

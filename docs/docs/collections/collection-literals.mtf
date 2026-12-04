@@ -94,7 +94,7 @@ A sequence body accepts child constructions and structural control flow.
 Formatting whitespace contributes nothing. Raw text belongs in a String child.
 
 [codeblock, $code "moth":
-    greet |names [String]| -> [String] {
+    greet (names [String]) -> [String] {
         return [loop names |name|:
             [: Hello, [name]!]
         ]

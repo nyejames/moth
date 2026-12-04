@@ -1,7 +1,7 @@
-Braces enclose the statements in a function, branch or loop. A function names its parameters between pipes. Call it with arguments in parentheses.
+Braces enclose the statements in a function, branch or loop. A function declares its parameters in parentheses. A call supplies its arguments in parentheses too.
 
 [codeblock, $code "moth":
-    greet |name String| {
+    greet (name String) {
         io.line([: Hello, [name]!])
     }
 
@@ -13,7 +13,7 @@ Here `name` is the function's parameter. The brackets construct a String from te
 A Boolean decision uses one pair of braces. A bare `else` starts the other branch inside those braces.
 
 [codeblock, $code "moth":
-    report |ready Bool| {
+    report (ready Bool) {
         if ready {
             message = "Ready!"
             io.line(message)

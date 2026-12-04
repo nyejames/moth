@@ -32,35 +32,33 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 ## Sequenced work
 
 
-- [Hard removal of Wiring and Routes](./plans/remove-wiring.md) - **First on this branch.** Record the runnable behaviour, then remove the special parameter contracts and their compiler paths. The pre-release interval before closures uses ordinary functions and choice constructors.
+- [Hard removal of Wiring and Routes](./plans/remove-wiring.md) - **First on this branch.** Record the runnable behaviour, then remove the special parameter contracts and their compiler paths. The pre-release interval before closures uses ordinary functions and nominal constructors.
 
 - [Const-function profile-independent semantic foundation and evaluation](./plans/const-functions-evaluation-foundation-and-semantics-plan.md) - **ACTIVE.** Foundation gates complete: release-only ordinary-call speculation is deleted, the frontend takes no build profile and a permanent debug/release parity test guards the backend handoff. Match and multi-result phases and independent corrections are complete. The owner-approved corrective checkpoint replaces live alias refresh with bounded interpreter storage and projection-aware generational access validation. Runtime static borrow checking is not applied to const bodies. Close the checkpoint before immutable const-method support, stepped-loop investigation and final integration.
 
-- [Moth syntax migration](./plans/moth-new-syntax-implementation-plan.md) - Requires the completed Wiring removal and the existing profile-independent const publication and access contracts. Coordinate bracket construction, blocks, choices and MON in one source cutover.
+- [Moth syntax migration](./plans/moth-new-syntax-implementation-plan.md) - **Implementation queued.** Requires completed Wiring removal, verified profile-independent const graph publication and production access facts. Establish the integrated syntax branch as the primary development branch before source cutover. Coordinate bracket construction, executable blocks, unified Custom Type delivery, MON and the authored corpus in one grammar change.
+
+- [Custom Types](./plans/custom-types-implementation-plan.md) - **Documentation prepared, implementation queued.** The accepted nominal model and work queue are documented. In the same coordinated syntax work, consolidate declarations, common fields, variants, anonymous values, defaults, const/runtime materialisation, named pattern places and repeated predicate loops. Later implementation consumes the delivered bounded const graph, production provenance/borrow and compact typed-construction capabilities on the primary development branch. Closures, Channels execution and full Wasm aggregates retain their own gates.
 
 - [Project package libraries and exact build selection](./plans/project-package-libraries-and-build-selection-plan.md) - Queued after namespaced public export paths and before Lappet resumes. Add exact ObVer-qualified config declarations, project-local package libraries, deterministic catalogue resolution and isolated package graphs. This delivers compiler foundations without a global package manager or native runtime work.
 
-- [Constrained closures](./plans/constrained-closures.md) - Queued after the syntax migration. Add call-bounded callbacks and owner-retained handlers against the verified retirement baseline. Exposing either form requires validated call effects and borrow evidence. Retention also requires verified lifetime and cleanup across module boundaries.
+- [Constrained closures](./plans/constrained-closures.md) - Queued after the coordinated grammar, unified Custom Type construction/publication and pattern-place capabilities. Add call-bounded callbacks and owner-retained handlers, including declared common/payload slots and borrowed slot captures, against the verified retirement baseline. Exposing either form requires validated call effects and borrow evidence. Retention also requires verified lifetime and cleanup across module boundaries.
 
 - [Resource-only roots](./plans/resource-only-roots-plan.md) - Queued after the profile-independent semantic foundation gates: Add comment-only `@resources.moth` markers that expose scoped, explicitly extended file resources without a package facade, preserving source ownership and the existing resource pipeline.
 
 - [Core Math fast counterparts](./plans/core-math-fast-counterparts-plan.md) - Queued after resource-only roots: Evaluate and implement a small, benchmark-justified set of explicit `fast_*` Core Math helpers, including the distinct `fast_hypot` algorithm. Reuse trusted package contracts and existing lowering machinery without changing ordinary Math.
 
-- [Runtime anonymous records](./plans/runtime-anonymous-records-plan.md) - Queued: consume delivered shared MON syntax, exact numeric types and bounded known-leaf inference. Wait for the required compact typed-expression and ordinary-struct construction capabilities. Support recursive local anonymous records through ordinary hidden nominal structs, with explicit nominal children and transitive escape checks.
-
 - [Official foreign-binding trust and constraint evidence](./plans/official-foreign-binding-trust-and-constraints-foundation-plan.md) - Queued: secure the compiler-controlled distinction between user foreign packages and approved vendored implementations. Extend the existing Core-only per-callable evidence through registration, linking and public summaries so `$safe_math` and `$infallible` remain accurate across foreign calls.
 
 - [Reusable generics, type-parametric Core bindings and file-backed JS/WAT](./plans/generics-core-bindings-and-file-backed-js-wat-plan.md) - Queued: file-private reusable generic declarations, closed numeric-family limits, bounded nested-call context, trusted scalar-parametric Core bindings and file-backed JS/WAT implementations. Deliver generic min, max, clamp and uniformly fallible abs. Consume exact numeric semantics and existing backend capabilities without waiting for the later mixed-Wasm implementation.
 
-- TODO plan: Struct layout directives. Consume the delivered numeric scalar sizes, natural alignment and element strides. Define compiler-owned $layout contracts, permitted field types, aggregate alignment/padding, target validation and semantic/interface fingerprints before physical memory-layout decisions and Wasm struct lowering consume them. The nominal type model stays unchanged.
+- TODO plan: Custom Type layout directives. Consume the delivered numeric scalar sizes, natural alignment and element strides. Define compiler-owned $layout contracts, permitted field types, aggregate alignment/padding, target validation and semantic/interface fingerprints before physical memory-layout decisions and Wasm aggregate lowering consume them. The nominal type model stays unchanged.
 
 - [Final memory design and Channels compatibility brief](./plans/final-memory-management-redesign-and-implementation-plan.md#pre-channels-design-and-safety-foundation-checkpoint) - Reconcile the canonical memory model with accepted Channels V1, consolidate the memory work items and freeze the production semantic/physical handoff before implementation.
 
 - [Memory safety foundations](./plans/final-memory-management-redesign-and-implementation-plan.md#pre-channels-design-and-safety-foundation-checkpoint) - Deliver production borrow/last-use, provenance, retention and mandatory local/link lifetime topology proof plus the conservative validated JS memory handoff. Review and validate before Channels activation. Boracle research informs this work; no alternate channel checker.
 
-- [Repeated option-capture loops](./plans/repeated-option-capture-loops-plan.md) - Prerequisite for Channels V1 stream draining. A statement loop reevaluates a `T?` expression once per attempt, binds the present payload in its body and exits on `none`.
-
-- [Channels V1](./plans/channels-v1-implementation-plan.md) - Deliver structured function-owned tasks, inferred suspension, typed channels, bounded buffering, selection, cancellation, error propagation, host-integrated HTML-JS and a validated portable Wasm handoff. Consume the delivered repeated statement option-capture loop. Consume the delivered memory safety foundations. No full-control collector-free or full Wasm implementation prerequisite.
+- [Channels V1](./plans/channels-v1-implementation-plan.md) - Deliver structured function-owned tasks, inferred suspension, typed channels, bounded buffering, selection, cancellation, error propagation, host-integrated HTML-JS and a validated portable Wasm handoff. Consume delivered unified Custom Type message construction, shared repeated statement predicate loops with option capture and the memory safety foundations. The Channels runtime owns stream-draining, suspension, exhaustion and join verification. No full-control collector-free or full Wasm implementation prerequisite.
 
 - [Memory management implementation](../developer-docs/memory-management) - Review the delivered Channels runtime and its lifetime/cleanup facts, then complete physical memory planning, region and REC lowering, precision and collector-free verification before full Wasm backend implementation. Reuse the completed memory safety foundations.
 
@@ -70,7 +68,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - TODO plan: Structural feature selection and config-only feature declarations. Add pre-graph $feature source selection, declared feature names, builder identity predicates and selection-aware graph/interface/cache validation. Promote this to a hard prerequisite before enabling multi-builder projects.
 
-- TODO plan: Moth-native MON integration and static asset builder. Schedule after every roadmap item listed above this entry. Consume the standalone `moth-mon` codec, its expanded numeric schemas and shared `moth-lexical` policies for compiler-owned `$mon` convenience, automatic schemas from ordinary Moth types, checked anonymous-record generation, explicit source encode/decode operations and backend integration. The syntax migration owns coordinated source and codec support for the empty map `[=]`. Complete remaining source parity for Unicode escapes and contextual `::Variant` construction. Add the static `.mon` project builder through normal output ownership. Exact directive and command syntax remain design work. Standalone Rust availability delivers none of these source/runtime or builder capabilities.
+- TODO plan: Moth-native MON integration and static asset builder. Schedule after every roadmap item listed above this entry. Consume the standalone `moth-mon` codec, its expanded numeric schemas and shared `moth-lexical` policies for compiler-owned `$mon` convenience, automatic schemas from ordinary Custom Types, checked anonymous custom value generation, explicit source encode/decode operations and backend integration. Consume the coordinated source/codec support for the empty map `[=]`, common-plus-payload schemas, prepared defaults and contextual `::Variant` construction. Complete remaining source parity for Unicode escapes. Add the static `.mon` project builder through normal output ownership. Exact directive and command syntax remain design work. Standalone Rust availability delivers none of these source/runtime or builder capabilities.
 
 - [Built-in testing and test modules](./plans/built-in-testing-and-test-modules-plan.md) - Late priority, after the final `$export` directive and support-package model: reserved `tests/` source modules, scoped test-only `@package.moth` support exports, `$test` functions and the `moth test` runner. The plan records accepted boundaries and the implementation-time contracts still to settle.
 
@@ -222,7 +220,7 @@ performs semantic symbol resolution or syntax diagnostics.
 
 ## UI event delivery
 
-Constrained closures cover explicit reads and synchronous callback invocation after the syntax migration. Browser event delivery, cancellation and redraw scheduling belong to the consuming runtime or library. A closure that returns a message supplies an ordinary value for that consumer.
+Constrained closures cover explicit reads and synchronous callback invocation after the coordinated grammar and Custom Type capabilities are delivered. Browser event delivery, cancellation and redraw scheduling belong to the consuming runtime or library. A closure that returns a message supplies an ordinary value for that consumer.
 
 ## Hash map follow-ups
 
@@ -236,7 +234,7 @@ from the numeric checkpoint:
 
 After fixed collection type constraints:
 
-- default-fill syntax such as `{...none}` and `{...0}`
+- default-fill construction for repeated `none` or zero values
 - explicit fixed and growable conversion through `copy` after cast and copy hardening
 - growable initial-capacity hints only if future backend work shows they are useful
 

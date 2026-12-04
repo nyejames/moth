@@ -26,6 +26,7 @@ loop body do not run for the current iteration.
 The next action depends on the loop form:
 
 - a conditional loop checks its condition again
+- a repeated pattern loop evaluates its subject and tests the pattern again
 - a collection loop advances by its step to the next visited item
 - a range loop advances its counter by the step, then checks the next bound
 

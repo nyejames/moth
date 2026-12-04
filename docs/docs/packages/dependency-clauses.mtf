@@ -90,8 +90,7 @@ Each selected entry can have its own alias. A clause-level `as` is mutually excl
 ### Bindable symbol categories
 
 - functions
-- structs
-- choices
+- Custom Types
 - type aliases
 - traits
 - compile-time constants
@@ -133,7 +132,7 @@ Dependency bindings are file-local and visible throughout the file independent o
 - A dependency alias cannot hide an existing visible name.
 - If `render` is already declared in the file, `@other render` is an error. Pick a different local name.
 - A public route that overlaps a different concrete provider, such as a visible child, local source or registered package prefix, is an eager collision even when unused. An ambiguous facade base reports `MOTH-IMPORT-0006` on use. A case-only match counts.
-- Leading-case mismatches warn. For example, binding a struct with a lowercase alias or a function with an uppercase alias triggers a warning.
+- Leading-case mismatches warn. For example, binding a named Custom Type with a lowercase alias or a function with an uppercase alias triggers a warning.
 
 ### Provider clauses
 

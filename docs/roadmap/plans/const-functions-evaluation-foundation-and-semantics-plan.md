@@ -8,12 +8,14 @@
 
 **Tech stack:** Rust, Moth compiler frontend, typed AST, TIR, existing integration runner and frontend benchmark instrumentation.
 
-**Spec and permanent authorities:** `docs/compiler-design-overview.md` (Stage 4, typed expression ownership, result slots and const execution), `docs/docs/functions/function-declarations.mtf`, `docs/docs/functions/returns-and-multiple-values.mtf`, `docs/docs/structs/receiver-methods.mtf`, `docs/docs/constants/constant-folding.mtf`, `docs/docs/directives/constraints.mtf`, `docs/docs/loops/collection-loops.mtf`, `docs/developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf`, the canonical pattern references and `docs/docs/design-scope/deferred-and-outside-scope.mtf`. The accepted decisions below supersede the old V1 restrictions only for the features explicitly approved here. Transfer enduring decisions into their canonical owners as implementation lands.
+**Spec and permanent authorities:** `docs/compiler-design-overview.md` (Stage 4, typed expression ownership, result slots and const execution), `docs/docs/functions/function-declarations.mtf`, `docs/docs/functions/returns-and-multiple-values.mtf`, `docs/docs/custom-types/receiver-methods.mtf`, `docs/docs/constants/constant-folding.mtf`, `docs/docs/directives/constraints.mtf`, `docs/docs/loops/collection-loops.mtf`, `docs/developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf`, the canonical pattern references and `docs/docs/design-scope/deferred-and-outside-scope.mtf`. The accepted decisions below supersede the old V1 restrictions only for the features explicitly approved here. Transfer enduring decisions into their canonical owners as implementation lands.
 
 **Status:** Foundation Phases A-C, Phases 0-4 and const live-execution checkpoints C1-C3 are complete. C4 publication and C5 integration remain open.
 **Current slice:** C4's store transaction landed in `4f976cca92`. The [ordinary borrow checker](./production-borrow-checker-bc06-redesign.md#resume-point) still gates shared runtime lowering and Phase 5.
 **Approved C1 decisions:** Retain read-only stored referents and publish owned graphs that preserve observable allocation sharing. Fresh runtime materialisation uses ordinary runtime receiving and access rules.
 **Next action:** Finish the ordinary borrow checker's required controls before enabling shared runtime lowering. The [C4 checkpoint](#c4-integrate-required-evaluation-and-close-publication) records the store and import results.
+
+The recorded source witnesses, current implementation names and completed checkpoint observations below describe their measured Alpha trees. Preserve that evidence. The accepted [Custom Type contract](../../docs/custom-types/custom-type-declarations.mtf) and [constant value contract](../../docs/constants/constant-custom-values.mtf) now define the destination for the later coordinated cutover. This foundation still owns C4/C5 publication, immutable const methods and the stepped-loop investigation. Unified nominal types, hidden identities, aggregate materialisation consumers and new pattern syntax remain separately gated consumers of those capabilities.
 
 ## Global constraints
 
@@ -77,7 +79,7 @@ Keep the ordinary language's exclusions, such as tuple values, macros and operat
 
 - Match **inside const-function execution** does not introduce general static match specialisation of ordinary runtime code.
 - Allowing multi-result **required** const calls does not introduce optional ordinary-function evaluation.
-- Immutable const methods do not enable methods on anonymous data-only const records or bypass same-file receiver ownership.
+- Immutable const methods do not introduce methods on anonymous Custom Types or bypass same-file receiver ownership. Runtime calls remain ineligible during required const execution. Eligible runtime materialisation of a named constant retains that named type's ordinary methods when the unified value capability is delivered.
 - Required constant evaluation remains eager where language semantics need values. Retained pure eager folding must be deterministic, justified and preserve selected-operation evidence; never evaluate unreachable work.
 - Static branch selection uses only required const values and established deterministic eager expression folding, never optional whole-function evaluation.
 - Explicit test compilation is a semantic input. Debug/release are optimisation and instrumentation profiles, not source semantics.
@@ -784,7 +786,7 @@ documentation check passed for the updated progress page.
 ### C4. Integrate required evaluation and close publication
 
 - [ ] Run the same access owner in type-level evaluation, initialisers, defaults, const fragments, TIR, imported/package const calls and any short compiler service that actually executes source const bodies. Config currently excludes source function declarations and imports. Keep it that way, without HIR. Direct template services invoking provider const functions use the same access checks.
-- [ ] Implement the C1-approved outer publication contract. Freeze validated finite data into the existing `ConstValueStore`/owned public projection, preserving types, structural resource strings, configuration/project provenance, slot order and const-record restrictions. Never publish storage IDs, generations or borrowed graphs. Release temporary state at the owning boundary. A failed required evaluation publishes no partial semantic success.
+- [ ] Implement the C1-approved outer publication contract. Freeze validated finite data into the existing `ConstValueStore`/owned public projection, preserving types, structural resource strings, configuration/project provenance, slot order and current runtime-eligibility boundaries. The later unified aggregate consumer replaces marker-based restrictions using these completed graph facts. Never publish storage IDs, generations or borrowed graphs. Release temporary state at the owning boundary. A failed required evaluation publishes no partial semantic success.
 - [ ] Keep imported callable materialisation on stable origins and retained syntax/context. No provider HIR or const borrow summaries. Check private helper chains and donor diagnostic sites. Ensure provider semantic changes invalidate consumer folded results through existing interface/materialisation compatibility facts, not another fingerprint domain.
 - [ ] Extend the real build-service parity fixtures with valid and invalid const access, imports/packages, structural results and type-level evaluation. Verify identical debug/release diagnostics, output and runtime handoff. No const function, target requirement or link edge reaches runtime. Preserve the fail-closed runtime HIR guard. Runtime borrow rules still reject conflicting mutable aliases.
 - [x] Retain the ordinary multi-bind false-conflict report as independent runtime work. The new const policy neither fixes nor justifies that bug. Fix separately in its ordinary HIR/borrow owner with approval, preserving simultaneous RHS evaluation and the distinction between fresh slots and fresh allocations.
@@ -956,18 +958,18 @@ These are historical checkpoint results. They verify the independent corrections
 
 ### Task 5.1: Trace receiver identity before choosing an API
 
-- [ ] Inspect method declaration and call parsing. Confirm how the current `name #|...|` modifier intersects with `this T` receiver declarations, including declaration-time restrictions.
+- [ ] Inspect method declaration and call parsing. Confirm how the current `name #|...|` modifier intersects with `this T` receiver declarations, including declaration-time restrictions. Use the owning foundation tree's supported grammar until the coordinated parameter cutover delivers `name #(...)`.
 - [ ] Trace `ExpressionOperationView::MethodCall`, resolved callable target, receiver argument position, metadata, method visibility and success shape. The receiver is stored separately from other arguments. Locate the unconditional `MethodCall` refusal in `const_execution/eligibility.rs::classify_const_expression` and the `Call`-only handling in `const_execution/rewrite.rs::const_call_site`.
-- [ ] Inspect the independent gates in `module_ast/environment/function_signatures.rs` (all const receiver declarations rejected) and `field_access/receiver_calls/source_methods.rs` (calls in const bodies rejected, plus a distinct runtime-method-on-const-record refusal). Determine precisely which gate should permit eligible const methods, without weakening the data-only const-record restriction.
+- [ ] Inspect the independent gates in `module_ast/environment/function_signatures.rs` (all const receiver declarations rejected) and `field_access/receiver_calls/source_methods.rs` (calls in const bodies rejected, plus a distinct runtime-method-on-const-record refusal). Determine precisely which gate permits eligible const methods while preserving required-const callable eligibility and runtime-content restrictions. The old marker-based runtime refusal is a cutover boundary, not the permanent rule for named constants.
 - [ ] Inspect how nominal type publication carries same-file methods to consumers. Identify any missing const-evaluation summary in an existing callable record before introducing a new record.
 - [ ] Decide whether the method can be prepared as an ordinary `ConstFunctionExecutable` with its receiver bound as the first parameter. Prefer this shared route.
 
 ### Task 5.2: Accept the narrow receiver contract
 
-- [ ] Allow only a shared immutable `this T` receiver on an eligible same-file source-authored nominal struct or choice.
+- [ ] Allow only a shared immutable `this T` receiver on an eligible same-file named Custom Type. On the foundation tree these are the existing nominal struct and choice owners, which remain in place until their coordinated replacement.
 - [ ] Require compile-time-known receiver and arguments. Use normal receiver-call syntax and the existing const marker. Keep ordinary receiver methods unaffected.
 - [ ] Reject `this ~T`, generic const methods, foreign/opaque/builtin receiver extension and cross-file receiver ownership.
-- [ ] Preserve nominal type identity, method visibility and the data-only const-record restriction. Eligible compile-time methods on supported nominal constant receivers must remain distinguishable from ordinary runtime methods called on data-only const-record values. Keep those runtime method calls rejected, including for nominal values where the established rule applies. Do not turn anonymous compile-time records into runtime method-capable values. If existing identity/eligibility facts cannot express this distinction, stop for an explicit design decision rather than broadly removing the guard.
+- [ ] Preserve nominal type identity, method visibility and required-const eligibility. Ordinary runtime methods stay ineligible inside required const evaluation. Once an eligible named constant is materialised at runtime, it keeps its ordinary named-type methods. Anonymous Custom Types gain no independently attached methods. Consume the unified identity/materialisation capability when delivered rather than keeping a blanket record-only method ban or implementing that future type replacement inside this phase.
 - [ ] Produce a source diagnostic at the authored declaration or call boundary, as appropriate. A never-called invalid const method must receive the established declaration-time eligibility check.
 
 ### Task 5.3: Execute through the existing callable path
@@ -982,13 +984,13 @@ These are historical checkpoint results. They verify the independent corrections
 ### Task 5.4: Validate method semantics
 
 - [ ] Add or extend cases for nominal struct and choice receivers, explicit parameters, nested const calls, composite returns and multiple returns.
-- [ ] Cover imported receiver types, method visibility, runtime receiver refusal, mutable receiver rejection, generic rejection and invalid ownership. Add positive/negative regressions for every declaration, resolution, eligibility and call-rewrite gate, including ordinary runtime methods on data-only const records.
+- [ ] Cover imported receiver types, method visibility, runtime receiver refusal, mutable receiver rejection, generic rejection and invalid ownership. Add positive/negative regressions for every declaration, resolution, eligibility and call-rewrite gate, including an ordinary runtime method rejected in required const execution. When unified runtime materialisation is delivered, pair that rejection with an ordinary method on an eligible materialised named constant.
 - [ ] Cover template/string values returned by a const receiver method without making runtime templates legal.
 - [ ] Check receiver and argument evaluation order, failures and source provenance. Cover projected receivers, stale receiver access, returned aliases, imported methods and copies through the same dynamic checks.
 
 **Phase 5 exit:** Eligible immutable const methods use the same prepared executable and value evaluator as free const functions. No parallel dispatch or execution representation exists.
 
-**Docs:** Update `docs/docs/structs/receiver-methods.mtf`, `function-declarations.mtf` and the progress matrix.
+**Docs:** Update `docs/docs/custom-types/receiver-methods.mtf`, `function-declarations.mtf` and the progress matrix.
 
 **Review:** Audit callable publication, nominal identity, receiver mutability and redundant call-target classification. This phase may pause.
 
@@ -1099,7 +1101,7 @@ Update the canonical unsuffixed reference that owns the feature:
 
 - Match: `docs/docs/functions/function-declarations.mtf` and the canonical pattern reference only if the contract needs a const-specific distinction.
 - Multi-results: `function-declarations.mtf`, `returns-and-multiple-values.mtf` and the existing native result-slot architecture reference if a permanent boundary changed.
-- Receiver methods: `docs/docs/structs/receiver-methods.mtf` and `function-declarations.mtf`.
+- Receiver methods: `docs/docs/custom-types/receiver-methods.mtf` and `function-declarations.mtf`.
 - Stepped loops: `docs/docs/loops/collection-loops.mtf` only if a const-specific contract must be described, since the runtime stepping semantics already live there.
 - Shared evaluation: `docs/compiler-design-overview.md` Stage 4 only if architecture ownership changes, with implementation details in Rust module documentation.
 

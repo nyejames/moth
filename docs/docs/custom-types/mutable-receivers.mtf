@@ -1,0 +1,84 @@
+A mutable receiver borrows an existing place for exclusive access.
+Put `~` before the receiver type in the declaration and before the
+receiver at the call site.
+
+[codeblock, $code "moth":
+    Vector2 = (x F64, y F64)
+
+    reset (this ~Vector2) {
+        ~this.x = 0.0
+        ~this.y = 0.0
+    }
+
+    vector ~= Vector2(3.0, 4.0)
+    ~vector.reset()
+]
+
+The writes change the caller's vector. Prefix the whole field access with
+`~` when writing through `this`.
+
+### Call access
+
+A mutable receiver requires an eligible writable place, such as the mutable
+binding above. An immutable binding or a temporary constructor result cannot
+grant that access.
+
+An ordinary mutable function parameter may accept a fresh value directly.
+To call a mutable method on a fresh value, bind it to a mutable name first.
+A compiler-created temporary does not change this source rule.
+
+The call marker follows the receiver declaration. A shared method rejects
+`~` and a mutable method requires it. The marker grants access for this
+call without moving the value or changing its nominal type.
+
+Mutation still respects live aliases and the permissions of referenced
+children. Replacing a field slot does not grant authority to mutate the old
+child allocation. See @../memory/#copy-and-exclusive-access
+(Copy and exclusive access).
+
+### Whole-value replacement
+
+`~this = value` writes through a mutable receiver to the caller's place.
+The replacement must have the same nominal type. A shared receiver cannot
+perform the write.
+
+[codeblock, $code "moth":
+    Connection = (
+        address String,
+        retries I32 = 0,
+    :
+        Disconnected,
+        Connected = (session_id I64),
+    )
+
+    disconnect (this ~Connection) {
+        ~this = Connection::Disconnected(copy this.address)
+    }
+
+    connection ~= Connection::Connected("server", 2, 42)
+    ~connection.disconnect()
+]
+
+The caller now holds `Disconnected`. Its address is supplied again and
+`retries` uses the default of zero. The explicit copy makes the retained
+address independent of the storage being replaced.
+
+Every replacement constructs the complete new value. Common fields must be
+supplied or defaulted again. There is no tag setter or automatic carry-over
+of old common fields.
+
+The right-hand side finishes successfully before the replacement commits.
+If it fails, the replacement remains uncommitted. Earlier right-hand-side
+effects retain their ordinary behaviour and are not rolled back.
+
+### Captures and retained references
+
+A live pattern capture can depend on the matched value's field storage or
+selected payload. An overlapping whole-value replacement is invalid while
+that capture may still be used. Ordinary last-potential-use rules can permit
+replacement after its final use.
+
+A reference retained from the old value still needs ordinary borrow and
+lifetime proof. Whole-receiver syntax grants no exception for a dangling
+reference or an invalidated projection. These are the same rules used for
+ordinary mutable places, described in @../memory (Memory).

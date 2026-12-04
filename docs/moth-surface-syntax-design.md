@@ -1,26 +1,26 @@
 # Moth Surface Syntax After Unified Bracket Construction
 
-**Design record | 26 November 2026**
+**Accepted design | Updated 4 December 2026**
 
-This document records the chosen source syntax for Moth after collections, maps and templates move to square brackets. The examples describe the target language. Read each example as a separate scope unless it refers back to the shared `Size` and `WindowEvent` declarations. The checked reference revisions predate this grammar. The syntax migration follows the hard removal of Wire and Route. Closures V1 follows the migration. The Channels V1 runtime has its own delivery requirements.
+This document records the chosen source syntax for Moth after collections, maps and templates move to square brackets. The examples describe the target language. Read each example as a separate scope unless it refers back to the shared `Size` and `WindowEvent` declarations. The checked reference revisions predate this grammar. The coordinated syntax and Custom Types cutover follows the hard removal of Wire and Route, completed const publication and the required production borrow capabilities. It starts after this branch becomes the primary development branch. Closures V1 follows the cutover. The Channels V1 runtime has its own delivery requirements.
 
-The bracket proposal defines construction, splicing, wrappers, capacity proofs and MON collection data. This companion defines blocks, branch and readiness arms, declared regions, choice declarations and shared field defaults. Read the examples using the agreed spellings even when the linked baseline references use the earlier grammar. [Unified Bracket Construction for Moth](unified-bracket-construction-design.md)
+The bracket proposal defines construction, splicing, wrappers, capacity proofs and MON collection data. This companion defines blocks, branch and readiness arms, declared regions, Custom Type declarations and shared field defaults. Read the examples using the agreed spellings even when the linked baseline references use the earlier grammar. [Unified Bracket Construction for Moth](unified-bracket-construction-design.md)
 
 ## 1. Reading the new syntax
 
 ```moth
-Size = | width I32, height I32 = 720 |
+Size = ( width I32, height I32 = 720 )
 
-WindowEvent = {
+WindowEvent = (:
     Opened,
-    Resized | width I32, height I32 = 720 |,
+    Resized = ( width I32, height I32 = 720 ),
     Closed,
-}
+)
 
-describe |event WindowEvent| -> String {
+describe (event WindowEvent) -> String {
     return if event is {
         case Opened: then "opened"
-        case Resized(width, height): then [: [width] x [height]]
+        case Resized |width, height|: then [: [width] x [height]]
         case Closed: then "closed"
     }
 }
@@ -37,26 +37,28 @@ The second event carries a width of 1280 and a height of 720. The function reads
 |---|---|
 | `[T]`, `[N T]`, `[K = V]` | A growable collection, a fixed-capacity collection or a map in type position. |
 | `[...]` and `[head: body]` | A construction. A colon at the head boundary introduces body content. |
-| `Name = \| fields \|` | A named struct with one constructor. Its parameter brackets declare the fields, as they do for a choice payload. |
-| `Type = { ... }` | A choice declaration. Its comma-separated members are alternative constructors. |
-| `Type(...)`, `Choice::Variant(...)` and `f(...)` | A named constructor, a payload constructor or a function call with the normal argument list. An anonymous record has named entries in parentheses. |
+| `Name = (fields)` | A named field-only Custom Type, constructed with `Name(...)`. |
+| `Name = (common fields : variants)` | A Custom Type with a mandatory colon before its closed variants. A payload variant declares `Variant = (fields)`. |
+| `Type(...)`, `Type::Variant(...)` and `f(...)` | A named constructor, a payload constructor or a function call with the normal argument list. An anonymous custom value has named entries in parentheses. |
 | `header { ... }` | The body of a function, control-flow construct, declaration or named region. Each construct defines visibility inside its body. |
 | `case ...:` and `else:` | An arm and its fallback. A subject match tests patterns. An expressionless `if` selects a channel operation. |
 | `then` and `return` | `then` supplies a result to an enclosing value-producing construct. `return` exits the function. |
 
-Braces mark the block and the construct determines scope. Moth code closes these blocks with `}`. Strings, raw text and embedded languages can still contain literal braces or semicolons. Grouping an expression in parentheses continues to work. Standalone braces introduce neither an anonymous record nor a general-purpose lexical block. Whether to add a standalone lexical block or anonymous lifetime region remains a separate open design question.
+Braces mark the block and the construct determines scope. Moth code closes these blocks with `}`. Strings, raw text and embedded languages can still contain literal braces or semicolons. Grouping an expression in parentheses continues to work. Standalone braces introduce neither an anonymous custom type nor a general-purpose lexical block. Whether to add a standalone lexical block or anonymous lifetime region remains a separate open design question.
 
-### Parameter brackets
+### Parameters and contextual bindings
 
-Read `|...|` in its header. A function signature declares named, typed parameters. A trait method requirement uses the same form, with `This` or `~This` for its receiver. A struct or choice variant declares fields. In a loop, an option test or a `catch`, the construct supplies the values and their types. The brackets give those values local names.
+Parentheses declare function parameters, trait requirements and Custom Type members in their defining context. Calls and constructors also use parentheses to supply values. A mandatory `=` distinguishes a named type or payload variant declaration from construction.
+
+Pipes declare callback signatures and contextual bindings. A loop, pattern, option test or `catch` supplies the values and their types. Its pipes give those values local names. In a function parameter list, `format_label |text String| -> String` declares one callback slot.
 
 Constrained closures follow the syntax migration. A callback parameter declares its own signature inside the enclosing parameter list. At the call site the closure names the incoming arguments and `=>` introduces its result expression.
 
 ```moth
-row_label |
+row_label (
     title String,
     format_label |text String| -> String,
-| -> String {
+) -> String {
     return format_label(title)
 }
 
@@ -71,7 +73,7 @@ The inner `|text String| -> String` belongs to `format_label`. Each invocation s
 ### One pair of braces around a conditional
 
 ```moth
-report |ready Bool| {
+report (ready Bool) {
     if ready {
         io.line("ready")
     else
@@ -85,7 +87,7 @@ The opening brace belongs to the whole conditional. The bare `else` closes the f
 A producing conditional can supply several results. Moth already has an inline spelling for a short decision.
 
 ```moth
-summary |ready Bool| -> String, I32 {
+summary (ready Bool) -> String, I32 {
     label, total = if ready {
         then "ready", 1
     else
@@ -95,7 +97,7 @@ summary |ready Bool| -> String, I32 {
     return label, total
 }
 
-caption |ready Bool| -> String {
+caption (ready Bool) -> String {
     return if ready then "Ready" else "Waiting"
 }
 ```
@@ -109,16 +111,16 @@ The opening brace appears on the same logical line as the end of its header. New
 ### Pattern matches
 
 ```moth
-display_size |event WindowEvent| -> String {
+display_size (event WindowEvent) -> String {
     return if event is {
-        case Resized(width, height) if width > 1920:
+        case Resized |width, height| if width > 1920:
             then [: Wide display, [width] x [height]]
         else:
             then "standard display"
     }
 }
 
-score_band |score I32| -> String {
+score_band (score I32) -> String {
     return if score is {
         case < 0: then "invalid"
         case 0: then "zero"
@@ -127,7 +129,7 @@ score_band |score I32| -> String {
     }
 }
 
-greet |name String?| -> String {
+greet (name String?) -> String {
     return if name is {
         case |present|: then [: Hello, [present]!]
         case none: then "Hello, guest!"
@@ -137,14 +139,16 @@ greet |name String?| -> String {
 
 A full match evaluates its subject once and considers its arms in source order. Each pattern arm begins with the reserved keyword `case` at the start of a logical line. A match requires at least one `case`, and each case requires a body. A final statement fallback may be bodyless. The fallback begins with `else:`. The colon ends the pattern and optional guard. The body can begin on that line or continue across several lines. The next arm at the same match depth or the closing brace ends the body.
 
-Choice patterns capture all payload fields in declaration order. Use `as` to rename an arm-local capture. Those bindings are available to the pattern's guard and body. A guard leaves open the path where the pattern matches but the guard is false. The existing exhaustiveness rules apply. An unguarded choice match can cover all alternatives, and an option match can cover presence and absence. An ordinary numeric match needs a fallback. A bodyless final `else:` in a statement match explicitly ignores the remaining cases.
+Custom Type patterns select common and active payload fields by name, in any order, with omissions allowed. Use `as` to rename a capture and `~field` for a mutable alias to an eligible existing place. A computed subject permits shared captures only. Payload fields are available through patterns, while common fields also support ordinary projection.
+
+Guards first see read-only views of every selected capture. A successful guard activates requested mutable aliases for the body. Proven disjoint side effects are allowed, while invalidating a captured field, the subject or its tag is rejected. False-guard side effects persist. Only unguarded arms contribute coverage. Later unguarded arms may cover every variant even when earlier arms have guards. An option match can cover unguarded absence and presence. Ordinary numeric matches need a fallback. A bodyless final `else:` in a statement match explicitly ignores remaining cases.
 
 The `case` marker also identifies a malformed arm early. Moth can continue a comparison across a newline before `is`. A line starting `case false` after `return enabled` begins a new arm even if its colon is missing. Report the missing colon at the arm header. Preserve legitimate multiline comparisons inside statements.
 
 ### Recovery and propagation
 
 ```moth
-read_label |text String| -> String {
+read_label (text String) -> String {
     count I32 = cast text catch |err| {
         io.warn(err.message)
         then 0
@@ -179,13 +183,13 @@ Write a fixed collection type as `[capacity T]`. Both parts are required. A posi
 ### Statement loops and construction loops
 
 ```moth
-announce |names [String]| {
+announce (names [String]) {
     loop names |name, index| {
         io.line([: [index]: [name]])
     }
 }
 
-greetings |names [String]| -> [String] {
+greetings (names [String]) -> [String] {
     return [loop names |name|:
         [: Hello, [name]!]
     ]
@@ -205,37 +209,45 @@ notice = [paragraph:[strong:Build complete]]
 
 A bracket can apply at most one receiving wrapper. The inner application constructs `<strong>Build complete</strong>`. The outer one places that output inside a paragraph. Named inserts, defaults and `$supplied` follow the bracket proposal's slot rules. A stylesheet, a quoted string or raw template text containing `{`, `}` or `;` keeps those characters as data.
 
-## 4. Constructors, fields and defaults
+## 4. Custom Types, fields and defaults
 
-A named struct uses its type name as its constructor. A choice declares alternatives in its braced body. At a use site, `::` qualifies the selected variant.
+A Custom Type combines ordered common fields with an optional closed set of variants. The common fields exist in every alternative. A colon is mandatory before the variants and a present variant section is non-empty.
 
 ```moth
-Size = | width I32, height I32 = 720 |
+Request = (
+    url String,
+    attempts I32 = 0,
+    metadata = (
+        source String = "network",
+    ),
+:
+    Pending,
+    Complete = (response String),
+    Failed = (reason String, code I32 = 503),
+)
 
-WindowEvent = {
-    Opened,
-    Resized | width I32, height I32 = 720 |,
-    Closed,
-}
-
-size = Size(1280)
-wide = Size(height = 900, width = 1440)
-opened = WindowEvent::Opened
-resized = WindowEvent::Resized(1280)
-tall = WindowEvent::Resized(1280, height = 1080)
+pending = Request::Pending("/home")
+complete = Request::Complete("/home", response = "ready")
+failed Request = ::Failed(url = "/home", reason = "offline")
 ```
 
-Positional arguments fill fields in declaration order. Named arguments may follow them in any order. Each field can be supplied once. Unknown labels, duplicate arguments and extra positional arguments are errors. Both `size.height` and the `height` payload of `resized` hold `720`. Writing `Size(height = 900)` leaves the required `width` field missing.
+The constructor exposes common fields first, then the selected payload. Positional arguments fill those slots in order. Named arguments follow in any order and may skip defaulted slots. Supplied expressions run once in authored order. Duplicate arguments, unknown names and missing required fields are errors. Common and selected payload names cannot collide.
 
-An explicitly named alternative keeps its name even when it stands alone. For `DoorEvent = { Opened }`, write `DoorEvent::Opened`. Adding `Closed` later preserves that spelling. A fieldless alternative takes no parentheses. A constructor with fields takes parentheses even when defaults supply every value.
+With no variants, construct `Size(...)`. With any variants, including a single alternative, select `Type::Variant` or contextual `::Variant`. `Request(...)` is invalid. Count both common and selected payload fields when deciding whether parentheses are required. `Request::Pending(...)` needs them despite having no payload. A zero-field alternative such as `DoorEvent = (: Opened)` uses `DoorEvent::Opened` without parentheses. Reject empty payload declarations such as `Opened = ()`.
 
-A field default must fully evaluate at compile time against the field's declared type. Apply it only when the caller omits that field. For `Caption = | text String? = "Untitled" |`, `Caption()` uses `"Untitled"` and `Caption(none)` stores `none`. Without an explicit default, an optional field still needs an argument. This proposal extends the existing record rule to fields of a choice alternative. [Record declarations](https://github.com/nyejames/moth/blob/d6b323082777e73663c8eacd6e03852f97d7e769/docs/docs/structs/struct-declarations.mtf#L12-L25) and [constructor routing](https://github.com/nyejames/moth/blob/d6b323082777e73663c8eacd6e03852f97d7e769/docs/docs/structs/construction-and-fields.mtf#L14-L28).
+Explicit defaults are compile-time values checked at declaration, even when unused. Optionality alone supplies no default and explicit `none` stays absent. A field-only anonymous subtree such as `metadata` acquires a derived default when every leaf has an explicit or derived default. Named child types require an explicit parent-field default. An inline anonymous child with variants remains required in V1. Defaults cannot depend on generic parameters.
 
-Anonymous record literals use named entries. In Moth source, `dimensions = (width = 1280, height = 720)` creates a local record with its own identity. Construct a `Size` with `Size(1280, 720)`. Parentheses around a comma-separated pair of positional values do not make a record.
+Supplying a nested literal uses the receiving child type's own defaults. It never deep-merges with a parent's default. Every default application gets fresh runtime storage while retaining sharing within that application.
+
+Anonymous values use `(field = value)` entries and allow `()`. An inline anonymous declaration has an identity derived from its owner and member route. A literal without a known receiver has an identity at its static site. A fresh literal under a known anonymous receiver constructs that exact hidden type. Existing equal-shaped values do not convert. Named types still require named constructors.
+
+`#` selects evaluation time, not another type family. Eligible constant Custom Type values can materialise as whole runtime values. Hidden children can cross interfaces inside their named enclosing type and exported anonymous constants preserve their defining identity. Anonymous types have no independently authored signatures, methods or generic argument spelling.
+
+The permanent [Custom Types references](docs/custom-types/overview.mtf) and [constant Custom Type values](docs/constants/constant-custom-values.mtf) own the complete contract.
 
 ## 5. MON field defaults
 
-MON reads literal data against a receiving schema. A field with the `Size` schema accepts either `(width = 1280, height = 720)` or `Size(1280, 720)`. The anonymous form requires names. An explicit qualifier must match the schema's nominal type. For a choice, `::` identifies the alternative and an optional qualifier checks the choice name.
+MON reads literal data against a receiving schema. A field with the `Size` schema accepts either `(width = 1280, height = 720)` or `Size(1280, 720)`. The anonymous form requires names. A Custom Type schema contains common fields and optional variants. It may carry an authored type name for checked qualifiers. An unnamed schema supports `::Variant` without inventing a source name.
 
 ```mon
 size = (width = 1280),
@@ -244,19 +256,19 @@ previous = WindowEvent::Opened,
 history = [WindowEvent::Opened, ::Resized(1440), ::Closed],
 ```
 
-The example assumes a root schema with a `Size`, two `WindowEvent` fields and a sequence of `WindowEvent`. Both `size` and `event` receive the declared height of 720. The new rule extends MON choice decoding to apply a prevalidated schema default to an omitted field, just as it does for a named record. At an optional field, an explicit `none` remains `none`. A supplied nested record uses its own field rules. Moth source expressions and constructor calls do not run during decoding. [MON records and choices](https://github.com/nyejames/moth/blob/d6b323082777e73663c8eacd6e03852f97d7e769/docs/docs/mon/mon-format.mtf#L204-L252) and [schema defaults](https://github.com/nyejames/moth/blob/d6b323082777e73663c8eacd6e03852f97d7e769/docs/docs/mon/mon-format.mtf#L279-L299).
+The example assumes a root schema with a `Size`, two `WindowEvent` fields and a sequence of `WindowEvent`. Both `size` and `event` receive the declared height of 720. Decoding applies prevalidated defaults to omitted common and active payload fields. Constructor ordering and the parentheses rule count both groups. At an optional field, an explicit `none` remains `none`. A supplied nested record uses its own field rules. Moth source expressions and constructor calls do not run during decoding. A host schema field remains required unless its schema explicitly supplies a default. Compiler-derived anonymous defaults arrive as ordinary schema defaults, rather than a second codec inference rule. [MON records and choices](https://github.com/nyejames/moth/blob/d6b323082777e73663c8eacd6e03852f97d7e769/docs/docs/mon/mon-format.mtf#L204-L252) and [schema defaults](https://github.com/nyejames/moth/blob/d6b323082777e73663c8eacd6e03852f97d7e769/docs/docs/mon/mon-format.mtf#L279-L299).
 
 ## 6. Channels and readiness
 
 Channels V1 gives each function invocation ownership of the child tasks it starts. Prefix `>>` starts a direct function or receiver-method call as a child task. Dispatch is a statement and its target has zero ordinary success results. Infix `>>` sends a value to a writer. Prefix `<<` receives from a reader. Ordinary calls stay on the current task and can suspend. These are accepted Channels V1 operations awaiting implementation. The examples use the agreed block and arm spellings.
 
 ```moth
-produce |writer ChannelWriter of String| -> Error! {
+produce (writer ChannelWriter of String) -> Error! {
     "Priya" >> writer
     "Rob" >> writer
 }
 
-run || -> Error! {
+run () -> Error! {
     reader, writer Channel of String = Channel()
     >> produce(writer)
     writer.close()
@@ -297,7 +309,7 @@ A receive on an open, empty channel waits. Once the last writer closes and the b
 A declared region has a name and a braced body in executable code. A declaration with `into name` selects the lifetime of eligible fresh storage or an independent copy. This example uses a short-lived copy while preparing a result for an enclosing region.
 
 ```moth
-print_copy |source [Byte]| {
+print_copy (source [Byte]) {
     request {
         scratch {
             temporary [Byte] into scratch = copy source
@@ -318,32 +330,34 @@ The body convention also applies to trait declarations. The requirements are sig
 
 ```moth
 DISPLAY_TEXT must {
-    display |This| -> String
+    display (This) -> String
 }
 
-Label = | text String |
+Label = ( text String )
 
-display |this Label| -> String {
+display (this Label) -> String {
     return this.text
 }
 
 Label must DISPLAY_TEXT
 
-render type Item is DISPLAY_TEXT |item Item| -> String {
+render type Item is DISPLAY_TEXT (item Item) -> String {
     return item.display()
 }
 ```
 
-A named struct keeps ordinary field access and mutation through an eligible mutable place, such as `~size.width = 1600` on a mutable `Size`. Choice patterns bind immutable names. Adding payload defaults does not add direct mutable projection into a choice or change the equality rules. A nominal type with one explicitly listed variant still uses its variant constructor.
+A Custom Type keeps common-field access and mutation through an eligible mutable place, such as `~size.width = 1600`. Mutable payload access uses a pattern capture. A mutable receiver may replace the complete caller value with `~this = replacement`, including selecting another variant, once no live capture would be invalidated. Complete the right-hand side before committing that replacement. Methods belong to the whole named type and remain top-level declarations in its file.
+
+Equality requires the exact same nominal type and recursively eligible common fields and every possible payload. It compares the common fields, active tag and active payload. Copy eligibility also checks all alternatives, then copies only the active graph while preserving its internal sharing.
 
 Generic functions and const functions use the same braced body. This const function has a typed parameter, a folded call and an ordinary return.
 
 ```moth
-identity type A |value A| -> A {
+identity type A (value A) -> A {
     return value
 }
 
-twice #|value I32| -> I32 {
+twice #(value I32) -> I32 {
     return value * 2
 }
 
@@ -359,12 +373,12 @@ Ranges keep their existing endpoint and stepping rules in this reshuffle. With a
 
 A parser can distinguish the main forms from their headers. `if condition {` starts a Boolean block or single predicate. `if subject is {` introduces a subject for pattern matching. `if {` starts a readiness statement. Within a match or selection, recognise `case` and `else:` at the active arm-list depth. Nesting, the pattern or operation and its optional guard determine where the arm colon belongs. A colon inside an operand's template belongs to that template. An ordinary `else` belongs to its owning Boolean conditional.
 
-The choice declaration `WindowEvent = { ... }` occurs in a type definition. A declared region such as `request { ... }` occurs in an executable body. Neither changes the expression grammar for `WindowEvent::Resized(...)`, `Size(...)` or an anonymous record. A parenthesis after a named type or variant still routes constructor arguments. Data labels stay distinct from local bindings and computed map keys.
+The Custom Type declaration `WindowEvent = (: ... )` occurs in a type definition. Before its colon are common fields. After it are variants. A field such as `metadata = (source String)` declares an anonymous child type, while `(source = "cache")` supplies a value. Naming categories distinguish fields from types and variants, but never infer the missing colon. A declared region such as `request { ... }` occurs in an executable body. Data labels stay distinct from local bindings and computed map keys.
 
 ### Information the compiled program needs
 
 - Carry the construct, its opener and the boundaries of each branch through parsing. A single brace pair around `if` can enclose sibling scopes. Name resolution must give a match capture to its guard and body, and a readiness receive binding only to its winning body.
-- Publish a choice field's typed default with the constructor signature wherever a caller can omit that field. Apply normal positional and named argument routing and preserve evaluation order for supplied arguments. A completed payload contains every field before pattern matching.
+- Publish one Custom Type definition with common fields, optional variants and completed defaults. Constructor views flatten common fields before the selected payload without duplicating type definitions. Preserve authored evaluation order. Anonymous child origins and concrete specialisations survive publication without donor-local IDs. Pattern consumers receive resolved field selectors and real places from the semantic owner.
 - A MON reader obtains validated defaults from its prepared data schema. Apply the same omission and nominal type rules to a qualified variant. Preserve explicit `none` when the data supplies it. Generated Moth code or a call into the Moth evaluator is unnecessary for decoding.
 - Preserve region identity, placement and the selected channel operation through later lowering. Changing source punctuation creates no new lifetime, transfer, scheduler or wire-encoding policy.
 - Formatters, syntax highlighting and diagnostics need to identify brace and colon roles by context. Embedded CSS, JavaScript, raw template text and MON data each retain their own lexical rules. The old grammar also has inline-closer exceptions. A future implementation needs an explicit account of how those layout rules map to the new closers.
@@ -383,16 +397,16 @@ Read the old spellings against the language reference at `d6b32308` and the Chan
 | `if score is:` with `< 0 =>` and `else =>` | `if score is {` with `case < 0:` and `else:` | A value match still uses `then` to supply its results. The existing coverage rules still apply. |
 | Channels V1 `if:` with `pending >> writer =>` | `if {` with `case pending >> writer:` | This is a readiness statement. A losing send transfers nothing. |
 | `scratch:` closed by `;` | `scratch {` closed by `}` | Preserve explicit `into scratch` placement and cleanup on each exit. |
-| `WindowEvent ::` with a variant list closed by `;` | `WindowEvent = {` with the list closed by `}` | Keep `WindowEvent::Opened` and `WindowEvent::Resized(...)` at use sites. |
+| `WindowEvent ::` with a variant list closed by `;` | `WindowEvent = (:` with the list closed by `)` | Keep `WindowEvent::Opened` and `WindowEvent::Resized(...)` at use sites. |
 | A colon-delimited loop over `0 to 2` or `0 to & 2` | A braced loop body with the same range header | With a step of one, the first range visits 0 and 1. The second also visits 2. |
 
 Migrate collection literals according to what they store. Old `names = {"Priya", "Rob"}` becomes `names [String] = ["Priya", "Rob"]` to preserve two elements. An inferred all-String head would concatenate them. Keep braces that belong to text or foreign code. For example, `[:case Ready: {ok}]` produces the String `"case Ready: {ok}"`.
 
 ### Distinguishing the new forms
 
-- **Match guard.** Given `Resized | width I32, height I32 = 720 |`, the call `WindowEvent::Resized(width = 1280)` completes both fields. In `case Resized(width, height) if height > 0:`, both names are available to the guard and body. A sibling arm using `height` without a binding fails. Omitting the required `width` at construction also fails. A MON decoder with the corresponding prepared schema supplies the same height without evaluating source code.
+- **Match guard.** Given `Resized = (width I32, height I32 = 720)`, the call `WindowEvent::Resized(width = 1280)` completes both fields. In `case Resized |width, height| if height > 0:`, both names are available to the guard and body. A sibling arm using `height` without a binding fails. Omitting the required `width` at construction also fails. A MON decoder with the corresponding prepared schema supplies the same height without evaluating source code.
 - **Readiness guard.** In `case incoming = << reader if listening:`, the guard reads the existing Bool `listening`. The winning arm receives the optional result as `incoming`. Replacing the guard with `if incoming is none` fails when `incoming` is the prospective binding. A fallback runs immediately when no enabled operation is ready. Without a fallback the selection waits. Readiness commits at most one operation.
-- **Arm boundaries.** A `case` in a nested match belongs to that match. A line-initial `is` that continues an equality expression after `return value` still belongs to the return. A missing colon in `case Resized(width, height)` should point to that header and allow the next arm at the same brace depth to be recognised. A colon inside a nested template cannot complete the header.
+- **Arm boundaries.** A `case` in a nested match belongs to that match. A line-initial `is` that continues an equality expression after `return value` still belongs to the return. A missing colon in `case Resized |width, height|` should point to that header and allow the next arm at the same brace depth to be recognised. A colon inside a nested template cannot complete the header.
 - **Closing the intended construct.** In a Boolean `if`, `else` belongs inside the open brace pair. An `else` after the completed outer `}` with no enclosing conditional is an error. A missing inner `}` should identify its opener. A literal `}` in `[: }]` neither closes the executable body nor repairs the missing brace.
 - **Region exit.** A binding placed into an enclosing `request` region from a straight-line nested `scratch` remains usable after `scratch` closes. An ordinary local of `scratch` goes out of scope there. Placing an ancestor-owned declaration across a conditional boundary still fails. Returning early still ends every region exited.
 

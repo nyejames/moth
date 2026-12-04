@@ -1,0 +1,36 @@
+An inline field can group related values without a separate type name:
+
+[codeblock, $code "moth":
+    Window = (
+        title String,
+        bounds = (
+            width I32,
+            height I32,
+        ),
+    )
+
+    window = Window("Game", bounds = (width = 1280, height = 720))
+    width = window.bounds.width
+]
+
+The declaration gives `bounds` a hidden nominal type. The fresh literal
+constructs that type because the receiving field already establishes it.
+Every `Window` uses the same declared type for its bounds.
+
+A value literal can also create its own hidden type:
+
+[codeblock, $code "moth":
+    size ~= (width = 1280, height = 720)
+    ~size.width = 1920
+    ~size = (width = 800, height = 600)
+]
+
+The replacement receives the established type of `size`. An independently
+bound value from another literal site has its own type, even with matching
+fields.
+
+Named values can carry anonymous children through functions and modules.
+Anonymous constants can also be exported and materialised at runtime.
+There is no separate source spelling for a hidden type in a new function
+signature. See @../constants/#constant-custom-values (Constant Custom Type values)
+for compile-time use.

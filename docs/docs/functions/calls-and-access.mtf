@@ -19,7 +19,7 @@ Function calls use positional arguments, named arguments or both.
 
 Named arguments can skip earlier defaults.
 
-User functions, struct constructors, choice payload constructors and
+User functions, Custom Type constructors and
 source-authored receiver methods share this routing policy.
 
 ### Evaluation order
@@ -35,10 +35,10 @@ changes that source does not change the copied value:
 
 A shared place argument, such as `holder.items`, is also read where it is
 written. The call still needs that read when a later argument runs, so a later
-argument that mutates the same root is rejected, just as if the place had been
-bound to a name first. Conflicts are checked per root: mutating `pair.right`
-conflicts with an earlier `pair.left` argument. Use `copy` when the call should
-see the old value:
+argument that mutates overlapping storage is rejected, just as if the place
+had been bound to a name first. Ordinary access analysis determines overlap
+and proven disjointness. Different field names do not prove that referenced
+children are independent. Use `copy` when the call should see the old value:
 
 [codeblock, $code "moth":
     -- Rejected: `replace` mutates `holder` while `holder.items` is still needed.
@@ -74,7 +74,7 @@ A call whose declared contract is `-> !` is valid only as a standalone
 statement:
 
 [codeblock, $code "moth":
-    fatal |message String| -> ! {
+    fatal (message String) -> ! {
         assert(false, message)
     }
 
@@ -112,13 +112,19 @@ Never calls use the ordinary argument grammar.
 ### Constructor syntax and calls
 
 @../language-overview/#mon-syntax (Constructor syntax) describes the shared parenthesised
-argument and value-construction notation. The accepted record and directive
-integrations use one argument parser with context-specific policies.
+argument and value-construction notation. Calls, Custom Types and directives
+share argument routing with context-specific policies.
 
-Calls route supplied values into a declared signature. Anonymous records require
-named fields and have no callee signature or omitted defaults. Sharing syntax
-does not enable record spreading, structural conversion or new runtime uses of
-const records.
+Calls route supplied values into a declared signature. A selected Custom Type
+variant receives common fields first, followed by its payload fields. Anonymous
+value literals use named entries. An established anonymous receiver supplies
+their exact field types and defaults, while an independently inferred literal
+supplies every field's value. See @../custom-types/#construction-and-fields
+(Construction and fields).
+
+Sharing notation adds no structural conversion, record spreading or tuple
+values. Named field-only types use their named constructor. A type with variants
+requires a selected variant, even when it has only one.
 
 Directives use the same ordinary call parser, parameter-slot router and default
 validation as functions. Ordinary `f()` remains valid. A directive's entry syntax
@@ -130,7 +136,7 @@ Directive values retain their compile-time and specialised category rules.
 A shared parameter receives an ordinary argument without `~`.
 
 [codeblock, $code "moth":
-    show |value String| {
+    show (value String) {
         io.line(value)
     }
 
@@ -144,7 +150,7 @@ Passing `~value` to a shared parameter is invalid.
 An existing mutable place needs explicit `~` at the call site.
 
 [codeblock, $code "moth":
-    increment |value ~I32| {
+    increment (value ~I32) {
         ~value += 1
     }
 

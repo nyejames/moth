@@ -147,6 +147,6 @@ No global library creation, out-of-project library roots, arbitrary absolute or 
 2. **Isolation:** Can an installed package leak into ordinary project discovery, be imported transitively without declaration or inspect the consumer's `@project` data?
 3. **Exact identities:** Can two ObVer labels, distinct package versions or source aliases accidentally share an artefact identity or resource-output prefix?
 4. **Containment:** Can lexical paths, symlinks, malformed metadata or duplicate libraries redirect resolution outside the project or silently choose the wrong package?
-5. **Future-proof syntax:** Is `::` limited to a real V1 package-build selector without creating a generic module configuration engine or perturbing Choice construction?
+5. **Future-proof syntax:** Is `::` limited to a real V1 package-build selector without creating a generic module configuration engine or perturbing Custom Type variant construction?
 
 After this plan is implemented and the permanent compiler/build authorities are updated, Lappet can resume its separately gated native readiness and package milestones. The Lappet runtime and host ABI remain unchanged by this plan.

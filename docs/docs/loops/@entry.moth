@@ -25,7 +25,10 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Loops
 
-    Use a braced `loop` for repeated statements. Its header can test a Boolean, capture the next present option, visit collection elements or generate a numeric range. A loop inside square brackets contributes values to a String or sequence.
+    Use a braced `loop` for repeated statements. Its header can test a Boolean,
+    capture a present option, match a Custom Type pattern, visit collection
+    elements or generate a numeric range. A loop inside square brackets
+    contributes values to a String or sequence.
 
     `break` and `continue` target the nearest loop. A `by` step is signed, so its
     sign chooses direction rather than the bounds. Range bounds and steps follow
@@ -76,7 +79,7 @@ listed = sync_navigation(sidebar_id)!
     [doc_pager:
         [$in previous_path:../branching/]
         [$in previous_title:Branching]
-        [$in next_path:../structs/]
-        [$in next_title:Structs and methods]
+        [$in next_path:../custom-types/]
+        [$in next_title:Custom Types]
     ]
 ]

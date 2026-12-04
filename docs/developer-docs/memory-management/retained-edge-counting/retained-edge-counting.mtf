@@ -252,7 +252,7 @@ The lookup string passed to `remove` is a temporary borrowed alias. It is not an
 The compiler does not recognise user methods by name. A user abstraction earns an equivalent summary by composing builtin effects, and only when analysis proves every relevant edge is killed on every path.
 
 [codeblock, $code "moth":
-    clear |this ~UserIndex| {
+    clear (this ~UserIndex) {
         ~this.values.clear()
         ~this.count = 0
     }

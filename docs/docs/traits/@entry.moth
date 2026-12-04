@@ -37,7 +37,7 @@ listed = sync_navigation(sidebar_id)!
     Moth checks each concrete argument type at compile time.
 
     The @#core-cast-traits (core cast traits) use the same mechanism to let
-    `cast` convert a struct or choice to a builtin type.
+    `cast` convert a Custom Type to a builtin type.
 ]
 
 [section:

@@ -11,10 +11,10 @@ A MON document holds one record. Each entry gives a field name and a literal val
 
 The `names` sequence contains two Strings. A MON reader never joins or splices
 its items. A prepared schema supplies field types and validated defaults for
-structs and choice payloads. A missing required field fails. An explicit
+common and active payload fields of Custom Types. A missing required field fails. An explicit
 `none` stays `none`, even when the field has a default.
 
-You can enclose the root record in parentheses. To store a single scalar, collection or choice as a document, give it a named root field.
+You can enclose the root record in parentheses. To store a single scalar, collection or variant as a document, give it a named root field.
 Decoding applies defaults only to omitted fields. Encoding emits the completed
 record in schema order, including explicit `none` and values equal to
 defaults. See @#mon-format (MON format) for the complete literal-data

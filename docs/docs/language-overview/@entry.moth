@@ -34,27 +34,27 @@ listed = sync_navigation(sidebar_id)!
     ## Declare fields and supply arguments
 
     [codeblock, $code "moth":
-        Size = | width I32, height I32 = 720 |
+        Size = ( width I32, height I32 = 720 )
 
         screen = Size(1280)
         wide = Size(height = 900, width = 1440)
     ]
 
-    `Size` declares a struct. The parameter brackets, `|...|`, enclose its field declarations. The constructor takes arguments in parentheses. In the first call, `1280` fills the first field and the declared default supplies the height. The second call names both fields, so you can read which dimension each number sets without counting positions.
+    `Size` declares a Custom Type. Parentheses after `=` enclose its field declarations. At a use site, parentheses after `Size` supply constructor arguments. In the first call, `1280` fills the first field and the declared default supplies the height. The second call names both fields, so you can read which dimension each number sets without counting positions.
 
     The outer `=` binds a name to the completed value. Inside `Size(...)`, the label in a named argument identifies a field. For example, `height = 900` supplies a value to the constructor without creating a variable called `height` in the caller.
 
     ## Pass a value to a function
 
     [codeblock, $code "moth":
-        describe |size Size| -> String {
+        describe (size Size) -> String {
             return [:[size.width] x [size.height]]
         }
 
         caption = describe(screen)
     ]
 
-    Pipes after a function name declare its parameters. Here `size` names the argument inside `describe`. The fields `width` and `height` belong to the value itself. The arrow gives the return type and braces enclose the statements. The template inserts the two dimensions into text, so `caption` holds `"1280 x 720"`.
+    Parentheses after a function name declare its parameters. Here `size` names the argument inside `describe`. The fields `width` and `height` belong to the value itself. The arrow gives the return type and braces enclose the statements. The template inserts the two dimensions into text, so `caption` holds `"1280 x 720"`.
 
     ## Read brackets with their receiving type
 
@@ -69,23 +69,23 @@ listed = sync_navigation(sidebar_id)!
     ## Follow a name through a block
 
     [codeblock, $code "moth":
-        State = { Waiting, Ready | size Size | }
+        State = (: Waiting, Ready = ( size Size ) )
 
-        label |state State| -> String {
+        label (state State) -> String {
             return if state is {
                 case Waiting: then "waiting"
-                case Ready(size): then describe(size)
+                case Ready |size|: then describe(size)
             }
         }
 
         message = label(State::Ready(screen))
     ]
 
-    `State` declares two constructors. Only `Ready` has a field. At the call site, `::` selects that constructor and the parentheses supply its field. In a pattern, `Ready(size)` binds the stored field to the name `size` for that arm.
+    `State` declares two variants after a mandatory colon. Only `Ready` has a payload field. At the call site, `::` selects that variant and parentheses supply its field. In a pattern, `Ready |size|` selects the stored field by name for that arm.
 
     Braces mark the block and the construct determines scope. Both arms belong to the same match block, but only the `Ready` arm can use its capture. `then` supplies the chosen arm's result and `return` sends it back to the caller.
 
-    You will see the same building blocks in other places. A loop, an option test or a `catch` uses parameter brackets to give an incoming value a local name. The same convention applies to closures planned after the syntax migration. In `|item| => item.title`, the callback signature supplies the type of `item`. A generic parameter lets a declaration work with several types. A named region selects a storage lifetime and a directive such as `$md` selects formatting for a text construction. The @../cheatsheet (cheatsheet) collects the forms, and the @../progress (progress matrix) tracks compiler support.
+    You will see the same building blocks in other places. A loop, an option test or a `catch` uses pipes to give an incoming value a local name. The same convention applies to closures planned after the syntax migration. In `|item| => item.title`, the callback signature supplies the type of `item`. A generic parameter lets a declaration work with several types. A named region selects a storage lifetime and a directive such as `$md` selects formatting for a text construction. The @../cheatsheet (cheatsheet) collects the forms, and the @../progress (progress matrix) tracks compiler support.
 ]
 
 [section:

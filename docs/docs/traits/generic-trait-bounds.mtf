@@ -4,10 +4,10 @@ Generic bounds use traits to promise that a generic parameter provides certain b
 
 [codeblock, $code "moth":
     DISPLAY_TEXT must {
-        display |This| -> String
+        display (This) -> String
     }
 
-    render type Item is DISPLAY_TEXT |item Item| -> String {
+    render type Item is DISPLAY_TEXT (item Item) -> String {
         return item.display()
     }
 ]
@@ -17,8 +17,8 @@ Generic bounds use traits to promise that a generic parameter provides certain b
 - Generic bounds use `is`, not `must`.
 - `and` adds bounds to one parameter.
 - Commas separate generic parameters.
-- Bounds apply to generic functions, structs and choices.
-- Bounds on a public generic (function, struct, choice or receiver method) must name a trait public at its owner: exported by the declaring module root, directly or by re-export, or supplied by a provider's public interface.
+- Bounds apply to generic functions and Custom Types.
+- Bounds on a public generic (function, Custom Type or receiver method) must name a trait public at its owner: exported by the declaring module root, directly or by re-export, or supplied by a provider's public interface.
 - The publishing module need not re-export an imported trait. A trait private at its owner is rejected with `MOTH-RULE-0074`.
 - Each concrete argument requires reusable evidence for its type.
 - Trait names are static contracts, not concrete type arguments.
@@ -40,10 +40,10 @@ exposed method must discharge that failure at the declared boundary. See
 
 [codeblock, $code "moth":
     NAMED must {
-        name |This| -> String
+        name (This) -> String
     }
 
-    render_named type Item is DISPLAY_TEXT and NAMED |item Item| -> String {
+    render_named type Item is DISPLAY_TEXT and NAMED (item Item) -> String {
         return item.display()
     }
 ]
@@ -51,7 +51,7 @@ exposed method must discharge that failure at the declared boundary. See
 ### Multiple parameters with bounds
 
 [codeblock, $code "moth":
-    render_pair type A is DISPLAY_TEXT, B is DISPLAY_TEXT |left A, right B| -> String {
+    render_pair type A is DISPLAY_TEXT, B is DISPLAY_TEXT (left A, right B) -> String {
         return [left.display(), right.display()]
     }
 ]
@@ -63,11 +63,11 @@ Concrete calls and instantiations require reusable evidence. User-authored reusa
 Compiler-owned evidence also exists for the builtin cast table.
 
 [codeblock, $code "moth":
-    Label = |
+    Label = (
         text String,
-    |
+    )
 
-    display |this Label| -> String {
+    display (this Label) -> String {
         return this.text
     }
 

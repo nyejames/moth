@@ -36,4 +36,4 @@ The core types include:
 - `Char` for one character
 - `String` for text
 
-Collections, structs, choices and options build larger values from these ideas.
+Collections, Custom Types and options build larger values from these ideas.

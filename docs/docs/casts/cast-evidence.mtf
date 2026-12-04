@@ -1,6 +1,6 @@
 Moth checks whether the source and target types support a conversion before
 lowering the program. Builtin types have a fixed set of conversions. A
-struct or choice can supply its own conversion to one of the supported
+named Custom Type can supply its own conversion to one of the supported
 targets by declaring conformance to a core cast trait.
 
 ### Builtin evidence
@@ -13,16 +13,16 @@ conversion's contract. Builtin conversions also cover `Byte` and the
 
 ### Source-authored evidence
 
-A same-file struct or choice can supply an infallible or fallible method.
-A generic struct or choice can declare the conversion for the whole
+A same-file named Custom Type can supply an infallible or fallible method.
+A generic named Custom Type can declare the conversion for the whole
 constructor. The method needs explicit conformance. An infallible method
 must handle any inferred failure before it escapes. A fallible method
 declares a builtin `Error!` slot.
 
 [codeblock, $code "moth":
-    Digits = | text String |
+    Digits = ( text String )
 
-    try_to_i32 |this Digits| -> I32, Error! {
+    try_to_i32 (this Digits) -> I32, Error! {
         return cast this.text
     }
 

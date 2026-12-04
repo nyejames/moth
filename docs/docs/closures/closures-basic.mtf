@@ -5,9 +5,9 @@ a task. The drawing function needs a way to get the text. The caller knows
 where the task keeps it.
 
 [codeblock, $code "moth":
-    Task = | id I32, title String |
+    Task = (id I32, title String)
 
-    row_label |read_title || -> String| -> String {
+    row_label (read_title || -> String) -> String {
         return [:Title: [read_title()]]
     }
 
@@ -31,16 +31,16 @@ field and declare `into return` on the factory parameter so the returned row
 can keep its handler.
 
 [codeblock, $code "moth":
-    EditMessage = { Rename | id I32, text String | }
-    EditRow = | on_edit |text String| -> EditMessage |
+    EditMessage = (: Rename = (id I32, text String))
+    EditRow = (on_edit |text String| -> EditMessage)
 
-    make_row |handler |text String| -> EditMessage into return| -> EditRow {
+    make_row (handler |text String| -> EditMessage into return) -> EditRow {
         return EditRow(handler)
     }
 
-    apply_edit |target ~Task, change EditMessage| {
+    apply_edit (target ~Task, change EditMessage) {
         if change is {
-            case Rename(id, text) if id is target.id: ~target.title = text
+            case Rename |id, text| if id is target.id: ~target.title = text
             else:
         }
     }
@@ -63,3 +63,7 @@ Calling `row.on_edit("Published")` would produce another message for row 42.
 A browser adapter would have to deliver that input, and the application
 would have to apply the message and draw again. Here the ordinary calls show
 exactly when each step happens.
+
+Callback fields can also belong to a declared anonymous child or a variant
+payload. Their declarations still supply the signature. A bare closure inside
+an independently inferred anonymous literal has no receiving signature.
