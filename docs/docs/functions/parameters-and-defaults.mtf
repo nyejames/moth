@@ -52,7 +52,10 @@ the call needs to reach a later parameter.
 
 ### Default value constraints
 
-A parameter default must be a compile-time value.
+A parameter default must be checked in its declaring environment against the
+parameter's declared type and completed as a compile-time value. Every authored
+default receives this validation and completion, even when every call supplies
+that parameter.
 
 Accepted:
 
@@ -81,6 +84,62 @@ are values, not parameters or defaults. See @../constants/#const-records (Const 
 Declaration lists remain flat. Nesting a legal value expression in a default does
 not introduce a nested type declaration or make an anonymous record compatible
 with a named parameter type.
+
+### Default completion and cycles
+
+A supplied argument requires the parameter's type, not its default value.
+An omitted argument also requires the completed default. Required parameter
+and result types, callable bodies and default values retain their own
+dependencies.
+
+The following declarations are legal:
+
+[codeblock, $code "moth":
+    select_value #|value I32 = make_default()| -> I32:
+        return value
+    ;
+
+    make_default #|| -> I32:
+        return select_value(1)
+    ;
+]
+
+Completing the default calls `make_default`, which calls `select_value` with
+`value` supplied. The parameter type and `select_value` body are independent of
+the default being completed. The default therefore completes as `1`.
+
+Replacing `make_default` with the following body is invalid:
+
+[codeblock, $code "moth":
+    make_default #|| -> I32:
+        return select_value()
+    ;
+]
+
+The omitted argument needs the same unfinished default, so its completion
+depends on itself. The cycle is rejected even if other calls always supply
+`value`. Every authored default still needs a completed value.
+
+Cycles in required type or constant dependencies remain invalid. Supplying an
+argument does not remove those dependencies. Direct and mutual recursion
+between executable const bodies also remain invalid under
+@#function-declarations (Function declarations). These rules concern the
+actual prerequisites, not a cycle inferred only from the enclosing function
+names.
+
+### Default and prerequisite diagnostics
+
+An invalid default points at the failing expression and identifies its
+parameter declaration. A cycle diagnostic identifies the exact source uses
+that require an unfinished default, type or constant, labels the relevant
+declarations or defaults and explains the dependency chain. It distinguishes
+an omitted-default dependency from recursive body calls or a type prerequisite.
+
+The remedy should break the reported dependency. For a default cycle, suggest
+supplying an independent argument at the call that needs the unfinished
+default or removing that dependency from the default expression. For a type
+or capacity cycle, identify the type or value that needs an independent
+definition. Increasing interpreter limits does not repair a dependency cycle.
 
 ### MON data boundary
 

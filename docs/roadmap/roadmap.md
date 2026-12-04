@@ -30,7 +30,9 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 ## Sequenced work
 
 
-- [Const-function profile-independent semantic foundation and evaluation](./plans/const-functions-evaluation-foundation-and-semantics-plan.md) - **ACTIVE, next priority.** Required const calls use bounded interpreter storage and projection-aware access checks; ordinary calls remain runtime in every build profile. C4 preserves shared allocations through supported folded imports and runtime results without publishing const runtime bodies. C5 verified the integrated checkpoint. Graph-depth and live-arena accounting corrections precede Phase 5 local and imported immutable const receiver methods.
+- [Shared frontend preparation investigation](./plans/frontend-preparation-investigation-plan.md) - **ACTIVE, next priority.** Coordinate preparation and AST ownership, retain useful syntax and bound facts earlier and remove repeated work. The source findings and semantic catalogue support explicit design decisions, bounded branch experiments and measured implementation slices before const Phase 5 resumes.
+
+- [Const-function profile-independent semantic foundation and evaluation](./plans/const-functions-evaluation-foundation-and-semantics-plan.md) - **PAUSED.** The shared evaluation foundation and C5 checkpoint are complete. Local and imported immutable const receiver work is present, with the transitive fixed-capacity signature dependency still open. Resume Phase 5 after the shared frontend preparation investigation settles the relevant ownership and dependency design.
 
 - [Resource-only roots](./plans/resource-only-roots-plan.md) - Queued after the profile-independent semantic foundation gates: Add comment-only `@resources.moth` markers that expose scoped, explicitly extended file resources without a package facade, preserving source ownership and the existing resource pipeline.
 
