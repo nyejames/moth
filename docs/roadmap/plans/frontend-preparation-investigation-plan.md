@@ -10,7 +10,7 @@
 
 **Status:** Active investigation. The source survey, semantic catalogue and executable baseline are available. Const-function Phase 5 continuation is paused.
 
-**Current slice:** Measure declaration-default parser entries and investigate shared completion using canonical ranges. The baseline reproduces the acyclic capacity failure and distinguishes the accepted D2 targets from the compiler's current identical rejections.
+**Current slice:** Declaration-default parser entries are measured by pass and authored occurrence. The next prototype needs an explicit decision on how early constructors wait for omitted defaults.
 
 **Open choices:** Representation and completion-protocol choices require experimental evidence. D1 and D2 are settled in the canonical references.
 
@@ -114,7 +114,7 @@ This is a compatibility review, not a second syntax implementation. Use one gram
 
 **Primary owners:** [type resolution](../../../src/compiler_frontend/ast/module_ast/environment/type_resolution.rs), [function/member conversion](../../../src/compiler_frontend/ast/statements/functions.rs), [const signature/default completion](../../../src/compiler_frontend/ast/module_ast/environment/function_signatures.rs) and [call validation](../../../src/compiler_frontend/ast/expressions/call_validation.rs).
 
-- [ ] Trace prepare_nominal_member_shells, walk_stage_three_declarations and strict member completion to their parse_signature_default_expression calls. Count actual parser entries at those operations.
+- [x] Trace prepare_nominal_member_shells, walk_stage_three_declarations and strict member completion to their parse_signature_default_expression calls. Count actual parser entries at those operations.
 - [ ] Reuse the Phase 5 separation between signature type contracts, pending defaults and completed defaults. Prototype one declaration-owned completion route for struct-field and parameter defaults using existing canonical ranges first. Preserve the baseline prohibition on choice payload defaults.
 - [ ] Preserve the real early constructor consumer of ParameterDefault::Authored. Replace its readiness demand before deleting authored-default splicing. Preserve declaring scope, exact receiving type, source provenance and caller operand order.
 - [ ] Ensure each default is semantically parsed once per required context and resumes from its retained typed root. Distinct concrete generic or consumer contexts still perform their required semantic work.

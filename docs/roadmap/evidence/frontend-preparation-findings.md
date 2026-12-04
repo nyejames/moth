@@ -319,6 +319,46 @@ malformed || -> I32:
 | Missing selected JS provider member, then both failing ordinary bodies | Only `MOTH-IMPORT-0005`, at `1:12` on `missing` in `@module.js missing`, matching the isolated provider control. |
 | Missing physical `module.js`, then both failing ordinary bodies | Only `MOTH-IMPORT-0005`, at `1:1` on `@module.js`, matching the isolated missing-path control. |
 
+## Declaration-default parser baseline
+
+Task 1 measured the unchanged compiler path from checkpoint `53d3f4716a30c79b8392f7075969b3386fdb1358` with temporary observations. A counter and a trace ran immediately before the expression parser, after opening the canonical default range. The trace recorded the enclosing pass, source ID, half-open token range and receiving `TypeId`. Occurrences were grouped by source and range within each run. The receiving type was recorded separately so a provisional type could be distinguished from the completed one. Shell visits count calls to `prepare_nominal_member_shell`. Member conversions also include the strict pass, which bypasses that helper. Default fills use the existing call census.
+
+```sh
+cargo build --locked -p moth-cli --bin moth --features benchmark_counters
+RAYON_NUM_THREADS=1 MOTH_COUNTERS=summary target/debug/moth check <probe> --terse
+```
+
+The build enabled `benchmark_counters` alone. The observations used the existing frontend counter activation and benchmark emitter. The generic `counter_observation!` macro requires timers as well and would have erased these observations in a counter-only build. The tracked pending-constructor input emitted six parser-entry counters and matching trace rows. The same source emitted zero counter and trace rows with counters off, or with `summary` on the ordinary binary. The zero-default control performed shell work and emitted zero parser entries. Candidate timing and memory comparisons are pending.
+
+| Checked source | Authored occurrences reached | Parser entries by pass | Shell visits | Member conversions | Argument fills |
+| --- | ---: | --- | ---: | ---: | --- |
+| `Box` with two defaulted fields, runtime constructor, no module constant | 2 | 2 initial, 2 strict | 1 | 4 | 2 struct |
+| `struct_default_pending_constructor_success`, including `val #= Box()` before `Box` | 2 | 2 initial, 2 ordered, 2 strict | 2 | 6 | 2 struct |
+| Early `Box()` plus a constant-dependent fixed-capacity alias | 2 | 2 initial, 2 alias prefix, 2 ordered, 2 strict | 3 | 8 | 2 struct |
+| `Buffer` field `items {capacity I32} = {}` | 1 | 1 initial, 1 ordered, 1 strict | 2 | 3 | 1 struct |
+| One required `Box` field, supplied by the only constructor | 0 | 0 | 1 | 2 | 0 |
+| Ordinary function `pick` with `value I32 = 7` | 1 | 1 ordinary signature pass | 0 | 0 | 1 function |
+| Const-method `pick` with `value I32 = default_value()` | 1 | 1 retained const parameter | 2 | 3 | 1 receiver |
+| `const_receiver_nominal_success`, including `Point.weighted` | 2 | 2 retained const parameter | 8 | 9 | 8 receiver |
+| Runtime method with a default referring to a constant after two const bodies | 1 | 2 early runtime receiver attempts, 1 ordinary signature pass | 2 | 3 | 1 receiver |
+| Invalid `Bad = \|value I32 = "wrong"\|` with a supplied constructor argument | 1 | 1 initial, which diagnosed `MOTH-TYPE-0001` | 1 | 1 | 0 |
+
+For `struct_default_pending_constructor_success`, source 2 ranges `[15,16)` and `[21,22)` each entered all three passes. In the alias-prefix probe, `value #= Box()` and `Box = |x I32 = 1, y I32 = 2|` preceded `capacity #I32 = 2` and `Items as {capacity I32}`. Its two ranges `[14,15)` and `[19,20)` each entered all four passes. In the `Buffer` probe, the one range `[16,18)` entered with `TypeId(20)` initially and `TypeId(52)` in both later passes, consistent with the provisional collection shape becoming a fixed-capacity type. These IDs are meaningful within each run. The const-method probe calls `Point(1).pick()` from a constant. Its `pick` returns `value + this.x` and `default_value` returns `7`. A free const function with an authored default and no local const receiver instead used the eager signature path on this baseline.
+
+The default-heavy controls used `observed #= Box000()` followed by 16, 64 or 256 declarations of the form `Box000 = |x I32 = 1, y I32 = 2|`, incrementing the name, and a fragment rendering `observed.x` and `observed.y`. Parser entries were 96, 384 and 1,536, respectively, split equally across initial, ordered and strict passes. Member conversions matched those totals. Shell visits were 32, 128 and 512. Only two constructor arguments were filled in each run.
+
+The ordinary CLI also passed 11 singleton controls with Node 24.21.0. The case IDs were `choice_payload_field_default_rejected`, `optional_default_invalid_struct`, `optional_present_defaults_boundaries`, `struct_constructor_named_args_default_skip`, `fixed_collection_struct_field_default_success`, `generic_struct_facade_constructor_named_default_success`, `const_receiver_nominal_success`, `const_function_parameter_default_forward_dependency_success`, `cast_function_parameter_default_builtin_cast_success`, `cast_struct_field_default_builtin_cast_success` and `template_unclosed_field_default_rejected`.
+
+### Completion boundary to resolve
+
+The initial pass supplies a real early consumer. Local ordering currently adds no edge from a constructor-like reference to its nominal declaration. The early `Box()` case fills both omitted slots from `ParameterDefault::Authored` before the ordered nominal visit. A later visit can change a default's receiving type or which declaration values it can resolve. Reusing the early typed root requires more evidence than equal receiving type IDs. The compiler validates authored defaults even when the caller supplies the slot. The invalid `Bad(2)` control failed during the initial pass.
+
+Replacing the literal default with `Box = |n I32 = width|` and appending `width #= 3` made `value #= Box()` fail at `1:7` on `#`, with `MOTH-RULE-0053` and an unresolved constant message. Putting `width #I32 = 3` before the constructor still produced `MOTH-RULE-0053`, now at `3:16` on the default's `width`, with a nonconstant-field message. The runtime-constructor control with the forward field default passed.
+
+The existing callable `PendingConst` binder can skip a slot. The struct finisher consumes validated arguments by zipping them with the field sequence, so direct reuse would shift a later supplied operand into the wrong slot. The existing declaration scheduler also activates only in modules with local const receivers. The literal early-`Box()` control has none. A bounded prototype would have to preserve slot identity and authored operand order, use the existing completion scheduler for omitted fields even without a receiver, and complete every authored default for final publication. The work still needs a scheduling decision before the nominal path changes.
+
+The [Custom Types implementation plan](https://github.com/nyejames/moth/blob/bab6641b8557e9e1dac95a204690c9aa58d8477d/docs/roadmap/plans/custom-types-implementation-plan.md) preserves an early scaffold wherever ordering still needs it. A replacement must carry authored presence separately from effective completion, so future declaration-owned inline defaults can complete children before parents and report the exact missing descendant path. Folded content can be shared as data, with fresh graph materialisation for each application and sharing preserved inside that application.
+
 ## Review record
 
 This review checked source ownership, repeated parser entry, retained Phase 5 roots, declaration scheduling and the preparation/publication boundaries against the stated baseline. It also checked the report's relative implementation links, reference labels, ASCII text and trailing whitespace. No implementation or test fixture was changed.
