@@ -349,6 +349,60 @@ The default-heavy controls used `observed #= Box000()` followed by 16, 64 or 256
 
 The ordinary CLI also passed 11 singleton controls with Node 24.21.0. The case IDs were `choice_payload_field_default_rejected`, `optional_default_invalid_struct`, `optional_present_defaults_boundaries`, `struct_constructor_named_args_default_skip`, `fixed_collection_struct_field_default_success`, `generic_struct_facade_constructor_named_default_success`, `const_receiver_nominal_success`, `const_function_parameter_default_forward_dependency_success`, `cast_function_parameter_default_builtin_cast_success`, `cast_struct_field_default_builtin_cast_success` and `template_unclosed_field_default_rejected`.
 
+### Uninstrumented timing reference
+
+The clean tree at `3c4cdd0ae7cd5114b7dc486271d417d2c473316d` supplied an ordinary release CLI. Cargo and Rust were both 1.99.0 (`rustc` commit `b940084d7eb6a299eb4bfeb8e34901bc051e7ac4`), with the lockfile and repository release profile (optimisation level 3, fat LTO, one codegen unit). No Rust flag overrides were present. The Cargo fingerprints recorded empty feature lists for both `moth-cli` and `moth`. The standard suites require timers and select manifest cases. The existing `moth check` command can run these generated files directly with the standard suite's cadence of one warmup and ten measured checks per case.
+
+Run from the repository root with the pinned toolchain. The generator produces the same bytes as the earlier counter-only scaling inputs. Each file has one early constructor and two defaults per struct. Only the declaration count varies.
+
+```sh
+set -eu
+cargo build --locked --release -p moth-cli --bin moth
+root=tmp/frontend-prep-reference
+mkdir -p "$root/inputs" "$root/runs"
+cp target/release/moth "$root/moth-release-3c4cdd0ae"
+python3 - <<'PY'
+from pathlib import Path
+
+inputs = Path('tmp/frontend-prep-reference/inputs')
+for count in (16, 64, 256):
+    body = ''.join(f'Box{i:03d} = |x I32 = 1, y I32 = 2|\n' for i in range(count))
+    (inputs / f'scale-{count:03d}.moth').write_bytes(
+        ('observed #= Box000()\n' + body + '~[:[observed.x],[observed.y]]\n').encode('ascii')
+    )
+PY
+for batch in 1 2 3 4 5; do
+    taskset --cpu-list 2 env -u MOTH_BENCH_STATUS LC_ALL=C NO_COLOR=1 \
+        RAYON_NUM_THREADS=1 MOTH_TIMERS=off MOTH_COUNTERS=off \
+        bash -e -s -- "$batch" <<'SH'
+root=tmp/frontend-prep-reference
+moth="$root/moth-release-3c4cdd0ae"
+TIMEFORMAT='%R'
+for size in 016 064 256; do
+    input="$root/inputs/scale-$size.moth"
+    prefix="$root/runs/$1-$size"
+    "$moth" check "$input" --terse > "$prefix-warmup.log" 2> "$prefix-warmup.err"
+    for sample in {1..10}; do
+        { time "$moth" check "$input" --terse > "$prefix-$sample.log" 2> "$prefix-$sample.err"; } \
+            2> "$prefix-$sample.seconds"
+    done
+done
+SH
+done
+```
+
+The run used Bash 5.2.37 on the same x86_64 Linux Cloud instance (AMD EPYC 9V74, Linux 6.18.64, four-CPU cgroup quota). All processes in each batch were pinned to CPU 2 with one Rayon worker. File caches were left in place across checks. The release build finished before sampling, and the cgroup throttle counters stayed constant during the run. The logs and binary hashes are under `tmp/frontend-prep-reference`.
+
+Every warmup and measured check exited successfully with zero errors and warnings. The headline values are medians of the five batch medians in milliseconds. Moth's `Done in` line measures the check from service entry through diagnostic counting. Bash `time` also includes process startup and exit, with one-millisecond resolution.
+
+| Structs | Measured checks | Moth check median | Check batch-median range | Process wall median | Wall batch-median range |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 50 | 2.32 ms | 2.27-2.50 ms | 3.0 ms | 3.0-4.0 ms |
+| 64 | 50 | 3.06 ms | 2.94-3.11 ms | 4.0 ms | 4.0-4.0 ms |
+| 256 | 50 | 6.28 ms | 5.97-6.43 ms | 7.5 ms | 7.0-8.0 ms |
+
+The Moth batch medians span roughly 6-10% of the reference median at each size. Process wall time is coarser at these durations. Use the results to size the later comparison. To assess a 5% movement, interleave fresh baseline and candidate checks on the same host with identical inputs and settings, and quantify paired variation before drawing a conclusion.
+
 ### Completion boundary to resolve
 
 The initial pass supplies a real early consumer. Local ordering currently adds no edge from a constructor-like reference to its nominal declaration. The early `Box()` case fills both omitted slots from `ParameterDefault::Authored` before the ordered nominal visit. A later visit can change a default's receiving type or which declaration values it can resolve. Reusing the early typed root requires more evidence than equal receiving type IDs. The compiler validates authored defaults even when the caller supplies the slot. The invalid `Bad(2)` control failed during the initial pass.
