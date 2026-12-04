@@ -8,7 +8,7 @@ No compiler execution, reproduction run or performance measurement was performed
 
 The [semantic rules catalogue](frontend-preparation-semantic-rules.md) owns the language restrictions, proof opportunities and compatibility review for separately developing syntax work. In particular, restrictions on callable values observed in this baseline are not permanent assumptions for the new architecture. This report does not merge that syntax branch or claim its implementation is present here.
 
-The [compiler authority](../../compiler-design-overview.md), [build authority](../../build-system-design.md) and [data-layout authority](../../compiler-data-layout-design.md) remain unchanged by this report. Earlier syntax production and revised diagnostic scheduling are candidate architecture changes. Required evaluation, typed bodies and publication keep their existing owners until an implementation explicitly replaces a handoff.
+The [compiler authority](../../compiler-design-overview.md), [build authority](../../build-system-design.md) and [data-layout authority](../../compiler-data-layout-design.md) remain the permanent owners. The accepted D1/D2 clarification is now recorded in the canonical language and compiler references. Broader syntax placement and exact diagnostic scheduling remain investigation work. Required evaluation, typed bodies and publication keep their existing owners until an implementation explicitly replaces a handoff.
 
 ## Findings at a glance
 
@@ -25,6 +25,7 @@ The strongest opportunity is to retain useful syntax and declaration facts once,
 | F7. Identity is partly coupled to order | Dense `DeclarationId` is assigned after sorting, while declaration `PathId` already exists | Earlier binding can use existing paths. A new dense identity split needs its own justification |
 | F8. Early placement alone does not add parallelism | Fixed-source preparation has parallel workers, discovery and semantic publication have serial paths | Evaluate each scheduling boundary separately |
 | F9. Small copies can be deleted independently | Initializer scanning copies token facts it barely reads, and sorting clones complete headers | Keep these low-priority cleanups small |
+| F10. Some diagnostic evidence is lost | Unknown values lack a lexical reason, and required-call collection drops occurrence and demand reason | Carry the evidence with shared binding/completion facts and reuse the existing diagnostic families |
 
 ## Preparation-to-AST fact map
 
@@ -70,7 +71,7 @@ The candidate is one retained default expression route, one declared receiving b
 
 Ordinary bodies then receive one full semantic body parse. The duplication is overlapping grammar recognition before that parse, not a claim that every ordinary body currently has two complete AST parses. A shared syntax producer should replace the corresponding capture grammar and later token parsing together. Caching a boundary while retaining both owners would leave the central duplication.
 
-These routines also own specific closer, EOF and layout diagnostics. Earlier complete syntax preparation may change which error wins against provider binding or declaration-order errors. The investigation can revise historic ordering, but it needs a chosen deterministic diagnostic policy and useful original spans. It also needs to decide how failed syntax preparation interacts with structural discovery.
+These routines also own specific closer, EOF and layout diagnostics. Earlier complete syntax preparation may change which error wins against provider binding or declaration-order errors. The accepted policy requires deterministic ordering, useful original spans and clear explanations of the rejected rule. Exact precedence at changed producer boundaries and the interaction between failed syntax preparation and structural discovery remain investigation work.
 
 ### F3. Const dependency scans discard usable local syntax
 
@@ -146,6 +147,22 @@ Final source identity, the last span producer, expression-store lifetime and imm
 
 These are source-confirmed copy opportunities. Their performance importance is unknown. They should not become new frameworks or displace the shared ownership investigation.
 
+### F10. Accepted semantics need retained diagnostic provenance
+
+This follow-up inspected unchanged implementation at 40e9c8101bc2f6697b1ad8ca807af973a803a645 after the owner accepted D1/D2 and required helpful rejection diagnostics. The following observations are source evidence, not executed diagnostic results.
+
+The unknown-value constructor in [name diagnostics][name-diagnostics] stores a name and optional namespace guidance, without a typed local-activation reason or related declaration site. [Scope lookup][scope-lookup] is its ordinary producer. It remains the correct fallback for an unknown spelling. A richer before-declaration or out-of-scope explanation requires retained evidence of a relevant lexical declaration, not a spelling match from an unrelated scope.
+
+Collision construction already retains the authored conflicting declaration or import alias. The [label renderer][label-renderer] currently calls it previous declaration here, which is inaccurate for a local colliding with a later file declaration. Neutral conflicting-declaration wording can serve both source orders through the existing family.
+
+Required const calls have a more substantial evidence gap. [Required-call collection][required-calls] returns deduplicated declaration paths. That handoff drops the call occurrence and the reason the fact is needed. Body and parameter-default references also join one enclosing declaration in [constant dependencies][constant-dependencies], and [the scheduler][const-schedule] tracks active declarations. These boundaries cannot distinguish an accepted independent part of an active declaration from a genuine unfinished-default cycle by wording alone.
+
+The [circular-dependency family][cycle-diagnostics] stores a declaration path and generic participant labels. Its [renderer][cycle-renderer] gives a generic circular-dependency message. Accepted D2 needs the required fact and authored edge provenance alongside the existing completion work, so a diagnostic can identify the omitted argument, capacity reference or body call that closes the actual cycle. Reuse current expression/source identities and diagnostic storage. This does not require another global dependency database.
+
+Existing tests already cover later file-visible collisions in [body_local_file_visible_names_rejected][case-file-visible], a closed child's failed read in [diagnostic_closed_entry_blocks_keep_scope_errors][case-closed-child] and earlier handler children followed by a later parent binding in [catch_handler_binding_scoped_to_handler][case-handler-scope]. The ordinary [namespace-guidance case][case-unknown-namespace] must retain its current explanation when no lexical relation is established.
+
+The [mutual-function cycle expectation][case-mutual-cycle] and [qualified-default cycle expectation][case-default-cycle] each require two MOTH-RULE-0033 reports. The [qualified-function cycle expectation][case-qualified-cycle] permits extras. A change to one representative cause per failed dependency group therefore needs deliberate expectation updates while preserving independent errors. Existing [label-family tests][label-tests] can assert exact label multiplicity. The integration schema checks secondary occurrences but has no separate secondary-label-count assertion.
+
 ## Existing mechanisms to preserve
 
 The baseline already retains canonical tokens, shared top-level declaration/type grammar, source-kind adapter results and qualified targets. `PreparedSourceSlots` provides one canonical output slot per source and validates complete aggregation. MTF and Markdown feed ordinary synthetic constants rather than separate semantic pipelines.
@@ -183,7 +200,7 @@ There is no deletion obligation for repeated Phase 5 const-default parsing becau
 | Which exact dependencies can be known earlier? | Names and nominal shapes precede many exact type/value requirements. Phase 5 already records some prerequisites | Computed receivers, generic/closure compatibility and any remaining semantic-demand cases |
 | Does default consolidation preserve construction? | Provisional authored defaults have a confirmed constructor consumer | Behavioural checks for omitted defaults, capacities, aliases, const calls and declaring scope |
 | Does earlier work improve compilation? | Potential serial work and retained copies are identified | One-worker and parallel wall time, actual worker utilisation and peak live memory |
-| Can diagnostic ordering change usefully? | Body capture and graph discovery have identifiable current owners | An explicit ordering/recovery decision and malformed-source comparison |
+| Can diagnostic ordering change usefully? | Body capture and graph discovery have identifiable current owners. Deterministic helpful diagnostics are an accepted requirement | Exact producer precedence and malformed-source comparison |
 | Does a stack-depth problem remain? | The declaration scheduler is already heap-based and typed roots resume without token replay | A specific remaining call chain or executable witness before designing another mechanism |
 
 The investigation plan owns experiments, acceptance cases and the Slice review. This report supplies the source evidence and deletion targets. The semantic rules catalogue supplies the language proofs and compatibility limits.
@@ -276,3 +293,17 @@ Links point into the current repository. Function names in the text are the prim
 [module-preparation]: ../../../src/build_system/create_project_modules/module_preparation.rs
 [canonical-compilation]: ../../../src/build_system/create_project_modules/compilation/canonical.rs
 [cli]: ../../../crates/moth-cli/src/cli.rs
+[name-diagnostics]: ../../../src/compiler_frontend/compiler_messages/diagnostics/families/names_declarations.rs
+[scope-lookup]: ../../../src/compiler_frontend/ast/module_ast/scope_context/lookup.rs
+[label-renderer]: ../../../src/compiler_frontend/compiler_messages/render/context.rs
+[required-calls]: ../../../src/compiler_frontend/ast/const_values/required_calls.rs
+[cycle-diagnostics]: ../../../src/compiler_frontend/compiler_messages/diagnostics/families/project_config.rs
+[cycle-renderer]: ../../../src/compiler_frontend/compiler_messages/render/payload.rs
+[case-file-visible]: ../../../tests/cases/body_local_file_visible_names_rejected
+[case-closed-child]: ../../../tests/cases/diagnostic_closed_entry_blocks_keep_scope_errors
+[case-handler-scope]: ../../../tests/cases/catch_handler_binding_scoped_to_handler
+[case-unknown-namespace]: ../../../tests/cases/unknown_value_unique_namespace_guidance_rejected
+[case-mutual-cycle]: ../../../tests/cases/const_function_mutual_cycle_rejected/expect.toml
+[case-default-cycle]: ../../../tests/cases/qe_qualified_default_cycle_rejected/expect.toml
+[case-qualified-cycle]: ../../../tests/cases/const_function_qualified_cycle_rejected/expect.toml
+[label-tests]: ../../../src/compiler_frontend/compiler_messages/diagnostics/tests/label_text_tests.rs

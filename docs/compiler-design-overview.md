@@ -514,7 +514,7 @@ The config outcome returns its live source-local span owner on success and diagn
 
 ### Stage 3: local declaration ordering
 
-Stage 3 topologically orders retained local declaration shells, diagnoses cycles and preserves source order among independent declarations. Stage 0 has already ordered providers. Stage 3 appends builtins and the dormant entry-root start after declarations.
+Stage 3 orders retained local declaration prerequisites and preserves source order among independent declarations. It rejects cycles in the facts actually required. Collapsing a callable's contract, body and defaults into one declaration node must not reject an otherwise acyclic completion. Stage 0 has already ordered providers. Stage 3 appends builtins and the dormant entry-root start after declarations.
 
 Same-file constants retain source-order semantics and reject forward references. Cross-file constants use header-provided local edges. Cross-module constants are already folded interface facts. Directive retention changes none of these rules.
 
@@ -522,9 +522,9 @@ A qualified reference in a constant initialiser or synthetic `.mtf` content cont
 
 A concrete required edge with no local declaration is a graph diagnostic. A conservative symbol-shaped hint that cannot be identified as local may reach AST for a precise type/expression diagnostic. Unresolved hints do not all become missing-header errors.
 
-AST consumes the resulting declaration order linearly. Local nominal identities are registered before alias targets resolve. Completed member shells follow the alias targets and capacity constants they require. An alias that folds a module constant is published at its own ordered position, never provisionally.
+AST consumes the resulting declaration order and retains completed work when exact const prerequisites require later completion. A dependent fact resumes when its particular prerequisites are ready. Local nominal identities are registered before alias targets resolve. Completed member shells follow the alias targets and capacity constants they require. An alias that folds a module constant is published only after its ordered prerequisites complete, never provisionally.
 
-Stage 3 does not order modules or body-local declarations, inspect executable body references or copy dependency symbols into its graph. The dormant entry root is not a dependency participant. Missing local edges belong in header preparation. Missing providers belong in Stage 0.
+Stage 3 does not order modules or body-local declarations, scan executable bodies or copy dependency symbols into its graph. Ordinary runtime body references do not become declaration-ordering edges. Exact required const prerequisites come from their owning semantic producers and use retained completion work. The dormant entry root is not a dependency participant. Missing structurally knowable local edges belong in preparation. Missing providers belong in Stage 0.
 
 ### Stage 4: AST semantics
 
@@ -579,6 +579,8 @@ Broader AST or statement recovery is deferred separately. It would need its own 
 #### Dependencies and visibility
 
 AST validates uses through bound file visibility. It never rebuilds dependencies or top-level visibility. One collision policy covers declarations, dependency clauses, aliases, prelude symbols and builtins, with no silent shadowing.
+
+Ordinary local occurrence binding follows activation after the initialiser, as specified in [Bindings](docs/bindings/bindings.mtf) and [Shadowing](docs/bindings/shadowing.mtf). Retain the selected identity or enough lexical scope and position to preserve that visibility. A later mutation of a parent frame cannot make a later declaration visible to an earlier occurrence. Complete file-visible name reservation remains separate from local activation and value availability.
 
 A top-level lookup that cannot work from sorted declarations and bound visibility reveals a missing preparation, binding, ordering or graph fact. It does not justify another discovery pass.
 
@@ -961,6 +963,8 @@ fold before HIR exists: constants, TIR, template composition and selected static
 consume their results. Invalid required execution reports a source diagnostic and has no runtime
 fallback. The executor owns no parser, type system, second value domain or second template engine;
 numeric, cast, collection and template semantics retain their established owners.
+
+Callable type/access contracts, executable bodies and parameter defaults have distinct completion prerequisites. A supplied argument needs its slot contract and execution needs the callee body, while omission also requires the relevant default. A default may call a function that calls the original function with that argument supplied when these required facts are acyclic. Every authored default still receives validation and required folding before final publication. Recursive const executable call graphs and genuine prerequisite cycles remain rejected. A cycle diagnostic names the required fact that closes the cycle and shows a bounded authored dependency chain, including an omitted argument or capacity reference where it creates the edge. Re-entering a declaration alone is not proof of a cycle.
 
 The accepted const access contract lives in `docs/developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf` > `Const execution: generational access validation`. The interpreter preserves real reference relationships, including projected places, shared aggregate children, binding cells and allocation identity. Its attempt-local storage distinguishes live reference handles from immutable value IDs. A checked mutation clock (or equivalent generation facts) tracks successful overlapping writes. Mutable aliases may coexist, while subsequent use of an invalidated immutable reference is a non-catchable source diagnostic. Static type, eligibility and mutation permissions remain authoritative. No runtime HIR, static borrow or lifetime proof, affine transfer, REC or physical planning is required for const bodies. Unexecuted bodies and paths receive normal static checks but no dynamic access verdict.
 

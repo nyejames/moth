@@ -4,7 +4,7 @@
 
 This report supports the frontend preparation investigation from the paused
 Phase 5 tree at 5ead3f849908de5c4627347576f0d5a7ec3ae490. It separates accepted
-language rules, source-traced implementation behaviour and proposed decisions.
+language rules, source-traced implementation behaviour and representation choices.
 The Rust toolchain and compiler were unavailable, so no example, unit test or
 integration fixture was executed for this report.
 
@@ -14,38 +14,41 @@ Its constrained closures, Custom Types and derived defaults are included
 below as compatibility requirements. They are not implementation claims about
 the paused Phase 5 tree.
 
-The user permits reconsidering historical stage placement, publication timing
-and diagnostic order. A change to which source programs are legal still needs
-an explicit language decision. This evidence file does not amend canonical
-language references.
+The owner accepted D1, D2 and the recommended diagnostic principles after the
+source survey. The canonical binding, shadowing, function/default and compiler
+references now record those rules. This follow-up changes design documentation,
+not the paused implementation or its recorded behaviour. Historical stage
+placement, internal readiness and diagnostic order remain open to the approved
+investigation direction.
 
 ## D1: when a local name becomes visible
 
-**Decision pending.** The recommendation is to make an ordinary local binding
-visible after its initialiser, through the remaining statements in its scope
-and their child scopes. Its own initialiser cannot read it. A later parent
-binding would therefore be allowed after an earlier child scope has closed.
-Already visible parent bindings would still prevent child redeclarations.
+**Accepted.** An ordinary local binding becomes visible after its initialiser,
+through the remaining statements in its scope and their child scopes. Its own
+initialiser cannot read it. A later parent binding is allowed after an earlier
+child scope has closed. Already visible parent bindings prevent child
+redeclarations.
 
 This preserves the source-traced behaviour below and permits early binding
-with a lexical scope plus an occurrence position. A whole-scope reservation
-rule would instead reject the earlier child declaration because a later
-ancestor declaration uses the same spelling. That is a different acceptance
-rule, not a consequence of parsing names earlier.
+with a lexical scope plus an occurrence position. Reserving later body-local
+names throughout their scope would reject the accepted earlier-child example.
+Parsing names earlier does not authorise that change.
 
 ### What the canonical references establish
 
 [Shadowing, Rules][shadowing] forbids redeclaring a visible value, type, alias,
 dependency binding, builtin or reserved name. It explicitly permits separate
 scopes to reuse names when neither declaration is visible from the other.
-[Bindings, Scope][bindings] gives visibility within a scope and its children.
+[Bindings, Scope][bindings] now defines activation after the initialiser and
+visibility through the remaining scope and its children.
 [Blocks and statements, Contract][blocks] gives source-order execution and
 child scopes.
 
-These pages do not explicitly state the activation point of an ordinary local
-binding or settle the earlier-child/later-parent case. Source-order execution
-alone does not specify name visibility. The newer shadowing page changes the
-examples' syntax but leaves these rules unchanged.
+At the surveyed baseline these pages left activation timing and the
+earlier-child/later-parent case implicit. The accepted clarification now makes
+both explicit. Source-order execution alone would not establish this rule.
+Carry the clarification into the separately developing syntax branch when the
+branches are reconciled, preserving its chosen syntax.
 
 File visibility has a separate rule. [Dependency clauses, Dependency clauses
 are compile-time declarations][dependencies] makes imports visible throughout
@@ -77,7 +80,7 @@ frame would change the current rule.
 Each block is a separate source fragment in the paused tree's syntax. They
 have ordinary declaration and block syntax, including the examples intended
 to fail semantic checks. Verdicts below are inferred from the cited source,
-not compiler runs. D1 remains pending for the visibility timing cases.
+not compiler runs. Required outcomes now follow accepted D1.
 
 #### 1. Read before a local declaration
 
@@ -89,10 +92,10 @@ read_later || -> I32:
 ;
 ~~~
 
-**Current trace: rejected. Recommendation: rejected.** The first read has no
-local slot. A future declaration should not turn that read into a forward
-reference. This is the ordinary-local rule that the canonical pages need to
-state explicitly.
+**Required result: rejected. Current trace: rejected.** The first read has no
+local slot. A future declaration does not turn that read into a forward
+reference. The diagnostic should identify the read and the relevant later
+declaration when retained lexical facts establish that relationship.
 
 #### 2. A binding reading its own initialiser
 
@@ -103,7 +106,7 @@ self_reference || -> I32:
 ;
 ~~~
 
-**Current trace: rejected. Recommendation: rejected.** The initialiser is
+**Required result: rejected. Current trace: rejected.** The initialiser is
 parsed before the new name is installed. If an outer value already had that
 name, the declaration would instead fail the existing no-shadowing rule.
 
@@ -120,7 +123,7 @@ reuse_after_child |ready Bool| -> I32:
 ;
 ~~~
 
-**Current trace: allowed. Recommendation: allow, pending D1.** The first
+**Required result: allowed. Current trace: allowed.** The first
 declaration cannot see the later parent binding. After the child closes, its
 name is unavailable to the parent. Reserving every ancestor name throughout
 its complete scope would reject this program and change acceptance.
@@ -173,7 +176,7 @@ shared_value #I32 = 2
 **Current trace: rejected.** The complete file-visible declaration table
 reserves shared_value even when its completed declaration is unavailable to
 ordinary value lookup. Canonical non-shadowing supplies the collision rule.
-The complete file reservation policy should remain explicit alongside D1.
+The complete file reservation policy remains separate from local activation.
 This is different from example 3's later body-local declaration.
 
 #### 7. A same-file constant reads a later value
@@ -217,22 +220,28 @@ contents were inspected. Their current pass status was not established.
 | [const_function_parameter_top_level_collision_rejected][case-file-collision] | A parameter collides with a later same-file constant. The expectation is MOTH-RULE-0002. |
 | [constant_same_file_forward_reference_rejected][case-forward] and [constant_self_reference_rejected][case-self] | Same-file constant forward/self reference expectations use MOTH-RULE-0053. |
 
-No dedicated source fixture for ordinary-local forward reads, local
-self-initialisation or earlier-child/later-parent reuse was found in the
-inspected owners. After D1 is settled, extend the existing scope scenario for
-the accepted reuse cases. Add focused rejection cases only where an existing
-scenario cannot isolate the diagnostic:
+The follow-up diagnostic review found additional existing owners.
+[body_local_file_visible_names_rejected][case-file-visible] covers later
+file-visible type and value collisions.
+[diagnostic_closed_entry_blocks_keep_scope_errors][case-closed-child] covers a
+closed child's binding read from its parent.
+[catch_handler_binding_scoped_to_handler][case-handler-scope]
+already covers earlier handler children followed by a later parent binding of
+the same name. Extend these owners when the affected boundary matches.
+
+No dedicated source fixture for ordinary-local forward reads or local
+self-initialisation was found in the inspected owners. Add focused rejection
+cases where an existing scenario cannot isolate the diagnostic:
 
 - local_read_before_declaration_rejected
 - local_self_initializer_rejected
-- local_later_file_declaration_collision_rejected
-- local_branch_escape_rejected
 
 These are proposed fixture names, not files added by this report. The
-earlier-child/later-parent case should join scope_semantics or
-static_if_branch_scope_preserved with an observable result. A separate
-child_before_later_parent_local case is justified only if it needs its own
-acceptance boundary after D1.
+ordinary earlier-child/later-parent case can join scope_semantics or
+static_if_branch_scope_preserved with an observable result if the existing
+handler scenario does not cover its construction path. A separate fixture
+needs a distinct semantic boundary. Reuse the retained file-collision and
+closed-child diagnostic owners instead of duplicating them.
 
 Use the [focused integration selection policy][testing] on a host with the
 toolchain:
@@ -252,13 +261,13 @@ branch gate is governed by [Validation gates][validation].
 
 ## D2: default demand and declaration cycles
 
-**Decision pending.** The recommendation is to allow a default to call a
+**Accepted.** A default may call a
 function that calls the original function with the defaulted argument supplied,
-provided the actual prerequisite facts are acyclic. Continue rejecting
+provided the actual prerequisite facts are acyclic. The language still rejects
 recursive executable bodies and cycles that require an unfinished default
-again. This would refine the current declaration-level cycle boundary.
+again. This refines the surveyed implementation's declaration-level boundary.
 
-The proposed allowed case uses the paused tree's ordinary syntax:
+The required-success case uses the paused tree's ordinary syntax:
 
 ~~~moth
 select_value #|value I32 = make_default()| -> I32:
@@ -282,16 +291,18 @@ make_default #|| -> I32:
 ;
 ~~~
 
-These are separate proposed semantic witnesses. Neither program was executed.
-The current source trace rejects both through declaration-level dependency
-cycles. The first is not an established accepted or passing example.
+These are separate accepted semantic witnesses. The first must succeed and the
+second must diagnose a default-completion cycle. Neither program was executed.
+The surveyed implementation rejects both through declaration-level dependency
+cycles, so acceptance is settled while implementation and verification remain
+outstanding.
 
-### Current rule and implementation
+### Accepted rule and surveyed implementation
 
-[Function declarations, Const functions][functions] rejects recursive
-dependency cycles. [Parameters and defaults, Defaults and Default value
-constraints][defaults] makes a default declaration-owned and requires a
-compile-time value. Those rules do not state a fact-specific exception for
+[Function declarations, Const functions][functions] preserves the rejection of
+recursive executable call graphs. [Parameters and defaults][defaults] now
+separates default demand from supplied arguments and requires declaration-owned
+validation and completion. Those references own the accepted distinction in
 this pair.
 
 [add_constant_initializer_dependencies][constant-dependencies] collects const
@@ -303,7 +314,7 @@ select_value regardless of whether the call supplies value.
 stack. The Phase 5 [ConstDeclarationSchedule::next][const-schedule] also treats
 an edge to an active declaration as a cycle.
 
-### Recommended boundary
+### Accepted completion boundary
 
 In the supplied case, completing select_value's default needs make_default's
 body, select_value's callable contract and select_value's body. That final
@@ -312,14 +323,14 @@ can complete without recursive body execution.
 
 In the omitted case, completing the default needs make_default's body, whose
 call needs that same unfinished default. That is a default-completion cycle
-and should remain rejected.
+and remains rejected.
 
 Every authored default still needs validation and completion even if all
-ordinary callers supply its slot. The proposed allowance changes which
+ordinary callers supply its slot. The accepted rule changes which
 prerequisite facts create a cycle. It does not waive unused defaults or let
 interpreter budgets replace the rejection of recursive executable bodies.
-Until D2 is accepted, use the pair to investigate the decision rather than as
-a required success/failure regression pair.
+Use the pair as a required success/failure target for the completed refactor.
+Record the baseline failure separately from the accepted result.
 
 ## Twenty-four semantic rules and their proof boundaries
 
@@ -343,7 +354,7 @@ paused compiler does not currently establish every listed fact in Stage 2.
 | **2. Named callable parameter and result contracts are declared.** [Function declarations][functions], Declaration shape, and [Parameters][defaults], Parameter forms. | Syntax fixes slot names, order, access forms, result arity and return-contract kind. Binding fixes named type references. Bodies need not infer public signatures. | Exact types can wait for aliases or capacities. A closure inherits a declared receiving signature rather than writing its own argument types. No error slot does not prove private infallibility. |
 | **3. Never is a whole callable contract.** [Function declarations][functions], Never return contract. | Syntax distinguishes Returns from Never. Later consumers need no invented Never TypeId or interpretation of zero results as divergence. | Body completion proves terminality. Supported Never declarations and ordinary runtime recursion remain separate from const-cycle policy. |
 | **4. A direct named call can identify its declaration before body checking.** [Function declarations][functions], Function values, qualified by [accepted closures][new-closures]. | Binding can retain a direct callee identity. A callback slot can instead retain its declared signature and access contract. | The paused tree excludes closures. Accepted queued closures invalidate a permanent claim that every call has a statically known body target. Broader function values remain excluded. |
-| **5. Visible names cannot be shadowed.** [Shadowing][shadowing], Rules. | Binding establishes one legal target per occurrence after scope and collision checks. Downstream consumers can use that identity instead of spelling lookup. | Disjoint scopes can reuse names. D1 must define activation timing. Unique lookup does not justify one map for every name in a body. |
+| **5. Visible names cannot be shadowed.** [Shadowing][shadowing], Rules. | Binding establishes one legal target per occurrence after scope and collision checks. Downstream consumers can use that identity instead of spelling lookup. | Disjoint scopes can reuse names. Accepted D1 activates ordinary locals after their initialiser. Unique lookup does not justify one map for every name in a body. |
 | **6. Dependency bindings are file-local and file-wide.** [Dependency clauses][dependencies], Dependency clauses are compile-time declarations. | Binding establishes imports independently of clause position. Bodies need no import rescan or provider reselection. | Namespaces are not values. Aliases hide the original imported spelling. This visibility rule does not grant local forward reads or constant forward evaluation. |
 | **7. Nominal declarations create identity and transparent aliases preserve it.** [Struct declarations][structs], Contract, and [Type aliases][aliases], Exact type alias contract. | Binding can identify a named nominal before completing its members. Completed aliases reuse the target identity without structural comparison. | Alias cycles remain invalid. Capacity-dependent targets cannot be finalised early. An alias is not a constructor. New Custom Types preserve nominal identity and add declared hidden identities. |
 | **8. A fixed capacity is part of type identity and uses a positive I32 literal or bare visible #I32 name.** [Fixed collections][fixed], Type identity and Capacity syntax. | Syntax records the restricted operand. Binding identifies its one constant dependency without an expression grammar inside the type. | The named constant can require const execution. Final fixed-type interning waits for its value. The newer design preserves this boundary while changing collection punctuation and construction. |
@@ -356,7 +367,7 @@ paused compiler does not currently establish every listed fact in Stage 2.
 | **15. Supplied arguments evaluate once in authored order.** [Calls][calls], Argument routing and Evaluation order, and [Returns][returns], Multiple success values. | Syntax preserves operand order and labels. A known slot contract gives routing once for later const execution and lowering. | Slot order is not evaluation order. Routing proves neither access legality nor constant evaluability. Multiple result values are read before existing targets are written. |
 | **16. Static Bool selection follows authored branch validation.** [Constant folding][folding], Static Bool control flow, and [compiler selection][selection]. | Binding/checking retains both branches' source obligations. Body completion derives the selected executable projection. | Inactive executable effects can disappear, while structural provider/file dependencies remain. Branch scope survives selection. Dynamic const access checks still follow executed paths only. |
 | **17. Const eligibility, body validation and evaluation are distinct.** [Function declarations][functions], Const functions and References inside const functions. | Header shape identifies an eligible non-generic immutable callable with success slots. Body completion checks the whole authored body once. Execution can reuse it. | Uncalled const bodies are checked but not run. Required calls need constant arguments and bounded dynamic access validation. They emit no runtime HIR. Shared nominal const receivers are present in Phase 5. |
-| **18. Recursive const dependency cycles are rejected by the current language contract.** [Function declarations][functions], Const functions. | Once the relevant dependency targets are known, cycle checking can reject forbidden graphs before required execution. | [D2](#d2-default-demand-and-declaration-cycles) proposes a fact-specific default boundary and remains pending. Interpreter limits do not authorise recursive bodies. Runtime recursive call groups use their own analysis. |
+| **18. Const completion follows actual prerequisites.** [Function declarations][functions], Const functions, and [Parameters and defaults][defaults]. | Distinct callable contracts, bodies and defaults permit the supplied-slot case in accepted [D2](#d2-default-demand-and-declaration-cycles). Reject genuine prerequisite cycles with an authored witness. | Recursive const executable call graphs remain rejected. The surveyed declaration-level graph still rejects the accepted D2 success case. Interpreter limits do not authorise recursive bodies. Runtime recursive call groups use their own analysis. |
 | **19. Anonymous identities need an owning declaration or literal occurrence.** [Baseline anonymous records][anonymous], Hidden nominal identity, qualified by [accepted anonymous Custom Types][new-anonymous]. | Syntax provides stable declaration/literal occurrence keys. Binding and the immediate receiver determine the nominal identity to construct. | The old local-only and always-new-literal restrictions are baseline-only. New declared hidden children cross ordinary boundaries with their owner and a fresh literal can receive an established hidden identity. An existing matching shape does not convert. |
 | **20. Compile-time evaluation does not justify guessing runtime identity from fields.** [Baseline const records][const-records], Contract, qualified by [accepted constant Custom Type values][new-constants]. | Retain the actual identity, value category and provenance through completion and materialisation. Consumers need no shape-based reconstruction. | The paused tree has data-only const-record restrictions. Accepted unification keeps ordinary nominal identity through # and permits eligible whole-value runtime materialisation. A permanent separate record family would contradict that design. |
 | **21. Templates share one grammar and one TIR semantic owner.** [Const templates][const-templates], Const template if and Const template loops, and [compiler Templates and TIR][tir]. | Syntax can retain controls, scopes and binders once. Semantic preparation owns slots, wrappers and rendering contracts. | Const eligibility also checks inactive authored template bodies. Lexical structure alone proves neither renderability nor constness. New sequence syntax requires compatibility review before extracting the grammar. |
@@ -407,8 +418,8 @@ literal-or-bare-constant capacity restriction remain usable simplifications.
    leaves, concrete generic evidence and callback body targets explicit.
    Known nominal receiver identity can expose the one selected method without
    completing every unrelated method on the nominal.
-4. Bind lexical occurrences using scope and activation position once D1 is
-   settled. Keep whole-file name reservation separate from whether a value
+4. Bind lexical occurrences using scope and the accepted D1 activation rule.
+   Keep whole-file name reservation separate from whether a value
    may be read there. Retained names alone cannot replace either rule.
 5. Model prerequisite edges for the fact actually consumed. Default
    completion, selected member contracts, const body eligibility and executed
@@ -463,6 +474,9 @@ these boundaries:
 [case-forward]: ../../../tests/cases/constant_same_file_forward_reference_rejected
 [case-self]: ../../../tests/cases/constant_self_reference_rejected
 [case-const-forward-call]: ../../../tests/cases/const_function_forward_reference_success
+[case-file-visible]: ../../../tests/cases/body_local_file_visible_names_rejected
+[case-closed-child]: ../../../tests/cases/diagnostic_closed_entry_blocks_keep_scope_errors
+[case-handler-scope]: ../../../tests/cases/catch_handler_binding_scoped_to_handler
 [testing]: ../../developer-docs/style-guide/testing.mtf
 [validation]: ../../developer-docs/style-guide/validation.mtf
 [excluded]: ../../docs/design-scope/excluded-language-families.mtf

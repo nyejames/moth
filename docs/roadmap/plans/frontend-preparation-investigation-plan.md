@@ -10,9 +10,9 @@
 
 **Status:** Active investigation. Source survey and semantic catalogue are available. Executable experiments are pending. Const-function Phase 5 continuation is paused.
 
-**Current slice:** Clarify D1 and D2, establish executable baseline evidence on a toolchain-equipped host, then investigate shared default completion.
+**Current slice:** D1 and D2 are accepted and recorded in the canonical references. Establish executable baseline evidence on a toolchain-equipped host, then investigate shared default completion with the diagnostic requirements below.
 
-**Blockers:** This review environment has no Rust toolchain or Moth executable. D1 and D2 remain owner decisions. Source analysis, representation sketches and acceptance-preserving prototypes can proceed independently of those decisions.
+**Blockers:** This review environment has no Rust toolchain or Moth executable. Source analysis and representation design can proceed. The remaining representation and completion-protocol choices need experimental evidence, not further approval of D1 or D2.
 
 ## Authorities and evidence
 
@@ -37,28 +37,28 @@ The owner permits changing earlier stage-placement guarantees, internal readines
 
 The investigation may implement bounded branch prototypes and retain successful coherent slices. It does not automatically resume the remaining const feature work or merge the separate syntax branch. A retry wrapper can be a diagnostic experiment, but becomes a production choice only if evidence rules out a simpler shared owner and its cost is accepted.
 
-## Design questions to settle
+## Accepted decisions and remaining investigation choices
 
-| Decision | Recommendation and present status | What settles it |
+| Decision | Accepted direction and present status | Required follow-through |
 | --- | --- | --- |
-| **D1. Local visibility activation** | Ordinary locals become visible after their initialiser. An earlier child binding may reuse a later parent's spelling. Already visible parent names remain reserved. **Owner decision pending.** | The eight catalogue examples distinguish visibility from execution order, numeric completion and file-wide reservation. Record the chosen rule in the canonical binding/shadowing pages before changing acceptance. |
-| **D2. Default dependencies and cycle legality** | Judge the default/body example by the particular facts needed. A supplied slot need not require its default again. Recursive const executable bodies and genuine default-completion cycles remain rejected. **Owner decision pending.** | Compare the catalogue's supplied-slot and omitted-slot examples. The current whole-declaration graph rejects both. A required-success expectation for the supplied case needs explicit semantic acceptance. |
-| **D3. Diagnostic scheduling** | Keep deterministic source-based ordering, precise spans, typed failure lanes and one primary error per failing ordinary body. Permit earlier syntax errors to precede semantic errors that historically ran first. **Proposed policy.** | Compare malformed syntax, unavailable providers, invalid defaults and mixed body errors. Specify precedence at producer boundaries and update the owning authority. Broader statement recovery is a separate scope. |
+| **D1. Local visibility activation** | **Accepted.** Ordinary locals become visible after their initialiser. An earlier child binding may reuse a later parent's spelling. Already visible parent names remain reserved. | Verify the eight catalogue examples against the canonical binding/shadowing rules. Keep lexical visibility separate from numeric completion and file-wide reservation. Rejection diagnostics must explain the actual visibility failure. |
+| **D2. Default dependencies and cycle legality** | **Accepted.** Judge the default/body example by the particular facts needed. A supplied slot does not demand its default. Recursive const executable bodies and genuine prerequisite cycles remain rejected. | Implement the supplied-slot success and omitted-slot rejection in the catalogue. The surveyed whole-declaration graph still rejects both. Preserve validation of every authored default and explain the actual cycle with authored evidence. |
+| **D3. Diagnostic scheduling** | **Policy accepted.** Keep deterministic source-based ordering, precise spans, typed failure lanes and one primary error per failing ordinary body. Earlier syntax errors may precede semantic errors that historically ran first. | Compare malformed syntax, unavailable providers, invalid defaults and mixed body errors. Specify exact precedence at producer boundaries when their ownership changes. Broader statement recovery is a separate scope. |
 | **D4. Retained syntax granularity** | Prefer source-owned compact rows or separately releasable body/default fragments. Retain grammar once without retaining a second typed semantic graph. **Representation open.** | A complete consumer replacement, bytes/capacities, peak overlap, remap cost and last-reader lifetime across ordinary, generic and provider paths. |
 | **D5. Early occurrence identity** | Reuse existing declaration paths and ParsedTypeRef ownership first. Separate schedule position from identity if a dense early ID materially simplifies consumers. **Representation open.** | Compare a compact occurrence binding table with consuming the existing parsed owner. Demonstrate removed lookups and account for added storage/remapping. |
 | **D6. Remaining semantic prerequisites** | Expose known nominal/member contracts early and require only the selected facts. Extend the existing finite completion machinery where actual late dependencies remain. **Protocol open.** | The acyclic capacity witness, its selected-cycle control and concrete generic/numeric cases establish which edges are early and which need semantic completion. |
 
-D1 and D2 are questions about source acceptance. D3-D6 are implementation decisions with observable diagnostic or performance consequences. Avoid turning every representation choice into a language decision or using a prototype's accidental behaviour as the answer.
+D1 and D2 are accepted source semantics. D3 establishes diagnostic principles whose exact scheduling follows the chosen producer boundaries. D4-D6 retain implementation choices with performance and diagnostic consequences. The owner accepted the recommended directions and requires clear helpful diagnostics. A prototype's accidental behaviour cannot replace those rules.
 
 ### Existing stage clauses under investigation
 
 The owner's earlier-preparation direction authorises investigating these specific contract replacements. A successful retained implementation updates the named authority in the same slice, so later agents do not restore the superseded boundary.
 
-| Current compiler clause | Candidate replacement and preserved responsibility |
+| Surveyed compiler clause | Candidate replacement and preserved responsibility |
 | --- | --- |
 | Stage 2 retains header shells and body ranges, while Stage 4 parses executable bodies | Shared provider-independent syntax preparation may retain complete body/expression grammar. Contextual typing, required evaluation and validated semantic operations remain with their existing compiler owners. |
 | Typed semantic expression ownership says the compiler does not add an untyped whole-program AST and constructs typed IR while parsing | D4 may replace this clause with a bounded source/body syntax owner that removes later grammar work. Retention granularity and lifetime require evidence. It does not add a second typed graph or move semantic authority to HIR. |
-| Stage 3 excludes executable-body inspection and AST consumes its order linearly | Ordering may consume selected prerequisites derived from shared prepared/bound facts. Explicit late completion remains possible when exact facts need semantics. Stage 3 does not gain another body scanner or infer runtime call edges as declaration dependencies. |
+| Stage 3 excluded executable-body inspection and required linear AST consumption | The accepted D2 clarification now permits exact const prerequisite completion without collapsing contracts, bodies and defaults. The investigation chooses how to establish more prerequisites early. Stage 3 gains no body scanner and ordinary runtime call edges do not become declaration dependencies. |
 
 ### Proposed ownership contract
 
@@ -75,7 +75,7 @@ These are fact boundaries, not a requirement for six new passes or six copies of
 
 For a known nominal receiver, bind its selected method before demanding unrelated method signatures. A declared nominal result or field can carry that identity through an expression even while a fixed capacity elsewhere remains pending. This does not authorise a second expression type checker in preparation. Numeric operators, unresolved generic evidence and callback body targets keep their real semantic prerequisites.
 
-Exact signature types, authored default presence, effective default availability and completed default values are separate facts. A supplied call needs its slot contract. An omitted slot also needs the relevant default. Every authored default still receives declaration-owned validation and required folding before final publication. D2 determines whether this narrower demand can change the legality of the proposed cycle example.
+Exact signature types, authored default presence, effective default availability and completed default values are separate facts. A supplied call needs its slot contract. An omitted slot also needs the relevant default. Every authored default still receives declaration-owned validation and required folding before final publication. Under accepted D2, the supplied-slot example is legal when its actual prerequisites are acyclic, while the omitted-slot default cycle remains invalid.
 
 Unavailable capacity values must have an explicit pending state. A growable collection or builtin NONE cannot be consumed as a completed stand-in for a fixed type. Nominal identity can exist before members complete, but generic-instance caches must not publish provisional members as final substituted fields.
 
@@ -103,12 +103,12 @@ This is a compatibility review, not a second syntax implementation. Use one gram
 
 - [x] Inspect the paused Phase 5 preparation/AST paths and separate source observations from proposed replacements.
 - [x] Catalogue semantic proof boundaries and identify the accepted syntax compatibility constraints.
-- [ ] Record D1 and D2 outcomes when the owner answers. Update only the relevant canonical clauses before an acceptance-changing implementation.
+- [x] Record the owner's acceptance of D1, D2 and the diagnostic principles in the relevant canonical clauses and this plan.
 - [ ] On a toolchain-equipped host, record the base commit, Rust version, build configuration and worker settings. Run the recorded capacity witness and its cycle control from the findings document. Capture the exact primary code/span and successful control output.
 - [ ] Run the existing scope, default, type-alias and const-receiver cases selected below. Record selected test counts. A zero-test filtered run supplies no evidence.
 - [ ] Inspect mixed-error inputs that can expose earlier syntax precedence. Compare the diagnostic cause and authored labels separately from the first-error ordering.
 
-**Exit:** A reproducible baseline ledger. Historical MOTH-RULE-0047 and expected rendered 2 remain labelled handoff evidence until rerun. D1/D2-dependent source expectations remain conditional until decided.
+**Exit:** A reproducible baseline ledger. Historical MOTH-RULE-0047 and expected rendered 2 remain labelled handoff evidence until rerun. D1/D2 source expectations are settled. Record differences between accepted semantics and the baseline implementation without treating them as passing results.
 
 ### Task 1: Consolidate declaration defaults before extracting all body grammar
 
@@ -118,7 +118,7 @@ This is a compatibility review, not a second syntax implementation. Use one gram
 - [ ] Reuse the Phase 5 separation between signature type contracts, pending defaults and completed defaults. Prototype one declaration-owned completion route for struct-field and parameter defaults using existing canonical ranges first. Preserve the baseline prohibition on choice payload defaults.
 - [ ] Preserve the real early constructor consumer of ParameterDefault::Authored. Replace its readiness demand before deleting authored-default splicing. Preserve declaring scope, exact receiving type, source provenance and caller operand order.
 - [ ] Ensure each default is semantically parsed once per required context and resumes from its retained typed root. Distinct concrete generic or consumer contexts still perform their required semantic work.
-- [ ] Run the relevant default cases and compare typed-parse, completion and shell-conversion counts. Use the D2 pair as a design experiment only until its acceptance rule is settled.
+- [ ] Run the relevant default cases and compare typed-parse, completion and shell-conversion counts. Use the D2 pair as the accepted success/failure target. If exact prerequisite changes belong in Task 2, record the remaining implementation gap rather than claiming that default consolidation alone implements D2.
 - [ ] Remove superseded repeated parser calls and readiness state in the same retained slice. Document how future derived defaults fit the one owner without implementing them now.
 
 **Exit:** A smaller default lifecycle with unchanged required validation, a named deletion and measured operation counts. This slice can succeed without introducing a new expression representation. Reject a candidate that merely adds another const-only default cache.
@@ -130,7 +130,7 @@ This is a compatibility review, not a second syntax implementation. Use one gram
 - [ ] Inventory named type, alias and capacity occurrences and their existing declaration paths. Identify the visibility and member-shape facts available before ordering.
 - [ ] Compare binding the existing parsed owner with a compact occurrence table. Avoid a mirrored recursive bound-type language. Keep canonical type interning in its current owner.
 - [ ] Follow known nominal constructors, declared returns and fields to the selected receiver method. Record its actual signature prerequisites without preparing every method on the nominal.
-- [ ] Reproduce and fix the acyclic capacity chain through this shared information path. The selected-signature cycle must still fail with a relevant dependency witness.
+- [ ] Reproduce and fix the acyclic capacity chain and accepted supplied-default case through this shared information path. Selected-signature and omitted-default cycles must still fail with their actual authored dependency witnesses.
 - [ ] Exercise local aliases, carried imported values, private provider constants and unresolved numeric/generic controls. Verify eager generic-instance substitution never caches unfinished members as final types.
 - [ ] Count removed textual lookups, receiver-catalog scans and signature attempts. Compare the added occurrence/remap storage. Retain a new dense identity only if it improves the complete path.
 
@@ -145,7 +145,7 @@ This is a compatibility review, not a second syntax implementation. Use one gram
 - [ ] Move the existing grammar decisions into one producer. Make the semantic constructor consume the resulting form. For each migrated construct, remove the overlapping capture/scanner branch and semantic token parsing together.
 - [ ] Derive const references from retained occurrences and real binding structure. Remove collect_body_local_binding_names, throwaway target parsing and feature-specific capture guesses when their consumers use the shared owner.
 - [ ] Carry statement directive attachment and expression endpoints instead of rerouting them as tokens or scanning then resetting. Keep structural path discovery valid even when surrounding syntax is diagnosed.
-- [ ] Exercise numeric known-shape completion, argument routing, static branch scopes, templates, exact spans and malformed inputs. Preserve the existing numeric and TIR owners.
+- [ ] Exercise numeric known-shape completion, argument routing, static branch scopes, templates, exact spans and malformed inputs. Preserve the existing numeric and TIR owners. Verify the D1 diagnostics below using retained lexical evidence.
 
 **Exit:** A complete migrated path has one grammar owner and no retained representation whose only job is dependency scanning. The prototype report must identify every unmigrated consumer and the remaining consolidation work. A partial prototype does not establish that the full refactor is complete.
 
@@ -172,6 +172,29 @@ This is a compatibility review, not a second syntax implementation. Use one gram
 
 ## Verification and measurement protocol
 
+### Required diagnostic evidence
+
+Helpful rejection diagnostics are an acceptance condition for the refactor. The canonical binding, shadowing and function/default references own the user-visible rules. The implementation should retain their evidence with the binding or required fact that establishes it.
+
+| Rejection | Primary and related evidence | Explanation and useful repair |
+| --- | --- | --- |
+| Read before a local declaration | The failed name use and the relevant later declaration, when lexical facts identify it unambiguously | Explain activation after the initialiser. Suggest declaring the value before this use. |
+| Read in its own initialiser | The failed read and the binding being initialised | Explain that the new binding is unavailable in its initialiser. Suggest computing the initial value from an available input. Preserve collision precedence if an outer/file name already conflicts. |
+| Already visible name or file-wide collision | The new declaration and the conflicting authored declaration or import alias | Explain either existing visibility or file-wide reservation. Use wording such as conflicting declaration, which also fits a later file declaration. Suggest a distinct name, or explicit write syntax only for a proven attempted update of a mutable binding. |
+| Read outside a child or capture scope | The failed read and the narrower declaration/scope when retained facts identify the relationship | Explain the scope boundary. Suggest keeping the use inside it or explicitly producing the needed value for an enclosing binding. |
+| Recursive const executable bodies | The call closing the cycle and an ordered witness of the necessary call/declaration sites | Identify body recursion and suggest removing the recursive dependency or using an admitted loop. Uncalled recursive bodies remain invalid. |
+| Default, capacity or value prerequisite cycle | The unfinished fact, the use closing the cycle and its required dependency chain | Identify an omitted argument when that creates the default edge, or the capacity/type reference that creates its edge. Suggest supplying an independent argument or breaking the indicated type/value dependency. |
+
+An arbitrary unknown name keeps the normal unknown-value diagnostic and existing namespace guidance. A matching spelling in another scope or materialisation is not enough to claim use before declaration or scope escape. Improve diagnostic evidence from the retained syntax and binding result without adding a diagnostic-only body parser or a second dependency database.
+
+Reuse the current name, collision and circular-dependency families. Extend their typed facts and schema-owned reasons only where the distinction needs them. The source survey's diagnostic follow-up identifies where name diagnostics lack scope evidence and required-call collection drops call occurrence and demand reason.
+
+Report one deterministic representative witness for a failed dependency group. Preserve separate errors for independent failures, but do not emit the same cycle from every waiting consumer or turn its consequences into unknown-name or not-constant cascades. Choose the real witness using stable identities and authored source order. Increasing interpreter limits is not a remedy for a rejected cycle.
+
+For affected rejection cases, assert the stable code multiset, typed reason where present, exact primary token and relevant ordered secondary sites. Existing producer/family tests can assert label count and exclude duplicate labels. Keep small rendered-text assertions where the explanation is the change under test. Broad prose snapshots and a generic must-fail assertion do not protect these contracts.
+
+The baseline mutual-function and qualified-default cycle fixtures expect repeated MOTH-RULE-0033 reports. Update their expectations deliberately when consolidating the cause. Retain independent-error coverage. Do not preserve duplicates merely because an old fixture required them, or remove unrelated errors to obtain a single diagnostic.
+
 ### Behavioural controls
 
 Use existing primary owners before adding cases. These exact IDs exist in the current manifest:
@@ -179,10 +202,12 @@ Use existing primary owners before adding cases. These exact IDs exist in the cu
 | Concern | Existing cases |
 | --- | --- |
 | Scope and file reservation | scope_semantics, static_if_branch_scope_preserved, const_function_parameter_top_level_collision_rejected |
+| Visibility diagnostic ownership | body_local_file_visible_names_rejected, diagnostic_closed_entry_blocks_keep_scope_errors, catch_handler_binding_scoped_to_handler, unknown_value_unique_namespace_guidance_rejected |
 | Constant source order | constant_same_file_forward_reference_rejected, constant_self_reference_rejected, const_function_forward_reference_success |
 | Default lifecycle | struct_default_pending_constructor_success, struct_default_forward_constant_reference_success, const_function_default_call_success, cast_struct_field_default_builtin_cast_success |
 | Selected receiver and provider context | const_receiver_same_name_order, const_receiver_signature_cycle, const_receiver_carried_import_success, const_receiver_provider_private_constant, const_receiver_template_sites |
 | Numeric/generic continuation | generic_numeric_signature_late_receivers_runtime, numeric_known_shape_shared_pair_runtime |
+| Const-cycle causes and diagnostic multiplicity | const_function_self_cycle_rejected, const_function_mutual_cycle_rejected, const_function_qualified_cycle_rejected, qe_qualified_default_cycle_rejected, const_receiver_initializer_cycle |
 
 Run exact cases or intersected tags through the existing runner:
 
@@ -194,7 +219,7 @@ cargo test -p moth --lib alias_chain_through_a_capacity_constant_resolves_to_the
 cargo test -p moth --lib numeric_shape_pinning_visits_shared_nodes_once_per_traversal
 ~~~
 
-The case selector is exact and singleton. Repeated tags are AND-composed. Add only missing behavioural boundaries, with observable values or diagnostic codes and authored sites. D1's accepted reuse belongs in the existing scope scenario where possible. Preserve a focused rejection owner when combining inputs would hide the cause. The new capacity chain and cycle control become ordinary integration cases once their expected behaviour is established.
+The case selector is exact and singleton. Repeated tags are AND-composed. Add only missing behavioural boundaries, with observable values or diagnostic codes and authored sites. D1's accepted reuse belongs in the existing scope scenario where possible. Strengthen the existing file-collision and closed-child cases rather than adding duplicate fixtures. The accepted D2 pair needs supplied-slot success with an observable value and omitted-slot rejection with the actual default witness. The capacity chain needs its own selected-signature control. All of these expected semantics are settled, while executable verification remains pending.
 
 ### Count actual operations
 
@@ -254,14 +279,14 @@ Every retained implementation slice ends with this review:
 - [ ] Superseded scans, parsers, caches, wrappers, stale comments and tests are deleted or have a precisely scoped supported purpose.
 - [ ] Early identities do not masquerade as completed types. Scope/activation, file reservation, numeric receiving and default/cycle decisions remain explicit.
 - [ ] Provider/file graphs, semantic prerequisites and selected executable edges retain their distinct rules.
-- [ ] Source spans, failure lanes, deterministic ordering, atomic publication and cross-module identities remain valid or have an explicitly accepted replacement contract.
+- [ ] Source spans, failure lanes, deterministic ordering, atomic publication and cross-module identities remain valid or have an explicitly accepted replacement contract. Each affected rejection meets the diagnostic evidence requirements without a cascade of dependent errors.
 - [ ] Current const typed-root resumption, heap scheduling, materialisation deduplication and template/numeric owners are reused.
 - [ ] The relevant behavioural checks and measurement evidence match the actual changed tree. Unrun checks are labelled pending or blocked.
 - [ ] Canonical docs, roadmap status, index, progress and audit-staleness rules have been reviewed under AGENTS.md. A pure refactor does not claim new language coverage or a new formal audit.
 
 ## Review record for this documentation branch
 
-The source survey, semantic catalogue, accepted-design comparison and plan review are documentation work. No Rust implementation, test fixture, benchmark input, generated documentation or language authority was changed. The existing index routes readers to the roadmap, so no index update is needed. Language implementation status and formal audit coverage remain unchanged.
+The source survey, semantic catalogue, accepted-design comparison and plan review are documentation work. The follow-up records accepted D1/D2 semantics and diagnostic requirements in the canonical binding, shadowing, function/default and compiler references. No Rust implementation, test fixture, benchmark input or generated documentation was changed. The existing index routes readers to the roadmap, so no index update is needed. Language implementation status and formal audit coverage remain unchanged.
 
 The documentation gate is:
 
@@ -271,6 +296,6 @@ cargo run --quiet -p moth-cli --bin moth -- build docs --release
 
 The command was attempted and exited 127 with `cargo: command not found`. No compiler or documentation output was produced. The environment also has no rustc, moth or just executable. This is an unavailable validation gate, not a passing build or an observed source failure.
 
-Document checks passed for 121 local link targets, referenced Markdown anchors, ASCII in the three new documents and trailing whitespace. The staged diff contains documentation only. Two independent source reviews checked architectural ownership and executable protocols. Their explicit authority-clause mapping and measurement-matrix corrections are included.
+Document checks passed for 138 local link targets in the investigation documents, referenced Markdown anchors, ASCII in those documents and the four changed language pages and trailing whitespace. The changed files contain documentation only. Independent source reviews checked architectural ownership, executable protocols and diagnostic evidence. Their authority-clause mapping, measurement-matrix corrections and existing-fixture reuse are included.
 
-Executable examples, correctness tests, performance claims and merge-readiness gates remain unverified in this environment. The PR stays a draft until the documentation gate and outstanding design decisions have been addressed.
+Executable examples, correctness tests, performance claims and merge-readiness gates remain unverified in this environment. D1 and D2 no longer block the investigation. The PR remains a draft while the documentation gate is unavailable and the representation experiments remain unexecuted.

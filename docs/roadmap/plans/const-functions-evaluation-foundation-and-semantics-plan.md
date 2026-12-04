@@ -60,11 +60,11 @@ Five failure classes must be covered by the phases below.
 - Generic const functions and generic const receiver methods.
 - Mutable-reference const parameters and mutable receiver methods.
 - Fallible success/error return contracts, Never const functions and zero-success-result const functions.
-- Recursive const-function call graphs and recursive declaration dependencies.
+- Recursive const executable call graphs and genuine cycles in required completion facts. The accepted default rule permits a default to call a function that calls the original function with that argument supplied when its actual prerequisites are acyclic. The shared frontend preparation investigation owns that implementation.
 - General const propagation through runtime locals, arbitrary const-evaluation caching and whole-program partial evaluation.
 - Any optional ordinary-function folding, including scalar calls. This is a low-priority future post-semantic optimisation subject to evidence that backend optimisers are insufficient.
 
-These items do **not** all have accepted future semantics. Generic const support and future post-semantic whole-function optimisation each need a dedicated design and performance case. Mutable parameters, error slots, Never, zero results and recursion remain open semantic questions until explicitly accepted. Neither this plan nor a progress-matrix entry promises their eventual inclusion.
+These items do **not** all have accepted future semantics. Generic const support and future post-semantic whole-function optimisation each need a dedicated design and performance case. Mutable parameters, error slots, Never, zero results and executable recursion remain open semantic questions until explicitly accepted. The accepted non-recursive default/body completion rule does not permit executable recursion. Neither this plan nor a progress-matrix entry promises its eventual inclusion.
 
 ### Permanently enforced compile-time boundary
 
@@ -1281,7 +1281,7 @@ For each landed semantic feature, update the existing Const functions row in `do
 Use `docs/docs/design-scope/deferred-and-outside-scope.mtf` to distinguish:
 
 1. **Accepted deferred implementation:** a feature with an approved exact contract whose compiler support remains incomplete. Include matrix coverage only when the accepted contract warrants it.
-2. **Open design:** mutable const parameters, const error channels, const Never, zero-result const functions and recursion until a later design explicitly settles their meaning. Do not promise them in the progress matrix.
+2. **Open design:** mutable const parameters, const error channels, const Never, zero-result const functions and executable recursion until a later design explicitly settles their meaning. The accepted non-recursive default/body completion rule is separate. Do not promise these open features in the progress matrix.
 3. **Outside const design:** runtime effects, untrusted host execution, runtime-dependent arguments, macro-like AST rewriting and physical target dependence. Do not present these as future implementation work.
 
 Generic const declarations and methods remain deferred **design investigation**, not an implementation commitment. Any future acceptance needs an explicit instantiation, compilation-cost and cross-module contract. Optional ordinary-function optimisation remains a deferred, low-priority proposal, with no active candidate eligibility or implementation.
