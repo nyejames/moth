@@ -10,7 +10,7 @@
 
 **Status:** Active investigation. The source survey, semantic catalogue and executable baseline are available. Const-function Phase 5 continuation is paused.
 
-**Current slice:** Declaration-default parser entries are measured by pass and authored occurrence. The next prototype needs an explicit decision on how early constructors wait for omitted defaults.
+**Current slice:** Declaration-default parser entries are measured by pass and authored occurrence. Discovery for the approved bounded scheduler prototype exposed an earlier exact member-contract dependency. The named-slot and authored operand-order controls are verified while the compiler change waits at that boundary.
 
 **Open choices:** Representation and completion-protocol choices require experimental evidence. D1 and D2 are settled in the canonical references.
 
