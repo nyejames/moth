@@ -1,0 +1,278 @@
+# Frontend preparation findings
+
+## Status and baseline
+
+This is the completed source survey for the frontend preparation investigation. Its primary implementation baseline is Phase 5 commit `5ead3f849908de5c4627347576f0d5a7ec3ae490`. The functions linked below were inspected in that tree. Earlier foundation findings were rechecked where Phase 5 changed their owners. The report does not combine line counts or implementation states from different branch heads.
+
+No compiler execution, reproduction run or performance measurement was performed for this survey. A confirmed repeated call path is source evidence, not a measured frequency or speedup. Replacement designs, retained-memory costs and diagnostic outcomes remain investigation work. Phase 5 continuation is paused under the [roadmap](../roadmap.md).
+
+The [semantic rules catalogue](frontend-preparation-semantic-rules.md) owns the language restrictions, proof opportunities and compatibility review for separately developing syntax work. In particular, restrictions on callable values observed in this baseline are not permanent assumptions for the new architecture. This report does not merge that syntax branch or claim its implementation is present here.
+
+The [compiler authority](../../compiler-design-overview.md), [build authority](../../build-system-design.md) and [data-layout authority](../../compiler-data-layout-design.md) remain unchanged by this report. Earlier syntax production and revised diagnostic scheduling are candidate architecture changes. Required evaluation, typed bodies and publication keep their existing owners until an implementation explicitly replaces a handoff.
+
+## Findings at a glance
+
+The strongest opportunity is to retain useful syntax and declaration facts once, then make semantic consumers add only the information their prerequisites supply. Existing top-level shells and bound qualified targets already follow that pattern. Body-boundary grammar, nominal defaults and local-name scans expose concrete gaps.
+
+| Finding | Confirmed observation | Investigation consequence |
+| --- | --- | --- |
+| F1. Nominal defaults are reparsed | Initial member shells, ordered nominal rebuilding and strict completion call the shared default parser again | Give each default one syntax owner and one semantic completion owner |
+| F2. Body grammar is recognised and discarded | Function capture recognises substantial control grammar but returns only a token range | Shared body syntax should replace capture grammar and later token parsing together |
+| F3. Const reference preparation loses local syntax | A reference scan is followed by local-binding scans, including throwaway calls to the shared target parser | Derive dependency facts from retained syntax and lexical binding occurrences |
+| F4. Smaller syntax handoffs repeat work | Entry statement directives are routed back as tokens, and bounded expression parsing scans then resets | Preserve attachment and expression boundaries when the common syntax owner takes them over |
+| F5. Type identity and completion are different facts | Parsed type structure and nominal identity exist before all capacities, defaults and member types complete | Bind retained references early without presenting pending values as completed types |
+| F6. Materialisation repeats grammar in distinct semantic contexts | Generic validation, concrete instances and imported const bodies enter the body parser separately | Reuse syntax while preserving substitution, consumer-local identities and provenance |
+| F7. Identity is partly coupled to order | Dense `DeclarationId` is assigned after sorting, while declaration `PathId` already exists | Earlier binding can use existing paths. A new dense identity split needs its own justification |
+| F8. Early placement alone does not add parallelism | Fixed-source preparation has parallel workers, discovery and semantic publication have serial paths | Evaluate each scheduling boundary separately |
+| F9. Small copies can be deleted independently | Initializer scanning copies token facts it barely reads, and sorting clones complete headers | Keep these low-priority cleanups small |
+
+## Preparation-to-AST fact map
+
+This table separates syntax, bound identity, nominal shape, exact types or values and typed bodies. It records the earliest useful boundary, not an instruction to add another global stage for every row.
+
+| Fact and current producer | Retained form and next consumer | Earliest useful boundary and required invariant |
+| --- | --- | --- |
+| Lexical tokens, numeric spelling and path syntax, `tokenize_source_with_identity` in [pipeline][pipeline] | Source-owned tokens and side stores. Preparation and AST use qualified ranges and handles | Per-source tokenization. One canonical source owner, exact spans and checked worker remapping |
+| Top-level names, roles and declaration shells, `prepare_file_frontend_local`, header dispatch and `prepare_header_syntax` | `Header`, `DeclarationSyntax`, `FunctionSignatureSyntax`, parsed members and `ModuleSymbols` in [header types][header-types] | Before providers and local ordering. Module aggregation completes order-independent name and role facts |
+| Type grammar and capacity spellings, shared [declaration syntax][declaration-syntax] and [type syntax][type-syntax] | `ParsedTypeRef` and retained capacity references. Ordering and AST type resolution consume them | Parse structure before providers. Bind a named type or capacity after visibility is known. Exact type interning waits for any required capacity value |
+| Nominal and callable shape, [header dispatch][header-dispatch] | Member names, variant forms, parameter order, access forms, default presence and return-channel syntax | Syntax is early. Nominal ownership can precede member completion. Exact member and parameter types require their actual dependencies |
+| Constant initializers and member defaults, declaration shells and `collect_member_default_range` in [signature syntax][signature-syntax] | Canonical token ranges. Initializers also retain shallow reference hints. AST parses expressions | Expression syntax can be early. Receiving types, required values and declaration-scope validation remain semantic prerequisites |
+| Source directives and export routes, [header types][header-types] and [file parser][file-parser] | One `export_mode` route fact, attached directive operands and entry-body ranges | Syntax and attachment are provider independent. Operand evaluation uses ordinary semantic services. Entry statement attachment currently has the exception in F4 |
+| Structural provider and file references, `attach_structural_file_facts` and [qualified reference collection][qualified-references] | Dense path classification, retained clauses and per-occurrence selections. Stage 0 discovers sources and resolves physical targets | Before provider interfaces exist. Preserve authored occurrences, ordinary static-branch references and directive-owned path exclusions |
+| Bound imports and qualified targets, `bind_module_headers` and `bind_qualified_reference_occurrences` in [binding builder][binding-builder] | Stable origins, visibility and targets keyed by `(SourceId, PathSyntaxId)`. Ordering and AST consume the selected target | After the relevant immutable providers and local visibility exist. A qualified occurrence creates no local name and is resolved once |
+| Local ordering prerequisites, [ordering hints][ordering-hints], [constant dependencies][constant-dependencies] and [module dependencies][module-dependencies] | Sorted headers and, for the Phase 5 const-method path, retained concrete prerequisite rows | Raw occurrences are early. Exact local edges follow binding. Runtime body references do not all become declaration-ordering edges |
+| Body syntax and lexical binding structure | Today chiefly body token ranges and the entry token sequence. AST statement and expression owners parse them | Provider-independent syntax is a candidate. The handoff must retain scope, occurrence position and unresolved semantic roles, not only a whole-body set of names |
+| Exact nominal members, aliases and defaults, [environment builder][environment-builder] and [type resolution][type-resolution] | Canonical types, constructor members and folded defaults. Calls and constructions consume them | Complete the particular aliases, capacities and defaults required by a consumer. Parsed shape alone does not prove these facts |
+| Typed constants, const defaults and bodies, [constant resolution][constant-resolution], [function signatures][function-signatures] and body construction | Phase 5 retains typed roots, exact required callees and prepared executables | After contextual typing. Resume existing roots when prerequisites complete. Do not restart their token parsers |
+| Generic and imported bodies, [generic validation][generic-validation], [emitter][emitter] and [const materialisation][const-materialisation] | Retained donor syntax with context, then consumer or instance-local typed facts | Grammar may be shared across contexts. Substitution, evidence, canonical type interning and provenance still belong to each semantic materialisation |
+
+The restricted source build-input contract is an existing early special case. `collect_source_build_config_contracts` in [header preparation][header-preparation] consumes a retained declaration shell and validates a single primitive default token or its dedicated rejection. It does not justify adding a general constant evaluator to graph discovery.
+
+## Detailed findings
+
+### F1. Nominal defaults still have repeated parser entry
+
+`prepare_nominal_member_shells` calls `prepare_nominal_member_shell` with `SignatureDefaultMode::KeepAuthored`. `walk_stage_three_declarations` rebuilds a struct or choice shell when its ordered prerequisites have completed. The strict struct-member pass calls `unresolved_member_syntax_to_declarations` again with `FoldNow`. Modules with constant-dependent aliases can also visit a nominal during the earlier bounded alias walk. These paths are visible in [type resolution][type-resolution] and are sequenced by [environment construction][environment-builder].
+
+`signature_member_to_declaration` in [functions][functions] calls `parse_signature_default_expression` for an authored default unless the mode is `DeferParameterDefaults`. `KeepAuthored` preserves an unfolded expression after parsing. It does not preserve a previous parse or skip grammar work. `parse_signature_default_expression` opens the canonical default range and invokes `create_expression_with_trailing_newline_policy`.
+
+This establishes repeated parser entry for defaults whose nominal passes reach these calls. It does not establish one universal parse count for every default. Declaration kind, alias-prefix reachability, generic context and early failure affect the path. Replacing member shells also replaces their expression roots. The resulting store overlap and reclamation cost need measurement rather than an assumption about how long old nodes remain live.
+
+The provisional work has a real consumer. `ParameterDefault::Authored` in [call validation][call-validation] carries a struct-field expression for omitted constructor arguments before strict completion. `resolve_call_arguments_with_type_policy` can consume it. Removing the early default parse requires a replacement for that constructor dependency, not just deleting a pass.
+
+The candidate is one retained default expression route, one declared receiving boundary and one completion owner. Consumers should obtain default presence and readiness from that owner. Field types and capacity-dependent destinations may still need to complete before final normalisation or folding.
+
+### F2. Body capture is a partial grammar parser with a range-only result
+
+`capture_function_body_range_from_cursor` in [header dispatch][header-dispatch] recognises nested construct scopes, pending if/catch/loop blocks, inline-else continuation, match bodies, named regions and closer placement. It returns a `TokenRange`. The control structure it recognised is not retained for AST.
+
+`collect_declaration_initializer_range` in [token scanning][token-scan] separately handles value-if, catch and loop boundaries, expression continuation, record pipes and nested constructs. It returns a range and shallow symbol references. These functions do more than count balanced delimiters, although they are not complete expression or body parsers.
+
+Ordinary bodies then receive one full semantic body parse. The duplication is overlapping grammar recognition before that parse, not a claim that every ordinary body currently has two complete AST parses. A shared syntax producer should replace the corresponding capture grammar and later token parsing together. Caching a boundary while retaining both owners would leave the central duplication.
+
+These routines also own specific closer, EOF and layout diagnostics. Earlier complete syntax preparation may change which error wins against provider binding or declaration-order errors. The investigation can revise historic ordering, but it needs a chosen deterministic diagnostic policy and useful original spans. It also needs to decide how failed syntax preparation interacts with structural discovery.
+
+### F3. Const dependency scans discard usable local syntax
+
+`add_constant_initializer_dependencies` in [constant dependencies][constant-dependencies] uses retained references for ordinary constant headers. For a const function it reads the body range, calls `collect_scanned_symbol_references`, then calls `collect_body_local_binding_names` to remove parameter and local spellings. It also scans parameter default ranges. The temporary reference vector is consumed for dependency classification rather than retained as syntax.
+
+`collect_body_local_binding_names` in [token scanning][token-scan] combines several mechanisms. `collect_binding_target_names` calls the real shared `parse_binding_target_syntax` using temporary span builders, retains the consumed length and declaration predicate and discards the target syntax. `collect_bar_bindings` and `collect_match_payload_names` recognise selected capture forms through token patterns.
+
+The later owners still parse those constructs. `parse_declaration_syntax` is called from [local declarations][local-declarations]. [Body symbol dispatch][body-symbol] also performs a speculative target parse. [Loop headers][loop-headers] and [choice patterns][choice-patterns] parse their own binding or capture syntax before semantic checking.
+
+This is repeated use of a shared target grammar plus additional feature-specific scans. It is not a second independent implementation of every declaration rule. The deletion target is the throwaway processing and specialised guesses once the common syntax owner retains their result.
+
+Reference extraction and lexical structure can precede providers. Classification against file visibility and exact semantic targets cannot always do so. Retained occurrences need scope identity and declaration/use position. The semantic catalogue explains why no-shadowing alone does not make a whole-body spelling set a general lexical resolver.
+
+### F4. Smaller handoffs lose attachment or boundary information
+
+`PendingSourceDirectiveRun` in [file parsing][file-parser] contains parsed annotations. If its target is an executable entry-root statement, `record_pending_run_for_statement` records the authored source range into the start body. The parsed attachment is not the statement parser's input. AST reparses that statement attachment. A common statement-syntax owner can retain it and remove this exception without changing header directive ownership.
+
+`create_expression_until_with_policy` in [expression parsing][expression-parsing] scans for a top-level stop token, records the endpoint, resets the cursor and invokes the expression parser inside the narrowed window. This is a bounded boundary scan with a legitimate parent-delimiter contract, not a complete competing expression parser. Retained expression structure can supply that endpoint once the grammar owner moves.
+
+`collect_member_default_range` in [signature syntax][signature-syntax] is another narrow nesting scan. It already avoids copying tokens. It should disappear only when its caller obtains the same boundary from the adopted expression syntax owner. Adding an extra boundary cache while every old scan remains would not complete the consolidation.
+
+### F5. Phase 5 already separates important contracts and completion
+
+`prepare_const_signature_shapes` in [function signatures][function-signatures] publishes a const callable's exact type contract when named types and capacities are available. It uses `DeferParameterDefaults`, records unresolved type prerequisites and retains pending receiver identity. `publish_const_signature_shapes_after` reconsiders the rows waiting on a newly completed prerequisite.
+
+`prepare_const_parameter_defaults` parses an authored default only when its `pending_defaults` entry has no typed root. A later visit reuses the retained root. `publish_const_parameter_defaults` removes that root, completes required const calls and folds it in the declaring scope. The report therefore does not classify Phase 5 const parameter defaults as the nominal-default reparsing in F1.
+
+`ResolvedConstantHeader::Pending` in [constant resolution][constant-resolution] likewise retains a typed declaration and its dependencies. `resolve_constant_header` completes the existing initializer when given a pending declaration. It does not reopen the initializer range on that path.
+
+`ConstDeclarationSchedule` in [the scheduler][const-schedule] already has a heap `Vec<Visit>`, explicit `Resolve`, `FinishDefaults` and `PublishConstant` steps and active/complete state. `resume_after` and `require` extend this stack. A proposal to add a heap declaration scheduler would duplicate existing machinery. This survey has not established a current recursive parser-entry path caused by this scheduler. Any remaining stack-depth concern needs a specific call chain or reproduction.
+
+The generalisation opportunity is to carry the same distinction into shared declaration preparation. Parsed names and nominal shape, bound identities, exact signature types, default presence and completed default values are different facts. Existing `ParsedTypeRef` should be bound rather than reparsed. A pending capacity should remain explicit instead of being mistaken for the provisional growable collection shape or the fallback `NONE` type used by current member scaffolding. The existing type resolver and completion machinery remain the owners of exact types.
+
+### F6. Generic and provider body reuse needs a syntax boundary
+
+`validate_generic_function_body` in [generic body rules][generic-validation] enters `function_body_to_ast` for generic validation. `emit_generic_function_instance` in [module emission][emitter] creates a cursor from the retained body, substitutes the signature, constructs the concrete context and enters the body parser again. These semantic contexts are distinct. Removing repeated grammar does not remove instance substitution, numeric construction, trait evidence or final validation.
+
+`materialise_const_executable` in [const materialisation][const-materialisation] also parses retained provider syntax into consumer-local expression, type and value stores. The surrounding materialisation path selects reachable rows and reuses already materialised functions. Preserve that deduplication. Repeated references are not evidence that every import repeats every provider body.
+
+The candidate is immutable syntax that each context can consume through the common semantic builder. Donor-local `TypeId`, `ExprId` and executable indexes cannot become portable identities by retaining the donor AST. Nor does this finding require a new portable typed const-executable format. Frozen source identities, Stage 0 resolution facts and declaration provenance remain part of the materialisation handoff. Provider replay currently suppresses duplicate authored warnings and treats an invalid published body as an infrastructure failure, which a replacement must account for.
+
+Template syntax belongs in the same inventory. TIR is already the template semantic owner. Earlier grammar should feed it rather than create another template evaluator. The catalogue records the remaining semantic distinctions.
+
+### F7. Early binding does not require inventing identity from scratch
+
+`Header.declaration_path` exists before sorting. `build_module_symbols` in [symbol collection][symbol-collection] builds order-independent path and name tables during preparation and moves clause, selection and occurrence tables into their module owner.
+
+`DeclarationId`, by contrast, is documented and assigned as a dense identity in final Stage 3 order. `build_sorted_declarations` in [module symbols][module-symbols] enumerates sorted headers, assigns the next semantic declaration ID and records the separate header index. Some header kinds have no ordered semantic declaration row.
+
+Earlier occurrence binding needs a stable declaration reference. A canonical module-local `PathId` can already provide it after aggregation. Moving dense `DeclarationId` assignment earlier is a possible representation improvement, not a prerequisite for every binding improvement. If adopted, keep schedule order separate and justify the additional handoff or remap work. Neither identity substitutes for cross-module semantic origins.
+
+Phase 5 also retains concrete Stage 3 prerequisites for its const-method scheduler in `resolve_module_dependencies`. That is useful existing information to carry forward, not a missing generic dependency registry.
+
+### F8. The actual parallel boundaries are explicit
+
+`FrontendFilePrepareContext` in [pipeline][pipeline] contains source files, style directives and preparation options, without provider interfaces. `prepare_file_frontend_local` returns a preparation delta with its live span owner. `PreparedModuleInput` in [module input][module-input] carries prepared syntax, Stage 0 file-reference outcomes and identity tables into `run_semantic_stages` in [the module service][module-service], which binds before ordering and AST.
+
+`prepare_module_file_chunks` in [module preparation][module-preparation] has `ParallelPerFile` and `ParallelChunked` strategies for fixed source sets. Workers use local string/path forks. `merge_file_preparation_chunks` sorts chunks, merges string then path domains, remaps retained outputs and freezes prepared path syntax before aggregation. New syntax should use that established ownership route.
+
+Dynamic discovery has a serial path. `ModuleSyntaxDiscovery::prepare_source` directly calls frontend preparation and `retain_prepared_output` stores the result. [Prepared source slots][prepared-source] and the `MothPrepared` arm in `prepare_module_file_chunk` move discovered preparation into compilation. They prevent a second preparation of the same source in that lane.
+
+`compile_module_waves_in_premerge_lane` in [canonical compilation][canonical-compilation] orders ready modules by `ModuleId` and compiles and publishes them serially. Its stated implementation reason is that duplicate generated requests materialise once through the publication owner. This is distinct from the provider DAG and from per-source parsing. Earlier syntax work can run ahead of provider readiness without partial provider interfaces or a change to that publication owner.
+
+More work in a function called preparation does not itself add parallel execution. Dynamic discovery would need explicit admission batches and deterministic deltas. Changes to semantic publication would need separate reasoning about generated work. Neither is required to prove that a shared syntax handoff deletes later processing.
+
+Final source identity, the last span producer, expression-store lifetime and immutable publication are separate boundaries. Workers return live span owners even for diagnosed or discarded output. Earlier parsing must preserve that failure handoff. Measuring retained syntax also means measuring its overlap with tokens, pending typed fragments, completed expressions, remaps and destruction.
+
+### F9. Two bounded cleanups remain independent
+
+`collect_declaration_initializer_range` in [token scanning][token-scan] appends a `ScannedToken` for every token to a temporary vector. Within that function, consumers inspect the last tag or whether the accumulated entries are all newlines. Both successful return paths collect references from the canonical source range instead of that vector. The vector can be replaced by the scalar state those checks use. The surrounding grammar and reference traversal remain until their own replacement.
+
+`visit_node` in [module dependencies][module-dependencies] borrows the owning graph and pushes `header.clone()` into the sorted result. Sorting can record paths or indices and then move the original headers after traversal. This removes complete shell copies without changing when `DeclarationId` is assigned.
+
+These are source-confirmed copy opportunities. Their performance importance is unknown. They should not become new frameworks or displace the shared ownership investigation.
+
+## Existing mechanisms to preserve
+
+The baseline already retains canonical tokens, shared top-level declaration/type grammar, source-kind adapter results and qualified targets. `PreparedSourceSlots` provides one canonical output slot per source and validates complete aggregation. MTF and Markdown feed ordinary synthetic constants rather than separate semantic pipelines.
+
+`collect_qualified_references` avoids revisiting overlapping ranges. `push_const_required_expression_ranges` is the shared eligibility policy used by reference and content-ordering consumers. Dense path classification and immediate export-operand exclusion remain narrow structural operations. Their work is not automatically redundant because AST later checks an expression. Ordinary static branches and malformed surrounding syntax can still contain graph-relevant paths. [Qualified references][qualified-references] [Ordering hints][ordering-hints]
+
+`bind_qualified_reference_occurrences` resolves selections through the ordinary selection owner, caches repeated selections within a file and publishes final targets keyed by source/path occurrence. `provider_semantics_registered` ensures each provider's closed semantic tables are installed once. Replacing those with repeated AST lookups would reverse an existing improvement. [Binding builder][binding-builder]
+
+Numeric continuations, retained argument routing and Phase 5 typed-root resumption already carry semantic work forward. They are useful consumers and patterns for the proposed boundary. Their module-local types and expression IDs mean they are not provider-independent syntax records.
+
+## Deletion ledger
+
+These are candidate deletion obligations. An experiment succeeds only when its replacement serves the real consumers and removes the superseded path. Priority describes the investigation, not measured cost.
+
+| Priority and owner | Replacement fact | Work to remove | Work that remains |
+| --- | --- | --- | --- |
+| High, nominal defaults | One declaration-owned default syntax and completion result | Repeated default parser entry and member rebuilding solely to refresh defaults | Declared receiving type, constructor readiness, warnings and final value validation |
+| High, body syntax | Authored statement, expression, scope and binding structure | Migrated body-capture grammar and later token parsing | Contextual typing, evidence, numeric completion and body validation |
+| High, const references | Bound lexical occurrences from common syntax | Const-only local-name scans, throwaway target parsing and capture guesses | Provider/local target classification and legitimate dependency edges |
+| Medium, type uses | Bound named type and capacity references with explicit pending requirements | Repeated textual binding and reconstruction solely to refresh readiness | Canonical interning, alias/capacity completion and generic substitution |
+| Medium, expression boundaries | Authoritative syntax endpoints | Migrated scan-reset-parse boundary walks | Parent delimiter ownership and useful malformed-input diagnostics |
+| Medium, statement directives | Retained directive run and target attachment | Entry directive token rerouting followed by repeated attachment parsing | Directive-specific semantic checks and operand evaluation |
+| Medium, materialisation | Reusable syntax with correct declaring context | Repeated grammar processing in adopted generic/provider paths | Per-instance and consumer semantic construction, deduplication and provenance |
+| Low, initializer scratch | Previous tag and seen-non-newline state | The temporary `ScannedToken` vector | Current boundary grammar until its larger replacement |
+| Low, topological sorting | An order of existing paths or indices | Full `Header` clones during DFS | Edge ordering, cycle diagnostics and final movement into the consumer |
+
+There is no deletion obligation for repeated Phase 5 const-default parsing because that is not the current path. Preserve retained roots, pending default presence, exact typed callees and the explicit scheduler while evaluating their wider use.
+
+## What the investigation still has to establish
+
+| Question | Source survey result | Missing evidence |
+| --- | --- | --- |
+| Which repeated operations exist? | Named parser calls, discarded capture syntax, nominal rebuilds and copies are traced above | Instrumented frequency across representative and malformed sources |
+| What is the smallest useful syntax representation? | Existing source owners and consumers identify the handoff requirements | A bounded replacement that deletes a complete path without a second grammar owner |
+| Which exact dependencies can be known earlier? | Names and nominal shapes precede many exact type/value requirements. Phase 5 already records some prerequisites | Computed receivers, generic/closure compatibility and any remaining semantic-demand cases |
+| Does default consolidation preserve construction? | Provisional authored defaults have a confirmed constructor consumer | Behavioural checks for omitted defaults, capacities, aliases, const calls and declaring scope |
+| Does earlier work improve compilation? | Potential serial work and retained copies are identified | One-worker and parallel wall time, actual worker utilisation and peak live memory |
+| Can diagnostic ordering change usefully? | Body capture and graph discovery have identifiable current owners | An explicit ordering/recovery decision and malformed-source comparison |
+| Does a stack-depth problem remain? | The declaration scheduler is already heap-based and typed roots resume without token replay | A specific remaining call chain or executable witness before designing another mechanism |
+
+The investigation plan owns experiments, acceptance cases and the Slice review. This report supplies the source evidence and deletion targets. The semantic rules catalogue supplies the language proofs and compatibility limits.
+
+### Recorded Phase 5 capacity witness
+
+The Phase 5 handoff recorded `MOTH-RULE-0047` at `size_b` for the following acyclic program. The required result is a successful build whose page renders `2`. This is the exact primary handoff program, not a reproduction executed during this survey.
+
+Save it as `tmp/phase5-capacity-chain.moth` from the repository root:
+
+```moth
+Point = |value I32|
+
+capacity_a #I32 = calculate()
+capacity_b #I32 = 2
+
+calculate #|| -> I32:
+    items {2 I32} = {1, 2}
+    return Point(1).size_b(items)
+;
+
+size_a #|this Point, items {capacity_a I32}| -> I32:
+    return items.length()
+;
+
+size_b #|this Point, items {capacity_b I32}| -> I32:
+    return items.length()
+;
+
+~[:[capacity_a]]
+```
+
+The selected dependency is `capacity_a -> calculate -> size_b signature -> capacity_b`. Preparing the unrelated `size_a` signature introduces a dependency on `capacity_a` that this call does not require.
+
+With the repository toolchain available, run these commands from the repository root after creating the file. The first checks the diagnostic. After the implementation accepts the program, the second emits the HTML page whose rendered output should be inspected:
+
+```sh
+cargo run --quiet -p moth-cli --bin moth -- check tmp/phase5-capacity-chain.moth --terse
+cargo run --quiet -p moth-cli --bin moth -- build tmp/phase5-capacity-chain.moth --release
+```
+
+These forms follow the current [CLI argument parser][cli] and [compiler invocation guidance](../../developer-docs/style-guide/validation.mtf). They do not depend on extracting source from another plan.
+
+A proposed true-cycle control is to save a copy as `tmp/phase5-capacity-cycle.moth` and change only the call inside `calculate` to `Point(1).size_a(items)`. Keep both method declarations unchanged. Its dependency returns through the selected signature to `capacity_a`, so it should be rejected as a cycle. The handoff records `MOTH-RULE-0033` for a selected-signature cycle. This exact variant was not executed during this review and is a proposed acceptance case, not a fresh observation.
+
+## Review record
+
+This review checked source ownership, repeated parser entry, retained Phase 5 roots, declaration scheduling and the preparation/publication boundaries against the stated baseline. It also checked the report's relative implementation links, reference labels, ASCII text and trailing whitespace. No implementation or test fixture was changed.
+
+`command -v cargo rustc moth just` found none of those executables on the review environment's `PATH`. The capacity witness, proposed cycle and compiler or documentation builds were not executed by this source review. The investigation plan's review record owns the documentation-gate command attempt and its result. Source inspection and document checks do not replace that gate or establish a passing compiler result.
+
+## Implementation references
+
+Links point into the current repository. Function names in the text are the primary anchors so line movement does not turn this into a mixed-snapshot inventory.
+
+[pipeline]: ../../../src/compiler_frontend/pipeline.rs
+[header-types]: ../../../src/compiler_frontend/headers/types.rs
+[header-dispatch]: ../../../src/compiler_frontend/headers/header_dispatch.rs
+[header-preparation]: ../../../src/compiler_frontend/headers/parse_file_headers.rs
+[declaration-syntax]: ../../../src/compiler_frontend/declaration_syntax/declaration_shell.rs
+[type-syntax]: ../../../src/compiler_frontend/declaration_syntax/type_syntax/parse.rs
+[signature-syntax]: ../../../src/compiler_frontend/declaration_syntax/signature_members.rs
+[file-parser]: ../../../src/compiler_frontend/headers/file_parser.rs
+[token-scan]: ../../../src/compiler_frontend/utilities/token_scan.rs
+[constant-dependencies]: ../../../src/compiler_frontend/headers/constant_dependencies.rs
+[qualified-references]: ../../../src/compiler_frontend/headers/qualified_references.rs
+[ordering-hints]: ../../../src/compiler_frontend/headers/ordering_hints.rs
+[binding-builder]: ../../../src/compiler_frontend/headers/binding_environment/builder.rs
+[symbol-collection]: ../../../src/compiler_frontend/headers/symbol_collection.rs
+[module-symbols]: ../../../src/compiler_frontend/headers/module_symbols.rs
+[module-dependencies]: ../../../src/compiler_frontend/module_dependencies.rs
+[environment-builder]: ../../../src/compiler_frontend/ast/module_ast/environment/builder.rs
+[type-resolution]: ../../../src/compiler_frontend/ast/module_ast/environment/type_resolution.rs
+[function-signatures]: ../../../src/compiler_frontend/ast/module_ast/environment/function_signatures.rs
+[constant-resolution]: ../../../src/compiler_frontend/ast/module_ast/environment/constant_resolution.rs
+[const-schedule]: ../../../src/compiler_frontend/ast/module_ast/environment/const_declaration_schedule.rs
+[functions]: ../../../src/compiler_frontend/ast/statements/functions.rs
+[call-validation]: ../../../src/compiler_frontend/ast/expressions/call_validation.rs
+[local-declarations]: ../../../src/compiler_frontend/ast/statements/declarations.rs
+[body-symbol]: ../../../src/compiler_frontend/ast/statements/body_symbol.rs
+[loop-headers]: ../../../src/compiler_frontend/ast/statements/loop_headers.rs
+[choice-patterns]: ../../../src/compiler_frontend/ast/statements/match_patterns/choice.rs
+[expression-parsing]: ../../../src/compiler_frontend/ast/expressions/parse_expression.rs
+[generic-validation]: ../../../src/compiler_frontend/ast/generic_functions/body_rules.rs
+[emitter]: ../../../src/compiler_frontend/ast/module_ast/emission/emitter.rs
+[const-materialisation]: ../../../src/compiler_frontend/ast/generic_functions/materialisation/const_materialisation.rs
+[module-input]: ../../../src/compiler_frontend/module_compilation/prepared.rs
+[module-service]: ../../../src/compiler_frontend/module_compilation/service.rs
+[prepared-source]: ../../../src/build_system/create_project_modules/prepared_source.rs
+[module-preparation]: ../../../src/build_system/create_project_modules/module_preparation.rs
+[canonical-compilation]: ../../../src/build_system/create_project_modules/compilation/canonical.rs
+[cli]: ../../../crates/moth-cli/src/cli.rs

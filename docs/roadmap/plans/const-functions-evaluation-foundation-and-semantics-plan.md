@@ -10,9 +10,9 @@
 
 **Spec and permanent authorities:** `docs/compiler-design-overview.md` (Stage 4, typed expression ownership, result slots and const execution), `docs/docs/functions/function-declarations.mtf`, `docs/docs/functions/returns-and-multiple-values.mtf`, `docs/docs/structs/receiver-methods.mtf`, `docs/docs/constants/constant-folding.mtf`, `docs/docs/directives/constraints.mtf`, `docs/docs/loops/collection-loops.mtf`, `docs/developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf`, the canonical pattern references and `docs/docs/design-scope/deferred-and-outside-scope.mtf`. The accepted decisions below supersede the old V1 restrictions only for the features explicitly approved here. Transfer enduring decisions into their canonical owners as implementation lands.
 
-**Status:** Foundation Phases A–C, Phases 0–4 and const live-execution checkpoints C1–C5 are complete. C4 preserves shared allocation identity through runtime publication and supported folded imports. C5 verified the integrated path at unchanged limits.
+**Status:** Paused during Phase 5. Foundation Phases A-C, Phases 0-4 and const live-execution checkpoints C1-C5 are complete. C4 preserves shared allocation identity through runtime publication and supported folded imports. C5 verified the integrated path at unchanged limits.
 **Approved C1 decisions:** Retain read-only stored referents and publish owned graphs that preserve observable allocation sharing. Fresh runtime materialisation uses ordinary runtime receiving and access rules.
-**Current work:** The copy/freeze depth correction (`7a116f67a`) and arena accounting correction (`4e5bff17a`) preserve the existing C5 limits. Both [replacement 20,000-iteration workloads](../../../benchmarks/const-execution/README.md) produced `660026` from release JavaScript at 16 MiB. The archived inputs and their invocation remain unavailable. The historical C5 measurements below describe the original projects. The Phase 5 worktree implements local and imported immutable const receiver methods together. The fixed-capacity signature dependency described in Phase 5 keeps the phase open. The [accepted runtime checker](./production-borrow-checker-bc06-redesign.md#resume-point) on `014c2fad4` supports this work. Its generated-relay performance targets remain unmet and unwaived. The owner deferred ordered width-12/16 work. Phase 5 includes neither optimisation. `just validate-full` remains the merge-readiness gate.
+**Current work:** Phase 5 continuation is paused. The shared frontend preparation investigation is the next priority and will settle the relevant ownership and dependency design before this work resumes. The copy/freeze depth correction (`7a116f67a`) and arena accounting correction (`4e5bff17a`) preserve the existing C5 limits. Both [replacement 20,000-iteration workloads](../../../benchmarks/const-execution/README.md) produced `660026` from release JavaScript at 16 MiB. The archived inputs and their invocation remain unavailable. The historical C5 measurements below describe the original projects. The Phase 5 worktree implements local and imported immutable const receiver methods together. The fixed-capacity signature dependency described in Phase 5 keeps the phase open. The [accepted runtime checker](./production-borrow-checker-bc06-redesign.md#resume-point) on `014c2fad4` supports this work. Its generated-relay performance targets remain unmet and unwaived. The owner deferred ordered width-12/16 work. Phase 5 includes neither optimisation. `just validate-full` remains the merge-readiness gate.
 
 ## Global constraints
 
@@ -27,7 +27,7 @@
 - Prefer small direct Rust changes and deletion over wrappers, registries, compatibility layers, caches or speculative generality.
 - Preserve benchmark and test ownership. Benchmark fixtures never substitute for correctness tests.
 - Do not edit generated documentation or benchmark history directly.
-- This is the first sequenced roadmap plan. Complete Foundation Phases A-C before other queued compiler work; later feature phases may pause at validated phase boundaries.
+- The shared frontend preparation investigation now precedes this paused plan. Resume Phase 5 through the roadmap after its relevant design and investigation checkpoint.
 
 ## Review focus
 
@@ -1066,6 +1066,8 @@ integration checks and the docs build. `just validate-full` remains a merge-read
 These results predate generational access validation. The [C5 checkpoint](#c5-checkpoint-verification-and-simplification) records the subsequent integrated checks.
 
 ## Phase 5: Support immutable const receiver methods
+
+**Status:** Paused by the owner. Preserve the implementation and recorded evidence below while the shared frontend preparation investigation addresses the remaining signature dependency and wider parser/AST coordination.
 
 **Purpose:** Allow the existing const marker on eligible immutable source receiver methods and evaluate receiver calls through the one prepared executable/frame machine.
 
