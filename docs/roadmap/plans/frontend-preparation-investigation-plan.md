@@ -10,7 +10,7 @@
 
 **Status:** Active investigation. The source survey, semantic catalogue and executable baseline are available. Const-function Phase 5 continuation is paused.
 
-**Current slice:** The owner approved using the current exact field rules in any constructor position. A measured prototype completed structs once in declaration order. It corrected premature receiving types but regressed supplied-slot and nested-default controls, so the compiler change was discarded. The next scheduler design needs independent exact member and authored default-slot readiness on the existing stack.
+**Current slice:** The owner approved using the current exact field rules in any constructor position. Completing a whole struct in one visit corrected premature receiving types but regressed supplied-slot and nested-default controls. Independent slot probes showed that sparse struct rows can erase a real cycle and an ordinary reference cannot represent a pending default. The next scheduler slice on the existing stack needs a decision on an explicit typed omission operand.
 
 **Open choices:** Representation and completion-protocol choices require experimental evidence. D1 and D2 are settled in the canonical references.
 
