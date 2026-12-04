@@ -6,6 +6,8 @@ This is the completed source survey for the frontend preparation investigation. 
 
 No compiler execution, reproduction run or performance measurement was performed for this survey. A confirmed repeated call path is source evidence, not a measured frequency or speedup. Replacement designs, retained-memory costs and diagnostic outcomes remain investigation work. Phase 5 continuation is paused under the [roadmap](../roadmap.md).
 
+The [executable baseline](#executable-baseline) records the subsequent Cloud runs separately from this survey.
+
 The [semantic rules catalogue](frontend-preparation-semantic-rules.md) owns the language restrictions, proof opportunities and compatibility review for separately developing syntax work. In particular, restrictions on callable values observed in this baseline are not permanent assumptions for the new architecture. This report does not merge that syntax branch or claim its implementation is present here.
 
 The [compiler authority](../../compiler-design-overview.md), [build authority](../../build-system-design.md) and [data-layout authority](../../compiler-data-layout-design.md) remain the permanent owners. The accepted D1/D2 clarification is now recorded in the canonical language and compiler references. Broader syntax placement and exact diagnostic scheduling remain investigation work. Required evaluation, typed bodies and publication keep their existing owners until an implementation explicitly replaces a handoff.
@@ -245,6 +247,77 @@ cargo run --quiet -p moth-cli --bin moth -- build tmp/phase5-capacity-chain.moth
 These forms follow the current [CLI argument parser][cli] and [compiler invocation guidance](../../developer-docs/style-guide/validation.mtf). They do not depend on extracting source from another plan.
 
 A proposed true-cycle control is to save a copy as `tmp/phase5-capacity-cycle.moth` and change only the call inside `calculate` to `Point(1).size_a(items)`. Keep both method declarations unchanged. Its dependency returns through the selected signature to `capacity_a`, so it should be rejected as a cycle. The handoff records `MOTH-RULE-0033` for a selected-signature cycle. This exact variant was not executed during this review and is a proposed acceptance case, not a fresh observation.
+
+## Executable baseline
+
+The clean checkout of the investigation plan at `13ea25d608a2be8f678a109bd2089d2a4f7e108a` was the tested tree. It differs from the Phase 5 implementation baseline `5ead3f849908de5c4627347576f0d5a7ec3ae490` by ten documentation files. The compiler source, test fixtures and toolchain and package configuration are identical. Runs used the locked default-feature Cargo dev profile on x86_64 Linux with Rust 1.99.0 (`b940084d7eb6a299eb4bfeb8e34901bc051e7ac4`, LLVM 23.1.1), Cargo 1.99.0, Clippy 0.1.99 and rustfmt 1.10.0-stable. Cargo used the checkout's four-job default, with Rayon at its host default. The first command used the installed Node 24.22.3. The remaining runner checks used the repository's Node 24.21.0 pin.
+
+```sh
+cargo run --locked --quiet -p moth-cli --bin moth -- tests --case struct_default_pending_constructor_success --backend html --terse
+target/debug/moth tests --case <case-id> --backend html --terse
+target/debug/moth tests --list --tag const --tag receivers
+target/debug/moth tests --tag const --tag receivers --backend html --terse
+target/debug/moth check <probe> --terse
+target/debug/moth check <probe>
+cargo test --locked -p moth --lib alias_chain_through_a_capacity_constant_resolves_to_the_folded_capacity
+cargo test --locked -p moth --lib --features benchmark_counters numeric_shape_pinning_visits_shared_nodes_once_per_traversal
+```
+
+The first command selected one case and passed its exact HTML rendered-output assertion, `struct_default_pending_constructor x=1 y=2`. The pinned Node rerun also passed. Each of the 31 singleton commands below selected one case and passed its checked-in assertions. The intersected `const` and `receivers` tags listed and passed 26 cases, which overlap the singleton list.
+
+| Boundary | Singleton cases passed |
+| --- | --- |
+| Scope and reservation | `scope_semantics`, `static_if_branch_scope_preserved`, `const_function_parameter_top_level_collision_rejected`, `body_local_file_visible_names_rejected`, `diagnostic_closed_entry_blocks_keep_scope_errors`, `catch_handler_binding_scoped_to_handler`, `unknown_value_unique_namespace_guidance_rejected` |
+| Constant order and declaration defaults | `constant_same_file_forward_reference_rejected`, `constant_self_reference_rejected`, `const_function_forward_reference_success`, `struct_default_pending_constructor_success`, `struct_default_forward_constant_reference_success`, `const_function_default_call_success`, `cast_struct_field_default_builtin_cast_success` |
+| Aliases and receiving context | `fixed_collection_alias_success`, `trait_requirement_capacity_alias_success`, `type_alias_capacity_constant_overflow_rejected`, `generic_numeric_signature_late_receivers_runtime`, `numeric_known_shape_shared_pair_runtime` |
+| Selected receivers and provider context | `const_receiver_same_name_order`, `const_receiver_signature_cycle`, `const_receiver_carried_import_success`, `const_receiver_provider_private_constant`, `const_receiver_template_sites` |
+| Rejection causes and recovery | `const_function_self_cycle_rejected`, `const_function_mutual_cycle_rejected`, `const_function_qualified_cycle_rejected`, `qe_qualified_default_cycle_rejected`, `const_receiver_initializer_cycle`, `diagnostic_quality_test`, `diagnostic_recovery_independent_bodies` |
+
+The filtered alias-chain and numeric shape-pinning Rust commands each selected one test and passed. An initial numeric run without `benchmark_counters` selected zero because the test is feature-gated.
+
+### Capacity and scope probes
+
+`check --terse` recorded codes and primary starts. Plain `check` confirmed the highlighted token text and ordered related sites. Values for the passing probes came from the same Moth runner using `rendered_output_exact` in isolated temporary fixtures.
+
+For the rendering checks, place the passing capacity control and D1 examples 3 and 5 in separate `tests/cases/<id>/input/@entry.moth` files under a temporary suite root. For D1, append `observed = reuse_after_child(false)` or `observed = siblings(true)`, respectively, and `~[:[observed]]`. Copy the `@config.moth` project setup from the provider-selection fixture linked below. Give each case an HTML success block with `warnings = "forbid"` and `rendered_output_exact` set to the value in the table, and tag all three `frontend-prep-baseline` in the scratch manifest. From that suite root, `<checkout>/target/debug/moth tests --tag frontend-prep-baseline --backend html --terse` passed 3/3.
+
+| Probe | Observed baseline |
+| --- | --- |
+| Exact capacity witness above | Exit 1, `MOTH-RULE-0047` at `8:21` on `size_b`, with related method at `15:1`. This reproduces the handoff diagnostic. The accepted acyclic result is rendered `2`. |
+| Passing capacity control, only `size_a`'s capacity changed to `capacity_b` | Exit 0, rendered `2`. `capacity_a` still calls `calculate`, which still selects `size_b`. |
+| Selected capacity cycle, only the call changed to `size_a` | Exit 1, one `MOTH-RULE-0033` at `3:1` on `capacity_a`. Related declarations appear at `6:1` and `11:1` in that order. |
+| D1.1. Read before a declaration | Exit 1, `MOTH-RULE-0034` at `2:18` on `value`. No later-declaration label. |
+| D1.2. Read in the initialiser | Exit 1, `MOTH-RULE-0034` at `2:17` on `value`. No initialiser-specific explanation. |
+| D1.3. Earlier child and later parent reuse | Exit 0. Rendering `reuse_after_child(false)` produced `2`. |
+| D1.4. Already visible parent | Exit 1, `MOTH-RULE-0002` at `4:9` on the inner `value`, with related declaration at `2:5`. |
+| D1.5. Sibling reuse | Exit 0. Rendering `siblings(true)` produced `1`. |
+| D1.6. Later file declaration | Exit 1, `MOTH-RULE-0002` at `2:5` on `shared_value`, with the later declaration at `6:1` still labelled `previous declaration here`. |
+| D1.7. Constant forward read | Exit 1, `MOTH-RULE-0053` at `1:16` on `later`. |
+| D1.8. Escaping child name | Exit 1, `MOTH-RULE-0034` at `6:12` on `value`. No child-scope label. |
+
+### Default demand and mixed diagnostic order
+
+Both exact D2 definition pairs in the [semantic catalogue](frontend-preparation-semantic-rules.md#d2-default-demand-and-declaration-cycles) exited 1. Each emitted two `MOTH-RULE-0033` reports in order, at `5:1` on `make_default` with the related declaration at `1:1`, then at `1:1` on `select_value` with the related declaration at `5:1`. Appending `observed #I32 = select_value()` and a fragment rendering `observed` to each pair added a third report repeating `5:1`. The baseline gives neither pair an omitted-call witness. The accepted supplied case must render `1`. The accepted omitted case must report the actual default-completion cycle, with the omitted call and authored default in the witness.
+
+The ordinary-body probe used this source. The invalid-field probe deleted `return second_missing_name` and appended the `Bad` declaration after a blank line. The provider probes copied the [provider-selection fixture](../../../tests/cases/provider_import_selected_symbol_missing_rejected/input) and replaced `io.line("unreachable")` with the entire two-body source below. The missing-path variant used the same directory contents without `module.js`.
+
+```moth
+unknown_name || -> I32:
+    return missing_name
+    return second_missing_name
+;
+
+malformed || -> I32:
+    return (1 + )
+;
+```
+
+| Mixed input | Observed order and independent control |
+| --- | --- |
+| Two ordinary bodies. First has `return missing_name` then another unknown name. Second has `return (1 + )`. | `MOTH-RULE-0034` at `2:12` on `missing_name`, then `MOTH-SYNTAX-0024` at `7:15` on `+`. No second primary from the first body. The isolated malformed body gave `MOTH-SYNTAX-0024` at `2:15`. |
+| Ordinary unknown-name and malformed bodies followed by `Bad = \|value I32 = "wrong"\|` | Only `MOTH-TYPE-0001`, at `9:20` on `"wrong"`, with the field at `9:8`. The isolated declaration gave the same diagnostic at `1:20`. |
+| Missing selected JS provider member, then both failing ordinary bodies | Only `MOTH-IMPORT-0005`, at `1:12` on `missing` in `@module.js missing`, matching the isolated provider control. |
+| Missing physical `module.js`, then both failing ordinary bodies | Only `MOTH-IMPORT-0005`, at `1:1` on `@module.js`, matching the isolated missing-path control. |
 
 ## Review record
 

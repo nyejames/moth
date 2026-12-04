@@ -8,11 +8,11 @@
 
 **Tech stack:** Rust, source-owned Moth tokens, declaration syntax, bound module headers, typed AST, existing integration cases and frontend measurement tools.
 
-**Status:** Active investigation. Source survey and semantic catalogue are available. Executable experiments are pending. Const-function Phase 5 continuation is paused.
+**Status:** Active investigation. The source survey, semantic catalogue and executable baseline are available. Const-function Phase 5 continuation is paused.
 
-**Current slice:** D1 and D2 are accepted and recorded in the canonical references. Establish executable baseline evidence on a toolchain-equipped host, then investigate shared default completion with the diagnostic requirements below.
+**Current slice:** Measure declaration-default parser entries and investigate shared completion using canonical ranges. The baseline reproduces the acyclic capacity failure and distinguishes the accepted D2 targets from the compiler's current identical rejections.
 
-**Blockers:** This review environment has no Rust toolchain or Moth executable. Source analysis and representation design can proceed. The remaining representation and completion-protocol choices need experimental evidence, not further approval of D1 or D2.
+**Open choices:** Representation and completion-protocol choices require experimental evidence. D1 and D2 are settled in the canonical references.
 
 ## Authorities and evidence
 
@@ -104,9 +104,9 @@ This is a compatibility review, not a second syntax implementation. Use one gram
 - [x] Inspect the paused Phase 5 preparation/AST paths and separate source observations from proposed replacements.
 - [x] Catalogue semantic proof boundaries and identify the accepted syntax compatibility constraints.
 - [x] Record the owner's acceptance of D1, D2 and the diagnostic principles in the relevant canonical clauses and this plan.
-- [ ] On a toolchain-equipped host, record the base commit, Rust version, build configuration and worker settings. Run the recorded capacity witness and its cycle control from the findings document. Capture the exact primary code/span and successful control output.
-- [ ] Run the existing scope, default, type-alias and const-receiver cases selected below. Record selected test counts. A zero-test filtered run supplies no evidence.
-- [ ] Inspect mixed-error inputs that can expose earlier syntax precedence. Compare the diagnostic cause and authored labels separately from the first-error ordering.
+- [x] On a toolchain-equipped host, record the base commit, Rust version, build configuration and worker settings. Run the recorded capacity witness and its cycle control from the findings document. Capture the exact primary code/span and successful control output.
+- [x] Run the existing scope, default, type-alias and const-receiver cases selected below. Record selected test counts. A zero-test filtered run supplies no evidence.
+- [x] Inspect mixed-error inputs that can expose earlier syntax precedence. Compare the diagnostic cause and authored labels separately from the first-error ordering.
 
 **Exit:** A reproducible baseline ledger. Historical MOTH-RULE-0047 and expected rendered 2 remain labelled handoff evidence until rerun. D1/D2 source expectations are settled. Record differences between accepted semantics and the baseline implementation without treating them as passing results.
 
@@ -216,7 +216,7 @@ cargo run --quiet -p moth-cli --bin moth -- tests --case struct_default_pending_
 cargo run --quiet -p moth-cli --bin moth -- tests --tag const --tag receivers --backend html --terse
 cargo run --quiet -p moth-cli --bin moth -- tests --list --tag const --tag receivers
 cargo test -p moth --lib alias_chain_through_a_capacity_constant_resolves_to_the_folded_capacity
-cargo test -p moth --lib numeric_shape_pinning_visits_shared_nodes_once_per_traversal
+cargo test -p moth --lib --features benchmark_counters numeric_shape_pinning_visits_shared_nodes_once_per_traversal
 ~~~
 
 The case selector is exact and singleton. Repeated tags are AND-composed. Add only missing behavioural boundaries, with observable values or diagnostic codes and authored sites. D1's accepted reuse belongs in the existing scope scenario where possible. Strengthen the existing file-collision and closed-child cases rather than adding duplicate fixtures. The accepted D2 pair needs supplied-slot success with an observable value and omitted-slot rejection with the actual default witness. The capacity chain needs its own selected-signature control. All of these expected semantics are settled, while executable verification remains pending.
@@ -284,7 +284,7 @@ Every retained implementation slice ends with this review:
 - [ ] The relevant behavioural checks and measurement evidence match the actual changed tree. Unrun checks are labelled pending or blocked.
 - [ ] Canonical docs, roadmap status, index, progress and audit-staleness rules have been reviewed under AGENTS.md. A pure refactor does not claim new language coverage or a new formal audit.
 
-## Review record for this documentation branch
+## Historical PR #58 review record
 
 The source survey, semantic catalogue, accepted-design comparison and plan review are documentation work. The follow-up records accepted D1/D2 semantics and diagnostic requirements in the canonical binding, shadowing, function/default and compiler references. No Rust implementation, test fixture, benchmark input or generated documentation was changed. The existing index routes readers to the roadmap, so no index update is needed. Language implementation status and formal audit coverage remain unchanged.
 
