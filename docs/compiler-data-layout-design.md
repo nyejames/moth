@@ -148,7 +148,7 @@ Code paths in the table are relative to `src/compiler_frontend/`.
 | `DiagnosticToken` | 8 bytes | `compiler_messages/diagnostic_token.rs` |
 | `DiagnosticTypeRecord` | 12 bytes | `compiler_messages/diagnostic_types/type_display_snapshot.rs` |
 | `ExtraDataRef` | 12 bytes | `compiler_messages/diagnostics/extras.rs` |
-| `DiagnosticExtraRecord` | 28 bytes | `compiler_messages/diagnostics/extras.rs` |
+| `DiagnosticExtraRecord` | 32 bytes | `compiler_messages/diagnostics/extras.rs` |
 | `ForeignSiteRecord` | 8 bytes | `compiler_messages/diagnostics/foreign.rs` |
 | `GenericSubstitutionRecord` | 8 bytes | `compiler_messages/diagnostics/labels.rs` |
 | `SecondaryDiagnosticLabel` | 12 bytes | `compiler_messages/diagnostics/labels.rs` |
@@ -1051,6 +1051,7 @@ pub(super) struct DiagnosticExtraRecord {
     pub(super) labels: DiagnosticListRange,         // start: u32, len: u32
     pub(super) foreign_sites: DiagnosticListRange,  // start: u32, len: u32
     pub(super) data: ExtraDataRef,                  // kind: u32, then a DiagnosticListRange
+    pub(super) primary_label: LabelWord,            // packed message for the primary span
 }
 ```
 
@@ -1066,9 +1067,10 @@ data, not permission to preserve bloated payloads unchanged.
 
 ### Primary and secondary labels
 
-The primary source span is `DiagnosticRecord::primary`. It is not duplicated as a label.
-A label may carry a source span, a message, both or neither. A diagnostic with no secondary labels
-has no label allocation.
+`DiagnosticRecord::primary` holds the primary source span. Its optional message is stored in
+`DiagnosticExtraRecord::primary_label`, with `NONE` denoting no message. This word reuses the
+secondary label's packed message layout. A secondary label may carry a source span, a message, both
+or neither. The primary message does not allocate a secondary label row.
 
 ```rust
 #[derive(Clone, Copy, Debug)]
@@ -1220,10 +1222,10 @@ The schema generates or validates:
 Direct construction of `DiagnosticRecord`, raw fact indexing and direct renderer matches on storage
 bits are prohibited outside the diagnostic storage/schema modules.
 
-Compaction treats a secondary label whose role the family row does not declare as a compiler bug and
-panics, naming the family and the role. Four roles are universal and need no declaration: `NONE` for a
-message-less label, and the three generic-instantiation roles, which the generic-function machinery
-appends to any diagnostic.
+Compaction treats a label whose role the family row does not declare as a compiler bug and panics,
+naming the family and the role. `NONE`, the three generic-instantiation roles and `CONST_CALL_SITE`
+are universal. The generic-instantiation and const-execution owners can append their context to
+diagnostics from any family.
 
 A procedural generator remains deferred unless the declarative schema becomes demonstrably
 unmanageable. “More convenient” is not sufficient evidence.

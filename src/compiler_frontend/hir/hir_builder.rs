@@ -51,7 +51,6 @@ use crate::compiler_frontend::hir::ids::{
     BlockId, ChoiceId, FieldId, FunctionId, HirNodeId, LocalId, RegionId, StructId,
 };
 use crate::compiler_frontend::hir::module::{HirModule, OrderedFormalAbi};
-use crate::compiler_frontend::hir::regions::HirRegion;
 use crate::compiler_frontend::hir::statements::{CallOperandSiteId, HirStatement};
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::hir::utils::{is_terminal, try_for_each_call_operand_successor};
@@ -350,7 +349,6 @@ pub struct HirBuilder<'a> {
     // === Fast ID -> arena index maps ===
     pub(super) block_index_by_id: FxHashMap<BlockId, usize>,
     pub(super) function_index_by_id: FxHashMap<FunctionId, usize>,
-    pub(super) region_index_by_id: FxHashMap<RegionId, usize>,
     pub(super) local_index_by_id: FxHashMap<LocalId, (usize, usize)>,
 
     // === Current Function State ===
@@ -575,7 +573,6 @@ impl<'a> HirBuilder<'a> {
 
             block_index_by_id: FxHashMap::default(),
             function_index_by_id: FxHashMap::default(),
-            region_index_by_id: FxHashMap::default(),
             local_index_by_id: FxHashMap::default(),
 
             current_function: None,
@@ -1052,12 +1049,6 @@ impl<'a> HirBuilder<'a> {
     // -------------------------
     //  Module Assembly
     // -------------------------
-
-    pub(super) fn push_region(&mut self, region: HirRegion) {
-        let index = self.module.regions.len();
-        self.region_index_by_id.insert(region.id(), index);
-        self.module.regions.push(region);
-    }
 
     pub(super) fn push_block(&mut self, block: HirBlock) {
         if !self.open_call_operand_sites.as_slice().is_empty() {

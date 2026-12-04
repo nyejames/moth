@@ -531,8 +531,8 @@ fn register_nominal_generic_origins(
 /// Alias receiver-method local generic parameter IDs to their receiver nominal's stable
 /// exported generic parameter identities.
 ///
-/// WHAT: for each receiver method with a validated `GenericFunctionTemplate`, resolves the
-/// method's `GenericParameterListId` and the receiver nominal's `GenericParameterListId` from
+/// WHAT: for each receiver method with a validated `GenericFunctionTemplate`, joins its
+/// generic parameters to the receiver nominal's stable parameter identities.
 fn register_receiver_method_generic_parameter_aliases(
     generic_resolver: &mut TransientGenericParameterOriginResolver,
     receiver_method_entries: &[ReceiverMethodEntry],
@@ -1029,7 +1029,7 @@ pub(super) fn project_struct_parts(
 /// Project one choice root into its exported generic parameter surfaces and ordered variants.
 ///
 /// WHAT: validates the nominal resolves to the export binding's origin, projects the exported
-/// generic parameter surfaces and the choice variants. Returns the parts the declaration join
+/// generic parameter surfaces and the choice variants for the declaration join.
 #[allow(
     clippy::too_many_arguments,
     reason = "choice projection keeps the origin and runtime type ids, type environment, projection context, trait fact and origin tables, and string/path state as separate borrows"

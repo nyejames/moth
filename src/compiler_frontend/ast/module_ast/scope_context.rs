@@ -808,26 +808,21 @@ pub enum ContextKind {
     MatchArm,
 
     Template,
+
+    /// A template whose contents must be evaluated at compile time.
+    ConstTemplate,
 }
 
 impl ContextKind {
     pub fn is_constant_context(&self) -> bool {
-        matches!(self, ContextKind::Constant | ContextKind::ConstantHeader)
+        matches!(
+            self,
+            ContextKind::Constant | ContextKind::ConstantHeader | ContextKind::ConstTemplate
+        )
     }
 
     pub fn allows_const_record_coercion(&self) -> bool {
         self.is_constant_context()
-    }
-
-    /// Contexts where a stored `$in` helper may be read.
-    ///
-    /// WHY: a helper is a compile-time routing value, so only template bodies and constant
-    ///      initializers or headers can compose it into a receiving template application.
-    pub(crate) fn admits_structural_helpers(&self) -> bool {
-        matches!(
-            self,
-            ContextKind::Template | ContextKind::Constant | ContextKind::ConstantHeader
-        )
     }
 }
 
@@ -1316,7 +1311,7 @@ impl ScopeContext {
         record_scope_frame_depth(self.arena.borrow().frame(child_frame_id).depth());
 
         let template_kind = if self.kind.is_constant_context() {
-            self.kind.clone()
+            ContextKind::ConstTemplate
         } else {
             ContextKind::Template
         };

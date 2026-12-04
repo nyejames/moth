@@ -7,7 +7,7 @@
 //!      makes the module structure easier to navigate.
 
 use crate::builder_surface::SourceFileKind;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::ImportPublicSurfaceType;
@@ -164,7 +164,7 @@ struct TemplatePreludeConstant {
 pub(crate) struct BindingEnvironmentBuilder<'a> {
     pub(super) module_symbols: &'a ModuleSymbols,
     pub(super) external_package_registry: &'a ExternalPackageRegistry,
-    pub(super) external_dependency_resolution_table: &'a ExternalImportResolutionTable,
+    pub(super) external_imports: ExternalImportSourceResolutions<'a>,
     pub(super) source_provider_dependencies: &'a SourceProviderDependencySet<'a>,
     pub(super) source_files: &'a SourceDatabase,
     pub(super) string_table: &'a mut StringTable,
@@ -1544,12 +1544,9 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             );
         }
 
-        if let Some(target) = self.resolve_provider_backed_selected_target(
-            dependency,
-            selection,
-            &selected_path,
-            source_file,
-        )? {
+        if let Some(target) =
+            self.resolve_provider_backed_selected_target(dependency, selection, &selected_path)?
+        {
             return Ok(target);
         }
 
@@ -1636,10 +1633,9 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         dependency: &RetainedDependencyPath,
         selection: &DependencySelection,
         selected_path: &PathId,
-        source_file: &PathId,
     ) -> BuilderResult<Option<ResolvedSelectedTarget>> {
         let Some((resolved, remaining)) =
-            self.find_provider_resolution_from_retained_target(source_file, dependency)?
+            self.find_provider_resolution_from_retained_target(dependency)?
         else {
             return Ok(None);
         };
@@ -2171,12 +2167,9 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         }
 
         // Check for provider-backed bare dependency.
-        if let Some(resolved) = self.resolve_provider_backed_namespace_binding(
-            file_visibility,
-            registry,
-            dependency,
-            source_file,
-        )? {
+        if let Some(resolved) =
+            self.resolve_provider_backed_namespace_binding(file_visibility, registry, dependency)?
+        {
             return Ok(resolved);
         }
 

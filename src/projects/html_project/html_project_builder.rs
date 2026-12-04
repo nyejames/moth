@@ -34,6 +34,7 @@ use crate::compiler_frontend::source::FrozenIdentityHandle;
 use crate::compiler_frontend::symbols::path_interner::PathTable;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
+use crate::projects::html_project::CompiledHtmlModuleArtifacts;
 use crate::projects::html_project::binding_packages::web::register_web_binding_packages;
 use crate::projects::html_project::compile_input::{
     HtmlModuleCompileContext, HtmlModuleCompileInput,
@@ -59,9 +60,7 @@ use crate::projects::html_project::resource_output_plan::{
     HtmlResourceOutputPlan, ResourceDiagnosticSite, ResourceUrlContext, display_origin,
 };
 use crate::projects::html_project::structural_url_renderer::StructuralUrlRenderer;
-use crate::projects::html_project::wasm::artifacts::{
-    CompiledHtmlWasmModule, compile_html_module_wasm,
-};
+use crate::projects::html_project::wasm::artifacts::compile_html_module_wasm;
 use crate::projects::routing::parse_html_site_config;
 use crate::projects::settings::{Config, ProjectConfigError};
 use std::collections::{HashMap, HashSet};
@@ -717,7 +716,7 @@ impl HtmlProjectBuilder {
                 route,
                 structural_url_renderer,
             )?;
-            Ok(CompiledHtmlModuleArtifacts::from_wasm(compiled_wasm))
+            Ok(compiled_wasm)
         } else {
             let compiled_js = compile_html_module_js(
                 HtmlJsCompileInput {
@@ -734,10 +733,7 @@ impl HtmlProjectBuilder {
                 },
                 backend_context.strings(),
             )?;
-            Ok(CompiledHtmlModuleArtifacts {
-                output_files: compiled_js.output_files,
-                html_output_path: compiled_js.html_output_path,
-            })
+            Ok(compiled_js)
         }
     }
 }
@@ -862,26 +858,6 @@ fn is_shared_glue_output(
                 portable_path_text(repeated_entry_point),
             ),
         )),
-    }
-}
-
-struct CompiledHtmlModuleArtifacts {
-    /// Full emitted output set for one module (HTML only or HTML+Wasm trio).
-    output_files: Vec<OutputFile>,
-    /// HTML entry path used for homepage selection and serving/open behavior.
-    html_output_path: PathBuf,
-}
-
-impl CompiledHtmlModuleArtifacts {
-    /// Wraps Wasm-mode output into the builder's common artifact shape.
-    fn from_wasm(compiled_wasm: CompiledHtmlWasmModule) -> Self {
-        // Keep the debug struct alive through compilation so toggles can expose it without
-        // changing external interfaces.
-        let _debug = compiled_wasm.debug;
-        Self {
-            output_files: compiled_wasm.output_files,
-            html_output_path: compiled_wasm.html_output_path,
-        }
     }
 }
 

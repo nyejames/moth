@@ -1907,6 +1907,9 @@ const STRING_MANTISSA: u32 = 14;
 const STRING_TEMP: u32 = 15;
 const STRING_VALUE: u32 = 16;
 
+/// Emit finite-float text according to `moth_lexical::numeric::format::format_finite_float`.
+/// The selected precision, signed-zero rule and style thresholds match that formatter.
+/// The emitted function writes the finalized handle using the Wasm string layout.
 pub(crate) fn emit_string_from_float(
     plan: &WasmEmitPlan,
     alloc_index: u32,
@@ -1926,6 +1929,7 @@ pub(crate) fn emit_string_from_float(
         (1, ValType::F64),
     ]);
 
+    // Match the canonical Binary16/Binary32/Binary64 precision selectors.
     emit(&mut function, Instruction::LocalGet(1));
     emit(&mut function, Instruction::I32Const(16));
     emit(&mut function, Instruction::I32Ne);
@@ -1966,6 +1970,7 @@ pub(crate) fn emit_string_from_float(
     emit(&mut function, Instruction::Unreachable);
     emit(&mut function, Instruction::End);
 
+    // The canonical formatter maps negative zero to "0".
     emit(&mut function, Instruction::LocalGet(STRING_BITS));
     emit(&mut function, Instruction::I64Eqz);
     emit(&mut function, Instruction::If(BlockType::Empty));
@@ -2015,6 +2020,7 @@ pub(crate) fn emit_string_from_float(
     emit(&mut function, Instruction::I32Sub);
     emit(&mut function, Instruction::I32Add);
     emit(&mut function, Instruction::LocalSet(STRING_SCI_EXP));
+    // Match the canonical exponent thresholds; zero is forced back to fixed notation below.
     emit(&mut function, Instruction::LocalGet(STRING_VALUE));
     emit(&mut function, Instruction::F64Const(1.0e21_f64.into()));
     emit(&mut function, Instruction::F64Ge);
@@ -2116,6 +2122,7 @@ pub(crate) fn emit_string_from_float(
     emit(&mut function, Instruction::LocalSet(STRING_LENGTH));
     emit(&mut function, Instruction::End);
 
+    // Write the finalized {ptr, len} handle directly; this path does not use StringFinish.
     emit(&mut function, Instruction::LocalGet(STRING_LENGTH));
     emit(&mut function, Instruction::Call(alloc_index));
     emit(&mut function, Instruction::LocalSet(STRING_REGION));

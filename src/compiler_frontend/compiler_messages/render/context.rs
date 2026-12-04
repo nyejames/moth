@@ -1,9 +1,8 @@
-//! Shared diagnostic render context and syntax-name helpers.
+//! Diagnostic render lookup context, labels, display geometry and syntax-name helpers.
 //!
-//! WHAT: owns the render-boundary lookup context plus token/name spelling helpers used
-//! by terminal, terse, and dev-server renderers.
-//! WHY: diagnostic facts stay structured until this boundary, where stable IDs and token
-//! kinds become user-facing prose.
+//! Identity lookup, label resolution and display geometry serve the output views and family
+//! renderers. The schema decodes compact family facts before dispatching to a renderer; this
+//! file also contains family prose and syntax-name helpers.
 
 use super::*;
 use crate::compiler_frontend::build_config::BuildConfigValueOrigin;
@@ -57,11 +56,29 @@ pub(crate) struct DiagnosticPrimaryPosition<'a> {
     pub(crate) end: LinePosition,
     pub(crate) line: &'a str,
 }
+
+impl DiagnosticPrimaryPosition<'_> {
+    pub(super) fn display_line(&self) -> i32 {
+        Self::display_number(self.start.line)
+    }
+
+    pub(super) fn display_column(&self) -> i32 {
+        Self::display_number(self.start.column)
+    }
+
+    fn display_number(zero_based: u32) -> i32 {
+        // The rendered coordinate range is smaller than the source coordinate range.
+        i32::try_from(zero_based)
+            .unwrap_or(i32::MAX)
+            .saturating_add(1)
+    }
+}
+
 /// Source of complete-path identities used by diagnostic renderers.
 ///
-/// Mutable frontend diagnostics use a module-local fork; diagnostics retained past a merge use
-/// the frozen path table attached to their identity context. A renderer must never rebuild a
-/// path from its components; it resolves each identity through this context.
+/// Production rendering uses the frozen path table attached to the identity context; tests can
+/// also render through a module-local fork. Renderers resolve the complete interned path ID
+/// through this context rather than inferring a path from other facts.
 #[derive(Clone, Copy)]
 pub(crate) enum DiagnosticPathContext<'a> {
     #[cfg(test)]
@@ -257,12 +274,8 @@ pub(super) fn resolved_label_fact(
             position.path.as_path(),
             root,
         )),
-        line: Some(display_line_number(
-            i32::try_from(position.start.line).unwrap_or(i32::MAX),
-        )),
-        column: Some(display_column_number(
-            i32::try_from(position.start.column).unwrap_or(i32::MAX),
-        )),
+        line: Some(position.display_line()),
+        column: Some(position.display_column()),
         message: message.unwrap_or_default(),
     })
 }
@@ -587,8 +600,7 @@ pub(crate) fn type_mismatch_context_name(
 
 /// Render a compact diagnostic token as source-facing syntax rather than Rust enum debug output.
 ///
-/// WHAT: gives syntax diagnostics one spelling source across terminal, terse, dev-server, and
-/// contextless compiler-error fallback.
+/// Syntax diagnostics share this spelling across terminal, terse and dev-server views.
 /// WHY: durable diagnostics retain only a stable token tag plus one compact payload, so rendering
 /// must not depend on the live tokenizer enum or a source token side store.
 pub(crate) fn token_kind_name(

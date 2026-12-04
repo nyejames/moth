@@ -380,6 +380,7 @@ fn project_prepared_const_template(
         fold_context,
         &mut FxHashSet::default(),
         module_resources,
+        kind == TemplateConstValueKind::WrapperTemplate,
     )?;
     let folded = match kind {
         TemplateConstValueKind::RenderableString | TemplateConstValueKind::WrapperTemplate => {
@@ -407,6 +408,7 @@ fn project_const_template_view(
     fold_context: &mut TirFoldContext<'_>,
     visiting: &mut FxHashSet<TirViewIdentity>,
     module_resources: Option<&ModuleResourceTable>,
+    keeps_folded_string: bool,
 ) -> Result<ProjectedTemplateView, ConstValueStoreError> {
     if !visiting.insert(view.identity()) {
         return Err(InfrastructureFailure::internal(CompilerStage::ConstantEvaluation,
@@ -419,13 +421,15 @@ fn project_const_template_view(
     let kind = project_template_kind(&template.kind, fold_context.string_table)?;
     let pattern = fold_prepared_const_template_pattern(prepared, view.clone(), fold_context)?;
     let emission = pattern.emission;
-    let provenance = pattern.provenance.clone();
+    let provenance = pattern.provenance;
+    let mut folded_provenance = SyntheticInterfaceProvenance::empty();
     let pieces = project_folded_pieces(
         pattern.pieces,
         &view,
         fold_context,
         visiting,
         module_resources,
+        keeps_folded_string.then_some(&mut folded_provenance),
     )?;
 
     let conditional_child_wrappers = project_wrapper_set(
@@ -442,6 +446,7 @@ fn project_const_template_view(
             kind,
             pieces,
             conditional_child_wrappers,
+            folded_provenance,
         },
         emission,
         provenance,
@@ -461,6 +466,7 @@ fn project_folded_pieces(
     fold_context: &mut TirFoldContext<'_>,
     visiting: &mut FxHashSet<TirViewIdentity>,
     module_resources: Option<&ModuleResourceTable>,
+    mut folded_provenance: Option<&mut SyntheticInterfaceProvenance>,
 ) -> Result<Vec<PublicConstTemplatePiece>, ConstValueStoreError> {
     let mut projected = Vec::with_capacity(pieces.len());
     let mut string_run = Vec::new();
@@ -481,7 +487,10 @@ fn project_folded_pieces(
                 string_run.push(ConstStringPiece::SiteRoot);
                 run_has_structural = true;
             }
-            FoldedConstTemplatePiece::Slot(occurrence) => {
+            FoldedConstTemplatePiece::Provenance(provenance) => {
+                if let Some(folded_provenance) = folded_provenance.as_deref_mut() {
+                    folded_provenance.merge(&provenance);
+                }
                 flush_projected_string_run(
                     &mut string_run,
                     run_has_structural,
@@ -490,13 +499,28 @@ fn project_folded_pieces(
                     fold_context.string_table,
                 )?;
                 run_has_structural = false;
-                projected.push(PublicConstTemplatePiece::Slot(project_slot(
-                    view,
-                    occurrence,
-                    fold_context,
-                    visiting,
+                projected.push(PublicConstTemplatePiece::Provenance(provenance));
+            }
+            FoldedConstTemplatePiece::Slot {
+                occurrence,
+                selected_default,
+            } => {
+                flush_projected_string_run(
+                    &mut string_run,
+                    run_has_structural,
+                    &mut projected,
                     module_resources,
-                )?));
+                    fold_context.string_table,
+                )?;
+                run_has_structural = false;
+                let slot =
+                    project_slot(view, occurrence, fold_context, visiting, module_resources)?;
+                if selected_default
+                    && let Some(folded_provenance) = folded_provenance.as_deref_mut()
+                {
+                    folded_provenance.merge(&slot.default_provenance);
+                }
+                projected.push(PublicConstTemplatePiece::Slot(slot));
             }
             FoldedConstTemplatePiece::SuppliedGuard { key, body, .. } => {
                 flush_projected_string_run(
@@ -515,6 +539,9 @@ fn project_folded_pieces(
                         fold_context,
                         visiting,
                         module_resources,
+                        // The projection retains the guard body for later composition.
+                        // No current folded output depends on that unselected body.
+                        None,
                     )?,
                 });
             }
@@ -718,6 +745,7 @@ fn project_wrapper_set(
                 fold_context,
                 visiting,
                 module_resources,
+                false,
             )?
             .template,
         );

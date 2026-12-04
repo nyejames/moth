@@ -64,7 +64,6 @@ pub const fn trusted_numeric_contract(
 #[derive(Debug, Clone, Default)]
 pub struct ExternalFunctionLowerings {
     pub js: Option<ExternalJsLowering>,
-    pub wasm: Option<ExternalWasmLowering>,
 }
 
 /// JavaScript backend lowering strategy for an external function.
@@ -76,13 +75,6 @@ pub enum ExternalJsLowering {
     InlineExpression(String),
     /// Provider-created ES module export that generated HTML glue must import and call.
     ExternalModuleExport { export_name: String },
-}
-
-/// Wasm backend lowering strategy for an external function.
-/// Placeholder: Wasm external support is still experimental.
-#[derive(Debug, Clone)]
-pub enum ExternalWasmLowering {
-    HostFunction(&'static str),
 }
 
 /// Compiler-owned Rust evaluation selected by trusted registration; it is not a source

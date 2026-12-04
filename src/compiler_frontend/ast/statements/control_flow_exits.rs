@@ -26,8 +26,44 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::expressions::expression_types::FallibleHandling;
 use crate::compiler_frontend::ast::statements::match_patterns::MatchArm;
-use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
+use crate::compiler_frontend::ast::statements::value_production::types::{
+    ValueBlock, ValueIfBlock,
+};
+use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
+use rustc_hash::FxHashMap;
+
+/// The same authored branch occurrence in the untouched AST and its specialised candidate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum StaticIfSite {
+    Statement(PathId),
+    ValueBlock(PathId),
+    InlineValue { scope: PathId, span: SourceSpan },
+}
+
+impl StaticIfSite {
+    pub(crate) fn value(value: &ValueIfBlock) -> Option<Self> {
+        if value.then_scope != value.else_scope {
+            Some(Self::ValueBlock(value.then_scope))
+        } else {
+            // Inline branches share a scope. Their exact source occurrence distinguishes them
+            // from other inline receivers in that scope even if normalisation replaces ExprIds.
+            Some(Self::InlineValue {
+                scope: value.then_scope,
+                span: value.span?,
+            })
+        }
+    }
+}
+
+pub(crate) type StaticIfSelections = FxHashMap<StaticIfSite, bool>;
+
+/// One required arm in an authored occurrence's own static ancestry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StaticIfArm {
+    pub(crate) site: StaticIfSite,
+    pub(crate) then_branch: bool,
+}
 
 /// Independent facts about every reachable exit from a statement sequence.
 ///
@@ -38,13 +74,13 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 /// declared Never bodies need all-path divergence, and loop boundaries need to consume only the
 /// break/continue facts that target them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ControlFlowExitSummary {
-    pub(crate) can_fall_through: bool,
-    pub(crate) produces_value: bool,
-    pub(crate) returns_to_caller: bool,
-    pub(crate) diverges: bool,
-    pub(crate) breaks_current_loop: bool,
-    pub(crate) continues_current_loop: bool,
+pub(crate) struct ControlFlowExitSummary<Condition = bool> {
+    pub(crate) can_fall_through: Condition,
+    pub(crate) produces_value: Condition,
+    pub(crate) returns_to_caller: Condition,
+    pub(crate) diverges: Condition,
+    pub(crate) breaks_current_loop: Condition,
+    pub(crate) continues_current_loop: Condition,
 }
 
 impl ControlFlowExitSummary {
@@ -113,14 +149,7 @@ impl ControlFlowExitSummary {
 
     /// Unions alternative branches such as `if`/`else` or match arms.
     pub(crate) fn union(self, other: Self) -> Self {
-        Self {
-            can_fall_through: self.can_fall_through || other.can_fall_through,
-            produces_value: self.produces_value || other.produces_value,
-            returns_to_caller: self.returns_to_caller || other.returns_to_caller,
-            diverges: self.diverges || other.diverges,
-            breaks_current_loop: self.breaks_current_loop || other.breaks_current_loop,
-            continues_current_loop: self.continues_current_loop || other.continues_current_loop,
-        }
+        self.alternative(other, &mut BooleanExitPaths::authored())
     }
 
     /// Sequences the next statement only onto paths that still fall through.
@@ -128,18 +157,7 @@ impl ControlFlowExitSummary {
     /// WHY: once every path leaves, later statements are unreachable and must not contribute
     /// exits, values or diagnostic facts to the sequence summary.
     pub(crate) fn then_sequence(self, next: Self) -> Self {
-        if !self.can_fall_through {
-            return self;
-        }
-
-        Self {
-            can_fall_through: next.can_fall_through,
-            produces_value: self.produces_value || next.produces_value,
-            returns_to_caller: self.returns_to_caller || next.returns_to_caller,
-            diverges: self.diverges || next.diverges,
-            breaks_current_loop: self.breaks_current_loop || next.breaks_current_loop,
-            continues_current_loop: self.continues_current_loop || next.continues_current_loop,
-        }
+        self.sequence(next, &mut BooleanExitPaths::authored())
     }
 
     /// An ordinary function body may reach its end without an explicit exit.
@@ -176,24 +194,6 @@ impl ControlFlowExitSummary {
         !self.can_fall_through
     }
 
-    /// Folds exits raised by statement bodies nested inside this statement's expressions.
-    ///
-    /// WHAT: keeps this statement's fallthrough and value-production facts while adding caller
-    /// returns, divergence and loop exits that can occur while evaluating its expressions.
-    /// WHY: a value producer or catch statement still has a producing or success path, so it
-    /// falls through, but a hidden `return` or loop exit must stay visible to the enclosing
-    /// function and loop.
-    fn with_nested_expression_exits(self, nested: Self) -> Self {
-        Self {
-            can_fall_through: self.can_fall_through,
-            produces_value: self.produces_value,
-            returns_to_caller: self.returns_to_caller || nested.returns_to_caller,
-            diverges: self.diverges || nested.diverges,
-            breaks_current_loop: self.breaks_current_loop || nested.breaks_current_loop,
-            continues_current_loop: self.continues_current_loop || nested.continues_current_loop,
-        }
-    }
-
     /// At least one reachable path produces values.
     pub(crate) fn has_producing_path(self) -> bool {
         self.produces_value
@@ -207,15 +207,139 @@ impl ControlFlowExitSummary {
         self.is_value_producing_branch_complete() && !self.produces_value
     }
 
-    /// The normalised-true loop's body exits to the loop boundary.
-    ///
-    /// WHAT: clears the nearest-loop facts because the owning loop consumes them.
-    fn with_loop_control_consumed(self) -> Self {
+    fn lift<Paths: ControlFlowPaths>(self) -> ControlFlowExitSummary<Paths::Condition> {
+        let condition = |possible| {
+            if possible {
+                Paths::POSSIBLE
+            } else {
+                Paths::IMPOSSIBLE
+            }
+        };
+        ControlFlowExitSummary {
+            can_fall_through: condition(self.can_fall_through),
+            produces_value: condition(self.produces_value),
+            returns_to_caller: condition(self.returns_to_caller),
+            diverges: condition(self.diverges),
+            breaks_current_loop: condition(self.breaks_current_loop),
+            continues_current_loop: condition(self.continues_current_loop),
+        }
+    }
+}
+
+impl<Condition: Copy> ControlFlowExitSummary<Condition> {
+    fn alternative(
+        self,
+        other: Self,
+        paths: &mut impl ControlFlowPaths<Condition = Condition>,
+    ) -> Self {
+        let mut combined = self.with_nested_expression_exits(other, paths);
+        combined.can_fall_through = paths.either(self.can_fall_through, other.can_fall_through);
+        combined.produces_value = paths.either(self.produces_value, other.produces_value);
+        combined
+    }
+
+    fn gated(
+        self,
+        condition: Condition,
+        paths: &mut impl ControlFlowPaths<Condition = Condition>,
+    ) -> Self {
         Self {
-            breaks_current_loop: false,
-            continues_current_loop: false,
+            can_fall_through: paths.through(condition, self.can_fall_through),
+            produces_value: paths.through(condition, self.produces_value),
+            returns_to_caller: paths.through(condition, self.returns_to_caller),
+            diverges: paths.through(condition, self.diverges),
+            breaks_current_loop: paths.through(condition, self.breaks_current_loop),
+            continues_current_loop: paths.through(condition, self.continues_current_loop),
+        }
+    }
+
+    fn sequence(
+        self,
+        next: Self,
+        paths: &mut impl ControlFlowPaths<Condition = Condition>,
+    ) -> Self {
+        let reachable_next = next.gated(self.can_fall_through, paths);
+        let mut combined = self.with_nested_expression_exits(reachable_next, paths);
+        combined.can_fall_through = reachable_next.can_fall_through;
+        combined.produces_value = paths.either(self.produces_value, reachable_next.produces_value);
+        combined
+    }
+
+    /// Value and catch expressions can add exits without removing the statement's success path.
+    fn with_nested_expression_exits(
+        self,
+        nested: Self,
+        paths: &mut impl ControlFlowPaths<Condition = Condition>,
+    ) -> Self {
+        Self {
+            returns_to_caller: paths.either(self.returns_to_caller, nested.returns_to_caller),
+            diverges: paths.either(self.diverges, nested.diverges),
+            breaks_current_loop: paths.either(self.breaks_current_loop, nested.breaks_current_loop),
+            continues_current_loop: paths
+                .either(self.continues_current_loop, nested.continues_current_loop),
             ..self
         }
+    }
+
+    /// A loop consumes the nearest-loop facts before its exits pass outward.
+    fn with_loop_control_consumed(self, impossible: Condition) -> Self {
+        Self {
+            breaks_current_loop: impossible,
+            continues_current_loop: impossible,
+            ..self
+        }
+    }
+}
+
+/// Operations shared by concrete exit checks and authored failure predicates.
+pub(crate) trait ControlFlowPaths {
+    type Condition: Copy + Eq;
+
+    const POSSIBLE: Self::Condition;
+    const IMPOSSIBLE: Self::Condition;
+
+    fn either(&mut self, left: Self::Condition, right: Self::Condition) -> Self::Condition;
+    fn through(&mut self, before: Self::Condition, after: Self::Condition) -> Self::Condition;
+    fn static_if(&mut self, _: StaticIfSite) -> Option<(Self::Condition, Self::Condition)> {
+        None
+    }
+    fn catch_handler(
+        &mut self,
+        expressions: &ExpressionStore,
+        protected: ExprId,
+    ) -> Self::Condition;
+}
+
+pub(crate) struct BooleanExitPaths<HandlerRouting = fn(&ExpressionStore, ExprId) -> bool> {
+    handler_routes: HandlerRouting,
+}
+
+impl BooleanExitPaths {
+    fn authored() -> Self {
+        Self {
+            handler_routes: |_, _| true,
+        }
+    }
+}
+
+impl<HandlerRouting: FnMut(&ExpressionStore, ExprId) -> bool> ControlFlowPaths
+    for BooleanExitPaths<HandlerRouting>
+{
+    type Condition = bool;
+
+    const POSSIBLE: bool = true;
+    const IMPOSSIBLE: bool = false;
+
+    fn either(&mut self, left: bool, right: bool) -> bool {
+        left || right
+    }
+
+    fn through(&mut self, before: bool, after: bool) -> bool {
+        before && after
+    }
+
+    fn catch_handler(&mut self, expressions: &ExpressionStore, protected: ExprId) -> bool {
+        (self.handler_routes)(expressions, protected)
     }
 }
 
@@ -227,16 +351,17 @@ impl ControlFlowExitSummary {
 /// growth proportional to expression depth. Statement-body recursion stays bounded by source
 /// nesting, matching the other AST walkers. Proof targets are only collected when the caller asks:
 /// ordinary terminality and value completeness pay nothing for them.
-#[derive(Default)]
-pub(crate) struct ControlFlowExitScratch {
+pub(crate) struct ControlFlowExitScratch<Paths = BooleanExitPaths> {
     pending_expressions: Vec<ExprId>,
     never_call_targets: Option<Vec<PathId>>,
-    /// Whether statically infallible catch handlers contribute no exits.
-    ///
-    /// WHY: HIR lowers such a handler only as skipped evidence, never into the CFG, so a consumer
-    /// projecting emitted work must not count a `continue`, `return` or `break` inside it.
-    /// Authored analyses keep every retained handler reachable.
-    skip_statically_infallible_handlers: bool,
+    paths: Paths,
+}
+
+impl Default for ControlFlowExitScratch {
+    fn default() -> Self {
+        // Authored terminality checks every retained handler.
+        Self::with_paths(BooleanExitPaths::authored())
+    }
 }
 
 impl ControlFlowExitScratch {
@@ -248,10 +373,33 @@ impl ControlFlowExitScratch {
     ///      counting a pruned handler's control transfer would keep a `loop true` fallthrough
     ///      alive and fold or classify a tail HIR never lowers.
     pub(crate) fn for_emitted_work() -> Self {
+        Self::with_handler_routing(|expressions, protected| {
+            !expressions
+                .view(protected)
+                .ok()
+                .and_then(|view| view.failure_facts())
+                .is_some_and(|facts| facts.is_statically_infallible_catch())
+        })
+    }
+}
+
+impl<HandlerRouting> ControlFlowExitScratch<BooleanExitPaths<HandlerRouting>> {
+    fn with_handler_routing(handler_routes: HandlerRouting) -> Self {
+        Self::with_paths(BooleanExitPaths { handler_routes })
+    }
+}
+
+impl<Paths> ControlFlowExitScratch<Paths> {
+    pub(crate) fn with_paths(paths: Paths) -> Self {
         Self {
-            skip_statically_infallible_handlers: true,
-            ..Self::default()
+            pending_expressions: Vec::new(),
+            never_call_targets: None,
+            paths,
         }
+    }
+
+    pub(crate) fn paths_mut(&mut self) -> &mut Paths {
+        &mut self.paths
     }
 
     /// Runs one reachable-body walk and returns the Never call targets it saw.
@@ -350,18 +498,18 @@ pub(crate) fn analyze_control_flow_exits_with_never_targets(
 ///
 /// WHY: callers that analyse every statement in a body can keep one worklist instead of
 /// allocating a new vector for each statement.
-pub(crate) fn analyze_control_flow_exits_in_scratch(
+pub(crate) fn analyze_control_flow_exits_in_scratch<Paths: ControlFlowPaths>(
     body: &[AstNode],
     expressions: &ExpressionStore,
     constants: Option<&ConstValueStore>,
-    scratch: &mut ControlFlowExitScratch,
-) -> ControlFlowExitSummary {
-    let mut summary = ControlFlowExitSummary::FALLS_THROUGH;
+    scratch: &mut ControlFlowExitScratch<Paths>,
+) -> ControlFlowExitSummary<Paths::Condition> {
+    let mut summary = ControlFlowExitSummary::FALLS_THROUGH.lift::<Paths>();
 
     for statement in body {
-        summary =
-            summary.then_sequence(statement_exits(statement, expressions, constants, scratch));
-        if !summary.can_fall_through {
+        let next = statement_exits(statement, expressions, constants, scratch);
+        summary = summary.sequence(next, &mut scratch.paths);
+        if summary.can_fall_through == Paths::IMPOSSIBLE {
             break;
         }
     }
@@ -374,26 +522,31 @@ pub(crate) fn analyze_control_flow_exits_in_scratch(
 /// WHY: sequence walks, loop boundaries and the failure classifier's emitted-work reachability
 ///      query must all apply the same per-statement rule. One owner prevents a consumer from
 ///      re-deriving reachability with a subtly different approximation.
-pub(crate) fn statement_exits(
+pub(crate) fn statement_exits<Paths: ControlFlowPaths>(
     statement: &AstNode,
     expressions: &ExpressionStore,
     constants: Option<&ConstValueStore>,
-    scratch: &mut ControlFlowExitScratch,
-) -> ControlFlowExitSummary {
+    scratch: &mut ControlFlowExitScratch<Paths>,
+) -> ControlFlowExitSummary<Paths::Condition> {
     let summary = match &statement.kind {
-        NodeKind::ThenValue(_) => ControlFlowExitSummary::PRODUCES_VALUE,
+        NodeKind::ThenValue(_) => ControlFlowExitSummary::PRODUCES_VALUE.lift::<Paths>(),
 
-        NodeKind::Return(_) | NodeKind::ReturnError(_) => ControlFlowExitSummary::RETURNS_TO_CALLER,
-
-        NodeKind::If(_, then_body, Some(else_body), _) => {
-            analyze_control_flow_exits_in_scratch(then_body, expressions, constants, scratch).union(
-                analyze_control_flow_exits_in_scratch(else_body, expressions, constants, scratch),
-            )
+        NodeKind::Return(_) | NodeKind::ReturnError(_) => {
+            ControlFlowExitSummary::RETURNS_TO_CALLER.lift::<Paths>()
         }
 
-        NodeKind::If(_, then_body, None, _) => {
-            analyze_control_flow_exits_in_scratch(then_body, expressions, constants, scratch)
-                .union(ControlFlowExitSummary::FALLS_THROUGH)
+        NodeKind::If(_, then_body, else_body, metadata) => {
+            let arms = scratch
+                .paths
+                .static_if(StaticIfSite::Statement(metadata.then_scope));
+            if_owned_exits(
+                then_body,
+                else_body.as_deref().unwrap_or_default(),
+                arms,
+                expressions,
+                constants,
+                scratch,
+            )
         }
 
         NodeKind::Match {
@@ -422,9 +575,9 @@ pub(crate) fn statement_exits(
             finite_loop_exits(body, expressions, constants, scratch)
         }
 
-        NodeKind::Break => ControlFlowExitSummary::BREAKS_CURRENT_LOOP,
+        NodeKind::Break => ControlFlowExitSummary::BREAKS_CURRENT_LOOP.lift::<Paths>(),
 
-        NodeKind::Continue => ControlFlowExitSummary::CONTINUES_CURRENT_LOOP,
+        NodeKind::Continue => ControlFlowExitSummary::CONTINUES_CURRENT_LOOP.lift::<Paths>(),
 
         // A call whose published contract is `-> !` has no fallthrough, no value and no error or
         // optional result. Statement sequencing therefore makes everything after it unreachable,
@@ -436,28 +589,44 @@ pub(crate) fn statement_exits(
             {
                 scratch.record_never_call(target);
             }
-            ControlFlowExitSummary::DIVERGES
+            ControlFlowExitSummary::DIVERGES.lift::<Paths>()
         }
 
         NodeKind::Assert { condition, .. } => {
             if folded_bool_condition(*condition, expressions, constants) == Some(false) {
-                ControlFlowExitSummary::DIVERGES
+                ControlFlowExitSummary::DIVERGES.lift::<Paths>()
             } else {
-                ControlFlowExitSummary::FALLS_THROUGH
+                ControlFlowExitSummary::FALLS_THROUGH.lift::<Paths>()
             }
         }
 
         // Declarations, assignments, expression statements and runtime fragment pushes fall
         // through; their expression-owned exits are folded below.
-        _ => ControlFlowExitSummary::FALLS_THROUGH,
+        _ => ControlFlowExitSummary::FALLS_THROUGH.lift::<Paths>(),
     };
 
-    summary.with_nested_expression_exits(nested_expression_exits(
-        statement,
-        expressions,
-        constants,
-        scratch,
-    ))
+    let nested = nested_expression_exits(statement, expressions, constants, scratch);
+    let receives_value = summary.gated(nested.can_fall_through, &mut scratch.paths);
+    receives_value.with_nested_expression_exits(nested, &mut scratch.paths)
+}
+
+fn if_owned_exits<Paths: ControlFlowPaths>(
+    then_body: &[AstNode],
+    else_body: &[AstNode],
+    arms: Option<(Paths::Condition, Paths::Condition)>,
+    expressions: &ExpressionStore,
+    constants: Option<&ConstValueStore>,
+    scratch: &mut ControlFlowExitScratch<Paths>,
+) -> ControlFlowExitSummary<Paths::Condition> {
+    let mut then_exits =
+        analyze_control_flow_exits_in_scratch(then_body, expressions, constants, scratch);
+    let mut else_exits =
+        analyze_control_flow_exits_in_scratch(else_body, expressions, constants, scratch);
+    if let Some((then_reaches, else_reaches)) = arms {
+        then_exits = then_exits.gated(then_reaches, &mut scratch.paths);
+        else_exits = else_exits.gated(else_reaches, &mut scratch.paths);
+    }
+    then_exits.alternative(else_exits, &mut scratch.paths)
 }
 
 /// Collects exits from statement bodies owned by expressions directly on this statement.
@@ -468,17 +637,17 @@ pub(crate) fn statement_exits(
 /// exit inside a value block. The statement itself still has a producing or success path, so
 /// only the non-fallthrough facts are folded in. Expression depth uses the shared worklist rather
 /// than the call stack.
-fn nested_expression_exits(
+fn nested_expression_exits<Paths: ControlFlowPaths>(
     statement: &AstNode,
     expressions: &ExpressionStore,
     constants: Option<&ConstValueStore>,
-    scratch: &mut ControlFlowExitScratch,
-) -> ControlFlowExitSummary {
+    scratch: &mut ControlFlowExitScratch<Paths>,
+) -> ControlFlowExitSummary<Paths::Condition> {
     // A statement whose expressions own statement bodies always keeps its own fallthrough fact,
     // so a Never call inside those bodies cannot decide whether this sequence leaves. Only the
     // statement-position walk contributes divergence-proof dependencies.
     let proof_targets = scratch.never_call_targets.take();
-    let mut nested = ControlFlowExitSummary::FALLS_THROUGH;
+    let mut nested = ControlFlowExitSummary::FALLS_THROUGH.lift::<Paths>();
     let base = scratch.pending_expressions.len();
     statement.visit_immediate_expression_ids(&mut |expression| {
         scratch.pending_expressions.push(expression);
@@ -493,12 +662,12 @@ fn nested_expression_exits(
         };
 
         if let ExpressionOperationView::ValueBlock(block) = view.operation() {
-            nested = nested.union(value_block_owned_exits(
-                block,
-                expressions,
-                constants,
-                scratch,
-            ));
+            let exits = value_block_owned_exits(block, expressions, constants, scratch);
+            let completes = scratch
+                .paths
+                .through(nested.can_fall_through, exits.can_fall_through);
+            nested = nested.with_nested_expression_exits(exits, &mut scratch.paths);
+            nested.can_fall_through = completes;
         } else {
             view.visit_children(|child| scratch.pending_expressions.push(child.id()));
         }
@@ -510,76 +679,69 @@ fn nested_expression_exits(
     nested
 }
 
-fn value_block_owned_exits(
+fn value_block_owned_exits<Paths: ControlFlowPaths>(
     block: &ValueBlock,
     expressions: &ExpressionStore,
     constants: Option<&ConstValueStore>,
-    scratch: &mut ControlFlowExitScratch,
-) -> ControlFlowExitSummary {
-    let mut exits = ControlFlowExitSummary::FALLS_THROUGH;
+    scratch: &mut ControlFlowExitScratch<Paths>,
+) -> ControlFlowExitSummary<Paths::Condition> {
+    let mut exits = ControlFlowExitSummary::FALLS_THROUGH.lift::<Paths>();
 
     match block {
         ValueBlock::If(value_if) => {
-            exits = exits
-                .union(analyze_control_flow_exits_in_scratch(
-                    &value_if.then_body,
-                    expressions,
-                    constants,
-                    scratch,
-                ))
-                .union(analyze_control_flow_exits_in_scratch(
-                    &value_if.else_body,
-                    expressions,
-                    constants,
-                    scratch,
-                ));
-        }
-
-        ValueBlock::LexicalScope(scope) => {
-            exits = exits.union(analyze_control_flow_exits_in_scratch(
-                &scope.body,
+            let arms = StaticIfSite::value(value_if).and_then(|site| scratch.paths.static_if(site));
+            let chosen = if_owned_exits(
+                &value_if.then_body,
+                &value_if.else_body,
+                arms,
                 expressions,
                 constants,
                 scratch,
-            ));
+            );
+            exits = exits.alternative(chosen, &mut scratch.paths);
+            if arms.is_some() {
+                // A receiver vanishes when its statically selected body leaves without a value.
+                exits.can_fall_through = chosen.produces_value;
+            }
+        }
+
+        ValueBlock::LexicalScope(scope) => {
+            let body =
+                analyze_control_flow_exits_in_scratch(&scope.body, expressions, constants, scratch);
+            exits = exits.alternative(body, &mut scratch.paths);
         }
 
         ValueBlock::Match(value_match) => {
             for arm in &value_match.arms {
-                exits = exits.union(analyze_control_flow_exits_in_scratch(
+                let arm = analyze_control_flow_exits_in_scratch(
                     &arm.body,
                     expressions,
                     constants,
                     scratch,
-                ));
+                );
+                exits = exits.alternative(arm, &mut scratch.paths);
             }
             if let Some(default) = &value_match.default {
-                exits = exits.union(analyze_control_flow_exits_in_scratch(
-                    default,
-                    expressions,
-                    constants,
-                    scratch,
-                ));
+                let default =
+                    analyze_control_flow_exits_in_scratch(default, expressions, constants, scratch);
+                exits = exits.alternative(default, &mut scratch.paths);
             }
         }
 
         ValueBlock::Catch(value_catch) => {
             if let FallibleHandling::Handler { body, .. } = &value_catch.handler {
-                // HIR lowers a statically infallible handler as skipped evidence only, so it
-                // contributes no `continue`, `return` or `break` edge to emitted control flow.
-                let lowered_as_skipped = scratch.skip_statically_infallible_handlers
-                    && expressions
-                        .view(value_catch.handled_value)
-                        .ok()
-                        .and_then(|view| view.failure_facts())
-                        .is_some_and(|facts| facts.is_statically_infallible_catch());
-                if !lowered_as_skipped {
-                    exits = exits.union(analyze_control_flow_exits_in_scratch(
+                let handler = scratch
+                    .paths
+                    .catch_handler(expressions, value_catch.handled_value);
+                if handler != Paths::IMPOSSIBLE {
+                    let body = analyze_control_flow_exits_in_scratch(
                         body,
                         expressions,
                         constants,
                         scratch,
-                    ));
+                    );
+                    let routed_body = body.gated(handler, &mut scratch.paths);
+                    exits = exits.alternative(routed_body, &mut scratch.paths);
                 }
             }
         }
@@ -588,21 +750,21 @@ fn value_block_owned_exits(
     exits
 }
 
-fn match_exits(
+fn match_exits<Paths: ControlFlowPaths>(
     arms: &[MatchArm],
     default_body: Option<&[AstNode]>,
     exhaustiveness: MatchExhaustiveness,
     expressions: &ExpressionStore,
     constants: Option<&ConstValueStore>,
-    scratch: &mut ControlFlowExitScratch,
-) -> ControlFlowExitSummary {
-    let mut combined: Option<ControlFlowExitSummary> = None;
+    scratch: &mut ControlFlowExitScratch<Paths>,
+) -> ControlFlowExitSummary<Paths::Condition> {
+    let mut combined: Option<ControlFlowExitSummary<Paths::Condition>> = None;
 
     for arm in arms {
         let arm_exits =
             analyze_control_flow_exits_in_scratch(&arm.body, expressions, constants, scratch);
         combined = Some(match combined {
-            Some(existing) => existing.union(arm_exits),
+            Some(existing) => existing.alternative(arm_exits, &mut scratch.paths),
             None => arm_exits,
         });
     }
@@ -612,8 +774,11 @@ fn match_exits(
             let Some(default_body) = default_body else {
                 // A default-marked match without a default body has an uncharted path.
                 return combined
-                    .unwrap_or(ControlFlowExitSummary::FALLS_THROUGH)
-                    .union(ControlFlowExitSummary::FALLS_THROUGH);
+                    .unwrap_or(ControlFlowExitSummary::FALLS_THROUGH.lift::<Paths>())
+                    .alternative(
+                        ControlFlowExitSummary::FALLS_THROUGH.lift::<Paths>(),
+                        &mut scratch.paths,
+                    );
             };
             let default_exits = analyze_control_flow_exits_in_scratch(
                 default_body,
@@ -621,29 +786,31 @@ fn match_exits(
                 constants,
                 scratch,
             );
-            combined.unwrap_or(default_exits).union(default_exits)
+            combined
+                .unwrap_or(default_exits)
+                .alternative(default_exits, &mut scratch.paths)
         }
 
         // An exhaustive choice match is closed only when it has at least one arm. A match with
         // no arms cannot witness an exit, so it stays a fallthrough path.
         MatchExhaustiveness::ExhaustiveChoice => {
-            combined.unwrap_or(ControlFlowExitSummary::FALLS_THROUGH)
+            combined.unwrap_or(ControlFlowExitSummary::FALLS_THROUGH.lift::<Paths>())
         }
     }
 }
 
 /// A conditional loop whose condition is a folded `true` and whose body has no reachable break
 /// never reaches its post-loop continuation.
-fn while_loop_exits(
+fn while_loop_exits<Paths: ControlFlowPaths>(
     condition: ExprId,
     body: &[AstNode],
     expressions: &ExpressionStore,
     constants: Option<&ConstValueStore>,
-    scratch: &mut ControlFlowExitScratch,
-) -> ControlFlowExitSummary {
+    scratch: &mut ControlFlowExitScratch<Paths>,
+) -> ControlFlowExitSummary<Paths::Condition> {
     match folded_bool_condition(condition, expressions, constants) {
         // A folded-false loop never runs its body, so body exits are unreachable.
-        Some(false) => ControlFlowExitSummary::FALLS_THROUGH,
+        Some(false) => ControlFlowExitSummary::FALLS_THROUGH.lift::<Paths>(),
 
         Some(true) => {
             // A folded-true loop with no reachable break never resumes after the loop, whatever
@@ -652,17 +819,19 @@ fn while_loop_exits(
             let body_exits = scratch.without_never_call_targets(|scratch| {
                 analyze_control_flow_exits_in_scratch(body, expressions, constants, scratch)
             });
-            let mut summary = body_exits.with_loop_control_consumed();
+            let mut summary = body_exits.with_loop_control_consumed(Paths::IMPOSSIBLE);
 
             // Body fallthrough and `continue` both start another iteration. The loop's own
             // condition never becomes false, so those paths diverge at this boundary.
-            if body_exits.can_fall_through || body_exits.continues_current_loop {
-                summary.diverges = true;
-            }
+            let repeats = scratch.paths.either(
+                body_exits.can_fall_through,
+                body_exits.continues_current_loop,
+            );
+            summary.diverges = scratch.paths.either(summary.diverges, repeats);
 
             // A reachable break targeting this loop makes the continuation reachable.
             summary.can_fall_through = body_exits.breaks_current_loop;
-            summary.produces_value = false;
+            summary.produces_value = Paths::IMPOSSIBLE;
             summary
         }
 
@@ -673,9 +842,9 @@ fn while_loop_exits(
             let body_exits = scratch.without_never_call_targets(|scratch| {
                 analyze_control_flow_exits_in_scratch(body, expressions, constants, scratch)
             });
-            let mut summary = body_exits.with_loop_control_consumed();
-            summary.can_fall_through = true;
-            summary.produces_value = false;
+            let mut summary = body_exits.with_loop_control_consumed(Paths::IMPOSSIBLE);
+            summary.can_fall_through = Paths::POSSIBLE;
+            summary.produces_value = Paths::IMPOSSIBLE;
             summary
         }
     }
@@ -683,20 +852,20 @@ fn while_loop_exits(
 
 /// Range and collection loops may run zero times, so they always keep a fallthrough path while
 /// still reporting the inner caller returns and divergence that can happen during an iteration.
-fn finite_loop_exits(
+fn finite_loop_exits<Paths: ControlFlowPaths>(
     body: &[AstNode],
     expressions: &ExpressionStore,
     constants: Option<&ConstValueStore>,
-    scratch: &mut ControlFlowExitScratch,
-) -> ControlFlowExitSummary {
+    scratch: &mut ControlFlowExitScratch<Paths>,
+) -> ControlFlowExitSummary<Paths::Condition> {
     // A finite loop can run zero times, so its body never decides whether the enclosing function
     // diverges; a Never call inside it is not part of that proof.
     let body_exits = scratch.without_never_call_targets(|scratch| {
         analyze_control_flow_exits_in_scratch(body, expressions, constants, scratch)
     });
-    let mut summary = body_exits.with_loop_control_consumed();
-    summary.can_fall_through = true;
-    summary.produces_value = false;
+    let mut summary = body_exits.with_loop_control_consumed(Paths::IMPOSSIBLE);
+    summary.can_fall_through = Paths::POSSIBLE;
+    summary.produces_value = Paths::IMPOSSIBLE;
     summary
 }
 

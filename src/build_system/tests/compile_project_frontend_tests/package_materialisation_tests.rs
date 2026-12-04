@@ -39,6 +39,138 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork}
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
+fn check_only_oversized_selected_source(package: bool) {
+    use crate::compiler_frontend::source::ForcedSourceSnapshotLimitGuard;
+
+    let _limit = ForcedSourceSnapshotLimitGuard::new(64 * 1024);
+    let packages: &[RegisteredPackageFixture<'_>] = if package {
+        &[(
+            "builder/test/audit_test",
+            PackageOrigin::Builder,
+            &[("@package.moth", "$export\nvalue #= 1\n")],
+        )]
+    } else {
+        &[]
+    };
+    let entry = if package {
+        "@builder/test/audit_test value\n~[:[value]]\n"
+    } else {
+        "[:entry]\n"
+    };
+    let (temporary, roots) =
+        write_registered_packages_project(packages, entry, "src/@entry.moth", &[]);
+    let owner = if package {
+        &roots[0]
+    } else {
+        &temporary.path().join("src")
+    };
+    fs::write(
+        owner.join("orphan.moth"),
+        "first #= @small.mtf\nbody #= @large.mtf\n",
+    )
+    .expect("write check-only source");
+    fs::write(owner.join("small.mtf"), "[:small]\n").expect("write valid selected sibling");
+    fs::write(owner.join("large.mtf"), "\n".repeat(128 * 1024))
+        .expect("write oversized selected content");
+
+    let mut surface = BuilderSurface::with_mandatory_core();
+    if package {
+        surface
+            .source_packages
+            .register_filesystem_root(
+                "builder/test/audit_test",
+                roots[0].clone(),
+                PackageOrigin::Builder,
+            )
+            .expect("register package");
+    }
+    let mut config = Config::new(temporary.path().join("src"));
+    config.project_name = "docs".to_owned();
+    let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
+    let mut source_files = None;
+    let mut source_builder = None;
+    let result = compile_project_frontend_with_inputs(
+        &mut config,
+        None,
+        &StyleDirectiveRegistry::built_ins(),
+        &mut surface,
+        &mut warning_owner,
+        &mut source_files,
+        &mut source_builder,
+        &BuildConfigInputSet::new(),
+        FrontendCompilationMode::Check,
+    );
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+    let rendered = reports
+        .iter()
+        .map(|(report, diagnostic)| {
+            (
+                diagnostic.descriptor().code,
+                terse::format_terse_diagnostic_view(
+                    diagnostic,
+                    DiagnosticRenderContext::for_report(report),
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rendered.len(),
+        1,
+        "expected only the capacity diagnosis: {rendered:?}"
+    );
+    assert_eq!(rendered[0].0, "MOTH-SYNTAX-0036");
+    assert!(rendered[0].1.contains("large.mtf"), "{rendered:?}");
+}
+
+#[test]
+fn project_check_only_oversized_selected_source_is_diagnosed() {
+    check_only_oversized_selected_source(false);
+}
+
+#[test]
+fn package_check_only_oversized_selected_source_is_diagnosed() {
+    check_only_oversized_selected_source(true);
+}
+
+#[test]
+fn project_discovery_oversized_selected_source_is_diagnosed() {
+    use crate::compiler_frontend::source::ForcedSourceSnapshotLimitGuard;
+
+    let _limit = ForcedSourceSnapshotLimitGuard::new(64 * 1024);
+    let oversized = "\n".repeat(128 * 1024);
+    let result = compile_fixture_result(
+        &[
+            (
+                "@entry.moth",
+                "first #= @small.mtf\nbody #= @large.mtf\n~[:entry]\n",
+            ),
+            ("small.mtf", "[:small]\n"),
+            ("large.mtf", &oversized),
+        ],
+        false,
+    );
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+    let rendered = reports
+        .iter()
+        .map(|(report, diagnostic)| {
+            (
+                diagnostic.descriptor().code,
+                terse::format_terse_diagnostic_view(
+                    diagnostic,
+                    DiagnosticRenderContext::for_report(report),
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rendered.len(),
+        1,
+        "expected only the capacity diagnosis: {rendered:?}"
+    );
+    assert_eq!(rendered[0].0, "MOTH-SYNTAX-0036");
+    assert!(rendered[0].1.contains("large.mtf"), "{rendered:?}");
+}
+
 #[test]
 fn source_package_invalid_numeric_default_retains_its_source_for_directory_and_single_file() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
@@ -746,6 +878,9 @@ fn directory_graph_retains_diagnostics_from_later_independent_source_packages() 
     )
     .expect("should write second diagnosed package");
 
+    let expected_paths = [&first_package, &second_package].map(|root| {
+        fs::canonicalize(root.join("@package.moth")).expect("should resolve package source")
+    });
     let mut config = Config::new(dir.clone());
     let style_directives = StyleDirectiveRegistry::built_ins();
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
@@ -773,33 +908,21 @@ fn directory_graph_retains_diagnostics_from_later_independent_source_packages() 
     );
     let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
 
-    let errors = reports
+    let mut diagnosed_paths = reports
         .iter_severity(DiagnosticSeverity::Error)
-        .collect::<Vec<_>>();
-    assert!(
-        errors.len() >= 2,
-        "both diagnosed source packages should retain their errors"
-    );
-    let diagnosed_paths = errors
-        .iter()
-        .filter_map(|(report, view)| {
-            DiagnosticRenderContext::for_report(report)
+        .map(|(report, view)| {
+            let position = DiagnosticRenderContext::for_report(report)
                 .site_position(view.primary_site())
-                .map(|position| position.path)
+                .expect("package diagnostic should retain its source location");
+            assert_eq!(position.path, PathBuf::from("@package.moth"));
+            position
+                .host_path
+                .expect("package diagnostic should retain its physical source")
+                .to_path_buf()
         })
         .collect::<Vec<_>>();
-    assert!(
-        diagnosed_paths
-            .iter()
-            .any(|path| path.ends_with("packages/builder/test/first/@package.moth")),
-        "first package diagnostic should be retained: {diagnosed_paths:?}"
-    );
-    assert!(
-        diagnosed_paths
-            .iter()
-            .any(|path| path.ends_with("packages/builder/test/second/@package.moth")),
-        "later independent package should still compile: {diagnosed_paths:?}"
-    );
+    diagnosed_paths.sort_unstable();
+    assert_eq!(diagnosed_paths, expected_paths);
 }
 
 #[test]

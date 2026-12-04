@@ -16,7 +16,7 @@
 //! key schema and the application of folded values to project settings stay build-owned.
 
 use crate::builder_surface::config_schema::{ProjectFieldConfigPolicies, ProjectFieldConfigPolicy};
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstValueId, ConstValuePayload, ConstValueStore,
@@ -257,7 +257,7 @@ fn compile_prepared_config_source(
     let bound_headers = bind_module_headers(
         prepared,
         request.binding_packages,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &SourceProviderDependencySet::default(),
         None,
         &SourceDatabase::empty(),
@@ -403,8 +403,6 @@ fn project_config_field_dependencies(
         projected.push(FoldedConfigProjectFieldDependency {
             field_name: string_table.intern(&field.name),
             input_names,
-            type_identity: field.type_identity.clone(),
-            value: field.value.clone(),
             span: project.direct_field_spans.get(index).copied().flatten(),
         });
     }
@@ -598,7 +596,7 @@ fn project_authored_config_declarations(
                     continue;
                 };
                 if config_resolution.project_field_policy(&field.name)
-                    == ProjectFieldConfigPolicy::FixedOnly
+                    == Some(ProjectFieldConfigPolicy::FixedOnly)
                 {
                     let field_name = string_table.intern(&field.name);
                     return Err(PreparedFailure::capture_diagnosed(

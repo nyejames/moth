@@ -6,7 +6,7 @@
 //!      dependency edges break everything downstream.
 
 use super::*;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
@@ -592,7 +592,7 @@ fn prepare_and_bind_headers_result(
     mut prepared_outputs: Vec<FileFrontendPrepareOutput>,
     _span_builders: &mut [ExtendedSpanBuilder],
     external_package_registry: &ExternalPackageRegistry,
-    external_dependency_resolution_table: &ExternalImportResolutionTable,
+    external_imports: ExternalImportSourceResolutions<'_>,
     project_path_resolver: Option<&ProjectPathResolver>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
@@ -611,7 +611,7 @@ fn prepare_and_bind_headers_result(
     bind_module_headers(
         prepared,
         external_package_registry,
-        external_dependency_resolution_table,
+        external_imports,
         &crate::compiler_frontend::public_interface::SourceProviderDependencySet::default(),
         project_path_resolver,
         &crate::compiler_frontend::source::SourceDatabase::empty(),
@@ -637,7 +637,7 @@ pub(crate) fn parse_single_file_headers(source: &str) -> BoundModuleHeaders {
         vec![output],
         std::slice::from_mut(&mut span_builder),
         &ExternalPackageRegistry::new(),
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
@@ -664,7 +664,7 @@ fn parse_single_file_headers_with_warnings(
         vec![output],
         std::slice::from_mut(&mut span_builder),
         &ExternalPackageRegistry::new(),
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
@@ -692,7 +692,7 @@ pub(crate) fn parse_single_file_headers_with_table(
         vec![output],
         std::slice::from_mut(&mut span_builder),
         &ExternalPackageRegistry::new(),
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
@@ -791,7 +791,7 @@ fn parse_single_file_headers_with_options(
         vec![output],
         std::slice::from_mut(&mut span_builder),
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
@@ -953,7 +953,7 @@ fn capacity_references_extract_value_refs_without_treating_element_type_as_value
         vec![output],
         std::slice::from_mut(&mut span_builder),
         &ExternalPackageRegistry::new(),
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
@@ -1150,7 +1150,7 @@ pub(crate) fn parse_multi_file_headers(
         prepared_outputs,
         &mut span_builders,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
@@ -1261,7 +1261,7 @@ fn parse_multi_file_headers_with_path(
         prepared_outputs,
         &mut span_builders,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,

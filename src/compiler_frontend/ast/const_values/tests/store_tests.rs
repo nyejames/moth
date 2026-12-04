@@ -15,6 +15,9 @@ use crate::compiler_frontend::compiler_messages::{
     AstCapacityResource, CapacityResource, DiagnosticBag,
 };
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+use crate::compiler_frontend::folded_value::{
+    PublicConstTemplateKind, PublicConstTemplatePiece, PublicTemplateSlotKey,
+};
 use crate::compiler_frontend::paths::module_resources::{ModuleResourceTable, ResourceId};
 use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, StableResourceOriginId,
@@ -24,6 +27,9 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::source::{LocalSpan, SourceId};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::synthetic_interface_provenance::{
+    SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity,
+};
 use crate::compiler_tests::test_support::run_stack_budgeted_child;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 use std::path::Path;
@@ -101,6 +107,72 @@ fn plain_text_stays_on_the_fast_path() {
         store.payload(id),
         Some(ConstValuePayload::String(ConstStringValue::Text(_)))
     ));
+}
+
+#[test]
+fn folded_string_read_retains_coercion_provenance_and_excludes_open_guards() {
+    let member = |name| {
+        SyntheticInterfaceProvenance::single(SyntheticInterfaceMemberIdentity::new(
+            SyntheticInterfaceClass::ProjectContext,
+            "project",
+            name,
+        ))
+    };
+    let selected = member("selected");
+    let wrapper = member("wrapper");
+    let guard = member("open guard");
+    let mut strings = StringTable::new();
+    let text = strings.intern("selected text");
+    let mut store = ConstValueStore::default();
+    let mut insert = |payload, provenance, value_kind| {
+        store
+            .insert_value(
+                ConstValueMetadata {
+                    type_id: builtin_type_ids::STRING,
+                    value_mode: ValueMode::ImmutableOwned,
+                    span: None,
+                    const_record_state: ConstRecordState::RuntimeValue,
+                    contains_regular_division: false,
+                    synthetic_interface_provenance: provenance,
+                    value_kind,
+                },
+                payload,
+            )
+            .expect("test row belongs to the value graph")
+    };
+    let inner = insert(
+        ConstValuePayload::Template {
+            template: PublicConstTemplate {
+                kind: PublicConstTemplateKind::Wrapper,
+                pieces: vec![PublicConstTemplatePiece::SuppliedGuard {
+                    key: PublicTemplateSlotKey::Default,
+                    body: vec![PublicConstTemplatePiece::Provenance(guard.clone())],
+                }],
+                conditional_child_wrappers: Vec::new(),
+                folded_provenance: selected.clone(),
+            },
+            folded: Some(ConstStringValue::Text(text)),
+        },
+        guard.union(&selected),
+        ConstValueKind::TemplateWrapper,
+    );
+    let empty_wrap = insert(
+        ConstValuePayload::Coerced(inner),
+        SyntheticInterfaceProvenance::empty(),
+        ConstValueKind::Composite,
+    );
+    let wrapped = insert(
+        ConstValuePayload::Coerced(empty_wrap),
+        wrapper.clone(),
+        ConstValueKind::Composite,
+    );
+    assert_eq!(
+        store.folded_string_provenance(wrapped).unwrap().members(),
+        selected.union(&wrapper).members()
+    );
+    let unchanged = store.folded_string_provenance(empty_wrap).unwrap();
+    assert_eq!(unchanged.members(), selected.members());
+    assert!(matches!(unchanged, Cow::Borrowed(_)));
 }
 
 #[test]

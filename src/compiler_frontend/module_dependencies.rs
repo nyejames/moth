@@ -600,9 +600,7 @@ pub(in crate::compiler_frontend) fn resolve_module_dependencies(
     // Build the complete sorted declaration placeholder list from the topologically
     // ordered headers and append builtins.
     // WHY: declarations must be in sorted order so AST passes see dependencies before dependents.
-    module_symbols
-        .build_sorted_declarations(&sorted)
-        .map_err(PreparedFailure::from)?;
+    module_symbols.build_sorted_declarations(&sorted);
 
     add_frontend_counter(
         FrontendCounter::DependencyHeaderCount,

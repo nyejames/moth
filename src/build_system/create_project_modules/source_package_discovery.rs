@@ -38,8 +38,9 @@ pub(crate) struct SourcePackageBoundaryIndex {
 /// The Stage 0 owner of one independent [`SourceTreeIndex`] per selected source-package boundary.
 ///
 /// WHAT: stores one boundary index per registered source-backed package in deterministic
-/// package-prefix order. Each index owns its own stable package identity, dense `SourceId`s,
-/// `ModuleId`s and ownership tables; raw IDs never cross boundaries.
+/// package-prefix order. Each index holds a stable package identity, module and source
+/// descriptors, and ownership tables addressed by local `ModuleId` and `SourceRecordIndex`.
+/// The boundary's `SourceDatabase` assigns `SourceId`s when it registers those source rows.
 /// WHY: the build-system authority requires Core, Builder and dependency source packages to
 /// compile as separate graphs with their own source indexes. This owner is the single Stage 0
 /// home for those indexes, and the resolver's narrow package-root view is derived from it

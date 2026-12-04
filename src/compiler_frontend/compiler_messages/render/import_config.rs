@@ -634,8 +634,6 @@ pub(crate) fn invalid_path_message(path_kind: PathKind) -> &'static str {
     }
 }
 
-/// WHAT: renders the parser's invalid-path reason from its compact unit code.
-/// WHY: the path-kind helper owns the established wording for this family.
 pub(crate) fn render_invalid_path(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidPathView,
@@ -1001,8 +999,6 @@ pub(crate) fn dependency_namespace_used_as_value_message(
          Alternative: `@path content as {name}`",
     )
 }
-/// WHAT: renders a dependency namespace used as a value from its compact name fact.
-/// WHY: `dependency_namespace_used_as_value_message` interpolates the name throughout its text.
 pub(crate) fn render_dependency_namespace_used_as_value(
     _diagnostic: &DiagnosticView<'_>,
     facts: &DependencyNamespaceUsedAsValueView,
@@ -1081,8 +1077,6 @@ pub(crate) fn namespace_type_value_misuse_message(
         _ => format!("`{name}` cannot be used in this context."),
     }
 }
-/// WHAT: renders namespace type/value misuse from its name and usage-kind facts.
-/// WHY: `namespace_type_value_misuse_message` owns all six expected/found combinations.
 pub(crate) fn render_namespace_type_value_misuse(
     _diagnostic: &DiagnosticView<'_>,
     facts: &NamespaceTypeValueMisuseView,
@@ -1106,8 +1100,6 @@ pub(crate) fn nested_dependency_traversal_message() -> String {
     )
 }
 
-/// WHAT: renders the fixed nested dependency traversal message.
-/// WHY: its fixed message ignores the record-name fact that the typed row retains.
 pub(crate) fn render_nested_dependency_traversal(
     _diagnostic: &DiagnosticView<'_>,
     facts: &NestedDependencyTraversalView,
@@ -1175,8 +1167,6 @@ pub(crate) fn invalid_dependency_clause_message(
         }
     }
 }
-/// WHAT: renders an invalid dependency clause from its compact reason code.
-/// WHY: the row retains the clause kind; the message depends only on the reason.
 pub(crate) fn render_invalid_dependency_clause(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidDependencyClauseView,
@@ -1196,8 +1186,6 @@ pub(crate) fn missing_import_target_message(
     format!("Cannot resolve dependency '{}'.", context.render_path(path))
 }
 
-/// WHAT: renders a missing import target from its compact facts.
-/// WHY: the record stores the path, which is everything the message needs.
 pub(crate) fn render_missing_import_target(
     _diagnostic: &DiagnosticView<'_>,
     facts: &MissingImportTargetView,

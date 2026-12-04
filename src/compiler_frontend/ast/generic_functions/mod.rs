@@ -34,13 +34,14 @@ pub(crate) use instances::{
 #[cfg(test)]
 pub(crate) use materialisation::reuse_probe;
 pub(crate) use materialisation::{
-    ConstFunctionMaterialisationTarget, MaterialisedGenericAst, ModuleMaterialisationCapture,
-    ModuleMaterialisationContext, ModuleMaterialisationEnvironmentInput,
-    ModuleMaterialisationInput, ModuleMaterialisationPreparation,
-    ModuleMaterialisationPreparationBuilder, ModuleMaterialisationPreparedBuilder,
-    StableFunctionTarget, bootstrap_call_summary_from_signature,
-    materialise_imported_const_function, materialise_retained_const_function,
-    registered_type_projection, with_registered_type_projection,
+    ConstFunctionMaterialisationTarget, GenericMaterialisationPurpose, MaterialisedGenericAst,
+    MaterialisedGenericBody, ModuleMaterialisationCapture, ModuleMaterialisationContext,
+    ModuleMaterialisationEnvironmentInput, ModuleMaterialisationInput,
+    ModuleMaterialisationPreparation, ModuleMaterialisationPreparationBuilder,
+    ModuleMaterialisationPreparedBuilder, StableFunctionTarget,
+    bootstrap_call_summary_from_signature, materialise_imported_const_function,
+    materialise_retained_const_function, registered_type_projection,
+    with_registered_type_projection,
 };
 pub(crate) use receiver_method_instantiation::{
     GenericReceiverMethodInstantiationInput, GenericReceiverMethodReceiver,

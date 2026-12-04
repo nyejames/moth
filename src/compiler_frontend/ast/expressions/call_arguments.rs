@@ -39,7 +39,9 @@ use crate::compiler_frontend::ast::expressions::parse_expression::{
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources,
 };
-use crate::compiler_frontend::ast::field_access::reference_expression_from_declaration;
+use crate::compiler_frontend::ast::field_access::{
+    StoredInsertUse, reference_expression_from_declaration,
+};
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::set_forward_destinations;
 use crate::compiler_frontend::ast::module_ast::scope_context::{
     RouteParameterReference, ScopeDeclarationRef,
@@ -1040,11 +1042,11 @@ fn parse_call_arguments_inner(
                     Some(reference_expression_from_declaration(
                         declaration,
                         context,
-                        type_interner,
                         expression_builder,
                         const_values,
                         string_table,
                         Some(argument_source_span),
+                        StoredInsertUse::Ordinary,
                     )?)
                 }
                 None => {

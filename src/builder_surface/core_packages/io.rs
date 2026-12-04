@@ -282,7 +282,6 @@ fn register_io_console_function(
             js: Some(ExternalJsLowering::RuntimeFunction(
                 spec.js_helper.to_owned(),
             )),
-            wasm: None,
         },
     };
 
@@ -332,7 +331,6 @@ fn register_io_input_function(
             js: Some(ExternalJsLowering::RuntimeFunction(
                 spec.id.name().to_owned(),
             )),
-            wasm: None,
         },
     };
 

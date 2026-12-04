@@ -1708,6 +1708,27 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
 }
 
 #[test]
+fn direct_config_import_diagnostic_names_the_config_and_preserves_the_extensionless_alias() {
+    let mut string_table = StringTable::new();
+    let mut path_fork = PathInternerFork::empty();
+    let alias = path_fork
+        .try_intern_portable_path("input/config_alias", &mut string_table)
+        .expect("test path fits");
+    let compact = compact_bag_for_test(
+        DiagnosticBag::from(imports::direct_special_file_import(alias, None)),
+        None,
+    );
+    let view = compact.first().expect("direct config import diagnostic");
+    let context = DiagnosticRenderContext::new(&string_table).with_path_fork(&path_fork);
+
+    assert_eq!(view.descriptor().code, "MOTH-IMPORT-0008");
+    assert_eq!(
+        terse::format_terse_diagnostic_view(view, context),
+        "E|MOTH-IMPORT-0008|||Cannot depend directly on '@config.moth' via 'input/config_alias'. `@config.moth` is a build-only source and is not importable."
+    );
+}
+
+#[test]
 fn source_dependency_renderers_use_current_language_terminology() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();

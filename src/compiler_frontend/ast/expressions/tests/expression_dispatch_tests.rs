@@ -174,6 +174,7 @@ fn hash_in_expression_position_rejected() {
         const_values: &mut const_values,
         group_frames: &mut group_frames,
         route_argument_context: None,
+        template_head_item: false,
         mismatch_context: crate::compiler_frontend::compiler_messages::TypeMismatchContext::General,
         stop_at_adjacent_operand: false,
     };
@@ -245,6 +246,7 @@ fn hash_before_template_head_allowed() {
         const_values: &mut const_values,
         group_frames: &mut group_frames,
         route_argument_context: None,
+        template_head_item: false,
         mismatch_context: crate::compiler_frontend::compiler_messages::TypeMismatchContext::General,
         stop_at_adjacent_operand: false,
     };
@@ -306,6 +308,7 @@ fn negative_token_before_identifier_pushes_unary_negation_operator() {
         const_values: &mut const_values,
         group_frames: &mut group_frames,
         route_argument_context: None,
+        template_head_item: false,
         mismatch_context: crate::compiler_frontend::compiler_messages::TypeMismatchContext::General,
         stop_at_adjacent_operand: false,
     };

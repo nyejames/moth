@@ -28,7 +28,6 @@ use crate::compiler_frontend::ast::ast_nodes::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::DependencyClauseKind;
-use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
@@ -464,10 +463,7 @@ impl ModuleSymbols {
     /// WHY: declarations must be in the same topological order as the sorted headers so that
     /// all AST passes see dependencies before dependents. The order-independent maps were already
     /// built during `prepare_header_syntax`; only these ordered records require sorted input.
-    pub(crate) fn build_sorted_declarations(
-        &mut self,
-        sorted_headers: &[Header],
-    ) -> Result<(), DiagnosticDraft> {
+    pub(crate) fn build_sorted_declarations(&mut self, sorted_headers: &[Header]) {
         self.ordered_semantic_declarations.clear();
         self.compiler_owned_declarations.clear();
 
@@ -491,7 +487,6 @@ impl ModuleSymbols {
         // Append staged builtin declarations after all user-defined declarations.
         self.compiler_owned_declarations
             .append(&mut self.builtin_declarations);
-        Ok(())
     }
 }
 

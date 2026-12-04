@@ -5,7 +5,7 @@
 //! header-stage data shape needs direct coverage.
 
 use super::*;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalCoreTraitIdentity, CanonicalEvidenceIdentity,
     CanonicalTraitIdentity, CanonicalTypeIdentity,
@@ -284,7 +284,7 @@ fn namespace_dependency_default_rejects_keyword_shadow_name_variants() {
         let error = prepare_binding_environment(BindingEnvironmentInput {
             module_symbols: &module_symbols,
             external_package_registry: &registry,
-            external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+            external_imports: ExternalImportSourceResolutions::default(),
             source_provider_dependencies: &Default::default(),
             source_files: &SourceDatabase::empty(),
             string_table: &mut string_table,
@@ -331,7 +331,7 @@ fn namespace_dependency_alias_rejects_keyword_shadow_name_variants() {
         let error = prepare_binding_environment(BindingEnvironmentInput {
             module_symbols: &module_symbols,
             external_package_registry: &registry,
-            external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+            external_imports: ExternalImportSourceResolutions::default(),
             source_provider_dependencies: &Default::default(),
             source_files: &SourceDatabase::empty(),
             string_table: &mut string_table,
@@ -402,7 +402,7 @@ fn namespace_dependency_alias_collision_retains_exact_alias_span() {
     let error = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -457,7 +457,7 @@ fn explicit_moth_extension_diagnostic_retains_dependency_path_span() {
     let error = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &module_symbols,
         external_package_registry: &ExternalPackageRegistry::new(),
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -520,7 +520,7 @@ fn selected_dependency_unaliased_name_rejects_keyword_shadow_variants() {
         let error = prepare_binding_environment(BindingEnvironmentInput {
             module_symbols: &module_symbols,
             external_package_registry: &registry,
-            external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+            external_imports: ExternalImportSourceResolutions::default(),
             source_provider_dependencies: &Default::default(),
             source_files: &SourceDatabase::empty(),
             string_table: &mut string_table,
@@ -581,7 +581,7 @@ fn selected_dependency_alias_rejects_keyword_shadow_name_variants() {
         let error = prepare_binding_environment(BindingEnvironmentInput {
             module_symbols: &module_symbols,
             external_package_registry: &registry,
-            external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+            external_imports: ExternalImportSourceResolutions::default(),
             source_provider_dependencies: &Default::default(),
             source_files: &SourceDatabase::empty(),
             string_table: &mut string_table,
@@ -643,7 +643,7 @@ fn source_selection_binding_rejects_keyword_shadow_names_before_source_validatio
         let error = prepare_binding_environment(BindingEnvironmentInput {
             module_symbols: &module_symbols,
             external_package_registry: &ExternalPackageRegistry::new(),
-            external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+            external_imports: ExternalImportSourceResolutions::default(),
             source_provider_dependencies: &Default::default(),
             source_files: &SourceDatabase::empty(),
             path_fork: &mut path_fork,
@@ -810,7 +810,7 @@ fn binding_counters_separate_namespace_clauses_from_selected_names() {
     prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -915,11 +915,11 @@ fn external_nested_namespace_tree_builds_correctly() {
         .file_dependency_clauses_by_source
         .insert(source_file, vec![dependency]);
 
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let environment = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -1129,13 +1129,13 @@ fn source_receiver_methods_remain_absent_from_namespace_records() {
     module_symbols.receiver_method_paths.insert(method_path);
 
     let registry = ExternalPackageRegistry::new();
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let source_provider_dependencies = Default::default();
     let builder = BindingEnvironmentBuilder {
         path_fork: &mut path_fork,
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &source_provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -1376,12 +1376,12 @@ fn module_root_namespace_uses_prepared_root_file_identity() {
         });
 
     let registry = ExternalPackageRegistry::new();
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let source_provider_dependencies = Default::default();
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &source_provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -1431,7 +1431,7 @@ fn prelude_symbol_visibility_has_no_authored_span() {
     let environment = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -1518,7 +1518,7 @@ fn explicit_external_symbol_binding_retains_authored_span() {
     let environment = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -1576,7 +1576,7 @@ fn prelude_namespace_alias_injects_unshadowed_record() {
     let environment = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -1641,7 +1641,7 @@ fn prelude_namespace_alias_collides_with_same_file_declaration() {
     let result = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -1710,7 +1710,7 @@ fn prelude_namespace_alias_coexists_with_explicit_dependency_of_same_target() {
     let environment = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -1778,12 +1778,12 @@ fn nested_module_root_depends_on_child_facade_resolves_child_root() {
         });
 
     let registry = ExternalPackageRegistry::new();
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let source_provider_dependencies = Default::default();
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &source_provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -1868,7 +1868,7 @@ fn provider_semantics_bind_once_across_many_shells() {
     let environment = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &ExternalPackageRegistry::new(),
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -2140,7 +2140,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
     let failure = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &ExternalPackageRegistry::new(),
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -2445,7 +2445,7 @@ fn bind_environment(
     prepare_binding_environment(BindingEnvironmentInput {
         module_symbols,
         external_package_registry: &ExternalPackageRegistry::new(),
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table,
@@ -2477,7 +2477,7 @@ fn provider_selection_public_namespace_member_joins_declaration_surface() {
     }])
     .expect("provider shell should resolve");
     let registry = ExternalPackageRegistry::new();
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let module_symbols = ModuleSymbols::empty();
     let expected_local_path = path_fork
         .try_intern_child(root_file, export_name)
@@ -2485,7 +2485,7 @@ fn provider_selection_public_namespace_member_joins_declaration_surface() {
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &provider_dependencies,
         source_files: &SourceDatabase::empty(),
         path_fork: &mut path_fork,
@@ -2553,12 +2553,12 @@ fn provider_selection_namespace_prefers_source_name_over_facade_alias() {
     }])
     .expect("provider shell should resolve");
     let registry = ExternalPackageRegistry::new();
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let module_symbols = ModuleSymbols::empty();
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -2621,12 +2621,12 @@ fn provider_selection_public_namespace_member_joins_binding_surface() {
         interface: &provider,
     }])
     .expect("provider shell should resolve");
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let module_symbols = ModuleSymbols::empty();
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -2686,12 +2686,12 @@ fn provider_selection_namespace_binding_prefers_source_name_over_facade_alias() 
         interface: &provider,
     }])
     .expect("provider shell should resolve");
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let module_symbols = ModuleSymbols::empty();
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -2742,12 +2742,12 @@ fn provider_selection_public_namespace_member_rejects_missing_shell() {
     let shell = DependencyShellId::new(SourceId::from_index(0), 7);
     let provider_dependencies = SourceProviderDependencySet::default();
     let registry = ExternalPackageRegistry::new();
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let module_symbols = ModuleSymbols::empty();
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -2807,12 +2807,12 @@ fn provider_selection_public_namespace_member_rejects_missing_member() {
     }])
     .expect("provider shell should resolve");
     let registry = ExternalPackageRegistry::new();
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let module_symbols = ModuleSymbols::empty();
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -3772,7 +3772,7 @@ fn retained_local_source_edge_must_reference_prepared_compiler_slot() {
     let failure = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &ExternalPackageRegistry::new(),
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -3846,7 +3846,7 @@ fn retained_local_source_edge_rejects_wrong_valid_in_module_identity() {
     let failure = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &ExternalPackageRegistry::new(),
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &source_files,
         string_table: &mut string_table,

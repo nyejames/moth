@@ -647,7 +647,8 @@ fn validate_named_only_slots_in_node(
         | TemplateIrNodeKind::AggregateOutput
         | TemplateIrNodeKind::RuntimeSlotSite { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. }
-        | TemplateIrNodeKind::RetainedNumericIntake(_) => {}
+        | TemplateIrNodeKind::RetainedNumericIntake(_)
+        | TemplateIrNodeKind::Provenance(_) => {}
     }
 
     Ok(())

@@ -349,7 +349,7 @@ impl BoundaryAccumulator {
         }
         for warning in warnings {
             if warning.committed {
-                warning_accumulator.append_prepared_inner(warning.batch, warning.source);
+                warning_accumulator.append_prepared(warning.batch, warning.source);
             }
         }
         for (identity, source_database) in identity_domains {
@@ -385,14 +385,6 @@ impl BoundaryAccumulator {
     }
     /// Append one batch prepared at its owning stage.
     pub(crate) fn append_prepared(
-        &mut self,
-        batch: PreparedDiagnosticBatch,
-        source: Option<(Arc<SourceDatabase>, Option<StablePackageIdentity>)>,
-    ) {
-        self.append_prepared_inner(batch, source);
-    }
-
-    fn append_prepared_inner(
         &mut self,
         batch: PreparedDiagnosticBatch,
         source: Option<(Arc<SourceDatabase>, Option<StablePackageIdentity>)>,

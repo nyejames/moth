@@ -19,7 +19,7 @@ use crate::backends::wasm::lir::types::{
     WasmLirSignature, WasmLocalRole, WasmStaticDataId,
 };
 use crate::backends::wasm::request::{
-    WasmBackendRequest, WasmCfgLoweringStrategy, WasmDebugFlags, WasmEmitOptions, WasmExportPolicy,
+    WasmBackendRequest, WasmCfgLoweringStrategy, WasmEmitOptions, WasmExportPolicy,
     WasmHelperExportPolicy, WasmTargetFeatures,
 };
 use crate::backends::wasm::runtime::memory::{WasmMemoryPlan, WasmScalarStorageKind};
@@ -327,6 +327,22 @@ fn emits_requested_helper_exports_and_valid_section_order() {
     assert_order(&order, "global", "export");
     assert_order(&order, "export", "code");
     assert_order(&order, "code", "data");
+}
+
+#[test]
+fn name_section_is_emitted_only_when_requested() {
+    let module = build_manual_lir_module();
+    let mut request = request_with_helper_exports();
+    request.emit_options.validate_emitted_module = true;
+    for enabled in [false, true] {
+        request.emit_options.emit_name_section = enabled;
+        let result = emit_lir_to_wasm_module(&module, &request).expect("emission should succeed");
+        let names = wasmparser::Parser::new(0)
+            .parse_all(&result.wasm_bytes)
+            .filter(|payload| matches!(payload, Ok(wasmparser::Payload::CustomSection(section)) if section.name() == "name"))
+            .count();
+        assert_eq!(names, usize::from(enabled));
+    }
 }
 
 #[test]
@@ -2505,7 +2521,7 @@ fn rejects_unsupported_cfg_lowering_strategy() {
 }
 
 #[test]
-fn debug_output_reports_aligned_static_offsets() {
+fn static_data_plan_aligns_all_offsets() {
     let mut module = build_manual_lir_module();
     module.static_data.push(WasmStaticData {
         id: WasmStaticDataId(1),
@@ -2516,25 +2532,15 @@ fn debug_output_reports_aligned_static_offsets() {
 
     let mut request = WasmBackendRequest::default();
     request.emit_options.validate_emitted_module = false;
-    let emit_result = emit_lir_to_wasm_module(&module, &request).expect("emit should succeed");
-    let text = emit_result.debug_outputs.data_layout_text;
-
-    let mut offsets = Vec::new();
-    for line in text.lines() {
-        if let Some(position) = line.find("offset=") {
-            let rest = &line[position + "offset=".len()..];
-            let digits = rest
-                .chars()
-                .take_while(|ch| ch.is_ascii_digit())
-                .collect::<String>();
-            if let Ok(offset) = digits.parse::<u32>() {
-                offsets.push(offset);
-            }
-        }
+    let plan = build_emit_plan(&module, &request).expect("planning should succeed");
+    assert_eq!(module.static_data.len(), 2);
+    for id in [WasmStaticDataId(0), WasmStaticDataId(1)] {
+        let offset = plan
+            .data_offsets
+            .get(&id)
+            .expect("static segment must be planned");
+        assert_eq!(offset % 8, 0);
     }
-
-    assert!(!offsets.is_empty());
-    assert!(offsets.into_iter().all(|offset| offset % 8 == 0));
 }
 
 fn validate_wasm(bytes: &[u8]) {
@@ -2613,13 +2619,6 @@ fn request_with_helper_exports() -> WasmBackendRequest {
             validate_emitted_module: false,
             emit_name_section: false,
             cfg_lowering_strategy: WasmCfgLoweringStrategy::DispatcherLoop,
-        },
-        debug_flags: WasmDebugFlags {
-            show_wasm_data_layout: true,
-            show_wasm_indices: true,
-            show_wasm_sections: true,
-            show_wasm_validation: true,
-            ..Default::default()
         },
         external_package_registry: Default::default(),
         structural_string_urls: None,
@@ -2719,7 +2718,7 @@ fn build_manual_lir_module() -> WasmLirModule {
                     dst: WasmLirLocalId(10),
                     src: WasmLirLocalId(0),
                 },
-                WasmLirStmt::Move {
+                WasmLirStmt::Copy {
                     dst: WasmLirLocalId(11),
                     src: WasmLirLocalId(10),
                 },

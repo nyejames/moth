@@ -1,13 +1,16 @@
 //! Dev server entry point and module map.
 //!
-//! WHAT: exposes the public `run_dev_server` entry point plus the small CLI option contract.
-//! WHY: the real implementation is split by runtime concern so hot reload behavior stays
-//! inspectable: `server` owns startup, `build_loop` owns rebuild scheduling, `watch` owns
-//! filesystem change detection, `http` owns request routing and bounded same-origin runtime
-//! reports, `sse` owns reload streams and `error_page` owns shared failure presentation.
-//! `dev_client` installs hot reload and page-local outcome hooks before application scripts.
-//! Runtime report deduplication lives in `state` separately from global build success:
-//! a failed startup never makes other pages receive a build-failure response.
+//! WHAT: exposes `run_dev_server` and the CLI option contract. `server` owns startup,
+//! `build_loop` owns builds and publication, `watch` owns change detection, `static_files` owns
+//! request-path and artifact routing, and `http` owns responses and bounded runtime-report
+//! validation and deduplication. `state` stores the report ledger and published state. `sse`
+//! announces generations, `error_page` renders failures and `dev_client` installs page hooks.
+//!
+//! A fresh worker builds and writes without the host-state lock. After success the host captures
+//! artifact bytes outside the lock and publishes the snapshot with its metadata under one lock.
+//! HTTP captures response data under the lock and sends after releasing it. SSE announces the
+//! latest published attempt. See build-system-design.md's Development entry-error
+//! reports and compiler-data-layout-design.md's Tooling host isolation for the contracts.
 
 mod build_loop;
 mod dev_client;

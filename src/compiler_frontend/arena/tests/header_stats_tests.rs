@@ -1,6 +1,6 @@
 //! Unit tests for `HeaderStats` aggregation.
 
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::SourceTokenOwner;
 use crate::compiler_frontend::headers::parse_file_headers::parse_file_headers_tests::parse_single_file_headers;
@@ -131,7 +131,7 @@ fn multi_file_declarations_are_aggregated() {
     let headers = bind_module_headers(
         prepared_syntax,
         &ExternalPackageRegistry::new(),
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &crate::compiler_frontend::public_interface::SourceProviderDependencySet::default(),
         None,
         &source_files,

@@ -28,7 +28,7 @@ fn injection_precedes_page_scripts_including_authored_marker_pages() {
         "<html><body><h1>Hello</h1></body></html>",
         "<html><head><!-- moth-dev-client --><script>bootstrap()</script></head><body>Hello</body></html>",
     ] {
-        let injected = inject_dev_client(html, "/", 7, "docs/index.html");
+        let injected = inject_dev_client(html, "/", 7, Some("docs/index.html"));
         assert_eq!(injected.matches("new EventSource(").count(), 1);
         let hook = injected
             .find("globalThis.__moth_record_entry_failure")

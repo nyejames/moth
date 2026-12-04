@@ -240,7 +240,6 @@ fn reset_project_config_state(config: &mut Config) {
     config.license = None;
     config.config_resolution_records.clear();
     config.project_field_config_dependencies.clear();
-    config.extra_project_fields.clear();
     config.setting_spans.clear();
     config.output_roots = OutputRootSettings::default();
     config.builder_settings = BuilderSettings::default();

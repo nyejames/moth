@@ -10,6 +10,9 @@ use crate::compiler_frontend::ast::const_values::store::{
 use crate::compiler_frontend::ast::templates::template_folding::{
     TemplateOutputMeter, TemplateWorkBudget,
 };
+use crate::compiler_frontend::synthetic_interface_provenance::{
+    SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity,
+};
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -114,6 +117,54 @@ fn retained_pieces(state: &FoldOutputState) -> usize {
 }
 
 #[test]
+fn bounded_provenance_checks_heap_bytes_before_retaining_facts() {
+    let provenance = SyntheticInterfaceProvenance::single(SyntheticInterfaceMemberIdentity::new(
+        SyntheticInterfaceClass::ProjectContext,
+        "project",
+        "displayName",
+    ));
+    let bytes = provenance.cloned_allocation_bytes();
+
+    let mut output = output_state(bytes, 0);
+    output.record_selected_provenance(&provenance).unwrap();
+    output.record_selected_provenance(&provenance).unwrap();
+    assert_eq!(output.provenance, provenance);
+    assert_eq!(retained_bytes(&output), bytes);
+
+    // A positioned projection must fit both allocations before changing the semantic result.
+    let mut projection = projected_output_state(2 * bytes - 1, 1);
+    assert!(matches!(
+        projection.record_selected_provenance(&provenance),
+        Err(TemplateError::Budget(_))
+    ));
+    assert!(projection.provenance.is_empty());
+    assert!(projection.projection_pieces.as_ref().unwrap().is_empty());
+}
+
+#[test]
+fn nested_fold_checks_the_parent_provenance_copy_before_merging() {
+    let provenance = SyntheticInterfaceProvenance::single(SyntheticInterfaceMemberIdentity::new(
+        SyntheticInterfaceClass::ProjectContext,
+        "project",
+        "displayName",
+    ));
+    let bytes = provenance.cloned_allocation_bytes();
+    let shared = limits(2 * bytes - 1, 0);
+    let mut child = output_state_from(shared.clone());
+    child
+        .record_selected_provenance(&provenance)
+        .expect("the child can retain its selected dependency");
+
+    let mut parent = output_state_from(shared);
+    assert!(matches!(
+        parent.merge_provenance(&child.provenance),
+        Err(TemplateError::Budget(_))
+    ));
+    assert_eq!(child.provenance, provenance);
+    assert!(parent.provenance.is_empty());
+}
+
+#[test]
 fn bounded_output_rejects_growth_before_appending_past_the_limit() {
     let mut state = output_state(4, 1);
     state
@@ -166,17 +217,20 @@ fn originated_slots_charge_pieces_but_received_slots_do_not() {
 
     let mut origin = projected_output_state(16, 1);
     origin
-        .append_slot(occurrence)
+        .append_slot(occurrence, false)
         .expect("the first slot fits the piece ceiling");
     assert_eq!(retained_pieces(&origin), 1);
     assert!(
-        origin.append_slot(occurrence).is_err(),
+        origin.append_slot(occurrence, false).is_err(),
         "an originated slot must pay the piece ceiling"
     );
 
     let mut receiver = projected_output_state(16, 1);
     receiver
-        .append_pieces(Some(&[FoldedConstTemplatePiece::Slot(occurrence)]))
+        .append_pieces(Some(&[FoldedConstTemplatePiece::Slot {
+            occurrence,
+            selected_default: false,
+        }]))
         .expect("a received slot is already charged by its producer");
     assert_eq!(retained_pieces(&receiver), 0);
     assert_eq!(

@@ -1,7 +1,8 @@
 //! Statement and terminator instructions for Wasm LIR.
 //!
 //! The instruction set keeps target-local computation facts explicit for validation and binary
-//! emission. Unsupported semantic families remain gated before HIR lowering.
+//! emission. Unsupported semantic families are rejected by target-contract and shape validation
+//! before Wasm HIR-to-LIR lowering.
 
 use crate::backends::wasm::lir::types::{
     WasmAbiType, WasmImportId, WasmLirBlockId, WasmLirFunctionId, WasmLirLocalId, WasmStaticDataId,
@@ -277,12 +278,8 @@ pub(crate) enum WasmLirStmt {
         dst: WasmLirLocalId,
         value: u32,
     },
-    /// Explicit copy/move separation keeps ownership-optimization intent visible.
+    /// Transfer a value between Wasm locals.
     Copy {
-        dst: WasmLirLocalId,
-        src: WasmLirLocalId,
-    },
-    Move {
         dst: WasmLirLocalId,
         src: WasmLirLocalId,
     },
@@ -342,6 +339,7 @@ pub(crate) enum WasmLirStmt {
     RetainHandle {
         value: WasmLirLocalId,
     },
+    // IntEq/IntNe compare non-numeric carriers; numeric and `Byte` values use `ScalarCompare`.
     IntEq {
         dst: WasmLirLocalId,
         lhs: WasmLirLocalId,
@@ -469,6 +467,8 @@ pub(crate) enum WasmLirStmt {
         lhs: WasmLirLocalId,
         rhs: WasmLirLocalId,
     },
+    // Ordered* integer opcodes are signed (valid for `Char`); numeric and `Byte` use
+    // `ScalarCompare` to preserve semantic width and signedness.
     OrderedLt {
         dst: WasmLirLocalId,
         lhs: WasmLirLocalId,

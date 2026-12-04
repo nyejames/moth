@@ -20,7 +20,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::expressions::expression_types::{
     ConstRecordState, FallibleExpressionHandling, FallibleHandling,
 };
-use crate::compiler_frontend::ast::expressions::failure_classification::AstBuiltinFailureSummaries;
+use crate::compiler_frontend::ast::expressions::failure_classification::selected_function_failure_facts;
 use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::definitions::{
@@ -434,14 +434,9 @@ pub(crate) fn build_ast_with_choices(
         .expect("completed fixture expression store");
     // HIR projects the same function failure facts production finalization retains.
     let template_ir_store = crate::compiler_frontend::ast::templates::tir::TemplateIrStore::new();
-    let function_failure_facts = AstBuiltinFailureSummaries::compute(
-        &[&nodes],
-        &template_ir_store,
-        &const_values,
-        &expressions,
-    )
-    .expect("fixture failure facts")
-    .into_function_facts();
+    let function_failure_facts =
+        selected_function_failure_facts(&nodes, &template_ir_store, &const_values, &expressions)
+            .expect("fixture failure facts");
 
     Ast {
         synthesizes_entry_start: true,

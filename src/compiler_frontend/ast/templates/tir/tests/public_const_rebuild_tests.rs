@@ -84,6 +84,7 @@ fn public_slot_default_with_provenance(
             skip_parent_child_wrappers: false,
         })],
         conditional_child_wrappers: Vec::new(),
+        folded_provenance: Default::default(),
     }
 }
 
@@ -309,6 +310,7 @@ fn rebuilt_supplied_guard_resolves_on_application() {
             PublicConstTemplatePiece::Text(OwnedFoldedString::Text("after".to_owned())),
         ],
         conditional_child_wrappers: Vec::new(),
+        folded_provenance: Default::default(),
     };
     let value = const_values
         .insert_resolved(
@@ -754,20 +756,22 @@ fn projected_guard_body_expression_provenance_reaches_projection() {
     .expect("the guard-only wrapper should project publicly");
     assert_eq!(
         projected.provenance.members(),
-        &[member],
+        std::slice::from_ref(&member),
         "an expression used only inside an unresolved guard body must still contribute its \
          synthetic-interface provenance to the projection"
     );
     let public = projected
         .public
         .expect("the wrapper should publish a public projection");
+    assert!(public.folded_provenance.is_empty());
     assert_eq!(
         public.pieces,
         vec![PublicConstTemplatePiece::SuppliedGuard {
             key: PublicTemplateSlotKey::Named("flag".to_owned()),
-            body: vec![PublicConstTemplatePiece::Text(OwnedFoldedString::Text(
-                "guarded".to_owned()
-            ))],
+            body: vec![
+                PublicConstTemplatePiece::Provenance(SyntheticInterfaceProvenance::single(member)),
+                PublicConstTemplatePiece::Text(OwnedFoldedString::Text("guarded".to_owned())),
+            ],
         }],
         "the guard keeps its key and its folded expression body"
     );

@@ -1,5 +1,4 @@
 //! Generated sidecar environment construction, emission and evidence installation.
-use super::super::MaterialisedGenericAst;
 use super::super::{GenericFunctionInstantiationRequest, GenericFunctionTemplate};
 use super::artefact_emit::ModuleMaterialisationContext;
 use super::nominal_blueprints::intern_generated_canonical_type;
@@ -8,7 +7,7 @@ use super::stable_types::{
     GeneratedValueMaterialisationServices, MaterialisationNominalSource,
     const_store_error_into_prepared_failure,
 };
-use crate::compiler_frontend::ast::AstBuildResult;
+use super::{GenericMaterialisationPurpose, MaterialisedGenericAst, MaterialisedGenericBody};
 use crate::compiler_frontend::ast::AstImportedFunctionContract;
 use crate::compiler_frontend::ast::generic_bounds::{BoundEvidenceSelection, evidence_for_type};
 use crate::compiler_frontend::ast::module_ast::build_context::AstPhaseContext;
@@ -66,8 +65,6 @@ use rustc_hash::FxHashSet;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-type MaterialisedSidecarOutcome = (AstBuildResult, PathId);
-
 impl ModuleMaterialisationCapture {
     pub(crate) fn generic_function_templates(&self) -> &FxHashMap<PathId, GenericFunctionTemplate> {
         &self.generic_function_templates_by_path
@@ -106,6 +103,7 @@ impl ModuleMaterialisationCapture {
 }
 
 impl ModuleMaterialisationPreparation {
+    #[cfg(test)]
     #[cfg_attr(
         feature = "timers",
         allow(
@@ -123,6 +121,35 @@ impl ModuleMaterialisationPreparation {
         provider_materialisations: &ProviderMaterialisationRegistry,
         #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
     ) -> Result<MaterialisedGenericAst, PreparedFailure> {
+        self.materialise_ast_for(
+            identity,
+            requester_context,
+            requester_call_span,
+            string_table,
+            path_fork,
+            provider_materialisations,
+            GenericMaterialisationPurpose::Executable,
+            #[cfg(feature = "timers")]
+            timing_context,
+        )
+        .map(MaterialisedGenericBody::into_executable)
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "A concrete request carries its rule purpose alongside requester identity and materialisation services."
+    )]
+    pub(crate) fn materialise_ast_for(
+        &self,
+        identity: &GeneratedFunctionIdentity,
+        requester_context: &ModuleMaterialisationPreparation,
+        requester_call_span: Option<SourceSpan>,
+        string_table: &mut StringTable,
+        path_fork: &mut PathInternerFork,
+        provider_materialisations: &ProviderMaterialisationRegistry,
+        purpose: GenericMaterialisationPurpose,
+        #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
+    ) -> Result<MaterialisedGenericBody, PreparedFailure> {
         let (declaring_context, template_index) = self
             .declaring_context_for_identity(identity.declaration())
             .ok_or_else(|| {
@@ -131,7 +158,7 @@ impl ModuleMaterialisationPreparation {
                     "Generated request has no retained declaring-module generic template",
                 ))
             })?;
-        declaring_context.materialise_ast_at(
+        declaring_context.materialise_ast_at_for(
             template_index,
             super::ModuleMaterialisationInput {
                 identity,
@@ -146,6 +173,7 @@ impl ModuleMaterialisationPreparation {
                 #[cfg(feature = "timers")]
                 timing_context,
             },
+            purpose,
         )
     }
 }
@@ -171,7 +199,8 @@ pub(super) fn emit_materialised_sidecar<PrimarySource>(
     primary_source: &PrimarySource,
     path_fork: &mut crate::compiler_frontend::symbols::path_interner::PathInternerFork,
     string_table: &mut StringTable,
-) -> Result<MaterialisedSidecarOutcome, PreparedFailure>
+    purpose: GenericMaterialisationPurpose,
+) -> Result<MaterialisedGenericBody, PreparedFailure>
 where
     PrimarySource: MaterialisationNominalSource,
 {
@@ -261,6 +290,10 @@ where
         .and_then(|body| body.frozen_identity_handle())
         .cloned();
 
+    let source_owner = body_owner
+        .clone()
+        .unwrap_or_else(|| declaring_context.frozen_identity_handle());
+
     let request = GenericFunctionInstantiationRequest::generated(
         identity.declaration(),
         function_path,
@@ -298,31 +331,57 @@ where
         .emit_generated_request(request, string_table)?
     };
 
-    let mut build_result = {
+    let mut body = {
         crate::timing_scope_attributed!(
             timing_guard_generated_ast_finalise,
             crate::timing::TimingMetric::FrontendGeneratedAstFinalise,
             timing_context
         );
-        AstFinalizer::new(phase_context, environment, path_fork)
-            .finalize(
-                emitted,
-                &[],
-                MaterialisationContextRetention::ForDeferredRequests,
-                string_table,
-            )
-            .map_err(|mut failure| {
-                if let (Some(owner), PreparedFailure::Diagnosed(batch)) =
-                    (&body_owner, &mut failure)
-                {
-                    batch.attach_frozen_identity_handle_if_missing(owner.clone());
-                }
-                failure
-            })?
+        let finalizer = AstFinalizer::new(phase_context, environment, path_fork);
+        match purpose {
+            GenericMaterialisationPurpose::Executable => finalizer
+                .finalize(
+                    emitted,
+                    &[],
+                    MaterialisationContextRetention::ForDeferredRequests,
+                    string_table,
+                )
+                .map(|build_result| {
+                    MaterialisedGenericBody::Executable(MaterialisedGenericAst {
+                        build_result,
+                        instance_path,
+                        source_owner,
+                    })
+                }),
+            GenericMaterialisationPurpose::FailureValidation => finalizer
+                .finalize_for_failure_validation(emitted, string_table)
+                .map(
+                    |(validation, requester)| MaterialisedGenericBody::FailureValidation {
+                        validation,
+                        requester: requester.map(Box::new),
+                        source_owner,
+                        instance_path,
+                    },
+                ),
+        }
+        .map_err(|mut failure| {
+            if let (Some(owner), PreparedFailure::Diagnosed(batch)) = (&body_owner, &mut failure) {
+                batch.attach_frozen_identity_handle_if_missing(owner.clone());
+            }
+            failure
+        })?
+    };
+    let materialisation_context = match &mut body {
+        MaterialisedGenericBody::Executable(ast) => {
+            ast.build_result.materialisation_context.as_mut()
+        }
+        MaterialisedGenericBody::FailureValidation { requester, .. } => {
+            requester.as_deref_mut().map(|capture| &mut capture.builder)
+        }
     };
     // The declaring source owns authored field provenance. Imported or synthetic requester
     // blueprints omit those spans, so donor-first merging keeps source ranges stable.
-    if let Some(context) = &mut build_result.materialisation_context {
+    if let Some(context) = materialisation_context {
         context
             .inherit_stable_context(declaring_context)
             .map_err(PreparedFailure::from)?;
@@ -335,7 +394,7 @@ where
         context.inherit_requester_declaring_contexts(requester_context);
     }
 
-    Ok((build_result, instance_path))
+    Ok(body)
 }
 
 /// One evidence row a generated request still has to install.

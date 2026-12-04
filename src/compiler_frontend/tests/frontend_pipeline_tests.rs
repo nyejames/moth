@@ -14,7 +14,7 @@
 //! to `public_interface/tests/`, `module_compilation/generated/tests/` and the build-system suites
 //! that run the real `HirFunctionOriginLookup`.
 
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 use crate::compiler_frontend::ast::Ast;
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
@@ -516,7 +516,7 @@ impl FrontendProject {
         bind_module_headers(
             prepared_syntax,
             self.frontend.external_package_registry.as_ref(),
-            &ExternalImportResolutionTable::default(),
+            ExternalImportSourceResolutions::default(),
             &crate::compiler_frontend::public_interface::SourceProviderDependencySet::default(),
             self.frontend.project_path_resolver.as_ref(),
             self.frontend.source_files.as_ref(),

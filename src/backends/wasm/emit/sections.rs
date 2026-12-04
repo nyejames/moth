@@ -1,6 +1,5 @@
 //! Section planning and deterministic index assignment for Wasm emission.
 
-use crate::backends::wasm::lir::function::WasmLirFunction;
 use crate::backends::wasm::lir::instructions::WasmLirStmt;
 use crate::backends::wasm::lir::linkage::WasmImportKind;
 use crate::backends::wasm::lir::module::WasmLirModule;
@@ -13,7 +12,6 @@ use crate::backends::wasm::runtime::strings::WasmRuntimeHelper;
 use crate::compiler_frontend::compiler_messages::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::numeric_operators::NumericOperator;
 use rustc_hash::FxHashMap;
-use std::fmt::Write as _;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum DefinedFunctionKey {
@@ -45,7 +43,6 @@ pub(crate) struct WasmEmitPlan {
     pub data_lengths: FxHashMap<WasmStaticDataId, u32>,
     /// Ryu power-table segment offset and byte length when binary-float formatting is used.
     pub float_format_tables_offset: Option<u32>,
-    pub float_format_tables_len: Option<u32>,
     pub float_format_tables: Option<Vec<u8>>,
     /// Initial memory size adjusted so every emitted active data segment is in bounds.
     pub initial_memory_pages: u32,
@@ -140,7 +137,6 @@ pub(crate) fn build_emit_plan(
         data_lengths,
         float_format_tables_offset,
         float_format_tables,
-        float_format_tables_len,
         heap_base,
     } = plan_static_data_layout(module, float_format_needed)?;
     let heap_top_global_index = memory_helpers_needed.then_some(0);
@@ -170,7 +166,6 @@ pub(crate) fn build_emit_plan(
         data_offsets,
         data_lengths,
         float_format_tables_offset,
-        float_format_tables_len,
         float_format_tables,
         initial_memory_pages,
         heap_base,
@@ -333,120 +328,6 @@ pub(crate) fn helper_name(helper: WasmRuntimeHelper) -> &'static str {
     }
 }
 
-pub(crate) fn plan_sections_text(module: &WasmLirModule, plan: &WasmEmitPlan) -> String {
-    let mut out = String::new();
-    let _ = writeln!(out, "Wasm section plan");
-    let _ = writeln!(out, "  type: {}", plan.type_entries.len());
-    let _ = writeln!(out, "  import: {}", module.imports.len());
-    let _ = writeln!(out, "  function: {}", plan.defined_function_order.len());
-    let _ = writeln!(out, "  memory: 1");
-    let _ = writeln!(
-        out,
-        "  global: {}",
-        usize::from(plan.heap_top_global_index.is_some())
-    );
-    // Includes only LIR-declared exports. Helper exports are controlled by request policy.
-    let _ = writeln!(out, "  export: {}", module.exports.len());
-    let _ = writeln!(out, "  code: {}", plan.defined_function_order.len());
-    let emitted_data_count =
-        module.static_data.len() + usize::from(plan.float_format_tables_offset.is_some());
-    let _ = writeln!(out, "  data: {emitted_data_count}");
-    out
-}
-
-pub(crate) fn plan_indices_text(
-    module: &WasmLirModule,
-    plan: &WasmEmitPlan,
-    lir_functions: &[&WasmLirFunction],
-) -> String {
-    let mut out = String::new();
-    let _ = writeln!(out, "Wasm index maps");
-
-    let mut signatures = plan
-        .type_index_by_signature
-        .iter()
-        .map(|(signature, index)| (*index, signature))
-        .collect::<Vec<_>>();
-    signatures.sort_by_key(|(index, _)| *index);
-    for (index, signature) in signatures {
-        let _ = writeln!(
-            out,
-            "  type[{index}] params={:?} results={:?}",
-            signature.params, signature.results
-        );
-    }
-
-    let mut imports = module.imports.iter().collect::<Vec<_>>();
-    imports.sort_by_key(|import| import.id.0);
-    for import in imports {
-        if let Some(index) = plan.import_function_indices.get(&import.id) {
-            let _ = writeln!(
-                out,
-                "  import.func[{index}] {:?} {}.{}",
-                import.id, import.module_name, import.item_name
-            );
-        }
-    }
-
-    for function in lir_functions {
-        if let Some(index) = plan.function_indices.get(&function.id) {
-            let _ = writeln!(
-                out,
-                "  func[{index}] {:?} {}",
-                function.id, function.debug_name
-            );
-        }
-    }
-
-    let mut helpers = plan.helper_indices.iter().collect::<Vec<_>>();
-    helpers.sort_by_key(|(_, index)| **index);
-    for (helper, index) in helpers {
-        let _ = writeln!(out, "  helper[{index}] {}", helper_name(*helper));
-    }
-
-    if let Some(global_index) = plan.heap_top_global_index {
-        let _ = writeln!(out, "  global[{global_index}] heap_top");
-    }
-
-    out
-}
-
-pub(crate) fn plan_data_layout_text(module: &WasmLirModule, plan: &WasmEmitPlan) -> String {
-    let mut out = String::new();
-    let _ = writeln!(out, "Wasm data layout");
-
-    let mut static_data = module.static_data.iter().collect::<Vec<_>>();
-    static_data.sort_by_key(|segment| segment.id.0);
-    for segment in static_data {
-        if let Some(offset) = plan.data_offsets.get(&segment.id).copied() {
-            let _ = writeln!(
-                out,
-                "  data[{}] offset={} len={} name={}",
-                segment.id.0,
-                offset,
-                segment.bytes.len(),
-                segment.debug_name
-            );
-        } else {
-            let _ = writeln!(
-                out,
-                "  data[{}] offset=<missing> len={} name={}",
-                segment.id.0,
-                segment.bytes.len(),
-                segment.debug_name
-            );
-        }
-    }
-    if let (Some(offset), Some(len)) = (
-        plan.float_format_tables_offset,
-        plan.float_format_tables_len,
-    ) {
-        let _ = writeln!(out, "  float_format_tables offset={offset} len={len}");
-    }
-    let _ = writeln!(out, "  heap_base={}", plan.heap_base);
-    out
-}
-
 struct RuntimeHelperRequirements {
     memory: bool,
     float_power: bool,
@@ -522,7 +403,6 @@ struct StaticDataLayoutResult {
     data_lengths: FxHashMap<WasmStaticDataId, u32>,
     float_format_tables_offset: Option<u32>,
     float_format_tables: Option<Vec<u8>>,
-    float_format_tables_len: Option<u32>,
     heap_base: u32,
 }
 
@@ -558,25 +438,23 @@ fn plan_static_data_layout(
     cursor = align_to(cursor, 8).ok_or_else(|| {
         static_data_layout_error("Wasm static data layout overflowed while aligning Ryu tables")
     })?;
-    let (float_format_tables_offset, float_format_tables, float_format_tables_len) =
-        if float_format_needed {
-            let tables = super::float_format::ryu_table_data();
-            let len = tables.len() as u32;
-            let offset = cursor;
-            cursor = cursor.checked_add(len).ok_or_else(|| {
-                static_data_layout_error("Wasm Ryu table layout overflowed u32 address space")
-            })?;
-            (Some(offset), Some(tables), Some(len))
-        } else {
-            (None, None, None)
-        };
+    let (float_format_tables_offset, float_format_tables) = if float_format_needed {
+        let tables = super::float_format::ryu_table_data();
+        let len = tables.len() as u32;
+        let offset = cursor;
+        cursor = cursor.checked_add(len).ok_or_else(|| {
+            static_data_layout_error("Wasm Ryu table layout overflowed u32 address space")
+        })?;
+        (Some(offset), Some(tables))
+    } else {
+        (None, None)
+    };
 
     Ok(StaticDataLayoutResult {
         data_offsets,
         data_lengths,
         float_format_tables_offset,
         float_format_tables,
-        float_format_tables_len,
         heap_base: align_to(cursor, 8).ok_or_else(|| {
             static_data_layout_error("Wasm static data layout overflowed while aligning heap base")
         })?,

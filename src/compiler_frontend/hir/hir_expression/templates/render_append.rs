@@ -242,6 +242,11 @@ impl<'a> HirBuilder<'a> {
                 })
             }
 
+            OwnedRuntimeTemplateNode::Provenance(provenance) => {
+                self.accumulate_block_provenance(provenance);
+                Ok(RuntimeTemplateEmission::NoOutput)
+            }
+
             OwnedRuntimeTemplateNode::Text { text, .. } => {
                 // Piece-bearing payloads append as one structural constant chunk in authored
                 // order; every anchor inside the payload is a real output, so whitespace-only

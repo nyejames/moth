@@ -107,6 +107,7 @@ fn fold_test_module_constant(
                     kind: PublicConstTemplateKind::Wrapper,
                     pieces: Vec::new(),
                     conditional_child_wrappers: Vec::new(),
+                    folded_provenance: Default::default(),
                 },
                 kind: ConstValueKind::TemplateWrapper,
                 folded: None,

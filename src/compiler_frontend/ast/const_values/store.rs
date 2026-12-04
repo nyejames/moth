@@ -31,7 +31,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::number::NumberValue;
-use crate::compiler_frontend::folded_value::PublicConstTemplate;
+use crate::compiler_frontend::folded_value::{PublicConstTemplate, PublicConstTemplateKind};
 use crate::compiler_frontend::module_compilation::ConstExecutionLimits;
 use crate::compiler_frontend::paths::module_resources::ResourceId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -40,7 +40,8 @@ use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::FixedScalarValue;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -1789,6 +1790,110 @@ impl ConstValueStore {
 
     pub(crate) fn value_for_path(&self, path: &PathId) -> Option<ConstValueId> {
         self.values_by_path.get(path).copied()
+    }
+
+    /// Mark the folded values that cannot be materialised because they contain a stored insert.
+    /// Every payload edge points to an earlier row, so one forward walk also covers nested
+    /// aggregates, transparent wrappers and shared occurrences without revisiting their children.
+    pub(in crate::compiler_frontend::ast) fn stored_insert_artifacts(
+        &self,
+    ) -> FxHashSet<ConstValueId> {
+        let mut artifacts = FxHashSet::default();
+        for (index, value) in self.values.iter().enumerate() {
+            let contains_insert = match value.payload.as_ref() {
+                Some(ConstValuePayload::Template {
+                    template,
+                    folded: None,
+                }) => matches!(template.kind, PublicConstTemplateKind::SlotInsert(_)),
+                Some(payload) if !artifacts.is_empty() => {
+                    try_visit_payload_children(payload, |child| {
+                        if artifacts.contains(&child) {
+                            Err(())
+                        } else {
+                            Ok(())
+                        }
+                    })
+                    .is_err()
+                }
+                Some(_) => false,
+                None => value
+                    .shared_allocation
+                    .is_some_and(|id| artifacts.contains(&id)),
+            };
+            if contains_insert {
+                artifacts.insert(ConstValueId(index as u32));
+            }
+        }
+        artifacts
+    }
+
+    /// Select the member of a folded const record that a field expression reads as a value.
+    pub(in crate::compiler_frontend::ast) fn selected_const_record_field(
+        &self,
+        mut expression: ExpressionView<'_>,
+        path_fork: &PathInternerFork,
+    ) -> Option<ConstValueId> {
+        let ExpressionOperationView::FieldAccess { base, field } = expression.operation() else {
+            return None;
+        };
+        if !base.is_const_record_value() {
+            return None;
+        }
+        let mut fields = vec![field];
+        expression = base;
+        while let ExpressionOperationView::FieldAccess { base, field } = expression.operation() {
+            fields.push(field);
+            expression = base;
+        }
+        let mut selected = match expression.operation() {
+            ExpressionOperationView::Constant(id) => id,
+            ExpressionOperationView::Reference(path) => self.value_for_path(&path)?,
+            _ => return None,
+        };
+        for field in fields.into_iter().rev() {
+            selected = self.field_value(selected, field, path_fork)?;
+        }
+        Some(selected)
+    }
+
+    /// Dependencies of the selected folded String, excluding unresolved composition content.
+    pub(crate) fn folded_string_provenance(
+        &self,
+        mut id: ConstValueId,
+    ) -> Option<Cow<'_, SyntheticInterfaceProvenance>> {
+        let mut selected = id;
+        let mut provenance = loop {
+            match self.payload(selected)? {
+                ConstValuePayload::String(_) => {
+                    break Cow::Borrowed(&self.metadata(selected)?.synthetic_interface_provenance);
+                }
+                ConstValuePayload::Template {
+                    template,
+                    folded: Some(_),
+                } => break Cow::Borrowed(&template.folded_provenance),
+                ConstValuePayload::Coerced(inner) => selected = *inner,
+                _ => return None,
+            }
+        };
+
+        // Occurrence facts on transparent wrappers belong to this read. Find the String first so
+        // unrelated values never allocate, and keep the selected template fact separate from its
+        // declaration's aggregate metadata.
+        while id != selected {
+            let wrapper = &self.metadata(id)?.synthetic_interface_provenance;
+            if !wrapper.is_subset_of(provenance.as_ref()) {
+                provenance = if provenance.is_subset_of(wrapper) {
+                    Cow::Borrowed(wrapper)
+                } else {
+                    Cow::Owned(provenance.union(wrapper))
+                };
+            }
+            let ConstValuePayload::Coerced(inner) = self.payload(id)? else {
+                return None;
+            };
+            id = *inner;
+        }
+        Some(provenance)
     }
 
     /// Reads one expression's folded `Bool` value from the authoritative constant graph.

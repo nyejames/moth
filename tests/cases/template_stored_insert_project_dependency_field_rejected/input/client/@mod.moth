@@ -1,0 +1,7 @@
+@helpers as helpers
+card #= [:<h1>[$slot title]</h1><p>[$slot]</p>]
+folded #= (value = [card:[helpers.project_text]body], clean = "portable")
+$export
+show || -> String:
+    return folded.value
+;

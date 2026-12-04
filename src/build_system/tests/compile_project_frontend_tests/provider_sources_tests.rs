@@ -397,7 +397,6 @@ fn register_dummy_draw_function_with_js_lowering(
                 numeric_contract: ExternalNumericContract::Unknown,
                 lowerings: ExternalFunctionLowerings {
                     js: Some(ExternalJsLowering::RuntimeFunction("draw".to_owned())),
-                    wasm: None,
                 },
             },
         )
@@ -1323,6 +1322,93 @@ fn package_local_provider_asset_carries_boundary_membership() {
             asset.package_set_membership, membership,
             "provider admission must stamp the owning package boundary's membership for {prefix:?}"
         );
+    }
+}
+
+#[test]
+fn external_import_candidates_stay_with_their_project_or_registered_package() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let project = tempfile::tempdir().expect("should create project temp dir");
+    let package = tempfile::tempdir().expect("should create package temp dir");
+    let package_prefix = "builder/test/scoped_provider";
+
+    fs::write(
+        project.path().join("@config.moth"),
+        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+    )
+    .expect("should write config");
+    fs::write(
+        project.path().join("@entry.moth"),
+        format!("@{package_prefix} helper\n@provider render_project\nvalue = render_project()\n"),
+    )
+    .expect("should write project entry");
+    // Both provider clauses establish availability without adding an executable JS call.
+    fs::write(
+        project.path().join("provider.moth"),
+        "@project_asset.js draw\nrender_project || -> I32:\n    return 1\n;\n",
+    )
+    .expect("should write project helper");
+    fs::write(
+        package.path().join("@package.moth"),
+        "@provider render_package\n$export\nhelper || -> I32:\n    return render_package()\n;\n",
+    )
+    .expect("should write package facade");
+    fs::write(
+        package.path().join("provider.moth"),
+        "@package_asset.js draw\nrender_package || -> I32:\n    return 2\n;\n",
+    )
+    .expect("should write package helper");
+
+    let project_asset = project.path().join("project_asset.js");
+    let package_asset = package.path().join("package_asset.js");
+    for path in [&project_asset, &package_asset] {
+        fs::write(
+            path,
+            "/**\n * @moth.sig draw || -> I32\n */\nexport function draw() { return 1; }\n",
+        )
+        .expect("should write annotated JavaScript");
+    }
+
+    let mut config = Config::new(project.path().to_path_buf());
+    let style_directives = StyleDirectiveRegistry::built_ins();
+    let mut warning_owner = fresh_warning_owner();
+    let mut frontend_surface = builder_surface_with_html_js_provider();
+    frontend_surface
+        .source_packages
+        .register_filesystem_root(
+            package_prefix,
+            package.path().to_path_buf(),
+            PackageOrigin::Builder,
+        )
+        .expect("package should register");
+    let modules = successful_compilation_value(compile_project_frontend(
+        &mut config,
+        None,
+        &style_directives,
+        &mut frontend_surface,
+        &mut warning_owner,
+    ));
+    let package_id = modules
+        .source_packages
+        .by_prefix(package_prefix)
+        .expect("package boundary should be published");
+    let compiled_package = modules
+        .source_packages
+        .package(package_id)
+        .expect("should find the published package boundary");
+
+    for (boundary, expected_asset) in [
+        (&modules.project, project_asset),
+        (&compiled_package.boundary, package_asset),
+    ] {
+        let expected_asset = fs::canonicalize(expected_asset).expect("asset should canonicalize");
+        let assets: Vec<_> = boundary
+            .successful_module_views()
+            .flat_map(|module| &module.link_facts.external_import_candidates)
+            .filter_map(|candidate| candidate.runtime_asset.as_ref())
+            .map(|asset| &asset.canonical_source_path)
+            .collect();
+        assert_eq!(assets, [&expected_asset]);
     }
 }
 

@@ -8,7 +8,6 @@ use crate::build_system::output::OutputRootSettings;
 use crate::compiler_frontend::build_config::{
     ConfigResolutionRecord, FoldedConfigProjectFieldDependency,
 };
-use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config;
@@ -16,7 +15,6 @@ use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnos
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, DiagnosticDraft, InvalidConfigReason, PreparedFailure,
 };
-use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::module_compilation::{
     ConstExecutionLimits, DEFAULT_MAX_ERRORS_PER_MODULE, DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
     FrontendOptions,
@@ -72,19 +70,6 @@ pub const TOKEN_TO_HEADER_RATIO: usize = 35; // About one header per 35 tokens.
 pub const TOKEN_TO_DECLARATION_RATIO: usize = 20; // About one declaration per 20 tokens.
 pub const TOKEN_TO_NODE_RATIO: usize = 10; // About ten AST nodes per header.
 pub const MINIMUM_LIKELY_DECLARATIONS: usize = 10; // Baseline symbol reservation for small files.
-
-/// One additional authored `project` field retained after compiler-owned fields are applied.
-///
-/// WHAT: the field's folded value plus the canonical type and exact authored span needed later by
-///       `@project`. Nested record values keep field types on `PublicFoldedField`; exact nested
-///       field-name spans stay deferred.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ProjectMetadataField {
-    pub name: String,
-    pub type_identity: CanonicalTypeIdentity,
-    pub value: PublicFoldedValue,
-    pub span: Option<SourceSpan>,
-}
 
 /// Generic builder values are keyed by section and field, independently of project settings.
 /// A `none` value removes only the field in its own section.
@@ -208,8 +193,6 @@ pub struct Config {
     /// Builder section values for fields no typed `Config` field owns, keyed by section and field.
     pub(crate) builder_settings: BuilderSettings,
 
-    /// Additional open `project` fields retained for later `@project` publication.
-    pub(crate) extra_project_fields: Vec<ProjectMetadataField>,
     /// Declaration-owned and grouped-project input-resolution dependencies retained only until
     /// build-boundary provider projection.
     pub(crate) project_field_config_dependencies: Vec<FoldedConfigProjectFieldDependency>,
@@ -233,7 +216,6 @@ impl Config {
             setting_spans: HashMap::new(),
             output_roots: OutputRootSettings::default(),
             builder_settings: BuilderSettings::default(),
-            extra_project_fields: Vec::new(),
             project_field_config_dependencies: Vec::new(),
             config_resolution_records: Vec::new(),
         }
@@ -359,7 +341,6 @@ impl Default for Config {
             setting_spans: HashMap::new(),
             output_roots: OutputRootSettings::default(),
             builder_settings: BuilderSettings::default(),
-            extra_project_fields: Vec::new(),
             project_field_config_dependencies: Vec::new(),
             config_resolution_records: Vec::new(),
         }

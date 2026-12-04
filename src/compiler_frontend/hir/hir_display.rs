@@ -1452,7 +1452,6 @@ impl Display for HirBinOp {
 impl Display for HirUnaryOp {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
-            HirUnaryOp::Neg => write!(f, "-"),
             HirUnaryOp::Not => write!(f, "!"),
         }
     }

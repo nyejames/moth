@@ -67,7 +67,7 @@ After the subset is sealed, the remaining tasks implement **only** those names. 
 
 ### Target contract
 
-V1 executes on the existing HTML-JS Core Math path. The current registry has `wasm: None` for Math and `src/backends/external_package_validation.rs` rejects reachable unsupported calls before lowering (`MOTH-RULE-0058`). Preserve that rule for fast counterparts. Do not introduce a Wasm import stub, a new Wasm Math capability or an alternate result to force fast calls to compile. Inactive/unreachable calls retain the existing reachability policy.
+V1 executes on the existing HTML-JS Core Math path. `src/backends/external_package_validation.rs` currently rejects reachable external Math calls on Wasm before lowering (`MOTH-RULE-0058`). Preserve that rule for fast counterparts. Do not introduce a Wasm import stub, a new Wasm Math capability or an alternate result to force fast calls to compile. Inactive/unreachable calls retain the existing reachability policy.
 
 ## 2. Existing owners and smallest implementation shape
 

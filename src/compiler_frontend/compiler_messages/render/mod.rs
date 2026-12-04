@@ -1,8 +1,12 @@
-//! Diagnostic render boundary.
+//! Renders structured diagnostics for terminal, terse and dev-server views.
 //!
-//! WHAT: owns user-visible text generation for typed diagnostics.
-//! WHY: frontend stages emit facts; this module is the only normal place where those facts become
-//! prose, terminal output, terse records, or dev-server HTML.
+//! `subject` exposes a record view and dispatches its family schema row to a renderer;
+//! family renderers produce a shared payload before the output views format it. `context`
+//! resolves retained identities and labels and also renders some families. `paths` handles
+//! path presentation, and `suggestions` ranks names. Family prose also lives in this file
+//! and the family-named files, including `payload`; unit fallible-handling reasons still
+//! supply prose from diagnostics. `infrastructure` presents `InfrastructureErrors`, including
+//! operational and compiler-defect classifications, in a separate failure lane.
 
 pub(crate) mod dev_server;
 pub(crate) mod infrastructure;
@@ -89,10 +93,8 @@ use crate::compiler_frontend::datatypes::display::{
     BOOL_TYPE_SPELLING, TypeDisplayShape, TypeDisplayView,
 };
 use crate::compiler_frontend::datatypes::numeric_operators::common_fixed_integer;
-use crate::compiler_frontend::source_packages::root_file::file_name_is_config_file;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTableResolver};
-use crate::projects::settings::CONFIG_FILE_NAME;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarClass};
 
 pub(crate) fn malformed_template_message(
@@ -127,8 +129,6 @@ pub(crate) fn render_malformed_css_template(
     }
 }
 
-/// WHAT: renders a compact HTML-template warning through `malformed_template_message`.
-/// WHY: each HTML warning is fully represented by its one-word reason code.
 pub(crate) fn render_malformed_html_template(
     _diagnostic: &crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView<
         '_,
@@ -229,8 +229,6 @@ pub(crate) fn invalid_generic_application_message(
     }
 }
 
-/// WHAT: renders an invalid generic application from its unit reason.
-/// WHY: the compact row stores the reason `invalid_generic_application_message` consumes.
 pub(crate) fn render_invalid_generic_application(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidGenericApplicationView,
@@ -356,8 +354,6 @@ pub(crate) fn invalid_map_literal_message(reason: InvalidMapLiteralReason) -> St
         }
     }
 }
-/// WHAT: renders a map-literal diagnostic from its unit reason.
-/// WHY: the compact row stores the reason `invalid_map_literal_message` consumes.
 pub(crate) fn render_invalid_map_literal(
     _diagnostic: &DiagnosticView<'_>,
     view: &InvalidMapLiteralView,
@@ -761,7 +757,6 @@ pub(crate) fn unsupported_operator_types_message(
     }
 }
 
-/// Renders operator failure from its typed operator and type-display facts.
 pub(crate) fn render_unsupported_operator_types(
     diagnostic: &DiagnosticView<'_>,
     facts: &UnsupportedOperatorTypesView,
@@ -925,7 +920,6 @@ pub(crate) fn unsupported_external_function_message(
     }
 }
 
-/// Renders an unsupported external function from its name, optional package and backend facts.
 pub(crate) fn render_unsupported_external_function(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UnsupportedExternalFunctionView,
@@ -954,7 +948,6 @@ fn unsupported_backend_feature_message(
     )
 }
 
-/// Renders a backend limitation from its backend and reason facts.
 pub(crate) fn render_unsupported_backend_feature(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UnsupportedBackendFeatureView,
@@ -1271,8 +1264,6 @@ pub(crate) fn unsupported_builder_package_message(
          Use a builder that exposes this core package or remove the dependency clause."
     )
 }
-/// WHAT: renders an unsupported builder package from its compact path fact.
-/// WHY: the package path is the message's only variable data.
 pub(crate) fn render_unsupported_builder_package(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UnsupportedBuilderPackageView,
@@ -1308,8 +1299,6 @@ pub(crate) fn invalid_html_slot_contribution_message(
         ),
     }
 }
-/// WHAT: renders one invalid HTML builder slot contribution from its slot and reason facts.
-/// WHY: `invalid_html_slot_contribution_message` owns both substitutions.
 pub(crate) fn render_invalid_html_slot_contribution(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidHtmlSlotContributionView,
@@ -1351,27 +1340,6 @@ pub(crate) fn invalid_expression_message(reason: InvalidExpressionReason) -> Str
     }
 }
 
-/// Determine which special file name is referenced by a dependency path.
-///
-/// WHAT: checks the last component for the reserved build-only config filename.
-/// WHY: the direct-special-file diagnostic covers `@config.moth`, and renderers should name that
-/// file when possible so the author knows which spelling to stop binding directly. Ordinary `@`
-/// root references are caught earlier by the path parser's `LeadingAtInPathComponent` rejection.
-pub(crate) fn special_file_name_from_path(
-    path: PathId,
-    context: DiagnosticRenderContext<'_>,
-) -> &'static str {
-    let path_text = context.render_path(path);
-    if path_text
-        .rsplit('/')
-        .next()
-        .is_some_and(file_name_is_config_file)
-    {
-        return CONFIG_FILE_NAME;
-    }
-    "special file"
-}
-
 fn named_value_or_default(
     name: Option<StringId>,
     string_table: &dyn StringTableResolver,
@@ -1379,12 +1347,4 @@ fn named_value_or_default(
 ) -> String {
     name.map(|name| format!("'{}'", string_table.resolve(name)))
         .unwrap_or_else(|| fallback.to_string())
-}
-
-pub(crate) fn display_line_number(raw_line: i32) -> i32 {
-    raw_line.saturating_add(1).max(1)
-}
-
-pub(crate) fn display_column_number(raw_column: i32) -> i32 {
-    raw_column.saturating_add(1).max(1)
 }

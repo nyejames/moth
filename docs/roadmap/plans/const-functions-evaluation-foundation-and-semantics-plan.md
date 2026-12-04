@@ -694,7 +694,7 @@ Start with `const_multiple_result_slots_rejected` and `adversarial_multi_bind_in
 **Limits.** `break` and `continue` cannot leave a `catch` handler body, which runs on its own frame stack; this limit predates the phase. `then pair()` is rejected by the AST, so multi-result producers inside value blocks go through a branch multi-bind.
 
 **Existing bugs found and recorded in `docs/bug-reports.md`:**
-- A runtime multi-bind through a mutable alias is rejected with an internal temporary name.
+- Historical runtime finding: a mutable-alias multi-bind was rejected with an internal temporary name. `multi_bind_mixed_existing_and_new_targets` now checks the ordinary write-through case.
 - Historical finding: const bodies skip runtime borrow rules. The design now deliberately excludes runtime borrow analysis and instead requires interpreter-owned mutation permissions and dynamic generation checks.
 
 ## Corrective checkpoint before Phase 5
@@ -736,7 +736,7 @@ The interpreter executes sequentially, with no event loop, concurrency, async, I
 
 - `FrameBindings` uses authored paths as dynamic storage roots. The mutable alias table re-projects all aliases of a root after rebuilding its immutable value. Const accepted an alias from an immutable parameter and returned `42` from `41`; the ordinary control rejected acquisition with `MOTH-BORROW-0007`. Current const returned `1` from a stale field read and `2` from a valid disjoint sibling read. After rebinding an independent aggregate slot, an earlier mutable field alias incorrectly followed the new allocation. In `~left = right; ~left = 3`, the ordinary slot became an alias and updated `right`; const left `right` unchanged.
 - Replace the alias map, not its refresh rule. Use attempt-local cell and allocation identities, with stable interior edge identities and sparse dependencies for projected references. Shared children use the same allocation across edges; generation propagation must follow containment, not scan active aliases. A collection `get` is a projection; `remove` detaches the stored value from that edge without copying the allocation or upgrading its permission. Recursive nominal runtime structs already fail static validation; the storage owner must still reject any unsupported graph cycle before mutation.
-- Ordinary `identity(items)` preserves a read-only result: `receiver ~= identity(items); ~receiver.push(2)` fails when `items` is immutable. In contrast `box ~= Box(child = items); ~box.child.push(2)` inside an ordinary function mutates its immutable parameter's collection, observable by the caller. The owner approved treating this as a separate runtime validation bug. Const aggregate construction does not elevate access to existing storage. A writable place can replace its field independently of permission to mutate the previous child.
+- Ordinary `identity(items)` preserves a read-only result: `receiver ~= identity(items); ~receiver.push(2)` fails when `items` is immutable. In contrast `box ~= Box(child = items); ~box.child.push(2)` inside an ordinary function previously mutated its immutable parameter's collection. The owner approved tracking this as a separate runtime validation bug. The runtime tests now pin rejection there, while allowing field replacement and mutation of a copy. Const aggregate construction does not elevate access to existing storage. A writable place can replace its field independently of permission to mutate the previous child.
 - Nested calls currently take named arguments in resolved parameter-slot order; a required root took the first authored failing argument while the same call inside a const body took the second. Separate authored evaluation order from slot delivery. The TIR adapter snapshots all frame bindings into constants; resolve live storage only on selected expression sites. The prepared executor covers scalar folds, records, options/choices, fixed and growable collection builtins, non-stepped loops, value blocks, handlers and TIR. Static eligibility let an unsupported map literal through in an unselected branch. Check authored typed operations exhaustively while keeping generation checks dynamic.
 - `items {I32} = {1}; return Duo(first = items, second = items)` publishes two collection constructions today. A runtime consumer `graph ~= make(); ~graph.first.push(2); return graph.second.length()` prints `2` when `make` is ordinary and `1` when it is const. For `return items, items`, a caller defining two new results and mutating one before reading the other is rejected for the ordinary call (`MOTH-BORROW-0007`) but accepted for the const call. This does not use the independent existing-target runtime multi-bind defect.
 - The owner approved preserving sharing in the frozen data. Materialise each shared allocation once per runtime evaluation and present its allocation relationships to ordinary borrow validation. Graph identity belongs to the owned data, never to interpreter handles, generations, equal contents or incidental `ConstValueId` equality. C4 must verify ordinary access for fresh runtime materialisations separately from permissions on existing immutable referents.
@@ -824,8 +824,8 @@ without upgrading access permission.
 
 The owner paused C4 to complete BC-06 production provenance first. B2
 is now accepted, and the runtime cutover uses the production checker.
-The existing-target runtime multi-bind issue remains an ordinary source
-regression, not an exemption for folded results.
+The cutover left the existing-target multi-bind investigation with the ordinary
+runtime owner. Folded results use the same runtime access rules.
 
 Validate decoded and live result slots with the same ordered signature
 check before thaw, publication or HIR. Promotion charges retained spare

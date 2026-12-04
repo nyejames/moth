@@ -1,8 +1,8 @@
 //! Build-owned exact resource-origin unions.
 //!
 //! WHAT: owns the ordered, duplicate-free stable-origin set used by entry and package planning.
-//! WHY: resource uses remain on their existing executable and metadata owners; this module only
-//! materialises the live semantic-origin union after those owners have selected their uses.
+//! WHY: materialises the live semantic-origin union and, for entries, retains the selected
+//! occurrence sites for output diagnostics without repeating the live-use walks.
 //!
 //! The helpers in this module read retained link facts and owned folded values. They never inspect
 //! HIR directly, resolve paths, read bytes or assign output URLs. A generated sidecar is passed as
@@ -21,22 +21,71 @@ use crate::compiler_frontend::public_interface::{
     PublicConstantSemantics, PublicDeclarationRecord, PublicDeclarationSemantics,
     PublicSemanticInterface,
 };
-use rustc_hash::FxHashSet;
+use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
+use crate::compiler_frontend::source::SourceSpan;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// A live occurrence and the source domain of the module that used the resource.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ResourceOccurrence {
+    pub(crate) span: Option<SourceSpan>,
+    pub(crate) source_domain: Option<StablePackageIdentity>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ResourceOccurrences {
+    pub(crate) executable: Vec<ResourceOccurrence>,
+    pub(crate) metadata: Vec<ResourceOccurrence>,
+}
 
 /// Ordered, duplicate-free live resource origins for one build target.
 ///
-/// Origins are retained in first-seen order. The set stores no use locations or owner metadata:
-/// executable uses stay on `HirReachability`, while compile-time and exported-value uses stay on
-/// their metadata/public-value owners.
+/// Origins are retained in first-seen order. Entry unions additionally retain the selected
+/// executable and metadata occurrence sites; package unions do not need those sites.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ResourceOriginUnion {
     origins: Vec<StableResourceOriginId>,
     seen: FxHashSet<StableResourceOriginId>,
+    occurrences: Option<FxHashMap<StableResourceOriginId, ResourceOccurrences>>,
 }
 
 impl ResourceOriginUnion {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn for_entry() -> Self {
+        Self {
+            occurrences: Some(FxHashMap::default()),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn occurrences(
+        &self,
+    ) -> Option<&FxHashMap<StableResourceOriginId, ResourceOccurrences>> {
+        self.occurrences.as_ref()
+    }
+
+    fn record_occurrence(
+        &mut self,
+        origin: &StableResourceOriginId,
+        span: Option<SourceSpan>,
+        source_domain: Option<&StablePackageIdentity>,
+        executable: bool,
+    ) {
+        if let Some(occurrences) = &mut self.occurrences {
+            let entry = occurrences.entry(origin.clone()).or_default();
+            let occurrence = ResourceOccurrence {
+                span,
+                source_domain: source_domain.cloned(),
+            };
+            if executable {
+                entry.executable.push(occurrence);
+            } else {
+                entry.metadata.push(occurrence);
+            }
+        }
     }
 
     /// Add one live origin, returning whether this was its first observation.
@@ -72,6 +121,7 @@ pub(crate) fn append_reachable_resource_uses(
     union: &mut ResourceOriginUnion,
     module: &Module,
     reachability: &HirReachability,
+    source_domain: Option<&StablePackageIdentity>,
 ) -> Result<(), InfrastructureFailure> {
     for resource_use in &reachability.reachable_resource_uses {
         let origin = module
@@ -80,6 +130,7 @@ pub(crate) fn append_reachable_resource_uses(
             .try_origin(resource_use.resource_id)?
             .origin
             .clone();
+        union.record_occurrence(&origin, resource_use.span, source_domain, true);
         union.insert(origin);
     }
     Ok(())
@@ -88,12 +139,19 @@ pub(crate) fn append_reachable_resource_uses(
 /// Append non-HIR resource pieces owned by one module's entry compile-time fragments.
 ///
 /// An entryless module has no entry fragment schedule, so there is nothing to append.
-pub(crate) fn append_const_fragment_resources(union: &mut ResourceOriginUnion, module: &Module) {
+pub(crate) fn append_const_fragment_resources(
+    union: &mut ResourceOriginUnion,
+    module: &Module,
+    source_domain: Option<&StablePackageIdentity>,
+) {
     let Some(entry) = &module.metadata.entry else {
         return;
     };
     for fragment in &entry.const_top_level_fragments {
-        append_owned_folded_string(union, &fragment.value);
+        for_each_resource(&fragment.value, |origin| {
+            union.record_occurrence(origin, fragment.span, source_domain, false);
+            union.insert(origin.clone());
+        });
     }
 }
 
@@ -105,9 +163,10 @@ pub(crate) fn append_entry_module_resources(
     union: &mut ResourceOriginUnion,
     module: &Module,
     reachability: &HirReachability,
+    source_domain: Option<&StablePackageIdentity>,
 ) -> Result<(), InfrastructureFailure> {
-    append_reachable_resource_uses(union, module, reachability)?;
-    append_const_fragment_resources(union, module);
+    append_reachable_resource_uses(union, module, reachability, source_domain)?;
+    append_const_fragment_resources(union, module, source_domain);
     Ok(())
 }
 
@@ -230,12 +289,17 @@ pub(crate) fn append_public_folded_value(
 }
 
 fn append_owned_folded_string(union: &mut ResourceOriginUnion, string: &OwnedFoldedString) {
-    let OwnedFoldedString::Pieces(pieces) = string else {
-        return;
-    };
-    for piece in pieces {
-        if let OwnedFoldedStringPiece::Resource(origin) = piece {
-            union.insert(origin.clone());
+    for_each_resource(string, |origin| {
+        union.insert(origin.clone());
+    });
+}
+
+fn for_each_resource(string: &OwnedFoldedString, mut visit: impl FnMut(&StableResourceOriginId)) {
+    if let OwnedFoldedString::Pieces(pieces) = string {
+        for piece in pieces {
+            if let OwnedFoldedStringPiece::Resource(origin) = piece {
+                visit(origin);
+            }
         }
     }
 }
@@ -254,6 +318,7 @@ fn append_public_const_template_pieces(
     for piece in pieces {
         match piece {
             PublicConstTemplatePiece::Text(string) => append_owned_folded_string(union, string),
+            PublicConstTemplatePiece::Provenance(_) => {}
             PublicConstTemplatePiece::Slot(slot) => append_public_const_template_slot(union, slot),
             // The guard may be selected when a consumer applies the wrapper again, so its
             // authored body resources belong to the constant's import set either way.

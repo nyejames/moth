@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::builder_surface::SourceFileKind;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::compiler_errors::{CompilationOutcome, CompilationResult};
 use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
@@ -150,7 +150,7 @@ fn parse_module_headers(
     let headers = bind_module_headers(
         prepared_syntax,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &crate::compiler_frontend::public_interface::SourceProviderDependencySet::default(),
         None,
         &source_files,
@@ -788,7 +788,7 @@ fn capacity_reference_same_file_forward_reference_is_rejected() {
     let result = bind_module_headers(
         prepared_syntax,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &crate::compiler_frontend::public_interface::SourceProviderDependencySet::default(),
         None,
         &source_files,
@@ -1636,7 +1636,7 @@ fn parse_module_headers_with_content_sources(
     let headers = bind_module_headers(
         prepared_syntax,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &crate::compiler_frontend::public_interface::SourceProviderDependencySet::default(),
         None,
         &source_files,
@@ -1966,7 +1966,7 @@ fn nested_module_content_reference_orders_through_resolved_targets() {
     let headers = bind_module_headers(
         prepared_syntax,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &crate::compiler_frontend::public_interface::SourceProviderDependencySet::default(),
         None,
         &source_files,
