@@ -423,7 +423,46 @@ The [struct constructor](../../../src/compiler_frontend/ast/expressions/struct_i
 
 Both D2 witnesses with a call from `observed` still emitted the same three `MOTH-RULE-0033` diagnostics. Stage 3 combines callable defaults and executable body references before sorting, so access to the AST scheduler comes too late to distinguish the pair. Those graphs need separate body and default facts with authored demand evidence. Authored-default validation remains observable when all slots are supplied. `supplied #= Box(x = 5)` followed by `Box = |x I32 = "wrong"|` emitted `MOTH-TYPE-0001` at `2:16`. In a separate mixed probe, the invalid field default was diagnosed before `broken #I32 = unknown_constant`. The isolated constant produced `MOTH-RULE-0034` at `1:15`. Moving default validation to the end of the ordered walk can change that precedence.
 
-The implementation checkpoint needs a decision on whether to bring forward exact nominal member readiness and the typed constructor handoff from Task 2, then resume the existing scheduler extension. Callable Stage 3 dependency and D2 should be scoped separately. The existing compiler path is the comparison reference until those boundaries are agreed.
+The owner approved bringing forward the exact member types and the typed constructor handoff from Task 2. The next discovery checkpoint tested whether those types could be published independently of struct default parsing.
+
+### Exact struct member readiness
+
+The worktree and remote feature ref began at `d5b1cd59ccb8babed06c32f6d12b428260bddda0`. Ordinary tests ran via the pinned Rust 1.99.0 toolchain with Node 24.21.0. All five HTML singletons passed with one case selected each: `struct_default_pending_constructor_success`, `const_function_stale_constructor_operand_rejected`, `qe_qualified_constructors`, `qe_qualified_default_cycle_rejected` and `const_function_mutual_cycle_rejected`.
+
+The following supplied-operand probe isolates the receiving type. Both constants needed for typing are ready before the call. There is no authored default and no local const receiver.
+
+```moth
+capacity #I32 = 2
+input #{2 U16} = {65535}
+observed #= Buffer(items = input)
+Buffer = |items {capacity U16}|
+value {2 U16} = observed.items
+~[:[value.get(0) catch then 0]]
+```
+
+Running `target/debug/moth check <file> --terse` produced `MOTH-TYPE-0001` at `3:28`, expecting growable `{U16}` and finding fixed `{2 U16}`. Moving only the `observed` declaration immediately below `Buffer` passed and rendered `65535`. With `input #{2 I32} = {7}`, the call second, `capacity #I32 = 2` third and `Buffer = |items {capacity I32} = {}|` fourth, the early call failed with the same code at `2:28`, expecting `{I32}` and finding `{2 I32}`. The later capacity is legal at the field annotation.
+
+A separate probe used `observed #= Buffer(items = {1, 2, 3})` followed by `capacity #I32 = 2` and `Buffer = |items {capacity I32}|`. It rendered `observed.items.length()` as `3`. Moving the call immediately below `Buffer` yielded `MOTH-TYPE-0001` at `3:28`, expecting `{2 I32}` and finding `{I32}`. The successful HTML probes used the standard empty HTML project config and exact rendered matches. The same scratch suite also rechecked the early supplied and omitted fixed-capacity calls (`2` and `0`), named-slot values and fresh collection materialisation. Six cases were selected and all matched.
+
+Moving the `Buffer(items = {1, 2})` call after the nominal in the capacity-four control also reported `MOTH-TYPE-0001` at `3:28`, expecting `{4 I32}` and finding `{I32}`. The matching ordered `Buffer()` check passed. The early success of the raw literal therefore does not show that the current exact constructor admits it. A pretyped fixed operand is the positive control for exact identity. Making a bare literal directly construct a fixed field value is a separate contextual-typing change and would need consistent tests on both sides of the declaration. The fixed collection authority forbids implicit conversion between typed growable and fixed values. [Fixed collections](../../docs/collections/fixed-collections.mtf)
+
+Default parsing can consume these receiving types before the declaration scheduler starts. This probe isolates the constructor in a bare authored field default.
+
+```moth
+capacity #I32 = 2
+Envelope = |ordinary Buffer = Buffer(items = {7})|
+Buffer = |items {capacity I32}|
+record #= Envelope()
+~[:[record.ordinary.items.length()]]
+```
+
+The saved Task 1 counter-only executable ran with `MOTH_COUNTERS=summary` and no timers. It entered the canonical range of `Envelope.ordinary` twice, both at source 2, tokens `13..21`, with receiving `TypeId(19)` for the default itself. The first entry, `initial_nominal_shell`, got past the nested constructor. The second, `ordered_nominal_rebuild`, produced `MOTH-TYPE-0001` at `2:46`, expecting `{2 I32}` and finding `{I32}`. There was no strict entry and zero default fills on this failing input. By comparison, the successful early omitted and supplied fixed-capacity controls each entered their one authored default three times, in the initial, ordered and strict passes, and recorded one and zero fills respectively. These are baseline parser entries and fill counts. No optimized candidate was measured.
+
+The existing dependency scan binds bare constructor-shaped occurrences in constants and const callables. It does not scan bare constructors in ordinary and struct defaults. The existing required-expression range walk reaches those defaults and already collects expression-qualified selections such as `@types Buffer(...)`. A candidate can reuse that owner for constructor occurrences if each one retains its enclosing authored default slot and binding. This provenance matters because a supplied slot should not demand a constructor nested in its unused default. By contrast, imported constructors already have exact projected member types. Keep choice payload demand separate until a selected variant can identify which contracts are needed.
+
+Following the ordinary nominal graph node would also demand qualified and content-source dependencies of its authored defaults. In a scratch copy of `qe_qualified_default_cycle_rejected`, the default was changed to `title String = @settings title.title` and the call to `title #Resource = Resource(title = "given")`. The supplied form still reported two `MOTH-RULE-0033` diagnostics, at `settings.moth:3:1` and `card.moth:5:30`. The dependency under test would let the default read the supplied string after the call. The existing Stage 3 graph rejects this input before AST construction. A prototype that reaches this case must separate the existing qualified and content-source struct-default edges by authored field. The pending callable Stage 3 split remains separate, and its supplied and omitted D2 witnesses still each report three cycle diagnostics.
+
+The isolated field-type approach would leave the initial default parser consuming incomplete contracts, or leave it producing roots typed before the exact contract existed. Combining member readiness with declaration-owned struct default completion gives one proposed deletion boundary. A bounded extension of the existing scheduler would request just the canonical member types and their bound alias and capacity prerequisites, then complete only the omitted default slots needed by the call. The prototype would validate every remaining authored default before publication and replace the repeated initial, ordered and strict struct default parses with one completion path. This route can change error precedence. The mixed constant/default probe still reports the invalid field default at `2:20` before the unknown constant, and the independent body-error pair still reports `MOTH-RULE-0034` at `2:12` before `MOTH-SYNTAX-0024` at `7:15`. Test those boundaries if the combined prototype is approved. The selected-signature capacity cycle still reports `MOTH-RULE-0033` at `3:1`.
 
 ## Review record
 

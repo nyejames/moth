@@ -10,7 +10,7 @@
 
 **Status:** Active investigation. The source survey, semantic catalogue and executable baseline are available. Const-function Phase 5 continuation is paused.
 
-**Current slice:** Declaration-default parser entries are measured by pass and authored occurrence. Discovery for the approved bounded scheduler prototype exposed an earlier exact member-contract dependency. The named-slot and authored operand-order controls are verified while the compiler change waits at that boundary.
+**Current slice:** The owner approved earlier exact member contracts. Discovery reproduced premature receiving types for supplied constructor operands and found a constructor inside an eagerly parsed struct default. The next prototype needs a choice about combining exact member readiness with struct default completion and testing the resulting diagnostic order. Named-slot and written operand-order controls remain verified.
 
 **Open choices:** Representation and completion-protocol choices require experimental evidence. D1 and D2 are settled in the canonical references.
 
