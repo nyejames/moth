@@ -10,7 +10,7 @@
 
 **Status:** Active investigation. The source survey, semantic catalogue and executable baseline are available. Const-function Phase 5 continuation is paused.
 
-**Current slice:** The owner approved earlier exact member contracts. Discovery reproduced premature receiving types for supplied constructor operands and found a constructor inside an eagerly parsed struct default. The next prototype needs a choice about combining exact member readiness with struct default completion and testing the resulting diagnostic order. Named-slot and written operand-order controls remain verified.
+**Current slice:** The owner approved using the current exact field rules in any constructor position. A measured prototype completed structs once in declaration order. It corrected premature receiving types but regressed supplied-slot and nested-default controls, so the compiler change was discarded. The next scheduler design needs independent exact member and authored default-slot readiness on the existing stack.
 
 **Open choices:** Representation and completion-protocol choices require experimental evidence. D1 and D2 are settled in the canonical references.
 
