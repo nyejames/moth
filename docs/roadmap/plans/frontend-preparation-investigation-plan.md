@@ -10,7 +10,7 @@
 
 **Status:** Active investigation. The source survey, semantic catalogue and executable baseline are available. Const-function Phase 5 continuation is paused.
 
-**Current slice:** Task 2.1 binds and consumes proven local type and capacity uses on the existing parsed leaves. The [measured binding slice](../evidence/frontend-preparation-findings.md#task-21-bound-header-types) retained the baseline type/header layout and clone overlap. The [Task 2.2 probe](../evidence/frontend-preparation-findings.md#task-22-receiver-free-capacity-demand) completed the exact alias on the existing scheduler and changed two independent first errors. The compiler keeps the ordered pre-trait prefix. Task 1 completion stays parked at the unpublished capacity-alias gate. Callable Stage 3 scheduling, source grammar, local integration and other refs are outside this slice.
+**Current slice:** Task 3 discovery selects the [ordinary concrete runtime function body](../evidence/frontend-preparation-findings.md#task-3-ordinary-runtime-function-bodies) and recommends one releasable syntax fragment per body. The measured Task 2.1 binding slice remains in the compiler. Task 2.2 keeps the ordered pre-trait prefix after the [diagnostic precedence probe](../evidence/frontend-preparation-findings.md#task-22-receiver-free-capacity-demand), and Task 1 remains parked at the unpublished capacity-alias gate.
 
 **Open choices:** Representation and completion-protocol choices require experimental evidence. D1 and D2 are settled in the canonical references.
 
@@ -165,6 +165,8 @@ The [receiver-free proof](../evidence/frontend-preparation-findings.md#task-22-r
 ### Task 3: Replace discarded body grammar with shared retained syntax
 
 **Primary owners:** [header body capture](../../../src/compiler_frontend/headers/header_dispatch.rs), [token scanning](../../../src/compiler_frontend/utilities/token_scan.rs), [const dependency collection](../../../src/compiler_frontend/headers/constant_dependencies.rs), [declaration syntax](../../../src/compiler_frontend/declaration_syntax/declaration_shell.rs), [expression parsing](../../../src/compiler_frontend/ast/expressions/parse_expression.rs) and the statement/template owners they call.
+
+**First candidate:** One authored nongeneric runtime function body, including the same route for a concrete receiver method. Produce the fragment after the signature colon and consume it in ordinary function emission. Reuse the existing semantic owners and remove the overlapping capture and semantic grammar work on the same lane. The [ownership and deletion brief](../evidence/frontend-preparation-findings.md#task-3-ordinary-runtime-function-bodies) records the grammar, lifetime recommendation and baseline controls. Before implementation, confirm the fragment and error handoff: keep existing preparation-time structural closer reports and defer body-local syntax errors to their current consumption point, including within an argument. Stop the slice if those boundaries require a competing grammar or a diagnostic priority change.
 
 - [ ] Write a producer/consumer inventory for the first complete body/default path. Include operators, grouping, postfix chains, labels, access markers, nested blocks, captures, directives, templates and malformed closers admitted by that path.
 - [ ] Choose compact source-owned syntax or separately releasable fragments using that inventory. Preserve source occurrence, scope and activation position. Preserve spelling for unresolved literals without assigning numeric types early.
