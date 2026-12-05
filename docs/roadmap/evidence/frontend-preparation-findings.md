@@ -677,6 +677,47 @@ Baseline and candidate were built from the same scratch source path. Each peak w
 
 These counts separate the new binder work from the retired lookups. The AST counters describe attempts and overlapping lookup paths. The existing qualified graph lookup still runs, and each authored capacity edge still uses the same classification. A nine-file, four-worker preparation run retained its original remap counts. The instrumented header path and parsed string remaps both ran zero times on that input, so it exercises the chunked preparation identity path. The new bindings are written after prepared-file remapping, and no additional remapper handles the bound paths.
 
+### Task 2.2 receiver-free capacity demand
+
+The probe starts at `773329c18e455e5f5e8536ca2ee5513bfe995d2e`. It admits one bound fixed alias with a builtin fixed scalar or registered nongeneric nominal element and a plain same-file `#I32` capacity with at most one resolved leaf prerequisite. The demand runs in a module view without const functions. Stage 3 copies the edge from the sort's existing resolution. The pre-trait pass requests the alias on the existing stack. The stack completes `base`, then `capacity`, before the existing alias resolver runs. The ordinary walk and trait barrier stay in place. The receiver-free scope leaves the callable scheduler gate and the early constructor operand consumer untouched. [Stage 3 graph][module-dependencies] [Declaration scheduler][const-schedule] [Alias owner][alias-targets]
+
+Both paths passed the same HTML test with one case selected. It assigns a value typed by `Alias as {capacity Inner}` to `{2 Inner}`, uses `Alias` in a trait requirement and renders `capacity proof 2`. The trace compares the original prefix with narrow demand on that input.
+
+| Observation | Prefix | Narrow demand |
+| --- | --- | --- |
+| Pre-trait walk | `earlier`, `base`, `capacity`, `Inner` scaffold, `Alias` | `base`, `capacity`, `Alias` |
+| Whole-module walk | Rebuilds the `Inner` scaffold | Publishes `earlier` and rebuilds the `Inner` scaffold |
+| Required constant publications | One each for `base` and `capacity` | One each for `base` and `capacity` |
+| Retained capacity edge payload | Zero rows | One `capacity -> base` row, 8 bytes for its two paths, plus a 4-byte alias root |
+
+The measured 12-byte payload is the populated inline handoff record. The two path IDs are part of that record. The trace excludes the optional fields in the owners, header and lane scans and the scheduler's module-width state vector, ID lookup and stack. The probe removes one nominal scaffold visit and moves the independent constant. Both modes run the same initialisers once. These counts cover the handoff and visits.
+
+The trait-control failure uses a valid capacity and an unrelated invalid constant:
+
+~~~moth
+earlier #I32 = "independent"
+base #I32 = 1
+capacity #I32 = base + 1
+Inner = |value I32|
+Alias as {capacity Inner}
+NAMED must:
+    names |This| -> Unknown
+;
+~~~
+
+| Same source | Baseline first error | Probe first error |
+| --- | --- | --- |
+| Remove the trait above and use `base #I32 = 1 / 0` | `MOTH-TYPE-0001` at `1:16`, expected `I32`, found `String` | `MOTH-RULE-0053` at `2:15`, cannot divide by zero |
+| Trait control above | `MOTH-TYPE-0001` at `1:16`, expected `I32`, found `String` | `MOTH-RULE-0035` at `7:21`, unknown type `Unknown` |
+
+The second trace publishes `base`, `capacity` and `Alias` before the trait error. The independent constant has moved past that error even though the demand succeeded. Making `earlier` valid in each fixture exposes the same downstream error in both modes. Swapping the original first two declarations in the failed-base case gives `MOTH-RULE-0053` at `1:15` in both.
+
+Under Rust 1.99.0, Node 24.21.0 and four Rayon workers, the direct `moth check <fixture> --terse` comparisons matched on 15 controls, including the forbidden forward read (`MOTH-RULE-0053`, `1:17`). The receiver-free value/type cycle kept all three `MOTH-RULE-0033` diagnostics at `2:1`, `3:1` and `1:1` and the same related labels in the full renderer. The unknown-element control with a folded zero capacity still reports the element first at `3:20` via the original prefix. The unpublished alias retains `MOTH-TYPE-0001` at `6:30`, expected `None`, before the probe's pre-trait demand runs. The published alias and shared-target trio retain their original results via the existing path.
+
+Five repository HTML cases passed with `moth tests --case <id> --backend html --terse`: `trait_requirement_capacity_alias_success`, `fixed_collection_alias_success`, `fixed_collection_same_file_forward_capacity_rejected`, `type_alias_cycle_rejected` and `const_receiver_signature_cycle`.
+
+The executable source, witnesses, comparison script and traces remain in `tmp/frontend-prep-capacity-demand`. The scratch binary used `cargo build --locked -p moth-cli --bin moth`. `MOTH_TASK22_PREFIX=1` selects the original prefix in that binary and `MOTH_TASK22_TRACE=1` enables the counts. The ordinary baseline binary and the forced-prefix probe agreed on the two mixed failures. The rejected patch has SHA-256 `fd16558a4b244585f24e2924419e3f0098ac09d7421ee0a2330ebd5cfc2382e5`. The branch keeps the Task 2.1 implementation and the ordered prefix. Task 1 and the callable Stage 3 split remain separate.
+
 ## Initial source review record
 
 This review checked source ownership, repeated parser entry, retained Phase 5 roots, declaration scheduling and the preparation/publication boundaries against the stated baseline. It also checked the report's relative implementation links, reference labels, ASCII text and trailing whitespace. No implementation or test fixture was changed.
