@@ -749,6 +749,38 @@ The baseline passed 22 individually selected repository HTML cases using `moth t
 
 The ignored scratch inputs in `tmp/frontend-prep-task3-ordinary-body` add baseline observations specific to the selected lane. An earlier child and later parent reuse one spelling in a function and render `parent=2` in a selected HTML case. Self-initialiser and closed-child reads still emit `MOTH-RULE-0034` at `2:17` and `5:12` respectively. These establish current behaviour. More specific D1 reasons and labels need retained lexical evidence tied to a declaration occurrence, parent scope and activation position. This discovery approves no priority change and introduces no compiler implementation.
 
+### Task 3 fragment implementation gate
+
+Nye approved one releasable fragment per ordinary body. The first handoff check used `2f4ad31bec374b54b5afc10aeeafc611a0aeb6ff` and byte-identical entry files with different provider contracts. The smallest literal witness uses this entry:
+
+~~~moth
+@provider Payload
+
+probe ||:
+    row Payload = {"key" = }
+;
+~~~
+
+`provider/@mod.moth` exports `Payload as {String = I32}` in one project and `Payload as {String}` in the other. The map reports `MOTH-SYNTAX-0033` at `4:28` for a missing value after `=`. The collection reports `MOTH-SYNTAX-0033` at `4:26` for a mixed entry at `=`. Changing the value to `1` passes with the map and keeps the collection error. Changing it to `absent` gives `MOTH-RULE-0034` at `4:28` with the map and keeps the same collection error. This pins whether AST reaches the second operand. Using `{"key"}` gives a valid collection and a missing-separator error for the map at `4:25`.
+
+`resolve_declaration_syntax` resolves `Payload` before creating the initializer cursor. The curly dispatcher then chooses the collection or map parser from that exact type. The collection stops before the second operand. The map passes through the separator and consumes its value with a separate receiving context. A source-owned entry needs the first operand, the separator and the second operand or its deferred fault. The existing syntax owners have no such input. `DeclarationSyntax` carries an initializer range and references, so consuming that shell still requires the grammar replay. `ExpressionRpnItem` refers to typed operands and body state through phase-local IDs and is produced during semantic construction. [Local declaration][local-declarations] [Curly dispatch][curly-dispatch] [Curly literal parser][curly-literals] [Expression fragments][expression-parsing]
+
+The call witness has `@provider accept` and a nongeneric runtime body containing `return accept(1 I32)` at line 4. An exported ordinary `accept |value I32| -> I32` yields `MOTH-SYNTAX-0002` at `4:21`. Exporting `accept type T |value T| -> T` yields `MOTH-RULE-0057` at the same site, before ordinary argument parsing. `accept(1)` passes with both providers. The unchanged label-order control still yields `MOTH-RULE-0054` at `6:19` before an empty operand, while the valid label exposes `MOTH-SYNTAX-0002` at `6:27`. Both checks need authored argument syntax and a typed consumer that chooses the checkpoint. `parse_call_arguments_without_expectations` still parses typed operands through the shared parser. It cannot serve as the source-only producer. [Argument parser][call-arguments]
+
+The bounded body handoff stops here. Extracting the shared neutral operand syntax and the typed consumption checkpoints is a prerequisite to deleting both capture and semantic replay. The brace witness needs source entries independent of receiving type, and the call witness needs distinct argument heads, operand faults and contract-specific checks. Moving the typed parser earlier, retaining only ranges or copying a grammar would leave work or change the established boundary. If this work resumes, start by separately reviewing a shared argument-syntax extraction that preserves the existing semantic router. A whole-body fragment still needs the shared expression grammar, including neutral brace entries, before it can replace the existing route.
+
+The baseline passed seven individually selected HTML controls covering nested/template blocks, a concrete receiver, numeric shape, structural and grouped closer failures, body recovery and later file reservation. The scratch D1 success again rendered `parent=2`. The self-initialiser, closed-child and mixed body-error reports matched the prior baseline byte for byte. Commands and inputs are under `tmp/frontend-prep-body-fragment`. The provider pairs use the ordinary `moth check --terse` entry and a separate `provider/@mod.moth` in each project.
+
+Baseline instrumentation used Rust 1.99.0 and `cargo build --locked -p moth --features data_layout_memory_probe,benchmark_counters --bin data_layout_memory_probe`. With `RAYON_NUM_THREADS=4`, `target/debug/data_layout_memory_probe tests/cases/<case>/input/@entry.moth` gave three identical samples per row for the fields below.
+
+| Existing HTML fixture | Peak live-byte delta | Successful allocation and reallocation calls | Typed expression row capacity bytes | Bounded expression token windows |
+| --- | ---: | ---: | ---: | ---: |
+| `function_body_balanced_blocks_template_semicolon_success` | 479,991 | 13,834 | 2,464 | 6 |
+| `receiver_method_basic_call` | 409,450 | 12,036 | 1,456 | 0 |
+| `numeric_known_shape_shared_pair_runtime` | 25,588,054 | 802,373 | 4,816 | 0 |
+
+The peak is the high-water mark above the pre-compilation live bytes after ledger setup. Allocation calls are counted through the compiler run before printing the report. Each workload recorded one identity preparation-chunk string remap, zero nonidentity chunk string remaps and no prepared-output string payload remap calls. Path remaps and source rebinding are separate. There were zero source token owners retained in the successful report sample. That sample is after frontend work, so it does not measure live token/fragment overlap. These are baseline process and AST measurements. No fragment was constructed, so there is no measured fragment cost, lifetime change or removed work.
+
 ## Initial source review record
 
 This review checked source ownership, repeated parser entry, retained Phase 5 roots, declaration scheduling and the preparation/publication boundaries against the stated baseline. It also checked the report's relative implementation links, reference labels, ASCII text and trailing whitespace. No implementation or test fixture was changed.
@@ -793,6 +825,8 @@ Links point into the current repository. Function names in the text are the prim
 [choice-patterns]: ../../../src/compiler_frontend/ast/statements/match_patterns/choice.rs
 [expression-parsing]: ../../../src/compiler_frontend/ast/expressions/parse_expression.rs
 [call-arguments]: ../../../src/compiler_frontend/ast/expressions/call_arguments.rs
+[curly-dispatch]: ../../../src/compiler_frontend/builtins/expression_parsing.rs
+[curly-literals]: ../../../src/compiler_frontend/ast/statements/collections.rs
 [generic-validation]: ../../../src/compiler_frontend/ast/generic_functions/body_rules.rs
 [emitter]: ../../../src/compiler_frontend/ast/module_ast/emission/emitter.rs
 [const-materialisation]: ../../../src/compiler_frontend/ast/generic_functions/materialisation/const_materialisation.rs
