@@ -602,6 +602,44 @@ The new named-constant omission control exercised ranges `13..14` and `22..27` i
 
 The ordinary candidate is archived locally as `tmp/frontend-prep-field-precedence/field-precedence-candidate.patch`, SHA-256 `d9dcdb94f262718e4cad8b5ebee5f1bf0ebb9348f492964fb8d8745d2b95f18b`. The same directory has the probe inputs, `count-probes.sh` and the instrumented patch. The compiler, crates and test sources were restored to the baseline before the evidence checkpoint. `cargo run --locked --quiet -p moth-cli --bin moth -- tests --case struct_default_pending_constructor_success --backend html --terse` passed 1/1 and `cargo run --locked --quiet -p moth-cli --bin moth -- build docs --release` built 95 files. No performance result is claimed.
 
+### Continuation and exact contract retry
+
+The retry began at clean `07fbfcc21056dd59f184c30add5607dc8b74826b` with Rust 1.99.0 and Node 24.21.0. The previous ordinary archive matched its SHA-256 and applied cleanly to compiler sources. The restored compiler repeated `MOTH-RULE-0053` at `3:29` on the receiver-capacity alias above. The archived build repeated `MOTH-INFRA-0001` during Constant evaluation.
+
+The retry marks the actual speculative validation frame as eligible to suspend. A demanded child stays on the stack until it completes or its failure stops the parent. The receiver-capacity alias and the literal-default control now render `1`. The named-constant nested omission that suspends its standalone validation and completes when demanded renders `7`. The continuation-only compiler still reproduces both qualified and content-backed first-error shifts from the preceding section. Its source patch is archived as `tmp/frontend-prep-contract-retry/continuation-v2.patch`, SHA-256 `c33bebd2682bfa2c316d2315c135f6e6948797b72b92324935ece4dd6a40f0d0`.
+
+The integrated experiment projects bound module-local struct prerequisites as the existing Stage 3 resolver visits each occurrence. Classification precedes target-path deduplication, so a constant can remain both a capacity prerequisite and the value of an authored default. The existing completion map carries the exact contract prerequisites and actual field-owned value targets. The graph keeps its original full edges, provider/directive handling, ordering and diagnostic witnesses. A separate kind of work on the existing AST stack resolves the exact contract. The ordinary declaration uses the same canonical contract and still follows its full graph. A later correction reused already-published alias, struct and constant facts without marking their ordinary declaration work complete.
+
+The rebuilt integrated experiment gave `MOTH-TYPE-0001` at `3:28` on both fully supplied nested controls. The already-published `Alias as Inner` case restored `MOTH-TYPE-0001` at `5:30` for `Wrapper(w = "wrong")`. With `width #I32 = 3`, `Inner = |items {width I32}, spare I32 = @shapes width|` accepted a pretyped fixed `items` value and an explicit `spare`, rendering `0` in the focused case. An incompatible `items` operand gave `MOTH-TYPE-0001` at `3:32` with expected `{3 I32}`, while a failed `width` gave `MOTH-RULE-0034` at `1:14`. The `$doc`-only cycle retained `MOTH-RULE-0033` at `settings.moth:3:1` and `card.moth:1:16`. A valid qualified omission with the same target also used in `$doc` rendered `default text`. The two existing qualified mixed cases retained the Stage 3 cycle diagnostics. Both callable D2 probes continued to report three Stage 3 cycle diagnostics.
+
+An unpublished capacity-dependent alias still displaces the independent type error. Reproduce it with the HTML `@config.moth` and `@entry.moth` from the qualified nested project above, and save this as `shapes.moth`:
+
+```moth
+unrelated #I32 = first_missing
+Inner = |n I32 = @shapes width|
+capacity #I32 = 2
+Alias as {capacity Inner}
+Wrapper = |w Alias|
+Outer = |n I32 = Wrapper(w = "wrong").w.length()|
+width #I32 = second_missing
+```
+
+From the project directory, `moth check --terse` gave the following first diagnostic in the two builds. The provisional `None` in the baseline's message records what its early parser saw at the operand site.
+
+| Source variant | Restored baseline | Integrated retry |
+| --- | --- | --- |
+| As shown | `MOTH-TYPE-0001` at `6:30`, expected `None`, found `String` | `MOTH-RULE-0034` at `1:18`, `first_missing` |
+| Remove the `unrelated` declaration | `MOTH-TYPE-0001` at `5:30`, expected `None`, found `String` | `MOTH-RULE-0034` at `6:14`, `second_missing` |
+| Also replace `second_missing` with `3` | `MOTH-TYPE-0001` at `5:30`, expected `None`, found `String` | `MOTH-TYPE-0001` at `5:30`, expected `{2 Inner}`, found `String` |
+
+The actual type capacity is valid in all three. `width` supplies an authored default on `Inner` and does not determine `{2 Inner}` or the supplied operand. While `Alias` is unpublished, the exact `Wrapper` demand cannot use the already-published-fact path. The ordinary prefix can reach `first_missing` before publishing the alias, and following the full alias-to-`Inner` path can reach the default-only `width` failure. Fixing both cases requires the bound alias and nominal type prerequisites to be available to exact contract work independently of ordinary declaration priority. Park Task 1 completion behind that part of the shared Task 2 refactor. Keep the existing graph and authored-default validation and carry the required-continuation invariant forward.
+
+The ordinary integrated build used `cargo build --locked -p moth-cli --bin moth`. Its HTML runs passed 111/111 struct cases, 149/149 cases selected by `--tag const --tag functions`, the previous 14 focused successes and the six new continuation and contract successes. The local own-capacity error remained at `1:21` as approved. Both sibling orders (`2:20` and `2:46`), real value prerequisites, mixed body error order and namespace guidance were preserved. The exact fixed operands, named slots, written operand order, nested and TIR omissions and fresh materialisation controls were repeated. `cargo test --locked -p moth --lib freeze_rejects_pending_field_default_inside_a_completed_struct` passed 1/1. The existing acyclic-capacity witness still gives `MOTH-RULE-0047` at `8:21`. Its successful neighbour passed and its cycle still gave `MOTH-RULE-0033` at `3:1`.
+
+The counter-only build used `cargo build --locked -p moth-cli --bin moth --features benchmark_counters` and `MOTH_COUNTERS=summary moth check <probe> --terse`. There was one parser entry per authored source and range in all 16 successful probes. The receiver-capacity alias and the shared type/default target each parsed two distinct field defaults once. The 16-, 64- and 256-struct inputs fell from 96 to 32, 384 to 128 and 1,536 to 512 entries. The alias-prefix field remained 4 to 1. Every prototype struct entry was in `struct_slot_completion`. The callable prefix still has a separate parameter entry in `ordinary_parameter_or_other`. These are parser entries, with no shell, fill or timing claim.
+
+The ordinary integrated patch is archived at `tmp/frontend-prep-contract-retry/contract-v2.patch`, SHA-256 `557039c579f3a7b7bd734a1ccbcd21b34c39ae3c622ab8c43fa29e8cca1e7943`. Build logs, probe inputs, count scripts and the separate counter patch are in the same directory. The independent audits and Rust QA confirmed the continuation behavior and the remaining alias gate. The feature checkout keeps only this evidence and restores all compiler and test sources to `07fbfcc2`.
+
 ## Initial source review record
 
 This review checked source ownership, repeated parser entry, retained Phase 5 roots, declaration scheduling and the preparation/publication boundaries against the stated baseline. It also checked the report's relative implementation links, reference labels, ASCII text and trailing whitespace. No implementation or test fixture was changed.

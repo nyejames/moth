@@ -10,7 +10,7 @@
 
 **Status:** Active investigation. The source survey, semantic catalogue and executable baseline are available. Const-function Phase 5 continuation is paused.
 
-**Current slice:** The owner approved the AST-only typed field-default operand, exact field rules and first-error priority for a default's own failed prerequisite. The prototype preserves independent sibling errors in both orders and enters the parser once per authored default. The compiler changes are held because a fully supplied nested constructor loses its independent argument error with a qualified or content-backed default, and a demanded default can suspend before its caller resumes. See the [measured gate](../evidence/frontend-preparation-findings.md#own-field-prerequisites-and-nested-contract-order). A nominal contract demand using the existing type prerequisites is the next decision. Any retry also needs to distinguish speculative validation from demanded work. The callable Stage 3 split remains separate.
+**Current slice:** The retry completed required default continuations and restored independent operand diagnostics for exact contracts with qualified and content-backed defaults. A valid capacity-dependent alias still lets an unrelated constant or default error precede the constructor's operand error. The [alias prerequisite gate](../evidence/frontend-preparation-findings.md#continuation-and-exact-contract-retry) holds the compiler changes. The suggested next boundary is to establish bound alias and nominal type prerequisites together in Task 2, then resume the Task 1 completion path. The callable Stage 3 split remains separate.
 
 **Open choices:** Representation and completion-protocol choices require experimental evidence. D1 and D2 are settled in the canonical references.
 
