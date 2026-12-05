@@ -76,12 +76,17 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let visibility = self.header_visibility(header)?;
             let mut depends_on_waiting = false;
             for_each_named_type_in_parsed_ref(target, &mut |type_reference| {
-                if let VisibleNamedTypeResolution::Declaration(alias_path) =
-                    resolve_visible_named_type_path(type_reference, &visibility)
-                    && waiting.contains(&alias_path)
-                {
-                    depends_on_waiting = true;
-                }
+                let dependency =
+                    type_reference.local_binding().or_else(
+                        || match resolve_visible_named_type_path(type_reference, &visibility) {
+                            VisibleNamedTypeResolution::Declaration(target) => {
+                                Some(*target.local_path())
+                            }
+                            VisibleNamedTypeResolution::External
+                            | VisibleNamedTypeResolution::Unresolved => None,
+                        },
+                    );
+                depends_on_waiting |= dependency.is_some_and(|path| waiting.contains(&path));
             });
             if depends_on_waiting {
                 waiting.insert(header.declaration_path.to_owned());

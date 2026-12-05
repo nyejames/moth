@@ -8,6 +8,7 @@ use super::*;
 use crate::compiler_frontend::datatypes::parsed::ParsedCollectionCapacity;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::utilities::token_scan::InitializerReference;
 
 /// One named type reference preserved from parsed type syntax.
@@ -21,11 +22,23 @@ pub(crate) enum ParsedNamedTypeReference<'a> {
     Bare {
         name: StringId,
         span: Option<SourceSpan>,
+        local_binding: Option<PathId>,
     },
     Qualified {
         path: &'a [StringId],
         span: Option<SourceSpan>,
+        local_binding: Option<PathId>,
     },
+}
+
+impl ParsedNamedTypeReference<'_> {
+    pub(crate) fn local_binding(self) -> Option<PathId> {
+        match self {
+            Self::Bare { local_binding, .. } | Self::Qualified { local_binding, .. } => {
+                local_binding
+            }
+        }
+    }
 }
 
 /// Visit every named type reference inside a `ParsedTypeRef`.
@@ -34,14 +47,24 @@ pub(crate) fn for_each_named_type_in_parsed_ref<'a>(
     visitor: &mut impl FnMut(ParsedNamedTypeReference<'a>),
 ) {
     match parsed {
-        ParsedTypeRef::Named { name, span } => visitor(ParsedNamedTypeReference::Bare {
+        ParsedTypeRef::Named {
+            name,
+            span,
+            local_binding,
+        } => visitor(ParsedNamedTypeReference::Bare {
             name: *name,
             span: *span,
+            local_binding: *local_binding,
         }),
-        ParsedTypeRef::Qualified { path, span } => {
+        ParsedTypeRef::Qualified {
+            path,
+            span,
+            local_binding,
+        } => {
             visitor(ParsedNamedTypeReference::Qualified {
                 path: path.as_slice(),
                 span: *span,
+                local_binding: *local_binding,
             });
         }
         ParsedTypeRef::Applied {
@@ -88,7 +111,8 @@ pub(crate) fn collect_capacity_references_in_parsed_ref(
             fixed_capacity,
             ..
         } => {
-            if let Some(ParsedCollectionCapacity::BareConstant { name, span }) = fixed_capacity {
+            if let Some(ParsedCollectionCapacity::BareConstant { name, span, .. }) = fixed_capacity
+            {
                 references.push(InitializerReference {
                     name: *name,
                     dot_member: None,

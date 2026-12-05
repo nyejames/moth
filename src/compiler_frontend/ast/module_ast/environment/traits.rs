@@ -912,6 +912,7 @@ fn parsed_type_with_trait_this(parsed_type: &ParsedTypeRef, this_name: StringId)
         ParsedTypeRef::This { span } => ParsedTypeRef::Named {
             name: this_name,
             span: *span,
+            local_binding: None,
         },
 
         ParsedTypeRef::Applied {

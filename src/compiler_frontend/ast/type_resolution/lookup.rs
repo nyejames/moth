@@ -333,6 +333,23 @@ pub(super) fn resolve_named_type_from_context(
     ))
 }
 
+/// Consume an already selected module-local alias or non-generic nominal declaration.
+/// A pending alias has no completed metadata; the caller retains the usual diagnostic path.
+pub(super) fn resolve_bound_local_type(
+    path: PathId,
+    context: &TypeResolutionContext<'_>,
+) -> Option<TypeId> {
+    if let Some(alias) = context
+        .resolved_type_aliases
+        .and_then(|aliases| aliases.get(&path))
+    {
+        return Some(alias.target_type_id);
+    }
+
+    let declaration = resolve_declaration_by_path(context.declaration_table, None, &path)?;
+    registered_declaration_type_id(declaration, context)
+}
+
 /// Find a visible trait name matching the supplied identifier.
 ///
 /// WHAT: returns the canonical trait name when the identifier is either a user-visible trait or

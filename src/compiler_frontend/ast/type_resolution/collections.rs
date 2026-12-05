@@ -9,7 +9,7 @@
 //!      this boundary owns the final range check against the exact `I32` capacity domain.
 
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
-use crate::compiler_frontend::ast::module_ast::scope_context::{ScopeContext, ValueDeclarationRef};
+use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::type_resolution::context::TypeResolutionFailureKind;
 use crate::compiler_frontend::compiler_messages::InvalidCollectionTypeReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -64,23 +64,27 @@ pub(crate) fn fold_collection_capacity_with_failure_kind(
     match capacity {
         ParsedCollectionCapacity::Literal { value, .. } => validate_capacity_value(*value, span),
 
-        ParsedCollectionCapacity::BareConstant { name, .. } => {
+        ParsedCollectionCapacity::BareConstant {
+            name,
+            local_binding,
+            ..
+        } => {
             let Some(scope_context) = scope_context else {
                 return Err(capacity_not_constant(failure_kind, span));
             };
 
-            let Some(declaration_ref) = scope_context.get_value_reference(name, span)? else {
-                return Err(capacity_not_constant(failure_kind, span));
-            };
-
-            let declaration = match &declaration_ref {
-                ValueDeclarationRef::Local { declaration, .. } => declaration.as_ref(),
-                ValueDeclarationRef::Shared(declaration) => declaration,
-                // An unresolved body-local numeric binding has no declaration or folded value
-                // yet, so it can never satisfy the capacity constant contract.
-                ValueDeclarationRef::PendingNumeric { .. } => {
-                    return Err(capacity_not_constant(failure_kind, span));
+            let declaration_ref;
+            let declaration = match local_binding {
+                Some(path) => scope_context.bound_module_declaration(path),
+                None => {
+                    declaration_ref = scope_context.get_value_reference(name, span)?;
+                    declaration_ref
+                        .as_ref()
+                        .and_then(|reference| reference.ready_declaration())
                 }
+            };
+            let Some(declaration) = declaration else {
+                return Err(capacity_not_constant(failure_kind, span));
             };
 
             if !scope_context.is_explicit_compile_time_constant(declaration) {

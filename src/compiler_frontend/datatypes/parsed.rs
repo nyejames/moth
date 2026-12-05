@@ -6,6 +6,7 @@
 //!      be confused with resolved semantic type identity.
 
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap};
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
@@ -31,12 +32,15 @@ pub(crate) enum ParsedCollectionCapacity {
     BareConstant {
         name: StringId,
         span: Option<SourceSpan>,
+        // Issued after file preparation merges, for a proven module-local selection.
+        local_binding: Option<PathId>,
     },
 }
 
 /// Parsed type annotation before resolution.
 ///
-/// Does NOT represent semantic type identity.
+/// Header binding may annotate a proven module-local name after file preparation merges.
+/// The occurrence still carries authored spelling and its identity is not a semantic `TypeId`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ParsedTypeRef {
     // -----------------
@@ -47,6 +51,7 @@ pub enum ParsedTypeRef {
     Named {
         name: StringId,
         span: Option<SourceSpan>,
+        local_binding: Option<PathId>,
     },
 
     /// A dotted namespace-qualified type path such as `Canvas.Context` or
@@ -60,6 +65,7 @@ pub enum ParsedTypeRef {
     Qualified {
         path: Vec<StringId>,
         span: Option<SourceSpan>,
+        local_binding: Option<PathId>,
     },
 
     Applied {

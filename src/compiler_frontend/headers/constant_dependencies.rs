@@ -18,6 +18,7 @@ use crate::compiler_frontend::headers::binding_environment::{
     FileVisibility, HeaderBindingEnvironment, NamespaceTypeMember, NamespaceValueMember,
     cross_file_root_local_declaration,
 };
+use crate::compiler_frontend::headers::dependency_canonicalization::bind_local_type_uses;
 use crate::compiler_frontend::headers::module_symbols::{GenericDeclarationKind, ModuleSymbols};
 use crate::compiler_frontend::headers::parse_file_headers::{
     Header, HeaderKind, HeaderPreparationFailure,
@@ -303,26 +304,43 @@ pub(crate) fn add_constant_initializer_dependencies(
         }
     }
 
-    // Collect edges and errors in a first pass, then apply edges in a second pass.
-    // WHY: avoids borrowing headers both immutably (for reading kind/source_file) and mutably
-    // (for inserting into dependencies) at the same time.
+    // Collect edges and errors while binding their source occurrences. Apply the edges after
+    // finishing the diagnostics that read the original hints.
     let mut edges_to_add: Vec<(usize, LocalDeclarationOrderingHint)> = Vec::new();
+    let mut capacity_slots = Vec::new();
 
-    for (header_index, header) in headers.iter().enumerate() {
+    for (header_index, header) in headers.iter_mut().enumerate() {
         let mut const_body_references: Vec<InitializerReference>;
-        let (initializer_refs, reference_header_index) = match &header.kind {
-            HeaderKind::Constant { declaration, .. } => {
-                (&declaration.initializer_references[..], header_index)
-            }
+        let current_is_const_function = matches!(
+            &header.kind,
             HeaderKind::Function { signature, .. }
-                if signature.evaluation == CallableEvaluation::Const =>
-            {
-                let source_path = module_symbols
-                    .source_path_for_header(header)
-                    .expect("header body range has no prepared source-path identity");
+                if signature.evaluation == CallableEvaluation::Const
+        );
+        if !current_is_const_function
+            && header.capacity_references.is_empty()
+            && !matches!(
+                header.kind,
+                HeaderKind::Constant { .. }
+                    | HeaderKind::TypeAlias { .. }
+                    | HeaderKind::Struct { .. }
+                    | HeaderKind::ConstTemplate { .. }
+            )
+        {
+            continue;
+        }
+        let current_source_file = module_symbols
+            .source_path_for_header(header)
+            .expect("header body range has no prepared source-path identity");
+        let visibility = binding_environment
+            .visibility_for(&current_source_file)
+            .map_err(|error| HeaderPreparationFailure::Infrastructure(error.into()))?;
+
+        let initializer_refs = match &mut header.kind {
+            HeaderKind::Constant { declaration, .. } => &declaration.initializer_references[..],
+            HeaderKind::Function { signature, .. } if current_is_const_function => {
                 let source_id = *module_symbols
                     .source_ids_by_source
-                    .get(&source_path)
+                    .get(&current_source_file)
                     .ok_or_else(|| {
                         HeaderPreparationFailure::Infrastructure(
                             InfrastructureFailure::internal(
@@ -395,55 +413,59 @@ pub(crate) fn add_constant_initializer_dependencies(
                             .filter(|reference| !parameter_names.contains(&reference.name)),
                     );
                 }
-                (const_body_references.as_slice(), header_index)
+                const_body_references.as_slice()
             }
 
             HeaderKind::ConstTemplate {
                 condition_references,
                 ..
-            } => (&condition_references[..], header_index),
+            } => &condition_references[..],
 
-            _ => (&[][..], header_index),
-        };
-        let has_initializer_refs = !initializer_refs.is_empty();
-        let has_capacity_refs = !header.capacity_references.is_empty();
-        if !has_initializer_refs && !has_capacity_refs {
-            continue;
-        }
+            HeaderKind::TypeAlias { target } => {
+                bind_local_type_uses(
+                    target,
+                    visibility,
+                    module_symbols,
+                    &mut capacity_slots,
+                    true,
+                );
+                &[]
+            }
 
-        let visibility = match binding_environment.visibility_for(
-            &module_symbols
-                .source_path_for_header(header)
-                .expect("header body range has no prepared source-path identity"),
-        ) {
-            Ok(v) => v,
-            Err(error) => return Err(HeaderPreparationFailure::Infrastructure(error.into())),
+            HeaderKind::Struct {
+                generic_parameters,
+                fields,
+            } if generic_parameters.is_empty() => {
+                for field in fields {
+                    bind_local_type_uses(
+                        &mut field.type_annotation,
+                        visibility,
+                        module_symbols,
+                        &mut capacity_slots,
+                        true,
+                    );
+                }
+                &[]
+            }
+
+            _ => &[],
         };
-        let current_source_file = module_symbols
-            .source_path_for_header(header)
-            .expect("header body range has no prepared source-path identity");
 
         let current_path = header.declaration_path;
-
-        let current_is_const_function = matches!(
-            &header.kind,
-            HeaderKind::Function { signature, .. }
-                if signature.evaluation
-                    == CallableEvaluation::Const
-        );
         // Signature capacities keep their established source-order rule even on a const
         // function. Only initializer, const-body and const-function default references may
         // point forward.
+        let mut capacity_slots = capacity_slots.drain(..);
         let all_refs = initializer_refs
             .iter()
-            .map(|reference| (reference, current_is_const_function))
+            .map(|reference| (reference, current_is_const_function, None))
             .chain(
                 header
                     .capacity_references
                     .iter()
-                    .map(|reference| (reference, false)),
+                    .map(|reference| (reference, false, capacity_slots.next().flatten())),
             );
-        for (reference, is_const_required_reference) in all_refs {
+        for (reference, is_const_required_reference, capacity_slot) in all_refs {
             let resolution = classify_reference(
                 reference,
                 visibility,
@@ -471,9 +493,7 @@ pub(crate) fn add_constant_initializer_dependencies(
                         ));
                     };
                     if position.source_file == current_source_file {
-                        if position.header_index > reference_header_index
-                            && !is_const_required_reference
-                        {
+                        if position.header_index > header_index && !is_const_required_reference {
                             diagnostic_bag.push(same_file_forward_reference_error(
                                 &current_path,
                                 &path,
@@ -487,6 +507,18 @@ pub(crate) fn add_constant_initializer_dependencies(
                         report.cross_file_edges += 1;
                     }
 
+                    if let Some(slot) = capacity_slot {
+                        if slot.name != reference.name || slot.span != reference.span {
+                            return Err(HeaderPreparationFailure::Infrastructure(
+                                InfrastructureFailure::internal(
+                                    CompilerStage::HeaderParsing,
+                                    "capacity dependency reference does not match its parsed occurrence",
+                                )
+                                .into(),
+                            ));
+                        }
+                        *slot.local_binding = Some(path);
+                    }
                     edges_to_add.push((
                         header_index,
                         LocalDeclarationOrderingHint::source_owned(path),
@@ -586,6 +618,7 @@ pub(crate) fn add_constant_initializer_dependencies(
             }
         }
     }
+    drop(capacity_slots);
 
     // Same-file forward and self-reference diagnostics apply to constant shells only.
     // A parameter or field default may name a later constant in the same file; the ordering

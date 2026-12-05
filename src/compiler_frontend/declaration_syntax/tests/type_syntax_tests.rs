@@ -300,6 +300,7 @@ fn declaration_context_parses_named_optional_type() {
             ParsedTypeRef::Named {
                 name,
                 span: Some(_),
+                ..
             } if name == point
         )
     ));
@@ -398,7 +399,7 @@ fn invalid_and_retired_scaled_spellings_stay_named_types() {
         assert!(
             matches!(
                 parsed,
-                ParsedTypeRef::Named { name: parsed_name, span: Some(_) } if parsed_name == name
+                ParsedTypeRef::Named { name: parsed_name, span: Some(_), .. } if parsed_name == name
             ),
             "{spelling:?} must stay on the named-type path, got {parsed:?}"
         );
@@ -555,6 +556,7 @@ fn parses_generic_type_application() {
             ParsedTypeRef::Named {
                 name,
                 span: Some(_),
+                ..
             } if name == box_name
         ) && matches!(
             arguments.as_slice(),
@@ -691,6 +693,7 @@ fn parses_collection_of_generic_type_application() {
                 ParsedTypeRef::Named {
                     name,
                     span: Some(_),
+                    ..
                 } if *name == box_name
             ) && matches!(
                 arguments.as_slice(),
@@ -780,6 +783,7 @@ fn alias_expanded_nested_optional_type_is_rejected() {
         inner: Box::new(ParsedTypeRef::Named {
             name: maybe_name,
             span: None,
+            local_binding: None,
         }),
         span: None,
     };
@@ -884,6 +888,7 @@ fn resolves_named_types_recursively_in_composite_types() {
             inner: Box::new(ParsedTypeRef::Named {
                 name: point_name,
                 span: None,
+                local_binding: None,
             }),
             span: None,
         }),
@@ -962,6 +967,7 @@ fn resolves_generic_instance_base_to_canonical_nominal_path() {
         base: Box::new(ParsedTypeRef::Named {
             name: box_name,
             span: None,
+            local_binding: None,
         }),
         arguments: vec![ParsedTypeRef::BuiltinString { span: None }],
         span: None,
@@ -1008,6 +1014,7 @@ fn generic_instance_resolution_rejects_wrong_arity() {
         base: Box::new(ParsedTypeRef::Named {
             name: box_name,
             span: None,
+            local_binding: None,
         }),
         arguments: vec![
             ParsedTypeRef::BuiltinString { span: None },
@@ -1079,6 +1086,7 @@ fn generic_instance_resolution_rejects_wrong_arity() {
             type_name: Some(name),
             expected: 1,
             found: 2,
+            ..
         } if name == box_name
     ));
 }
@@ -1092,6 +1100,7 @@ fn bare_generic_type_name_requires_type_arguments() {
     let unresolved = ParsedTypeRef::Named {
         name: box_name,
         span: None,
+        local_binding: None,
     };
 
     let box_path = path_fork
@@ -1154,6 +1163,7 @@ fn bare_generic_type_name_requires_type_arguments() {
         facts.shape,
         GenericInstantiationShape::MissingTypeArguments {
             type_name: Some(name),
+            ..
         } if name == box_name
     ));
 }
@@ -1167,6 +1177,7 @@ fn unknown_named_type_reports_consistent_error() {
     let unresolved = ParsedTypeRef::Named {
         name: missing,
         span: None,
+        local_binding: None,
     };
     let declaration_table = Rc::new(TopLevelDeclarationTable::new(
         vec![],
@@ -1262,12 +1273,14 @@ fn unresolved_generic_argument_does_not_intern_instance() {
         base: Box::new(ParsedTypeRef::Named {
             name: box_name,
             span: None,
+            local_binding: None,
         }),
         arguments: vec![
             ParsedTypeRef::BuiltinString { span: None },
             ParsedTypeRef::Named {
                 name: missing_type,
                 span: None,
+                local_binding: None,
             },
         ],
         span: None,
@@ -2190,10 +2203,12 @@ fn map_type_walker_visits_named_types_in_key_and_value() {
         key: Box::new(ParsedTypeRef::Named {
             name: key_name,
             span: None,
+            local_binding: None,
         }),
         value: Box::new(ParsedTypeRef::Named {
             name: value_name,
             span: None,
+            local_binding: None,
         }),
         span: None,
     };
@@ -2210,10 +2225,12 @@ fn map_type_walker_visits_named_types_in_key_and_value() {
             ParsedNamedTypeReference::Bare {
                 name: key_name,
                 span: None,
+                local_binding: None,
             },
             ParsedNamedTypeReference::Bare {
                 name: value_name,
                 span: None,
+                local_binding: None,
             },
         ]
     );
@@ -2228,6 +2245,7 @@ fn named_type_walker_preserves_qualified_path() {
     let parsed = ParsedTypeRef::Qualified {
         path: vec![root, member],
         span: None,
+        local_binding: None,
     };
 
     let mut found = Vec::new();
@@ -2241,6 +2259,7 @@ fn named_type_walker_preserves_qualified_path() {
         vec![ParsedNamedTypeReference::Qualified {
             path: &[root, member],
             span: None,
+            local_binding: None,
         }]
     );
 }
