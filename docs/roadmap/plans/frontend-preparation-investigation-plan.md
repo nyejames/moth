@@ -10,7 +10,7 @@
 
 **Status:** Active investigation. The source survey, semantic catalogue and executable baseline are available. Const-function Phase 5 continuation is paused.
 
-**Current slice:** The owner approved using the current exact field rules in any constructor position. Completing a whole struct in one visit corrected premature receiving types but regressed supplied-slot and nested-default controls. Independent slot probes showed that sparse struct rows can erase a real cycle and an ordinary reference cannot represent a pending default. The next scheduler slice on the existing stack needs a decision on an explicit typed omission operand.
+**Current slice:** The owner approved an AST-only typed field-default operand and the current exact field rules. The slot-specific prototype passed the main local controls and reduced default parsing to one entry per authored range. Its compiler changes are held pending the first-error decision for failed exact field prerequisites and a fix for independent sibling-field precedence.
 
 **Open choices:** Representation and completion-protocol choices require experimental evidence. D1 and D2 are settled in the canonical references.
 
@@ -121,7 +121,7 @@ This is a compatibility review, not a second syntax implementation. Use one gram
 - [ ] Run the relevant default cases and compare typed-parse, completion and shell-conversion counts. Use the D2 pair as the accepted success/failure target. If exact prerequisite changes belong in Task 2, record the remaining implementation gap rather than claiming that default consolidation alone implements D2.
 - [ ] Remove superseded repeated parser calls and readiness state in the same retained slice. Document how future derived defaults fit the one owner without implementing them now.
 
-**Exit:** A smaller default lifecycle with unchanged required validation, a named deletion and measured operation counts. This slice can succeed without introducing a new expression representation. Reject a candidate that merely adds another const-only default cache.
+**Exit:** A smaller default lifecycle with unchanged required validation, a named deletion and measured operation counts. Use the existing expression row and scheduler for any pending slot. Reject a candidate that merely adds another const-only default cache.
 
 ### Task 2: Bind type uses and selected nominal prerequisites earlier
 
