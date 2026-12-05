@@ -10,7 +10,7 @@
 
 **Status:** Active investigation. The source survey, semantic catalogue and executable baseline are available. Const-function Phase 5 continuation is paused.
 
-**Current slice:** The owner approved an AST-only typed field-default operand and the current exact field rules. The slot-specific prototype passed the main local controls and reduced default parsing to one entry per authored range. Its compiler changes are held pending the first-error decision for failed exact field prerequisites and a fix for independent sibling-field precedence.
+**Current slice:** The owner approved the AST-only typed field-default operand, exact field rules and first-error priority for a default's own failed prerequisite. The prototype preserves independent sibling errors in both orders and enters the parser once per authored default. The compiler changes are held because a fully supplied nested constructor loses its independent argument error with a qualified or content-backed default, and a demanded default can suspend before its caller resumes. See the [measured gate](../evidence/frontend-preparation-findings.md#own-field-prerequisites-and-nested-contract-order). A nominal contract demand using the existing type prerequisites is the next decision. Any retry also needs to distinguish speculative validation from demanded work. The callable Stage 3 split remains separate.
 
 **Open choices:** Representation and completion-protocol choices require experimental evidence. D1 and D2 are settled in the canonical references.
 

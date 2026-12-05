@@ -523,6 +523,85 @@ Retention is gated on diagnostic priority. The legacy initial shell parses a def
 
 The existing qualified occurrence scanner could carry bound constructor-contract use without re-reading argument grammar. The revised ordinary build accepted an early `observed #= @types Box(x = 4)` again. The already-bound qualified and content-source field-default ordering edges were kept in their current graph. The qualified supplied and genuinely omitted mixed probes still give the same two Stage 3 cycle diagnostics in both forms at `settings.moth:3:1` and `card.moth:2:32`. Relocate only per-field edges when a candidate can preserve provider and directive ordering, truthful cycle evidence and independent first-error priority. The callable Stage 3 split remained separate. The compiler patch was archived locally and reverted from the feature checkout.
 
+### Own field prerequisites and nested contract order
+
+Nye approved reporting a failed prerequisite of a field before its default, while preserving errors independent of that prerequisite. The restored baseline was `55ae33df56fbe1c5eac5f5cc8a61017c99283ea0`. The archived patch from the preceding experiment matched SHA-256 `151fef7c22445246fbe6ed357e403c307088703791b95b2a2b0957af0d90c74e` and applied cleanly to compiler sources. Baseline probes ran before reapplication. The ordinary builds used pinned Rust 1.99.0, Node 24.21.0 and `moth check <file-or-project> --terse`.
+
+With `bad_capacity #I32 = unknown_constant` first, changing only the struct's second line gave these observed first diagnostics:
+
+| Struct source | Restored baseline | Prototype |
+| --- | --- | --- |
+| `Bad = \|items {bad_capacity I32} = missing_default\|` | `MOTH-RULE-0034` at `2:35`, `missing_default` | `MOTH-RULE-0034` at `1:21`, `unknown_constant` |
+| `Bad = \|value I32 = "wrong", items {bad_capacity I32}\|` | `MOTH-TYPE-0001` at `2:20`, expected `I32`, found `String` | Same |
+| `Bad = \|items {bad_capacity I32}, value I32 = "wrong"\|` | `MOTH-TYPE-0001` at `2:46`, expected `I32`, found `String` | Same |
+| Replace `"wrong"` with `bad_capacity` in either order | `MOTH-RULE-0034` at `1:21`, `unknown_constant` | Same |
+
+The experiment resolved the independently admitted field in its existing declaration row and moved that row into the published nominal members when their exact contracts were ready. The ready pass could discover a dependency in the typed expression, for example an omitted slot nested in the default. In that case the field kept its single typed root for the same scheduler to resume after the dependency. This preserved an independent later field error at `3:47` in the same struct and kept `first_missing` at `1:18` first when both ordinary constant failures preceded the dependent default. A visible alias preserved the `MOTH-TYPE-0001` at `3:49`, and the bare `PI` probe retained `MOTH-RULE-0034` at `3:46`, the field label at `3:34` and both namespace suggestions. A qualified or content-backed default on a sibling preserved the independent `MOTH-TYPE-0001` at `2:73` and `2:71`, respectively.
+
+Two new projects showed a different boundary. In the qualified project, `shapes.moth` contains:
+
+```moth
+unrelated #I32 = first_missing
+Inner = |n I32 = @shapes width|
+Outer = |n I32 = Inner(n = "wrong").n|
+width #I32 = 3
+```
+
+Its `@entry.moth` imports `@shapes Outer` and renders `~[:ok]`. In the content project, `@entry.moth` contains:
+
+```moth
+unrelated #I32 = first_missing
+Inner = |n I32, text String = @note.md|
+Outer = |n I32 = Inner(n = "wrong", text = "given").n|
+~[:ok]
+```
+
+Both use this `@config.moth`. The content project provides `note.md` with `Title` on the first line, a blank line and `Text` on the third line.
+
+```moth
+project #= (
+    name = "test_project")
+html #= ()
+```
+
+Each call supplies every field. The baseline reports `MOTH-TYPE-0001` at `3:28` in the containing source, with `Type mismatch in constructor argument: expected I32, found String`. The candidate reports `MOTH-RULE-0034` at `1:18`, `Unknown value name 'first_missing'`. The `Inner` contract with no authored default preserves the baseline `MOTH-TYPE-0001` at `3:30`.
+
+The exact contract demand still enters the whole nominal declaration. Its hard prerequisite list has deduplicated target paths by this point. Filtering by target can discard a genuine type prerequisite that shares the path of a default prerequisite. Removing the readiness guard still traverses the whole hard prerequisite list. Independent review recommends a nominal contract demand built from existing true type prerequisites, with the Stage 3 graph and ordinary declaration ordering preserved. Omission and declaration validation still need the authored value prerequisites. The distinct demands must preserve provider and directive ordering and real cycle evidence. Qualified and content-source graph edges and the callable Stage 3 split were left in place.
+
+The Rust review also isolated a continuation failure. The independent-ready probe and the receiver signature prerequisites used the same initial stack. The probe could suspend a demanded child and let its parent resume with an unfinished slot. A literal `Leaf.value` passed in both builds. With a named value and capacity alias, the baseline reports `MOTH-RULE-0053` at `3:29` for a non-constant field. The candidate reports `MOTH-INFRA-0001` in Constant evaluation with `struct field default is still pending after prerequisite completion`:
+
+```moth
+width #I32 = 1
+Leaf = |value I32 = width|
+Outer = |value I32 = Leaf().value|
+size #I32 = Outer().value
+Items as {size I32}
+Point = |x I32|
+length #|this Point, xs {size I32}| -> I32:
+    return this.x
+;
+~[:[size]]
+```
+
+A speculative validation root can suspend after discovering a new prerequisite. A demanded child must complete before its waiting parent resumes. Both this continuation failure and the two independent first-error shifts gate retention.
+
+The ordinary candidate passed the selected HTML runs for `--tag structs` (111/111), `--tag const --tag functions` (149/149) and the 14 focused scratch cases. These included the pretyped early and late fixed controls, early named values `1,20,30` and fully supplied values `70,80,90`, nested constructors, no-receiver TIR, fresh materialisation and an early qualified constructor. The incompatible raw brace operands both gave `MOTH-TYPE-0001`. The supplied-operand-order borrow control gave `MOTH-BORROW-0010` at `5:14` and the invalid unused authored default gave `MOTH-TYPE-0001` at `2:16`. The nested pending-operand freeze unit test passed. The omitted `Trio.y` cycle still failed when the projection only read `x`, with `MOTH-RULE-0033` at `3:1`, related declarations at `8:16` and `1:1`, and omission at `4:11`. The existing qualified supplied and omitted mixed cases preserved the two Stage 3 errors at `settings.moth:3:1` and `card.moth:2:32`. Both callable D2 probes still produced their three Stage 3 cycle reports. The independent body errors kept their order.
+
+The latest counter build reran 14 successful `check` probes using `cargo build --locked -p moth-cli --bin moth --features benchmark_counters` and `MOTH_COUNTERS=summary moth check <probe> --terse`. The trace counted `event=parser_entry` at the canonical parser entry by source identity and token-range bounds. On the ordinary baseline path each authored struct range entered once in initial shell preparation, once in ordered rebuilding and once in strict completion. The alias-prefix probe added one rebuild visit that entered the parser. Every measured struct-default entry in the prototype was in `struct_slot_completion`. The free-callable control also retained one parameter entry in `ordinary_parameter_or_other`. These counts exclude argument fills and shell visits and supply no timing comparison.
+
+| Probe | Distinct authored ranges | Baseline entries | Prototype entries |
+| --- | ---: | ---: | ---: |
+| Individual early supplied and omitted, named slots, fixed capacity, nested supplied operand, TIR, or fresh-use controls | 1 each | 3 each | 1 each |
+| Alias-prefix struct default | 1 | 4 | 1 |
+| Nested `Envelope`/`Leaf` omission | 2 | 6 | 2 |
+| `Inner` depends on a named constant and `Outer` uses `Inner().n` | 2 | 6 | 2 |
+| Free callable alias-prefix control (one field and one parameter) | 2 | 5 | 2 |
+| 16, 64 and 256 structs with one early call | 32 / 128 / 512 | 96 / 384 / 1,536 | 32 / 128 / 512 |
+
+The new named-constant omission control exercised ranges `13..14` and `22..27` in the same entry source. Each was parsed once even though the ready pass reached `Outer` before the named constant was published. The Rust review found that the existing declaration row retains the typed root, and that separate guards cover pending declaration rows and reachable pending operands before HIR. The continuation failure above shows why a required dependency cannot use the speculative suspension path even with those guards. Reconstructing the generic type context for every member also remains a cost to examine if the prototype can satisfy the behavioral gates. Fresh materialisation and nested children remain compatible with the Custom Types plan. Missing descendant handling and capacity-proven bracket literals remain future work.
+
+The ordinary candidate is archived locally as `tmp/frontend-prep-field-precedence/field-precedence-candidate.patch`, SHA-256 `d9dcdb94f262718e4cad8b5ebee5f1bf0ebb9348f492964fb8d8745d2b95f18b`. The same directory has the probe inputs, `count-probes.sh` and the instrumented patch. The compiler, crates and test sources were restored to the baseline before the evidence checkpoint. `cargo run --locked --quiet -p moth-cli --bin moth -- tests --case struct_default_pending_constructor_success --backend html --terse` passed 1/1 and `cargo run --locked --quiet -p moth-cli --bin moth -- build docs --release` built 95 files. No performance result is claimed.
+
 ## Initial source review record
 
 This review checked source ownership, repeated parser entry, retained Phase 5 roots, declaration scheduling and the preparation/publication boundaries against the stated baseline. It also checked the report's relative implementation links, reference labels, ASCII text and trailing whitespace. No implementation or test fixture was changed.
