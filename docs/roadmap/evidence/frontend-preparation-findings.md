@@ -640,6 +640,23 @@ The counter-only build used `cargo build --locked -p moth-cli --bin moth --featu
 
 The ordinary integrated patch is archived at `tmp/frontend-prep-contract-retry/contract-v2.patch`, SHA-256 `557039c579f3a7b7bd734a1ccbcd21b34c39ae3c622ab8c43fa29e8cca1e7943`. Build logs, probe inputs, count scripts and the separate counter patch are in the same directory. The independent audits and Rust QA confirmed the continuation behavior and the remaining alias gate. The feature checkout keeps only this evidence and restores all compiler and test sources to `07fbfcc2`.
 
+### Task 2 alias and nominal type ownership
+
+This trace used clean `fad4e3d8d283ccff8df5f57904eb829c67110316`. Its compiler and tests are identical to the restored compiler recorded above. The Task 1 patch is experimental evidence. The following observations use the earlier recorded runs.
+
+| Witness | Required facts and observed result |
+| --- | --- |
+| Unpublished `Alias as {capacity Inner}` | `Wrapper.w` needs the alias target. The target needs the registered `Inner` identity and `capacity = 2`. `width` only supplies `Inner.n`'s default in this example. The retry displaced the operand error at `6:30` with `first_missing` at `1:18`. Removing that declaration displaced the operand error at `5:30` with the default-only `second_missing` at `6:14`. With `width = 3`, the retry reached the exact `{2 Inner}` mismatch at `5:30`. |
+| Published `Alias as Inner` | The nominal identity already satisfies the alias. Consuming the published alias restored the independent `MOTH-TYPE-0001` at `5:30`. Re-entering the alias's ordinary declaration pulled in `width` and produced the unrelated failure at `6:14`. |
+| Shared `width` target | `width` is both a real capacity for `items {width I32}` and a qualified default for `spare I32`. The supplied `spare` case rendered `0` with a pretyped fixed value. The incompatible operand showed `{3 I32}` at `3:32`. A failed `width` kept its real prerequisite diagnostic at `1:14`. |
+| Selected const receiver | `capacity_a` calls `calculate`, whose receiver selects `Point.size_b` and only needs `capacity_b` for that signature. The acyclic witness still gave `MOTH-RULE-0047` at `8:21`. The passing neighbour rendered `2`. Changing only the selected method to `size_a` closed a real cycle with `MOTH-RULE-0033` at `3:1` and related sites `6:1` and `11:1`. |
+
+Header dispatch retains the alias target and member annotations as `ParsedTypeRef`. `bind_module_headers` establishes file visibility after source IDs and string/path identities have been merged for preparation. It canonicalises ordering hints and collects capacity edges, while the parsed leaves still carry spelling. Stage 3 sorts the whole declaration using canonical target paths. Those paths can include both the alias's type reference to `Inner` and `Inner`'s qualified default reference to `width`. After target deduplication, a path alone cannot explain why it was needed. [Header binding][header-preparation] [Type hint canonicalisation][type-hint-binding] [Stage 3 graph][module-dependencies]
+
+Stage 4 already has the right writers. `register_nominal_identities` gives `Inner` its module-local identity before alias resolution. `resolve_one_type_alias` resolves in the declaring file and writes the complete `ResolvedTypeAlias` to the existing alias map. `ConstantResolutionSession` already owns initializer typing and folding, and `fold_collection_capacity_with_failure_kind` checks the exact authored `#I32` value from that owner. The gap is the read path to those facts. `aliases_waiting_for_constants` reselects names on the parsed tree, bare capacity folding looks the spelling up again, and `resolve_constant_dependent_aliases` walks the ordinary declaration prefix up to the last waiting alias to satisfy trait consumers. Without a local const receiver, the existing declaration scheduler currently uses its linear fallback. [Alias owner][alias-targets] [Nominal and prefix work][type-resolution] [Capacity checking][capacity-type-owner] [Declaration scheduler][const-schedule]
+
+The receiver witness shows a separate admission issue. `prepare_const_signature_shapes` queues all missing signature prerequisite paths in declaration order. `capacity_a` can enter `calculate` before the queued `capacity_b` is serviced. Typed receiver lookup already identifies `size_b` by receiver key and member name. On a miss in the ready catalogue it asks `pending_const_receiver_diagnostic` for a diagnostic. Walking `size_b`'s prerequisites cannot find an active ancestor and produces the unresolved-signature error. Selecting `size_a` reaches the active `capacity_a` instead. These distinct signature prerequisites are a control for the alias/member investigation. A later receiver consumer needs a pre-operand wait that preserves its parser progress. The Task 1 evidence carries forward the invariant that demanded work must complete or fail before its parent resumes and only speculative validation may suspend. Its one-entry-per-authored-range result remains a separate completion gate. [Signature preparation][function-signatures] [Receiver lookup][selected-receiver-lookup] [Pending signature diagnostic][scope-lookup]
+
 ## Initial source review record
 
 This review checked source ownership, repeated parser entry, retained Phase 5 roots, declaration scheduling and the preparation/publication boundaries against the stated baseline. It also checked the report's relative implementation links, reference labels, ASCII text and trailing whitespace. No implementation or test fixture was changed.
@@ -666,6 +683,10 @@ Links point into the current repository. Function names in the text are the prim
 [symbol-collection]: ../../../src/compiler_frontend/headers/symbol_collection.rs
 [module-symbols]: ../../../src/compiler_frontend/headers/module_symbols.rs
 [module-dependencies]: ../../../src/compiler_frontend/module_dependencies.rs
+[type-hint-binding]: ../../../src/compiler_frontend/headers/dependency_canonicalization.rs
+[alias-targets]: ../../../src/compiler_frontend/ast/module_ast/environment/type_aliases.rs
+[capacity-type-owner]: ../../../src/compiler_frontend/ast/type_resolution/collections.rs
+[selected-receiver-lookup]: ../../../src/compiler_frontend/ast/field_access/receiver_calls/source_methods.rs
 [environment-builder]: ../../../src/compiler_frontend/ast/module_ast/environment/builder.rs
 [type-resolution]: ../../../src/compiler_frontend/ast/module_ast/environment/type_resolution.rs
 [function-signatures]: ../../../src/compiler_frontend/ast/module_ast/environment/function_signatures.rs
