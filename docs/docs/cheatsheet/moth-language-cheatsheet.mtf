@@ -831,9 +831,9 @@ A source/target pair can conform to only one of the infallible or fallible varia
 
     size = names.length()
     ~names.push("Emmy")
-    first = names.get(0)  -- shared read-only element
-    ~names.set(0, "Huw")
-    removed = ~names.remove(1)
+    first = names.get(0)!  -- shared read-only element
+    ~names.set(0, "Huw")!
+    removed = ~names.remove(1)!
     ~names.clear()
 ]
 

@@ -27,6 +27,10 @@ plain scopes, branches, loops and handlers. A closure body has its own boundary
 and receives parameter and result types from its callback signature. The
 implicit root runtime body follows the same rule. Each binding has one static
 type across all writes and control-flow paths.
+An outer numeric binding captured by a closure completes in its owning body
+before the closure checks uses of that capture. Receivers inside the closure
+cannot choose the outer binding's type. Local bindings first declared after
+formation remain unavailable to the closure.
 Compile-time declarations resolve at their own declaration boundary, so later
 runtime uses cannot retype a named constant. Each concrete generic instance
 gets its own body-local inference state.

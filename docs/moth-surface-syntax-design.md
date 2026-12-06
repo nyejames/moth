@@ -6,6 +6,8 @@ This record describes the final language surface for the coordinated syntax migr
 
 The public source cutover follows hard removal of Wire and Route, completed profile-independent const publication and production provenance/access prerequisites. It starts after the integrated syntax branch becomes the primary development branch. Closure execution, Channels and physical memory delivery retain their own capability gates. Publishing this design does not claim compiler support.
 
+The [task dashboard worked example](moth-final-syntax-worked-example.md) combines the accepted syntax, Custom Types, error handling, traits, retained callbacks and declared regions in one small program. It assumes those later capability gates have also landed.
+
 ## 1. Enclosing forms and boundaries
 
 | Form | Meaning |
