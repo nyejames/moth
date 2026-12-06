@@ -4,7 +4,7 @@ The accepted end-state contract uses one required condition and one optional
 message:
 
 [codeblock, $code "moth":
-    assert (condition Bool, message String? = none)
+    assert {condition Bool, message String? = none}
 ]
 
 This is compiler-owned metadata, not an importable or shadowable Moth

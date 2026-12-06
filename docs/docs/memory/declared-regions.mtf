@@ -1,11 +1,11 @@
 ### Declared region syntax
 
-`name { ... }` creates a declared hard lifetime region in runtime statement position. Values placed into a declared region belong to that declared region for their full lifetime. No declared-region-owned value, projection or alias may outlive the declared region.
+`{name: ... }` creates a declared hard lifetime region in runtime statement position. Values placed into a declared region belong to that declared region for their full lifetime. No declared-region-owned value, projection or alias may outlive the declared region.
 
 A declaration targets the declared region with the `into` keyword:
 
 [codeblock, $code "moth":
-    request {
+    {request:
         parsed ParsedPost into request = parse_post(post)
         html String into request = render_post(parsed)
     }
@@ -15,7 +15,8 @@ A declaration targets the declared region with the `into` keyword:
     name [access/type] into region_name = expression
 ]
 
-There is no `group` keyword. The declared region name is the ordinary value-like identifier before the opening brace.
+The declared region name is the `snake_case` identifier in the brace head.
+There is no region keyword.
 
 ### Bulk cleanup and cycles
 
@@ -27,9 +28,9 @@ The rule that direct source-created cycles require one declared region follows f
 
 ### Declared region header and placement rules
 
-- `name { ... }` is valid only in runtime executable bodies
-- The declared region name follows normal value-like identifier policy
-- Exact `_ { ... }` is invalid and does not create an anonymous declared region
+- `{name: ... }` is valid only in runtime executable bodies
+- The declared region name follows normal `snake_case` value-name policy
+- Exact `{_: ... }` is invalid and does not create an anonymous declared region
 - `into region_name` appears only on declaration receiving boundaries in V1
 - Placement may target the current declared region or a lexically enclosing ancestor declared region
 - Placement may not target a sibling, child, unrelated declared region or builder lifecycle root by spelling its name
@@ -44,24 +45,24 @@ Ordinary declarations written inside the declared region are not implicitly decl
 
 A declared region with no direct or nested placement targeting it produces an unused-region warning. This discourages treating declared regions as labels or general lexical blocks.
 
-### No general lexical-block feature or labels
+### Plain scopes and task lifetimes
 
-A name followed by a braced body declares a region in executable code. `block` is an ordinary identifier and can name a region. The single underscore cannot.
+An empty head `{: ... }` in statement context creates a plain lexical scope.
+It creates no declared lifetime identity, allocation domain or bulk cleanup.
+Ordinary inferred storage can outlive its local binding when lifetime proof
+permits it. Bare `{}` is invalid. See
+@../language-overview/#blocks-and-statements (Blocks and statements) for
+visibility and control-flow rules.
 
-Moth does not add labelled `break`, labelled `continue` or `goto`. Unlabelled `break` and `continue` keep targeting the nearest enclosing loop.
+`{block: ... }` declares a region named `block`, since `block` is an ordinary
+identifier. `{_: ... }` does not declare an anonymous region, and `into _`
+is invalid. Loop control remains unlabelled.
 
-An ordinary statically known `if true { ... }` can provide a rare local lexical scope:
-
-[codeblock, $code "moth":
-    if true {
-        temporary = calculate()
-        use(temporary)
-    }
-]
-
-This is not a special block alias. It follows ordinary static Bool `if` rules, preserves the selected branch scope and disappears before HIR. It does not create a declared region or change ancestor-placement legality.
-
-A function invocation joins the child tasks it starts. Closing a declared region performs bulk cleanup. See @../async (Channels and readiness) for task lifetimes.
+Child tasks belong to their callable invocation. Neither a plain scope nor a
+declared region joins them. Plain scopes still release their logical endpoint
+obligations on source-scope exit. Declared regions perform their normal bulk
+cleanup, with live child obligations governed by the ordinary lifetime proof.
+See @../async (Channels and readiness).
 
 ### `into` declaration position
 
@@ -94,15 +95,28 @@ Placement stays attached to closed receiving boundaries.
 
 A declaration targeting an ancestor declared region is a narrow V1 escape mechanism, not a general definite-assignment system.
 
-- A declaration targeting an ancestor declared region is legal only from a straight-line nested declared region that executes at most once
-- It is invalid directly inside `if` branches, match arms, `catch` branches, loops, repeated template or runtime control flow or any construct that may execute zero or multiple times
-- A statically known `if true { ... }` is still conditional syntax for this rule and does not make ancestor placement legal
+- A declaration targeting an ancestor declared region is legal through straight-line nested declared regions and plain lexical scopes that execute at most once
+- It is invalid when a conditional, repeated or callable boundary lies between the declaration and the destination region, including `if` branches, match arms, `catch` branches, loops and closure bodies
+- A statically known `if {true: ... }` is still conditional syntax for this rule and does not make ancestor placement legal
 - Conditional production must use one declaration in the destination scope whose initializer is a value-producing `if`, match or `catch`
 - A statement loop can fill a collection already owned by the destination region through ordinary exclusive access
 - Name collisions and definite initialization are checked in the destination scope
 - Visibility begins at the declaration point and continues through the remainder of the destination declared region
 
 Ordinary declarations without `into` retain normal lexical visibility.
+
+[codeblock, $code "moth":
+    {request:
+        {:
+            label String into request = [: retained in request]
+        }
+
+        io.line(label)
+    }
+]
+
+The plain scope is transparent to placement. `label` belongs to the destination
+scope because its declaration explicitly targets `request`.
 
 ### Placement eligibility
 
@@ -117,12 +131,12 @@ A fresh result root may retain parameters or other pre-existing values only when
 Nested declared regions are valid.
 
 [codeblock, $code "moth":
-    request {
-        config Config into request = load_config()
+    {request:
+        settings Settings into request = load_settings()
 
-        scratch {
+        {scratch:
             parsed ParsedPost into scratch = parse_post(post)
-            html String into request = render_post(parsed, config)
+            html String into request = render_post(parsed, settings)
         }
 
         use(html)
@@ -199,7 +213,6 @@ Hidden result destinations do not become source signature parameters.
 - no declared-region extraction or declared-region adoption
 - no unrestricted declared-region-to-declared-region adoption
 - no anonymous declared region
-- no general lexical block
 - no control-flow labels
 
 ### Why declared regions exist

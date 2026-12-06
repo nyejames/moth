@@ -11,7 +11,7 @@ A clause-level namespace alias changes the local name of a bound namespace:
 An entry alias changes the local name of one bound symbol:
 
 [codeblock, $code "moth":
-    @core/math sin as sine, PI as CIRCLE_PI
+    @core/math sin as sine, pi as circle_pi
 ]
 
 ### Exact dependency alias contract
@@ -40,7 +40,7 @@ Dependency aliases must not collide with any visible name in the same file, incl
 Aliases do not shadow an existing visible name. A collision is a compile error.
 
 [codeblock, $code "moth":
-    render () -> String {
+    render {-> String:
         return "local"
     }
 
@@ -54,17 +54,26 @@ Resolve the collision by renaming the dependency.
     @other render as render_other
 ]
 
-### Leading-case warnings
+### Category-based naming
 
-An alias whose leading case differs from the bound symbol's leading case produces a warning. The warning is intentionally simple: it catches obvious type-versus-value naming drift without trying to classify every naming convention.
+An alias follows the resolved symbol's naming category. Functions, constants
+and namespaces use `snake_case`, types use `PascalCase` and traits use
+`UPPER_CASE`. Public re-export names follow the same rule. Wrong-case aliases
+are errors, with no case-only warning or automatic rewriting.
 
 [codeblock, $code "moth":
-    -- Warning
+    -- Error: a function alias requires snake_case.
     @core/math sin as Sine
 
-    -- Warning
-    @core/math PI as pi
+    -- Error: a constant alias also requires snake_case.
+    @core/math pi as CIRCLE_PI
+
+    -- Valid
+    @core/math pi as circle_pi
 ]
+
+The Unicode and reserved-name rules are shared with other source declarations.
+See @../language-overview/#comments-and-naming (Comments and naming).
 
 ### Namespace aliases
 
@@ -94,10 +103,10 @@ A clause cannot use a single alias for a direct-selection list. Clause-level `as
 
 [codeblock, $code "moth":
     -- Error
-    @components as Ui Button, Card
+    @components as ui Button, Card
 
     -- Valid namespace alias
-    @components as Ui
+    @components as ui
 ]
 
 ### Local and public-name distinction

@@ -1,21 +1,21 @@
 A function signature gives each value parameter a name and an exact type.
 
 [codeblock, $code "moth":
-    describe (prefix String, subject String) -> String {
+    describe {prefix String, subject String -> String:
         return [prefix, ": ", subject]
     }
 ]
 
-### Parameters and contextual pipes
+### Callable heads and contextual captures
 
-A named function declares parameter names and types in parentheses. A callback
-slot declares its own typed signature between pipes. Loops, pattern captures
-and `catch` also keep pipes for their contextual bindings.
+A named function declares parameter names and types in its braced head. A
+callback slot declares a nested head-only braced signature. Loops, patterns
+and `catch` keep pipes for their contextual bindings.
 
 The planned closure design lets a function declare a callback parameter such
-as `format_label |text String| -> String`. The callback has its own parameter
+as `format_label {text String -> String}`. The callback has its own parameter
 list inside the function's signature. A caller can supply a closure such as
-`|caption| => caption` to that slot. See @../closures/#closures-reference (Closures)
+`{caption: return caption}` to that slot. See @../closures/#closures-reference (Closures)
 for capture, invocation and storage in a declared Custom Type field.
 
 ### Parameter forms
@@ -32,15 +32,16 @@ for capture, invocation and storage in a declared Custom Type field.
 - Parameter names follow the no-shadowing rule.
 - Each parameter name must be unique in the signature.
 
-Directive calls share the ordinary argument parser and slot routing. Ordinary `f()`
-remains valid. Only directive syntax rejects an authored empty `()`.
+Calls use parentheses, including an empty `f()`. Directives have their own
+operand syntax under @../directives (Directives), without a parenthesised
+argument list.
 
 ### Defaults
 
 A default belongs to the declaration.
 
 [codeblock, $code "moth":
-    describe (prefix String = "item", subject String) -> String {
+    describe {prefix String = "item", subject String -> String:
         return [prefix, ": ", subject]
     }
 ]
@@ -64,9 +65,9 @@ It is checked even when every call supplies that parameter.
 Accepted:
 
 [codeblock, $code "moth":
-    DEFAULT_PREFIX #= "item"
+    default_prefix #= "item"
 
-    describe (prefix String = DEFAULT_PREFIX, subject String) -> String {
+    describe {prefix String = default_prefix, subject String -> String:
         return [prefix, ": ", subject]
     }
 ]
@@ -76,6 +77,12 @@ Rejected:
 - runtime bindings
 - runtime function calls
 - references to other parameters
+
+These rules also apply to ordinary value parameters inside callback receiving
+signatures. Defaults belong to the receiving declaration and invocation fills
+omissions before running the body. Callback slots themselves remain required
+and cannot default to closure literals. See @../closures/#closures-reference
+(Closures) for nested signatures, forwarding and executable compatibility.
 
 Custom Type fields can also declare compile-time defaults. Inline anonymous
 field declarations can derive a default from their children's defaults.

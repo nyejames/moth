@@ -7,11 +7,11 @@
 Bind individual symbols or the whole namespace:
 
 [codeblock, $code "moth":
-    @core/math PI, sin, clamp
+    @core/math pi, sin, clamp
 
     @core/math
 
-    angle = math.PI / 2.0
+    angle = math.pi / 2.0
     result = math.sin(angle)
 ]
 
@@ -31,37 +31,37 @@ A namespace alias creates a file-local name:
     ]
 
     [td:
-        [: `PI`]
+        [: `pi`]
         [: `F64`]
         [: pi]
     ]
 
     [td:
-        [: `TAU`]
+        [: `tau`]
         [: `F64`]
         [: 2 * pi]
     ]
 
     [td:
-        [: `E`]
+        [: `e`]
         [: `F64`]
         [: Euler's number]
     ]
 
     [td:
-        [: `SQRT_2`]
+        [: `sqrt_2`]
         [: `F64`]
         [: square root of 2]
     ]
 
     [td:
-        [: `LN_2`]
+        [: `ln_2`]
         [: `F64`]
         [: natural log of 2]
     ]
 
     [td:
-        [: `LN_10`]
+        [: `ln_10`]
         [: `F64`]
         [: natural log of 10]
     ]
@@ -71,6 +71,9 @@ Constants form compile-time `F64` values. Projection preserves their exact
 binary64 identity and checks finiteness before they enter Moth expressions.
 They fold into expressions without runtime lookups. This does not make calls
 to the package's functions compile-time operations.
+
+These are the Moth-facing names. Constants use `snake_case`, with no uppercase
+compatibility aliases. Host implementation names retain their own spelling.
 
 ### Functions
 
@@ -287,7 +290,7 @@ or make this fatal integrity guard catchable.
 ### Numerical contract
 
 Angles are radians for `sin`, `cos`, `tan`, `asin`, `acos`, `atan` and
-`atan2`. `PI` is the radian measure of a half turn and `TAU` of a full turn.
+`atan2`. `pi` is the radian measure of a half turn and `tau` of a full turn.
 
 A mathematical result that is undefined or infinite produces no Moth `F64`.
 The shared external `F64` boundary rejects the non-finite host result with
@@ -313,7 +316,7 @@ argument, fails at the same boundary.
 exceeds `max` the upper bound wins, so the result is `max`.
 
 `atan2(y, x)` returns the angle of the point `(x, y)` from the positive x
-axis, between negative `PI` and `PI`.
+axis, between negative `pi` and `pi`.
 
 `hypot(x, y)` returns the square root of `x * x + y * y` and avoids
 intermediate overflow.

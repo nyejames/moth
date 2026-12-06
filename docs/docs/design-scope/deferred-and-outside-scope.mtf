@@ -13,8 +13,9 @@ deferred feature may appear in the progress matrix and may have a structured
 deferred-feature diagnostic. A roadmap plan owns sequencing, not semantics.
 
 - @../custom-types (Custom Types), including common fields, variants, declared anonymous children and unified compile-time/runtime values
-- @../closures/ (constrained closures) at callback parameters and declared Custom Type fields
-- declared regions (`name { ... }` / `into name`)
+- @../closures/ (constrained closures) with complete callable bodies at callback parameters and declared Custom Type fields
+- the final brace head/body grammar, hard category-based naming and plain lexical scopes `{: ...}`
+- declared regions (`{name: ...}` / `into name`)
 - mandatory lifetime-region and escape validation
 - nested patterns and recursive Custom Types as separate later work, outside Custom Types V1
 - generic external package functions and types
@@ -68,6 +69,12 @@ Inline anonymous field declarations and contextual construction are accepted.
 They preserve nominal identity and do not introduce structural conversion,
 general anonymous type expressions or tuple values.
 
+Each empty runtime literal node requires an established anonymous receiving
+type, including nested nodes. Const empty values can establish their own hidden
+identity and materialise at runtime. Named and inline empty type declarations
+remain valid. See @../custom-types/#anonymous-custom-types
+(Anonymous Custom Types).
+
 Moth constructor arguments can contain expressions. MON uses the literal-data forms of those constructors. The reader gets field types and defaults from a schema.
 
 The standalone Rust `moth-mon` codec is implemented, with the same API and Rust
@@ -109,7 +116,7 @@ V1 leaves these surfaces outside its implementation scope:
 - standalone hidden values as arbitrary generic arguments or independently inferred collection/map element types
 - generic-dependent defaults and generic const evaluation
 - implicit or explicitly annotated default selection for inline anonymous variants
-- block closures, standalone untyped closure inference, general function values and foreign callbacks
+- standalone untyped closure inference, general function values, const closures, default callback literals and foreign callbacks
 - a universal tuple or unit value through `()`
 - general collection/map equality, Custom Type map keys and user-defined operators
 
@@ -117,6 +124,13 @@ Named types may carry anonymous children across ordinary boundaries. Exported
 anonymous constants retain their identity and eligible values can materialise
 at runtime. These permissions do not make unrelated private named types public
 or add a way to name an arbitrary standalone hidden type.
+
+Full-body contextual closures, finite nested callback signatures and ordinary
+value-parameter defaults within callback signatures are accepted under the
+separate @../closures/ (closure contract). Their execution retains its own
+implementation gate, including capture, retention and synchronous invocation
+proof. Custom Types supplies declared receiving slots without bypassing that
+gate.
 
 Moth-native MON integration, a formatter or LSP, full Wasm aggregates, Channels
 execution and new physical memory strategies remain separately sequenced work.
@@ -132,7 +146,6 @@ compiler needn't provide a "coming later" diagnostic.
 Current open questions include:
 
 - default-variant syntax for inline anonymous fields, to revisit only if real usage shows useful demand
-- standalone braced blocks: an ordinary lexical scope or anonymous declared region. Neither form is part of the syntax migration.
 - distinct primitive-backed nominal wrapper or newtype syntax
 - narrow references to named, monomorphic, non-capturing functions
 - @#checked-proof-budget-blocks-proposal (checked proof-budget blocks), whose

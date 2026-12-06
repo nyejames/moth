@@ -173,6 +173,10 @@ compile-time `false`.
 A compile-time `true` condition and a runtime or unknown condition are rejected
 because the compiler does not prove loop termination.
 
+Template loops require a header. The statement shorthand `loop {: ...}` does
+not introduce `["[loop: ...]"]` or change this const-template rule. Required const
+statement loops use the const-function execution budget instead.
+
 Runtime template control flow remains owned by @../templates/#template-control-flow (Template control flow).
 
 ### MON data boundary

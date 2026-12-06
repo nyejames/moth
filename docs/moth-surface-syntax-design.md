@@ -1,420 +1,356 @@
-# Moth Surface Syntax After Unified Bracket Construction
+# Moth Final Surface Syntax
 
-**Accepted design | Updated 4 December 2026**
+**Accepted design | Updated 6 December 2026**
 
-This document records the chosen source syntax for Moth after collections, maps and templates move to square brackets. The examples describe the target language. Read each example as a separate scope unless it refers back to the shared `Size` and `WindowEvent` declarations. The checked reference revisions predate this grammar. The coordinated syntax and Custom Types cutover follows the hard removal of Wire and Route, completed const publication and the required production borrow capabilities. It starts after this branch becomes the primary development branch. Closures V1 follows the cutover. The Channels V1 runtime has its own delivery requirements.
+This record describes the final language surface for the coordinated syntax migration. The canonical topic references linked below own each feature's complete semantics. [Unified Bracket Construction](unified-bracket-construction-design.md) owns construction, splicing, slots and wrappers. Examples here use the accepted target grammar and are independent unless a later example explicitly uses an earlier declaration.
 
-The bracket proposal defines construction, splicing, wrappers, capacity proofs and MON collection data. This companion defines blocks, branch and readiness arms, declared regions, Custom Type declarations and shared field defaults. Read the examples using the agreed spellings even when the linked baseline references use the earlier grammar. [Unified Bracket Construction for Moth](unified-bracket-construction-design.md)
+The public source cutover follows hard removal of Wire and Route, completed profile-independent const publication and production provenance/access prerequisites. It starts after the integrated syntax branch becomes the primary development branch. Closure execution, Channels and physical memory delivery retain their own capability gates. Publishing this design does not claim compiler support.
 
-## 1. Reading the new syntax
+## 1. Enclosing forms and boundaries
+
+| Form | Meaning |
+|---|---|
+| `name {parameters -> results: statements}` | Named callable declaration |
+| `callback {parameters -> results}` | Receiving callback signature |
+| `{names: statements}` in a callback receiving position | Contextual closure body |
+| `TRAIT {method {This -> Result},}` | Trait containing method requirements |
+| `if {head: ...}`, `loop {head: ...}`, `catch {head: ...}` | Control head and executable body |
+| `{: statements}` in statement position | Plain lexical scope |
+| `{scratch: statements}` in statement position | Named lifetime region |
+| `Name = (fields : variants)` | Custom Type declaration |
+| `f(...)`, `Type(...)`, `Type::Variant(...)` | Call or named construction |
+| `(field = value)` | Anonymous custom value |
+| `[T]`, `[N T]`, `[K = V]` | Sequence and map types |
+| `[...]`, `[head: body]` | String, sequence or map construction under its receiving contract |
+| `|names|` | Contextual loop, pattern or catch captures |
+
+An outer-depth colon separates two sections of an enclosing construct. Nested signatures, calls, templates and types retain their own delimiters. Every executable braced body requires a colon, including an empty body. Signature-only braces have no implementation colon. Bare `{}` is not a plain scope.
+
+Opening braces stay on the same logical line as their introducer or name and modifiers. Head newlines are whitespace, not separators. Parameters, ordinary result slots and trait requirements use commas, with optional trailing commas at their list boundaries, including before an outer arrow or colon. Whole Never `-> !` is not a result list. A separating colon may occupy its own line.
+
+Body statements retain ordinary logical-line boundaries. An empty or single-statement body may share its header's line. Closing braces may follow a statement or another closer, and enclosing punctuation may follow a closer. Binary `else:` and match arm headers begin logical lines. Indentation is formatting, not grammar. Literal text, comments and embedded languages keep their own punctuation.
+
+## 2. Named functions and callable bodies
 
 ```moth
-Size = ( width I32, height I32 = 720 )
+greet {name String -> String:
+    return [: Hello, [name].]
+}
 
-WindowEvent = (:
-    Opened,
-    Resized = ( width I32, height I32 = 720 ),
-    Closed,
+refresh {:
+    io.line("Refreshing")
+}
+
+version {-> String:
+    return "1.0"
+}
+
+double #{value I32 -> I32:
+    return value * 2
+}
+
+identity type T {value T -> T:
+    return value
+}
+
+answer #= double(21)
+greeting = greet("Priya")
+```
+
+The const marker stays independent of the head/body colon. `name #{...}` is canonical and same-line whitespace between `#` and `{` is permitted. Existing const eligibility and bounded execution rules remain. Ordinary functions remain runtime functions in every profile.
+
+Functions, methods and generic functions share this head grammar. Receiver methods remain top-level functions in their named type's file, beginning with `this Type` or `this ~Type`. Existing declaration placement remains. Plain scopes do not enable nested named definitions or executable config bodies. The separately planned generic redesign does not follow merely from the delimiter change.
+
+Returns are explicit. Ordinary callable result contracts admit zero or more success slots and an optional final typed error slot, or whole Never `-> !`. Multiple results remain separate slots. `then` supplies a value-producing control's result, while `return` exits its callable. [Function declarations](docs/functions/function-declarations.mtf) and [returns](docs/functions/returns-and-multiple-values.mtf) own those rules.
+
+Foreign annotations use the same head-only notation within their restricted ABI:
+
+```js
+/** @moth.sig emphasize {text String -> String} */
+```
+
+The spelling adds no foreign callbacks, generic signatures, async or new result ABI. Moth-facing names follow Moth naming independently of host export names. [Foreign bindings](docs/packages/external-binding-contracts.mtf)
+
+## 3. Contextual closures
+
+```moth
+label {
+    text String,
+    formatter {value String, prefix String = "Label: " -> String},
+    -> String
+:
+    return formatter(text)
+}
+
+suffix = "!"
+caption = label("Save", {value, prefix:
+    return [prefix, value, suffix]
+})
+
+Button = (
+    label String,
+    on_click {},
 )
 
-describe (event WindowEvent) -> String {
-    return if event is {
-        case Opened: then "opened"
-        case Resized |width, height|: then [: [width] x [height]]
-        case Closed: then "closed"
-    }
-}
-
-events [WindowEvent] = [WindowEvent::Opened, WindowEvent::Resized(1280)]
-descriptions [String] = [loop events |event|:
-    [: [describe(event)]]
-]
+button = Button("Save", {:
+    io.line("Saved")
+})
 ```
 
-The second event carries a width of 1280 and a height of 720. The function reads the completed event through a pattern. The loop constructs two String elements in order. It needs no mutable accumulator or statement that appends a result.
+A receiving declaration supplies the types, access modes and results. A literal names every incoming argument and supplies a complete ordinary body. The body can declare locals, loop, branch, return multiple values and use its declared error or optional result contract. There is no implicit trailing-expression return. Moth closure `=>` and callable parameter pipes are removed.
 
-| Form | What an author can read from it |
-|---|---|
-| `[T]`, `[N T]`, `[K = V]` | A growable collection, a fixed-capacity collection or a map in type position. |
-| `[...]` and `[head: body]` | A construction. A colon at the head boundary introduces body content. |
-| `Name = (fields)` | A named field-only Custom Type, constructed with `Name(...)`. |
-| `Name = (common fields : variants)` | A Custom Type with a mandatory colon before its closed variants. A payload variant declares `Variant = (fields)`. |
-| `Type(...)`, `Type::Variant(...)` and `f(...)` | A named constructor, a payload constructor or a function call with the normal argument list. An anonymous custom value has named entries in parentheses. |
-| `header { ... }` | The body of a function, control-flow construct, declaration or named region. Each construct defines visibility inside its body. |
-| `case ...:` and `else:` | An arm and its fallback. A subject match tests patterns. An expressionless `if` selects a channel operation. |
-| `then` and `return` | `then` supplies a result to an enclosing value-producing construct. `return` exits the function. |
+A closure establishes fresh callable control targets and numeric inference ownership. `return`, `return!`, `?` and `!` leave that invocation. `break`, `continue` and `then` cannot target a construct outside it. A plain scope inside the body preserves its surrounding targets. Each closure starts with checked arithmetic, independent of a formation-site `$fast_math`. Its own eligible statements may carry constraints. Invocation constraints inspect actual callback effects.
 
-Braces mark the block and the construct determines scope. Moth code closes these blocks with `}`. Strings, raw text and embedded languages can still contain literal braces or semicolons. Grouping an expression in parentheses continues to work. Standalone braces introduce neither an anonymous custom type nor a general-purpose lexical block. Whether to add a standalone lexical block or anonymous lifetime region remains a separate open design question.
-
-### Parameters and contextual bindings
-
-Parentheses declare function parameters, trait requirements and Custom Type members in their defining context. Calls and constructors also use parentheses to supply values. A mandatory `=` distinguishes a named type or payload variant declaration from construction.
-
-Pipes declare callback signatures and contextual bindings. A loop, pattern, option test or `catch` supplies the values and their types. Its pipes give those values local names. In a function parameter list, `format_label |text String| -> String` declares one callback slot.
-
-Constrained closures follow the syntax migration. A callback parameter declares its own signature inside the enclosing parameter list. At the call site the closure names the incoming arguments and `=>` introduces its result expression.
+Finite nested receiving signatures are allowed:
 
 ```moth
-row_label (
-    title String,
-    format_label |text String| -> String,
-) -> String {
-    return format_label(title)
+with_reader {
+    action {read {-> String} -> String},
+    -> String
+:
+    return action({: return "ready"})
 }
 
-prefix = "Action: "
-label = row_label("Save", |caption| => [prefix, caption])
+message = with_reader({read:
+    return read()
+})
 ```
 
-The inner `|text String| -> String` belongs to `format_label`. Each invocation supplies a String, which the closure calls `caption`. The closure captures `prefix` from the enclosing scope. A closure can also take zero arguments. In `|| => prefix`, `prefix` is still a capture. [Closures V1](docs/closures/closures.mtf)
+Ordinary input defaults are declaration-owned compile-time values. Invocation routes supplied arguments and completes omissions before execution. Names and defaults govern calls through that receiver, not executable signature compatibility. Forwarding uses the new receiving declaration's names and defaults. Public contracts and fingerprints preserve these observable receiving facts. A callback slot itself remains required and has no default closure literal.
 
-## 2. Functions, ordinary blocks and decisions
+Nested retention destinations resolve within the immediate containing signature. Retaining an outer callback grants no permission to retain callbacks passed on later invocations. `into return` still names the enclosing receiving callable's single success owner, not a callback result slot.
 
-### One pair of braces around a conditional
+The [closure reference](docs/closures/closures.mtf) owns contextual admission, shared/exclusive capture rules, borrowed results, retention, repeated invocation and transitive no-suspend proof. Retained exclusive captures remain prohibited. Callback fields remain non-copyable, including when an inactive variant contains one. This design adds neither unrestricted function values nor const closures. Named monomorphic function references remain a separate design question.
+
+## 4. Traits
 
 ```moth
-report (ready Bool) {
-    if ready {
-        io.line("ready")
-    else
-        io.line("waiting")
-    }
+DISPLAYABLE {
+    display {This -> String},
 }
+
+Label = (text String)
+
+display {this Label -> String:
+    return this.text
+}
+
+Label must DISPLAYABLE
+
+MARKER {}
 ```
 
-The opening brace belongs to the whole conditional. The bare `else` closes the first branch's visibility and starts the second branch. Declarations in one branch stay local to it. A nested conditional closes its own brace pair before the outer conditional resumes. Indentation shows the structure. The tokens determine it.
+A trait is a head-only, comma-separated set of method requirements. Empty marker traits remain valid. Remove the declaration-opening `must`, while retaining conformance `Type must TRAIT` and incompatibility `A must not B`. Existing `This` and `~This` requirement rules remain. [Traits](docs/traits/trait-declarations.mtf)
 
-A producing conditional can supply several results. Moth already has an inline spelling for a short decision.
-
-```moth
-summary (ready Bool) -> String, I32 {
-    label, total = if ready {
-        then "ready", 1
-    else
-        io.warn("waiting")
-        then "waiting", 0
-    }
-    return label, total
-}
-
-caption (ready Bool) -> String {
-    return if ready then "Ready" else "Waiting"
-}
-```
-
-The multi-bind receives two separate result slots. A declaration, assignment or return can receive a producing block. A value-producing branch must supply its required results or leave that path through recognised control flow.
-
-### Block layout
-
-The opening brace appears on the same logical line as the end of its header. Newlines separate ordinary statements. An empty or single-statement body may share the header's line. Nested blocks and consecutive closing braces can share a physical line, and a closing brace may follow a statement even when the block spans several lines. A new sibling statement still requires its normal statement boundary. A comment may follow a closer. A closer may also be followed by punctuation belonging to an enclosing construct. A braced conditional's bare `else` and each match or readiness arm header begin a logical line. A terminal arm's body and the final closer may share a line without a special grammar exception. Indentation has no grammatical meaning. Prefer a separate aligned closing line for multiline blocks when formatting.
-
-### Pattern matches
-
-```moth
-display_size (event WindowEvent) -> String {
-    return if event is {
-        case Resized |width, height| if width > 1920:
-            then [: Wide display, [width] x [height]]
-        else:
-            then "standard display"
-    }
-}
-
-score_band (score I32) -> String {
-    return if score is {
-        case < 0: then "invalid"
-        case 0: then "zero"
-        case >= 90: then "excellent"
-        else: then "ordinary"
-    }
-}
-
-greet (name String?) -> String {
-    return if name is {
-        case |present|: then [: Hello, [present]!]
-        case none: then "Hello, guest!"
-    }
-}
-```
-
-A full match evaluates its subject once and considers its arms in source order. Each pattern arm begins with the reserved keyword `case` at the start of a logical line. A match requires at least one `case`, and each case requires a body. A final statement fallback may be bodyless. The fallback begins with `else:`. The colon ends the pattern and optional guard. The body can begin on that line or continue across several lines. The next arm at the same match depth or the closing brace ends the body.
-
-Custom Type patterns select common and active payload fields by name, in any order, with omissions allowed. Use `as` to rename a capture and `~field` for a mutable alias to an eligible existing place. A computed subject permits shared captures only. Payload fields are available through patterns, while common fields also support ordinary projection.
-
-Guards first see read-only views of every selected capture. A successful guard activates requested mutable aliases for the body. Proven disjoint side effects are allowed, while invalidating a captured field, the subject or its tag is rejected. False-guard side effects persist. Only unguarded arms contribute coverage. Later unguarded arms may cover every variant even when earlier arms have guards. An option match can cover unguarded absence and presence. Ordinary numeric matches need a fallback. A bodyless final `else:` in a statement match explicitly ignores remaining cases.
-
-The `case` marker also identifies a malformed arm early. Moth can continue a comparison across a newline before `is`. A line starting `case false` after `return enabled` begins a new arm even if its colon is missing. Report the missing colon at the arm header. Preserve legitimate multiline comparisons inside statements.
-
-### Recovery and propagation
-
-```moth
-read_label (text String) -> String {
-    count I32 = cast text catch |err| {
-        io.warn(err.message)
-        then 0
-    }
-    return [: Count [count]]
-}
-```
-
-The `I32` receiver supplies the cast target. A failed conversion logs its error and supplies zero to the binding. For a short recovery, `count I32 = cast text catch then 0` uses the existing inline spelling. An error slot, `return!`, postfix propagation and error mapping keep their established contracts. A closing brace introduces no implicit return.
-
-## 3. Bracket construction in ordinary code
-
-Square brackets do different work in type and value position. A binding on the left can supply a receiving type for the construction on the right.
-
-```moth
-title = ["Build", " log"]
-labels [String] = ["Build", "Log"]
-bytes [8 Byte] = [77, 79, 84, 72]
-scores [String = I32] = ["Priya" = 10, "Rob" = 8]
-empty_scores [String = I32] = [=]
-
-first = [1, 2]
-second = [3, 4]
-flat = [first, second]
-rows = [[first], [second]]
-```
-
-`title` joins two strings. `labels` stores two strings. `bytes` contains four bytes and has room for four more. `flat` has four integers. `rows` has two freshly constructed inner rows. Direct nested plain ordered heads preserve a dimension. Independent String or map constructions contribute their completed values, so `words [String] = [[:Hello], [:World]]` contains two Strings, while `[["Home", "Docs"], ["API"]]` constructs rows. Untyped empty or whitespace-only constructions need type evidence; a typed empty sequence body is legal under the ordinary empty-value rules. See sections 2-5 of the bracket design. Splicing a compatible sequence contributes its elements once, in order. A fresh row has its own membership and preserves normal sharing for any reference-valued elements.
-
-Write a fixed collection type as `[capacity T]`. Both parts are required. A positive `I32` literal or visible `#I32` constant supplies the capacity. The old capacity-only annotation goes away. A known field or parameter can still supply the complete fixed type to a literal. A map accepts direct keyed entries and `[=]` for an empty map. A map head gains no sequence-splicing or template-body semantics.
-
-### Statement loops and construction loops
-
-```moth
-announce (names [String]) {
-    loop names |name, index| {
-        io.line([: [index]: [name]])
-    }
-}
-
-greetings (names [String]) -> [String] {
-    return [loop names |name|:
-        [: Hello, [name]!]
-    ]
-}
-```
-
-Both headers bind `name` from the same kind of sequence. The braced body executes statements. The bracket body contributes child results to the receiving collection. Formatting whitespace in a sequence body contributes nothing. Raw text belongs inside a child that constructs a String. Ordinary loops remain useful for `break`, `continue` and explicit mutations. Construction loops cover collection production in the bracket design.
-
-### Reusable templates
-
-```moth
-strong #= [$html:<strong>[$slot]</strong>]
-paragraph #= [$html:<p>[$slot]</p>]
-
-notice = [paragraph:[strong:Build complete]]
-```
-
-A bracket can apply at most one receiving wrapper. The inner application constructs `<strong>Build complete</strong>`. The outer one places that output inside a paragraph. Named inserts, defaults and `$supplied` follow the bracket proposal's slot rules. A stylesheet, a quoted string or raw template text containing `{`, `}` or `;` keeps those characters as data.
-
-## 4. Custom Types, fields and defaults
-
-A Custom Type combines ordered common fields with an optional closed set of variants. The common fields exist in every alternative. A colon is mandatory before the variants and a present variant section is non-empty.
+## 5. Custom Types and anonymous values
 
 ```moth
 Request = (
     url String,
     attempts I32 = 0,
     metadata = (
-        source String = "network",
+        source String = "manual",
     ),
 :
     Pending,
     Complete = (response String),
-    Failed = (reason String, code I32 = 503),
+    Failed = (message String),
 )
 
 pending = Request::Pending("/home")
-complete = Request::Complete("/home", response = "ready")
-failed Request = ::Failed(url = "/home", reason = "offline")
+failed Request = ::Failed(url = "/home", message = "offline")
 ```
 
-The constructor exposes common fields first, then the selected payload. Positional arguments fill those slots in order. Named arguments follow in any order and may skip defaulted slots. Supplied expressions run once in authored order. Duplicate arguments, unknown names and missing required fields are errors. Common and selected payload names cannot collide.
+Common fields exist in every variant. A variant section requires its colon and at least one variant. Common fields precede selected payload fields in constructor routing. Supplied expressions run once in authored order. A field-only type uses `Type(...)`, while any variant-bearing type requires variant selection. Count common and payload fields together: zero fields use bare `Type::Variant`, otherwise parentheses are required even when every field defaults. A zero-payload declaration is a bare variant name, not `Variant = ()`.
 
-With no variants, construct `Size(...)`. With any variants, including a single alternative, select `Type::Variant` or contextual `::Variant`. `Request(...)` is invalid. Count both common and selected payload fields when deciding whether parentheses are required. `Request::Pending(...)` needs them despite having no payload. A zero-field alternative such as `DoorEvent = (: Opened)` uses `DoorEvent::Opened` without parentheses. Reject empty payload declarations such as `Opened = ()`.
+Named and anonymous Custom Types remain nominal. Inline children derive stable hidden identities from their owning declaration. Independent literal sites have their own identities. A fresh literal under a known anonymous receiver constructs that exact type, while an existing equal-shaped value never converts implicitly. Named types retain named constructors.
 
-Explicit defaults are compile-time values checked at declaration, even when unused. Optionality alone supplies no default and explicit `none` stays absent. A field-only anonymous subtree such as `metadata` acquires a derived default when every leaf has an explicit or derived default. Named child types require an explicit parent-field default. An inline anonymous child with variants remains required in V1. Defaults cannot depend on generic parameters.
+Recursive inline field-only defaults remain available when every leaf defaults. Named child fields need explicit defaults. Inline variant-bearing fields remain required in V1 and no variant is selected implicitly. Defaults cannot depend on generic parameters. A supplied nested literal uses its child's defaults, without deep-merging a parent default.
 
-Supplying a nested literal uses the receiving child type's own defaults. It never deep-merges with a parent's default. Every default application gets fresh runtime storage while retaining sharing within that application.
-
-Anonymous values use `(field = value)` entries and allow `()`. An inline anonymous declaration has an identity derived from its owner and member route. A literal without a known receiver has an identity at its static site. A fresh literal under a known anonymous receiver constructs that exact hidden type. Existing equal-shaped values do not convert. Named types still require named constructors.
-
-`#` selects evaluation time, not another type family. Eligible constant Custom Type values can materialise as whole runtime values. Hidden children can cross interfaces inside their named enclosing type and exported anonymous constants preserve their defining identity. Anonymous types have no independently authored signatures, methods or generic argument spelling.
-
-The permanent [Custom Types references](docs/custom-types/overview.mtf) and [constant Custom Type values](docs/constants/constant-custom-values.mtf) own the complete contract.
-
-## 5. MON field defaults
-
-MON reads literal data against a receiving schema. A field with the `Size` schema accepts either `(width = 1280, height = 720)` or `Size(1280, 720)`. The anonymous form requires names. A Custom Type schema contains common fields and optional variants. It may carry an authored type name for checked qualifiers. An unnamed schema supports `::Variant` without inventing a source name.
-
-```mon
-size = (width = 1280),
-event = ::Resized(width = 1280),
-previous = WindowEvent::Opened,
-history = [WindowEvent::Opened, ::Resized(1440), ::Closed],
-```
-
-The example assumes a root schema with a `Size`, two `WindowEvent` fields and a sequence of `WindowEvent`. Both `size` and `event` receive the declared height of 720. Decoding applies prevalidated defaults to omitted common and active payload fields. Constructor ordering and the parentheses rule count both groups. At an optional field, an explicit `none` remains `none`. A supplied nested record uses its own field rules. Moth source expressions and constructor calls do not run during decoding. A host schema field remains required unless its schema explicitly supplies a default. Compiler-derived anonymous defaults arrive as ordinary schema defaults, rather than a second codec inference rule. [MON records and choices](https://github.com/nyejames/moth/blob/d6b323082777e73663c8eacd6e03852f97d7e769/docs/docs/mon/mon-format.mtf#L204-L252) and [schema defaults](https://github.com/nyejames/moth/blob/d6b323082777e73663c8eacd6e03852f97d7e769/docs/docs/mon/mon-format.mtf#L279-L299).
-
-## 6. Channels and readiness
-
-Channels V1 gives each function invocation ownership of the child tasks it starts. Prefix `>>` starts a direct function or receiver-method call as a child task. Dispatch is a statement and its target has zero ordinary success results. Infix `>>` sends a value to a writer. Prefix `<<` receives from a reader. Ordinary calls stay on the current task and can suspend. These are accepted Channels V1 operations awaiting implementation. The examples use the agreed block and arm spellings.
+Every empty runtime literal node needs an established receiving type, recursively:
 
 ```moth
-produce (writer ChannelWriter of String) -> Error! {
-    "Priya" >> writer
-    "Rob" >> writer
-}
+Marker = ()
+marker = Marker()
+Container = (child = ())
+container = Container(child = ())
+empty_value #= ()
+runtime_empty = empty_value
 
-run () -> Error! {
-    reader, writer Channel of String = Channel()
-    >> produce(writer)
-    writer.close()
-
-    loop << reader is |name| {
-        io.line(name)
-    }
-}
-
-run()!
+-- Invalid: no receiving type for the empty runtime literal.
+empty = ()
+holder = (child = ())
 ```
 
-`Channel()` creates an unbuffered channel with the reader first and the writer second. Each send waits for a matching receive. The child holds its own writer, so closing the parent's writer leaves the child free to send both names. When the child exits, its writer closes. The next receive yields `none` and the loop ends. If the parent kept its writer open while draining, it would wait for another name on a channel it kept open itself. Before `run` returns, it joins its child. A child failure reaches the caller through the owning invocation.
+Nonempty anonymous values such as `(name = "Priya", age = 30)` may still infer their hidden identity. Const empty values and config `html #= ()` remain valid. `#` changes evaluation time, not type family.
 
-An expressionless `if` chooses a ready channel operation. Each `case` offers one send or receive. Here `handle` accepts the optional result of receiving from `reader`.
+[Custom Types](docs/custom-types/overview.mtf) owns mutation, field/payload access, default completion, equality and copy. [Constant custom values](docs/constants/constant-custom-values.mtf) owns graph publication and materialisation. The new callable surface does not change those contracts.
+
+## 6. Conditionals and matches
+
+### Binary conditional
 
 ```moth
-if {
-    case incoming = << reader if listening:
-        handle(incoming)
-    case pending >> writer:
-        io.line("sent")
+label = if {ready:
+    then "Ready"
+else:
+    then "Waiting"
+}
+
+short_label = if ready then "Ready" else "Waiting"
+```
+
+A statement conditional may omit `else:`. A value-producing one requires it. Binary `else:` aligns with its `if` statement. There are no else-if chains. Value-producing controls retain their closed receiving sites and result-completeness rules.
+
+### Subject match
+
+```moth
+label = if {request:
+    case Pending:
+        then "Waiting"
+
+    case Complete |response|:
+        then response
+
+    case Failed |message|:
+        then message
+}
+```
+
+The first significant `case` selects matching before any Bool check of the head. Evaluate the subject once, then consider arms in source order. Full matches omit the old outer `is`. Single-pattern predicates retain it, for example `if {request is Complete |response|: ...}`.
+
+The first case begins on the next logical line after the head colon. Later `case` and match `else:` headers also begin logical lines. Arms are canonically indented one level and their statements another. At least one case is required, each case has a body and a final statement fallback may be empty. Commas do not delimit arms or statements.
+
+Named selective captures, renaming, mutable activation after successful guards, persistent false-guard effects and exhaustiveness retain their existing semantics. A reserved `case` at the active match depth starts an arm even when malformed, supporting a diagnostic at the missing separator without consuming the next arm. [Pattern matching](docs/branching/pattern-matching.mtf)
+
+### Subjectless selection
+
+```moth
+action = if {:
+    case health <= 0:
+        then "retreat"
+
+    case enemy_visible:
+        then "attack"
+
     else:
-        io.line("nothing ready")
+        then "wait"
 }
 ```
 
-The trailing Boolean guard enables the receive when `listening` is true. The binding `incoming` exists only in the winning arm's body. Write `case << reader:` to receive and discard the result. Use an ordinary `if condition` for a Boolean test or a subject match for a value pattern. An expressionless `if` rejects either as a case header.
+There are two homogeneous modes:
 
-Among ready arms, the scheduler selects fairly and commits at most one operation. A losing receive consumes nothing and a losing send retains its payload. A final `else:` runs immediately when no enabled operation is ready. Omit it to wait. For one unconditional operation, write `message = << reader` or `message >> writer` directly.
+| Mode | Evaluation and fallback |
+|---|---|
+| Ordinary Bool or single-pattern predicates | Test in source order and select the first successful arm. Each reached subject is evaluated once. Existing capture/guard rules apply. Final `else:` is required, with an empty fallback permitted only for statements. |
+| Complete channel send/receive offers | Preserve enabled-operand preparation, fair arbitration and atomic at-most-one commitment. `else:` is an immediate fallback, while omission waits. Readiness is statement-only. |
 
-A receive on an open, empty channel waits. Once the last writer closes and the buffer drains, the reader stays ready and returns `none`, so a repeated selection must handle closure or disable that arm. A send with no remaining readers is also ready. If that send wins, it raises a recoverable error and skips its success body. The sender retains a payload that the channel never accepted.
-
-[Channels V1 source reference](https://github.com/nyejames/moth/blob/f8e1f585573c9d3939b48e89b6644a75784c98c0/docs/docs/async/channels.mtf#L5-L146)
-
-## 7. Named regions, methods and other block forms
-
-A declared region has a name and a braced body in executable code. A declaration with `into name` selects the lifetime of eligible fresh storage or an independent copy. This example uses a short-lived copy while preparing a result for an enclosing region.
+Both require at least one case. Mixed modes are rejected. An ordinary receive expression used within a predicate remains an actual, potentially waiting receive, not an offer.
 
 ```moth
-print_copy (source [Byte]) {
-    request {
-        scratch {
-            temporary [Byte] into scratch = copy source
-            saved [Byte] into request = copy temporary
-        }
-        io.line([: Saved [saved.length()] bytes])
+if {:
+    case incoming = << reader if listening:
+        handle_optional(incoming)
+
+    case pending >> writer:
+        io.line("Sent")
+
+    else:
+        io.line("Nothing ready")
+}
+```
+
+Here `handle_optional` accepts the optional receive result. Prospective receive bindings are visible only in the winning body, not in the enabling guard. Losing offers do not commit operations. Dispatch, channels, cancellation and invocation-owned task joins retain the [Channels contract](docs/async/channels.mtf).
+
+## 7. Loops and recovery
+
+```moth
+loop {names |name, index|:
+    io.line([: [index]: [name]])
+}
+
+loop {0 to 10 by 2 |number|:
+    io.line([: [number]])
+}
+
+loop {~scanner.next_token() is |token|:
+    inspect(token)
+}
+
+count ~= 0
+loop {:
+    ~count += 1
+    if {count is 3:
+        break
     }
 }
+
+value I32 = cast text catch {|err|:
+    io.warn(err.message)
+    then 0
+}
 ```
 
-`saved` is visible after `scratch` closes because the declaration targets `request` from a straight-line nested region. The copy lets it outlive `temporary`. An ordinary local declaration inside `scratch` keeps its normal visibility. Ancestor placement retains the existing restrictions across a conditional, loop or match arm.
+An empty statement loop head means `true`. It has the same control, scope, scheduling and const execution behaviour as `loop {true: ...}`. Without a reachable break targeting it, execution cannot resume after the loop. Body returns and error propagation still escape their callable and do not establish Never. Even an empty const spin consumes the ordinary interpreter work budget.
 
-Each region reclaims its storage together on every exit, including an early return or propagated error. Leaving an ordinary branch has no such bulk-placement meaning. A spawned task still belongs to its function invocation, and all task arguments must satisfy the lifetime rules. A region closer cannot join a child task. The spelling introduces no `region` or `drop` keyword. [Declared region contract](https://github.com/nyejames/moth/blob/d6b323082777e73663c8eacd6e03852f97d7e769/docs/docs/memory/declared-regions.mtf)
+Existing collection/range evaluation, `to`, inclusive `to &`, signed steps and repeated predicate semantics remain. Template loops keep their separate grammar and const restrictions. `[loop: ...]` remains invalid.
 
-### Trait requirements, methods and generics
+A catch without a binding uses `catch {: ...}`. Inline `catch then ...` and `catch |err| then ...` remain. Recovery covers its selected whole expression and preserves earlier effects. [Loops](docs/loops/conditional-loops.mtf) and [catch](docs/errors/catch-and-recovery.mtf)
 
-The body convention also applies to trait declarations. The requirements are signatures. A receiver method supplies its implementation at the usual top-level definition site.
+## 8. Plain scopes and named regions
 
 ```moth
-DISPLAY_TEXT must {
-    display (This) -> String
+{:
+    temporary = calculate()
+    inspect(temporary)
 }
 
-Label = ( text String )
-
-display (this Label) -> String {
-    return this.text
-}
-
-Label must DISPLAY_TEXT
-
-render type Item is DISPLAY_TEXT (item Item) -> String {
-    return item.display()
+{scratch:
+    {:
+        bytes [Byte] into scratch = [77, 79, 84, 72]
+    }
+    io.line([: [bytes.length()] bytes])
 }
 ```
 
-A Custom Type keeps common-field access and mutation through an eligible mutable place, such as `~size.width = 1600`. Mutable payload access uses a pattern capture. A mutable receiver may replace the complete caller value with `~this = replacement`, including selecting another variant, once no live capture would be invalidated. Complete the right-hand side before committing that replacement. Methods belong to the whole named type and remain top-level declarations in its file.
+Plain scopes reuse lexical visibility and no-shadowing. They preserve surrounding return, loop and `then` targets, produce no implicit result and create no declared lifetime region or task join. Inferred storage can outlive a local binding when normal proof permits. Existing endpoint release obligations still apply at source-scope exit.
 
-Equality requires the exact same nominal type and recursively eligible common fields and every possible payload. It compares the common fields, active tag and active payload. Copy eligibility also checks all alternatives, then copies only the active graph while preserving its internal sharing.
+Named regions remain runtime-only. Only explicit `into name` places fresh storage or an independent copy there. Straight-line plain scopes are transparent to ancestor placement and destination-scope visibility. Conditional, repeated and callable crossings retain their restrictions. Region exits preserve cleanup, cycle and escape rules. There are no anonymous declared regions or `into _`. [Plain scopes](docs/language-overview/blocks-and-statements.mtf) and [declared regions](docs/memory/declared-regions.mtf)
 
-Generic functions and const functions use the same braced body. This const function has a typed parameter, a folded call and an ordinary return.
+## 9. Naming and literal-data boundaries
 
-```moth
-identity type A (value A) -> A {
-    return value
-}
+| Category | Required spelling |
+|---|---|
+| Functions, methods, values, constants, fields, parameters, captures, regions and namespaces | `snake_case` |
+| Custom Types, variants, aliases and generic parameters | `PascalCase` |
+| Traits | `UPPER_CASE` |
+| Import aliases and public renames | Resolved symbol category |
 
-twice #(value I32) -> I32 {
-    return value * 2
-}
+Structural and semantic classification precedes hard naming validation. Case may rank suggestions for malformed input, but does not select the interpretation of valid code. Every ordinary constant follows snake_case, including top-level constants. Core Math exposes `pi`, `tau`, `e`, `sqrt_2`, `ln_2` and `ln_10` with unchanged F64 values and explicit imports. No uppercase aliases are retained. Host identifiers retain their own language's naming.
 
-width #I32 = twice(640)
-screen = Size(width)
-```
+Unicode lexical validity and reserved-name rules remain shared with MON. Case checks apply to cased letters, including the first cased letter for PascalCase. Fully uncased scripts are allowed in structurally determined categories. Do not add Unicode normalisation or impose source category casing on literal MON names. Type-like generic metadata remains distinct from ordinary value constants. [Naming](docs/language-overview/comments-and-naming.mtf)
 
-Ranges keep their existing endpoint and stepping rules in this reshuffle. With a positive step of one, `loop 1 to 3 |n| { ... }` visits 1 and 2. The inclusive `loop 1 to & 3 |n| { ... }` also visits 3. A later range proposal can address that spelling separately.
+MON remains literal data decoded against a prepared schema. Its Custom Type schemas preserve common/payload defaults, nominal qualifiers and explicit `none`. Compiler-derived anonymous defaults arrive as ordinary validated defaults, without codec inference or evaluation of Moth source. Bracket sequences and maps cut over with Moth. [MON](docs/mon/mon-format.mtf)
 
-## 8. Grammar and downstream contracts
+## 10. Migration and acceptance
 
-### Reading the boundary at its owner
+One retained grammar owner handles each delimiter/head. Reuse ordinary callable bodies, signature members and lexical scopes. A closure resets callable control/numeric ownership, while a plain scope preserves surrounding control. Keep the foreign ABI parser bounded. Later stages consume resolved types, places, operation modes and lifetime facts without reparsing source.
 
-A parser can distinguish the main forms from their headers. `if condition {` starts a Boolean block or single predicate. `if subject is {` introduces a subject for pattern matching. `if {` starts a readiness statement. Within a match or selection, recognise `case` and `else:` at the active arm-list depth. Nesting, the pattern or operation and its optional guard determine where the arm colon belongs. A colon inside an operand's template belongs to that template. An ordinary `else` belongs to its owning Boolean conditional.
+The coordinated implementation removes old collection delimiters, colon/semicolon bodies, parenthesised declared parameters, callback pipes, Moth `=>`, outer-match `is`, declaration `must` and `name {body}` regions. Keep contextual pipes, conformance `must`, inline if/catch and bracket template controls. Raw content and embedded languages retain their bytes. The shared lexical cutover reserves `case` and `into` and releases obsolete bare `async`, `yield` and `checked` reservations without enabling their old grammar.
 
-The Custom Type declaration `WindowEvent = (: ... )` occurs in a type definition. Before its colon are common fields. After it are variants. A field such as `metadata = (source String)` declares an anonymous child type, while `(source = "cache")` supplies a value. Naming categories distinguish fields from types and variants, but never infer the missing colon. A declared region such as `request { ... }` occurs in an executable body. Data labels stay distinct from local bindings and computed map keys.
+| Accepted case | Nearest rejected case or required distinction |
+|---|---|
+| `work {:}` and `work()` | A declaration body without its colon, or call syntax used to declare parameters |
+| `TRAIT {method {This},}` and `MARKER {}` | A trait implementation body, missing requirement comma or wrong category case |
+| A contextual `{value: return value}` | An independently inferred closure binding, missing receiving signature or implicit tail result |
+| Nested callbacks and ordinary input defaults | Callback-slot default literal, nonlocal control exit or inherited formation-site fast mode |
+| Full match with logical-line cases | Missing case colon, nested case stealing an outer arm or a nested template colon ending the head |
+| Ordered subjectless predicates | Missing fallback, no cases or mixed channel offers |
+| Fair readiness with optional fallback | Treating it as ordered predicates or exposing a prospective binding to its guard |
+| `loop {:}` | `loop {}`, captures without a source, malformed range or `[loop: ...]` |
+| Plain `{:}` and named `{scratch:}` | Bare `{}`, `into _` or ancestor placement across a conditional/repeated/callable boundary |
+| Contextual runtime `()` and const empty values | Any independently inferred empty runtime literal, including a nested leaf |
+| Nested callback inside a call inside a bracket head | Its colon/newlines must not switch the surrounding bracket into text mode |
+| Source naming diagnostics | MON names remain governed by lexical/schema rules and embedded host names remain unchanged |
 
-### Information the compiled program needs
-
-- Carry the construct, its opener and the boundaries of each branch through parsing. A single brace pair around `if` can enclose sibling scopes. Name resolution must give a match capture to its guard and body, and a readiness receive binding only to its winning body.
-- Publish one Custom Type definition with common fields, optional variants and completed defaults. Constructor views flatten common fields before the selected payload without duplicating type definitions. Preserve authored evaluation order. Anonymous child origins and concrete specialisations survive publication without donor-local IDs. Pattern consumers receive resolved field selectors and real places from the semantic owner.
-- A MON reader obtains validated defaults from its prepared data schema. Apply the same omission and nominal type rules to a qualified variant. Preserve explicit `none` when the data supplies it. Generated Moth code or a call into the Moth evaluator is unnecessary for decoding.
-- Preserve region identity, placement and the selected channel operation through later lowering. Changing source punctuation creates no new lifetime, transfer, scheduler or wire-encoding policy.
-- Formatters, syntax highlighting and diagnostics need to identify brace and colon roles by context. Embedded CSS, JavaScript, raw template text and MON data each retain their own lexical rules. The old grammar also has inline-closer exceptions. A future implementation needs an explicit account of how those layout rules map to the new closers.
-
-These contracts identify observable information a later plan must preserve. The bracket proposal remains the authority for construction resolution, capacity checks, contribution order and template lowering.
-
-## 9. Migration and observable acceptance criteria
-
-Read the old spellings against the language reference at `d6b32308` and the Channels V1 reference at `f8e1f585`. The examples below describe the expected source and behaviour after the redesign. Use them as source-language acceptance cases for a later implementation.
-
-### Translating existing source
-
-| Existing source | Agreed spelling | What to check |
-|---|---|---|
-| `if ready:` with bare `else` and one closing `;` | `if ready {` with bare `else` inside the same pair of braces | Exactly one branch runs. Each branch has its own bindings. |
-| `if score is:` with `< 0 =>` and `else =>` | `if score is {` with `case < 0:` and `else:` | A value match still uses `then` to supply its results. The existing coverage rules still apply. |
-| Channels V1 `if:` with `pending >> writer =>` | `if {` with `case pending >> writer:` | This is a readiness statement. A losing send transfers nothing. |
-| `scratch:` closed by `;` | `scratch {` closed by `}` | Preserve explicit `into scratch` placement and cleanup on each exit. |
-| `WindowEvent ::` with a variant list closed by `;` | `WindowEvent = (:` with the list closed by `)` | Keep `WindowEvent::Opened` and `WindowEvent::Resized(...)` at use sites. |
-| A colon-delimited loop over `0 to 2` or `0 to & 2` | A braced loop body with the same range header | With a step of one, the first range visits 0 and 1. The second also visits 2. |
-
-Migrate collection literals according to what they store. Old `names = {"Priya", "Rob"}` becomes `names [String] = ["Priya", "Rob"]` to preserve two elements. An inferred all-String head would concatenate them. Keep braces that belong to text or foreign code. For example, `[:case Ready: {ok}]` produces the String `"case Ready: {ok}"`.
-
-### Distinguishing the new forms
-
-- **Match guard.** Given `Resized = (width I32, height I32 = 720)`, the call `WindowEvent::Resized(width = 1280)` completes both fields. In `case Resized |width, height| if height > 0:`, both names are available to the guard and body. A sibling arm using `height` without a binding fails. Omitting the required `width` at construction also fails. A MON decoder with the corresponding prepared schema supplies the same height without evaluating source code.
-- **Readiness guard.** In `case incoming = << reader if listening:`, the guard reads the existing Bool `listening`. The winning arm receives the optional result as `incoming`. Replacing the guard with `if incoming is none` fails when `incoming` is the prospective binding. A fallback runs immediately when no enabled operation is ready. Without a fallback the selection waits. Readiness commits at most one operation.
-- **Arm boundaries.** A `case` in a nested match belongs to that match. A line-initial `is` that continues an equality expression after `return value` still belongs to the return. A missing colon in `case Resized |width, height|` should point to that header and allow the next arm at the same brace depth to be recognised. A colon inside a nested template cannot complete the header.
-- **Closing the intended construct.** In a Boolean `if`, `else` belongs inside the open brace pair. An `else` after the completed outer `}` with no enclosing conditional is an error. A missing inner `}` should identify its opener. A literal `}` in `[: }]` neither closes the executable body nor repairs the missing brace.
-- **Region exit.** A binding placed into an enclosing `request` region from a straight-line nested `scratch` remains usable after `scratch` closes. An ordinary local of `scratch` goes out of scope there. Placing an ancestor-owned declaration across a conditional boundary still fails. Returning early still ends every region exited.
-
-The shared identifier policy reserves `case` and `into` after the syntax cutover, including their case variants and leading-underscore forms in MON. Release the obsolete bare-word reservations `async`, `yield` and `checked`. The proposed `$checked` directive remains a separate open research question. Remove the obsolete bare-keyword grammar and diagnostics. Section 2 fixes the layout grammar independently of formatter preferences. Standalone blocks remain an open question outside the migration.
-
-### Reference revisions
-
-- [Blocks and statements](https://github.com/nyejames/moth/blob/d6b323082777e73663c8eacd6e03852f97d7e769/docs/docs/language-overview/blocks-and-statements.mtf) and [pattern matching](https://github.com/nyejames/moth/blob/d6b323082777e73663c8eacd6e03852f97d7e769/docs/docs/branching/pattern-matching.mtf) give the pre-reshuffle delimiter and control-flow contracts.
-- [Expression newline handling](https://github.com/nyejames/moth/blob/d6b323082777e73663c8eacd6e03852f97d7e769/src/compiler_frontend/ast/expressions/parse_expression_dispatch.rs#L1525-L1594) and [arm boundary recognition](https://github.com/nyejames/moth/blob/d6b323082777e73663c8eacd6e03852f97d7e769/src/compiler_frontend/ast/statements/match_arm_boundaries.rs) show why a leading arm marker helps diagnose a missing separator.
-- [Shared MON identifier rules](https://github.com/nyejames/moth/blob/d6b323082777e73663c8eacd6e03852f97d7e769/docs/docs/mon/mon-format.mtf#L101-L114) describe the compatibility surface for any newly reserved word.
-- [Channels V1](https://github.com/nyejames/moth/blob/f8e1f585573c9d3939b48e89b6644a75784c98c0/docs/docs/async/channels.mtf) supplies the task, endpoint and selection semantics. This companion replaces its older control-flow punctuation.
+At activation, inventory the real executable corpus rather than pinning a test count. Preserve each case's semantic purpose, expected stage, stable diagnostic reason and runtime/target outcome. A former semantic negative cannot count as preserved merely because it now fails parsing. Carry assigned syntax bug closures and audit gates through the coordinated implementation. Migrate packages, scaffolds, foreign annotations, generated fixtures and presentation tooling with the compiler cutover, not while publishing future design documentation.

@@ -21,17 +21,27 @@ the comment marker for Moth code. `$todo` annotates the next source statement or
 declaration and is not a template comment. `$doc` likewise annotates
 declarations. See @../directives (Directives).
 
-### Naming conventions
+### Required naming
 
-- Variables and functions use `regular_snake_case`.
+The compiler resolves a declaration's category from its structure and context,
+then checks its name. A wrong-case name is a hard diagnostic, not a warning or
+an instruction to reinterpret the declaration.
+
+- Functions, methods, fields, parameters, local bindings and constants use
+  `snake_case`. Top-level and exported constants follow the same rule.
+- Captures, region names and namespaces use `snake_case`.
 - Custom Types, variants, type aliases and generic parameters use `PascalCase`.
-- Trait names use all-caps identifiers such as `DISPLAY_TEXT`.
-- Names should describe their role rather than their storage or implementation detail.
+- Traits use `UPPER_CASE`, such as `DISPLAY_TEXT`.
+- Import aliases and public renames follow the resolved symbol's category.
+
+Names should describe their role rather than their storage or implementation
+detail. Source names exposed by foreign bindings follow these rules too.
+The foreign implementation's own identifier keeps its host-language spelling.
 
 [codeblock, $code "moth":
     retry_count = 3
 
-    load_profile (user_id String) -> String {
+    load_profile {user_id String -> String:
         return "profile"
     }
 
@@ -39,6 +49,25 @@ declarations. See @../directives (Directives).
         display_name String,
     )
 ]
+
+Every name must first satisfy the lexical rules below. `snake_case` and
+`UPPER_CASE` permit underscores and lexically valid digits,
+require at least one alphabetic character and require every cased letter to
+have the indicated case. `PascalCase` permits alphanumeric characters without
+underscores and requires the first cased letter to be uppercase. Uncased
+letters do not fail a casing check, and wholly uncased alphabetic names remain
+valid in structurally determined categories. These checks use Unicode
+character properties rather than imposing an ASCII-only identifier policy.
+
+Compile-time evaluation and declaration category are separate. `#` does not
+make a name type-like or permit uppercase value constants. Generic type
+metadata keeps its type-like category even in a grammar that marks it as
+compile-time information.
+
+The parser may use case when ranking repairs for malformed input. It cannot
+use a name's case to select the meaning of otherwise valid code. In a Custom
+Type declaration, the mandatory colon separates fields from variants. A
+wrong-case field before it remains a field with a naming error.
 
 ### Name collisions
 
@@ -56,7 +85,11 @@ case-sensitive, including `this` and `This`. `moth-lexical` owns one shared
 source-word inventory and user-name predicate for Moth and MON, including
 reserved-only names. The predicate strips leading underscores and
 matches reserved words without regard to ASCII case. It applies no Unicode
-normalisation or XID substitution. Lexical validity and declaration categories are separate checks. In Custom Type grammar, `PascalCase` selects a named type or variant and `snake_case` identifies a field. The wrong category is a declaration error. The colon remains mandatory before variants, so case never turns a field before the colon into an implicit variant.
+normalisation or XID substitution.
+
+Lexical validity and source declaration-category naming are separate checks.
+MON shares the lexical and reserved-name rules only. Its data labels,
+qualifiers and schema names do not acquire source-category casing restrictions.
 
 The shared policy reserves the numeric names `I8`, `I16`, `I32`, `I64`, `U8`,
 `U16`, `U32`, `U64`, `F16`, `F32`, `F64` and `Byte`. It also reserves the Dec
@@ -100,4 +133,7 @@ and leading-underscore variants. This also applies to MON names.
 
 Ordinary dependency clauses do not use an `import` keyword.
 
-`block`, `group` and `region` are not keywords. They follow ordinary identifier policy. In executable statement position, a name followed by a braced body declares a region.
+`block`, `group` and `region` are not keywords. They follow ordinary identifier
+policy. In executable statement position, a braced name head such as
+`{scratch: ...}` declares a region. An empty head `{: ...}` creates a plain
+lexical scope. See @#blocks-and-statements (Blocks and statements).

@@ -28,6 +28,10 @@ observable semantics for their topics.
 - `docs/docs/language-overview/strings-and-characters.mtf`
 - `docs/docs/language-overview/mon-syntax.mtf`
 
+Blocks and statements owns the shared head/body delimiters and ordinary scopes.
+Comments and naming owns hard source-category naming after structural
+classification, including `snake_case` for every ordinary value constant.
+
 ### Values and bindings
 
 - `docs/docs/bindings/bindings.mtf`
@@ -63,6 +67,10 @@ observable semantics for their topics.
 - `docs/docs/branching/value-producing-if.mtf`
 - `docs/docs/branching/pattern-matching.mtf`
 - `docs/docs/branching/patterns-and-exhaustiveness.mtf`
+
+These references own binary conditionals, subject matching and ordered
+subjectless predicates. Channels owns readiness arbitration in the separate
+homogeneous subjectless mode. Both use the same contextual arm grammar.
 
 ### Loops
 
@@ -179,8 +187,11 @@ Capability-checked runtime title mutation remains deferred.
 
 - `docs/docs/closures/closures.mtf`
 
-This reference owns contextual closure literals, callback parameters and declared Custom Type fields, including common, payload
-and anonymous child fields, invocation, capture access, borrowed results and retention.
+This reference owns contextual closure literals and nested callback receiving
+heads, including parameters and common, payload and anonymous child fields.
+It defines invocation defaults, full ordinary bodies, capture access, borrowed
+results and retention. The function references supply the shared return contract
+and body rules, with independent callable control targets and numeric inference.
 
 ### Channels
 
@@ -297,6 +308,7 @@ another Rust crate and returns owned values, but compiled Moth programs have no
 runtime codec support. Its exact public operations and types are documented in
 the standalone crate. `crates/moth-lexical/` owns shared identifier, reserved-word
 and numeric-text facts without compiler tokens, type lookup or arithmetic.
+Compiler source-category case rules do not constrain MON field names.
 Source call-argument and declaration parsers remain compiler-local. The real-source
 suite at `src/compiler_tests/mon_syntax_parity/` checks the common notation under
 equivalent exact receiving types.

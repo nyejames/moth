@@ -24,7 +24,9 @@ runtime heterogeneity.
 
 [codeblock, $code "moth":
     -- Static reuse
-    render type Item is DISPLAY_TEXT (item Item) -> String
+    render type Item is DISPLAY_TEXT {item Item -> String:
+        return item.display()
+    }
 
     -- Runtime heterogeneity
     Renderable = (:

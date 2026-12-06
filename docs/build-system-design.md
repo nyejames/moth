@@ -94,13 +94,14 @@ Anonymous configuration values use the compiler's unified Custom Type and
 frozen-value owners. Build consumers read completed fields and provenance.
 They consume canonical hidden origins without inferring identity from field
 shape. Config still permits only its bounded compile-time source surface and
-publishes no ordinary module API.
+publishes no ordinary module API. A required-const empty value such as
+`html #= ()` remains valid without an inferred runtime receiver.
 
 The source identity is registered upfront. Its live span owner survives config application and output-path validation on success and diagnosis, then freezes at the last producer boundary. The compiler/data-layout authorities define that handoff.
 
-Allowed source consists of earlier private helper constants, explicit `$config` bindings, at most one `project` record constant and the active builder's named configuration record. Helpers may use scalar/optional values, anonymous Custom Type constants, supported folded collections and folded templates.
+Allowed source consists of earlier private helper constants, explicit `$config` bindings, at most one `project` record constant and the active builder's named configuration record. Helpers may use scalar/optional values, anonymous Custom Type constants, supported folded collections and folded templates. All authored constants use the ordinary `snake_case` naming policy, including helpers and input bindings.
 
-Reject source dependency clauses before path resolution, authored file-value paths, runtime or mutable declarations, functions, named support types, traits/conformances, public exports, standalone output templates, page fragments, module-root directives, nested config sources and inactive-builder settings retained as a holding area.
+Reject source dependency clauses before path resolution, authored file-value paths, runtime or mutable declarations, functions, executable scopes and regions, callback bodies, named support types, traits/conformances, public exports, standalone output templates, page fragments, module-root directives, nested config sources and inactive-builder settings retained as a holding area.
 
 Config-local helpers do not become declarations visible to project modules. Only specialised build interfaces publish folded settings. Synthetic single-file operations use explicit synthetic configuration without inventing source directives or implicit input providers.
 
@@ -208,7 +209,7 @@ Project settings and builder slot values have distinct shapes. Their explicit do
 
 HTML document metadata is not a root directive. The active builder registers a read-only set of named destinations. A bare direct top-level `[$in name: ...]` in `@entry.moth` is const-required and contributes to one registered destination. The compiler validates the name, folds its structural String and records the destination, authored span and runtime insertion index in the existing fragment handoff. Other bare direct `[...]` templates must likewise fold into static body fragments. Only explicit `~[...]` forms produce runtime body fragments, even when foldable. `~[$in name: ...]` is invalid. The removed direct `#[...]` spelling has no alias. The builder does not interpret source annotations or know their compiler-owned documentation identity. Nested or aliased inserts remain ordinary template composition.
 
-The HTML body and each registered destination supply String evidence at their direct bracket. A numeric head can therefore render text there. An existing typed sequence or package-defined node needs an explicit rendering call that returns String. A nested slot never receives the root destination implicitly. The `.mtf` adapter also fixes its output as String independently of the importer.
+The HTML body and each registered destination supply String evidence at their direct bracket. A numeric head can therefore render text there. An existing typed sequence or package-defined node needs an explicit rendering call that returns String. A nested slot never receives the root destination implicitly, including inside an authored plain scope. The `.mtf` adapter also fixes its output as String independently of the importer.
 
 The HTML builder interprets `title`, `description`, `lang`, `favicon`, `body_style`, `stylesheets` and `head`; the default body destination stays on the ordinary fragment lane. Scalar contributions concatenate in source order, and an explicit empty value counts as supplied. An absent title falls back through the route and then the project name with the configured prefix and postfix. An absent description emits no element, while absent language, favicon and body style use builder settings. Title text and attribute values are escaped. Each `stylesheets` contribution must identify exactly one tracked CSS origin, and the builder keeps the first contribution for each stable origin. Complete `head` contributions deduplicate after URL rendering and are inserted after built-in head content. Explicit `~[...]` runtime top-level templates contribute only to the body; runtime named builder slots remain unsupported.
 
@@ -614,7 +615,7 @@ remaps owned facts once and never reconstructs those types from syntax, field
 names, donor-local indexes or rendered signatures. Ordinary private named-type
 and project-provenance restrictions still apply.
 
-The compiler completes native success/error channels, private failure rewrites and their final link-fact refresh before handing over the result. The compiler publishes callback signatures and retention destinations using stable identities. Linking consumes the compiler's dependencies for reachable closure bodies. Module-local expression IDs, binding identities and capture storage never become build-level or cross-module keys. Frozen generic syntax/context remains compiler-owned and can support later materialisation after an earlier validation body's expression storage has been released.
+The compiler completes native success/error channels, private failure rewrites and their final link-fact refresh before handing over the result. The compiler publishes nested callback receiving signatures, names, completed defaults, full return contracts and retention destinations using stable identities. Build code neither reinterprets those contracts nor reconstructs executable compatibility. Linking consumes the compiler's dependencies for reachable closure bodies. Module-local expression IDs, binding identities and capture storage never become build-level or cross-module keys. Frozen generic syntax/context remains compiler-owned and can support later materialisation after an earlier validation body's expression storage has been released.
 
 Nested requests converge within the compiler transaction. They create no extra source jobs or wave edges. Cross-package instances belong to the consuming boundary and retain concrete canonical numeric types, evidence and applicable ABI/language compatibility. Active-request selection, semantic deduplication and diagnosed transaction rollback follow the compiler authority, not a build-side post-filter.
 
@@ -856,6 +857,8 @@ Direct builder bindings and provider-created bindings share stable binding ident
 
 Imported JavaScript parser failures remain typed source diagnostics. The provider registers the already-read JavaScript text with the boundary source owner through its provider context, so an annotation failure renders its exact range in the `.js` file. The Moth import request's span stays a related site, and a missing `export` also labels the declaration. The JavaScript module path and annotation-binding facts stay typed.
 
+Foreign `@moth.sig` annotations use braced head-only signatures within their existing bounded ABI. The syntax change adds no callback ABI or host capability. Moth-facing names follow their resolved source category, while host export and implementation identities keep their host spelling.
+
 Selected JavaScript module exports require a definition and applicable lowering in their issuing registry and matching entry metadata with a JavaScript runtime asset. Glue preparation checks these closed inputs before source emission. Missing candidates, absent assets and wrong asset kinds identify inconsistent validated metadata, while valid non-module helper lowerings need no wrapper or provider asset.
 
 ### Resource emission
@@ -952,7 +955,7 @@ URL maps and site-root policies follow the same physical/output separation. Reso
 
 Persisted modules, packages and generated artefacts preserve the same semantic boundaries. Reuse requires compatible compiler artefact/language versions, stable project/package identity, source/config fingerprints containing their exact typed facts, dependency interface fingerprints, used Core/Builder capabilities, frontend feature selection, relevant ABI/layout policy and generated request identity where applicable.
 
-A grammar cutover changes language compatibility. Changes to an exported typed wrapper or constructor default change the public semantic fingerprint used by consumers.
+A grammar cutover changes language compatibility. Changes to an exported typed wrapper, constructor default, callback receiving name/default or exported constant name change the public semantic fingerprint used by consumers. These facts use the existing fingerprint owners rather than another compatibility domain.
 
 The Custom Types cutover also changes compatible semantic and MON schema
 representations. Existing fingerprint owners include canonical hidden origins,

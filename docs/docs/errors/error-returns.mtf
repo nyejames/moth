@@ -1,8 +1,8 @@
 A function with an explicit typed error path marks one return slot with `!`.
 
 [codeblock, $code "moth":
-    parse_number (text String) -> I32, Error! {
-        if text is "" {
+    parse_number {text String -> I32, Error!:
+        if {text is "":
             return! Error("Missing number", 200)
         }
 
@@ -24,7 +24,9 @@ error type can be used when the function contract requires it.
 
 ### Returning an error
 
-`return! expression` leaves through the current function's error channel.
+`return! expression` leaves through the innermost callable invocation's error
+channel. Inside a closure it returns from that closure, not its forming
+function. Ordinary lexical scopes do not change the destination.
 
 - The current function must declare an error slot.
 - Exactly one error value is required.
@@ -37,8 +39,8 @@ error type can be used when the function contract requires it.
 A function may declare only an error slot:
 
 [codeblock, $code "moth":
-    validate (ready Bool) -> Error! {
-        if not ready {
+    validate {ready Bool -> Error!:
+        if {not ready:
             return! Error("not ready")
         }
     }
@@ -55,7 +57,7 @@ A function may declare only an error slot:
         message String,
     )
 
-    fail (message String) -> Failure! {
+    fail {message String -> Failure!:
         return! Failure(message)
     }
 ]
@@ -85,8 +87,8 @@ Map implicit failure into a custom error with `catch` and `return!`:
         InvalidDimensions,
     )
 
-    area (width I32, height I32) -> I32, GeometryError! {
-        result = width * height catch {
+    area {width I32, height I32 -> I32, GeometryError!:
+        result = width * height catch {:
             return! GeometryError::InvalidDimensions
         }
         return result

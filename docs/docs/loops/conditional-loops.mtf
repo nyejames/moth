@@ -7,7 +7,7 @@ its body while that condition remains `true`.
 [codeblock, $code "moth":
     count ~= 0
 
-    loop count < 3 {
+    loop {count < 3:
         io.line([: [count]])
         ~count += 1
     }
@@ -15,7 +15,7 @@ its body while that condition remains `true`.
 
 ### Conditional loop contract
 
-- Write `loop condition { ... }`. A pair of braces encloses the statements in each iteration. See @../language-overview/#blocks-and-statements (Blocks and statements).
+- Write `loop {condition: ... }`. A pair of braces encloses the statements in each iteration. See @../language-overview/#blocks-and-statements (Blocks and statements).
 - The condition must resolve to `Bool`.
 - The condition is checked before the first iteration, so the body may run zero times.
 - It is checked again after each completed iteration.
@@ -24,10 +24,36 @@ its body while that condition remains `true`.
 - `break` exits the nearest active loop.
 - `continue` skips the rest of the current body and starts the next condition check.
 
+### Empty statement head
+
+`loop {: ... }` is the empty-head spelling of `loop {true: ... }`:
+
+[codeblock, $code "moth":
+    count ~= 0
+
+    loop {:
+        ~count += 1
+        if {count is 3:
+            break
+        }
+    }
+]
+
+It has the same body scope, exits and scheduling behaviour as the explicit
+true condition. It adds no implicit task yield. Only an entirely empty head
+gets this meaning. Missing sources, incomplete ranges and capture-only heads
+remain invalid. `loop {}` is invalid because the body colon is required.
+
+Required const execution uses its ordinary work and memory limits, including
+for an empty-body spin. A terminating const loop may use `break`. This does
+not extend const signature eligibility or template grammar. `["[loop: ...]"]`
+remains invalid, and const template loops retain their separate restrictions
+in @../constants/#const-templates (Const templates).
+
 ### Repeated pattern predicates
 
 [codeblock, $code "moth":
-    loop ~scanner.next_token() is |token| {
+    loop {~scanner.next_token() is |token|:
         inspect(token)
     }
 ]
@@ -41,7 +67,7 @@ channel can use the same header to drain a reader. See @../async
 A Custom Type predicate uses the same execution model:
 
 [codeblock, $code "moth":
-    loop next_event() is Message |text| {
+    loop {next_event() is Message |text|:
         io.line(text)
     }
 ]
@@ -62,12 +88,13 @@ come from @../branching/#pattern-matching (Pattern matching) and
 
 ### Divergence proof
 
-A conditional loop whose condition has normalised to compile-time `true` and
-which has no reachable `break` targeting that loop diverges. Falling through
-the body or executing `continue` starts another iteration. A reachable `break`
-targeting the loop makes the post-loop continuation reachable. A nested loop
-consumes its own `break` and `continue`. A nested-loop `break` does not make
-an outer true loop escapable. Return and divergence pass outward.
+A conditional loop whose condition has normalised to compile-time `true`,
+including an empty head, has no post-loop continuation unless a reachable
+`break` targets that loop. Falling through the body or executing `continue`
+starts another iteration. A nested loop consumes its own `break` and
+`continue`, so its break does not make the outer loop escapable. Returns and
+errors still leave their callable. Absence of a break therefore does not
+alone prove that an enclosing `-> !` callable diverges on every path.
 
 Collection and range loops stay conservatively non-divergent because their
 iteration count is finite or may be zero.
@@ -79,6 +106,9 @@ runtime condition to decide that the loop stays true forever.
 
 A contextual `is` pattern uses the subject's known type. Its capture pipes
 belong to that pattern, rather than marking a collection iteration suffix.
+
+An entirely empty statement head is classified as the true conditional loop
+before source or binding checks.
 
 A top-level `to` marker makes the header a range loop.
 

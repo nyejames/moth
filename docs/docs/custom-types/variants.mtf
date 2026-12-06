@@ -145,11 +145,13 @@ Under the separate @../closures/ (closure contract), a callback can supply
 the remaining values when it is invoked:
 
 [codeblock, $code "moth":
-    at_height (height I32, build |value I32| -> WindowEvent) -> WindowEvent {
+    at_height {height I32, build {value I32 -> WindowEvent} -> WindowEvent:
         return build(height)
     }
 
-    resized = at_height(1080, |value| => WindowEvent::Resized(1, 1280, value))
+    resized = at_height(1080, {value:
+        return WindowEvent::Resized(1, 1280, value)
+    })
 ]
 
 The declared callback receiver supplies the parameter type. Each invocation

@@ -7,7 +7,7 @@ instead.
 
 [codeblock, $code "moth":
     -- @mod.moth
-    private_helper () -> String {
+    private_helper {-> String:
         return "private"
     }
 
@@ -15,7 +15,7 @@ instead.
     public_name #= "Moth"
 
     $export
-    render () -> String {
+    render {-> String:
         return private_helper()
     }
 ]
@@ -50,17 +50,17 @@ facade root stays the default:
     root_value #= "root"
 
     $export @forms
-    button #(label String) -> String {
+    button #{label String -> String:
         return label
     }
 
     $export @forms
-    badge #(label String) -> String {
+    badge #{label String -> String:
         return [:badge:[label]]
     }
 
     $export @forms/validation
-    validate (value String) -> String {
+    validate {value String -> String:
         return value
     }
 ]
@@ -169,7 +169,7 @@ A facade may publish selected declarations defined in another file without movin
     @components/card CardData as Card, render_card
 
     $export
-    @core/math PI, sin
+    @core/math pi, sin
 ]
 
 One `$export` publishes every selected name in its dependency clause. The alias
@@ -195,6 +195,11 @@ physical directory that shares a route spelling.
 See @#module-roots (Module roots) for file roles and @../packages/#module-visibility (Module visibility) for the complete access rules.
 
 ### Public API contracts
+
+Exported names and renamed re-exports follow the resolved symbol's required
+case category. Exporting a constant keeps `snake_case`, and an alias cannot
+turn a type into a value-style name. See
+@../language-overview/#comments-and-naming (Comments and naming).
 
 An exported signature must not expose private types, inaccessible trait requirements or project-private context. Exported functions and public receiver methods also need closed error contracts: implicit built-in failures must be handled or delivered through an explicit built-in `Error!` result. A custom error result needs local recovery or explicit mapping. The same rules apply to re-exports and routed publications.
 

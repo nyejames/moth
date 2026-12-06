@@ -6,7 +6,10 @@ and Custom Types retain their own semantic contracts.
 
 ### Declarations and supplied values
 
-A Custom Type declaration encloses its members in parentheses after `=`. Function signatures also use parentheses. In value position, parentheses supply arguments, construct an anonymous custom value or group one expression. Pipes remain the syntax for callback signatures and contextual bindings.
+A Custom Type declaration encloses its members in parentheses after `=`.
+Callable signatures use braced heads. In value position, parentheses supply
+arguments, construct an anonymous custom value or group one expression.
+Pipes name contextual captures in patterns, loops and catch handlers.
 
 [codeblock, $code "moth":
     Size = (
@@ -38,7 +41,11 @@ selects anonymous custom value construction, including a record with one field.
 
 A comma separates entries. It does not create a tuple or infer a field name.
 `(value,)`, `(first, second)` and `(,)` are invalid value constructions.
-Expression-position `()` constructs an empty anonymous custom value at either evaluation time. Its hidden nominal identity follows the receiving type or literal site, so it is not a universal unit type.
+At runtime, expression-position `()` requires an established anonymous
+receiving type at every empty node. Const empty literals can instead establish
+their own hidden nominal identity. These are ordinary Custom Type values,
+with no universal unit type. See
+@../custom-types/#anonymous-custom-types (Anonymous Custom Types).
 
 `(calculate(x = 1, y = 2))` groups a call. Names and commas inside that inner
 call do not classify the outer parentheses. Grouping preserves ordinary
@@ -80,8 +87,11 @@ The two `title` labels belong to different records and do not conflict. Duplicat
 labels within the same record are invalid.
 
 Each initializer supplies one value. Multiple return slots cannot become a tuple
-field or expand into several entries. Without a known anonymous receiver, a field label supplies no expected type for an otherwise untyped `none`, empty container or `cast`. Use an earlier typed value when its type cannot be inferred. With a known receiver, its declared field type supplies the ordinary receiving context and permits its own defaults. The existing expression rules decide
-which empty literals can infer their own type.
+field or expand into several entries. Without a known anonymous receiver, a
+field label supplies no expected type for an otherwise untyped `none`, empty
+runtime aggregate or `cast`. Use an earlier typed value when its type cannot
+be inferred. With a known receiver, its declared field type supplies the
+ordinary receiving context and permits its own defaults.
 
 ### Recursive construction
 
@@ -110,13 +120,12 @@ not grant new compile-time execution capabilities. Compile-time and runtime eval
 
 ### Context determines argument policy
 
-Calls, constructors and directives share argument-list notation without sharing every
-permitted argument or value category.
+Calls and constructors share argument-list notation while keeping their own
+permitted argument and value categories.
 
 - User calls and named constructors keep positional-then-named signature routing.
 - Host calls and builtin members keep their positional-only contracts.
-- Anonymous custom values require named entries. A known hidden receiver supplies fields and defaults. Otherwise the literal site establishes its own type.
-- Directive arguments require compile-time values and their registered categories.
+- Anonymous custom values require named entries. A known hidden receiver supplies fields and defaults. Otherwise an eligible nonempty runtime literal or const literal site establishes its own type.
 
 A known signature supplies parameter names, types and defaults. An anonymous literal under a known hidden receiver uses that declaration's fields and defaults. An unconstrained literal has no callee signature or omitted default slots. Shared syntax changes
 neither evaluation order nor the ordinary access, coercion and error rules.
@@ -125,9 +134,11 @@ neither evaluation order nor the ordinary access, coercion and error rules.
 record expression, whose legality still depends on record and parameter rules.
 There is no automatic record-to-argument expansion.
 
-Ordinary `f()` is a zero-argument call. The accepted directive contract uses
-bare `$name` when no arguments are supplied and rejects `$name()`. Template
-labels, indices and helper wrappers retain their specialised meanings.
+Ordinary `f()` is a zero-argument call. Directives have their own operand forms,
+with compile-time values and registered categories where required. All
+parenthesised directive calls are rejected, including `$name()` and
+`$name(value)`. See @../directives/ (Directives). Template labels, indices and
+helper wrappers retain their specialised meanings.
 
 ### Shared construction parity
 
@@ -152,6 +163,11 @@ Intentional data/source differences include:
 - MON frames one root record, including implicit and empty roots. Source
   receivers also accept expression fragments.
 - A MON schema supplies field and nominal shape. Source may infer a new anonymous identity or use an existing hidden receiver, while named types require explicit nominal constructors.
+- MON accepts empty records at every depth and validates them against its
+  receiving schema. Source empty runtime literals require an established
+  anonymous receiver at each empty node.
+- MON shares lexical identifier validity and reserved names, while source
+  declarations additionally enforce their category's casing.
 - MON contains literal values only. Expressions, bindings, imports, mutable
   access and declarations remain source syntax.
 - MON preserves raw quoted text and uses its own bounded escapes. Source quoted

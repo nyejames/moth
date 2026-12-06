@@ -47,11 +47,11 @@ different variants, remain distinct declarations.
 
 ### Literal-owned anonymous types
 
-Without an established anonymous receiver, each static literal site creates
-one hidden nominal type:
+Without an established anonymous receiver, each eligible static literal site
+creates one hidden nominal type:
 
 [codeblock, $code "moth":
-    show_state (title String) {
+    show_state {title String:
         child = (count = 3)
         state ~= (
             title = title,
@@ -81,9 +81,40 @@ It cannot infer an optional type from bare `none`, an element type from
 an otherwise untyped empty collection or a callback signature from a bare
 closure.
 
-`()` is a valid empty anonymous value. Independent empty literal sites
-still have distinct identities. It is not a universal tuple or unit type,
-and ordinary no-value function completion remains separate.
+### Empty values
+
+An empty runtime literal needs an established anonymous receiving type. This
+rule applies to every empty node, including descendants of a nonempty literal:
+
+[codeblock, $code "moth":
+    Container = (child = ())
+    container = Container(child = ())
+
+    -- Rejected: neither empty literal has a receiving type.
+    empty = ()
+    holder = (child = ())
+]
+
+The declaration of `Container.child` establishes its hidden type. Its constructor
+therefore supplies the receiving context for `child = ()`. A receiving type
+with defaulted fields can also accept `()`, applying those field defaults.
+See @#construction-and-fields (Construction and fields).
+
+Named empty declarations, inline empty type declarations and const empty values
+remain valid. Materialising an already completed constant preserves its type:
+
+[codeblock, $code "moth":
+    Marker = ()
+    marker = Marker()
+
+    empty_value #= ()
+    runtime_empty = empty_value
+]
+
+Independent const empty literal sites have distinct nominal identities.
+`()` is not a universal tuple or unit type, and ordinary no-value function
+completion remains separate. A later use cannot supply the missing receiving
+type for an independently authored runtime empty literal.
 
 ### Context through value-producing branches
 
@@ -93,9 +124,9 @@ value-producing conditional:
 [codeblock, $code "moth":
     size ~= (width = 1280, height = 720)
 
-    ~size = if wide {
+    ~size = if {wide:
         then (width = 1920, height = 1080)
-    else
+    else:
         then (width = 1280, height = 720)
     }
 ]
@@ -116,7 +147,7 @@ arguments, results and module boundaries. The permission includes transitively
 nested children:
 
 [codeblock, $code "moth":
-    window_width (window Window) -> I32 {
+    window_width {window Window -> I32:
         return window.bounds.width
     }
 ]

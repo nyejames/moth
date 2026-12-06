@@ -12,7 +12,7 @@ Declared-region identity is semantic lifetime metadata. It is not a value, type,
 
 ## Status
 
-Accepted end-state design with implementation deferred. This page is the canonical semantic authority for `name { ... }` / `into name`. Implementation sequencing, prerequisites and deferred optimisation investigations live in `docs/roadmap/roadmap.md`. Current implementation support lives in the progress matrix.
+Accepted end-state design with implementation deferred. This page is the canonical semantic authority for `{name: ... }` / `into name`. Implementation sequencing, prerequisites and deferred optimisation investigations live in `docs/roadmap/roadmap.md`. Current implementation support lives in the progress matrix.
 
 ## Relationship to the general memory model
 
@@ -26,7 +26,7 @@ Declared regions extend, rather than replace, Moth's existing memory model:
 - Lifetime-region and escape validation is mandatory and backend-independent.
 - HIR remains the backend-facing semantic IR.
 - Borrow validation and lifetime analysis write side-table facts and do not rewrite HIR.
-- Allocation and release strategy remain backend decisions.
+- The compiler-owned memory planner selects allocation and release strategies in the validated memory plan. Backends realise that plan.
 - A garbage-collected representation remains legal for already-legal topology on debug profiles and GC-native backends.
 
 A garbage-collected representation must not weaken declared-region escape rules. A GC-native backend may ignore physical declared-region cleanup, but it must accept and reject the same declared-region source as every other backend.
@@ -38,6 +38,9 @@ Canonical general topology rules, including the one-owner invariant, the stored-
 ### Lexical scope
 
 A source and HIR scope that controls name visibility and control-flow exits.
+An authored plain `{: ... }` scope uses this existing concept. It creates no
+declared lifetime identity, bulk cleanup domain or task join. Its ordinary
+inferred storage may outlive a local binding when the topology permits it.
 
 ### Inferred region
 
@@ -45,7 +48,7 @@ A compiler-inferred lifetime owner for ordinary allocations. The compiler may me
 
 ### Declared region
 
-A declared lifetime region introduced by source `name { ... }`. It is a hard lifetime boundary. The compiler must not silently widen it to make an invalid escape legal.
+A declared lifetime region introduced by source `{name: ... }`. It is a hard lifetime boundary. The compiler must not silently widen it to make an invalid escape legal.
 
 ### Physical arena
 
@@ -117,7 +120,7 @@ Direct source construction of cyclic graphs remains deferred with the rest of de
 ## Declared region header
 
 [codeblock, $code "moth":
-    request {
+    {request:
         parsed ParsedPost into request = parse_post(post)
         html String into request = render_post(parsed)
     }
@@ -129,10 +132,10 @@ Direct source construction of cyclic graphs remains deferred with the rest of de
 
 Rules:
 
-- `name { ... }` is valid only in runtime executable bodies.
-- The declared region name uses normal value-like identifier policy.
+- `{name: ... }` is valid only in runtime executable bodies.
+- The declared region name uses normal `snake_case` value-name policy.
 - There is no `group` keyword.
-- Exact `_ { ... }` is invalid and does not create an anonymous declared region or lexical block.
+- Exact `{_: ... }` is invalid and does not create an anonymous declared region or lexical block.
 - `into region_name` appears only on declaration receiving boundaries in V1.
 - Placement may target the current declared region or a lexically enclosing ancestor declared region.
 - Placement may not target a sibling, child, unrelated declared region, or builder lifecycle root by spelling its name.
@@ -146,7 +149,17 @@ Ordinary declarations inside a declared region are not implicitly declared-regio
 
 A declared region with no direct or straight-line nested placement targeting it emits an unused-region warning. A plain declaration does not count as placement merely because it is lexically inside the declared region.
 
-Moth has no dedicated general lexical-block construct. `block` is an ordinary identifier, so `block { ... }` has the same declared-region meaning as any other valid `name { ... }` header. Exact `_ { ... }` is invalid, and the source language has no control-flow labels. Channel task lifetimes belong to the owning function invocation. A region exit bounds storage and cannot join a child task.
+The head's name distinguishes a declared region from a plain `{: ... }`
+scope in runtime statement context. `block` is an ordinary identifier, so
+`{block: ... }` names a region. Exact `{_: ... }` and `into _` are invalid.
+Bare `{}` is not a plain scope. Source-language scopes and control targets
+are specified by @../../../docs/language-overview/#blocks-and-statements
+(Blocks and statements).
+
+Plain scopes preserve the surrounding callable and loop targets and introduce
+no control-flow label. Channel task lifetimes belong to the owning callable
+invocation. Neither a plain scope nor a region exit joins child tasks.
+Logical endpoint obligations still release at their source-scope exits.
 
 ## into declaration placement
 
@@ -181,16 +194,17 @@ A declaration targeting an ancestor declared region is a narrow V1 escape mechan
 
 Canonical V1 rule:
 
-- A declaration targeting an ancestor declared region is legal only from a straight-line nested declared region that executes at most once.
-- It is invalid when any conditional or repeatable construct lies between the declaration and the destination declared region's body.
+- A declaration targeting an ancestor declared region is legal through straight-line nested declared regions and plain lexical scopes that execute at most once.
+- It is invalid when any conditional, repeatable or callable boundary lies between the declaration and the destination declared region's body.
 - It is therefore invalid directly inside:
-  - `if` branches;
-  - match arms;
-  - `catch` branches;
-  - loops;
-  - repeated template/runtime control flow;
+  - `if` branches
+  - match arms
+  - `catch` branches
+  - loops
+  - repeated template/runtime control flow
+  - closure bodies
   - any construct that may execute zero or multiple times.
-- A statically known `if true { ... }` remains authored conditional syntax and does not make ancestor placement legal.
+- A statically known `if {true: ... }` remains authored conditional syntax and does not make ancestor placement legal.
 - Conditional production must use one declaration in the destination scope whose initializer is a value-producing `if`, match, or `catch`.
 - Loop production must use a collection or aggregate already owned by the destination declared region and mutate it through ordinary exclusive access; it must not repeatedly declare the same ancestor-owned name.
 - Name collisions and definite initialization are checked in the destination scope.
@@ -199,8 +213,8 @@ Canonical V1 rule:
 Valid nested placement:
 
 [codeblock, $code "moth":
-    request {
-        scratch {
+    {request:
+        {scratch:
             parsed ParsedPost into scratch = parse_post(post)
             html String into request = render_post(parsed)
         }
@@ -209,11 +223,26 @@ Valid nested placement:
     }
 ]
 
+Plain scopes are also transparent to ancestor placement:
+
+[codeblock, $code "moth":
+    {request:
+        {:
+            html String into request = render_post(post)
+        }
+
+        use(html)
+    }
+]
+
+The explicit destination still owns the binding's visibility. The plain scope
+does not acquire a declared-region identity or change fresh-result eligibility.
+
 Invalid branch placement:
 
 [codeblock, $code "moth":
-    request {
-        if condition {
+    {request:
+        if {condition:
             html String into request = render_post() -- invalid in V1
         }
 
@@ -224,10 +253,10 @@ Invalid branch placement:
 Conditional replacement:
 
 [codeblock, $code "moth":
-    request {
-        html String into request = if condition {
+    {request:
+        html String into request = if {condition:
             then render_post()
-        else
+        else:
             then render_fallback()
         }
     }
@@ -236,8 +265,8 @@ Conditional replacement:
 Invalid loop placement:
 
 [codeblock, $code "moth":
-    request {
-        loop posts |post| {
+    {request:
+        loop {posts |post|:
             html String into request = render_post(post) -- invalid repeated declaration
         }
     }
@@ -264,12 +293,12 @@ A fresh result root may retain parameters or other pre-existing values only when
 Nested declared regions are valid.
 
 [codeblock, $code "moth":
-    request {
-        config Config into request = load_config()
+    {request:
+        settings Settings into request = load_settings()
 
-        scratch {
+        {scratch:
             parsed ParsedPost into scratch = parse_post(post)
-            html String into request = render_post(parsed, config)
+            html String into request = render_post(parsed, settings)
         }
 
         use(html)
@@ -331,8 +360,8 @@ Backend GC representation does not legalise these cases.
 ### Crossing a declared region boundary
 
 [codeblock, $code "moth":
-    request {
-        scratch {
+    {request:
+        {scratch:
             label String into scratch = [: temporary]
             saved String into request = copy label
         }
@@ -348,8 +377,8 @@ A fresh producer may avoid the copy by allocating directly into the destination 
 An interior alias rooted in declared-region-owned storage cannot escape its declared region by itself.
 
 [codeblock, $code "moth":
-    load_name (id String) -> String, Error! {
-        scratch {
+    load_name {id String -> String, Error!:
+        {scratch:
             user User into scratch = load_user(id)!
             return user.name -- invalid
         }

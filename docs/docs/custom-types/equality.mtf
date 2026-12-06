@@ -46,8 +46,10 @@ Two values of the same empty nominal type compare equal:
 ]
 
 Anonymous values need the same hidden identity. An alias or explicit copy
-preserves that identity. Two independent empty literals remain different
-types and cannot be compared merely because both have no fields.
+preserves that identity. Two independent const empty literals remain different
+types and cannot be compared merely because both have no fields. Runtime empty
+literals need an established receiving type, as described in
+@#anonymous-custom-types (Anonymous Custom Types).
 
 ### Equality eligibility
 

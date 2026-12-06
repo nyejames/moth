@@ -107,10 +107,11 @@ or a map. Quote an empty String as `""`.
 
 ### Reserved user names
 
-Moth and MON apply the shared name law from
-@../language-overview/#comments-and-naming (Comments and naming) to user names.
-It covers record labels, named arguments and nominal qualifiers. It also
-covers Custom Type and variant names plus schema field and payload names. Schema
+Moth and MON share the lexical identifier and reserved-name rules from
+@../language-overview/#comments-and-naming (Comments and naming). MON does not
+apply Moth source declaration-category casing. The shared rules cover record
+labels, named arguments and nominal qualifiers. They also
+cover Custom Type and variant names plus schema field and payload names. Schema
 preparation and text reading enforce the rule. Validation and encoding also
 enforce it for programmatic values and defaults.
 The format rejects invalid names such as `__LoOp`,
@@ -311,8 +312,12 @@ codes in either context.
 A host-declared required field stays required. For a parent field `layout` with no schema default, omission fails even when every field inside the Layout schema has a default. Supplying `layout = ()`
 permits those inner defaults to apply. If `layout` itself has a default,
 omission uses that complete value. `()` remains an empty record at the format
-level; it becomes a completed default-valued record only when its receiving
+level. It becomes a completed default-valued record only when its receiving
 schema permits every omission.
+
+This schema-driven contract accepts nested empty records. It is separate from
+Moth source admission, which requires an established receiving type for each
+empty runtime literal node and permits independently inferred const empties.
 
 Compiler-derived anonymous defaults are projected as ordinary prevalidated schema defaults. The standalone codec never infers them from a child shape or invokes the Moth evaluator. Compiler-owned schema extraction remains separate future integration.
 

@@ -91,11 +91,11 @@ its type. In a value expression, `(width = 1280, height = 720)` instead
 supplies field values. See @#anonymous-custom-types (Anonymous Custom Types)
 for that receiving context.
 
-A callback field declares its signature between pipes:
+A callback field declares a head-only braced signature:
 
 [codeblock, $code "moth":
     Editor = (
-        on_message |text String|,
+        on_message {text String},
     )
 ]
 
@@ -110,23 +110,25 @@ capture and mark writes with `~`.
 
 ### Names and uniqueness
 
-Types and variants use type-name casing. Fields, ordinary bindings and
-functions follow the existing value-name convention. The shared Unicode and
-reserved-name rules still apply. See
+Types and variants use `PascalCase`. Fields, ordinary bindings, constants and
+functions use `snake_case`. The shared Unicode and reserved-name rules still
+apply. See
 @../language-overview/#comments-and-naming (Comments and naming).
 
-At a declaration boundary, the name category and explicit markers distinguish
-these forms:
+Declaration structure and receiving context determine the form before its
+name is checked:
 
 [codeblock, $code "moth":
-    Marker = ()       -- named Custom Type
-    marker = ()       -- anonymous runtime value
-    MARKER #= ()      -- compile-time value
+    Marker = ()             -- named Custom Type
+    marker = Marker()       -- runtime value of Marker
+    empty_value #= ()       -- compile-time anonymous value
 ]
 
 Inside a declaration, the colon decides whether a member is a field or
-variant. An uppercase field before the colon is a naming error, not an
-implicit variant.
+variant. An uppercase field before the colon is a naming error. Case cannot
+turn it into an implicit variant. An independently inferred empty runtime
+literal is invalid, including inside a tree of anonymous literals. See
+@#anonymous-custom-types (Anonymous Custom Types) for contextual empties.
 
 Common field names are unique. Each variant has a unique name and unique
 payload field names. A payload field cannot reuse a common field name, though

@@ -3,7 +3,7 @@ Generics form declaration-site type abstractions for top-level Custom Types and 
 ### Generic declaration syntax
 
 [codeblock, $code "moth":
-    identity type A (value A) -> A {
+    identity type A {value A -> A:
         return value
     }
 
@@ -33,7 +33,7 @@ change the ordinary @../custom-types/#custom-type-declarations (Custom Type gram
 - Parameters cannot collide with visible concrete types, type aliases, external package types, builtins or other type-position names.
 - A generic body may use active parameters in local type annotations.
 - Inline anonymous field declarations inherit the enclosing type parameters and have no separate generic header.
-- Inline parameter sugar such as `(value type A)` is rejected.
+- Inline parameter sugar such as `value type A` is rejected.
 - Generic parameters do not create type values.
 - Generic declarations are resolved before HIR.
 - Implicit failure follows the closed module boundary: an exported generic without an error slot must handle it locally, while a private generic propagates it within the same module. See @../errors (Errors).
@@ -55,7 +55,7 @@ A generic parameter must be used in the public type shape of the declaration. An
 
 [codeblock, $code "moth":
     -- Error: parameter 'A' is declared but never used
-    identity type A (value String) -> String {
+    identity type A {value String -> String:
         return value
     }
 ]
@@ -66,7 +66,7 @@ Generic parameters belong in the declaration header, not inside ordinary paramet
 
 [codeblock, $code "moth":
     -- Error
-    identity (value type A) -> A {
+    identity {value type A -> A:
         return value
     }
 ]

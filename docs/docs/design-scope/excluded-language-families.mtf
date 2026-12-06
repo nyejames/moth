@@ -14,7 +14,8 @@ configuration, but they cannot become a user-extensible macro system.
 
 The accepted @../closures/ (closure design) restricts each literal to a
 declared callback parameter or Custom Type field, including declared anonymous
-children and variant payloads. General function values,
+children and variant payloads. Complete closure bodies and finite nested
+callback signatures remain part of that constrained model. General function values,
 generic function values, higher-order polymorphism and implicit event-handler
 closures remain outside scope.
 
@@ -96,8 +97,10 @@ anonymous literal can construct an already established hidden receiving type,
 but an existing same-shaped value does not convert to it. Separate literals
 also keep separate identities when a branch has no established receiver.
 
-`()` can construct an empty anonymous value. It does not introduce a universal
-unit or tuple type, and ordinary no-value function completion remains separate.
+An empty runtime literal `()` needs an established anonymous receiving type
+at every empty node. Const empty values may establish a hidden nominal identity.
+Neither form introduces a universal unit or tuple type, and ordinary no-value
+function completion remains separate.
 
 ### User-defined cast extensions
 
@@ -149,11 +152,12 @@ internally. Source-visible lifetime parameters, temporary-reference syntax,
 explicit move syntax and separate borrowed and owned function signatures remain
 outside scope.
 
-### General lexical blocks and control-flow labels
+### Control-flow labels and anonymous regions
 
-Moth has no dedicated general lexical-block construct. `block` is an ordinary
-identifier, so `block { ... }` has the same declared-region meaning as any valid
-`name { ... }` header. A region needs a name. Bare braces have no standalone meaning. A control-flow block can contain several lexical scopes, one for each branch.
+Plain lexical scopes use `{: ...}`. Named declared regions use `{name: ...}`
+with explicit `into name` placement. A plain scope creates no declared region,
+bulk allocation lifetime or task join. Anonymous declared regions and
+`into _` remain outside scope. Bare `{}` has neither meaning.
 
 Arbitrary statement labels, labelled `break`, labelled `continue` and `goto`
 remain outside scope. Unlabelled loop exits stay structural and target the

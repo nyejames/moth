@@ -1,21 +1,27 @@
 A full match checks one value against a sequence of patterns.
 
 [codeblock, $code "moth":
-    if score is {
-        case < 0: io.line("invalid")
-        case 0: io.line("zero")
-        case >= 90: io.line("excellent")
-        else: io.line("other")
+    if {score:
+        case < 0:
+            io.line("invalid")
+        case 0:
+            io.line("zero")
+        case >= 90:
+            io.line("excellent")
+        else:
+            io.line("other")
     }
 ]
 
 ### Match shape
 
+- Write `if {subject:` and begin the first `case` on the next logical line. The first significant body token `case` selects full matching before any Bool requirement is applied to the subject. A binary conditional instead begins with ordinary statements after the head colon.
 - The match evaluates its subject once and checks arms in source order.
 - A full match has at least one pattern arm. Each pattern arm begins a logical line with the reserved keyword `case`. An optional `if` guard follows the pattern and must evaluate to Bool.
 - A colon ends the header. Each case has a body, which starts on that line or continues on later lines. A final statement `else:` may be empty.
 - The next arm at the same match depth or the closing brace ends the body. Captures belong to that arm's guard and body.
 - The first matching arm with a true or omitted guard runs. A selected arm never falls through to its neighbour.
+- Case and fallback headers are canonically indented one level inside the match, with their statements one further level. Indentation is not grammar. Commas never separate arms.
 
 A new `case` starts an arm even if its colon is missing. The diagnostic belongs at that arm header. A line beginning with `is` can instead continue a comparison in the preceding statement. A colon inside a nested template belongs to the template. See @../language-overview/#blocks-and-statements (Blocks and statements).
 
@@ -28,11 +34,13 @@ arm. Without a guard, the successful pattern activates the requested access
 before the body runs.
 
 [codeblock, $code "moth":
-    if connection is {
+    if {connection:
         case Connected |~session_id| if should_refresh(~connection.retries):
             ~session_id = 42
-        case Connected: io.line("already current")
-        case Disconnected: io.line("offline")
+        case Connected:
+            io.line("already current")
+        case Disconnected:
+            io.line("offline")
     }
 ]
 
@@ -64,8 +72,9 @@ Full multiarm matches remain ordinary code. See @#patterns-and-exhaustiveness
 `else:` handles any remaining values without another pattern.
 
 [codeblock, $code "moth":
-    if value is {
-        case 0: io.line("zero")
+    if {value:
+        case 0:
+            io.line("zero")
         else:
     }
 ]
@@ -80,9 +89,11 @@ case.
 A match can produce values with `then` at a closed receiving site.
 
 [codeblock, $code "moth":
-    label = if status is {
-        case Ready: then "ready"
-        case Waiting: then "waiting"
+    label = if {status:
+        case Ready:
+            then "ready"
+        case Waiting:
+            then "waiting"
     }
 ]
 
@@ -97,24 +108,65 @@ At least one selected path must produce values.
 ### Single-predicate value match
 
 A closed receiver can also use one option-present, variant or common-field
-predicate. Each requires a bare `else`, including an irrefutable common-field
-pattern. The inline form keeps both results on one line. The block form
-encloses both branches in one brace pair.
+predicate. Each requires a fallback, including an irrefutable common-field
+pattern. The inline form keeps bare `else` and both results on one line. The
+block form uses `else:` inside the same brace pair.
 
 [codeblock, $code "moth":
     label = if maybe_name is |name| then name else "guest"
 
-    block_label = if maybe_name is |name| {
+    block_label = if {maybe_name is |name|:
         then name
-    else
+    else:
         then "guest"
     }
 
     score = if status is Ready then 1 else 0
 
-    block_score = if status is Ready {
+    block_score = if {status is Ready:
         then 1
-    else
+    else:
         then 0
     }
 ]
+
+### Subjectless ordered predicates
+
+An empty `if` head selects among independent conditions:
+
+[codeblock, $code "moth":
+    action = if {:
+        case health <= 0:
+            then "retreat"
+
+        case enemy_visible:
+            then "attack"
+
+        else:
+            then "wait"
+    }
+]
+
+Every subjectless decision requires at least one `case`. Ordered predicate
+mode requires a final `else:` even when a condition is statically true. A
+statement fallback may be empty. Value-producing forms keep the closed
+receiving sites and completeness rules in @#value-producing-if
+(Value-producing if).
+
+Arms run in authored order until one succeeds. A condition must be Bool or an
+ordinary single-pattern predicate such as `response is Complete |body|`.
+Each reached predicate evaluates its subject once for that arm. Later arms
+do not evaluate after a winner. Captures are local to their arm and follow
+the same read-only guard views, delayed mutable activation and false-guard
+effect rules described above. Ordinary failures propagate rather than
+counting as false conditions.
+
+Subjectless decisions admit one homogeneous mode. Complete send and receive
+offers select channel-readiness mode instead, with fair selection and its
+own optional-fallback rule. Mixing channel offers with ordinary predicates
+is invalid. See @../async (Channels and readiness).
+
+A receive inside an ordinary condition, such as
+`case (<< reader) is |message|:`, is an ordinary potentially waiting receive.
+It does not become a readiness offer because the expression mentions a
+channel. Subjectless `if {: statements }` without any case is invalid.

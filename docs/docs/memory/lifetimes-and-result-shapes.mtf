@@ -44,6 +44,11 @@ Invalid edges include a longer-lived object retaining shorter-lived storage, a p
 
 Shared aliases may outlive the lexical binding that first named the storage. Escaping or retained aliases remain under one lifetime owner and must satisfy the stored-edge outlives rule. Lexical scope controls name visibility and control-flow exits, not allocation lifetime.
 
+This includes an authored plain `{: ... }` scope. It does not turn ordinary
+storage into declared-region-owned storage or erase a retained loan when its
+local bindings end. Named `{name: ... }` regions instead impose their explicit
+hard lifetime. See @#declared-regions (Declared regions).
+
 ### Nearest-existing-ancestor widening
 
 An ordinary allocation begins in the narrowest inferred region capable of owning its initial uses. The compiler may widen that allocation only to the nearest existing ancestor on the same ordered owner chain that outlives every retained observer.
@@ -76,7 +81,7 @@ An alias result reuses an existing root or projection. Shared bindings, field ac
 [codeblock, $code "moth":
     original = load_items()
     view = original                   -- alias result
-    first = original.get(0) catch {    -- alias result (shared access)
+    first = original.get(0) catch {:    -- alias result (shared access)
         assert(false, "known valid index")
     }
 ]

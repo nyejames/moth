@@ -19,8 +19,9 @@ Function calls use positional arguments, named arguments or both.
 
 Named arguments can skip earlier defaults.
 
-User functions, Custom Type constructors and
-source-authored receiver methods share this routing policy.
+User functions, declared callbacks, Custom Type constructors and source-authored
+receiver methods share this routing policy. A forwarded callback uses the
+receiving slot's parameter names and defaults.
 
 ### Evaluation order
 
@@ -74,7 +75,7 @@ A call whose declared contract is `-> !` is valid only as a standalone
 statement:
 
 [codeblock, $code "moth":
-    fatal (message String) -> ! {
+    fatal {message String -> !:
         assert(false, message)
     }
 
@@ -91,7 +92,7 @@ It is invalid in every value-consuming position:
     value String = fatal("x")
     return fatal("x")
     consume(fatal("x"))
-    if fatal("x") {
+    if {fatal("x"):
         io.line("unreachable")
     }
 ]
@@ -112,8 +113,8 @@ Never calls use the ordinary argument grammar.
 ### Constructor syntax and calls
 
 @../language-overview/#mon-syntax (Constructor syntax) describes the shared parenthesised
-argument and value-construction notation. Calls, Custom Types and directives
-share argument routing with context-specific policies.
+argument and value-construction notation. Calls and Custom Types share
+argument routing with context-specific policies.
 
 Calls route supplied values into a declared signature. A selected Custom Type
 variant receives common fields first, followed by its payload fields. Anonymous
@@ -126,17 +127,16 @@ Sharing notation adds no structural conversion, record spreading or tuple
 values. Named field-only types use their named constructor. A type with variants
 requires a selected variant, even when it has only one.
 
-Directives use the same ordinary call parser, parameter-slot router and default
-validation as functions. Ordinary `f()` remains valid. A directive's entry syntax
-rejects an authored empty `()`, even when every parameter has a default.
-Directive values retain their compile-time and specialised category rules.
+Directives retain their separate source operand syntax and compile-time
+category rules. They do not use parenthesised argument lists. See
+@../directives (Directives).
 
 ### Shared parameters
 
 A shared parameter receives an ordinary argument without `~`.
 
 [codeblock, $code "moth":
-    show (value String) {
+    show {value String:
         io.line(value)
     }
 
@@ -150,7 +150,7 @@ Passing `~value` to a shared parameter is invalid.
 An existing mutable place needs explicit `~` at the call site.
 
 [codeblock, $code "moth":
-    increment (value ~I32) {
+    increment {value ~I32:
         ~value += 1
     }
 

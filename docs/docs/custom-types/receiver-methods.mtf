@@ -5,7 +5,7 @@ Its first parameter names the value that receives the call.
 [codeblock, $code "moth":
     Vector2 = (x F64, y F64)
 
-    length_squared (this Vector2) -> F64 {
+    length_squared {this Vector2 -> F64:
         return this.x * this.x + this.y * this.y
     }
 
@@ -35,8 +35,8 @@ its receiver:
         Failed = (message String),
     )
 
-    describe (this Status) -> String {
-        return if this is {
+    describe {this Status -> String:
+        return if {this:
             case Ready:
                 then "ready"
             case Failed |message|:
@@ -99,7 +99,7 @@ An eligible same-file Custom Type can declare a const method with a shared
 receiver and the usual `#` marker:
 
 [codeblock, $code "moth":
-    horizontal #(this Vector2) -> F64 {
+    horizontal #{this Vector2 -> F64:
         return this.x
     }
 ]

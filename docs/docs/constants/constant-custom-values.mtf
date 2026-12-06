@@ -41,6 +41,11 @@ field type unless an established anonymous receiving type supplies one.
 Labels create fields, not local declarations. Initialisers use the
 surrounding scope and cannot refer to earlier labels as new bindings.
 
+Const empty literals may establish their own hidden identity. Their eligible
+runtime materialisation preserves that identity. An independently authored
+empty runtime literal instead needs a receiving type at every empty node.
+See @../custom-types/#anonymous-custom-types (Anonymous Custom Types).
+
 Ordinary `=` does not become a constant binding merely because its
 initialiser could fold. The value still belongs to the same source type
 family.

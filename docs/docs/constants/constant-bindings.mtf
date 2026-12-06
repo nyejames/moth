@@ -36,6 +36,11 @@ Every ordinary constant must have an initializer.
 - The initializer must fully fold.
 - A constant may reference only compile-time values.
 
+Ordinary constants use `snake_case`, including top-level and exported constants,
+with no uppercase-name exception. Naming is checked after the declaration's
+category has been resolved. See
+@../language-overview/#comments-and-naming (Comments and naming).
+
 `#` controls compile-time evaluation. It does not control visibility.
 
 Top-level constants follow ordinary module and public-surface visibility rules.
