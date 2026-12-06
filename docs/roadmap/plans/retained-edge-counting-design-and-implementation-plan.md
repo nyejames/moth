@@ -16,7 +16,6 @@ docs/developer-docs/memory-management/retained-edge-counting/retained-edge-count
 
 Companion to:
 
-- the parent plan `docs/roadmap/plans/final-memory-management-redesign-and-implementation-plan.md`
 - `docs/developer-docs/memory-management/overview.mtf`
 - `docs/developer-docs/memory-management/ownership-and-drops/`
 - `docs/developer-docs/memory-management/lifetime-regions-and-escape-validation/`
@@ -25,7 +24,7 @@ Companion to:
 
 The canonical REC page now exists. REC implementation remains deferred and follows the phases in this plan.
 
-This plan owns the detailed compiler and runtime contract for Retained Edge Counting, abbreviated REC. The main memory-management plan should explain when REC exists and link here. It should not duplicate the implementation details in this document.
+This plan owns the detailed implementation work for Retained Edge Counting, abbreviated REC. The canonical memory references own its contracts and the main roadmap owns sequencing.
 
 Physical layout refinement may later consume validated `$layout` representation constraints. REC does not define those contracts; the later struct-layout TODO plan and language authority do.
 
@@ -241,12 +240,12 @@ Consider one heavy allocation stored under a runtime-dependent number of keys.
 ```moth
 blob = load_blob()!
 
-loop aliases |name| {
+loop {aliases |name|:
     ~index.set(name, blob)!
 }
 
-loop eviction_keys |key| {
-    ~index.remove(key) catch {
+loop {eviction_keys |key|:
+    ~index.remove(key) catch {:
     }
 }
 ```
@@ -273,7 +272,7 @@ Loops and recursion are common producers of runtime-many retention, but they are
 This loop needs no REC:
 
 ```moth
-loop items |item| {
+loop {items |item|:
     use(item)
 }
 ```
@@ -283,7 +282,7 @@ Its aliases are temporary and statically bounded.
 Repeated events can create REC pressure without a visible loop:
 
 ```moth
-add_alias |index ~[String = Blob], key String, blob Blob| -> Error! {
+add_alias {index ~[String = Blob], key String, blob Blob -> Error!:
     ~index.set(key, blob)!
 }
 ```
@@ -541,7 +540,7 @@ Removal drops the stored key obligation and reclassifies the stored value obliga
 A user method gets a strong summary by composing builtin effects.
 
 ```moth
-clear |this ~UserIndex| {
+clear {this ~UserIndex:
     ~this.values.clear()
     ~this.count = 0
 }

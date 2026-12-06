@@ -72,7 +72,7 @@ Consume these capabilities when they are delivered at activation:
 3. The previously scheduled diagnostic and directive foundations, with their current failure lanes and source syntax.
 4. Never return contracts and their established terminality rules.
 5. Existing external-provider registration, artifact ownership, target validation and supported Wasm scalar execution.
-6. The coordinated parenthesised callable grammar and unified Custom Type definitions, hidden origins, constructor field views, defaults and pattern places. Consume [Custom Type declarations](../../docs/custom-types/custom-type-declarations.mtf), [anonymous types](../../docs/custom-types/anonymous-custom-types.mtf) and [construction](../../docs/custom-types/construction-and-fields.mtf) without restoring separate struct/choice semantic families.
+6. The coordinated braced callable heads and ordinary bodies, hard category naming and unified Custom Type definitions, hidden origins, constructor field views, defaults and pattern places. Consume [final surface syntax](../../moth-surface-syntax-design.md), [Custom Type declarations](../../docs/custom-types/custom-type-declarations.mtf), [anonymous types](../../docs/custom-types/anonymous-custom-types.mtf) and [construction](../../docs/custom-types/construction-and-fields.mtf) without restoring separate struct/choice semantic families. The syntax prerequisite retains declaration-local `type` parameters and current inference until this plan delivers G07-G12. Shared closure grammar adds no foreign callback or runtime capability by itself.
 
 Consume any delivered trusted Core constant evaluator without constructing another evaluator. Adding evaluation of arbitrary Moth, JavaScript or WAT source is outside this plan.
 
@@ -179,11 +179,11 @@ This extension neither creates first-class traits nor permits `Type`-valued fiel
 
 ### 3.2 Names, locality and visibility
 
-Generic names follow ordinary type-name casing and no-shadowing rules. Family identifiers are recognised at their exact uppercase spellings and cannot be redefined as user families or conformed to by user types. Adding them reserves no lowercase or title-case equivalents. Keep the existing Dec-family name protection while making `DEC` a legal limit reference. `Decimal` and `DECIMAL` gain no new reservation.
+Generic declarations are type-like metadata and use `PascalCase`, including `Item #Type` and `Number = NUMERIC`. Resolve their structural and semantic category before applying hard naming and no-shadowing rules. Ordinary value constants use `snake_case`, regardless of `#`. Preserve Unicode lexical validity and fully uncased names in structurally determined categories. Family identifiers are recognised at their exact uppercase spellings and cannot be redefined as user families or conformed to by user types. Adding them reserves no lowercase or title-case equivalents. Keep the existing Dec-family name protection while making `DEC` a legal limit reference. `Decimal` and `DECIMAL` gain no new reservation.
 
 `Type` is recognised as the compile-time generic declaration annotation. Removing the old `type` introducer does not justify deleting `is` or `and` from unrelated language constructs. Equality, matching and Boolean syntax keep their current owners.
 
-Reusable generic declarations exist only at top level in ordinary source files that permit declarations. They are not declared inside functions, fields, loops, branches, templates, config or export declaration groups. They produce no root runtime work. They are available through the file's header/declaration binding, not an executable-order lookup or a value initialiser evaluation. There is no adjacency rule or new textual-before-use rule for these metadata declarations. Retained local ordering resolves their referenced limits before use.
+Reusable generic declarations exist only at top level in ordinary source files that permit declarations. They are not declared inside functions, closures, plain scopes, fields, loops, branches, templates, config or export declaration groups. They produce no root runtime work. They are available through the file's header/declaration binding, not an executable-order lookup or a value initialiser evaluation. There is no adjacency rule or new textual-before-use rule for these metadata declarations. Retained local ordering resolves their referenced limits before use.
 
 They cannot be imported, exported, re-exported, selected from a namespace or injected into sibling-file visibility, including within the same module. Two files may each declare `Number = NUMERIC` independently. Each file needing a generic declares it locally.
 
@@ -209,7 +209,7 @@ Within one signature, all occurrences of the same reusable declaration refer to 
 Left #Type
 Right #Type
 
-first (left Left, right Right) -> Left {
+first {left Left, right Right -> Left:
     return left
 }
 ```
@@ -227,7 +227,7 @@ Functions collect their owner-local parameters from the declared signature, incl
 ```moth
 Item #Type
 
-identity (value Item) -> Item {
+identity {value Item -> Item:
     return value
 }
 
@@ -242,11 +242,11 @@ text_copy = identity(text)
 ```moth
 Number = NUMERIC
 
-add (left Number, right Number) -> Number, Error! {
+add {left Number, right Number -> Number, Error!:
     return left + right
 }
 
-greater (left Number, right Number) -> Bool {
+greater {left Number, right Number -> Bool:
     return left > right
 }
 ```
@@ -304,7 +304,7 @@ Box of Item = (
     value Item,
 )
 
-get (this Box of Item) -> Item {
+get {this Box of Item -> Item:
     return this.value
 }
 ```
@@ -333,12 +333,17 @@ Concrete argument types alone no longer supply the generic nominal application. 
 
 The receiver need not be repeated in the constructor's spelling. `Pair(...)` and `Maybe::Empty` remain ordinary construction syntax. `Pair of I32, String(...)` is not new call syntax. Concrete aliases are type names, not new constructors.
 
+Preserve the earlier rule that every empty anonymous runtime literal node
+needs an established receiving type, including nested empty leaves. Const
+empty values and runtime materialisation of existing constants remain valid.
+G12 changes generic nominal inference, not those anonymous-value rules.
+
 A concrete typed parameter can supply context to `consume_pair(Pair(...))`. An unresolved generic outer parameter cannot do so until independent receiving or sibling evidence resolves it. A constructor's own arguments cannot break that cycle. A typed collection element can provide the same context. Both empty and payload-bearing choice variants obey the rule.
 
 The following function uses the `First`, `Second` and `Pair` declarations in Section 3.5:
 
 ```moth
-make_pair (first First, second Second) -> Pair of First, Second {
+make_pair {first First, second Second -> Pair of First, Second:
     result Pair of First, Second = Pair(first, second)
     return result
 }
@@ -452,7 +457,7 @@ Raw literal spelling can receive an active generic numeric parameter at an eligi
 ```moth
 Number = NUMERIC
 
-increment (value Number) -> Number, Error! {
+increment {value Number -> Number, Error!:
     return value + 1
 }
 ```
@@ -462,7 +467,7 @@ Every NUMERIC member can receive the raw whole literal 1. Addition still follows
 ```moth
 Count = INT_32_PLUS
 
-microseconds (seconds Count) -> Count, Error! {
+microseconds {seconds Count -> Count, Error!:
     return seconds * 1_000_000
 }
 ```
@@ -525,7 +530,7 @@ The declared parameter/result equality can carry the numeric origin until its pe
 
 An already concrete expected type may be forwarded to a nested generic call's success result. Its source can be an annotation, field/default, return, already known call parameter or an independently typed sibling argument that resolves the outer signature.
 
-Assume `empty` has signature `() -> [T]`, `consume` takes `[I32]` and `pick` has `(T, T) -> T`:
+Assume head-only signatures `empty {-> [T]}`, `consume {items [I32]}` and `pick {left T, right T -> T}`:
 
 ```moth
 consume(empty())
@@ -642,7 +647,7 @@ Compile-time eligibility, if already supported for a binding, is an independent 
 
 ### 7.1 Shared signature semantics, separate host syntax
 
-Reuse the existing `@moth.sig` signature grammar and its diagnostics through one host-neutral annotation-signature owner. JS and WAT retain separate lexical/structural parsing because their comments, strings, exports and modules differ.
+Reuse the delivered head-only `@moth.sig name {parameters -> results}` grammar and its diagnostics through one host-neutral annotation-signature owner. The syntax cutover owns its brace spelling, including depth-aware separators and trailing commas. This plan owns later JS/WAT consolidation. An annotation has no implementation colon. JS and WAT retain separate lexical/structural parsing because their comments, strings, exports and modules differ.
 
 An ordinary annotated foreign signature stays concrete. Numeric-family names and reusable generic names cannot appear as foreign value types. Trusted Rust registration maps concrete implementation signatures or explicitly declared physical adapters to one parametric public Core operation.
 
@@ -659,7 +664,7 @@ An Error! annotation cannot invent a physical error convention. Accept it only w
 Use the same Moth-facing name and signature body in both hosts. For example, a concrete JS implementation can carry:
 
 ```javascript
-/** @moth.sig min_i32 (left I32, right I32) -> I32 */
+/** @moth.sig min_i32 {left I32, right I32 -> I32} */
 export function minI32(left, right) {
     return left < right ? left : right;
 }
@@ -669,7 +674,7 @@ The equivalent WAT authoring form is:
 
 ```wat
 (module
-  ;; @moth.sig min_i32 (left I32, right I32) -> I32
+  ;; @moth.sig min_i32 {left I32, right I32 -> I32}
   (func $min_i32 (export "min_i32")
     (param $left i32) (param $right i32) (result i32)
     local.get $left
@@ -746,16 +751,16 @@ Source maps, error labels and runtime attribution identify the implementation so
 
 The new trusted parametric mechanism delivers exactly these four generic functions:
 
-| Function | Shared generic limit | Public signature relationship |
+| Function | Shared generic limit | Head-only public signature |
 |---|---|---|
-| min | NUMERIC | `(T, T) -> T` |
-| max | NUMERIC | `(T, T) -> T` |
-| clamp | NUMERIC | `(T, T, T) -> T` |
-| abs | NUMERIC | `(T) -> T, Error!` |
+| min | NUMERIC | `min {left T, right T -> T}` |
+| max | NUMERIC | `max {left T, right T -> T}` |
+| clamp | NUMERIC | `clamp {value T, lower T, upper T -> T}` |
+| abs | NUMERIC | `abs {value T -> T, Error!}` |
 
 All occurrences of T in one call mean one exact type. The functions do not promote different argument types to find a match. Arguments use shared access. They are not receiver methods or operator overloads.
 
-The remaining existing Math functions and the six constants remain F64. The package identity, import forms and positional argument rules stay unchanged. Other package expansion, generic constants, decimal transcendental algorithms, additional precisions for those remaining functions and new public helper names are deferred.
+The remaining existing Math functions and the six constants `pi`, `tau`, `e`, `sqrt_2`, `ln_2` and `ln_10` remain F64. Consume their earlier source-name cutover without restoring uppercase aliases. The package identity, import forms and positional argument rules stay unchanged. Other package expansion, generic constants, decimal transcendental algorithms, additional precisions for those remaining functions and new public helper names are deferred.
 
 The four functions are mandatory consumers of the file-backed implementation and parametric registration work, not handwritten parser special cases. Existing compact F64 registrations may stay where moving them gives no semantic or organisational benefit. A purely mechanical move of surrounding file-backed implementation code must preserve all existing function contracts and does not expand this plan's library scope.
 
@@ -780,7 +785,7 @@ The declared Error! slot exists for every specialisation. An unsigned or floatin
 
 Number = NUMERIC
 
-magnitude (value Number) -> Number, Error! {
+magnitude {value Number -> Number, Error!:
     return abs(value)!
 }
 ```
@@ -1187,7 +1192,7 @@ The matrix records required outcomes, not a count of new fixtures. Each row need
 | D06 | Limit given as a concrete type, `none`, call, template or arbitrary expression | Reject non-limit initialisation rather than evaluate a type value |
 | D07 | Two limits separated by comma, `and` or `or` | Reject the one-limit V1 violation without a partial accepted declaration |
 | D08 | Copy/alias attempts involving a reusable declaration | Reject `A = Number` and generic `as` forms, preserving concrete aliases separately |
-| D09 | Generic declaration inside a function, template, config, field or export group | File-scope/file-private placement diagnostic with useful source context |
+| D09 | Generic declaration inside a function, closure, plain scope, template, config, field or export group | File-scope/file-private placement diagnostic with useful source context |
 | D10 | Mutable generic declaration or later assignment | Reject runtime/mutation semantics, no reassigned metadata |
 | D11 | Family spelling and ordinary names in other cases | Exact uppercase family recognition, no new lowercase/title-case reservation |
 | D12 | `DEC`, `Dec`, `Decimal` and `DECIMAL` | Correct family/type distinction, existing Dec protection retained, latter names not newly reserved |

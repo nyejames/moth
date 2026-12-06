@@ -9,11 +9,11 @@
 **Required final code gate:** `just validate`  
 **Required documentation-only gate:** `moth build docs --release` or `cargo run --quiet -- build docs --release`  
 
-This plan is the parent roadmap for Moth's final memory-management model. It replaces the old GC-fallback direction with mandatory static lifetime topology and a hard collector-free release guarantee for capable backends. The initial Phase 1 migration reopened for one focused consistency pass after review; a second audit corrected REC effects, public retained-edge teaching, summary ownership and implementation-debt wording; and a final consistency closure encoded the multi-edge REC obligation algebra, direct-edge resolution and target-aware physical planning order across the canonical memory pages.
+This plan coordinates implementation of Moth's final memory-management model. It replaces the old GC-fallback direction with mandatory static lifetime topology and a hard collector-free release guarantee for capable backends. The initial Phase 1 migration reopened for one focused consistency pass after review; a second audit corrected REC effects, public retained-edge teaching, summary ownership and implementation-debt wording; and a final consistency closure encoded the multi-edge REC obligation algebra, direct-edge resolution and target-aware physical planning order across the canonical memory pages.
 
 Milestone A is closed after the final multi-edge REC and target-aware physical-planning consistency closure.
 
-The Retained Edge Counting plan owns the detailed REC analysis, ABI, counter and lowering contract. This plan owns the complete source semantics, analysis boundaries, inferred regions, cleanup frontiers, declared regions, field-sensitive allocation splitting, physical memory planning, backend/profile parity, channel prerequisites and repository-wide documentation migration.
+Canonical memory references under `docs/developer-docs/memory-management/` own the semantic contracts. This plan owns implementation work for lifetime analysis, inferred regions, cleanup frontiers, declared regions, field-sensitive allocation splitting, physical memory planning, backend/profile parity, channel prerequisites and documentation migration. The Retained Edge Counting work covers its analysis, ABI, counters and lowering. The main roadmap owns sequencing.
 
 Physical layout and field-sensitive splitting consume validated representation constraints when compiler-owned `$layout` contracts exist. Detailed layout policy stays with its permanent language authority and the later struct-layout TODO plan. This plan does not invent ABI, C layout or SoA options.
 
@@ -256,6 +256,14 @@ bit 1: REC representation
 The tags belong to an allocation-family handle. A projection must retain or recover the family base. Scalars and target-native immediate values do not use this handle ABI.
 
 ### 2.9 Declared regions and cycles
+
+Runtime statement `{name: ... }` declares a named region, with explicit
+`into name` placement. Plain `{: ... }` scopes control lexical visibility and
+preserve enclosing control targets. They create no declared lifetime owner,
+bulk cleanup or task join. Inferred storage can outlive a local binding when
+ordinary proof permits it. Both forms retain source-scope endpoint release.
+The [declared-region reference](../../developer-docs/memory-management/declared-regions/declared-regions.mtf)
+owns placement and lifetime semantics.
 
 1. A declared region is one hard semantic lifetime and one bulk cleanup domain.
 2. Direct source-created reference cycles are legal only inside one declared region.
@@ -988,19 +996,20 @@ Declared regions are the explicit source escape hatch for deliberate shared life
 
 ### Tasks
 
-- [ ] Implement braced declared-region headers in the executable-body parser and replace the deferred-feature diagnostic.
-- [ ] Reject an underscore as a region name and validate declared-region name collisions against visible names and active declared regions.
+- [ ] Consume the delivered shared brace-head parser for runtime `{name: ... }` regions and replace the deferred-feature diagnostic when the semantic capability is ready. Plain `{: ... }` scopes already use the ordinary lexical-scope owner and acquire no region identity from this phase.
+- [ ] Enforce `snake_case` region names, reject `{_: ... }` and `into _` and validate collisions against visible names and active declared regions.
 - [ ] Implement declaration-site `into region_name` placement.
 - [ ] Enforce current and ancestor placement only.
 - [ ] Enforce destination-scope visibility and collision rules.
-- [ ] Reject conditional or repeatable ancestor declarations under the accepted V1 rule.
+- [ ] Reject ancestor placement across conditional, repeated or callable boundaries under the accepted V1 rule, including a closure body or a statically true conditional.
 - [ ] Require fresh result roots, independent graphs or legal same declared region transfer.
 - [ ] Keep declared-region identity outside `TypeId`, signatures and generics.
 - [ ] Add HIR declared-region identity, placement and exit metadata.
 - [ ] Record every fallthrough, return, error, break and recovery exit.
 - [ ] Reject declared regions in constants, config, fields, signatures and exports.
 - [ ] Warn when no direct or straight-line nested placement targets a declared region.
-- [ ] Allow ancestor placement only through straight-line nested declared regions, never through conditional or repeatable syntax.
+- [ ] Allow ancestor placement through straight-line nested declared regions and plain scopes. Explicit `into` keeps destination-scope visibility, collision and definite-initialisation checks. Ordinary declarations remain local to their lexical scope.
+- [ ] Preserve invocation-owned child tasks across plain scopes and regions. Neither form joins children. Apply ordinary endpoint release and region cleanup without invalidating live child obligations.
 - [ ] Keep source-created cycles invalid until all members are placed into one declared region.
 
 HIR declared-region metadata has this conceptual shape. Declared-region identity must not enter `TypeId`.
@@ -1024,13 +1033,27 @@ Conditional production uses one declaration in the destination scope whose initi
 value-producing `if`, match or `catch`. Loop production mutates a destination-owned aggregate
 rather than repeatedly declaring an ancestor-owned name.
 
+```moth
+{request:
+    {:
+        label String into request = [: retained in request]
+    }
+    io.line(label)
+}
+```
+
+The plain scope is transparent to the explicit placement. It adds neither a
+declared region nor a task join.
+
 ### Declared-region and topology diagnostic coverage
 
 Lifetime and declared-region diagnostics are part of the memory model. They must distinguish topology proven
 invalid, topology not proven legal by conservative analysis, invalid declared-region syntax or placement,
-non-copyable graph contents, unsupported external boundary profiles, and missing or inconsistent
-compiler-owned metadata. User-facing failures use stable codes and structured reason payloads.
-Internal impossible or inconsistent metadata uses `CompilerError`.
+non-copyable graph contents, unsupported external boundary profiles and missing or inconsistent
+compiler-owned metadata. User-authored failures use typed `DiagnosticDraft` values,
+stable codes and structured reason payloads through the `Diagnosed` lane.
+Missing or inconsistent compiler-owned metadata uses typed `InfrastructureFailure`.
+Only proven-impossible compiler states use `compiler_bug!`.
 
 - [ ] invalid declared region name or position
 - [ ] non-fresh placement
@@ -1038,6 +1061,8 @@ Internal impossible or inconsistent metadata uses `CompilerError`.
 - [ ] return or projection escape
 - [ ] store escape
 - [ ] nested escape
+- [ ] straight-line plain-scope placement with destination visibility
+- [ ] conditional, repeated and closure-crossing ancestor placement rejection
 - [ ] cross-region cycle
 - [ ] live alias at exit
 - [ ] captured or builder-owned value escaping its declared region

@@ -4,7 +4,7 @@
 
 **Goal:** Unify structs, choices and anonymous records as nominal Custom Types with common fields, optional variants and one construction, default, access and matching model.
 
-**Architecture:** One canonical definition in `TypeEnvironment`, one retained declaration grammar and AST-resolved constructors/patterns. Ordinary HIR, const graph publication, generics, borrow analysis and backend owners consume the completed facts.
+**Architecture:** One canonical definition in `TypeEnvironment`, coordinator-owned retained declarations and AST-resolved constructors/patterns. Ordinary HIR, const graph publication, generics, borrow analysis and backend owners consume the completed facts.
 
 **Stack:** Rust compiler workspace, Moth source/docs, standalone `moth-mon` and the existing JavaScript/Wasm capability boundaries.
 
@@ -28,7 +28,7 @@
 
 ## 1. Mandate, scope and sequencing
 
-This plan owns unified nominal types, anonymous construction, aggregate defaults/publication, shared patterns and repeated statement predicate loops. The coordinated syntax work owns bracket construction, executable braces, logical-line/arm rules, regions/readiness syntax and the whole-corpus cutover. It retains all seven assigned bug closures.
+This plan owns unified nominal types, anonymous construction, aggregate defaults/publication, shared pattern places and repeated statement predicate semantics. One syntax coordinator owns all retained grammar and the executable corpus cutover, including Custom Type shells, callable heads, closures, controls, regions, naming, foreign annotations and highlighting. It retains all seven assigned bug closures. These are capability handoffs within one integrated change, not duplicate parser or corpus assignments.
 
 Phase 0 published the accepted design on `moth-new-syntax`. Compiler implementation stays queued until the integrated branch becomes the primary development branch and the capabilities below are verified.
 
@@ -48,7 +48,7 @@ Freeze tests alone do not establish public/runtime graph support. At inspection,
 
 ### 1.2 Execution boundaries
 
-Phases are dependency/review units within one source cutover, not public dialects. Prepare parser, semantic, codec and corpus consumers on one integration tree.
+Phases are dependency/review units within one source cutover, not public dialects. Join the coordinator's retained grammar and corpus with semantic and codec consumers on one integration tree.
 
 Phase 2 may land independently where current supported source exercises its internal consolidation. New hidden registration lands with the retained-shell/literal consumer in Phase 3. Public transport follows in Phase 4. Do not land unused scaffolding or preserve two parsers to manufacture intermediate commits.
 
@@ -76,7 +76,7 @@ A **Custom Type** is one nominal compound type with ordered common fields and an
 
 An **anonymous custom type** has the same semantics but no independently writable type name. Its origin is an inline declaration or a literal site. `#` selects compile-time evaluation, not another type family. Replace source-language "const record" and "runtime anonymous record" with "anonymous custom type/value", qualifying evaluation time when useful. MON data records and physical compiler records may retain their technical names.
 
-Parentheses enclose declared members or supplied arguments in context. Braces enclose executable scopes and accepted braced declarations such as traits. Pipes enclose contextual bindings, callback signatures and closure parameters. A mandatory colon separates variants, while established naming categories disambiguate declarations.
+Parentheses enclose Custom Type members or supplied arguments. Braces enclose callable heads/bodies, controls, scopes and traits. Pipes enclose contextual loop, pattern and catch captures. A mandatory colon separates variants. Structure and receiving context classify declarations before category naming is validated.
 
 ## 3. Accepted source grammar
 
@@ -90,7 +90,7 @@ Request = (
         timestamp I64,
         source String,
     ),
-    on_complete |response String|,
+    on_complete {response String},
 :
     Pending,
     Complete = (response String),
@@ -109,7 +109,7 @@ Every variant contains the common fields before the colon. Callback slots show a
 | One colon | Introduces a non-empty closed variant section, including `Direction = (: North, South)` |
 | `name Type [= constant_expression]` | Ordinary field |
 | `name = (members)` | Declaration-owned anonymous field using the complete Custom Type grammar |
-| `name \|typed parameters\| [-> result]` | Declared callback field |
+| `name {typed parameters [-> results]}` | Declared callback field with a head-only receiving signature |
 | `Variant` | Bare variant with no payload |
 | `Variant = (fields)` | Non-empty payload field list. Reject `Variant = ()` |
 
@@ -120,49 +120,53 @@ A payload list cannot itself contain another variant section. Nest alternatives 
 ### 3.3 Names and disambiguation
 
 ~~~moth
-Marker = ()       -- named Custom Type
-marker = ()       -- anonymous runtime value
-MARKER #= ()      -- compile-time value
+Marker = ()          -- named Custom Type
+marker = Marker()    -- runtime value of Marker
+empty_value #= ()    -- compile-time anonymous value
 ~~~
 
-Use the shared Unicode identifier, reserved-word and naming policy. Types/variants use type-name casing, while fields, functions and ordinary bindings use value-name casing. An uppercase member before the colon is an invalid field, not an inferred variant.
+Classify structurally before enforcing hard naming diagnostics. Types, variants, type aliases and generic parameters use `PascalCase`, traits use `UPPER_CASE` and ordinary values, functions, fields, parameters, captures, regions, namespaces and every ordinary constant use `snake_case`. Type-like generic metadata keeps its category. Aliases and public renames follow the resolved category. An uppercase member before the colon remains a field with a naming error.
+
+Preserve shared Unicode lexical and reserved-name rules. Casing checks apply to cased letters and permit wholly uncased alphabetic names in structurally determined categories. MON keeps its lexical/schema rules without source category casing. The coordinator also renames Core Math's six source constants to `pi`, `tau`, `e`, `sqrt_2`, `ln_2` and `ln_10`, preserving F64 values and host identities without uppercase aliases.
 
 Declaration context makes `bounds = (width I32, height I32)` an anonymous field type, not a default. `count = 1` is invalid because an ordinary field needs its type. Value context makes `(width = 1280, height = 720)` a named-entry literal, without type annotations or field access qualifiers.
+
+An empty `name = ()` in declaration context is a type shell before naming validation. A wrong-case type name cannot reinterpret it as a runtime binding. Empty literals in runtime value positions instead follow section 4.3's receiving rule.
 
 ### 3.4 Functions, methods and traits
 
 ~~~moth
-describe (prefix String, subject String = "item") -> String {
+describe {prefix String, subject String = "item" -> String:
     return [prefix, ": ", subject]
 }
 
-identity type T (value T) -> T { return value }
-double #(value I32) -> I32 { return value * 2 }
-reset (this ~Counter) { ~this.count = 0 }
+identity type T {value T -> T: return value}
+double #{value I32 -> I32: return value * 2}
+reset {this ~Counter: ~this.count = 0}
 
-DISPLAY_TEXT must {
-    display(This) -> String
+DISPLAY_TEXT {
+    display {This -> String},
 }
 ~~~
 
-Outer ordinary/const/generic/receiver/trait parameter lists use parentheses. Preserve generic headers, return/error slots, `-> !`, access and all other callable rules. The header owner distinguishes declaration signatures/bodies from calls once, without parse-fail-retry dispatch. Annotated foreign signatures use the same outer delimiters within their existing restricted ABI.
+The shared callable owner supplies braced heads, mandatory executable-body colons and comma-separated parameter/result lists with permitted trailing commas. Head newlines are whitespace. Trait requirements and restricted foreign annotations use head-only braces. Preserve generic semantics, ordinary result/error slots, whole Never `-> !`, access and declaration placement. Calls keep parentheses. Trait conformance keeps `must`, while trait declarations omit it.
 
-### 3.5 Pipes retain their contextual role
+### 3.5 Callback heads and contextual captures
 
 ~~~moth
-format (text String, formatter |value String| -> String) -> String {
+format {text String, formatter {value String -> String} -> String:
     return formatter(text)
 }
 
-Editor = (on_message |text String|)
-editor = Editor(|text| => io.line(text))
+Editor = (on_message {text String})
+editor = Editor({text: io.line(text)})
 ~~~
 
-Callback signatures declare argument types. Expression-only closure parameters receive types from an immediate declared callback slot. Preserve loop, option, catch and pattern pipes. Section 16.3 owns the separate closure handoff, including the rejection of standalone inference and block closures.
+An immediate declared callback slot supplies the literal's types, access and result contract. Literal binders cover every input and the body uses ordinary statements and explicit returns. Finite nested receiving signatures and ordinary value-argument defaults are accepted. Callback slots themselves remain required. Pipes remain for loop, option, catch and pattern captures. Section 16.3 records the later closure execution handoff and its contextual, capture, retention and no-suspend gates.
 
-### 3.6 Unchanged syntax
+### 3.6 Shared control syntax
 
-Preserve executable brace scopes, line-initial `case`/`else`, arm colons, logical lines, regions and square-bracket construction. `::` selects variants in values/patterns, never declarations. Parentheses introduce neither tuples nor a universal unit type, and scopes do not revert to colon/semicolon.
+Consume braced control heads and their mandatory body colons. Full matches use `if {subject:` without outer `is`, while single-pattern predicates keep `is`. Case headers begin logical lines, including the first case after the head. Binary block fallback uses `else:`, while inline if/catch and bracket controls retain their host grammar. Plain scopes preserve enclosing control targets and create no declared region or task join. Empty statement loop heads normalise to `true`. `::` selects variants in values/patterns, never declarations. Parentheses introduce neither tuples nor a universal unit type.
 
 ## 4. Nominal identity and anonymous types
 
@@ -188,13 +192,13 @@ Every `Window` uses the hidden identity owned by its `bounds` declaration. A fre
 
 ### 4.3 Literal-owned anonymous types
 
-Without an established hidden receiver, each static literal site owns a distinct nominal identity. Repeated execution, aliases and copies preserve it. Concrete materialisations of an enclosing generic body specialise it.
+Without an established hidden receiver, each eligible nonempty runtime literal site owns a distinct nominal identity. Repeated execution, aliases and copies preserve it. Concrete materialisations of an enclosing generic body specialise it.
 
-`()` is a valid empty anonymous value. Independent empty sites remain distinct, and ordinary no-value function completion remains separate.
+Every empty runtime literal node requires an established anonymous receiver, including a child inside a nonempty literal. In runtime value positions, reject `empty = ()` and `holder = (child = ())` at the unsupported empty node. Later uses cannot supply its missing receiver. Named empty declarations, inline empty declarations, contextual construction and const empty values remain valid. Independent const empty sites have distinct identities and eligible runtime materialisation preserves them. Ordinary no-value completion remains separate.
 
 ### 4.4 Context propagation
 
-An established hidden receiver propagates through nested literals and supported value-producing receiving sites, including both branches of an assignment such as `~size = if wide { then (...) else then (...) }`.
+An established hidden receiver propagates through nested literals and supported value-producing receiving sites, including both branches of a value-producing assignment to an existing hidden-typed place.
 
 Without that receiver, separate branch literals remain nominally distinct. Never adopt the first branch's type, infer missing fields/variants from siblings or use anonymous literals to construct named types. Named field-only types require their named constructor.
 
@@ -314,7 +318,7 @@ Connection = (
     Connected = (session_id I64),
 )
 
-disconnect (this ~Connection) {
+disconnect {this ~Connection:
     ~this = Connection::Disconnected(copy this.address)
 }
 ~~~
@@ -336,7 +340,7 @@ Reject a method name colliding with any common/payload field. Different variants
 ### 7.1 Named selective captures
 
 ~~~moth
-if request is {
+if {request:
     case Complete |response, url|:
         io.line([url, ": ", response])
     case Failed |code, reason as message|:
@@ -352,7 +356,7 @@ Select declared common or active payload fields by name in any order, omitting u
 
 ### 7.2 Common-only and field-only patterns
 
-`if position is |x, y| { ... }` selects common fields and is irrefutable for that exact Custom Type, with or without variants. It exposes no payload. A variant pattern selects a tag and may capture common/payload fields. Fieldless types need no synthetic positional field or empty-pattern wildcard.
+`if {position is |x, y|: ...}` selects common fields and is irrefutable for that exact Custom Type, with or without variants. It exposes no payload. A variant pattern selects a tag and may capture common/payload fields. Fieldless types need no synthetic positional field or empty-pattern wildcard.
 
 ### 7.3 Capture access
 
@@ -363,7 +367,7 @@ Keep projected child permissions and ordinary path-sensitive last-use analysis. 
 ### 7.4 Guard semantics
 
 ~~~moth
-if connection is {
+if {connection:
     case Connected |~session_id| if should_refresh(~connection.retries):
         ~session_id = 42
     case Connected:
@@ -385,19 +389,21 @@ Only unguarded arms contribute unconditional coverage. A variant arm covers its 
 
 Keep ordinary literal/relational coverage. An unguarded `none` plus present option capture is exhaustive. Add no general finite-value coverage proof.
 
-Statement predicate `if` can omit `else`. Single-predicate value `if` still needs bare `else`, even for an irrefutable pattern. Full value matches need `else:` only when incomplete. Preserve closed receiving sites, success-slot arity, `then`, terminal branches and at least one producing path.
+Statement predicate `if` can omit `else:`. Single-predicate value `if` still needs a fallback, even for an irrefutable pattern, using `else:` in a block and bare `else` inline. Full value matches need `else:` only when incomplete. Preserve closed receiving sites, success-slot arity, `then`, terminal branches and at least one producing path.
 
 ### 7.6 Options, loops and templates
 
 The known subject type selects pipe meaning. For `T?`, `|name|` captures the entire present inner value. For Custom Types, it selects named common fields. Mutable option captures use the same access/guard rules without recursive destructuring.
 
 ~~~moth
-if maybe_position is |~position| { ~position.x += 10 }
-loop next_event() is Message |text| { io.line(text) }
+if {maybe_position is |~position|: ~position.x += 10}
+loop {next_event() is Message |text|: io.line(text)}
 [if request is Complete |response|: [response]]
 ~~~
 
 Repeated statement predicates evaluate once per attempt and stop on mismatch. Each success defines fresh capture bindings. Exit, `break` and `continue` retire local bindings while normal liveness preserves any permitted retained references. Reuse nearest-loop and return/error behaviour.
+
+Ordered subjectless predicate arms consume the same pattern, capture and guard owner. Each reached arm evaluates its subject once, and a winning arm prevents later evaluation. Captures stay arm-local. The shared control owner requires a final `else:` and keeps ordered predicates separate from fair channel-readiness offers.
 
 Conditional template heads share single-pattern resolution while retaining their constness, rendering, wrapper and effect restrictions. Full multiarm matches remain ordinary code. Bracket loops keep their own headers, with no repeated optional producer or collection-valued statement loop added here.
 
@@ -458,7 +464,7 @@ These boundaries remain deliberate:
 - Structural typing, spreading, shape conversion or branch-order inference.
 - General anonymous type expressions, standalone hidden signatures/conformances or hidden methods.
 - Generic-dependent defaults, generic const evaluation or new recursive/mutually recursive type acceptance. The earlier phrase "mutual types" did not approve recursion.
-- A new function-value type, block closures, standalone closure inference or foreign callbacks.
+- A new function-value type, standalone closure inference, const closures or foreign callbacks.
 - Universal tuple/unit values, reflection, `typeof`, type-returning functions or type-level programming.
 - Moth-native MON schema extraction/runtime codec/assets, a formatter/LSP or unrelated region changes.
 - Collection/map equality, user operators, custom-type map keys, full Wasm/Channels execution or memory-strategy redesign.
@@ -507,8 +513,8 @@ Paths below are relative to `src/compiler_frontend/` unless prefixed otherwise. 
 
 | Area | Current owners and required reuse/deletion |
 | --- | --- |
-| Header classification | `headers/{top_level_classifier,header_dispatch,file_parser,dependency_clause_syntax,trait_headers}.rs`. Extend one classifier and every caller, including multiline dependency continuation. Reuse `symbols/identifier_policy.rs`. |
-| Retained declarations | `declaration_syntax/{struct,choice,record_body,signature_members,declaration_shell}.rs`. Replace family shells with `custom_type.rs`, removing delimiter-only forwarding layers. Share field leaves with explicit field/parameter policy. |
+| Header classification | The syntax coordinator owns `headers/{top_level_classifier,header_dispatch,file_parser,dependency_clause_syntax,trait_headers}.rs` and `symbols/identifier_policy.rs`, including multiline dependency continuation and structural classification before hard casing. CT consumes the retained category. |
+| Retained declarations | The syntax coordinator owns `declaration_syntax/{struct,choice,record_body,signature_members,declaration_shell}.rs`. It consolidates struct/choice shells into `custom_type.rs` and deletes forwarding-only layers while reusing shared signature/member leaves. CT consumes common/payload members, nested shells, callback heads and default ranges without reparsing. |
 | Default dependencies | `headers/{qualified_references,ordering_hints,constant_dependencies}.rs`. Extend `push_const_required_expression_ranges` and existing dependency classifiers over retained nested/all-variant members. |
 | Definitions and completion | `datatypes/{definitions,environment,mod}.rs`, `ast/module_ast/environment/{builder,type_resolution,constant_resolution,declaration_semantics}.rs`, `ast/type_resolution/{struct_fields,choice_variants,recursive_types,generic_parameters}.rs`. Consolidate shape/member completion and resolved recursion checks. |
 | Constructor eligibility | `ast/module_ast/scope_context/lookup.rs`, `ast/expressions/parse_expression_identifiers.rs`, `headers/binding_environment/{builder,source_dependencies}.rs`. Preserve nominal declaration versus transparent alias binding. |
@@ -521,7 +527,7 @@ Paths below are relative to `src/compiler_frontend/` unless prefixed otherwise. 
 | JS representation | `src/backends/js/{js_expr,js_statement}.rs`, `src/backends/js/runtime/{choices,places,aliasing,cloning}.rs`. One encoding across construction, projection, tag tests, equality and graph copy. Preserve option/Error/ABI carriers. |
 | Target checks | `src/backends/backend_feature_validation.rs`. Preserve exact reachable capability rejection. |
 | MON | `crates/moth-mon/src/{model,schema,reader,writer,budget}.rs`. Reuse `PreparedFields::find`, private `validate_and_complete_value`/`complete_record` and `clone_default`. Delete the payload-only `allow_defaults` switch. |
-| Existing source consumers | `ast/templates/styles/{code,moth_scanner,language_profiles}.rs`, `src/projects/html_project/external_js/parser/signature_parser.rs` and annotated-WAT consumers. Migrate highlighting/signatures without adding a semantic parser. |
+| Existing source consumers | The syntax coordinator owns `ast/templates/styles/{code,moth_scanner,language_profiles}.rs`, `src/projects/html_project/external_js/parser/signature_parser.rs`, annotated-WAT consumers and the executable corpus. CT supplies semantic cases and completed contract checks. |
 
 Rename modules only when responsibility changes. Technical MON data records and physical Rust structs are not obsolete source type families.
 
@@ -545,11 +551,11 @@ Each task must leave its producer/consumer handoff testable. Phases 2-5 include 
 - [ ] Verify required selection/projection facts can be represented without implementing new pattern syntax or reviving an obsolete checker prototype. Record any still-pending lifetime/physical-memory handoff accurately.
 - [ ] For a missing capability, retain a blocking executable witness with its existing foundation owner. Keep dependent delivery gated while continuing independent analysis/docs.
 
-#### Task 1B: Inventory semantics, tests and source consumers
+#### Task 1B: Inventory semantic owners and join the source inventory
 
-- [ ] Use `rg`, the manifest and `tests --list` to map displaced semantic/parser/public/backend paths and generated Moth source. Record the intended replacement or deletion for each owner.
+- [ ] Use `rg`, the manifest and `tests --list` to map displaced semantic/public/backend paths. Join the coordinator's single parser/corpus inventory and record each semantic replacement or deletion.
 - [ ] Map CT-01 through CT-13 to actual case IDs, module filters, diagnostic assertions and targets before adding tests. Preserve each migrated negative's original purpose and all seven syntax bug controls.
-- [ ] Inventory JS/WAT `@moth.sig`, highlighting, packages, CLI scaffolds, Rust source strings, docs scaffolding, probes and benchmarks.
+- [ ] Supply Custom Type obligations to the coordinator's semantic-intent ledger for packages, generated source, fixtures, docs and tooling. Reuse its activation inventory rather than starting a second corpus migration.
 - [ ] Capture equivalent bounded workloads for shared common fields, nested defaults, repeated-child graphs, import fanout and guarded matches. Keep raw measurements local.
 
 **Exit:** Every prerequisite has evidence and every displaced owner has a consumer/deletion/test assignment.
@@ -574,18 +580,17 @@ Each task must leave its producer/consumer handoff testable. Phases 2-5 include 
 
 **Exit:** One current nominal/query/cache owner supports existing shapes, with a verified completion boundary.
 
-### Phase 3: Switch declarations and complete construction/defaults
+### Phase 3: Consume declarations and complete construction/defaults
 
-**Owners:** Header/declaration owners, replacement `declaration_syntax/custom_type.rs`, `ast/type_resolution/custom_type_fields.rs`, `ast/expressions/{custom_type_constructor,anonymous_custom_type}.rs` and existing argument/numeric owners. Use those module names only if they name the resulting responsibility.
+**Owners:** Default-dependency consumers, `ast/type_resolution/custom_type_fields.rs`, `ast/expressions/{custom_type_constructor,anonymous_custom_type}.rs` and existing argument/numeric owners. The syntax coordinator supplies retained shells. Use those module names only if they name the resulting responsibility.
 **Handoff:** Retained final syntax produces completed local named/anonymous constructions, typed defaults and ordinary executable HIR.
 
-#### Task 3A: Parse the final declaration grammar once
+#### Task 3A: Consume the coordinated declaration handoff
 
-- [ ] Add CT-01 distinctions at the existing shell/classifier tests, including a new declaration after multiline dependencies. Extend the classifier with shared name/header facts and migrate `file_parser`/`dependency_clause_syntax` callers. Retain the classification once.
-- [ ] Replace struct/choice shell parsing with one common-field/variant parser. Remove forwarding-only `struct.rs`/`record_body.rs` layers where no distinct responsibility remains. Share declared-member leaves with explicit field versus parameter policy, preserving mutable parameters and trait `This`.
-- [ ] Change outer function/const/generic/receiver/trait delimiters to parentheses while preserving callback/capture pipes. Reject `field ~Type`, duplicate variants, extra/empty colon sections and variant-level defaults through current grammar diagnostics.
-- [ ] Extend retained type/capacity/default-range traversal through every anonymous descendant and variant. Use `push_const_required_expression_ranges`, qualified/content ordering and the ordinary constant-dependency classifier. Preserve provider-versus-local edges and constructor-shell readiness versus strict default completion. Add no AST retry walk or second dependency graph.
-- [ ] Preserve exact spans, comments, raw/template content, numeric handles, delimiter depth and newline ownership. Delete displaced grammar paths with their callers.
+- [ ] Consume the coordinator's one common-field/variant shell, recursive inline declarations and head-only callback syntax. Retain authored member routes, exact spans and type/capacity/default ranges for completion. Add no CT parser, header classifier or callable grammar path.
+- [ ] Agree CT-01's shell/classifier witnesses with that owner, including declarations after multiline dependencies, nested callback delimiters, structural naming and invalid field/variant forms. Reuse those tests as the producer contract.
+- [ ] Extend existing dependency consumers through every retained anonymous descendant and variant using `push_const_required_expression_ranges`, qualified/content ordering and the ordinary constant-dependency classifier. Include declaration-owned ordinary defaults inside callback heads. Preserve provider-versus-local edges and constructor-shell readiness versus strict default completion.
+- [ ] Replace semantic consumers of the displaced struct/choice shells together. Require the coordinator's deletion of old parser/forwarding paths at integration. Add no AST retry walk or second dependency graph.
 
 #### Task 3B: Complete named and contextual construction
 
@@ -593,13 +598,13 @@ Each task must leave its producer/consumer handoff testable. Phases 2-5 include 
 - [ ] Replace immediate struct/choice finishers and `DeferredStructCall`/`DeferredChoiceCall` with the unified target/view. Adapt `DeferredCall`, `GenericNominalConstructor` and `GenericNominalTemplate` through shared nominal inference/retention. Keep concrete and unresolved-generic state distinct where needed. Reuse parser slots, `resolve_call_arguments` and authored ordinals without reparsing/rerouting. Use `expectations_from_constructor_fields_with_substitution` instead of cloning another substituted field list.
 - [ ] Register declaration-owned hidden origins from retained member routes with this first consumer. Implement named-entry literals through the existing argument parser. Reuse an expected hidden type or register a static-site type after exact field/numeric completion. Land Task 4A's marker removal with this producer wherever shared literal completion requires it, without a temporary const-flavoured type or parallel literal path.
 - [ ] Extend existing substitution and generic-use visitors for hidden descendants. Count actual recursive member use separately from enclosing identity arguments. Refresh specialised hidden views at the same completion boundary.
-- [ ] Propagate established hidden receivers through supported receiving sites and nested literals. Reject independent same-shaped values and branch-order inference. Preserve duplicate/missing-field and nominal-origin diagnostics.
+- [ ] Propagate established hidden receivers through supported receiving sites and nested literals. Require one at every empty runtime literal node and diagnose the exact missing receiver before hidden-type registration. Preserve contextual empties, named/inline empty declarations and const empty identities. Reject independent same-shaped values and branch-order inference, retaining duplicate/missing-field and nominal-origin diagnostics.
 - [ ] Deliver ordinary construction/projection HIR and JS consumers with the producer, including collision-free discriminant encoding. Extend retained numeric controls with common-plus-payload fields and a declared anonymous descendant. No anonymous-only runtime path remains.
 
 #### Task 3C: Derive and publish declaration defaults
 
 - [ ] Generalise strict default completion across common fields and every payload. Validate unused/default-only dependencies, preserve supported forward constants and constructor-before-declaration scaffolding, and reject runtime field/parameter-dependent defaults.
-- [ ] Derive inline field-only defaults children-before-parent, preserving section 5 requiredness and generic-dependence rules. Store ordinary typed defaults and nested omission paths.
+- [ ] Derive inline field-only defaults children-before-parent, preserving section 5 requiredness and generic-dependence rules. Callback slots remain required even when their ordinary invocation parameters have defaults. Store ordinary typed defaults and nested omission paths.
 - [ ] Compose each default application through bounded graph staging with correct independent scopes/internal sharing. Preserve already committed roots when later work fails.
 - [ ] Extend CT-03 with nested/inactive/imported dependency cases. Retain `struct_default_forward_constant_reference_success` and `struct_default_pending_constructor_success` as ordering controls. Run local construction/identity cases and relevant generic refresh tests.
 
@@ -643,7 +648,7 @@ Each task must leave its producer/consumer handoff testable. Phases 2-5 include 
 - [ ] Replace positional/all-fields captures with named common/selected-payload lookup, access and rename descriptors. Add common-only patterns and mutable option-inner captures to the same vocabulary.
 - [ ] In `match_headers.rs` and the existing capture-scope builders, resolve each guard with readonly capture access, including retained numeric guard completion. Expose requested access only to the successful body while preserving binding identities. Do not defer this source-access check to HIR.
 - [ ] Preserve actual-type qualification, literal/relational patterns and option coverage. Remove blanket guarded-match fallback requirements, counting only unguarded coverage.
-- [ ] Keep single-predicate value `if` completeness separate from exhaustive matches. Run CT-07/08 resolver/diagnostic controls, including selective order, shadowing and common-only coverage.
+- [ ] Keep single-predicate value completeness and ordered subjectless fallback requirements separate from exhaustive subject matches. Run CT-07/08 resolver/diagnostic controls, including selective order, shadowing and common-only coverage.
 
 #### Task 5B: Lower actual capture places and two-phase guards
 
@@ -655,8 +660,8 @@ Each task must leave its producer/consumer handoff testable. Phases 2-5 include 
 
 #### Task 5C: Reuse patterns in hosts and receiver replacement
 
-- [ ] Route statement/value predicates, full matches and conditional template heads through shared resolution/capture lowering, preserving each host's admission and effects. Keep TIR local.
-- [ ] Add one retained depth-aware repeated predicate header, recognising `is` before capture pipes become collection suffixes. Preserve nested `is`, range/collection classification and bracket-loop restrictions.
+- [ ] Route statement/value predicates, full matches, ordered subjectless predicate arms and conditional template heads through shared resolution/capture lowering. Preserve each host's admission, authored evaluation order and effects. Keep TIR local and consume the control owner's ordered/readiness mode distinction.
+- [ ] Consume the coordinator's retained repeated-predicate header. Its depth-aware classification distinguishes `is` pattern captures from collection suffixes and retains nested expressions. Keep empty-head `true` normalisation, range/collection syntax and bracket-loop restrictions with that shared grammar/control owner.
 - [ ] Reuse `lower_while_with_body_emitter`, nearest-loop targets and normal return/error edges. Each success defines new bindings, not updates to prior aliases. Reuse prepared const frames for eligible const loops. Add no predicate-loop backend instruction, capture-retirement pass or separate evaluator.
 - [ ] Route mutable `this` through existing assignment receiving/access validation and `HirWriteTarget::AssignPlace`. Reuse JS write-through and ordinary fallible RHS-before-write lowering, without a receiver-specific replacement/copy-back operation.
 - [ ] Run CT-07/08/09 for exact producer counts, control edges, fresh captures, retained derived loans and successful/failed replacement. Pair legal last-use/disjoint cases with overlap rejections.
@@ -669,10 +674,10 @@ Each task must leave its producer/consumer handoff testable. Phases 2-5 include 
 
 **Exit:** Captures access actual storage, guards and replacement preserve validity, hosts share resolution and value operations preserve nominal identity.
 
-### Phase 6: Complete MON, backend, tooling and corpus cutover
+### Phase 6: Qualify MON, backends and the coordinated cutover
 
-**Owners:** `crates/moth-mon/` model/schema/reader/writer/tests/docs, `src/compiler_tests/mon_syntax_parity/`, JS/target owners, signature/highlighter owners and authored corpus.
-**Handoff:** Completed semantics become one coherent source/data/tooling surface with executable target evidence.
+**Owners:** `crates/moth-mon/` model/schema/reader/writer/tests/docs, `src/compiler_tests/mon_syntax_parity/`, JS/target owners and Custom Type semantic fixtures.
+**Handoff:** Completed semantics join the coordinator's source/data/tooling cutover with executable target evidence.
 
 #### Task 6A: Unify MON receiving schemas
 
@@ -689,12 +694,11 @@ Each task must leave its producer/consumer handoff testable. Phases 2-5 include 
 - [ ] Exercise nested field-only/tagged children and authored `tag`/permitted special keys through equality/copy, alongside mutation and constant materialisation. Preserve the existing graph-copy memo and supplied memory/provenance handoff.
 - [ ] Run CT-11 and affected executable cases on `html`. Reuse inputs with exact `html_wasm` outcomes for supported features or reachable capability diagnostics. Keep dead unsupported code from poisoning supported entries.
 
-#### Task 6C: Migrate existing syntax consumers and fixtures
+#### Task 6C: Qualify Custom Type fixtures in the shared cutover
 
-- [ ] Update restricted JS/WAT signature parsers, annotations and highlighter categories, preserving foreign ABI/recovery limits. Add no standalone formatter or semantic parser.
-- [ ] Migrate packages, examples, docs scaffolding, test inputs, Rust-generated source, probes and benchmarks by semantic role. Preserve callback/capture/closure pipes, raw templates, strings and embedded host code.
-- [ ] Apply section 14.4 fixture migrations while preserving manifest ownership, target expectations and bug intent. Negative twins must still reach their intended semantic stage.
-- [ ] Run CT-01/12/13, the coordinated corpus checks, real-source parity and the documentation release build on the integrated grammar.
+- [ ] Supply section 14.4's replacements to the coordinator's corpus ledger. CT owns the construction, default, identity, pattern and access assertions. The coordinator owns syntax edits across executable source, foreign annotations and highlighting.
+- [ ] Preserve manifest ownership, target expectations and bug intent. A negative twin must still reach its intended semantic stage. Retain unique unrelated controls when replacing obsolete restrictions.
+- [ ] Reuse CT-01/13 producer/tooling evidence and run CT-12 plus the affected semantic families. Join the coordinator's integrated corpus, parity and documentation checks without a second migration sweep.
 
 **Exit:** Source, codec, tooling and authored corpus agree, with no compatibility grammar or stale delimiter consumer.
 
@@ -719,11 +723,11 @@ The interview closed after 14 questions. These are accepted decisions, not quest
 
 | Decision | Agreed answer | Contract and implementation owner |
 | --- | --- | --- |
-| Q1. Variant separator | One mandatory colon, including variant-only declarations | Section 3, Task 3A |
+| Q1. Variant separator | One mandatory colon, including variant-only declarations | Section 3, coordinated shell owner and Task 3A |
 | Q2. Inline anonymous identity | Nominal and declaration-owned, with contextual fresh literals and passage inside a named enclosing type | Section 4, Tasks 3B and 4B |
 | Q3. Recursive omission | Derive inline field-only defaults down the tree. Named fields need explicit defaults. Generic-dependent defaults are excluded | Section 5, Task 3C |
 | Q4. Whole mutable receiver replacement | Allow `~this = value` under ordinary write-through, borrow and commit rules | Section 6, Task 5C |
-| Q5. Anonymous variants | Full inline Custom Type grammar, including variants and further anonymous children | Sections 3-5, Tasks 3A and 3B |
+| Q5. Anonymous variants | Full inline Custom Type grammar, including variants and further anonymous children | Sections 3-5, coordinated shell owner and Tasks 3A/3B |
 | Q6. Const/runtime anonymous unification | Preserve nominal identity and allow eligible whole runtime materialisation, including imported/exported constants | Section 8, Phase 4 |
 | Q7. Mutable option captures | Shared capture/access machinery with ordinary option-inner validity | Section 7, Phase 5 |
 | Q8. Anonymous branch receivers | Established receiver propagates. Independent branch literals do not unify by shape or source order | Section 4, Task 3B |
@@ -743,14 +747,16 @@ The earlier accepted decisions also remain binding: one common-field/variant typ
 | Pipe-delimited structs and separately declared choices | `Name = (common_fields : variants)` |
 | Braced Custom Type declarations | Parenthesised declarations with the mandatory variant colon |
 | `::`, a leading pipe or a keyword marking variant declarations | Bare variant name or `Variant = (...)` after the colon |
-| Function parameter pipes | Parenthesised function/method/trait/foreign-signature parameters |
-| Parenthesised callback signatures or `=` before a callback type | Existing typed callback pipes |
-| Colon/semicolon executable scopes | Preserve the accepted brace scope migration |
+| Pipe-delimited or parenthesised declared function parameters | Braced function/method heads and head-only trait/foreign signatures |
+| Pipe-delimited or parenthesised callback signatures, or `=` before a callback type | Head-only braced receiving signatures |
+| Expression-only `\|names\| => expression` closures | Contextual `{names: statements}` with full ordinary bodies and explicit results |
+| Colon/semicolon scopes or executable braces without a head/body colon | Braced executable heads with mandatory colons, plus plain `{: ...}` scopes |
 | Positional, all-fields, declaration-order payload captures | Named selective pipe captures |
 | Choice payloads are always immutable | Ordinary shared/mutable projection access |
 | Any guarded variant match requires `else` | Coverage counts unguarded arms only |
 | Direct assignment to mutable `this` is always rejected | Ordinary write-through whole-value replacement |
-| Empty anonymous runtime value is invalid | `()` is an empty hidden nominal value |
+| Blanket rejection or unconditional inference of empty runtime values | Each empty runtime literal node needs an established anonymous receiver. Named/inline empty declarations, const empties and their runtime materialisation remain valid |
+| Uppercase ordinary constants or case-driven declaration classification | Structural classification followed by category casing, with `snake_case` for every ordinary constant |
 | Anonymous constants share a marker and cannot materialise whole at runtime | Real nominal identity and eligible graph materialisation |
 | Hidden anonymous identity is rejected through every public or function boundary | The explicit allowed-boundary matrix in section 4.5 |
 | Struct equality is unavailable because the type is a struct | Uniform eligibility for all Custom Types |
@@ -769,14 +775,14 @@ The anonymous-record and repeated option-capture work items have been retired af
 | Runtime anonymous records: identity and inference | Tasks 3B and 4B preserve static-site and concrete-body identity, alias/copy identity and recursive allowed-boundary checks. Task 3B resolves bounded numeric leaves before registering completed hidden types. CT-04 covers distinct sites and both legal named-parent transport and unsupported standalone uses. |
 | Runtime anonymous records: access and values | Tasks 3B, 5B and 5D preserve incoming child permissions, ordinary projection lookup, retained aliases, exact numeric identities and explicit graph-copy topology. CT-04, CT-05 and CT-10 cover those contracts without a second runtime representation. |
 | Runtime anonymous records: targets and diagnostics | Task 6B uses ordinary supported aggregate lowering and exact reachable-target diagnostics, including unsupported Dec or aggregate representations. CT-04 and CT-11 retain nested duplicate-label locations, useful hidden-origin diagnostics and legal extracted ordinary leaves. |
-| Repeated option capture: header and lowering | Task 5C owns parse-once statement predicate headers, option-inner selection, ordinary loop CFG/error edges and nearest-loop targets. The subject runs once per attempt, `none` or a pattern mismatch exits and each body has fresh capture bindings. |
+| Repeated option capture: header and lowering | The syntax coordinator owns retained predicate headers. Task 5C consumes them for option-inner selection, ordinary loop CFG/error edges and nearest-loop targets. The subject runs once per attempt, `none` or a pattern mismatch exits and each body has fresh capture bindings. |
 | Repeated option capture: controls | CT-09 covers initial absence, several present values then absence, fallthrough, `continue`, `break`, early return and propagated error. It also covers nested loop targets, nested `is`, malformed or non-option option captures, no implicit index and capture scope/access. |
 | Repeated option capture: host boundary | Conditional template heads reuse the accepted single-pattern resolver. Bracket collection loops keep their own permitted headers and effects. This transfer does not add repeated optional producers to bracket loops or collection results to statement loops. |
 | Channels integration | This plan delivers the ordinary repeated statement option loop. The Channels runtime owner supplies actual channel receive, suspension, exhaustion, endpoint release and invocation joins, then verifies stream draining with that delivered loop. |
 
-The old empty-runtime rejection, const-only marker split and blanket transitive hidden-type escape ban are superseded. The old immutable-only option capture and prohibition on Custom Type predicate loops are superseded by ordinary capture access and section 7.6. Keep unrelated boundary, numeric, alias, copy and target controls.
+Empty runtime admission follows section 4.3's recursive receiver rule, replacing both blanket rejection and unconditional inference. The const-only marker split and blanket transitive hidden-type escape ban remain superseded. Ordinary capture access and section 7.6 replace immutable-only option captures and the prohibition on Custom Type predicate loops. Keep unrelated boundary, numeric, alias, copy and target controls.
 
-The coordinated syntax work retains bracket construction, executable braces, statement/arm boundaries, regions/readiness syntax, all seven assigned bug closures and its whole-corpus cutover. This plan owns Custom Type/function declarations, aggregate defaults/publication, the shared pattern resolver, repeated predicate-loop execution and nominal MON schemas. Both consume the permanent references and meet at one integrated source cutover. Neither work item authorises a second implementation of the other's semantics.
+The syntax coordinator owns the complete retained grammar, naming and whole-corpus cutover, with all seven assigned bug closures. This plan owns compound-type completion, defaults, nominal identity/publication, mutation, pattern places, repeated predicate execution and nominal MON schemas. Ordered subjectless predicate arms consume the same pattern owner. Both meet at one primary-branch public cutover behind the const graph and provenance gates. Closure runtime delivery remains later.
 
 ## 14. Acceptance and regression specification
 
@@ -792,19 +798,19 @@ Map families to actual case IDs, module filters and targets at activation. Selec
 
 | ID | Primary behaviour and meaningful assertions | Negative or boundary controls | Task owners |
 | --- | --- | --- | --- |
-| CT-01 | Declaration parser tests distinguish `Marker = ()`, `marker = ()`, `MARKER #= ()`, zero-argument functions/calls, callback pipes, nested colon depth and declarations after multiline dependencies. Check declaration kinds and exact retained spans | Missing/duplicate/empty variant section, duplicate declared variant names, variant-level defaults, variant before colon, common member after colon, `Variant = ()`, wrong-case field/variant, `field = 1`, `field ~Type`, typed literal entry and malformed callback | 3A grammar, 6C consumers |
+| CT-01 | Coordinator-owned shell tests distinguish `Marker = ()`, `marker = Marker()`, `empty_value #= ()`, zero-input callable heads/calls and nested braced callback heads. Declaration-context `name = ()` is a type shell before case validation. Check Unicode/uncased names, exact spans, colon depth and declarations after multiline dependencies | Wrong-case empty type names stay naming errors rather than runtime reinterpretation. Runtime empty value positions reach CT-04's receiving check. Retain missing/duplicate/empty variant sections, duplicate variants, variant defaults, variants before the colon, common members after it, `Variant = ()`, wrong-case fields/variants/constants, `field = 1`, `field ~Type`, typed literal entries and malformed callbacks | Coordinated grammar, 3A consumer |
 | CT-02 | `custom_type_construction_order`: common fields precede payload slots, while supplied named arguments produce an exact authored-order trace and execute once. Check all completed values and every constructor-parenthesis shape | Missing required common/payload field, duplicate supply, common/payload name collision, unknown label, positional-after-named, excess args, `Type()` with variants, `Type::Variant` without variants and transparent alias constructor/qualifier misuse | 3B |
 | CT-03 | `custom_type_nested_defaults`: verify the three Window constructions produce 1280x720, 1280x720 and 1920x720. Mutating one default application leaves another unchanged. Deliberate sharing inside one default survives | Missing deep width names the full path, optional without default remains required, named Size field remains required, inline single variant remains required, invalid unused default, generic-dependent empty/none default, nested/inactive default dependencies and bounded deep/shared graph failure | 3C derivation, 4B import |
-| CT-04 | `custom_type_anonymous_identity`: contextual assignment succeeds, repeated static site keeps identity, aliases/copies retain type, named parents cross functions/modules and project the same hidden child | Independent same-shaped/empty literals mismatch, branch-only shape agreement fails, different variant-member paths or generic specialisations remain distinct, unsupported standalone type exposure and generic use fail | 3B local, 4B public, 4C generic |
+| CT-04 | `custom_type_anonymous_identity`: contextual assignment and recursively received empties succeed, repeated execution keeps each nonempty site's identity, aliases/copies retain type and named parents cross functions/modules with projectable hidden children. Named/inline empty declarations and materialised const empties remain valid | Unreceived runtime empties fail at each empty node, including inside nonempty literals. Independent same-shaped values and const empty sites mismatch, branch-only shape agreement fails, distinct variant-member paths/specialisations stay distinct and unsupported standalone exposure/generic uses fail | 3B local, 4B public, 4C generic |
 | CT-05 | `custom_type_constant_materialisation`: whole local/imported/re-exported constants preserve type identity. Separate runtime occurrences are independent, while repeated children within one occurrence share. Verify values and alias-sensitive borrow behaviour | Runtime-ineligible nested content names its path, readonly runtime inputs cannot gain authority, equal independent allocations do not merge, producer-local handles do not escape and graph expansion fails boundedly | 4A graphs, 4B import |
 | CT-06 | `custom_type_generic_members`: nested declared payload infers String, concrete defaults survive specialisation, early shell completion refreshes generic views, retained numeric constructors complete once, named methods and explicit conformance behave normally | Unused parameter even when carried in hidden identity, independent hidden child mismatch, generic-dependent defaults, per-variant generics/methods, imported extension method and any field/method name collision | 2B refresh, 3B/4C inference and methods |
 | CT-07 | `custom_type_state_machine`: use common fields, two variants, bare tag tests, out-of-order/renamed captures, common-only destructuring, mutable payload writes and whole receiver replacement. Assert final state and preserved/defaulted fields | Unknown/repeated capture field, duplicate local name, shadowing, direct payload dot access, immutable capture write, mutable temporary capture, shared receiver replacement and a live capture invalidated by replacement | 5A resolution, 5B places, 5C replacement |
 | CT-08 | `custom_type_guard_access`: subject call count is one, only matching guards run, false-guard effects persist, a later unguarded arm completes coverage and mutable captures activate only on success. Include a proved disjoint common-field mutation | Guard writes through a requested mutable capture, captured-field mutation, shared-child overlap through another route, subject/tag replacement during guard, missing unguarded coverage and invalid const generation witness at the guarded-selection boundary | 5A coverage, 5B guard/access |
-| CT-09 | `custom_type_pattern_hosts`: option capture writes through, repeated predicate loops stop on mismatch, continue reevaluates once, valid retained provenance outlives a local binding and template heads produce expected text/no-output | Nested patterns, full template multiarm match, wrong option/custom capture interpretation, premature loan retirement, forbidden const/template effect and computed-subject mutable capture | 5C |
+| CT-09 | `custom_type_pattern_hosts`: option capture writes through, ordered subjectless arms share capture/guard semantics and skip later subjects after success, predicate loops stop on mismatch, continue reevaluates once, retained provenance outlives a binding and template heads produce expected text/no-output | Nested patterns, full template multiarm match, wrong option/custom capture interpretation, premature loan retirement, forbidden const/template effect and computed-subject mutable capture. Shared control tests retain required ordered fallback and mixed-mode rejection | 5C with shared control owner |
 | CT-10 | `custom_type_value_operations`: equality varies independently with tag, common field and active payload. Same-identity anonymous/empty values compare normally. Explicit copy preserves internal sharing and separates mutable source storage | Different nominal types, unsupported inactive field, collection/map equality and recursive equality extension. Closure delivery later adds inactive callback/noncopyable whole-type controls | 5D |
 | CT-11 | `custom_type_backend_layout`: execute common/payload writes, aliases, replacement and equality with an authored `tag` field and any permitted backend-sensitive key. Confirm exact result/order | Reachable unsupported Wasm aggregate/access has the precise target diagnostic, unreachable unsupported code does not poison a supported entry and builtin Error/option/value channels retain their established representation | 6B |
-| CT-12 | Existing `mon_syntax_parity` and codec API tests decode, complete, encode and round-trip common-plus-payload defaults. Include anonymous variant schemas, explicit none, bare-with-common fields and exact numeric leaves | Unknown/duplicate label, duplicate schema variant, common/payload collision, wrong qualifier, missing deep field, expression in literal data, default budget exhaustion, host `Field::required` remains required and a bare variant is not a document root | 6A |
-| CT-13 | Existing syntax corpus/tooling controls cover parenthesised methods/traits/const functions/foreign annotations, highlighted callbacks and unchanged raw/template/embedded text. Rebuild changed docs routes | Old declaration/function/payload forms fail through ordinary current-grammar diagnostics, foreign ABI restrictions persist and an unrelated negative fixture still reaches its original semantic stage | 6C, Phase 7 verification |
+| CT-12 | Existing `mon_syntax_parity` and codec API tests decode, complete, encode and round-trip common-plus-payload defaults. Include anonymous variant schemas, received empty records, explicit none, bare-with-common fields, exact numerics and lexical names unrestricted by source category casing | Unknown/duplicate label, duplicate schema variant, common/payload collision, wrong qualifier, missing deep field, expression in literal data, default budget exhaustion, host `Field::required` remains required and a bare variant is not a document root | 6A |
+| CT-13 | Coordinator-owned corpus/tooling controls cover braced methods, traits, const functions, foreign heads and callback signatures, snake_case constants and unchanged raw/template/embedded text. Rebuild changed docs routes. Closure execution remains separately gated | Old callable pipes/parentheses, Moth `=>` and displaced declaration/payload forms fail through current grammar diagnostics. Uppercase Moth constant aliases are removed, foreign ABI restrictions persist and unrelated negatives reach their original semantic stage | Coordinated corpus, 6C/Phase 7 verification |
 
 Keep diagnostics near their owning source. A constructor omission points to the constructor and required declaration path. A duplicate label/capture points to the later supply and relates the earlier one. A nominal mismatch identifies both meaningful origins without exposing internal numeric IDs as the only explanation.
 
@@ -832,7 +838,7 @@ Inspect existing cases before adding another primary owner. Preserve the intende
 | `alias_to_struct_is_annotation_only`, `alias_to_choice_is_annotation_only`, `choice_equality_aliased_constructor_success` | Preserve nominal alias rejections and the distinct positive imported-constructor alias control |
 | `generic_constructed_numeric_retention_runtime`, `generic_constructed_numeric_partial_envelope_runtime`, `generic_constructed_numeric_direct_and_grouped_choice_subject_runtime` | Extend the relevant primary scenario with common/payload fields and a declared anonymous descendant, preserving once-only retained completion |
 
-Extend the existing shell/classifier duplicate tests, const store/staging/generation tests, `hir_match_lowering_tests`, JS binding/runtime helper tests and MON schema/public API/parity tests. Replace old HIR RValue-shape assertions with meaningful alias/place invariants. Keep generated-fork tests distinct from cache-refresh coverage.
+Reuse the coordinator's shell/classifier and tooling tests. Extend const store/staging/generation tests, `hir_match_lowering_tests`, JS runtime helper tests and MON schema/public API/parity tests. Replace old HIR RValue-shape assertions with meaningful alias/place invariants. Keep generated-fork tests distinct from cache-refresh coverage.
 
 Retain unique unknown/duplicate/shadowing/qualifier/nested-pattern/named-assignment/equality-leaf/target negatives. Section 13.3's loop controls remain part of CT-09. Helper/string tests complement source execution rather than replacing it.
 
@@ -899,13 +905,13 @@ Resolve routine implementation choices from sections 2-11 without reopening acce
 
 Before this plan retires, the separate closure work must have a clear permanent contract for:
 
-- Callback slot declarations in named and declaration-owned anonymous common/payload fields.
-- Contextual expression-only literals and parenthesised enclosing function signatures.
-- Borrowed callable-slot pattern captures and forwarding.
-- Mutable slot replacement after successful guard activation.
-- Existing owner retention, captured provenance, borrowed results, no-suspend constraints and failure attribution.
+- Head-only callback contracts in named and declaration-owned anonymous common/payload fields, using the coordinator's shared signature grammar.
+- Contextual full ordinary bodies with zero, one or multiple success slots, an optional final typed error slot or whole Never. Returns and propagation leave that invocation, with fresh callable control targets and numeric inference. Arithmetic starts checked rather than inheriting formation-site fast mode.
+- Finite nested callbacks and declaration-owned ordinary argument defaults. Literal binders cover every input. Invocation and forwarding use the receiving declaration's names/defaults, which public interfaces and fingerprints preserve separately from executable compatibility.
+- Required callback slots, without default closure literals, const closures or standalone signature inference.
+- Borrowed callable-slot pattern captures, call-bounded forwarding and mutable replacement only after successful guard activation.
+- Existing owner retention, captured provenance, each result slot's possible borrowed sources, repeated invocation, no-suspend proof and invocation-owned failure attribution. Retained exclusive captures stay prohibited. Nested retention destinations resolve in the immediate containing signature. Retaining an outer callback grants no inner retention permission, and `into return` still names the enclosing receiving callable's single success owner.
 - Whole-type noncopyability/equality ineligibility when any possible callback field requires it.
-- No independently inferred callback signature from an anonymous value literal.
 
 This plan does not complete that runtime work. Record it as a capability handoff rather than retaining dummy callback execution structures.
 

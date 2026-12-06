@@ -46,7 +46,7 @@ roadmap entry.
 - target helper selection and reachability are explicit
 - target validation rejects unsupported reachable operations before lowering
 - named and default argument routing has one shared AST owner
-- parenthesised callable declarations and unified Custom Type identity, variants and default completion are delivered
+- braced callable heads and unified Custom Type identity, variants and default completion are delivered
 - collection mutation, borrow validation and retained-edge summaries are stable
 - Core package capability identities and fingerprints are deterministic
 - exact numeric identities, runtime Byte and exact scalar comparison/layout are delivered
@@ -109,11 +109,11 @@ The declaration-like contract is:
 ```moth
 T #Type
 
-sort (
+sort {
     this ~[T],
     stable Bool = true,
     memory SortMemory = SortMemory::Automatic,
-)
+}
 ```
 
 This is a compiler-owned member rather than a source function copied into each module. The same

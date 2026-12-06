@@ -661,12 +661,13 @@ context. Retained token ranges distinguish code from quoted and raw content.
 Keep the resolved construction kind, slot types and branch scopes with the
 semantic owners. Punctuation carries no inferred type in `TokenShape`.
 
-Custom Type and callable declarations likewise retain exact parenthesis and
-member-colon spans, with callback pipes and closure arrows in their own
-contexts. One declaration-shell owner classifies the source and retains its
-ranges. Neither token storage nor diagnostic rendering reparses a member list
-to decide whether it is a type, signature or value. This adds no common token
-payload or layout change.
+Custom Type shells retain exact spans for their parentheses and common/variant
+separator colon. Braced callable forms retain exact spans for their opening
+brace, matching closer and executable body colon. Contextual loop, pattern
+and catch capture pipes retain their own spans. One declaration-shell owner
+classifies the source and retains its ranges. Neither token storage nor
+diagnostic rendering reparses a member list to decide whether it is a type,
+signature or value. This adds no common token payload or layout change.
 
 ### Source-owned token store
 

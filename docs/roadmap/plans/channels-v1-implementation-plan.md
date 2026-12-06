@@ -40,14 +40,15 @@ physical memory implementation and full Wasm execution follow on the roadmap.
 ## Phase 0. Close the remaining design decisions
 
 Record each decision at its permanent owner with its distinguishing example.
-These are review inputs for the first implementer. The conservative choices
-below remain proposals until the language, memory and runtime owners accept them.
+Existing canonical rules stay fixed. The unresolved endpoint, dispatch-loan,
+host and continuation choices below remain proposals until the language,
+memory and runtime owners accept them.
 
 | Owner | Decision and acceptance evidence |
 | --- | --- |
 | Language and memory | Apply the settled non-negative compile-time `I32` capacity rule. Cover zero, omitted, positive, negative, out-of-range, runtime-dependent and already-typed unsigned arguments under the ordinary numeric receiving rules. Set exact endpoint type positions, whether local aliasing is allowed and whether supplying the same endpoint to two formals acquires one or two obligations or is rejected. Start with constructor locals and scoped parameters only. Write expected results for forwarding, early close, partial argument evaluation and attempted escape through results, aggregates, messages or retained callback captures. |
 | Memory | Start dispatch arguments with scalars, independent graphs and proven transfers. Admit a scoped immutable loan only with a demonstrated use case and a production lifetime proof that covers joins, cancellation and retained children. Ordinary cross-task mutable loans and independent transfers from declared regions are excluded. Record allowed message types, including nominal wrappers for optional payloads and the rejection of top-level optional payloads. |
-| Language and compiler | Apply the canonical Channels operator and arm rules. Accept receive arguments and eligible runtime template expressions, apply postfix `?` to the received optional value and `catch` to a send, reject chained sends and Never dispatch. Pin the accepted guard-then-enabled-operands order with effects, a preparation error and non-suspending proof. Check direct receiver calls and ordinary mutable argument access. Consume the migrated `if {` / `case ...:` / `else:` grammar. |
+| Language and compiler | Apply the canonical Channels operator and arm rules. Accept receive arguments and eligible runtime template expressions, apply postfix `?` to the received optional value and `catch` to a send, reject chained sends and Never dispatch. Pin the accepted guard-then-enabled-operands order with effects, a preparation error and non-suspending proof. Check direct receiver calls and ordinary mutable argument access. Consume `if {: ... }` with line-initial `case ...:` and `else:` arms. Homogeneous complete channel offers select readiness mode, with fair atomic at-most-one commitment and an optional fallback. Ordinary predicates retain ordered first-success selection and a required fallback. Reject mixed modes. |
 | Runtime and host | Write one turn-by-turn trace for immediate success, a waiting operation, child failure during join, cancellation racing commit and two simultaneously ready arms. Specify which operations yield, fairness between continuously ready arms/tasks and how a yielding guest gives the host a turn. For timer, browser event and asynchronous request completion, fix public names, exact types, host capability, registration lifetime, bounded ingress and overflow behaviour. |
 | Compiler, memory and backend | Compare explicit resumable frames with scheduler-driven JS generators on nested calls, deep recursion, synchronous cost, retained bytes and cancellation. Validate a portable suspend/return/resume mechanism with authored Wasm. Optional stack switching can be compared where available. Record the chosen continuation and versioned host handoff, supported target edges and measurements. |
 
@@ -84,10 +85,16 @@ Paths below `src/compiler_frontend/` are relative to that directory.
   `hir/hir_expression/calls.rs` and the fallible path. An out-of-order named
   dispatch such as `>> worker(second = record(2), first = record(1))` records
   2 then 1. A failure in the latter argument publishes no child or new lease.
-- [ ] Extend the delivered expressionless `if {` readiness statement from
-  the syntax migration. Reuse the migrated line-initial `case` and colon
-  arm-boundary owner, ordinary arm scopes and loop targets. Preserve the
-  existing statement option-capture loop, including break, continue, early
+- [ ] Extend the delivered subjectless `if {: ... }` readiness statement from
+  the syntax migration. Consume the shared homogeneous-mode classification
+  and require at least one case. Complete send/receive offers use fair readiness
+  selection, while ordinary Bool and single-pattern predicates keep ordered
+  selection with a required final `else:`. Reject a mixture. A receive inside
+  an ordinary predicate executes when reached and may wait, rather than
+  registering an offer. Reuse the migrated line-initial `case` and colon
+  arm-boundary owner, ordinary arm scopes and loop targets. Keep readiness
+  statement-only. Preserve the existing statement option-capture loop,
+  including break, continue, early
   return and stream exhaustion. Reject mixed header forms, malformed guards,
   misplaced defaults and retired readiness spelling at authored spans.
 - [ ] Use dense HIR operations, stable call targets and existing native
@@ -165,6 +172,8 @@ Paths below `src/compiler_frontend/` are relative to that directory.
   staged arguments/selection candidates against conflicting later mutations
   or closes. Prove bounded parent, child, queue and host lifetimes on every
   exit, including optional early return, cancellation and a pending join.
+  Plain scopes and declared regions preserve invocation-owned children and
+  introduce no join. Scope exit still releases local endpoint obligations.
 - [ ] Publish per-operation liveness and release facts for locals, pending
   operands, queued messages, selected-arm temporaries, staged returns and
   registrations. Use the memory planner's validated JS handoff. GC timing,

@@ -36,11 +36,18 @@ own Phase 2 (`@core/text` v1) has not started, and its capability prerequisites 
 The main roadmap controls when package work resumes. After resumption, each package uses the compiler
 capabilities its slice needs. The standalone MON codec, exact numeric types, dense HIR,
 native result channels and trusted Core evaluation are delivered. Check the adopted revision
-for target coverage. The syntax migration changes the Moth and MON collection grammar together.
+for target coverage. The coordinated syntax migration changes Moth and MON
+collection grammar together and supplies braced callable heads, ordinary
+closure bodies and hard category naming. Package source and annotations move
+with that compiler cutover. Ordinary Moth constants use `snake_case`, including
+the Math names `pi`, `tau`, `e`, `sqrt_2`, `ln_2` and `ln_10`, without uppercase
+compatibility aliases. Foreign implementation names retain host-language casing.
 
 Use ordinary values and named functions for package APIs that can express their contract today.
 A package that needs a Moth callback waits for the relevant scoped or owner-retained form of
-Closures V1. A host event source also needs an adapter with a registration lifetime and teardown.
+Closures V1. Shared full-body closure syntax does not deliver capture, retention,
+non-suspension proof or a foreign callback ABI. A host event source also needs
+an adapter with a registration lifetime and teardown.
 Numeric-sensitive slices coordinate with the shared numeric and binding owners.
 
 The exact numeric API cutover is delivered: registrations consume exact scalar
