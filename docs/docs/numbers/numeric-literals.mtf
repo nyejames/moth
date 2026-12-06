@@ -22,9 +22,11 @@ the permitted receiving and peer constraints have resolved its exact type.
 
 ### Body-local constraints
 
-Each runtime function body forms an inference boundary, including nested blocks,
-branches, loops and handlers. The implicit root runtime body follows the same
-rule. Each binding has one static type across all writes and control-flow paths.
+Each runtime callable body forms an inference boundary, including its nested
+plain scopes, branches, loops and handlers. A closure body has its own boundary
+and receives parameter and result types from its callback signature. The
+implicit root runtime body follows the same rule. Each binding has one static
+type across all writes and control-flow paths.
 Compile-time declarations resolve at their own declaration boundary, so later
 runtime uses cannot retype a named constant. Each concrete generic instance
 gets its own body-local inference state.

@@ -190,8 +190,10 @@ design review. Never silently change a language rule in an illustrative guide.
 
 Before publishing changes, confirm:
 
-1. Syntax uses `[...]` / `~[...]` for direct entry fragments, `#|...|`
-   for future const functions and `$export` with the three current roots.
+1. Syntax uses `[...]` / `~[...]` for direct entry fragments,
+   `name #{parameters -> results: body}` for const functions and `$export`
+   with the three current roots. Callback slots use head-only braces and
+   contextual literals use `{names: body}` with explicit returns.
 2. Code imports legal packages through their correct facade and respects
    same-module versus cross-module visibility.
 3. `.mtf` examples use documented source/formatting rules and links.

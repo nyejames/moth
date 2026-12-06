@@ -54,7 +54,7 @@ position, `["[8]"]` constructs one integer. In type position it lacks an
 element type.
 
 [codeblock, $code "moth":
-    append_last (prefix [3 I32], last I32) -> [4 I32] {
+    append_last {prefix [3 I32], last I32 -> [4 I32]:
         return [prefix, last]
     }
 ]
@@ -96,7 +96,7 @@ full, the push fails, so a fixed push needs `catch` or postfix `!`:
 [codeblock, $code "moth":
     values ~[3 I32] = [10, 20]
 
-    ~values.push(30) catch {
+    ~values.push(30) catch {:
         io.error("no free slot")
     }
 ]

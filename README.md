@@ -50,22 +50,24 @@ Web development is the current focus. The built-in HTML project builder creates 
 
 Square brackets construct text, collections and maps. These are called Templates, and they are one of Moth's many powerful features.
 
-```rust
+```moth
 names [String] = ["Priya", "Rob"]
 greetings [String] = [loop names |name|:
     [: Hello, [name]!]
 ]
 
--- Output the HTML page
-[$md:
+-- In @entry.moth, render the HTML page at startup
+~[$md:
     # Greetings Website
 
     **List of hellos:**
-    [greetings]
+    [$html, loop greetings |greeting|:
+        <p>[greeting]</p>
+    ]
 ]
 ```
 
-Each iteration contributes one greeting. The inner brackets construct the String. The outer brackets collect both results. The [language basics](./docs/docs/language-overview/@entry.moth) and [cheatsheet](./docs/docs/cheatsheet/moth-language-cheatsheet.mtf) describe the final design.
+The first loop constructs a collection containing two greeting Strings. The second renders each String as a paragraph. These ordinary bindings run at page startup, and `~` explicitly selects a runtime page fragment. The [language basics](./docs/docs/language-overview/@entry.moth) and [cheatsheet](./docs/docs/cheatsheet/moth-language-cheatsheet.mtf) describe the accepted final design. Its coordinated syntax cutover is pending. The [progress matrix](./docs/docs/progress/@entry.moth) records current compiler support.
 
 Moth's custom flavour of Markdown can live inside normal templates, so content can capture values, compose styles and fold straight into HTML at compile time. Note the $md directive in the example above.
 

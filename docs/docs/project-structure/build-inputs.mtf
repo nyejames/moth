@@ -68,7 +68,7 @@ Matching declarations within one compilation boundary agree on name, primitive t
 
 In `@config.moth`, a fallback may use earlier visible helper values on the allowed single-file compile-time surface. Same-file forward references remain errors.
 
-In source modules, defaults remain self-contained primitive literals or `none`. Names, projections, expressions, templates, calls, casts, collections, records and references to other configuration values remain invalid defaults.
+In source modules, defaults remain self-contained primitive literals or `none`. Names, projections, expressions, templates, calls, casts, collections, custom values and references to other configuration values remain invalid defaults.
 
 Bootstrap contracts resolve from explicit input, a compatible builder primitive global, the fallback or a required-input diagnostic. Source contracts resolve from a matching bootstrap contract, explicit source-only input, a compatible builder global, the common source fallback or a required-input diagnostic.
 
@@ -135,7 +135,7 @@ Ordinary `if` is the only conditional source form. There is no `$config if`.
     $config
     analytics #Bool = false
 
-    if analytics {
+    if {analytics:
         send_analytics()
     }
 ]
@@ -148,6 +148,6 @@ Moth source cannot inspect or branch on operating system, architecture, backend,
 
 ### Concepts related to build inputs
 
-- For named `project` and builder records see @#project-config (Project config).
+- For `project` and builder settings see @#project-config (Project config).
 - For builder slots see @#entry-config (Entry metadata and builder slots).
 - For general directive grammar see @../directives (Directives).

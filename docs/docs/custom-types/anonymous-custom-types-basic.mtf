@@ -29,6 +29,18 @@ The replacement receives the established type of `size`. An independently
 bound value from another literal site has its own type, even with matching
 fields.
 
+An empty runtime literal needs an established anonymous receiving type, even
+inside another literal:
+
+[codeblock, $code "moth":
+    Container = (child = ())
+    container = Container(child = ())
+]
+
+The declaration supplies the child's type. A standalone `empty = ()` or
+`holder = (child = ())` has no type for its empty literal and is rejected.
+Named empty types and constants such as `empty #= ()` remain valid.
+
 Named values can carry anonymous children through functions and modules.
 Anonymous constants can also be exported and materialised at runtime.
 There is no separate source spelling for a hidden type in a new function

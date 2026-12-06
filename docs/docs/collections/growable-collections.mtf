@@ -29,7 +29,7 @@ Handling a growable push is a compile-time error:
 
 [codeblock, $code "moth":
     -- INVALID: growable push takes neither handling form
-    ~names.push("Priya") catch {
+    ~names.push("Priya") catch {:
     }
     ~names.push("Rob")!
 ]

@@ -207,10 +207,10 @@ mutating functions rather than merely checking that each function compiles:
 
 [codeblock, $code "moth":
     -- Excerpt from a larger scenario, not a standalone fixture.
-    validate_state (game Simulation) {
+    validate_state {game Simulation:
         carried ~= 0
-        loop game.agents |agent| {
-            if agent.health > 0 {
+        loop {game.agents |agent|:
+            if {agent.health > 0:
                 assert(agent.tile >= 0 and agent.tile < board_cells)
             }
             ~carried += agent.cargo

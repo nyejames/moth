@@ -135,7 +135,7 @@ The alpha details listed above are how today's checker approximates this contrac
 
 ## Aggregates, copies and exclusive access
 
-Existing values stored in structs, choices, collections, maps or templates use shared alias semantics by default. Storing a value does not automatically duplicate its child.
+Existing values stored in Custom Types, collections, maps or templates use shared alias semantics by default. Storing a value does not automatically duplicate its child.
 
 **`copy place`** deep-copies the complete copyable graph on purpose, sharing no mutable allocation with the source. An acyclic copy may enter an inferred or a declared destination region. A cyclic copy must enter one declared region as a whole. A non-copyable member, such as an external handle, is a diagnostic rather than a quietly surviving alias.
 

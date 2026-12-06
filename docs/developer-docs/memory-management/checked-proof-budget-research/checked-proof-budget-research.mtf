@@ -176,7 +176,7 @@ Instantiate richer per-result and outcome-sensitive summaries in the caller's cu
 
 ### Value-sensitive places
 
-Use narrow facts such as fixed index inequality, choice discriminants or option presence to prove that accesses cannot overlap. General dynamic-index arithmetic remains outside the normal early research scope.
+Use narrow facts such as fixed index inequality, variant tags or option presence to prove that accesses cannot overlap. General dynamic-index arithmetic remains outside the normal early research scope.
 
 ### Lifetime and retained-edge consumers
 

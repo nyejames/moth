@@ -7,6 +7,8 @@ Add `#` when a value must be known during compilation.
 
 Constants cannot change.
 
+Constant names use `snake_case`, including top-level and exported constants.
+
 They can be used by other compile-time values:
 
 [codeblock, $code "moth":
@@ -15,6 +17,6 @@ They can be used by other compile-time values:
 
 Use a normal binding when the value belongs to runtime code.
 
-Ordinary constants always need an initializer. A marked `$config` input may omit one;
-required non-optional inputs then report missing input and optional inputs resolve to
+Ordinary constants always need an initializer. A marked `$config` input may omit one.
+Required non-optional inputs then report missing input and optional inputs resolve to
 absence. See @../project-structure/#build-inputs (Build configuration values).

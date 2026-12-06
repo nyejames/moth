@@ -15,7 +15,7 @@ Inspect a present value with `is |name|`:
 Use postfix `?` inside a function that also returns an optional value:
 
 [codeblock, $code "moth":
-    get_display_name (id String) -> String? {
+    get_display_name {id String -> String?:
         user = find_user(id)?
         return user.name
     }
@@ -25,4 +25,4 @@ If `find_user` returns `none`, the current function returns `none` too.
 
 An existing mutable optional place can grant writable access with `|~name|`.
 That name refers to the whole present value. To repeat while a fresh option is
-present, use `loop next_value() is |value| { ... }`.
+present, use `loop {next_value() is |value|: ... }`.

@@ -3,11 +3,11 @@ support a cast. For builtin numbers, the two types also tell you whether
 the cast can fail.
 
 [codeblock, $code "moth":
-    widen (value U8) -> U16 {
+    widen {value U8 -> U16:
         return cast value
     }
 
-    narrow (value U16) -> U8 {
+    narrow {value U16 -> U8:
         return cast value catch then 0
     }
 

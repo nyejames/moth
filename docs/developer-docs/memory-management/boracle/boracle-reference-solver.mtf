@@ -323,7 +323,7 @@ origin overlap separately.
     ]
 
     [td:
-        [: different fixed struct fields]
+        [: different fixed Custom Type fields]
         [: disjoint when field semantics and operation shape prove independent access]
     ]
 
@@ -599,7 +599,7 @@ Loops make this harder because one definition site can execute many times:
 [codeblock, $code "moth":
     value ~= initial()
 
-    loop condition {
+    loop {condition:
         previous = value
         ~value = next()
     }
@@ -824,9 +824,9 @@ Example:
     items ~[String] = ["Priya"]
     shared = items
 
-    if condition {
+    if {condition:
         inspect(shared)
-    else
+    else:
         ~items.push("Rob")
     }
 ]

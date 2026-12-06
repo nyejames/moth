@@ -71,11 +71,11 @@ Authors interact with collections through language-level syntax and receiver met
 
     ~values.push(4)
 
-    first = values.get(0) catch {
+    first = values.get(0) catch {:
         then 0
     }
 
-    ~values.set(1, 99) catch {
+    ~values.set(1, 99) catch {:
     }
 
     count = values.length()

@@ -4,7 +4,7 @@ This page describes entry metadata and its relationship to project configuration
 
 ### The `@project` namespace
 
-`@project` is an explicitly bound immutable namespace. The named `project` configuration record supplies its predefined fields. The grouped-record configuration remains the accepted model.
+`@project` is an explicitly bound immutable namespace. The `project` anonymous custom value supplies its predefined fields.
 
 [codeblock, $code "moth":
     @project version

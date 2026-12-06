@@ -3,7 +3,7 @@ Collections use five compiler-owned member operations, with `clear` accepted as 
 ### `get`
 
 [codeblock, $code "moth":
-    value = items.get(index) catch {
+    value = items.get(index) catch {:
         then fallback
     }
 ]
@@ -16,7 +16,7 @@ Collections use five compiler-owned member operations, with `clear` accepted as 
 ### `set`
 
 [codeblock, $code "moth":
-    ~items.set(index, value) catch {
+    ~items.set(index, value) catch {:
     }
 ]
 
@@ -49,7 +49,7 @@ One source spelling resolves statically to two contracts, chosen by the receiver
 #### Fixed `push`
 
 [codeblock, $code "moth":
-    ~items.push(value) catch {
+    ~items.push(value) catch {:
     }
 ]
 
@@ -65,7 +65,7 @@ One source spelling resolves statically to two contracts, chosen by the receiver
 ### `remove`
 
 [codeblock, $code "moth":
-    removed = ~items.remove(index) catch {
+    removed = ~items.remove(index) catch {:
         then fallback
     }
 ]

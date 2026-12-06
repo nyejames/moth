@@ -3,7 +3,7 @@
 Look at the page fragment again:
 
 [codeblock, $code "moth":
-[$html:
+~[$html:
     <p>[greet(visitor)]</p>
 ]
 ]
@@ -114,7 +114,7 @@ The current String template path classifies each view in one place. `prepare_tir
 
 Compile-time fragments never live in HIR. HIR receives ordinary string and control-flow work for runtime pieces only. The TIR store drops before the completed AST leaves the stage. It is temporary scaffolding, not permanent structure. No TIR id tours a public interface or backend.
 
-For the greeting project, a fully static visitor and prefix can collapse toward the familiar fragment. If `visitor` were dynamic input, the structure would still check at compile time while runtime handoff carried the moving parts.
+For the greeting project, the ordinary `greet` call stays runtime even with a fixed visitor and prefix. The explicit runtime fragment preserves that timing. Its template structure is checked before HIR, which receives the call and the ordinary work needed to produce the final text.
 
 ## Source-kind adapters
 

@@ -4,7 +4,7 @@ last by default.
 [codeblock, $code "moth":
     names [String] = ["Priya", "Rob", "Emmy"]
 
-    loop names |name| {
+    loop {names |name|:
         io.line([: Hello, [name]])
     }
 ]
@@ -18,7 +18,7 @@ A second name receives the item's index in the source.
 [codeblock, $code "moth":
     names [String] = ["Priya", "Rob", "Emmy"]
 
-    loop names |name, index| {
+    loop {names |name, index|:
         io.line([: [index]: [name]])
     }
 ]
@@ -33,7 +33,7 @@ Add `by` after the source to set a signed step.
 [codeblock, $code "moth":
     names [String] = ["Priya", "Rob", "Emmy"]
 
-    loop names by 2 |name, index| {
+    loop {names by 2 |name, index|:
         io.line([: [index]: [name]])
     }
 ]
@@ -52,7 +52,7 @@ Bindings are optional.
     items = [10, 20, 30]
     count ~= 0
 
-    loop items {
+    loop {items:
         ~count += 1
     }
 ]
@@ -62,7 +62,7 @@ After this loop, `count` is `3`.
 ### Build one result per item
 
 [codeblock, $code "moth":
-    greetings (names [String]) -> [String] {
+    greetings {names [String] -> [String]:
         return [loop names |name|:
             [: Hello, [name]!]
         ]

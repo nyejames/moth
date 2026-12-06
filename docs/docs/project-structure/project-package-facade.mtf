@@ -39,7 +39,7 @@ remain deferred. Assembly never recompiles or mutates the facade.
 
 Without a project-root `@package.moth`, the project has no external package interface to assemble, even when it has `@mod.moth`.
 
-The facade package identity comes from the `project` record's `name` field.
+The facade package identity comes from the `project` value's `name` field.
 
 ### External package eligibility
 

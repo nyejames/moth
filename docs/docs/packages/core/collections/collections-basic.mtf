@@ -23,11 +23,11 @@ Collection methods use receiver syntax. `get`, `set` and `remove` take the falli
 
     ~values.push(4)
 
-    first = values.get(0) catch {
+    first = values.get(0) catch {:
         then 0
     }
 
-    ~values.set(1, 99) catch {
+    ~values.set(1, 99) catch {:
     }
 
     count = values.length()
@@ -36,7 +36,7 @@ Collection methods use receiver syntax. `get`, `set` and `remove` take the falli
 [codeblock, $code "moth":
     fixed_values ~[2 I32] = [1]
 
-    ~fixed_values.push(2) catch {
+    ~fixed_values.push(2) catch {:
     }
 ]
 

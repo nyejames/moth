@@ -51,12 +51,14 @@ Moth keeps lifetime and ownership rules behind the compiler. Source code uses
 explicit copies and exclusive access without adding lifetime or ownership
 annotations.
 
-### No general blocks or control-flow labels
+### Scopes and control-flow labels
 
-Structured control flow introduces scope. Moth has no dedicated general
-lexical-block construct, statement labels, labelled loop exits or `goto`.
-`block` is an ordinary identifier, so `block { ... }` declares a region like any other
-valid `name { ... }` header. Exact `_ { ... }` is invalid.
+Plain lexical scopes use `{: ...}`. Named regions use `{name: ...}` and
+explicit `into name` placement. A plain scope creates no declared allocation
+region or task join. Bare `{}` and `into _` are invalid.
+
+Loop exits target the nearest enclosing loop. Statement labels, labelled
+loop exits and `goto` remain outside the language.
 
 ### The pattern
 

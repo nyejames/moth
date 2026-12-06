@@ -4,7 +4,7 @@ example, a label can supply its text whenever a cast asks for a String.
 [codeblock, $code "moth":
     Label = (text String)
 
-    to_string (this Label) -> String {
+    to_string {this Label -> String:
         return this.text
     }
 

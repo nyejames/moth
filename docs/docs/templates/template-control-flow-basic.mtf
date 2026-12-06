@@ -23,7 +23,7 @@ each greeting as a separate String. The inner template puts the name into
 the greeting. The outer template collects the results in order.
 
 [codeblock, $code "moth":
-    greetings (names [String]) -> [String] {
+    greetings {names [String] -> [String]:
         return [loop names |name|:
             [:Hello, [name]!]
         ]

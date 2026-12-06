@@ -1,7 +1,8 @@
-Braces enclose the statements in a function, branch or loop. A function declares its parameters in parentheses. A call supplies its arguments in parentheses too.
+Braces enclose the head and statements of a function, branch or loop. A colon
+separates the head from the body. Calls supply arguments in parentheses.
 
 [codeblock, $code "moth":
-    greet (name String) {
+    greet {name String:
         io.line([: Hello, [name]!])
     }
 
@@ -10,14 +11,14 @@ Braces enclose the statements in a function, branch or loop. A function declares
 
 Here `name` is the function's parameter. The brackets construct a String from text and the value of `name`. The closing brace ends the function.
 
-A Boolean decision uses one pair of braces. A bare `else` starts the other branch inside those braces.
+A Boolean decision uses one pair of braces. `else:` starts the other branch inside those braces.
 
 [codeblock, $code "moth":
-    report (ready Bool) {
-        if ready {
+    report {ready Bool:
+        if {ready:
             message = "Ready!"
             io.line(message)
-        else
+        else:
             io.line("Waiting")
         }
     }
@@ -28,3 +29,7 @@ A Boolean decision uses one pair of braces. A bare `else` starts the other branc
 This call prints `Waiting`. Both branches belong to the same `if` block.
 Only the first branch can use its local name `message`. Indentation shows
 the nesting. Braces mark the block and the construct determines scope.
+
+Use `{: ... }` for a plain local scope. A named head such as `{scratch: ... }`
+declares a lifetime region instead. The Advanced view explains their scope and
+control rules.

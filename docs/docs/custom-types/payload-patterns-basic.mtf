@@ -11,7 +11,7 @@ between pipes.
     )
 
     status = Status::Failed()
-    if status is {
+    if {status:
         case Ready:
             io.line("ready")
         case Failed |message|:
@@ -32,7 +32,7 @@ through to a mutable subject:
 
 [codeblock, $code "moth":
     status ~= Status::Failed()
-    if status is Failed |~code| {
+    if {status is Failed |~code|:
         ~code = 503
     }
 ]

@@ -35,6 +35,11 @@ Anonymous constants can be exported and imported without changing their
 identity. Their fields must still satisfy compile-time and runtime capability
 rules.
 
+An empty constant such as `empty #= ()` can establish its own hidden type.
+`runtime_empty = empty` materialises that value. A fresh empty runtime literal
+instead needs an established receiving type at every empty node. See
+@../custom-types/#anonymous-custom-types (Anonymous custom types).
+
 This is the accepted Custom Types contract. Whole-value unification awaits
 the coordinated compiler cutover. See @../progress (Progress) for current
 support.

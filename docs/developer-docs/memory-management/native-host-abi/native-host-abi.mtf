@@ -166,7 +166,7 @@ V1 host bindings and exports use only the builtin `Error!` channel. Custom Moth 
 
 ### Examples
 
-The conceptual import `fn(text String) -> U32, Error!` lowers to:
+The conceptual Moth import `measure {text String -> U32, Error!}` lowers to:
 
 ```text
 params  (i32 text_data, i32 text_len, i32 out_frame)

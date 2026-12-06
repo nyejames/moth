@@ -2,18 +2,18 @@ Declared regions let you name a bounded lifetime and control where allocations a
 
 ### What declared regions do
 
-`request {` declares a region and opens its body. A declaration becomes owned by
+`{request:` declares a region and opens its body. A declaration becomes owned by
 that region only when it uses `into request`.
 
 [codeblock, $code "moth":
-    request {
+    {request:
         parsed ParsedPost into request = parse_post(post)
         html String into request = render_post(parsed)
     }
 ]
 
-The declared region name is written before the opening brace. There is no `group`
-keyword. An ordinary declaration inside the body keeps normal inferred lifetime
+The declared region name goes inside the braces, before the colon.
+An ordinary declaration inside the body keeps normal inferred lifetime
 behaviour.
 
 Every declared-region-owned value stays with the declared region until it exits. Last-use
@@ -28,9 +28,13 @@ become cyclic.
 
 ### Scope surface
 
-In executable code, a valid name followed by a braced body declares a region. `block` can be a region name. The single underscore cannot. Unlabelled `break` and `continue` target the nearest loop.
+In executable code, `{: ... }` creates a plain lexical scope. It controls name
+visibility without creating a declared allocation region. `{block: ... }`
+instead declares a region named `block`. The single underscore cannot name a
+region. Unlabelled `break` and `continue` still target the nearest loop.
 
-An ordinary statically known `if true { ... }` still creates a lexical branch scope
-and is removed before HIR. It does not create a declared region and does not change declared region
-placement rules.
+An explicit `into request` may cross straight-line nested scopes, with its
+binding visible in the destination region. A branch, loop or callable boundary
+cannot be crossed this way, even when an `if` condition is known to be `true`.
+See @#declared-regions (Declared regions) for placement and escape rules.
 

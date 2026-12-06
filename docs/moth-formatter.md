@@ -21,7 +21,7 @@ The official formatter should:
 
 Source formatting and template output formatting have different responsibilities. The source formatter edits authored `.moth` and `.mtf` files. Compiler directives such as `$md`, `$raw` and `$code` format or interpret *template output*. They do not control source-code layout or keyboard normalisation.
 
-The formatter does not add compiler syntax, change runtime semantics or require every project to adopt one editor workflow. Initial source-style rules, such as indentation, line wrapping and comment layout, remain separate design work.
+The formatter does not add compiler syntax, change runtime semantics or require every project to adopt one editor workflow. It follows the language's settled layout conventions. Remaining choices such as line wrapping and comment layout stay separate design work.
 
 ## Keyboard-accessibility input alternatives
 
@@ -92,9 +92,9 @@ For valid Moth source, formatting preserves program semantics. The formatter mus
 
 Formatting must be deterministic and idempotent. After one successful run, another run with the same settings produces no further changes. Input alternatives always produce the same canonical result as typing the canonical character directly.
 
-In the accepted grammar, a Boolean conditional keeps its bare `else` inside one brace pair. A match or channel selection keeps `case` and `else:` at the owning arm-list depth. A bracket-body colon belongs to its construction. Preserve literal braces and semicolons in strings, raw bodies and embedded languages. Inline arm layout and brace placement remain open.
+In the accepted grammar, every executable braced body has a head/body colon. Its opening brace stays on the introducer's logical line, while the colon may occupy its own line. A binary conditional keeps line-initial `else:` inside the same brace pair, aligned with `if`. Arm headers in matches and subjectless selections start logical lines, canonically indented one level, with their statements another level. Head-only callback and trait signatures have no implementation colon. A bracket-body colon belongs to its construction. Preserve literal braces and semicolons in strings, raw bodies and embedded languages.
 
-These requirements constrain future style decisions without choosing a particular line width, indentation scheme, blank-line policy or comment-reflow policy now.
+These requirements constrain future style decisions without choosing a line width, indentation width, blank-line policy or comment-reflow policy now.
 
 ### Compiler infrastructure reuse
 
@@ -114,10 +114,10 @@ The precise command flags, configuration scope, editor integration and write/che
 
 The following questions stay open for later formatter design work:
 
-- **Source style:** indentation, line breaks, wrapping, comment placement and the amount of existing layout to preserve.
+- **Source style:** indentation width, wrapping, comment placement and layout preservation beyond the settled head/body and arm conventions.
 - **Partial or malformed input:** the recovery contract for ordinary formatting and safe keyboard normalisation in incomplete files.
 - **Tooling surface:** path selection, check-only operation, configuration, formatter-on-save integration and opt-in pre-build execution.
-- **`|` accessibility:** European layouts can make pipes cumbersome despite their frequent use in Moth parameters, choices and captures. Evaluate whether a reserved input alternative would materially help new programmers.
+- **`|` accessibility:** European layouts can make pipes cumbersome in contextual loop, pattern and catch captures. Evaluate whether a reserved input alternative would materially help new programmers.
 - **Backslash (`\`):** a potential compact-keyboard alternative for `|` or `~`, with `|` worth considering first. Backslash already has a defined role in quoted-string escapes and literal template text. **It is not reserved as an alternative.** Reopen only after checking keyboard coverage and lexical safety.
 - **Other punctuation:** revisit further alternatives only when keyboard evidence and usage frequency justify the extra reservation. The three accepted V1 mappings do not imply a general-purpose user-configurable character substitution system.
 

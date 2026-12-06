@@ -9,7 +9,7 @@ Hash maps form insertion-ordered key/value groups.
 
 A map type declares a key and value type, as in `["[String = I32]"]`.
 A direct `key = value` entry establishes the map kind. An equals sign inside
-a call, record or nested construction belongs to that inner expression.
+a call, custom value or nested construction belongs to that inner expression.
 Every map head entry must supply a key and value. Evaluate each key, then its
 value, in written order. A bare key name reads the corresponding binding.
 
@@ -79,7 +79,7 @@ Check duplicate literal keys after materialising them at the selected exact key
 type.
 
 [codeblock, $code "moth":
-    accept_scores (scores [U64 = U64]) {
+    accept_scores {scores [U64 = U64]:
     }
 
     scores = [1 = 2, 3 = 4]
@@ -139,16 +139,16 @@ Insertion order follows these rules:
 - cannot be assigned
 
 [codeblock, $code "moth":
-    score = scores.get("Priya") catch {
+    score = scores.get("Priya") catch {:
         then 0
     }
 
     found = scores.contains("Priya")
 
-    ~scores.set("Emmy", 7) catch {
+    ~scores.set("Emmy", 7) catch {:
     }
 
-    removed = ~scores.remove("Rob") catch {
+    removed = ~scores.remove("Rob") catch {:
         then 0
     }
 

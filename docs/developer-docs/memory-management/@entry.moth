@@ -73,7 +73,7 @@ listed = sync_navigation(sidebar_id)!
 
     The compiler rejects illegal sibling sharing and cross-region cycles on every backend. GC is a permitted representation for a statically legal topology, not a way to accept invalid retained edges.
 
-    Declared `name { ... }` / `into name` syntax is accepted end-state design with implementation deferred. It is the only source mechanism for reference cycles. See @./declared-regions (Declared regions) for the source contract and @./lifetime-regions-and-escape-validation (Lifetime regions and escape validation) for the general topology model.
+    Declared `{name: ... }` / `into name` syntax is accepted end-state design with implementation deferred. It is the only source mechanism for reference cycles. Plain `{: ... }` scopes provide lexical visibility without declaring a region. See @./declared-regions (Declared regions) for the source contract and @./lifetime-regions-and-escape-validation (Lifetime regions and escape validation) for the general topology model.
 ]
 
 [section, $md:
@@ -106,7 +106,7 @@ listed = sync_navigation(sidebar_id)!
     - @./boracle (Boracle): the developer-facing reference borrow model, its borrow-analysis laboratory and the bounded operational oracle it is compared against
     - @./checked-proof-budget-research (Checked proof-budget research): future opt-in deep analysis that trades compile time for proof precision without changing safety rules
     - @./lifetime-regions-and-escape-validation (Lifetime regions and escape validation): one owner, retained edges, non-lexical intervals, cleanup frontiers and escapes
-    - @./declared-regions (Declared regions): accepted deferred `name { ... }` / `into name` semantics and hard bulk lifetimes
+    - @./declared-regions (Declared regions): accepted deferred `{name: ... }` / `into name` semantics and hard bulk lifetimes
     - @./retained-edge-counting (Retained Edge Counting): the narrow counted strategy for runtime-many persistent retained edges
     - @./ownership-and-drops (Affine ownership and drops): affine cleanup responsibility, the ownership ABI and conditional destruction
     - @./runtime-and-backend-lowering (Runtime and backend lowering): physical strategies and the collector-free release guarantee

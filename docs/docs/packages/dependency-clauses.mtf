@@ -3,7 +3,7 @@ Direct-selection and namespace dependency clauses provide compact syntax for bin
 ### Direct symbol dependencies
 
 [codeblock, $code "moth":
-    @core/math sin, cos, PI
+    @core/math sin, cos, pi
 
     @components render as render_component, Button as UiButton, Card
 
@@ -49,11 +49,11 @@ The same rules apply when `$export` marks a direct-selection clause for re-expor
 [codeblock, $code "moth":
     @core/math
 
-    angle = math.PI
+    angle = math.pi
     result = math.sin(angle)
 ]
 
-A bare namespace clause brings the whole surface as a field-access-only namespace. Use `math.sin(1.0)` for values and `math.PI` for constants, but do not pass the namespace record itself as a value.
+A bare namespace clause brings the whole surface as a field-access-only namespace. Use `math.sin(1.0)` for values and `math.pi` for constants, but do not pass the namespace record itself as a value.
 
 A bare route path binds only that route's direct members:
 
@@ -82,7 +82,7 @@ A clause-level `as` gives the namespace a local name. This is the standard form 
 ### Entry aliases
 
 [codeblock, $code "moth":
-    @core/math sin as sine, PI as pi
+    @core/math sin as sine, pi as circle_ratio
 ]
 
 Each selected entry can have its own alias. A clause-level `as` is mutually exclusive with direct selections and renames the whole namespace.
@@ -132,7 +132,7 @@ Dependency bindings are file-local and visible throughout the file independent o
 - A dependency alias cannot hide an existing visible name.
 - If `render` is already declared in the file, `@other render` is an error. Pick a different local name.
 - A public route that overlaps a different concrete provider, such as a visible child, local source or registered package prefix, is an eager collision even when unused. An ambiguous facade base reports `MOTH-IMPORT-0006` on use. A case-only match counts.
-- Leading-case mismatches warn. For example, binding a named Custom Type with a lowercase alias or a function with an uppercase alias triggers a warning.
+- An alias follows its resolved symbol's naming category. Types use `PascalCase`, traits use `UPPER_CASE` and functions, constants and namespaces use `snake_case`. A wrong-case alias is an error. See @../language-overview/#comments-and-naming (Comments and naming).
 
 ### Provider clauses
 

@@ -10,9 +10,9 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Documentation
 
-    Start with @./language-overview (Language basics) to see how field lists, constructors, brackets and blocks fit together. The @./cheatsheet (cheatsheet) collects the same forms for reference.
+    Start with @./language-overview (Language basics) to see how field lists, braced callable heads, constructors and brackets fit together. The @./cheatsheet (cheatsheet) collects the same forms for reference.
 
-    These pages describe the syntax being introduced on this branch. Compiler and MON support for the new spellings is still pending.
+    These pages describe the accepted final syntax. The coordinated compiler and MON cutover is pending. Closures, Channels and later generic work retain their separate implementation gates.
 
     The @./progress (compiler progress matrix) tracks current language, compiler and backend coverage.
     The @./progress/packages-and-builders (packages and builders progress matrix) tracks first-party

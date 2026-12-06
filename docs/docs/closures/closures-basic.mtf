@@ -7,19 +7,20 @@ where the task keeps it.
 [codeblock, $code "moth":
     Task = (id I32, title String)
 
-    row_label (read_title || -> String) -> String {
+    row_label {read_title {-> String} -> String:
         return [:Title: [read_title()]]
     }
 
     task ~= Task(42, "Draft")
-    io.line(row_label(|| => task.title))
+    io.line(row_label({: return task.title}))
 ]
 
-This prints `Title: Draft`. The parameter `read_title || -> String` declares
+This prints `Title: Draft`. The parameter `read_title {-> String}` declares
 a *callback*. It tells the drawing function how to ask for a title. The caller
-supplies a *closure*, `|| => task.title`. The empty pipes mean it takes no
-arguments. It can still read `task` because the caller defined the closure
-where `task` is visible. That use of an outer value is a *capture*.
+supplies a *closure*, `{: return task.title}`. Its empty head means it takes no
+arguments, and its body explicitly returns the title. It can still read `task`
+because the caller defined the closure where `task` is visible. That use of an
+outer value is a *capture*.
 
 `row_label` calls the closure immediately and returns a String. If the task's
 title changes, call `row_label` again to draw the new text.
@@ -32,25 +33,28 @@ can keep its handler.
 
 [codeblock, $code "moth":
     EditMessage = (: Rename = (id I32, text String))
-    EditRow = (on_edit |text String| -> EditMessage)
+    EditRow = (on_edit {text String -> EditMessage})
 
-    make_row (handler |text String| -> EditMessage into return) -> EditRow {
+    make_row {handler {text String -> EditMessage} into return -> EditRow:
         return EditRow(handler)
     }
 
-    apply_edit (target ~Task, change EditMessage) {
-        if change is {
-            case Rename |id, text| if id is target.id: ~target.title = text
+    apply_edit {target ~Task, change EditMessage:
+        if {change:
+            case Rename |id, text| if id is target.id:
+                ~target.title = text
             else:
         }
     }
 
     row_id = copy task.id
-    row = make_row(|entered| => EditMessage::Rename(row_id, entered))
+    row = make_row({entered:
+        return EditMessage::Rename(row_id, entered)
+    })
 
     change = row.on_edit("Ready for review")
     apply_edit(~task, change)
-    io.line(row_label(|| => task.title))
+    io.line(row_label({: return task.title}))
 ]
 
 When you build the row, you already know its ID. `copy task.id` takes that
@@ -67,3 +71,7 @@ exactly when each step happens.
 Callback fields can also belong to a declared anonymous child or a variant
 payload. Their declarations still supply the signature. A bare closure inside
 an independently inferred anonymous literal has no receiving signature.
+
+A closure body can contain ordinary statements, including locals, loops and
+early returns. The receiving signature supplies every argument type and result.
+The Advanced view explains defaults, nested callbacks and retention rules.

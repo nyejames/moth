@@ -3,12 +3,12 @@ Some trait contracts are mutually exclusive. A type cannot claim both.
 ### Two ways to produce text
 
 [codeblock, $code "moth":
-    TEXT must {
-        text (This) -> String
+    TEXT {
+        text {This -> String},
     }
 
-    FALLIBLE_TEXT must {
-        try_text (This) -> String, Error!
+    FALLIBLE_TEXT {
+        try_text {This -> String, Error!},
     }
 
     TEXT must not FALLIBLE_TEXT

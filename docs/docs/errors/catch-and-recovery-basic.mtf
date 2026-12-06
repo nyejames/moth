@@ -4,6 +4,17 @@ Use `catch` when a local fallback makes sense:
     count = parse_number(text) catch then 0
 ]
 
+Use a braced handler for several recovery statements:
+
+[codeblock, $code "moth":
+    count = parse_number(text) catch {|err|:
+        io.warn(err.message)
+        then 0
+    }
+]
+
+The colon starts the handler body. Without a binding, write `catch {: ... }`.
+
 The handler covers the complete selected expression, including arithmetic,
 receivers, call arguments, nested calls and cast operands:
 

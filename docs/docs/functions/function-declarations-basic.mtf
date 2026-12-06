@@ -1,18 +1,18 @@
 A function gives a reusable block of code a name.
 
 [codeblock, $code "moth":
-    greet (name String) {
+    greet {name String:
         io.line([: Hello, [name]])
     }
 ]
 
-The function name comes first. Parentheses enclose the parameter list. Here
-`name` gives the function a name for its String argument.
+The function name comes first. Braces enclose its head and body, separated by
+a colon. Here `name` gives the function a name for its String argument.
 
-Use `()` when there are no parameters:
+Leave the head empty when there are no parameters or results:
 
 [codeblock, $code "moth":
-    say_hello () {
+    say_hello {:
         io.line("Hello")
     }
 ]
@@ -20,7 +20,7 @@ Use `()` when there are no parameters:
 Add an arrow when the function returns a value:
 
 [codeblock, $code "moth":
-    double (value I32) -> I32 {
+    double {value I32 -> I32:
         return value * 2
     }
 ]
@@ -28,7 +28,7 @@ Add an arrow when the function returns a value:
 Write `-> !` when the function never returns:
 
 [codeblock, $code "moth":
-    fatal (message String) -> ! {
+    fatal {message String -> !:
         assert(false, message)
     }
 ]
@@ -36,4 +36,4 @@ Write `-> !` when the function never returns:
 That spelling is a whole return contract, not a type. See
 @./ (Function declarations advanced) for the full rules.
 
-A pair of braces encloses the statements in the function body.
+Calls still use parentheses, such as `greet("Priya")` and `say_hello()`.

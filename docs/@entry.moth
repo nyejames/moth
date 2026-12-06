@@ -38,7 +38,7 @@ listed = sync_navigation(sidebar_id)!
     
     The @./docs (Alpha language docs) explains everything about the language, compiler and making Moth projects.
 
-    This project is in early alpha, so not everything is exactly up to date with the current compiler.
+    The language guides describe the accepted final syntax. The @./docs/progress (progress matrix) records what the current Alpha compiler accepts while the coordinated syntax cutover is pending.
     [highlight, $md: *You can already use Moth for web projects, but be aware of the early alpha status*]
 
 
@@ -74,8 +74,8 @@ listed = sync_navigation(sidebar_id)!
 
     Templates are central to all of these design principles. They are Moth's most powerful feature. 
 
-    Templates are core to the language and produce ordinary `String` values. 
-    The compiler then handles the composition, slots, control flow and Markdown formatting.
+    Bracket construction produces ordinary Strings, collections or maps under its receiving contract.
+    String templates support composition, slots, control flow and Markdown formatting.
     When every input resolves at compile time, Moth folds the whole template to a string before HIR and code generation. 
     When runtime work remains, only that work survives. 
     
@@ -84,7 +84,7 @@ listed = sync_navigation(sidebar_id)!
     
     [highlight, $md:*This docs site already runs through this toolchain.*]
     
-    General closures, operator overloading, reflection, trait objects and broad metaprogramming are excluded from the language design on purpose. 
+    Contextual closures use declared callback signatures and full ordinary bodies. Their implementation remains planned. Unrestricted function values, operator overloading, reflection, trait objects and broad metaprogramming are excluded from the language design on purpose.
     Those mechanisms can hide control flow, add runtime machinery or turn local code into a type-solving exercise. 
     Moth provides simpler tools that scale better. 
 

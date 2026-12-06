@@ -26,7 +26,7 @@ ordinary Custom Type. This example defines its own component API.
     HtmlPart = ( body String, stylesheet String )
 
     $export
-    docs_sidebar #(heading String) -> HtmlPart {
+    docs_sidebar #{heading String -> HtmlPart:
         return HtmlPart(
             body = [$html:<aside class="docs-sidebar"><h2>[heading]</h2></aside>],
             stylesheet = @sidebar.css

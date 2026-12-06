@@ -9,7 +9,7 @@ This index routes contributors to the canonical directive contract and its compi
 - `docs/docs/directives/directives-basic.mtf` presents the short accepted surface.
 - `docs/docs/template-directives/template-directives.mtf` owns head syntax and child comments. The adjacent `slots.mtf`, `child-wrapping.mtf` and `formatters.mtf` cover individual directives.
 - `docs/docs/project-structure/public-api.mtf` owns `$export` targets and public API contracts. `docs/docs/packages/public-reexports.mtf` owns public selection semantics.
-- `docs/docs/project-structure/project-config.mtf` owns config records. `docs/docs/project-structure/build-inputs.mtf` owns `$config` inputs. `docs/docs/project-structure/entry-config.mtf` owns builder slots.
+- `docs/docs/project-structure/project-config.mtf` owns configuration settings. `docs/docs/project-structure/build-inputs.mtf` owns `$config` inputs. `docs/docs/project-structure/entry-config.mtf` owns builder slots.
 
 ## Compiler and build handoffs
 

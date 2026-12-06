@@ -32,7 +32,10 @@ listed = sync_navigation(sidebar_id)!
     `else:` catches the cases that remain. Unguarded patterns can instead cover
     every variant, both option shapes or the common fields of an exact Custom Type.
 
-    A third form, `if {`, selects a ready channel operation. See @../async (Channels and readiness) for its guards and fallback.
+    An empty head, `if {: ... }`, selects among independent predicates in order,
+    or among ready channel operations. Each decision uses one mode. See
+    @#pattern-matching (Pattern matching) for ordered predicates and
+    @../async (Channels and readiness) for channel offers.
 ]
 
 [section:

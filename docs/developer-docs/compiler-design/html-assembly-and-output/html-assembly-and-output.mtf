@@ -2,7 +2,7 @@
 
 Every earlier stage produced records. The HTML builder's job is to turn the right records into one working document and a safe output set without rediscovering source structure or letting each backend spray files into the tree. This is harvest time, not another season of growth from seed.
 
-The Alpha builder currently receives grouped `html` settings and direct const root builder slot contributions. The resolved `html` record settings described here are accepted handoff facts; output ownership, fragment order and resource rules remain shared. Entries come from `@entry.moth` presence, not authored activity or a source directive.
+The Alpha builder currently receives grouped `html` settings and direct const root builder slot contributions. The resolved `html` settings described here are accepted handoff facts; output ownership, fragment order and resource rules remain shared. Entries come from `@entry.moth` presence, not authored activity or a source directive.
 
 This is the last primary stop on the chronological route. The fragment at the end is still:
 

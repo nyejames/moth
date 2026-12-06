@@ -10,9 +10,11 @@ A pattern normally gives a captured field its declared name. Use `as` when that 
 
     response = Response::Err("oops")
 
-    if response is {
-        case Err |message as error_message|: io.line(error_message)
-        case Success |value as body|: io.line(body)
+    if {response:
+        case Err |message as error_message|:
+            io.line(error_message)
+        case Success |value as body|:
+            io.line(body)
     }
 ]
 
@@ -25,9 +27,11 @@ common fields and works with a mutable capture, such as `~code as failure_code`.
 [codeblock, $code "moth":
     message = "outer message"
 
-    if response is {
-        case Err |message as failure_message|: io.line(failure_message)
-        else: io.line(message)
+    if {response:
+        case Err |message as failure_message|:
+            io.line(failure_message)
+        else:
+            io.line(message)
     }
 ]
 

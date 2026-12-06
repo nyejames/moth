@@ -3,7 +3,7 @@ Declarations are private by default. In `@mod.moth` and `@package.moth`, place `
 ### Exporting declarations
 
 [codeblock, $code "moth":
-    private_helper () -> String {
+    private_helper {-> String:
         return "private"
     }
 
@@ -11,7 +11,7 @@ Declarations are private by default. In `@mod.moth` and `@package.moth`, place `
     public_name #= "Moth"
 
     $export
-    render () -> String {
+    render {-> String:
         return private_helper()
     }
 ]

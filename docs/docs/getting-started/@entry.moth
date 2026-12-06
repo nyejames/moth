@@ -23,6 +23,8 @@ listed = sync_navigation(sidebar_id)!
     `moth` compiles and tools Moth projects.
     You use it from the command line to create projects, check them, build them and run the hot-reloading dev server.
 
+    This page describes the current CLI. The language guides teach the accepted final syntax, whose compiler cutover is pending. Use the @../progress (progress matrix) to check current language and backend support.
+
     If you are running the compiler from the repository instead of an installed `moth` binary, use `cargo run --` before the same commands:
 
     [codeblock, $code "bash":
@@ -58,7 +60,7 @@ listed = sync_navigation(sidebar_id)!
 
         [data:
             [$md:`check .`]
-            [: Runs project discovery, frontend compilation, type checking, HIR lowering and borrow validation without writing build artifacts.]
+            [: Runs project discovery, frontend compilation, type checking, HIR lowering and borrow validation without writing build artefacts.]
             [$md: Add `--terse` for compact one-line diagnostics.]
         ]
 
@@ -129,7 +131,7 @@ listed = sync_navigation(sidebar_id)!
 
     ### Starter shape
 
-    Project and builder settings are ordinary top-level compile-time constants. The `project` and `html` records are optional:
+    Project and builder settings are ordinary top-level compile-time anonymous custom values. The `project` and `html` constants are optional:
 
     [codeblock, $code "moth":
         project #= (
@@ -139,7 +141,7 @@ listed = sync_navigation(sidebar_id)!
     ]
 
     The selected directory is the source root. To supply a version, add it to the
-    `project` record or pass a configurable value through the `$config` input marker.
+    `project` value or pass a configurable value through the `$config` input marker. The empty `html #= ()` is valid because const empty values can establish their own hidden type.
 
     `@entry.moth` supplies HTML metadata with direct const builder slots. An empty or
     metadata-only entry still produces a page:
@@ -295,7 +297,7 @@ listed = sync_navigation(sidebar_id)!
     ## Check without building
 
     `check` gives the fastest correctness signal for editor loops and CI-style validation.
-    It doesn't write output artifacts, but it runs the shared frontend diagnostics that all backends use.
+    It doesn't write output artefacts, but it runs the shared frontend diagnostics that all backends use.
 
     [codeblock, $code "bash":
         moth check .
@@ -307,12 +309,14 @@ listed = sync_navigation(sidebar_id)!
         moth check . --terse
     ]
 
-    Terse diagnostics have a stable compact shape:
+    Current Alpha terse diagnostics have a compact shape:
 
     [codeblock, $code "bash":
         E|type|@entry.moth|4:12|Expected Bool, found I32|help=Use a Bool expression here.
         W|identifier_naming_convention|button.moth|1:1|Dependency alias case mismatch
     ]
+
+    The naming warning above reflects the current compiler. The accepted syntax makes category naming a hard diagnostic after the declaration or imported symbol has been classified. Ordinary constants use `snake_case`, including top-level constants. See @../language-overview/#comments-and-naming (Comments and naming).
 ]
 
 [section, $md:
@@ -325,7 +329,7 @@ listed = sync_navigation(sidebar_id)!
 
     - the error kind
     - the main message
-    - the source file path, line, and column
+    - the source file path, line and column
     - the source line when available
     - a caret underline for the offending span
     - guidance lines when the compiler has a useful suggestion
@@ -397,7 +401,7 @@ listed = sync_navigation(sidebar_id)!
         [data:
             [: Dev Server Issue]
             [: The local server could not start, watch, build or serve the project correctly.]
-            [: Check port conflicts, host binding, project path, and file permissions.]
+            [: Check port conflicts, host binding, project path and file permissions.]
         ]
 
         [data:
@@ -411,9 +415,7 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     ## Warnings
 
-    Warnings identify source that can compile but deserves attention, such as naming mismatches
-    and malformed HTML or CSS template content. Use `moth check .` to review them without
-    writing build output.
+    Warnings identify source that can compile but deserves attention, such as malformed HTML or CSS template content. The current Alpha also warns about some naming mismatches. The accepted naming rules reject those mismatches after the syntax cutover. Use `moth check .` to review current diagnostics without writing build output.
 ]
 
 [section:

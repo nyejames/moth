@@ -2,7 +2,7 @@ A Moth project is a directory tree rooted at the directory selected by the comma
 
 ### Starter shape
 
-The optional project config uses ordinary named compile-time records:
+The optional project config uses compile-time anonymous custom values:
 
 [codeblock, $code "moth":
     project #= (
@@ -12,9 +12,9 @@ The optional project config uses ordinary named compile-time records:
     html #= ()
 ]
 
-The `project` record and its `name` field are optional. An omitted name uses the selected directory name. The active builder section follows its own required or optional presence rule. HTML permits an omitted section and applies its defaults.
+The `project` value and its `name` field are optional. An omitted name uses the selected directory name. The active builder section follows its own required or optional presence rule. HTML permits an omitted section and applies its defaults.
 
-A configurable value uses `$config` before one explicitly typed top-level `#` binding. `project` and `html` stay ordinary record values. No `$project`, `$builder` or `$html_builder` directive exists.
+A configurable value uses `$config` before one explicitly typed top-level `#` binding. `project` and `html` stay ordinary compile-time custom values. No `$project`, `$builder` or `$html_builder` directive exists.
 
 ### Project root contents
 

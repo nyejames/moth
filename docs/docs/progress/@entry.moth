@@ -20,7 +20,7 @@ listed = sync_navigation(sidebar_id)!
     compiler, build-system and backend design. Package APIs and project-builder-specific behaviour
     are tracked separately in @./packages-and-builders (Packages and Builders Progress).
 
-    The language reference uses the accepted syntax, including Custom Types, parenthesised function parameters and pipe-based field captures. The compiler and standalone MON reader on this branch still use the preceding grammar. Rows marked implemented describe capabilities on that compiler. The coordinated syntax and Custom Types cutover is pending and follows the integrated const and borrow foundations when this branch becomes primary.
+    The language reference uses the accepted syntax, including Custom Types, braced callable heads and pipe-based field captures. The compiler and standalone MON reader on this branch still use the preceding grammar. Rows marked implemented describe capabilities on that compiler. The coordinated syntax and Custom Types cutover is pending and follows the integrated const and borrow foundations when this branch becomes primary.
 
     Accepted deferred surfaces may appear here. Open design questions and outside-scope
     mechanisms do not. Permanent language exclusions live in @../design-scope (Design scope).

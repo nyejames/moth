@@ -18,7 +18,7 @@ greeting_prefix #= "Hello"
 
 After checking and folding, it becomes a **backend-neutral compile-time value**. Exported folded facts copy into the immutable module interface. Consumers never re-parse or re-fold the provider's template or literal.
 
-Constants are compile-time declarations and metadata, not runtime top-level statements. Const records may group fully folded struct or anonymous-record constants as field-access-only compile-time data. They are not runtime values to pass around.
+Constants hold completed values of their ordinary types. Named and anonymous Custom Types retain the same nominal identity at compile time and runtime. An eligible whole constant can materialise into an independent runtime graph, preserving sharing within that occurrence. HIR consumes the frozen value, never live interpreter storage. See @../../../docs/constants/#constant-custom-values (Constant Custom Type values) for eligibility and publication rules.
 
 `$config` build-input declarations enter as ordinary folded constants. They resolve into the backend-neutral constant lane; they create no runtime wrapper type and no special HIR node category.
 
@@ -89,9 +89,9 @@ Stage 4 adds no config-value branch node. HIR never redoes the decision, and Mot
     [@diagrams stage:
         [@diagrams node:
             [$in href: ../hir/]
-            [$in eyebrow: Absent]
-            [$in title: Nothing reaches HIR]
-            No config-value branch node, no runtime wrapper type, no second evaluation. Future `$feature` selection is a separate pre-graph concern, not a Stage 4 evaluator.
+            [$in eyebrow: Completed]
+            [$in title: Values cross the boundary]
+            HIR receives completed values or their ordinary runtime materialisation, with no second const evaluation or config-specific value type. Future `$feature` selection remains a separate pre-graph concern.
         ]
     ]
 ]
@@ -123,7 +123,7 @@ Traits and conformances are compile-time frontend metadata. AST validates requir
 
 Static bound calls resolve to **concrete executable targets** before HIR. HIR carries no trait objects, erased dispatch or runtime trait evidence.
 
-That choice rejects a familiar dynamic path. You cannot box "any `Show`" and discover methods later. You can write choices for closed heterogeneity and generics with evidence for static reuse.
+Custom Type variants express closed runtime alternatives. Generics use static trait evidence for reuse. Traits such as `SHOW` introduce neither boxed trait objects nor runtime method discovery.
 
 ## Coercion and explicit casts
 
@@ -177,7 +177,7 @@ coverage rather than this ownership contract.
 
 ## Const functions
 
-A required const declaration (`name #|args| -> Return:`) prepares one bounded
+A required const declaration (`name #{args -> Return: ...}`) prepares one bounded
 typed-AST executable for its body. Every call executes that prepared body with
 constant arguments; no runtime body is emitted. Preparation validates the
 signature, compiles the statement body, classifies every reachable expression

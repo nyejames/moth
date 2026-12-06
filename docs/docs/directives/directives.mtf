@@ -24,7 +24,7 @@ Source directives attach to one following construct:
     greeting #= "Hello"
 
     $doc [: Parses input text.]
-    parse_text (source String) -> String {
+    parse_text {source String -> String:
         $todo [: Add Unicode escapes.]
         return source
     }
@@ -41,12 +41,12 @@ instead:
     root_value #= "root"
 
     $export @forms
-    button #(label String) -> String {
+    button #{label String -> String:
         return label
     }
 
     $export @forms/validation
-    validate (value String) -> String {
+    validate {value String -> String:
         return value
     }
 ]
@@ -115,7 +115,7 @@ separated by whitespace. Commas are not used:
 
 [codeblock, $code "moth":
     $doc [: Returns a greeting.] $todo [: Consider localisation.]
-    greeting () -> String {
+    greeting {-> String:
         return "Hello"
     }
 ]
@@ -173,7 +173,7 @@ find a later eligible one. A known directive in the wrong context is a
 placement error, not an unknown name.
 
 Module roles come from `@mod.moth`, `@package.moth` and `@entry.moth`
-filenames. Project and builder settings are ordinary records in
+filenames. Project and builder settings are anonymous custom values in
 `@config.moth`, a reserved build-only filename with no module role. Source
 files and builders cannot register directives or use them as macros.
 

@@ -22,7 +22,7 @@ declares a builtin `Error!` slot.
 [codeblock, $code "moth":
     Digits = ( text String )
 
-    try_to_i32 (this Digits) -> I32, Error! {
+    try_to_i32 {this Digits -> I32, Error!:
         return cast this.text
     }
 

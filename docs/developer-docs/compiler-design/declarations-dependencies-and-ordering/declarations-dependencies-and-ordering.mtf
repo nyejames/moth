@@ -8,7 +8,7 @@ Header work finds that shape **once**. Later stages bind and consume retained sy
 
 From located tokens, syntax preparation extracts **shells**:
 
-- declaration shells for constants, functions, structs, choices, aliases, traits and conformances
+- declaration shells for constants, functions, Custom Types, aliases, traits and conformances
 - dependency shells, direct selections and aliases
 - const-template, entry-root body and trait-incompatibility shells
 - entry-root activity and fragment-placement metadata
@@ -95,7 +95,7 @@ Inside one module, Stage 3 builds a **declaration dependency DAG** from retained
 Edges include facts AST needs before linear consumption:
 
 - local type alias targets
-- local struct and choice field type references
+- local Custom Type common and payload field references
 - local function parameter and return type references
 - local explicit constant type references
 - fixed collection capacities that use local constants
