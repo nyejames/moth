@@ -90,9 +90,11 @@ rule applies to every empty node, including descendants of a nonempty literal:
     Container = (child = ())
     container = Container(child = ())
 
-    -- Rejected: neither empty literal has a receiving type.
-    empty = ()
-    holder = (child = ())
+    check_empty_values {:
+        -- Rejected: neither empty literal has a receiving type.
+        empty = ()
+        holder = (child = ())
+    }
 ]
 
 The declaration of `Container.child` establishes its hidden type. Its constructor

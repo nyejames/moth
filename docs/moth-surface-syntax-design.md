@@ -177,9 +177,11 @@ container = Container(child = ())
 empty_value #= ()
 runtime_empty = empty_value
 
--- Invalid: no receiving type for the empty runtime literal.
-empty = ()
-holder = (child = ())
+check_empty_values {:
+    -- Invalid: neither empty literal has a receiving type.
+    empty = ()
+    holder = (child = ())
+}
 ```
 
 Nonempty anonymous values such as `(name = "Priya", age = 30)` may still infer their hidden identity. Const empty values and config `html #= ()` remain valid. `#` changes evaluation time, not type family.

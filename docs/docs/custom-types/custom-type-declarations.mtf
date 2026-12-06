@@ -124,11 +124,14 @@ name is checked:
     empty_value #= ()       -- compile-time anonymous value
 ]
 
+At a module declaration boundary, `name = ()` declares an empty Custom Type
+before naming is checked. A wrong-case name is a type-naming error and cannot
+select a runtime value interpretation.
+
 Inside a declaration, the colon decides whether a member is a field or
 variant. An uppercase field before the colon is a naming error. Case cannot
-turn it into an implicit variant. An independently inferred empty runtime
-literal is invalid, including inside a tree of anonymous literals. See
-@#anonymous-custom-types (Anonymous Custom Types) for contextual empties.
+turn it into an implicit variant. In an executable body, empty value literals
+follow the receiving rules in @#anonymous-custom-types (Anonymous Custom Types).
 
 Common field names are unique. Each variant has a unique name and unique
 payload field names. A payload field cannot reuse a common field name, though

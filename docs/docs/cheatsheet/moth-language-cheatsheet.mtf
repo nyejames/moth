@@ -691,7 +691,7 @@ The inline `size` declaration owns a hidden nominal type. Because all its leaves
 
 A fresh literal under a known anonymous receiver constructs that receiver's exact type. Without one, a nonempty runtime literal site owns its identity. Equal-shaped existing values never coerce and named types still require named constructors.
 
-Every empty runtime literal node requires an established anonymous receiver, including empty descendants of nonempty literals. `empty = ()` and `holder = (child = ())` are invalid. Named empty declarations such as `Marker = ()`, inline empty declarations, contextual `()` construction and const empty values remain valid. `Marker()` constructs the named type and materialising an existing empty constant preserves its hidden type. There is no universal unit type.
+Every empty runtime literal node requires an established anonymous receiver, including empty descendants of nonempty literals. Within an executable body, `empty = ()` and `holder = (child = ())` lack that receiving type and are invalid. Named empty declarations such as `Marker = ()`, inline empty declarations, contextual `()` construction and const empty values remain valid. `Marker()` constructs the named type and materialising an existing empty constant preserves its hidden type. There is no universal unit type.
 
 Hidden children travel inside named enclosing values across function and module boundaries. Exported anonymous constants retain their defining identity. A hidden type has no independently authored signature, method, conformance or generic argument spelling. See @../custom-types/#anonymous-custom-types (Anonymous custom types) for boundary details.
 

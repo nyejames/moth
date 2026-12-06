@@ -403,11 +403,11 @@ template comment, valid only as a template-body child. Presentation roles includ
         ]
 
         [data:
-            [: Declared regions (`name { ... }` / `into name`)]
+            [: Declared regions]
             [: Deferred]
             [: Targeted lexer, statement-classification, deferred-diagnostic, anonymous-declared-region rejection and reclaimed-identifier coverage.]
             [: Frontend / HIR / lifetime analysis / all backends]
-            [: Valid named region headers report a deferred-feature diagnostic. The new grammar writes a region as [$html:<code>name { ... }</code>]. A region needs a name. Full declared-region parsing, [$html:<code>into name</code>] placement, HIR metadata, topology and backend support remain deferred. Declared regions are hard count-free bulk lifetimes whose owned storage is never released individually.]
+            [: The current Alpha recognises named region headers and reports a deferred-feature diagnostic. The accepted grammar writes a region as [$html:<code>{name: ... }</code>]. A region needs a name. Full declared-region parsing, [$html:<code>into name</code>] placement, HIR metadata, topology and backend support remain deferred. Declared regions are hard count-free bulk lifetimes whose owned storage is never released individually.]
         ]
 
         [data:

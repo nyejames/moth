@@ -37,8 +37,9 @@ inside another literal:
     container = Container(child = ())
 ]
 
-The declaration supplies the child's type. A standalone `empty = ()` or
-`holder = (child = ())` has no type for its empty literal and is rejected.
+The declaration supplies the child's type. Within an executable body,
+`empty = ()` and `holder = (child = ())` have no receiving type for their empty
+literals and are rejected.
 Named empty types and constants such as `empty #= ()` remain valid.
 
 Named values can carry anonymous children through functions and modules.
