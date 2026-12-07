@@ -3,7 +3,9 @@ Generic code can move an unknown type around, but it needs a bound before callin
 ### Moving values around
 
 [codeblock, $code "moth":
-    identity type A {value A -> A:
+    identity type A {
+        value A -> A
+    :
         return value
     }
 ]
@@ -17,7 +19,9 @@ Generic code can move an unknown type around, but it needs a bound before callin
         display {This -> String},
     }
 
-    render type Item is DISPLAY_TEXT {item Item -> String:
+    render type Item is DISPLAY_TEXT {
+        item Item -> String
+    :
         return item.display()
     }
 ]

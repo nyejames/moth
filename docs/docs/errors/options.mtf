@@ -121,7 +121,9 @@ callable invocation. A closure propagates absence from its own invocation,
 not from the function that formed it.
 
 [codeblock, $code "moth":
-    get_display_name {id String -> String?:
+    get_display_name {
+        id String -> String?
+    :
         user = find_user(id)?
         return user.name
     }

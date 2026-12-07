@@ -5,7 +5,9 @@ receiver at the call site.
 [codeblock, $code "moth":
     Vector2 = (x F64, y F64)
 
-    reset {this ~Vector2:
+    reset {
+        this ~Vector2
+    :
         ~this.x = 0.0
         ~this.y = 0.0
     }
@@ -51,7 +53,9 @@ perform the write.
         Connected = (session_id I64),
     )
 
-    disconnect {this ~Connection:
+    disconnect {
+        this ~Connection
+    :
         ~this = Connection::Disconnected(copy this.address)
     }
 

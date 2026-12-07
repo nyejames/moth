@@ -142,13 +142,13 @@ the successful path. A failed fixed-capacity `push`, or a failed `set`, `remove`
 or map insertion, preserves the original storage topology and cleanup
 obligations. Public summaries describe the two exits separately:
 
-```text
-success:
-    apply the retained-edge effect
+[codeblock, $code "text":
+    success:
+        apply the retained-edge effect
 
-error:
-    no retention change
-```
+    error:
+        no retention change
+]
 
 A fallible operation only takes over responsibility for cleaning up a value when
 that hand-over is safe on **every** outcome, success and failure alike. If the

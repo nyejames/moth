@@ -114,15 +114,40 @@ Memory analysis uses those value summaries rather than assuming that one element
 
 The table describes each operation's successful path.
 
-| Operation | Retained-edge effect |
-|---|---|
-| `get` | creates a statically bounded temporary alias. It adds no persistent obligation |
-| `push` | on a committed insertion, adds the inserted value's direct retained-edge summary |
-| `set` | removes the replaced element's obligations and adds the new element's obligations |
-| `remove` | removes the stored element's obligations and returns the existing value as a detached stored result |
-| `clear` | removes the obligations contributed by every stored element |
-| collection destruction | removes all element obligations and destroys the backing-storage domain |
-| growth or reallocation | replaces backing storage while preserving logical element summaries |
+[table:
+    [th:
+        [: Operation]
+        [: Retained-edge effect]
+    ]
+    [td:
+        [: `get`]
+        [: creates a statically bounded temporary alias. It adds no persistent obligation]
+    ]
+    [td:
+        [: `push`]
+        [: on a committed insertion, adds the inserted value's direct retained-edge summary]
+    ]
+    [td:
+        [: `set`]
+        [: removes the replaced element's obligations and adds the new element's obligations]
+    ]
+    [td:
+        [: `remove`]
+        [: removes the stored element's obligations and returns the existing value as a detached stored result]
+    ]
+    [td:
+        [: `clear`]
+        [: removes the obligations contributed by every stored element]
+    ]
+    [td:
+        [: collection destruction]
+        [: removes all element obligations and destroys the backing-storage domain]
+    ]
+    [td:
+        [: growth or reallocation]
+        [: replaces backing storage while preserving logical element summaries]
+    ]
+]
 
 An element contributes zero or more direct obligations: a scalar contributes
 none, a directly heap-backed value contributes one, and an inline aggregate

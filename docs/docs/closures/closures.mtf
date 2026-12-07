@@ -11,7 +11,9 @@ A trait requirement can declare a method with a callback parameter under the
 same rules.
 
 [codeblock, $code "moth":
-    row_label {title String, format_label {text String -> String} -> String:
+    row_label {
+        title String, format_label {text String -> String} -> String
+    :
         return format_label(text = title)
     }
 
@@ -111,7 +113,9 @@ Ordinary compile-time defaults do not introduce const closures.
 Callback signatures may contain finitely nested callback parameters:
 
 [codeblock, $code "moth":
-    with_reader {action {read {-> String} -> String} -> String:
+    with_reader {
+        action {read {-> String} -> String} -> String
+    :
         return action({:
             return "ready"
         })
@@ -136,7 +140,9 @@ that call. Forming a closure identifies the outer places it uses. Invoking it
 evaluates its body. Other arguments still evaluate in their written order.
 
 [codeblock, $code "moth":
-    twice {step {}:
+    twice {
+        step {}
+    :
         step()
         step()
     }

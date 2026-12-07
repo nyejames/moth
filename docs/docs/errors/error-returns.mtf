@@ -61,7 +61,9 @@ A function may declare only an error slot:
         message String,
     )
 
-    fail {message String -> Failure!:
+    fail {
+        message String -> Failure!
+    :
         return! Failure(message)
     }
 ]

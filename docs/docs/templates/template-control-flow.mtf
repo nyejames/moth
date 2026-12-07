@@ -2,7 +2,9 @@ String and sequence constructions support `if` and `loop` as final head
 suffixes. The receiver checks each selected contribution.
 
 [codeblock, $code "moth":
-    greet {names [String] -> [String]:
+    greet {
+        names [String] -> [String]
+    :
         return [loop names |name|:
             [: Hello, [name]!]
         ]

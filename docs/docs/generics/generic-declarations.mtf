@@ -3,7 +3,9 @@ Generics form declaration-site type abstractions for top-level Custom Types and 
 ### Generic declaration syntax
 
 [codeblock, $code "moth":
-    identity type A {value A -> A:
+    identity type A {
+        value A -> A
+    :
         return value
     }
 
@@ -55,7 +57,9 @@ A generic parameter must be used in the public type shape of the declaration. An
 
 [codeblock, $code "moth":
     -- Error: parameter 'A' is declared but never used
-    identity type A {value String -> String:
+    identity type A {
+        value String -> String
+    :
         return value
     }
 ]
@@ -66,7 +70,9 @@ Generic parameters belong in the declaration header, not inside ordinary paramet
 
 [codeblock, $code "moth":
     -- Error
-    identity {value type A -> A:
+    identity {
+        value type A -> A
+    :
         return value
     }
 ]

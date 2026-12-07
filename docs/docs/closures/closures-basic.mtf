@@ -7,7 +7,9 @@ where the task keeps it.
 [codeblock, $code "moth":
     Task = (id I32, title String)
 
-    row_label {read_title {-> String} -> String:
+    row_label {
+        read_title {-> String} -> String
+    :
         return [:Title: [read_title()]]
     }
 

@@ -30,7 +30,7 @@ Braces enclose executable scopes or signatures. Control headers precede their bo
 
 Parentheses support calls, construction, grouped expressions and Custom Type declarations. Brackets support collection/map types and contextual String, sequence or map construction. Pipes bind values supplied by loops, patterns and catches. Colons also separate variants from common fields, template bodies from their heads and arm bodies from `case` or `else` headers. Each enclosing form owns its nested punctuation.
 
-Opening braces stay on the same logical line as their introducer or name and modifiers. Inside callable and trait heads, newlines are whitespace, not separators. Parameters, ordinary result slots and trait requirements use commas, with optional trailing commas at their list boundaries, including before an outer arrow or colon. Whole Never `-> !` is not a result list. Canonical named-callable layout starts the head on a new line after `{`, including short declarations, and puts the implementation colon on its own line. This is a formatting preference. The grammar also accepts the head and colon on the opening line. Short receiving signatures may remain inline.
+Opening braces stay on the same logical line as their introducer or name and modifiers. Inside callable and trait heads, newlines are whitespace, not separators. Parameters, ordinary result slots and trait requirements use commas, with optional trailing commas at their list boundaries, including before an outer arrow or colon. Whole Never `-> !` is not a result list. Canonical named-function layout starts the signature on a new line after `{` and puts the implementation colon on its own line. When the head is empty, with no parameters and no return contract, keep the colon beside the opening brace as `name {:`. These are formatting conventions. The grammar also accepts a nonempty head and colon on the opening line. Short receiving signatures may remain inline.
 
 External control headers use ordinary logical-line expression continuation. Their body begins at the opening brace at the control's own nesting depth. A closure argument inside a call or constructor retains its nested braces and colon. Parsing uses those existing boundaries without semantic or casing guesses. A `$region` directive on the preceding line attaches to a complete statement, so the opening brace of a plain scope needs no introducer on that line.
 
@@ -45,8 +45,7 @@ greet {
     return [: Hello, [name].]
 }
 
-refresh {
-:
+refresh {:
     io.line("Refreshing")
 }
 
@@ -194,8 +193,7 @@ container = Container(child = ())
 empty_value #= ()
 runtime_empty = empty_value
 
-check_empty_values {
-:
+check_empty_values {:
     -- Invalid: neither empty literal has a receiving type.
     empty = ()
     holder = (child = ())

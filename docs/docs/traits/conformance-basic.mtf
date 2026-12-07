@@ -11,7 +11,9 @@ A type does not satisfy a trait because it happens to have the right methods. It
         text String,
     )
 
-    display {this Label -> String:
+    display {
+        this Label -> String
+    :
         return this.text
     }
 

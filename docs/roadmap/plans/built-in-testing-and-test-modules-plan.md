@@ -65,8 +65,7 @@ The planned annotation uses the ordinary named-function form:
 
 ```moth
 $test
-checks_truth {
-:
+checks_truth {:
     assert(true)
 }
 ```

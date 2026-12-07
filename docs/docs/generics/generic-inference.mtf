@@ -6,15 +6,21 @@ defaults it.
 ### Inference sources
 
 [codeblock, $code "moth":
-    identity type A {value A -> A:
+    identity type A {
+        value A -> A
+    :
         return value
     }
 
-    empty type A {-> [A]:
+    empty type A {
+        -> [A]
+    :
         return []
     }
 
-    accept_u64 {value U64:
+    accept_u64 {
+        value U64
+    :
     }
 
     value = identity(42)
@@ -65,11 +71,15 @@ Use an intermediate annotation when a nested generic call has no immediate
 evidence.
 
 [codeblock, $code "moth":
-    empty type A {-> [A]:
+    empty type A {
+        -> [A]
+    :
         return []
     }
 
-    consume {values [I32]:
+    consume {
+        values [I32]
+    :
     }
 
     -- Rejected: the outer parameter context does not solve the nested call.
@@ -107,11 +117,15 @@ See @../custom-types/#construction-and-fields (Construction and fields).
 ### Constructing generic sequences
 
 [codeblock, $code "moth":
-    pair type T {left T, right T -> [T]:
+    pair type T {
+        left T, right T -> [T]
+    :
         return [left, right]
     }
 
-    join type T {left [T], right [T] -> [T]:
+    join type T {
+        left [T], right [T] -> [T]
+    :
         return [left, right]
     }
 ]
@@ -129,7 +143,9 @@ immediate arguments only. There is no expected result type to solve a
 parameter.
 
 [codeblock, $code "moth":
-    abort type A {value A -> !:
+    abort type A {
+        value A -> !
+    :
         assert(false, "aborted")
     }
 
@@ -144,11 +160,15 @@ receiving site that would otherwise supply result evidence.
 Generic functions may return optional or fallible values when the concrete envelope is solved by immediate evidence.
 
 [codeblock, $code "moth":
-    wrap_optional type T {value T -> T?:
+    wrap_optional type T {
+        value T -> T?
+    :
         return value
     }
 
-    always_fail type T, E {fallback T, err E -> T, E!:
+    always_fail type T, E {
+        fallback T, err E -> T, E!
+    :
         return! err
     }
 
@@ -176,7 +196,9 @@ A concrete callee error type does not specialise an otherwise unsolved generic e
 
 [codeblock, $code "moth":
     -- Rejected: E is not solved by the concrete Error inside the body.
-    generic_fail type E {-> I32, E!:
+    generic_fail type E {
+        -> I32, E!
+    :
         return! Error("bad")
     }
 ]

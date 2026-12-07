@@ -285,17 +285,57 @@ The component may use any private allocation or garbage-collection strategy. Tha
 
 ### Fixed facts
 
-| Fact | WIT value-only V1 |
-|---|---|
-| Parameter source access | Shared read |
-| Boundary crossing | Independent semantic value |
-| Retained Moth reference | Never |
-| Result provenance | Independent result graph |
-| Result aliases an argument | Never |
-| Source call consumes argument | Never |
-| Destruction responsibility crosses | Never |
-| External lifetime owner | Component-private |
-| Cross-runtime allocation cycle | Impossible by contract |
+[table:
+    [th:
+        [: Fact]
+        [: WIT value-only V1]
+    ]
+
+    [td:
+        [: Parameter source access]
+        [: Shared read]
+    ]
+
+    [td:
+        [: Boundary crossing]
+        [: Independent semantic value]
+    ]
+
+    [td:
+        [: Retained Moth reference]
+        [: Never]
+    ]
+
+    [td:
+        [: Result provenance]
+        [: Independent result graph]
+    ]
+
+    [td:
+        [: Result aliases an argument]
+        [: Never]
+    ]
+
+    [td:
+        [: Source call consumes argument]
+        [: Never]
+    ]
+
+    [td:
+        [: Destruction responsibility crosses]
+        [: Never]
+    ]
+
+    [td:
+        [: External lifetime owner]
+        [: Component-private]
+    ]
+
+    [td:
+        [: Cross-runtime allocation cycle]
+        [: Impossible by contract]
+    ]
+]
 
 ### Supported V1 WIT value families
 

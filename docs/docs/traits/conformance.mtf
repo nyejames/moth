@@ -7,7 +7,9 @@ A conformance declaration states that a type implements one or more traits. Matc
         text String,
     )
 
-    display {this Label -> String:
+    display {
+        this Label -> String
+    :
         return this.text
     }
 
@@ -70,7 +72,9 @@ A generic type declared in the same file may declare conformance. The trait requ
         display {This -> String},
     }
 
-    display type A {this Box of A -> String:
+    display type A {
+        this Box of A -> String
+    :
         return [: box]
     }
 

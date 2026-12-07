@@ -35,11 +35,12 @@ Braces inside a nested call, constructor, collection or template belong to that
 nested construct.
 
 Callable, callback and trait heads treat newlines as whitespace and use commas
-between members. A callable's colon may occupy its own line and is required
-even when its head or body is empty. Prefer placing callable head content on a
-new line after the opening brace, including short named functions. Small
-head-only callback signatures may remain inline. Control bodies and plain
-scopes have no opening head/body colon.
+between members. A callable's colon is required even when its head or body is
+empty. Canonical named-function layout puts the signature on a new line after
+the opening brace and the colon on its own line. When the head is empty, with
+no parameters and no return contract, keep the colon beside the opening brace
+as `name {:`. Small head-only callback signatures may remain inline. Control
+bodies and plain scopes have no opening head/body colon.
 
 Newlines separate ordinary statements. A body can be empty or contain a
 single statement inline. Nested blocks and their closing braces may share a
@@ -49,8 +50,7 @@ logical line. Formatting multiline blocks with a separate aligned closer is a
 convention rather than a grammar requirement.
 
 [codeblock, $code "moth":
-    run {
-    :
+    run {:
         if ready { update() }
     }
 ]

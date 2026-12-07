@@ -38,17 +38,67 @@ Guest code trusts fields the host adapter writes, because the adapter validates 
 
 ## Scalars
 
-| Moth | Wasm carrier | Canonical value |
-|---|---|---|
-| `Bool` | `i32` | Exactly `0` or `1` |
-| `Char` | `i32` | Unicode scalar value, no surrogate |
-| `I8`, `I16`, `I32` | `i32` | Value in the exact signed range, canonically sign-extended |
-| `U8`, `U16` | `i32` | Value in the exact unsigned range, canonically zero-extended |
-| `U32` | `i32` | All 32 bits, reinterpreted as unsigned |
-| `Byte` | `i32` | `0` through `255`, canonically zero-extended |
-| `I64`, `U64` | `i64` | All 64 bits with the declared signedness |
-| `F32` | `f32` | Finite, except a raw host import result |
-| `F64` | `f64` | Finite, except a raw host import result |
+[table:
+    [th:
+        [: Moth]
+        [: Wasm carrier]
+        [: Canonical value]
+    ]
+
+    [td:
+        [: `Bool`]
+        [: `i32`]
+        [: Exactly `0` or `1`]
+    ]
+
+    [td:
+        [: `Char`]
+        [: `i32`]
+        [: Unicode scalar value, no surrogate]
+    ]
+
+    [td:
+        [: `I8`, `I16`, `I32`]
+        [: `i32`]
+        [: Value in the exact signed range, canonically sign-extended]
+    ]
+
+    [td:
+        [: `U8`, `U16`]
+        [: `i32`]
+        [: Value in the exact unsigned range, canonically zero-extended]
+    ]
+
+    [td:
+        [: `U32`]
+        [: `i32`]
+        [: All 32 bits, reinterpreted as unsigned]
+    ]
+
+    [td:
+        [: `Byte`]
+        [: `i32`]
+        [: `0` through `255`, canonically zero-extended]
+    ]
+
+    [td:
+        [: `I64`, `U64`]
+        [: `i64`]
+        [: All 64 bits with the declared signedness]
+    ]
+
+    [td:
+        [: `F32`]
+        [: `f32`]
+        [: Finite, except a raw host import result]
+    ]
+
+    [td:
+        [: `F64`]
+        [: `f64`]
+        [: Finite, except a raw host import result]
+    ]
+]
 
 `Byte` and `U8` share wire bits and keep distinct canonical identities. A matching carrier never selects or converts a semantic type. The descriptor's canonical type decides which check applies.
 
@@ -62,11 +112,11 @@ Binary floats follow the external numeric contract. Import arguments, export arg
 
 A string parameter is two `i32` carriers, data address then byte length. Inside a frame it uses this record:
 
-```text
-AbiSpan                 size 8, align 4
-  +0  data   u32        Wasm32 byte address
-  +4  len    u32        UTF-8 byte length
-```
+[codeblock, $code "text":
+    AbiSpan                 size 8, align 4
+      +0  data   u32        Wasm32 byte address
+      +4  len    u32        UTF-8 byte length
+]
 
 The bytes are UTF-8 with no terminator. The canonical empty string is `(0, 0)`. Nonempty data at address zero isn't inherently invalid. The reader checks that `data + len` fits in memory without overflow, that `len` is at most `2_147_483_647` and that the bytes are valid UTF-8. The compiler may materialise a span from any valid internal string representation. A span is not a string header requirement.
 
@@ -76,12 +126,12 @@ A span is valid only for the synchronous boundary operation that received it. Th
 
 A host import never calls a guest allocator. A Rust-produced string returns a staged ticket instead:
 
-```text
-AbiStagedText           size 16, align 8
-  +0  ticket    u64     Nonzero single-use staging token
-  +8  len       u32     UTF-8 byte length, at most 2_147_483_647
-  +12 reserved  u32     Zero
-```
+[codeblock, $code "text":
+    AbiStagedText           size 16, align 8
+      +0  ticket    u64     Nonzero single-use staging token
+      +8  len       u32     UTF-8 byte length, at most 2_147_483_647
+      +12 reserved  u32     Zero
+]
 
 The empty string is `(0, 0, 0)` and has no staging entry. A nonempty result has a nonzero ticket naming an entry in the receiving instance's staging table. A ticket is never a host pointer.
 
@@ -108,13 +158,43 @@ A parameter flattens to an `i32` tag followed by the payload carriers. Tag `0` i
 
 A frame field starts with a `u32` tag at offset zero, followed by the payload at its natural frame alignment. The field rounds up to the larger of the tag and payload alignment.
 
-| Frame payload | Size | Layout |
-|---|---:|---|
-| `U32?` and other 4-byte scalars | 8 | tag @0, value @4 |
-| `I64?` and other 8-byte scalars | 16 | tag @0, padding @4, value @8 |
-| `String?` as `AbiSpan` | 12 | tag @0, span @4 |
-| `String?` as `AbiStagedText` | 24 | tag @0, padding @4, staged record @8 |
-| Opaque resource `?`, layout only | 16 | tag @0, padding @4, token @8 |
+[table:
+    [th:
+        [: Frame payload]
+        [: Size]
+        [: Layout]
+    ]
+
+    [td:
+        [: `U32?` and other 4-byte scalars]
+        [: 8]
+        [: tag @0, value @4]
+    ]
+
+    [td:
+        [: `I64?` and other 8-byte scalars]
+        [: 16]
+        [: tag @0, padding @4, value @8]
+    ]
+
+    [td:
+        [: `String?` as `AbiSpan`]
+        [: 12]
+        [: tag @0, span @4]
+    ]
+
+    [td:
+        [: `String?` as `AbiStagedText`]
+        [: 24]
+        [: tag @0, padding @4, staged record @8]
+    ]
+
+    [td:
+        [: Opaque resource `?`, layout only]
+        [: 16]
+        [: tag @0, padding @4, token @8]
+    ]
+]
 
 An invalid tag or a nonzero absent payload is a boundary fault. `none`, a present zero and a present empty string stay distinct. The canonical option type identifies `T`. A shared physical layout doesn't make two option types interchangeable.
 
@@ -151,16 +231,16 @@ Only the active channel's fields become Moth values. The failure edge never read
 
 Builtin `Error` has `message String` and `code U32`. Its record depends on the direction:
 
-```text
-AbiHostError            size 24, align 8      Rust import to Moth
-  +0  message   AbiStagedText
-  +16 code      u32
-  +20 reserved  u32     Zero
+[codeblock, $code "text":
+    AbiHostError            size 24, align 8      Rust import to Moth
+      +0  message   AbiStagedText
+      +16 code      u32
+      +20 reserved  u32     Zero
 
-AbiGuestError           size 12, align 4      Moth export to Rust
-  +0  message   AbiSpan
-  +8  code      u32
-```
+    AbiGuestError           size 12, align 4      Moth export to Rust
+      +0  message   AbiSpan
+      +8  code      u32
+]
 
 V1 host bindings and exports use only the builtin `Error!` channel. Custom Moth `E!` types stay available to Moth source and to Moth wrappers over host bindings. Selecting an export with a custom `E!` channel is diagnosed at selection. A Rust failure becomes a Moth error only when the binding returns it through the declared channel. A panic, trap, malformed span, invalid token or descriptor mismatch is a fault, never status `1`.
 
@@ -168,13 +248,13 @@ V1 host bindings and exports use only the builtin `Error!` channel. Custom Moth 
 
 The conceptual Moth import `measure {text String -> U32, Error!}` lowers to:
 
-```text
-params  (i32 text_data, i32 text_len, i32 out_frame)
-result  i32 status
-frame   size 24, align 8
-  success  U32 @0
-  failure  AbiHostError @0
-```
+[codeblock, $code "text":
+    params  (i32 text_data, i32 text_len, i32 out_frame)
+    result  i32 status
+    frame   size 24, align 8
+      success  U32 @0
+      failure  AbiHostError @0
+]
 
 An export returning `I64, Error!` uses a frame of size 16 and alignment 8. Its success payload is 8 bytes and its 12-byte `AbiGuestError` rounds up to the frame alignment.
 
@@ -215,11 +295,31 @@ An export accepts the V1 parameter families on this page, including resource tok
 
 **Rust to Moth.** An export call runs inside one call scope, served by three reserved helper exports:
 
-| Helper | Signature | Behaviour |
-|---|---|---|
-| `moth_abi_v1_scope_open` | `() -> ()` | Opens the instance's single scope. Traps if a scope is open |
-| `moth_abi_v1_scope_reserve` | `(size i32, align i32) -> i32` | Returns scope-owned storage. Traps on a size of zero, an alignment other than 4 or 8, allocation failure or no open scope |
-| `moth_abi_v1_scope_close` | `() -> ()` | Releases every scope-owned allocation. Traps with no open scope |
+[table:
+    [th:
+        [: Helper]
+        [: Signature]
+        [: Behaviour]
+    ]
+
+    [td:
+        [: `moth_abi_v1_scope_open`]
+        [: `() -> ()`]
+        [: Opens the instance's single scope. Traps if a scope is open]
+    ]
+
+    [td:
+        [: `moth_abi_v1_scope_reserve`]
+        [: `(size i32, align i32) -> i32`]
+        [: Returns scope-owned storage. Traps on a size of zero, an alignment other than 4 or 8, allocation failure or no open scope]
+    ]
+
+    [td:
+        [: `moth_abi_v1_scope_close`]
+        [: `() -> ()`]
+        [: Releases every scope-owned allocation. Traps with no open scope]
+    ]
+]
 
 The host:
 
@@ -237,19 +337,79 @@ A faulted instance therefore keeps any open scope and can't take another export 
 
 ## Ownership and cleanup paths
 
-| Path | Outcome | Cleanup owner |
-|---|---|---|
-| String argument to Rust | Rust receives a call-scoped `&str`, borrowed or copied | The adapter drops any copy when the call ends |
-| Rust returns a string | Ticket staged, frame written | Guest takes the ticket |
-| Rust returns builtin Error | Status `1`, message staged | Same as a staged string |
-| Invalid argument, span, token or frame | Boundary fault before Rust runs | Nothing to release. Lappet's fault handling applies |
-| Rust panics or the adapter faults | Host fault, never status `1` | Lappet's fault handling discards the call's staged entries |
-| Guest allocation fails while taking text | Guest trap | Lappet's fault handling discards the ticket |
-| Ticket outstanding at entry return or another import | Boundary fault | Lappet's fault handling discards the ticket |
-| Export call succeeds | Host copies results to Rust values | Scope close releases scope storage |
-| Export returns `Error!` | Host copies `AbiGuestError` | Scope close releases scope storage |
-| Export status or result frame is noncanonical | Boundary fault | No guest call runs. Lappet's fault handling applies |
-| Export or scope helper traps | Guest trap. Guest state may be partial | No guest call runs. Lappet's fault handling applies |
+[table:
+    [th:
+        [: Path]
+        [: Outcome]
+        [: Cleanup owner]
+    ]
+
+    [td:
+        [: String argument to Rust]
+        [: Rust receives a call-scoped `&str`, borrowed or copied]
+        [: The adapter drops any copy when the call ends]
+    ]
+
+    [td:
+        [: Rust returns a string]
+        [: Ticket staged, frame written]
+        [: Guest takes the ticket]
+    ]
+
+    [td:
+        [: Rust returns builtin Error]
+        [: Status `1`, message staged]
+        [: Same as a staged string]
+    ]
+
+    [td:
+        [: Invalid argument, span, token or frame]
+        [: Boundary fault before Rust runs]
+        [: Nothing to release. Lappet's fault handling applies]
+    ]
+
+    [td:
+        [: Rust panics or the adapter faults]
+        [: Host fault, never status `1`]
+        [: Lappet's fault handling discards the call's staged entries]
+    ]
+
+    [td:
+        [: Guest allocation fails while taking text]
+        [: Guest trap]
+        [: Lappet's fault handling discards the ticket]
+    ]
+
+    [td:
+        [: Ticket outstanding at entry return or another import]
+        [: Boundary fault]
+        [: Lappet's fault handling discards the ticket]
+    ]
+
+    [td:
+        [: Export call succeeds]
+        [: Host copies results to Rust values]
+        [: Scope close releases scope storage]
+    ]
+
+    [td:
+        [: Export returns `Error!`]
+        [: Host copies `AbiGuestError`]
+        [: Scope close releases scope storage]
+    ]
+
+    [td:
+        [: Export status or result frame is noncanonical]
+        [: Boundary fault]
+        [: No guest call runs. Lappet's fault handling applies]
+    ]
+
+    [td:
+        [: Export or scope helper traps]
+        [: Guest trap. Guest state may be partial]
+        [: No guest call runs. Lappet's fault handling applies]
+    ]
+]
 
 Host IO already performed is never rolled back.
 
@@ -271,22 +431,82 @@ The manifest is a compiler-owned value. A serialised form is deferred until pers
 
 ## V1 support
 
-| Family | V1 status |
-|---|---|
-| Exact scalars except `F16` | Supported |
-| `F16`, `Dec` | Deferred |
-| String inputs and results | Supported |
-| One `T?` layer over a supported scalar or string | Supported |
-| Builtin `Error!` channel | Supported |
-| Custom `E!` on host bindings or exports | Deferred. Map in Moth source |
-| Opaque resource parameters `&T`, `&mut T` | Supported |
-| Resource results, optional resources, guest-side close | Carrier fixed. No V1 Rust mapping |
-| Zero or one success slot on host imports | Supported |
-| Several ordered success slots on host imports | Layout fixed. Registration rejects them in V1 |
-| Several ordered success slots on exports | Supported. Lappet's Rust call API is later runtime design |
-| Byte buffers | Deferred |
-| Named and anonymous Custom Types, collections including `["[Byte]"]` and maps | Deferred |
-| Callbacks, async calls, re-entry | Excluded from V1 |
+[table:
+    [th:
+        [: Family]
+        [: V1 status]
+    ]
+
+    [td:
+        [: Exact scalars except `F16`]
+        [: Supported]
+    ]
+
+    [td:
+        [: `F16`, `Dec`]
+        [: Deferred]
+    ]
+
+    [td:
+        [: String inputs and results]
+        [: Supported]
+    ]
+
+    [td:
+        [: One `T?` layer over a supported scalar or string]
+        [: Supported]
+    ]
+
+    [td:
+        [: Builtin `Error!` channel]
+        [: Supported]
+    ]
+
+    [td:
+        [: Custom `E!` on host bindings or exports]
+        [: Deferred. Map in Moth source]
+    ]
+
+    [td:
+        [: Opaque resource parameters `&T`, `&mut T`]
+        [: Supported]
+    ]
+
+    [td:
+        [: Resource results, optional resources, guest-side close]
+        [: Carrier fixed. No V1 Rust mapping]
+    ]
+
+    [td:
+        [: Zero or one success slot on host imports]
+        [: Supported]
+    ]
+
+    [td:
+        [: Several ordered success slots on host imports]
+        [: Layout fixed. Registration rejects them in V1]
+    ]
+
+    [td:
+        [: Several ordered success slots on exports]
+        [: Supported. Lappet's Rust call API is later runtime design]
+    ]
+
+    [td:
+        [: Byte buffers]
+        [: Deferred]
+    ]
+
+    [td:
+        [: Named and anonymous Custom Types, collections including `["[Byte]"]` and maps]
+        [: Deferred]
+    ]
+
+    [td:
+        [: Callbacks, async calls, re-entry]
+        [: Excluded from V1]
+    ]
+]
 
 A deferred family needs its own approved layout before any binding accepts it. A V1 binding never maps it implicitly.
 

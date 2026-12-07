@@ -209,7 +209,9 @@ Within one signature, all occurrences of the same reusable declaration refer to 
 Left #Type
 Right #Type
 
-first {left Left, right Right -> Left:
+first {
+    left Left, right Right -> Left
+:
     return left
 }
 ```
@@ -227,7 +229,9 @@ Functions collect their owner-local parameters from the declared signature, incl
 ```moth
 Item #Type
 
-identity {value Item -> Item:
+identity {
+    value Item -> Item
+:
     return value
 }
 
@@ -242,11 +246,15 @@ text_copy = identity(text)
 ```moth
 Number = NUMERIC
 
-add {left Number, right Number -> Number, Error!:
+add {
+    left Number, right Number -> Number, Error!
+:
     return left + right
 }
 
-greater {left Number, right Number -> Bool:
+greater {
+    left Number, right Number -> Bool
+:
     return left > right
 }
 ```
@@ -304,7 +312,9 @@ Box of Item = (
     value Item,
 )
 
-get {this Box of Item -> Item:
+get {
+    this Box of Item -> Item
+:
     return this.value
 }
 ```
@@ -343,7 +353,9 @@ A concrete typed parameter can supply context to `consume_pair(Pair(...))`. An u
 The following function uses the `First`, `Second` and `Pair` declarations in Section 3.5:
 
 ```moth
-make_pair {first First, second Second -> Pair of First, Second:
+make_pair {
+    first First, second Second -> Pair of First, Second
+:
     result Pair of First, Second = Pair(first, second)
     return result
 }
@@ -457,7 +469,9 @@ Raw literal spelling can receive an active generic numeric parameter at an eligi
 ```moth
 Number = NUMERIC
 
-increment {value Number -> Number, Error!:
+increment {
+    value Number -> Number, Error!
+:
     return value + 1
 }
 ```
@@ -467,7 +481,9 @@ Every NUMERIC member can receive the raw whole literal 1. Addition still follows
 ```moth
 Count = INT_32_PLUS
 
-microseconds {seconds Count -> Count, Error!:
+microseconds {
+    seconds Count -> Count, Error!
+:
     return seconds * 1_000_000
 }
 ```
@@ -785,7 +801,9 @@ The declared Error! slot exists for every specialisation. An unsigned or floatin
 
 Number = NUMERIC
 
-magnitude {value Number -> Number, Error!:
+magnitude {
+    value Number -> Number, Error!
+:
     return abs(value)!
 }
 ```

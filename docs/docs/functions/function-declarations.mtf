@@ -60,8 +60,11 @@ its parameter names. See @../closures/#closures-reference (Closures).
 Commas separate parameters and ordinary result slots. Each list permits a
 trailing comma before its outer arrow, colon or closer. Head newlines are
 whitespace and do not replace commas. The opening brace stays on the same
-logical line as the name and modifiers. Prefer starting the head on the next
-line and placing the colon on its own line, including in short named functions.
+logical line as the name and modifiers. Canonical named-function layout starts
+the signature on the next line and places the colon on its own line. When
+the head is empty, with no parameters and no return contract, keep the colon
+beside the opening brace as `name {:`. These layout rules do not change the
+accepted grammar.
 Short receiving signatures may stay inline. Nested heads own their delimiters,
 so their arrows and colons cannot end an enclosing head. Calls retain
 parentheses. Pipes name contextual captures in loops, patterns and catch handlers.

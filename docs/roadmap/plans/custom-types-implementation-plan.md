@@ -165,7 +165,7 @@ DISPLAY_TEXT {
 }
 ~~~
 
-The shared callable owner supplies braced heads, mandatory callable head/body colons and comma-separated parameter/result lists with permitted trailing commas. Head newlines are whitespace. Prefer head content on a new line after the opening brace and the implementation colon on its own line. Small receiving signatures may remain inline. Trait requirements and restricted foreign annotations use head-only braces. Preserve generic semantics, ordinary result/error slots, whole Never `-> !`, access and declaration placement. Calls keep parentheses. Trait conformance keeps `must`, while trait declarations omit it.
+The shared callable owner supplies braced heads, mandatory callable head/body colons and comma-separated parameter/result lists with permitted trailing commas. Head newlines are whitespace. Follow the canonical layout in [Function declarations](../../docs/functions/function-declarations.mtf), including `name {:` for an empty head with no parameters and no return contract. Small receiving signatures may remain inline. Trait requirements and restricted foreign annotations use head-only braces. Preserve generic semantics, ordinary result/error slots, whole Never `-> !`, access and declaration placement. Calls keep parentheses. Trait conformance keeps `must`, while trait declarations omit it.
 
 ### 3.5 Callback heads and contextual captures
 

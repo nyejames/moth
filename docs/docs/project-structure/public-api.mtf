@@ -7,7 +7,9 @@ instead.
 
 [codeblock, $code "moth":
     -- @mod.moth
-    private_helper {-> String:
+    private_helper {
+        -> String
+    :
         return "private"
     }
 
@@ -15,7 +17,9 @@ instead.
     public_name #= "Moth"
 
     $export
-    render {-> String:
+    render {
+        -> String
+    :
         return private_helper()
     }
 ]
@@ -50,17 +54,23 @@ facade root stays the default:
     root_value #= "root"
 
     $export @forms
-    button #{label String -> String:
+    button #{
+        label String -> String
+    :
         return label
     }
 
     $export @forms
-    badge #{label String -> String:
+    badge #{
+        label String -> String
+    :
         return [:badge:[label]]
     }
 
     $export @forms/validation
-    validate {value String -> String:
+    validate {
+        value String -> String
+    :
         return value
     }
 ]

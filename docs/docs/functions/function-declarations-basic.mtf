@@ -11,11 +11,11 @@ A function gives a reusable block of code a name.
 The function name comes first. Braces enclose its head and body, separated by
 a colon. Here `name` gives the function a name for its String argument.
 
-Leave the head empty when there are no parameters or results:
+When the head is empty, with no parameters and no return contract, keep the
+colon beside the opening brace:
 
 [codeblock, $code "moth":
-    say_hello {
-    :
+    say_hello {:
         io.line("Hello")
     }
 ]

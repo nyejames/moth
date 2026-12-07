@@ -389,13 +389,37 @@ Nested declared regions are valid.
 
 For a child declared region nested in a parent declared region:
 
-| Retained edge | Rule |
-|---|---|
-| child value -> parent value | valid |
-| child value -> same-child value | valid |
-| parent value -> child value | invalid |
-| sibling value -> value owned by a sibling declared region | invalid |
-| child value -> unrelated shorter-lived value | invalid |
+[table:
+    [th:
+        [: Retained edge]
+        [: Rule]
+    ]
+
+    [td:
+        [: child value -> parent value]
+        [: valid]
+    ]
+
+    [td:
+        [: child value -> same-child value]
+        [: valid]
+    ]
+
+    [td:
+        [: parent value -> child value]
+        [: invalid]
+    ]
+
+    [td:
+        [: sibling value -> value owned by a sibling declared region]
+        [: invalid]
+    ]
+
+    [td:
+        [: child value -> unrelated shorter-lived value]
+        [: invalid]
+    ]
+]
 
 A declared-region-owned aggregate may retain:
 

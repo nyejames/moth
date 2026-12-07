@@ -2,7 +2,9 @@ Postfix `!` propagates a typed error through the enclosing function's compatible
 error slot. Inside a closure, that destination is the closure invocation.
 
 [codeblock, $code "moth":
-    wrapper {text String -> I32, Error!:
+    wrapper {
+        text String -> I32, Error!
+    :
         value = parse_number(text)!
         return value
     }
@@ -50,17 +52,23 @@ functions without an error slot infer and propagate it within the same semantic
 module. Their internal callers do not add postfix `!`.
 
 [codeblock, $code "moth":
-    product {left I32, right I32 -> I32:
+    product {
+        left I32, right I32 -> I32
+    :
         return left * right
     }
 
     $export
-    checked_product {left I32, right I32 -> I32, Error!:
+    checked_product {
+        left I32, right I32 -> I32, Error!
+    :
         return product(left, right)
     }
 
     $export
-    product_or_zero {left I32, right I32 -> I32:
+    product_or_zero {
+        left I32, right I32 -> I32
+    :
         return product(left, right) catch then 0
     }
 ]

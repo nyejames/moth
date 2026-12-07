@@ -9,7 +9,9 @@ failure route. A compatible builtin `Error!` slot can return it. A custom
 `E!` slot does not automatically convert builtin failure.
 
 [codeblock, $code "moth":
-    parse_count {text String -> I32, Error!:
+    parse_count {
+        text String -> I32, Error!
+    :
         return cast text
     }
 ]
@@ -42,7 +44,9 @@ leaves through `return` or `return!`. It protects both operand evaluation and
 conversion:
 
 [codeblock, $code "moth":
-    narrow {left U32, right U32 -> U8:
+    narrow {
+        left U32, right U32 -> U8
+    :
         value U8 = cast left + right catch then 0
         return value
     }

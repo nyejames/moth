@@ -11,11 +11,15 @@ Define both methods in the same file as the type.
 [codeblock, $code "moth":
     PortSetting = (text String)
 
-    to_string {this PortSetting -> String:
+    to_string {
+        this PortSetting -> String
+    :
         return this.text
     }
 
-    try_to_u16 {this PortSetting -> U16, Error!:
+    try_to_u16 {
+        this PortSetting -> U16, Error!
+    :
         return cast this.text
     }
 

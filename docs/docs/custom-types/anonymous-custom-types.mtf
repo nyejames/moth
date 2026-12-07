@@ -51,7 +51,9 @@ Without an established anonymous receiver, each eligible static literal site
 creates one hidden nominal type:
 
 [codeblock, $code "moth":
-    show_state {title String:
+    show_state {
+        title String
+    :
         child = (count = 3)
         state ~= (
             title = title,
@@ -149,7 +151,9 @@ arguments, results and module boundaries. The permission includes transitively
 nested children:
 
 [codeblock, $code "moth":
-    window_width {window Window -> I32:
+    window_width {
+        window Window -> I32
+    :
         return window.bounds.width
     }
 ]

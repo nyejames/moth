@@ -257,7 +257,9 @@ binding cannot hold one:
 
 [codeblock, $code "moth":
     -- Error: the insert escapes as a function value
-    style_for {colour String -> String:
+    style_for {
+        colour String -> String
+    :
         return [$in style: [colour]]
     }
 ]
@@ -269,7 +271,9 @@ application. Here a runtime function produces CSS text that a direct `$in style`
 routes into the slot:
 
 [codeblock, $code "moth":
-    style_for {colour String -> String:
+    style_for {
+        colour String -> String
+    :
         return [:color: [colour];]
     }
 

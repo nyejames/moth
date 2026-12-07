@@ -79,7 +79,9 @@ Check duplicate literal keys after materialising them at the selected exact key
 type.
 
 [codeblock, $code "moth":
-    accept_scores {scores [U64 = U64]:
+    accept_scores {
+        scores [U64 = U64]
+    :
     }
 
     scores = [1 = 2, 3 = 4]
@@ -182,14 +184,36 @@ keys and stored values. Replacing an existing key keeps the stored key and
 changes only the stored value. The lookup key remains a temporary borrowed
 alias unless the operation inserts it as a new stored key.
 
-| Operation | Retained-edge effect |
-|---|---|
-| `get` or `contains` | creates a temporary lookup alias and adds no persistent obligation |
-| new-key `set` | adds the stored key's obligations and the new value's obligations |
-| existing-key `set` | keeps the existing stored key, removes the old value's obligations and adds the new value's obligations. The incoming lookup key is not retained |
-| `remove` | removes the stored key's and stored value's obligations. The value becomes a detached stored result, but the stored key does not |
-| `clear` | removes all stored key and value obligations |
-| map destruction | removes all stored key and value obligations and destroys the backing-storage domain |
+[table:
+    [th:
+        [: Operation]
+        [: Retained-edge effect]
+    ]
+    [td:
+        [: `get` or `contains`]
+        [: creates a temporary lookup alias and adds no persistent obligation]
+    ]
+    [td:
+        [: new-key `set`]
+        [: adds the stored key's obligations and the new value's obligations]
+    ]
+    [td:
+        [: existing-key `set`]
+        [: keeps the existing stored key, removes the old value's obligations and adds the new value's obligations. The incoming lookup key is not retained]
+    ]
+    [td:
+        [: `remove`]
+        [: removes the stored key's and stored value's obligations. The value becomes a detached stored result, but the stored key does not]
+    ]
+    [td:
+        [: `clear`]
+        [: removes all stored key and value obligations]
+    ]
+    [td:
+        [: map destruction]
+        [: removes all stored key and value obligations and destroys the backing-storage domain]
+    ]
+]
 
 A stored scalar contributes no direct obligation, a directly heap-backed value
 contributes one, and an inline aggregate contributes one per physically stored
@@ -207,14 +231,14 @@ Count changes happen after the operation reaches its semantic commit point.
 
 Public summaries preserve the exit-specific effects:
 
-```text
-success:
-    remove old value obligations when present
-    add new key and value obligations when inserting
+[codeblock, $code "text":
+    success:
+        remove old value obligations when present
+        add new key and value obligations when inserting
 
-error:
-    no retention change
-```
+    error:
+        no retention change
+]
 
 Consider a map whose key and value point to the same allocation family:
 

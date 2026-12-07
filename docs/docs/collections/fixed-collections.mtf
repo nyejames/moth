@@ -54,7 +54,9 @@ position, `["[8]"]` constructs one integer. In type position it lacks an
 element type.
 
 [codeblock, $code "moth":
-    append_last {prefix [3 I32], last I32 -> [4 I32]:
+    append_last {
+        prefix [3 I32], last I32 -> [4 I32]
+    :
         return [prefix, last]
     }
 ]

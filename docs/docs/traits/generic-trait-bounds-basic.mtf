@@ -7,7 +7,9 @@ A generic bound says: this placeholder type must provide a specific trait.
         display {This -> String},
     }
 
-    render type Item is DISPLAY_TEXT {item Item -> String:
+    render type Item is DISPLAY_TEXT {
+        item Item -> String
+    :
         return item.display()
     }
 ]
@@ -21,7 +23,9 @@ Inside `render`, `Item` is known to have a `display` method.
         name {This -> String},
     }
 
-    render_named type Item is DISPLAY_TEXT and NAMED {item Item -> String:
+    render_named type Item is DISPLAY_TEXT and NAMED {
+        item Item -> String
+    :
         return item.display()
     }
 ]

@@ -157,14 +157,14 @@ The obligation count therefore follows the post-refinement direct graph, never s
 
 A builtin collection mutation commits its retained-edge effects atomically on the successful path. A failed operation preserves the original storage topology and the retained-edge obligations that topology holds. An incoming affine responsibility is not part of that topology: it follows the transfer or discharge path planned for the failure outcome. HIR represents these outcomes as explicit control-flow paths, so summary facts must remain exit-specific:
 
-```text
-success:
-    remove old obligations
-    add new obligations
+[codeblock, $code "text":
+    success:
+        remove old obligations
+        add new obligations
 
-error:
-    retain the original obligations
-```
+    error:
+        retain the original obligations
+]
 
 Invalid-index `remove` destroys no obligation. A failed fixed-capacity `push` adds none. A failed `set` leaves the old element in place. A failed map insertion retains neither the incoming key nor the incoming value. Count changes happen after the operation reaches its semantic commit point.
 

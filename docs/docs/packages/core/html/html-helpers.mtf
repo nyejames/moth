@@ -177,7 +177,9 @@ Supported aliases:
 
 [codeblock, $code "moth":
 [codeblock, $code "moth":
-    render {name String -> String:
+    render {
+        name String -> String
+    :
         return ["Hello, ", name]
     }
 ]

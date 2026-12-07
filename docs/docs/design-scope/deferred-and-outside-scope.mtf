@@ -29,7 +29,7 @@ deferred-feature diagnostic. A roadmap plan owns sequencing, not semantics.
 - managed plain Markdown resource links and images
 - resource transforms and content-addressed output names
 
-### Numeric and generic extensions
+### Numeric and generic extensions @#numeric-and-generic-extensions
 
 The @../numbers (Numbers), @../casts (Casts) and @../errors (Errors) references
 own exact numeric semantics, bounded numeric-origin inference and recovery.

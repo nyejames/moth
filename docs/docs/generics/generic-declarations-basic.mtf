@@ -13,7 +13,9 @@ In a `Box of I32`, the field `value` holds an I32. In a `Box of String`, it hold
 ### A generic function
 
 [codeblock, $code "moth":
-    identity type A {value A -> A:
+    identity type A {
+        value A -> A
+    :
         return value
     }
 ]
