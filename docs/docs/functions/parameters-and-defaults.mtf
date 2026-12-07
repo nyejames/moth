@@ -1,7 +1,9 @@
 A function signature gives each value parameter a name and an exact type.
 
 [codeblock, $code "moth":
-    describe {prefix String, subject String -> String:
+    describe {
+        prefix String, subject String -> String
+    :
         return [prefix, ": ", subject]
     }
 ]
@@ -41,7 +43,9 @@ argument list.
 A default belongs to the declaration.
 
 [codeblock, $code "moth":
-    describe {prefix String = "item", subject String -> String:
+    describe {
+        prefix String = "item", subject String -> String
+    :
         return [prefix, ": ", subject]
     }
 ]
@@ -67,7 +71,9 @@ Accepted:
 [codeblock, $code "moth":
     default_prefix #= "item"
 
-    describe {prefix String = default_prefix, subject String -> String:
+    describe {
+        prefix String = default_prefix, subject String -> String
+    :
         return [prefix, ": ", subject]
     }
 ]

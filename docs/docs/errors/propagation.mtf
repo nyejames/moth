@@ -40,7 +40,7 @@ Old inline fallback and bang-handler spellings are invalid.
     value = parse_number(text) err!
 ]
 
-Use `catch then ...` or a block `catch {: ... }` handler for recovery.
+Use `catch then ...` or a block `catch { ... }` handler for recovery.
 
 ### Implicit private propagation
 

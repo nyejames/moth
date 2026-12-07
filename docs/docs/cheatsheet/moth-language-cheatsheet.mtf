@@ -12,8 +12,10 @@ Moth reuses a few forms so you can work out what code does from the surrounding 
         Resized = ( width I32, height I32 = 720 ),
     )
 
-    describe {event WindowEvent -> String:
-        return if {event:
+    describe {
+        event WindowEvent -> String
+    :
+        return if event {
             case Opened: then "opened"
             case Resized |width, height|: then [:[width] x [height]]
         }
@@ -28,7 +30,7 @@ Moth reuses a few forms so you can work out what code does from the surrounding 
 - **Constructors and calls.** Parentheses supply arguments. Both constructors in the example use the declared height of 720. A named argument selects a field or parameter. Parentheses containing named entries construct an anonymous custom value. MON uses this constructor syntax for literal data.
 - **Variants and patterns.** `WindowEvent::Resized(1280)` selects a variant and constructs a value. In the match, `Resized |width, height|` selects the stored fields by name for that arm.
 - **Brackets.** A bracket construction can produce a String, a collection or a map. Here the colon introduces a text body and the nested brackets insert its values. The call returns `"1280 x 720"`.
-- **Blocks and branches.** Every executable braced body requires a colon, even when empty. A full match starts with `if {subject:` and its first `case` starts the next logical line. Each case requires a body. A final statement fallback may be empty. Braced conditionals and matches use `else:`. Inline conditionals keep `then ... else ...`.
+- **Blocks and branches.** Control headers precede their braces. A full match starts with `if subject {` and its first `case` starts the next logical line. Each case requires a body. A final statement fallback may be empty. A binary conditional puts a line-initial `else:` inside the same brace pair. Inline conditionals keep `then ... else ...`.
 - **Results.** `then` supplies a result to the enclosing value-producing control. `return` exits the current function or closure invocation. Callable bodies have no implicit trailing-expression return.
 
 ## Names and statements
@@ -44,9 +46,9 @@ Moth reuses a few forms so you can work out what code does from the surrounding 
   Leading underscores and ASCII case changes can't escape reserved names, including `none`/`None` and `Config`.
 - MON shares lexical validity and reserved-name rules, with no Unicode normalisation. Source-category casing does not restrict MON data names.
 - Ordinary names such as `project`, `block`, `group` and `region` are not keywords. `$config` and `@project` have their own meanings.
-- In statement position, `{: ... }` creates a plain lexical scope and `{scratch: ... }` declares a named lifetime region. Bare `{}`, `{_: ... }`, `into _` and control-flow labels are invalid.
+- In statement position, `{ ... }` creates a plain lexical scope, including empty `{}`. `$region scratch` annotates an eligible runtime scope or control to declare body lifetimes. Anonymous regions, `into _` and control-flow labels are invalid.
 
-An opening brace stays on the same logical line as its introducer. Commas separate parameters, result slots and trait requirements, with trailing commas allowed at their list boundaries. Head newlines are whitespace. Body newlines separate statements. Binary `else:` aligns with `if`, while match arms are indented inside it.
+A callable or control's opening brace stays on its introducer's logical line. A control header ends at the body brace at its own nesting depth, following ordinary logical-line continuation. Nested closure arguments keep their own braces inside call parentheses. Commas separate parameters, result slots and trait requirements, with trailing commas allowed at their list boundaries. Head newlines are whitespace. Prefer callable head content on a new line after the opening brace. Small receiving signatures may remain inline. Body newlines separate statements. Binary `else:` aligns with `if`, while match arms are indented inside it.
 
 Symbolic binary operators and assignment require spaces on both sides. Keep compound tokens together:
 
@@ -127,7 +129,9 @@ A mutable declaration from an existing mutable *place* creates a write-through a
 A value returned from a function gets a separate caller binding, even if it shares storage:
 
 [codeblock, $code "moth":
-    same_items {value [I32] -> [I32]:
+    same_items {
+        value [I32] -> [I32]
+    :
         return value
     }
 
@@ -167,7 +171,9 @@ Annotations, parameters, return types, fields and writes can constrain them befo
 Unlike Rust's broader inference, later uses can't retype a completed Moth expression.
 
 [codeblock, $code "moth":
-    accept_u64 {value U64:
+    accept_u64 {
+        value U64
+    :
     }
 
     count = 4_294_967_296
@@ -242,7 +248,9 @@ The operand keeps its own type. An untyped declaration or later use can't supply
     count U64 = cast octet  -- infallible widening
     label String = cast count
 
-    narrow_sum {left U32, right U32 -> U8:
+    narrow_sum {
+        left U32, right U32 -> U8
+    :
         value U8 = cast (left + right) catch then 0
         return value
     }
@@ -267,8 +275,10 @@ Custom conversions use explicit trait conformance (see **Custom cast conformance
 A `T?` cast target casts into `T` then wraps the result. Its handler must supply `T`, not `none`:
 
 [codeblock, $code "moth":
-    parse_optional {text String -> I32?:
-        value I32 = cast text catch {:
+    parse_optional {
+        text String -> I32?
+    :
+        value I32 = cast text catch {
             return none
         }
         return value
@@ -281,7 +291,9 @@ Custom error types need explicit recovery or mapping. Postfix `!` is for declare
 ## Functions and calls
 
 [codeblock, $code "moth":
-    describe {prefix String = "item", subject String -> String:
+    describe {
+        prefix String = "item", subject String -> String
+    :
         return [: [prefix]: [subject]]
     }
 
@@ -289,13 +301,15 @@ Custom error types need explicit recovery or mapping. Postfix `!` is for declare
     other_label = describe("fruit", subject = "pear")
 ]
 
-Parameters and results occupy the braced head before its required colon. A zero-input declaration writes `work {: ... }` or `version {-> String: ... }`. Calls use parentheses, including `work()`. Positional arguments precede named ones.
+Parameters and results occupy the braced head before its required colon. A zero-input declaration leaves the parameter list empty. Calls use parentheses, including `work()`. Positional arguments precede named ones.
 A named argument may skip a default, which must be compile-time evaluable and can't refer to other parameters.
 Builtin and host calls use positional arguments. Omit `->` for no success or error results. A function with only a failure slot writes `-> Error!`.
 A const function writes `#{` after its name. Every call must receive compile-time constants and is executed by the compiler:
 
 [codeblock, $code "moth":
-    double #{value I32 -> I32:
+    double #{
+        value I32 -> I32
+    :
         return value * 2
     }
 
@@ -309,7 +323,9 @@ Ordinary function calls stay runtime calls in every build profile, even with con
 Mutable parameters require `~place` for existing mutable storage, including named arguments. Fresh values and explicit copies stay unmarked:
 
 [codeblock, $code "moth":
-    increment {value ~I32:
+    increment {
+        value ~I32
+    :
         ~value += 1
     }
 
@@ -325,7 +341,9 @@ Shared parameters reject `~`. Mutable receiver calls require `~` on an existing 
 Multiple return slots remain **separate results, not a tuple**:
 
 [codeblock, $code "moth":
-    pair {-> String, I32:
+    pair {
+        -> String, I32
+    :
         return "Priya", 2
     }
 
@@ -340,12 +358,16 @@ There is no `Void` type and a no-success function may fall through.
 ### Never-returning calls: `-> !`
 
 [codeblock, $code "moth":
-    fatal {message String -> !:
+    fatal {
+        message String -> !
+    :
         assert(false, message)
     }
 
-    require_name {ready Bool -> String:
-        name = if {ready:
+    require_name {
+        ready Bool -> String
+    :
+        name = if ready {
             then "Priya"
         else:
             fatal("name unavailable")
@@ -366,14 +388,18 @@ their statement or branch and can't be received as values or handled with `!`,
 Optional values never unwrap implicitly.
 
 [codeblock, $code "moth":
-    find_name {id String -> String?:
-        if {id is "":
+    find_name {
+        id String -> String?
+    :
+        if id is "" {
             return none
         }
         return "Priya"
     }
 
-    load_label {id String -> String?:
+    load_label {
+        id String -> String?
+    :
         name = find_name(id)?  -- absent: return none immediately
         return [: User: [name]]
     }
@@ -386,11 +412,11 @@ Inspect or capture a present value with `is`:
     maybe_name String? = "Priya"
     label = if maybe_name is |name| then name else "guest"
 
-    if {maybe_name is none:
+    if maybe_name is none {
         io.line("missing")
     }
 
-    if {maybe_name:
+    if maybe_name {
         case "Priya": io.line("admin")
         case |name|: io.line(name)
         case none: io.line("guest")
@@ -404,19 +430,23 @@ Options support equality when their inner type does, but no ordering. There is n
 A final `E!` result slot declares typed failure. `return!` returns an error, postfix `!` propagates a compatible error and `catch` handles it.
 
 [codeblock, $code "moth":
-    load_user {id String -> String, F64, Error!:
-        if {id is "":
+    load_user {
+        id String -> String, F64, Error!
+    :
+        if id is "" {
             return! Error("Missing id", 404)
         }
         return "Priya", 1.0
     }
 
-    load_summary {id String -> String, Error!:
+    load_summary {
+        id String -> String, Error!
+    :
         name, score = load_user(id)!
         return [: [name]: [score]]
     }
 
-    name, score = load_user("") catch {|err|:
+    name, score = load_user("") catch |err| {
         io.warn(err.message)
         then "guest", 0.0
     }
@@ -434,17 +464,23 @@ A builtin `Error!` boundary turns them into `Error`. An exported function withou
 while a custom `E!` requires local recovery or explicit mapping.
 
 [codeblock, $code "moth":
-    product {left I32, right I32 -> I32:
+    product {
+        left I32, right I32 -> I32
+    :
         return left * right  -- implicit failure can travel through private calls
     }
 
     $export
-    checked_product {left I32, right I32 -> I32, Error!:
+    checked_product {
+        left I32, right I32 -> I32, Error!
+    :
         return product(left, right)
     }
 
     $export
-    product_or_zero {left I32, right I32 -> I32:
+    product_or_zero {
+        left I32, right I32 -> I32
+    :
         return product(left, right) catch then 0
     }
 ]
@@ -457,8 +493,10 @@ A transparent alias of `Error` retains builtin behaviour, but a custom wrapper d
         InvalidDimensions,
     )
 
-    area {width I32, height I32 -> I32, GeometryError!:
-        result = width * height catch {:
+    area {
+        width I32, height I32 -> I32, GeometryError!
+    :
+        result = width * height catch {
             return! GeometryError::InvalidDimensions
         }
         return result
@@ -471,7 +509,9 @@ A transparent alias of `Error` retains builtin behaviour, but a custom wrapper d
 It evaluates work once, stops at the first failure and preserves earlier side effects. A handler's own failure propagates outward.
 
 [codeblock, $code "moth":
-    increment_or_zero {value I8 -> I8:
+    increment_or_zero {
+        value I8 -> I8
+    :
         return value + 1 catch then 0
     }
 ]
@@ -480,7 +520,7 @@ It evaluates work once, stops at the first failure and preserves earlier side ef
 For example, `source.first().second()` qualifies, while `outer(inner())` needs an actually fallible call.
 The compiler may still prove an eligible expression infallible.
 
-Use `catch then value`, `catch |err| then value`, `catch {: ... }` or `catch {|err|: ... }`.
+Use `catch then value`, `catch |err| then value`, `catch { ... }` or `catch |err| { ... }`.
 Handlers supply matching values or leave through valid control flow. Their error binding is immutable and local.
 `catch` handles compatible errors, not assertions, allocation exhaustion or unexpected host faults.
 
@@ -504,19 +544,19 @@ Handle failing message expressions first. Assertion messages can't propagate err
 ## Branching and value-producing blocks
 
 Conditions use `Bool`. A statement `else:` is optional. Nest an `if` or use matching instead of `else if`.
-A single brace pair encloses the head and both branches. The head colon starts the first branch and a line-initial `else:` starts its sibling scope.
+A single brace pair follows the condition and encloses both branches. The opening brace starts the first branch and a line-initial `else:` starts its sibling scope.
 
 [codeblock, $code "moth":
     label = if ready then "ready" else "waiting"
 
-    score_label = if {score:
+    score_label = if score {
         case < 0: then "invalid"
         case 0: then "zero"
         case >= 90: then "excellent"
         else: then "other"
     }
 
-    status_label, status_score = if {ready:
+    status_label, status_score = if ready {
         then "ready", 1
     else:
         io.warn("waiting")
@@ -528,7 +568,7 @@ A single brace pair encloses the head and both branches. The head colon starts t
 Value-producing blocks can't appear inside calls, collections or other expressions. Every reachable path must produce matching results or terminate.
 A producing binary `if` needs an `else:`. Inline `then ... else ...` stays on one logical line.
 
-A full match starts with `if {value:`. Its first `case` begins the next logical line. It evaluates the subject once, then checks the arms in source order. Each `case pattern:` starts a logical line. A guard goes before the colon and can use the pattern captures. The final `else:` handles remaining cases.
+A full match starts with `if value {`. Its first `case` begins the next logical line. It evaluates the subject once, then checks the arms in source order. Each `case pattern:` starts a logical line. A guard goes before the colon and can use the pattern captures. The final `else:` handles remaining cases.
 A bodyless `else:` ignores remaining cases in a statement match.
 
 - Ordinary matches need `else:`. A Custom Type match may omit it when unguarded arms cover every variant. Guarded arms add no coverage, but do not prevent later unguarded arms from making the match exhaustive.
@@ -539,10 +579,10 @@ A compile-time-known `if` selects its branch only after both sides have been che
 
 ### Ordered subjectless predicates
 
-Use `if {: ... }` to select the first successful independent condition:
+Use `if { ... }` to select the first successful independent condition:
 
 [codeblock, $code "moth":
-    action = if {:
+    action = if {
         case health <= 0:
             then "retreat"
 
@@ -564,15 +604,15 @@ Channel offers use the separate fair readiness mode described below. A decision 
     count ~= 0
     names [String] = ["Priya", "Rob"]
 
-    loop {count < 3:  -- condition checked before each iteration
+    loop count < 3 {  -- condition checked before each iteration
         ~count += 1
     }
 
-    loop {names |name, index|:  -- read-only element and optional I32 source index
+    loop names |name, index| {  -- read-only element and optional I32 source index
         io.line([: [index]: [name]])
     }
 
-    loop {0 to 10 by 2 |value|:
+    loop 0 to 10 by 2 |value| {
         io.line([: [value]])
     }
 ]
@@ -580,29 +620,29 @@ Channel offers use the separate fair readiness mode described below. A decision 
 Collection loops capture their source and length once, then evaluate an optional signed step once. The item binding is immutable, the optional second binding is the actual `I32` source index and a map is not a collection-loop source.
 `break` exits the nearest loop, `continue` advances it and neither takes values or labels.
 
-Ranges exclude the endpoint with `to` and include it with `to &`. `loop {to n: ... }` begins at zero.
+Ranges exclude the endpoint with `to` and include it with `to &`. `loop to n { ... }` begins at zero.
 `by` supplies a signed `I8` through `I64` step whose sign chooses direction, so a wrong-direction range is empty. An omitted step is one, while a range using a binary float needs a float step.
 Bounds and steps evaluate once. A literal zero step is rejected during compilation, and any other zero step fails before the first iteration. Floating steps that can't make progress also fail.
 Inclusive endpoints and descending ranges stop without overflowing. `Byte` and `Dec` have no range iteration.
 
-An empty statement head means `true`:
+Omitting a statement loop's condition means `true`:
 
 [codeblock, $code "moth":
     count ~= 0
-    loop {:
+    loop {
         ~count += 1
-        if {count is 3:
+        if count is 3 {
             break
         }
     }
 ]
 
-`loop {: ... }` has the same scopes and exits as `loop {true: ... }`. Without a reachable break targeting it, execution cannot continue after the loop. A body return or error still leaves its callable, so the lack of a break alone does not prove Never. Const statement loops use ordinary execution budgets. Bracket `["[loop: ...]"]` is invalid.
+`loop { ... }` has the same scopes and exits as `loop true { ... }`. Without a reachable break targeting it, execution cannot continue after the loop. A body return or error still leaves its callable, so the lack of a break alone does not prove Never. Const statement loops use ordinary execution budgets. Bracket `["[loop: ...]"]` is invalid.
 
 ### Repeated option capture
 
 [codeblock, $code "moth":
-    loop {~scanner.next_token() is |token|:
+    loop ~scanner.next_token() is |token| {
         inspect(token)
     }
 ]
@@ -613,7 +653,9 @@ An option-producing header runs before every attempted iteration, binding one sh
 ### Constructing a collection with a loop
 
 [codeblock, $code "moth":
-    greetings {names [String] -> [String]:
+    greetings {
+        names [String] -> [String]
+    :
         return [loop names |name|:
             [: Hello, [name]!]
         ]
@@ -627,11 +669,15 @@ The loop body contributes a String for each name. A conditional child can skip a
 [codeblock, $code "moth":
     Person = (name String, age I32 = 0)
 
-    birthday {this ~Person:
+    birthday {
+        this ~Person
+    :
         ~this.age += 1
     }
 
-    display_name {this Person -> String:
+    display_name {
+        this Person -> String
+    :
         return this.name
     }
 
@@ -659,7 +705,7 @@ Receiver methods are top-level functions starting with `this T` or `this ~T`, de
     pending = Request::Pending("/home")
     failed Request = ::Failed(url = "/home", reason = "offline")
 
-    if {failed:
+    if failed {
         case Pending: io.line("pending")
         case Complete |response|: io.line(response)
         case Failed |code, reason as message|: io.error([: [code]: [message]])
@@ -670,7 +716,7 @@ The colon is mandatory and a variant section contains at least one variant. Comm
 
 Count common and selected payload fields together. Zero fields use bare `Type::Variant`. Any fields require parentheses, even if all are defaulted. A payload declaration is non-empty, so write `Pending`, not `Pending = ()`. Keep `Type::Variant` together without whitespace around `::`.
 
-Common fields support dot access. Patterns select common and active payload fields by name in any order, with omissions allowed. `as` renames a capture and `|~code|` requests a mutable alias from an eligible existing place. Guard captures are read-only until the guard succeeds. Proven disjoint side effects are allowed and false-guard effects persist. A live payload alias prevents replacement of its subject or tag. A common-only predicate uses `if {value is |url|: ... }`. See @../branching (Branching) for coverage and guards.
+Common fields support dot access. Patterns select common and active payload fields by name in any order, with omissions allowed. `as` renames a capture and `|~code|` requests a mutable alias from an eligible existing place. Guard captures are read-only until the guard succeeds. Proven disjoint side effects are allowed and false-guard effects persist. A live payload alias prevents replacement of its subject or tag. A common-only predicate uses `if value is |url| { ... }`. See @../branching (Branching) for coverage and guards.
 
 ### Anonymous custom types
 
@@ -714,7 +760,9 @@ Aliases are transparent (`UserId` is `I32`). Named Custom Types have their own i
 Aliases may chain but not cycle and they create no new constructors.
 
 [codeblock, $code "moth":
-    identity type A {value A -> A:
+    identity type A {
+        value A -> A
+    :
         return value
     }
 
@@ -724,15 +772,21 @@ Aliases may chain but not cycle and they create no new constructors.
         Empty,
     )
 
-    get type A {this Box of A -> A:
+    get type A {
+        this Box of A -> A
+    :
         return this.value
     }
 
-    empty type A {-> [A]:
+    empty type A {
+        -> [A]
+    :
         return []
     }
 
-    accept_u64 {value U64:
+    accept_u64 {
+        value U64
+    :
     }
 
     box Box of String = Box("Moth")
@@ -759,7 +813,9 @@ Use `of` to name concrete generic types. Nested `of` applications need an alias:
 Generic values can be passed, stored and returned without bounds:
 
 [codeblock, $code "moth":
-    make_box type A {value A -> Box of A:
+    make_box type A {
+        value A -> Box of A
+    :
         return Box(value)
     }
 
@@ -778,13 +834,17 @@ The braced callable head preserves this `type`/`of` model. The later generic red
 
     Label = ( text String )
 
-    display {this Label -> String:
+    display {
+        this Label -> String
+    :
         return this.text
     }
 
     Label must DISPLAY_TEXT
 
-    render type Item is DISPLAY_TEXT {item Item -> String:
+    render type Item is DISPLAY_TEXT {
+        item Item -> String
+    :
         return item.display()
     }
 ]
@@ -806,7 +866,9 @@ A source type opts into a user-defined cast by declaring conformance to a Core c
 [codeblock, $code "moth":
     Label = ( text String )
 
-    to_string {this Label -> String:
+    to_string {
+        this Label -> String
+    :
         return this.text
     }
 
@@ -876,7 +938,7 @@ Use normal `Error!` handling for recoverable collection failures. Live element a
 
     found = scores.contains("Priya")
     score = scores.get("Priya") catch then 0
-    ~scores.set("Emmy", 5) catch {:
+    ~scores.set("Emmy", 5) catch {
         io.warn("update failed")
     }
 ]
@@ -897,7 +959,7 @@ Maps have no square-bracket indexing or collection-loop iteration. Nesting beyon
 A plain statement scope limits local names while preserving surrounding `return`, `break`, `continue` and `then` targets:
 
 [codeblock, $code "moth":
-    {:
+    {
         temporary = calculate()
         inspect(temporary)
     }
@@ -905,14 +967,16 @@ A plain statement scope limits local names while preserving surrounding `return`
 
 It follows lexical visibility and no-shadowing, produces no implicit result and creates no declared allocation region, bulk cleanup or task join. Ordinary inferred storage may outlive a local binding when lifetime proof permits it. Source-scope endpoint release still applies. Plain scopes do not permit nested named definitions or runtime work in configuration files.
 
-Most lifetimes are inferred. Declare a region when allocations need an explicit shared lifetime, particularly for reference cycles or bulk cleanup.
-Only `into name` places newly created storage in a region. Being lexically inside one is not enough.
+Most lifetimes are inferred. Use `$region name` when allocations need an explicit shared lifetime, particularly for reference cycles or bulk cleanup.
+The directive takes a bare `snake_case` name and labels each directly owned body of the following standalone runtime plain scope, loop or statement conditional/match. It enters only the selected body. Only explicit `into name` places eligible storage there.
 
 [codeblock, $code "moth":
-    {request:
-        {scratch:
+    $region request
+    {
+        $region scratch
+        {
             temporary String into scratch = [: temporary]
-            {:
+            {
                 saved String into request = copy temporary
             }
         }
@@ -921,14 +985,28 @@ Only `into name` places newly created storage in a region. Being lexically insid
     }
 ]
 
-`into` targets the current or an enclosing region and places fresh storage or an independent `copy`.
-Placing into an ancestor permits straight-line nested regions and plain scopes. The explicit destination owns the binding's visibility. Conditional, repeated and callable crossings remain invalid. For conditional construction, use a value-producing `if`, match or `catch` at the destination. Declared regions remain runtime-only.
+`into` targets the current or an enclosing region and places eligible fresh storage or an independent `copy`.
+The explicit destination owns the binding's visibility. Current-body placement is valid, including in an annotated branch or loop. Ancestor placement permits straight-line nested regions and plain scopes, but rejects any conditional, repeated or callable boundary strictly between the declaration and destination body. For conditional construction, use a value-producing `if`, match or `catch` at the destination.
 
-Storage is reclaimed together when its region exits, including on error or early return.
+[codeblock, $code "moth":
+    $region scratch
+    loop posts |post| {
+        html String into scratch = render_post(post)
+        use(html)
+    }
+]
+
+Every entered iteration starts a fresh region and closes it before the next step or condition, including after `continue`. Header work runs before body-region entry and cannot name the new region. Header values and captures retain ordinary ownership and backing lifetimes.
+
+Labels follow no-shadowing, including header captures. One unused-region warning appears at the directive only when none of its bodies has a valid authored placement targeting it. Permitted nested placements count, while unused alternatives add no warning.
+
+Only the listed statement forms are direct targets. Other runtime bodies, such as functions, closures and catches, can contain annotated plain scopes that preserve surrounding control-flow targets. Declared regions remain runtime-only.
+
+Storage is reclaimed together on ordinary region exit, including recoverable failure and cooperative cancellation. Region exit adds no child-task join or fatal-trap unwinding guarantee.
 Region-owned values can't escape or retain shorter-lived storage. A reference cycle must belong entirely to one declared region.
 Reassignment preserves region ownership. Use `copy` to introduce independent storage from another region.
 
-Regions are neither values nor types. See @../memory (Memory) for full placement and lifetime rules.
+Regions are neither values nor types. See @../memory/#declared-regions (Declared regions) for the full contract.
 
 ## Templates
 
@@ -1034,7 +1112,7 @@ Channels V1 is accepted design awaiting compiler and runtime support.
     reader, writer Channel of String = Channel()
     >> produce(writer)
 
-    if {:
+    if {
         case incoming = << reader if listening:
             handle_optional(incoming)
         case pending >> writer:
@@ -1046,7 +1124,7 @@ Channels V1 is accepted design awaiting compiler and runtime support.
 
 Prefix `>>` dispatches a direct call as a child task. Infix `>>` sends a value, and prefix `<<` receives an optional result. Ordinary calls remain on the current task and can suspend. Each invocation joins its children on exit.
 
-A subjectless `if {: ... }` with complete channel offers uses fair readiness selection. It is statement-only and requires at least one case. Guards enable candidates and enabled operands prepare once in source order. A receive binding holds an optional result and belongs only to the winning body, so `handle_optional` above accepts `String?`. The guard cannot read that prospective binding.
+A subjectless `if { ... }` with complete channel offers uses fair readiness selection. It is statement-only and requires at least one case. Guards enable candidates and enabled operands prepare once in source order. A receive binding holds an optional result and belongs only to the winning body, so `handle_optional` above accepts `String?`. The guard cannot read that prospective binding.
 
 One fair selection atomically commits at most one operation. Losing arms leave their channels alone. A final `else:` runs immediately if none is ready. Omit it to wait. After the last writer closes and the buffer drains, receives stay ready with `none`. Ordinary predicate cases use ordered selection instead and cannot mix with offers. See @../async (Channels and readiness) for endpoint release, failed sends and task lifetimes.
 
@@ -1077,7 +1155,9 @@ A body may declare locals, loop, branch, recover and return early. Its result co
 Receiving signatures can nest finitely:
 
 [codeblock, $code "moth":
-    with_reader {action {read {-> String} -> String} -> String:
+    with_reader {
+        action {read {-> String} -> String} -> String
+    :
         return action({: return "ready"})
     }
 
@@ -1155,7 +1235,9 @@ Helpers in ordinary `.moth` files are shared by every root, while each root keep
     greeting #= "Hello"
 
     $export
-    render {-> String:
+    render {
+        -> String
+    :
         return [: [greeting], [private_label]]
     }
 
@@ -1385,7 +1467,9 @@ Foreign packages depend on the selected builder and target. For example, the HTM
 [codeblock, $code "moth":
     @vendor/format.js emphasize
 
-    label {text String -> String:
+    label {
+        text String -> String
+    :
         return emphasize(text)
     }
 ]

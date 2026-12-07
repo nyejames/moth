@@ -180,8 +180,10 @@ A dedented line can still sit inside the body. In the accepted grammar, this exa
 
 [codeblock, $code "moth":
 -- Invalid: the function never closes.
-run {ready Bool:
-    if {ready:
+run {
+    ready Bool
+:
+    if ready {
         io.line("Priya")
 io.line("Rob")
     }

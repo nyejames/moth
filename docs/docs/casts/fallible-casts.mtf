@@ -27,11 +27,11 @@ trap before the cast runs. See @../directives/#constraints (Constraints).
 Use `catch` to recover a fallible conversion:
 
 [codeblock, $code "moth":
-    count I32 = cast text catch {:
+    count I32 = cast text catch {
         then 0
     }
 
-    other_count I32 = cast text catch {|err|:
+    other_count I32 = cast text catch |err| {
         io.line(err.message)
         then 0
     }

@@ -1,7 +1,7 @@
 Pattern matching is useful when one value can take several meaningful shapes.
 
 [codeblock, $code "moth":
-    if {score:
+    if score {
         case < 0:
             io.line("invalid")
         case 0:
@@ -18,10 +18,10 @@ Each pattern arm starts a logical line with `case`. A colon ends its header. Mot
 Use `else:` for everything that was not matched earlier. It can have an empty
 body when the remaining cases should do nothing.
 
-For independent conditions, use an empty head and ordered cases:
+For independent conditions, omit the subject and use ordered cases:
 
 [codeblock, $code "moth":
-    action = if {:
+    action = if {
         case health <= 0:
             then "retreat"
         case enemy_visible:

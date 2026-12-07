@@ -35,12 +35,16 @@ can keep its handler.
     EditMessage = (: Rename = (id I32, text String))
     EditRow = (on_edit {text String -> EditMessage})
 
-    make_row {handler {text String -> EditMessage} into return -> EditRow:
+    make_row {
+        handler {text String -> EditMessage} into return -> EditRow
+    :
         return EditRow(handler)
     }
 
-    apply_edit {target ~Task, change EditMessage:
-        if {change:
+    apply_edit {
+        target ~Task, change EditMessage
+    :
+        if change {
             case Rename |id, text| if id is target.id:
                 ~target.title = text
             else:

@@ -139,16 +139,16 @@ Insertion order follows these rules:
 - cannot be assigned
 
 [codeblock, $code "moth":
-    score = scores.get("Priya") catch {:
+    score = scores.get("Priya") catch {
         then 0
     }
 
     found = scores.contains("Priya")
 
-    ~scores.set("Emmy", 7) catch {:
+    ~scores.set("Emmy", 7) catch {
     }
 
-    removed = ~scores.remove("Rob") catch {:
+    removed = ~scores.remove("Rob") catch {
         then 0
     }
 
@@ -245,6 +245,9 @@ disappears.
 retention domain can retain a target allocation family, the call becomes that
 family's final cleanup frontier. The map itself may continue to live. Declared-region-owned
 allocation storage still remains until declared-region exit.
+
+See @../memory/#declared-regions (Declared regions) for the `$region name`
+and `into name` contract.
 
 Future map APIs must preserve narrow, analysable destruction effects. The full
 contract is explained for users in

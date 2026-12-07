@@ -4,7 +4,7 @@ Moth doesn't allow a visible name to be redeclared.
     ready = true
     label = "outer"
 
-    if {ready:
+    if ready {
         -- Invalid: label is already visible.
         label String = "inner"
     }

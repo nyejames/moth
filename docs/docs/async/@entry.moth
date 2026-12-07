@@ -16,17 +16,21 @@ listed = sync_navigation(sidebar_id)!
     ## Send and receive
 
     [codeblock, $code "moth":
-        produce {writer ChannelWriter of String -> Error!:
+        produce {
+            writer ChannelWriter of String -> Error!
+        :
             "Priya" >> writer
             "Rob" >> writer
         }
 
-        run {-> Error!:
+        run {
+            -> Error!
+        :
             reader, writer Channel of String = Channel()
             >> produce(writer)
             writer.close()
 
-            loop {<< reader is |name|:
+            loop << reader is |name| {
                 io.line(name)
             }
         }
@@ -47,7 +51,7 @@ listed = sync_navigation(sidebar_id)!
     ## Choose a ready operation
 
     [codeblock, $code "moth":
-        if {:
+        if {
             case incoming = << reader if listening:
                 handle(incoming)
             case pending >> writer:

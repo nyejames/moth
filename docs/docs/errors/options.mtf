@@ -27,7 +27,7 @@ Inline inspection:
 Block inspection:
 
 [codeblock, $code "moth":
-    display_name = if {maybe_name is |name|:
+    display_name = if maybe_name is |name| {
         then name
     else:
         then "guest"
@@ -37,7 +37,7 @@ Block inspection:
 Statement inspection:
 
 [codeblock, $code "moth":
-    if {maybe_name is none:
+    if maybe_name is none {
         io.line("missing")
     }
 ]
@@ -45,7 +45,7 @@ Statement inspection:
 Full option match:
 
 [codeblock, $code "moth":
-    label = if {maybe_name:
+    label = if maybe_name {
         case "Priya":
             then "Hi Priya"
         case |name|:
@@ -75,7 +75,7 @@ value. For a Custom Type subject, the same pipes instead select declared
 common fields. Option captures do not recursively destructure the inner value.
 
 [codeblock, $code "moth":
-    if {maybe_position is |~position|:
+    if maybe_position is |~position| {
         ~position.x += 10
     }
 ]
@@ -92,7 +92,7 @@ same capture resolver once per attempted iteration.
 Statement `if` can test for absence:
 
 [codeblock, $code "moth":
-    if {maybe_name is none:
+    if maybe_name is none {
         io.line("missing")
     }
 ]

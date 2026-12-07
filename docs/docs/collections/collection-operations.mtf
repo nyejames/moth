@@ -3,7 +3,7 @@ Collections use five compiler-owned member operations, with `clear` accepted as 
 ### `get`
 
 [codeblock, $code "moth":
-    value = items.get(index) catch {:
+    value = items.get(index) catch {
         then fallback
     }
 ]
@@ -16,7 +16,7 @@ Collections use five compiler-owned member operations, with `clear` accepted as 
 ### `set`
 
 [codeblock, $code "moth":
-    ~items.set(index, value) catch {:
+    ~items.set(index, value) catch {
     }
 ]
 
@@ -49,7 +49,7 @@ One source spelling resolves statically to two contracts, chosen by the receiver
 #### Fixed `push`
 
 [codeblock, $code "moth":
-    ~items.push(value) catch {:
+    ~items.push(value) catch {
     }
 ]
 
@@ -65,7 +65,7 @@ One source spelling resolves statically to two contracts, chosen by the receiver
 ### `remove`
 
 [codeblock, $code "moth":
-    removed = ~items.remove(index) catch {:
+    removed = ~items.remove(index) catch {
         then fallback
     }
 ]
@@ -146,6 +146,9 @@ error:
 ```
 
 `clear` kills the collection's complete retention domain. If no other live alias or retention domain can retain a target allocation family, the call becomes that family's final cleanup frontier. The collection itself may continue to live. Declared-region-owned allocation storage still remains until declared-region exit.
+
+See @../memory/#declared-regions (Declared regions) for the `$region name`
+and `into name` contract.
 
 Individual `remove` or `set` does not establish a final cleanup frontier by itself.
 

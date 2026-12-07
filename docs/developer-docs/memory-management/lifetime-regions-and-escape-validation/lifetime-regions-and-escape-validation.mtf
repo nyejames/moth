@@ -110,7 +110,7 @@ Implementation of this analysis is deferred. This leaf is the canonical design a
 
     [td:
         [: Declared region]
-        [: A source-declared hard lifetime region introduced by `{name: ... }`. It cannot be silently widened, membership is explicit through `into name`, and its owned allocations remain until declared-region exit.]
+        [: A hard lifetime introduced by `$region name` for each directly owned body of an eligible runtime statement. It cannot be silently widened, membership is explicit through `into name` and its owned allocations remain until declared-region exit.]
     ]
 
     [td:
@@ -195,11 +195,11 @@ Shared aliases may outlive the lexical binding that first named the storage.
 
 Lexical scope does not define allocation lifetime. Escaping or retained aliases do not create unrestricted dynamic shared ownership. They remain under one lifetime owner and must satisfy the stored-edge outlives rule.
 
-An authored plain `{: ... }` scope follows this rule. Ending its binding scope
+An authored plain `{ ... }` scope follows this rule. Ending its binding scope
 does not impose a declared-region lifetime on storage, join child tasks or
 erase a retained loan. Logical endpoint release remains tied to source-scope
-exit under the Channels contract. Named `{name: ... }` regions retain their
-explicit hard lifetime boundary.
+exit under the Channels contract. Bodies annotated by `$region name` retain
+their explicit hard lifetime boundary.
 
 ## Inferred-region analysis
 
@@ -572,7 +572,7 @@ Conservative analysis may reject topology it cannot prove legal. That is a sourc
 - @../ (Memory management): top-level memory authority
 - @../access-and-aliasing (Access and aliasing): shared aliases, copies and aggregate storage
 - @../borrow-validation (Borrow validation): exclusivity and optional transfer safety
-- @../declared-regions (Declared regions): accepted deferred `{name: ... }` / `into name` surface and hard destination lifetimes
+- @../declared-regions (Declared regions): accepted deferred `$region name` / `into name` surface and hard destination lifetimes
 - @../ownership-and-drops (Affine ownership and drops): affine cleanup responsibility
 - @../retained-edge-counting (Retained Edge Counting): the counted strategy for runtime-many persistent edges
 - @../runtime-and-backend-lowering (Runtime and backend lowering): physical strategies, collector-free release and external profiles

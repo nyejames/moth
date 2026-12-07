@@ -1,8 +1,10 @@
 Parameters describe the values a function needs.
 
 [codeblock, $code "moth":
-    greet {name String, excited Bool:
-        if {excited:
+    greet {
+        name String, excited Bool
+    :
+        if excited {
             io.line([: Hello, [name]!])
         }
     }
@@ -13,7 +15,9 @@ Each parameter has a name and a type.
 A default lets the caller omit an argument. The parameter keeps its declared type.
 
 [codeblock, $code "moth":
-    describe {prefix String = "item", subject String -> String:
+    describe {
+        prefix String = "item", subject String -> String
+    :
         return [prefix, ": ", subject]
     }
 

@@ -1,7 +1,9 @@
 Moth favours syntax that lets you answer a question where it comes up. To see what a call can change, look at the parameter and the argument.
 
 [codeblock, $code "moth":
-    increment {count ~I32:
+    increment {
+        count ~I32
+    :
         ~count += 1
     }
 

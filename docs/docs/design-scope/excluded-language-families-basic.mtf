@@ -53,9 +53,11 @@ annotations.
 
 ### Scopes and control-flow labels
 
-Plain lexical scopes use `{: ...}`. Named regions use `{name: ...}` and
-explicit `into name` placement. A plain scope creates no declared allocation
-region or task join. Bare `{}` and `into _` are invalid.
+Plain lexical scopes use `{ ... }`, including empty `{}`. `$region name`
+labels the bodies of an eligible runtime scope, loop or statement
+conditional/match. Explicit `into name` places storage there. A plain scope
+creates no declared allocation region or task join. Anonymous declared regions
+and `into _` are invalid.
 
 Loop exits target the nearest enclosing loop. Statement labels, labelled
 loop exits and `goto` remain outside the language.

@@ -12,7 +12,7 @@ Captures name declared common or payload fields, in any order.
 
     request = Request::Failed("/status", "offline", 503)
 
-    if {request:
+    if request {
         case Complete |response, url|:
             io.line([url, ": ", response])
         case Failed |code, reason as message|:
@@ -48,7 +48,7 @@ use contextual variant names and acquire no source qualifier.
 Omit a variant name to select only common fields:
 
 [codeblock, $code "moth":
-    if {request is |url|:
+    if request is |url| {
         io.line(url)
     }
 ]
@@ -60,7 +60,7 @@ and without variants, but exposes no payload fields.
     Position = (x I32, y I32)
     position = Position(10, 20)
 
-    if {position is |y, x|:
+    if position is |y, x| {
         io.line([: [x], [y]])
     }
 ]
@@ -78,7 +78,7 @@ mutable place:
 [codeblock, $code "moth":
     request ~= Request::Failed("/status", "offline", 0)
 
-    if {request is Failed |~code|:
+    if request is Failed |~code| {
         ~code = 503
     }
 ]
@@ -119,7 +119,7 @@ predicate loops and conditional template heads:
 [codeblock, $code "moth":
     message = if request is Failed |reason| then reason else "ok"
 
-    loop {next_event() is Message |text|:
+    loop next_event() is Message |text| {
         io.line(text)
     }
 

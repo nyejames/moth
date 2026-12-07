@@ -6,7 +6,7 @@ might not run at all.
 [codeblock, $code "moth":
     count ~= 0
 
-    loop {count < 3:
+    loop count < 3 {
         io.line([: Count: [count]])
         ~count += 1
     }
@@ -22,10 +22,10 @@ A condition that stays `true` keeps the loop running until its body exits.
 [codeblock, $code "moth":
     running ~= true
 
-    loop {running:
+    loop running {
         do_some_work()
 
-        if {work_is_finished():
+        if work_is_finished() {
             ~running = false
         }
     }
@@ -36,12 +36,12 @@ a collection or a known numeric range.
 
 ### Repeat until an explicit exit
 
-An empty head means `true`:
+Omitting the condition means `true`:
 
 [codeblock, $code "moth":
-    loop {:
+    loop {
         do_some_work()
-        if {work_is_finished():
+        if work_is_finished() {
             break
         }
     }
@@ -53,7 +53,7 @@ closure. See @#conditional-loops (Conditional loops) for the full exit rules.
 ### Repeat while a pattern matches
 
 [codeblock, $code "moth":
-    loop {next_event() is Message |text|:
+    loop next_event() is Message |text| {
         io.line(text)
     }
 ]

@@ -599,7 +599,7 @@ Loops make this harder because one definition site can execute many times:
 [codeblock, $code "moth":
     value ~= initial()
 
-    loop {condition:
+    loop condition {
         previous = value
         ~value = next()
     }
@@ -824,7 +824,7 @@ Example:
     items ~[String] = ["Priya"]
     shared = items
 
-    if {condition:
+    if condition {
         inspect(shared)
     else:
         ~items.push("Rob")

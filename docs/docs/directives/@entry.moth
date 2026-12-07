@@ -11,7 +11,7 @@
     sidebar_id
 
 [$in title:["Directives"]]
-[$in description:["Source directives for exports, build inputs, documentation and numeric constraints, with their attachment and operand rules."]]
+[$in description:["Source directives for exports, build inputs, documentation, regions and numeric constraints, with their attachment and operand rules."]]
 [$in head:[language_theme_head]]
 
 [navbar]
@@ -21,8 +21,8 @@ listed = sync_navigation(sidebar_id)!
     # Directives
 
     A source directive annotates the declaration or statement that follows it.
-    Use one to publish a name, document a declaration or set a constraint on
-    a function. For directives written inside brackets, see
+    Use one to publish a name, document a declaration, label a region or set
+    a constraint on a function. For directives written inside brackets, see
     @../template-directives (Template directives). For HTML page metadata, see
     @../project-structure/#entry-config (Entry metadata and builder slots).
 ]

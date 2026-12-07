@@ -1,7 +1,7 @@
 Patterns can match exact values, ranges, Custom Type variants or option shapes.
 
 [codeblock, $code "moth":
-    if {status:
+    if status {
         case Ready:
             io.line("ready")
         case Waiting:
@@ -16,7 +16,7 @@ unguarded arms can still complete coverage.
 Payload variants expose their fields through captures:
 
 [codeblock, $code "moth":
-    if {response:
+    if response {
         case Success:
             io.line("done")
         case Err |message|:
@@ -38,7 +38,7 @@ Use `as` when the local name should be different:
 An unqualified field pattern reads common fields without selecting a variant:
 
 [codeblock, $code "moth":
-    if {position is |x, y|:
+    if position is |x, y| {
         io.line([: [x], [y]])
     }
 ]
@@ -50,7 +50,7 @@ requested mutable access becomes available in the selected body.
 Options have two complete shapes: absent and present.
 
 [codeblock, $code "moth":
-    if {maybe_name:
+    if maybe_name {
         case none:
             io.line("missing")
         case |name|:

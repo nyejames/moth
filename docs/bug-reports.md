@@ -6,6 +6,13 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Collection effect example loses code layout in published docs
+
+- Found: hybrid syntax documentation QA, 2026-12-07, on `0f4200cf`. Confirmed in both the preceding and current documentation release builds.
+- Where: `docs/docs/collections/collection-operations.mtf` > `Committed and failed collection operations`.
+- Observed: the fenced `text` example renders as ordinary paragraphs with literal backticks. Its success/error effect indentation is lost. The source and rendering defect predate this syntax update.
+- Follow-up: use the existing MTF `codeblock` form and verify the example on the generated Collections route.
+
 ### Memory strategy failure lanes disagree between design references
 
 - Found: hybrid syntax plan review, 2026-12-07, on `0aea87b8`. Confirmed documentation inconsistency, without a runtime failure investigation.

@@ -597,7 +597,7 @@ Benchmark ordinary collection-heavy code, text-heavy docs, mixed structural cons
 
 ### 27. Coordinated language cutover
 
-At the source cutover, replace brace collection and map syntax with square brackets everywhere in Moth source. No legacy aliases or transitional language mode are proposed. Classify brace use in context so that Moth blocks, Custom Type declarations and embedded text keep their intended meaning.
+At the source cutover, replace brace collection and map syntax with square brackets everywhere in Moth source. No legacy aliases or transitional language mode are proposed. Classify brace use in context so that executable scopes, callable signatures, trait requirements and embedded text keep their intended meaning. Custom Type declarations keep parentheses.
 
 The migration must be syntax-aware. A global substitution of `{` and `}` is unsafe because source contains HTML, CSS, JavaScript, embedded code, literal text, Rust examples and comments. It is also semantically incomplete because `[a, b]` may now concatenate Strings or splice existing collections.
 

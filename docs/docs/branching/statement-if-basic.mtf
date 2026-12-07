@@ -1,7 +1,7 @@
 Use `if` when code should run only under one condition.
 
 [codeblock, $code "moth":
-    if {ready:
+    if ready {
         io.line("Ready!")
     }
 ]
@@ -9,7 +9,7 @@ Use `if` when code should run only under one condition.
 Add `else:` for the other path:
 
 [codeblock, $code "moth":
-    if {ready:
+    if ready {
         io.line("Ready!")
     else:
         io.line("Not ready yet")
@@ -22,7 +22,7 @@ An `is` pattern can select a Custom Type variant and read only the fields the
 body needs:
 
 [codeblock, $code "moth":
-    if {response is Complete |body|:
+    if response is Complete |body| {
         io.line(body)
     }
 ]

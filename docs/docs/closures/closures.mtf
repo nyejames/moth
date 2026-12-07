@@ -220,7 +220,7 @@ A declared anonymous child can contain a callback slot:
 
     editor.hooks.on_message("Ready")
 
-    if {editor is Failed |on_retry|:
+    if editor is Failed |on_retry| {
         on_retry()
     }
 ]
@@ -270,7 +270,8 @@ When only the signature is known, account for every possible source,
 including references stored inside captured values and each returned slot.
 Keeping a result longer requires proof that every possible source outlives
 its destination, or an independent copy made while the view is valid.
-Where applicable, a declared region can supply the lifetime proof. See
+Where applicable, a declared region introduced by `$region name` can supply
+the lifetime proof. See @../memory/#declared-regions (Declared regions) and
 @../memory/#lifetimes-and-result-shapes (Lifetimes and result shapes).
 
 ### Failure and suspension

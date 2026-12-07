@@ -35,8 +35,10 @@ its receiver:
         Failed = (message String),
     )
 
-    describe {this Status -> String:
-        return if {this:
+    describe {
+        this Status -> String
+    :
+        return if this {
             case Ready:
                 then "ready"
             case Failed |message|:

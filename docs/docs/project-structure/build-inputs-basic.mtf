@@ -8,7 +8,7 @@ CLI numeric spelling stays raw until the exact contract selects its type. `$conf
     $config
     analytics #Bool = false
 
-    if {analytics:
+    if analytics {
         send_analytics()
     }
 ]

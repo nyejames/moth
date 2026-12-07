@@ -126,7 +126,7 @@ value-producing conditional:
 [codeblock, $code "moth":
     size ~= (width = 1280, height = 720)
 
-    ~size = if {wide:
+    ~size = if wide {
         then (width = 1920, height = 1080)
     else:
         then (width = 1280, height = 720)

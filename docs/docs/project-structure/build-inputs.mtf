@@ -135,7 +135,7 @@ Ordinary `if` is the only conditional source form. There is no `$config if`.
     $config
     analytics #Bool = false
 
-    if {analytics:
+    if analytics {
         send_analytics()
     }
 ]

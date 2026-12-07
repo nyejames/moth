@@ -25,4 +25,4 @@ If `find_user` returns `none`, the current function returns `none` too.
 
 An existing mutable optional place can grant writable access with `|~name|`.
 That name refers to the whole present value. To repeat while a fresh option is
-present, use `loop {next_value() is |value|: ... }`.
+present, use `loop next_value() is |value| { ... }`.

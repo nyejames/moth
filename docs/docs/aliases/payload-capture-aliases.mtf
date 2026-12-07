@@ -4,7 +4,7 @@ name inside a pattern. It is the third narrow `as` surface in Moth.
 ### Field capture alias syntax
 
 [codeblock, $code "moth":
-    if {response:
+    if response {
         case Err |message as error_message|:
             io.line(error_message)
         case Success |value as body|:
@@ -38,7 +38,7 @@ Use a capture alias when the field name would collide with an existing variable 
 [codeblock, $code "moth":
     message = "outer message"
 
-    if {response:
+    if response {
         case Err |message as error_message|:
             io.line(error_message)
         else:
@@ -51,7 +51,7 @@ Inside the first arm, `error_message` holds the payload. In the `else` arm, `mes
 A mutable alias uses the same `as` order:
 
 [codeblock, $code "moth":
-    if {response is Err |~code as failure_code|:
+    if response is Err |~code as failure_code| {
         ~failure_code = 503
     }
 ]

@@ -38,7 +38,7 @@ A lexer might emit a sequence in this spirit:
 
 Notice what the lexer does **not** record: that `@greeting` names a dependency, or that `greet` is a function. It emits a path handle and a symbol handle. Header processing decides what those mean later.
 
-A brace in code can open a callable head or executable scope. A colon separates an executable head from its body. A nested callable's colon stays inside that callable, even within a bracket head. A brace in raw template text stays text. The lexer records these lexical boundaries before the checker knows which value a bracket will construct.
+A brace in code can open a callable head or executable scope. A colon separates a callable head from its implementation. Control headers precede their body braces, while plain scopes contain statements directly. A nested callable's colon stays inside that callable, even within a bracket head. A brace in raw template text stays text. The lexer records these lexical boundaries before the checker knows which value a bracket will construct.
 
 Identifiers, delimiters, operators and literals each become discrete pieces. The parser will arrange them. The type checker will judge them.
 

@@ -41,7 +41,9 @@ The foreign implementation's own identifier keeps its host-language spelling.
 [codeblock, $code "moth":
     retry_count = 3
 
-    load_profile {user_id String -> String:
+    load_profile {
+        user_id String -> String
+    :
         return "profile"
     }
 
@@ -134,6 +136,7 @@ and leading-underscore variants. This also applies to MON names.
 Ordinary dependency clauses do not use an `import` keyword.
 
 `block`, `group` and `region` are not keywords. They follow ordinary identifier
-policy. In executable statement position, a braced name head such as
-`{scratch: ...}` declares a region. An empty head `{: ...}` creates a plain
-lexical scope. See @#blocks-and-statements (Blocks and statements).
+policy. `$region scratch` declares a region label on a following eligible
+runtime scope or control. A plain `{ ... }` scope creates no declared region
+by itself. See @#blocks-and-statements (Blocks and statements) and
+@../memory/#declared-regions (Declared regions).

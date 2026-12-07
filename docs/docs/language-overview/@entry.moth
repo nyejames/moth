@@ -47,7 +47,9 @@ listed = sync_navigation(sidebar_id)!
     ## Pass a value to a function
 
     [codeblock, $code "moth":
-        describe {size Size -> String:
+        describe {
+            size Size -> String
+        :
             return [:[size.width] x [size.height]]
         }
 
@@ -71,8 +73,10 @@ listed = sync_navigation(sidebar_id)!
     [codeblock, $code "moth":
         State = (: Waiting, Ready = ( size Size ) )
 
-        label {state State -> String:
-            return if {state:
+        label {
+            state State -> String
+        :
+            return if state {
                 case Waiting:
                     then "waiting"
                 case Ready |size|:
@@ -85,9 +89,9 @@ listed = sync_navigation(sidebar_id)!
 
     `State` declares two variants after a mandatory colon. Only `Ready` has a payload field. At the call site, `::` selects that variant and parentheses supply its field. In a pattern, `Ready |size|` selects the stored field by name for that arm.
 
-    Braces mark the block and the construct determines scope. Both arms belong to the same match block, but only the `Ready` arm can use its capture. `then` supplies the chosen arm's result and `return` sends it back to the caller.
+    The match subject precedes the braces. Both arms belong to the same match block, but only the `Ready` arm can use its capture. `then` supplies the chosen arm's result and `return` sends it back to the caller. Braces also enclose callable signatures and trait requirements, so their role follows the surrounding construct.
 
-    You will see the same building blocks in other places. A loop, an option test or a `catch` uses pipes to give an incoming value a local name. Closures planned after the syntax migration use a braced head and body. In `{item: return item.title}`, the callback signature supplies the type of `item`. A generic parameter lets a declaration work with several types. A named region selects a storage lifetime and a directive such as `$md` selects formatting for a text construction. The @../cheatsheet (cheatsheet) collects the forms, and the @../progress (progress matrix) tracks compiler support.
+    You will see the same building blocks in other places. A loop, an option test or a `catch` uses pipes to give an incoming value a local name. Closures planned after the syntax migration use a braced head and body. In `{item: return item.title}`, the callback signature supplies the type of `item`. A generic parameter lets a declaration work with several types. `$region name` declares a storage lifetime for an eligible runtime body and `$md` selects formatting for a text construction. The @../cheatsheet (cheatsheet) collects the forms, and the @../progress (progress matrix) tracks compiler support.
 ]
 
 [section:

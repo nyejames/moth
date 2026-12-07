@@ -29,7 +29,9 @@ html #= ()
 `@entry.moth`:
 
 ```moth
-minutes_in_hours #{hours I32 -> I32:
+minutes_in_hours #{
+    hours I32 -> I32
+:
     return hours * 60
 }
 
@@ -60,8 +62,10 @@ SUMMARY {
     summary {This -> String},
 }
 
-summary {this Task -> String:
-    state_text = if {this:
+summary {
+    this Task -> String
+:
+    state_text = if this {
         case Queued:
             then "queued"
         case Active |spent| if spent > this.options.budget:
@@ -74,7 +78,7 @@ summary {this Task -> String:
             then [: done ([spent] minutes)]
     }
 
-    attention = if {:
+    attention = if {
         case this is Blocked:
             then "needs help"
         case this.options.urgent:
@@ -89,14 +93,18 @@ summary {this Task -> String:
 
 Task must SUMMARY
 
-summaries type Item is SUMMARY {items [Item] -> [String]:
+summaries type Item is SUMMARY {
+    items [Item] -> [String]
+:
     return [loop items |item|:
         [: [item.summary()]]
     ]
 }
 
-logged_minutes {this Task -> I32:
-    return if {this:
+logged_minutes {
+    this Task -> I32
+:
+    return if this {
         case Active |spent|:
             then spent
         case Done |spent|:
@@ -106,13 +114,15 @@ logged_minutes {this Task -> I32:
     }
 }
 
-record_time {this ~Task, raw String -> Error!:
+record_time {
+    this ~Task, raw String -> Error!
+:
     amount I32 = cast raw
-    if {amount <= 0:
+    if amount <= 0 {
         return! Error("Minutes must be positive")
     }
 
-    if {this:
+    if this {
         case Active |~spent|:
             ~spent += amount
         else:
@@ -128,8 +138,8 @@ apply_time_entries {
     accepted ~= 0
     problems ~[String] = []
 
-    loop {entries |raw, index|:
-        ~task.record_time(raw) catch {|err|:
+    loop entries |raw, index| {
+        ~task.record_time(raw) catch |err| {
             ~problems.push([: Entry [index + 1]: [err.message]])
             continue
         }
@@ -139,9 +149,11 @@ apply_time_entries {
     return accepted, problems
 }
 
-totals_by_assignee {items [Task] -> [String = I32], Error!:
+totals_by_assignee {
+    items [Task] -> [String = I32], Error!
+:
     totals ~[String = I32] = [=]
-    loop {items |item|:
+    loop items |item| {
         person = if item.assignee is |assigned| then assigned else "unassigned"
         previous = totals.get(person) catch then 0
         updated = previous + item.logged_minutes()
@@ -170,7 +182,8 @@ render_report {
     show_problems Bool,
     -> String, Error!
 :
-    {scratch:
+    $region scratch
+    {
         lines [String] into scratch = summaries(items)
         totals [String = I32] into scratch = totals_by_assignee(items)!
         priya_minutes = totals.get("Priya") catch then 0
@@ -222,7 +235,7 @@ finished_task = Task::Done(4, "Write migration notes", assignee = "Priya", spent
 board_tasks = [current_task, waiting_task, blocked_task, finished_task]
 
 row_presenter = make_presenter({line_text, bullet:
-    if {line_text is "":
+    if line_text is "" {
         return ""
     }
     return [bullet, run_settings.prefix, ": ", line_text]
@@ -277,11 +290,12 @@ The report contains these rows, apart from HTML layout:
   function to store its callback in the returned presenter. The literal binds
   both inputs and captures settings read-only. The default marker belongs to
   the stored field and is applied when `presenter.format(line)` runs.
-- **Explicit lifetime control.** Only the temporary sequence and map are
-  placed into `scratch`. The returned template creates fresh text without
-  `into scratch`, so it can leave the region. Returning `lines`, `totals` or a
-  borrowed region-owned projection directly is rejected. Construct or copy an
-  independent result outside the region instead.
+- **Explicit lifetime control.** `$region scratch` labels the following plain
+  scope. Only the temporary sequence and map use `into scratch`. The returned
+  template creates independent text under ordinary ownership, so it can leave
+  the scope while the region reclaims its storage. The plain scope preserves
+  the function's `return` target. Returning `lines`, `totals` or a borrowed
+  region-owned projection directly is rejected.
 - **Shared reads with explicit copies.** The map lookup's alias ends when
   `updated` is calculated, before `set` mutates the map. The before snapshot
   uses `copy` because it must survive later task mutation independently.

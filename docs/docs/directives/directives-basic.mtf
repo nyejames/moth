@@ -28,6 +28,24 @@ declaration or a complete statement. The compiler checks the text without
 emitting any output for the annotation. `$doc` keeps its text as declaration
 documentation.
 
+### Region labels
+
+`$region` takes a bare name and gives an eligible runtime body's explicit
+allocations one lifetime:
+
+[codeblock, $code "moth":
+    $region scratch
+    loop posts |post| {
+        html String into scratch = render_post(post)
+        use(html)
+    }
+]
+
+Each entered iteration gets a fresh region, which closes before the loop
+advances. The source and its captures keep their ordinary ownership.
+`$region` also accepts plain scopes and statement conditionals or matches.
+See @../memory/#declared-regions (Declared regions) for placement and cleanup.
+
 ### Operands
 
 Each directive defines which operand it accepts. Write the operand after a
