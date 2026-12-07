@@ -1315,7 +1315,7 @@ Field-sensitive family/layout refinement runs per candidate variant. It rebuilds
 
 The planner owns every concrete physical transition. It translates each semantic commit into normalised per-family obligations, fuses same-family removals/additions before lowering and selects root-to-edge or edge-to-root reclassification. Backends encode these transitions rather than deriving retain/release operations from borrow facts.
 
-Physical coalescing finishes before plan validation and fingerprinting. It may retain storage longer without widening semantic topology or changing outlives/legality. A full-control release variant cannot select `HostGC` or fall back to a tracing/reachability collector. Failure to provide a physical strategy for proven-legal topology is a compiler bug.
+Physical coalescing finishes before plan validation and fingerprinting. It may retain storage longer without widening semantic topology or changing outlives/legality. A full-control release variant cannot select `HostGC` or fall back to a tracing/reachability collector. Failure to provide a physical strategy after successful topology validation returns `InfrastructureFailure`. Invalid or unproven source topology remains a source diagnostic. Reserve `compiler_bug!` for a separately proven impossible state under the failure-lane contract in `docs/compiler-data-layout-design.md`.
 
 `docs/developer-docs/memory-management/runtime-and-backend-lowering/runtime-and-backend-lowering.mtf` > `ValidatedMemoryPlan contract` owns complete plan contents and publication invariants. Its `Planning order` and the build document define orchestration. `check` validates the plan before stopping short of lowering/output.
 

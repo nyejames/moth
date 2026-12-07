@@ -136,14 +136,14 @@ A builtin collection mutation commits its retained-edge effects atomically on th
 
 Public summaries must preserve exit-specific effects:
 
-```text
-success:
-    remove old obligations
-    add new obligations
+[codeblock, $code "text":
+    success:
+        remove old obligations
+        add new obligations
 
-error:
-    no retention change
-```
+    error:
+        no retention change
+]
 
 `clear` kills the collection's complete retention domain. If no other live alias or retention domain can retain a target allocation family, the call becomes that family's final cleanup frontier. The collection itself may continue to live. Declared-region-owned allocation storage still remains until declared-region exit.
 

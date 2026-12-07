@@ -6,20 +6,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### Collection effect example loses code layout in published docs
-
-- Found: hybrid syntax documentation QA, 2026-12-07, on `0f4200cf`. Confirmed in both the preceding and current documentation release builds.
-- Where: `docs/docs/collections/collection-operations.mtf` > `Committed and failed collection operations`.
-- Observed: the fenced `text` example renders as ordinary paragraphs with literal backticks. Its success/error effect indentation is lost. The source and rendering defect predate this syntax update.
-- Follow-up: use the existing MTF `codeblock` form and verify the example on the generated Collections route.
-
-### Memory strategy failure lanes disagree between design references
-
-- Found: hybrid syntax plan review, 2026-12-07, on `0aea87b8`. Confirmed documentation inconsistency, without a runtime failure investigation.
-- Where: `docs/compiler-design-overview.md` > `Memory-strategy planning`, `docs/developer-docs/memory-management/overview.mtf` > `Mandatory proof and physical strategy` and `docs/roadmap/plans/final-memory-management-redesign-and-implementation-plan.md` > locked decision 2.2.
-- Observed: the compiler overview calls failure to provide a physical strategy for proven-legal topology a compiler bug. The memory overview and `AGENTS.md` require `InfrastructureFailure` for that outcome, while the memory plan still names `CompilerError`. The compiler wording supplies no narrower proven-impossible condition.
-- Follow-up: reconcile these statements under the data-layout authority's failure-lane policy and inspect the owning planner before making an implementation claim. Keep missing physical strategy distinct from invalid or unproven source topology.
-
 ### Pinned rustfmt finds formatting drift in const-value storage
 
 - Found: syntax-highlighting validation, 2026-12-01, on base `687b82548`. Confirmed by `cargo fmt -p moth` with the pinned Rust 1.99.0 toolchain.

@@ -143,7 +143,7 @@ These decisions are final for this plan.
 1. There is no source-visible or project-visible no-GC mode.
 2. Backends declare whether they support collector-free release lowering.
 3. A capable full-control release backend must not silently fall back to a tracing or reachability collector.
-4. A missing physical memory strategy after successful topology validation is `CompilerError`.
+4. A missing physical memory strategy after successful topology validation is `InfrastructureFailure`. Invalid or unproven source topology is a source diagnostic, not a physical planning failure.
 5. Debug and development profiles may deliberately use GC for simpler lowering, faster compilation and instrumentation.
 6. GC-native backends may use their host collector.
 7. Debug, GC-native and collector-free paths preserve identical observable Moth behavior.
@@ -900,7 +900,7 @@ This phase creates the backend-neutral constraint system that follows borrow val
 - [ ] Produce exported summaries.
 - [ ] Use immutable side tables keyed by HIR identity.
 - [ ] Keep user-facing local topology diagnostics structured.
-- [ ] Treat malformed HIR or inconsistent summaries as `CompilerError`.
+- [ ] Return typed `InfrastructureFailure` for malformed HIR or inconsistent summaries unless a proven guard makes the state impossible. Reserve `compiler_bug!` for that proven invariant. Follow the failure-lane contract in `docs/compiler-data-layout-design.md`.
 
 ### Audit and validation
 
@@ -1370,7 +1370,7 @@ Verification operates on each complete target/profile `ValidatedMemoryPlan` and 
 - [ ] Verify every projection can recover its family base.
 - [ ] Verify all builder lifecycle roots have teardown plans.
 - [ ] Verify no tracing collector import, runtime object or fallback helper remains in capable release output.
-- [ ] Treat missing strategy or verification data as `CompilerError`.
+- [ ] Return typed `InfrastructureFailure` for missing strategy or verification data. Reserve `compiler_bug!` for separately proven impossible states. Verify that missing physical strategy cannot become a source diagnostic or collector fallback.
 - [ ] Keep debug and GC-native lowering available.
 - [ ] Add cross-profile and cross-backend acceptance parity tests.
 - [ ] Add artifact inspection fixtures for the no-tracing guarantee.
