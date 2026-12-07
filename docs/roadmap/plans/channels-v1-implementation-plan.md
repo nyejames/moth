@@ -12,6 +12,12 @@ and [memory documentation](../../developer-docs/memory-management/overview.mtf)
 own the handoffs. V1 includes a tested portable Wasm handoff. Collector-free
 physical memory implementation and full Wasm execution follow on the roadmap.
 
+Consume the shared [block grammar](../../docs/language-overview/blocks-and-statements.mtf)
+for external control headers, subjectless cases and plain `{ ... }` scopes.
+The syntax cutover owns `$region` binding and direct-target admission.
+[Declared-region](../../docs/memory/declared-regions.mtf) metadata, activation
+and cleanup retain their separate memory delivery gate.
+
 ## Before activation
 
 - [ ] Record the actual checkout and focused baseline in the working notes.
@@ -48,7 +54,7 @@ memory and runtime owners accept them.
 | --- | --- |
 | Language and memory | Apply the settled non-negative compile-time `I32` capacity rule. Cover zero, omitted, positive, negative, out-of-range, runtime-dependent and already-typed unsigned arguments under the ordinary numeric receiving rules. Set exact endpoint type positions, whether local aliasing is allowed and whether supplying the same endpoint to two formals acquires one or two obligations or is rejected. Start with constructor locals and scoped parameters only. Write expected results for forwarding, early close, partial argument evaluation and attempted escape through results, aggregates, messages or retained callback captures. |
 | Memory | Start dispatch arguments with scalars, independent graphs and proven transfers. Admit a scoped immutable loan only with a demonstrated use case and a production lifetime proof that covers joins, cancellation and retained children. Ordinary cross-task mutable loans and independent transfers from declared regions are excluded. Record allowed message types, including nominal wrappers for optional payloads and the rejection of top-level optional payloads. |
-| Language and compiler | Apply the canonical Channels operator and arm rules. Accept receive arguments and eligible runtime template expressions, apply postfix `?` to the received optional value and `catch` to a send, reject chained sends and Never dispatch. Pin the accepted guard-then-enabled-operands order with effects, a preparation error and non-suspending proof. Check direct receiver calls and ordinary mutable argument access. Consume `if {: ... }` with line-initial `case ...:` and `else:` arms. Homogeneous complete channel offers select readiness mode, with fair atomic at-most-one commitment and an optional fallback. Ordinary predicates retain ordered first-success selection and a required fallback. Reject mixed modes. |
+| Language and compiler | Apply the canonical Channels operator and arm rules. Accept receive arguments and eligible runtime template expressions, apply postfix `?` to the received optional value and `catch` to a send, reject chained sends and Never dispatch. Pin the accepted guard-then-enabled-operands order with effects, a preparation error and non-suspending proof. Check direct receiver calls and ordinary mutable argument access. Consume `if { ... }` with its first `case` on the next logical line and line-initial `case ...:` and `else:` arms. Homogeneous complete channel offers select readiness mode, with fair atomic at-most-one commitment and an optional fallback. Ordinary predicates retain ordered first-success selection and a required fallback. Reject mixed modes. |
 | Runtime and host | Write one turn-by-turn trace for immediate success, a waiting operation, child failure during join, cancellation racing commit and two simultaneously ready arms. Specify which operations yield, fairness between continuously ready arms/tasks and how a yielding guest gives the host a turn. For timer, browser event and asynchronous request completion, fix public names, exact types, host capability, registration lifetime, bounded ingress and overflow behaviour. |
 | Compiler, memory and backend | Compare explicit resumable frames with scheduler-driven JS generators on nested calls, deep recursion, synchronous cost, retained bytes and cancellation. Validate a portable suspend/return/resume mechanism with authored Wasm. Optional stack switching can be compared where available. Record the chosen continuation and versioned host handoff, supported target edges and measurements. |
 
@@ -85,7 +91,7 @@ Paths below `src/compiler_frontend/` are relative to that directory.
   `hir/hir_expression/calls.rs` and the fallible path. An out-of-order named
   dispatch such as `>> worker(second = record(2), first = record(1))` records
   2 then 1. A failure in the latter argument publishes no child or new lease.
-- [ ] Extend the delivered subjectless `if {: ... }` readiness statement from
+- [ ] Extend the delivered subjectless `if { ... }` readiness statement from
   the syntax migration. Consume the shared homogeneous-mode classification
   and require at least one case. Complete send/receive offers use fair readiness
   selection, while ordinary Bool and single-pattern predicates keep ordered
@@ -94,8 +100,9 @@ Paths below `src/compiler_frontend/` are relative to that directory.
   registering an offer. Reuse the migrated line-initial `case` and colon
   arm-boundary owner, ordinary arm scopes and loop targets. Keep readiness
   statement-only. Preserve the existing statement option-capture loop,
-  including break, continue, early
-  return and stream exhaustion. Reject mixed header forms, malformed guards,
+  `loop << reader is |message| { ... }`, including break, continue, early
+  return and stream exhaustion. Reuse external `catch |err| { ... }` or
+  `catch { ... }` for send recovery. Reject mixed header forms, malformed guards,
   misplaced defaults and retired readiness spelling at authored spans.
 - [ ] Use dense HIR operations, stable call targets and existing native
   success/error destinations in `hir/terminators.rs`. Make dispatch, wait,
@@ -172,8 +179,12 @@ Paths below `src/compiler_frontend/` are relative to that directory.
   staged arguments/selection candidates against conflicting later mutations
   or closes. Prove bounded parent, child, queue and host lifetimes on every
   exit, including optional early return, cancellation and a pending join.
-  Plain scopes and declared regions preserve invocation-owned children and
-  introduce no join. Scope exit still releases local endpoint obligations.
+  Plain `{ ... }` scopes and declared regions preserve invocation-owned children
+  and introduce no join. Scope exit still releases local endpoint obligations.
+  Supply suspension, commit, cancellation and exit facts to the separate
+  declared-region delivery. A child or retained payload cannot extend a declared
+  body lifetime, and reusing a loop's static label cannot retain an earlier
+  iteration's storage.
 - [ ] Publish per-operation liveness and release facts for locals, pending
   operands, queued messages, selected-arm temporaries, staged returns and
   registrations. Use the memory planner's validated JS handoff. GC timing,
@@ -227,6 +238,16 @@ Paths below `src/compiler_frontend/` are relative to that directory.
   messages, absence and failure codes in debug and release.
 
 ## Phase 6. Select atomically and diagnose global deadlock
+
+Declared-region delivery consumes the selection boundaries established here.
+With `$region` on a readiness statement, guards, enabled-operand preparation,
+waiting and commit precede body-region entry. Only the winning body or
+selected fallback enters its own declared
+region. A failed send enters no success-body region. Received values keep
+their ordinary ownership and backing lifetimes. The memory owner reuses these
+body boundaries for region metadata, activation and cleanup, without wrapping
+selection in a region or creating a new join. Its separate delivery gate owns
+region execution evidence.
 
 - [ ] Stage guards and enabled operands once under the approved order. A
   preparation error disposes fresh temporaries and prevents registration.

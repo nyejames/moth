@@ -136,25 +136,43 @@ An empty `name = ()` in declaration context is a type shell before naming valida
 ### 3.4 Functions, methods and traits
 
 ~~~moth
-describe {prefix String, subject String = "item" -> String:
+describe {
+    prefix String, subject String = "item" -> String
+:
     return [prefix, ": ", subject]
 }
 
-identity type T {value T -> T: return value}
-double #{value I32 -> I32: return value * 2}
-reset {this ~Counter: ~this.count = 0}
+identity type T {
+    value T -> T
+:
+    return value
+}
+
+double #{
+    value I32 -> I32
+:
+    return value * 2
+}
+
+reset {
+    this ~Counter
+:
+    ~this.count = 0
+}
 
 DISPLAY_TEXT {
     display {This -> String},
 }
 ~~~
 
-The shared callable owner supplies braced heads, mandatory executable-body colons and comma-separated parameter/result lists with permitted trailing commas. Head newlines are whitespace. Trait requirements and restricted foreign annotations use head-only braces. Preserve generic semantics, ordinary result/error slots, whole Never `-> !`, access and declaration placement. Calls keep parentheses. Trait conformance keeps `must`, while trait declarations omit it.
+The shared callable owner supplies braced heads, mandatory callable head/body colons and comma-separated parameter/result lists with permitted trailing commas. Head newlines are whitespace. Prefer head content on a new line after the opening brace and the implementation colon on its own line. Small receiving signatures may remain inline. Trait requirements and restricted foreign annotations use head-only braces. Preserve generic semantics, ordinary result/error slots, whole Never `-> !`, access and declaration placement. Calls keep parentheses. Trait conformance keeps `must`, while trait declarations omit it.
 
 ### 3.5 Callback heads and contextual captures
 
 ~~~moth
-format {text String, formatter {value String -> String} -> String:
+format {
+    text String, formatter {value String -> String} -> String
+:
     return formatter(text)
 }
 
@@ -166,7 +184,9 @@ An immediate declared callback slot supplies the literal's types, access and res
 
 ### 3.6 Shared control syntax
 
-Consume braced control heads and their mandatory body colons. Full matches use `if {subject:` without outer `is`, while single-pattern predicates keep `is`. Case headers begin logical lines, including the first case after the head. Binary block fallback uses `else:`, while inline if/catch and bracket controls retain their host grammar. Plain scopes preserve enclosing control targets and create no declared region or task join. Empty statement loop heads normalise to `true`. `::` selects variants in values/patterns, never declarations. Parentheses introduce neither tuples nor a universal unit type.
+Consume the shared [block grammar](../../docs/language-overview/blocks-and-statements.mtf). Control headers precede their body braces, with no opening head/body colon. Binary conditionals use `if condition { ... }`, full matches use `if subject { ... }` without outer `is` and subjectless selection uses `if { ... }`. Single-pattern predicates keep `is`. The first case starts on the next logical line after the opening brace. Later case headers and `else:` start logical lines. Binary `else:` stays inside the same brace pair. Statement loops use `loop source |captures| { ... }`, and `loop { ... }` has the same semantics as `loop true { ... }`. Recovery uses `catch |err| { ... }` or `catch { ... }`. Inline if/catch and bracket controls retain their host grammar.
+
+Plain `{ ... }` scopes preserve enclosing control targets and create no declared region or task join. The shared directive owner supplies `$region name` on eligible standalone runtime scopes, loops and statement conditionals/matches. Each directly owned body has its own declared identity, with a fresh activation per loop iteration. Conditions, loop sources, subjects, pattern tests, guards and offers precede body entry, while captures keep their ordinary ownership and backing lifetimes. [Declared regions](../../docs/memory/declared-regions.mtf) owns placement and lifetime rules. This plan preserves that handoff without enabling region execution or duplicating its grammar tests. `::` selects variants in values/patterns, never declarations. Parentheses introduce neither tuples nor a universal unit type.
 
 ## 4. Nominal identity and anonymous types
 
@@ -318,7 +338,9 @@ Connection = (
     Connected = (session_id I64),
 )
 
-disconnect {this ~Connection:
+disconnect {
+    this ~Connection
+:
     ~this = Connection::Disconnected(copy this.address)
 }
 ~~~
@@ -340,7 +362,7 @@ Reject a method name colliding with any common/payload field. Different variants
 ### 7.1 Named selective captures
 
 ~~~moth
-if {request:
+if request {
     case Complete |response, url|:
         io.line([url, ": ", response])
     case Failed |code, reason as message|:
@@ -356,7 +378,7 @@ Select declared common or active payload fields by name in any order, omitting u
 
 ### 7.2 Common-only and field-only patterns
 
-`if {position is |x, y|: ...}` selects common fields and is irrefutable for that exact Custom Type, with or without variants. It exposes no payload. A variant pattern selects a tag and may capture common/payload fields. Fieldless types need no synthetic positional field or empty-pattern wildcard.
+`if position is |x, y| { ... }` selects common fields and is irrefutable for that exact Custom Type, with or without variants. It exposes no payload. A variant pattern selects a tag and may capture common/payload fields. Fieldless types need no synthetic positional field or empty-pattern wildcard.
 
 ### 7.3 Capture access
 
@@ -367,7 +389,7 @@ Keep projected child permissions and ordinary path-sensitive last-use analysis. 
 ### 7.4 Guard semantics
 
 ~~~moth
-if {connection:
+if connection {
     case Connected |~session_id| if should_refresh(~connection.retries):
         ~session_id = 42
     case Connected:
@@ -396,8 +418,8 @@ Statement predicate `if` can omit `else:`. Single-predicate value `if` still nee
 The known subject type selects pipe meaning. For `T?`, `|name|` captures the entire present inner value. For Custom Types, it selects named common fields. Mutable option captures use the same access/guard rules without recursive destructuring.
 
 ~~~moth
-if {maybe_position is |~position|: ~position.x += 10}
-loop {next_event() is Message |text|: io.line(text)}
+if maybe_position is |~position| { ~position.x += 10 }
+loop next_event() is Message |text| { io.line(text) }
 [if request is Complete |response|: [response]]
 ~~~
 
@@ -655,6 +677,8 @@ Each task must leave its producer/consumer handoff testable. Phases 2-5 include 
 
 #### Task 5B: Lower actual capture places and two-phase guards
 
+Declared-region delivery consumes the existing arm boundaries established here. A lexical capture or guard scope does not itself enter a declared region. With `$region` on a statement match, only the selected body enters its own declared region after pattern and guard work. Captured places retain their ownership and required backing lifetimes. Region metadata, activation and cleanup stay with the memory owner, without synthetic wrapper scopes or another pass here.
+
 - [ ] Extend Task 3B's resolved member projections and all walkers/remappers/validators/consumers for selected payload and option interiors. Use once-only `lower_expression_to_place` and normal place-valued local definitions. Delete payload/option `VariantPayloadGet` RValue capture assignments. Check authored mutable eligibility in AST before compiler temporaries exist.
 - [ ] Reuse `lower_match_statement_with_cfg_guards`/`lower_cfg_match_guard` for readonly capture views and success-edge mutable definitions. Preserve error edges and failed-lowering scope restoration. Delete `substitute_match_guard_captures`, `substitute_local_expressions` and the option-specific substitution lane when displaced.
 - [ ] Extend the integrated production projection/provenance model and enabled solver inputs. Protect subject/tag/selected projections while permitting proved disjoint common-field mutation. Preserve shared-child overlap, last-use, joins, forwarding and retained loans.
@@ -664,7 +688,7 @@ Each task must leave its producer/consumer handoff testable. Phases 2-5 include 
 #### Task 5C: Reuse patterns in hosts and receiver replacement
 
 - [ ] Route statement/value predicates, full matches, ordered subjectless predicate arms and conditional template heads through shared resolution/capture lowering. Preserve each host's admission, authored evaluation order and effects. Keep TIR local and consume the control owner's ordered/readiness mode distinction.
-- [ ] Consume the coordinator's retained repeated-predicate header. Its depth-aware classification distinguishes `is` pattern captures from collection suffixes and retains nested expressions. Keep empty-head `true` normalisation, range/collection syntax and bracket-loop restrictions with that shared grammar/control owner.
+- [ ] Consume the coordinator's retained external repeated-predicate header. Its depth-aware classification distinguishes `is` pattern captures from collection suffixes and retains nested expressions. The control's own body brace ends the header, while a closure nested inside a call keeps its own delimiters. Keep `loop { ... }` / `loop true { ... }` equivalence, range/collection syntax and bracket-loop restrictions with that shared grammar/control owner.
 - [ ] Reuse `lower_while_with_body_emitter`, nearest-loop targets and normal return/error edges. Each success defines new bindings, not updates to prior aliases. Reuse prepared const frames for eligible const loops. Add no predicate-loop backend instruction, capture-retirement pass or separate evaluator.
 - [ ] Route mutable `this` through existing assignment receiving/access validation and `HirWriteTarget::AssignPlace`. Reuse JS write-through and ordinary fallible RHS-before-write lowering, without a receiver-specific replacement/copy-back operation.
 - [ ] Run CT-07/08/09 for exact producer counts, control edges, fresh captures, retained derived loans and successful/failed replacement. Pair legal last-use/disjoint cases with overlap rejections.
@@ -753,7 +777,9 @@ The earlier accepted decisions also remain binding: one common-field/variant typ
 | Pipe-delimited or parenthesised declared function parameters | Braced function/method heads and head-only trait/foreign signatures |
 | Pipe-delimited or parenthesised callback signatures, or `=` before a callback type | Head-only braced receiving signatures |
 | Expression-only `\|names\| => expression` closures | Contextual `{names: statements}` with full ordinary bodies and explicit results |
-| Colon/semicolon scopes or executable braces without a head/body colon | Braced executable heads with mandatory colons, plus plain `{: ...}` scopes |
+| Colon/semicolon callable bodies or callable implementations without a head/body colon | Braced callable heads with a mandatory implementation colon |
+| All-braced control heads such as `if {condition: ... }` or `loop {source: ... }` | External control headers followed by body braces, with no opening colon |
+| Colon-prefixed plain scopes or named-region brace syntax | Plain `{ ... }` scopes and `$region name` on an eligible following statement |
 | Positional, all-fields, declaration-order payload captures | Named selective pipe captures |
 | Choice payloads are always immutable | Ordinary shared/mutable projection access |
 | Any guarded variant match requires `else` | Coverage counts unguarded arms only |

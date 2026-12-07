@@ -22,7 +22,7 @@ Before activation, require:
 - One final compiler-owned `$export` directive syntax for ordinary module and support-package surfaces, including validated re-exports and exported type/effect/lifetime contracts.
 - Stable module root, support-package, canonical identity, collision and private/public binding rules.
 - Stable compiler module service, canonical/test tooling source lanes, callable validation roots and backend-neutral link facts.
-- The coordinated braced callable grammar, ordinary body semantics and hard category naming. Test entry selection consumes that grammar without adding a test-specific signature parser.
+- The coordinated braced callable grammar, external control headers, plain `{ ... }` scopes and hard category naming. Test entry selection consumes ordinary retained signatures without adding a test-specific parser.
 - A supported execution host and target contract for the first `moth test` slice. Other builders/targets may report unsupported capability rather than silently changing the code under test.
 - The current `assert` intrinsic and recoverable `Error!` contracts, retained source spans and structured runtime assertion identity.
 - Separation from the compiler repository's existing plural `moth tests` integration-fixture command. That internal harness is not the new user-authored test runner.
@@ -65,7 +65,8 @@ The planned annotation uses the ordinary named-function form:
 
 ```moth
 $test
-checks_truth {:
+checks_truth {
+:
     assert(true)
 }
 ```

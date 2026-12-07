@@ -34,7 +34,7 @@ It must not mean:
 
 The name and syntax remain open.
 
-The accepted plain `{: ... }` scope supplies ordinary lexical visibility and
+The accepted plain `{ ... }` scope supplies ordinary lexical visibility and
 control targets only. It grants no deeper proof budget and does not activate
 this proposal. The coordinated syntax cutover's removal of the bare `checked`
 reservation leaves the proposed `$checked` directive's design gates intact.

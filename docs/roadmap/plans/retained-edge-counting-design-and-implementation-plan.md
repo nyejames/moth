@@ -240,12 +240,12 @@ Consider one heavy allocation stored under a runtime-dependent number of keys.
 ```moth
 blob = load_blob()!
 
-loop {aliases |name|:
+loop aliases |name| {
     ~index.set(name, blob)!
 }
 
-loop {eviction_keys |key|:
-    ~index.remove(key) catch {:
+loop eviction_keys |key| {
+    ~index.remove(key) catch {
     }
 }
 ```
@@ -272,7 +272,7 @@ Loops and recursion are common producers of runtime-many retention, but they are
 This loop needs no REC:
 
 ```moth
-loop {items |item|:
+loop items |item| {
     use(item)
 }
 ```
@@ -282,7 +282,9 @@ Its aliases are temporary and statically bounded.
 Repeated events can create REC pressure without a visible loop:
 
 ```moth
-add_alias {index ~[String = Blob], key String, blob Blob -> Error!:
+add_alias {
+    index ~[String = Blob], key String, blob Blob -> Error!
+:
     ~index.set(key, blob)!
 }
 ```
@@ -540,7 +542,9 @@ Removal drops the stored key obligation and reclassifies the stored value obliga
 A user method gets a strong summary by composing builtin effects.
 
 ```moth
-clear {this ~UserIndex:
+clear {
+    this ~UserIndex
+:
     ~this.values.clear()
     ~this.count = 0
 }
@@ -1132,6 +1136,14 @@ destroy region R:
 A `clear()` frontier may therefore bulk-release one local region while still decrementing external REC targets retained by that collection.
 
 ## Declared regions
+
+The memory-owned declared-region metadata identifies each directly owned body
+of a `$region name` target. Each selected body has a distinct static identity,
+and each entered loop iteration has a fresh activation. REC consumes that
+validated ownership and exit metadata. It does not parse the annotation or
+derive a region from braces. The
+[declared-region reference](../../developer-docs/memory-management/declared-regions/declared-regions.mtf)
+owns attachment, placement and lifetime semantics.
 
 Declared regions have hard semantics.
 

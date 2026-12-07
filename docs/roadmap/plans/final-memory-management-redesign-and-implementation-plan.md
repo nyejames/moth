@@ -257,11 +257,15 @@ The tags belong to an allocation-family handle. A projection must retain or reco
 
 ### 2.9 Declared regions and cycles
 
-Runtime statement `{name: ... }` declares a named region, with explicit
-`into name` placement. Plain `{: ... }` scopes control lexical visibility and
-preserve enclosing control targets. They create no declared lifetime owner,
-bulk cleanup or task join. Inferred storage can outlive a local binding when
-ordinary proof permits it. Both forms retain source-scope endpoint release.
+`$region name` labels each directly owned body of a standalone runtime plain
+scope, loop or statement conditional/match, including readiness selection.
+Each body has a distinct static declared-region identity, entered only when
+selected and activated afresh on each loop iteration. Headers run before
+entry and explicit `into name` supplies membership. Plain `{ ... }` scopes
+control lexical visibility and preserve enclosing control targets without a
+declared lifetime owner, bulk cleanup or task join. Inferred storage can
+outlive a local binding when ordinary proof permits it. Both forms retain
+source-scope endpoint release.
 The [declared-region reference](../../developer-docs/memory-management/declared-regions/declared-regions.mtf)
 owns placement and lifetime semantics.
 
@@ -994,48 +998,46 @@ A safe topology can still retain too much memory. This phase creates precise com
 
 Declared regions are the explicit source escape hatch for deliberate shared lifetimes and cycles.
 
+Consume the syntax coordinator's Phase 4F binder, attachment and retained-body
+handoff. Its acceptance corpus owns exact grammar, invalid operands, direct
+target selection and source-role rejection. The
+[directive reference](../../docs/directives/directives.mtf) and
+[declared-region reference](../../developer-docs/memory-management/declared-regions/declared-regions.mtf)
+own those contracts. This phase supplies memory semantics when the production
+borrow, provenance and topology prerequisites are ready.
+
 ### Tasks
 
-- [ ] Consume the delivered shared brace-head parser for runtime `{name: ... }` regions and replace the deferred-feature diagnostic when the semantic capability is ready. Plain `{: ... }` scopes already use the ordinary lexical-scope owner and acquire no region identity from this phase.
-- [ ] Enforce `snake_case` region names, reject `{_: ... }` and `into _` and validate collisions against visible names and active declared regions.
+- [ ] Consume the validated `$region name` attachment and existing directly owned body scopes delivered through the source-directive and AST body owners. Replace the deferred-feature diagnostic only when this semantic capability is ready. Reuse the delivered `SourceDirectiveKind`, `SourceModifierOperand`, `SourceDirectiveOperand` and `parse_statement_source_directive_run` extensions, without another parser, brace-head recogniser, inherited constraint flag or synthetic wrapper scope. The coordinator removes the old identifier-colon declared-region classifier during cutover.
+- [ ] Give each directly owned body a distinct static declared-region identity. Enter only the selected body after its condition, source, subject, pattern/guard or offer preparation and selection/commit work. Create a fresh dynamic activation on each entered loop iteration, with no activation when no body is entered. Nested bodies acquire no region implicitly.
+- [ ] Check each label in its body's binding environment, including header captures. Permit the same spelling in separate alternatives or siblings where it is no longer visible. Reject visible-name and active-region collisions. Header values and captures keep their ordinary ownership and backing lifetimes, and cannot use the new label before body entry.
 - [ ] Implement declaration-site `into region_name` placement.
-- [ ] Enforce current and ancestor placement only.
-- [ ] Enforce destination-scope visibility and collision rules.
-- [ ] Reject ancestor placement across conditional, repeated or callable boundaries under the accepted V1 rule, including a closure body or a statically true conditional.
-- [ ] Require fresh result roots, independent graphs or legal same declared region transfer.
+- [ ] Permit placement into the current body region, including a selected branch or loop iteration. Permit ancestor placement through straight-line nested declared regions and plain scopes. Reject it when a conditional, repeated or callable boundary lies strictly between the declaration and destination body, including a closure or statically true conditional. Keep destination-scope visibility, collision and definite-initialisation checks. Ordinary declarations remain local and gain no region membership implicitly.
+- [ ] Require a fresh result root with legal retained edges or an independent graph for declaration-site placement. Preserve the separate same-region reassignment rules without transferring individual cleanup responsibility.
 - [ ] Keep declared-region identity outside `TypeId`, signatures and generics.
-- [ ] Add HIR declared-region identity, placement and exit metadata.
-- [ ] Record every fallthrough, return, error, break and recovery exit.
-- [ ] Reject declared regions in constants, config, fields, signatures and exports.
-- [ ] Warn when no direct or straight-line nested placement targets a declared region.
-- [ ] Allow ancestor placement through straight-line nested declared regions and plain scopes. Explicit `into` keeps destination-scope visibility, collision and definite-initialisation checks. Ordinary declarations remain local to their lexical scope.
-- [ ] Preserve invocation-owned child tasks across plain scopes and regions. Neither form joins children. Apply ordinary endpoint release and region cleanup without invalidating live child obligations.
+- [ ] Carry declared identity, placement, activation and exit facts through the existing AST/HIR body and metadata owners. Record fallthrough, `continue`, `break`, `return`, `return!`, recovery, recoverable failure and cancellation exits. A loop activation ends before its next step or header evaluation.
+- [ ] Preserve the coordinator's direct-target and runtime-only restrictions, including rejection in const bodies even when statically unselected. Functions, closures, catches, value-producing controls, individual arms and templates are not direct targets. An annotated plain scope inside an eligible runtime body preserves its existing control targets. Facades reject top-level runtime work while ordinary runtime functions declared there remain valid hosts for such scopes.
+- [ ] Emit one unused-region warning at the directive only when none of its bodies contains a valid authored placement targeting it, including permitted straight-line nested placement. Invalid placements do not count, and a storage-free alternative produces no separate warning. Use authored placement facts without a reachability pass.
+- [ ] Preserve invocation-owned child tasks across plain scopes and regions. Neither form joins children. Apply ordinary endpoint release and region cleanup. A child that could retain storage beyond the region exit fails lifetime proof rather than widening the region or adding a join. Fatal traps retain the existing instance-invalidation contract without a source-unwinding guarantee.
 - [ ] Keep source-created cycles invalid until all members are placed into one declared region.
 
-HIR declared-region metadata has this conceptual shape. Declared-region identity must not enter `TypeId`.
-
-```rust
-pub struct HirDeclaredRegion {
-    pub id: DeclaredRegionId,
-    pub name: StringId,
-    pub owner_region: RegionId,
-    pub parent_region: Option<DeclaredRegionId>,
-    pub source_location: SourceLocation,
-}
-
-pub struct HirPlacement {
-    pub region: DeclaredRegionId,
-    pub source_location: SourceLocation,
-}
-```
+Keep lexical scope identity, static declared-region identity and dynamic
+activation distinct. Existing lexical capture scopes may include guard work,
+but declared activation starts only after successful selection. Extend the
+existing body metadata with the owning lexical scope, declared parent, binder
+and placement source sites and explicit activation/exit facts as needed.
+There is no new IR family, source type or second scope tree. Memory analysis
+consumes these facts rather than reconstructing regions from source or CFG
+shape.
 
 Conditional production uses one declaration in the destination scope whose initializer is a
 value-producing `if`, match or `catch`. Loop production mutates a destination-owned aggregate
 rather than repeatedly declaring an ancestor-owned name.
 
 ```moth
-{request:
-    {:
+$region request
+{
+    {
         label String into request = [: retained in request]
     }
     io.line(label)
@@ -1055,14 +1057,19 @@ stable codes and structured reason payloads through the `Diagnosed` lane.
 Missing or inconsistent compiler-owned metadata uses typed `InfrastructureFailure`.
 Only proven-impossible compiler states use `compiler_bug!`.
 
-- [ ] invalid declared region name or position
+- [ ] Consume the coordinator's binder, attachment and source-role acceptance corpus without duplicating its grammar tests.
+- [ ] distinct identities for alternatives, fresh loop activations and no activation on zero iterations or unselected bodies
+- [ ] header/guard/offer work before region entry, with ordinary subject and capture backing lifetimes preserved
+- [ ] body-local collision checks including captures, permitted alternative label reuse and rejected visible nested collisions
 - [ ] non-fresh placement
 - [ ] alias result placement
 - [ ] return or projection escape
 - [ ] store escape
 - [ ] nested escape
 - [ ] straight-line plain-scope placement with destination visibility
-- [ ] conditional, repeated and closure-crossing ancestor placement rejection
+- [ ] current-body placement accepted in annotated branches and loop bodies, paired with conditional, repeated and closure-crossing ancestor placement rejection
+- [ ] inner annotated plain scopes preserve `then`, return and loop targets where direct attachment is excluded
+- [ ] exactly one warning for an annotation with no valid authored placement, none when any body has one, including a statically unselected body and a permitted nested placement
 - [ ] cross-region cycle
 - [ ] live alias at exit
 - [ ] captured or builder-owned value escaping its declared region
@@ -1086,6 +1093,7 @@ There is no backend-specific escape from semantic lifetime diagnostics.
 - [ ] No source lifetime parameter is introduced.
 - [ ] No hidden widening of declared regions exists.
 - [ ] Every listed declared-region diagnostic has coverage and a stable code.
+- [ ] Acceptance uses observable output, typed diagnostics and owned metadata assertions. Distinguish lexical capture scope from region activation rather than asserting incidental IDs or lowering order.
 - [ ] Run `just validate`.
 
 ---
@@ -1106,6 +1114,7 @@ The declared region implementation must realize the hard count-free contract wit
 - [ ] Mark declared-region-owned families as count-free and individually non-releasable.
 - [ ] Ignore early-drop optimization for declared-region-owned storage.
 - [ ] Generate one bulk cleanup plan per declared-region exit.
+- [ ] Close each entered activation exactly once on fallthrough, `continue`, `break`, return, recovery, recoverable failure and cancellation. Complete loop-body cleanup before advancing or evaluating the next header. Keep header and capture storage alive for every legal retained edge until the body region exits.
 - [ ] Lower declared regions to no-op physical grouping on JS while preserving legality.
 - [ ] Add full-control arena, segmented arena or grouped-allocation lowering.
 - [ ] Preserve explicit cleanup for outgoing edges to externally owned REC families as defined by the companion plan.
@@ -1117,6 +1126,7 @@ The declared region implementation must realize the hard count-free contract wit
 - [ ] Implicit cycles remain diagnostics.
 - [ ] No declared-region-owned allocation carries individual cleanup responsibility.
 - [ ] Declared-region exit covers every CFG exit.
+- [ ] Cleanup evidence covers selected and unselected alternatives, zero and repeated loop iterations and every normal, early, error and cancellation exit. Outgoing REC obligations release before bulk reclamation, without adding task joins or promising fatal-trap unwinding.
 - [ ] Run `just validate`.
 
 ---
