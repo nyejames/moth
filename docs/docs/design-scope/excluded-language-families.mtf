@@ -154,10 +154,12 @@ outside scope.
 
 ### Control-flow labels and anonymous regions
 
-Plain lexical scopes use `{: ...}`. Named declared regions use `{name: ...}`
-with explicit `into name` placement. A plain scope creates no declared region,
+Plain lexical scopes use `{ ... }`, including empty `{}`. `$region name`
+gives each directly owned body of an eligible runtime statement a named
+declared region, with explicit `into name` placement. The label names a
+lifetime, not a control-flow target. A plain scope creates no declared region,
 bulk allocation lifetime or task join. Anonymous declared regions and
-`into _` remain outside scope. Bare `{}` has neither meaning.
+`into _` remain outside scope.
 
 Arbitrary statement labels, labelled `break`, labelled `continue` and `goto`
 remain outside scope. Unlabelled loop exits stay structural and target the

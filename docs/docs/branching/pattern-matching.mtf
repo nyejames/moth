@@ -1,7 +1,7 @@
 A full match checks one value against a sequence of patterns.
 
 [codeblock, $code "moth":
-    if {score:
+    if score {
         case < 0:
             io.line("invalid")
         case 0:
@@ -15,10 +15,10 @@ A full match checks one value against a sequence of patterns.
 
 ### Match shape
 
-- Write `if {subject:` and begin the first `case` on the next logical line. The first significant body token `case` selects full matching before any Bool requirement is applied to the subject. A binary conditional instead begins with ordinary statements after the head colon.
+- Write `if subject {` and begin the first `case` on the next logical line. The first significant body token `case` selects full matching before any Bool requirement is applied to the subject. A binary conditional instead begins with ordinary statements after the opening brace.
 - The match evaluates its subject once and checks arms in source order.
 - A full match has at least one pattern arm. Each pattern arm begins a logical line with the reserved keyword `case`. An optional `if` guard follows the pattern and must evaluate to Bool.
-- A colon ends the header. Each case has a body, which starts on that line or continues on later lines. A final statement `else:` may be empty.
+- A colon ends each arm header. Each case has a body, which starts on that line or continues on later lines. A final statement `else:` may be empty.
 - The next arm at the same match depth or the closing brace ends the body. Captures belong to that arm's guard and body.
 - The first matching arm with a true or omitted guard runs. A selected arm never falls through to its neighbour.
 - Case and fallback headers are canonically indented one level inside the match, with their statements one further level. Indentation is not grammar. Commas never separate arms.
@@ -34,7 +34,7 @@ arm. Without a guard, the successful pattern activates the requested access
 before the body runs.
 
 [codeblock, $code "moth":
-    if {connection:
+    if connection {
         case Connected |~session_id| if should_refresh(~connection.retries):
             ~session_id = 42
         case Connected:
@@ -72,7 +72,7 @@ Full multiarm matches remain ordinary code. See @#patterns-and-exhaustiveness
 `else:` handles any remaining values without another pattern.
 
 [codeblock, $code "moth":
-    if {value:
+    if value {
         case 0:
             io.line("zero")
         else:
@@ -89,7 +89,7 @@ case.
 A match can produce values with `then` at a closed receiving site.
 
 [codeblock, $code "moth":
-    label = if {status:
+    label = if status {
         case Ready:
             then "ready"
         case Waiting:
@@ -115,7 +115,7 @@ block form uses `else:` inside the same brace pair.
 [codeblock, $code "moth":
     label = if maybe_name is |name| then name else "guest"
 
-    block_label = if {maybe_name is |name|:
+    block_label = if maybe_name is |name| {
         then name
     else:
         then "guest"
@@ -123,7 +123,7 @@ block form uses `else:` inside the same brace pair.
 
     score = if status is Ready then 1 else 0
 
-    block_score = if {status is Ready:
+    block_score = if status is Ready {
         then 1
     else:
         then 0
@@ -132,10 +132,10 @@ block form uses `else:` inside the same brace pair.
 
 ### Subjectless ordered predicates
 
-An empty `if` head selects among independent conditions:
+An `if` without a subject selects among independent conditions:
 
 [codeblock, $code "moth":
-    action = if {:
+    action = if {
         case health <= 0:
             then "retreat"
 
@@ -169,4 +169,4 @@ is invalid. See @../async (Channels and readiness).
 A receive inside an ordinary condition, such as
 `case (<< reader) is |message|:`, is an ordinary potentially waiting receive.
 It does not become a readiness offer because the expression mentions a
-channel. Subjectless `if {: statements }` without any case is invalid.
+channel. Subjectless `if { statements }` without any case is invalid.

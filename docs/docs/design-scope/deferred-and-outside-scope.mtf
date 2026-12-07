@@ -14,8 +14,8 @@ deferred-feature diagnostic. A roadmap plan owns sequencing, not semantics.
 
 - @../custom-types (Custom Types), including common fields, variants, declared anonymous children and unified compile-time/runtime values
 - @../closures/ (constrained closures) with complete callable bodies at callback parameters and declared Custom Type fields
-- the final brace head/body grammar, hard category-based naming and plain lexical scopes `{: ...}`
-- declared regions (`{name: ...}` / `into name`)
+- braced callable heads/bodies, external control headers, hard category-based naming and plain lexical scopes `{ ... }`
+- declared regions (`$region name` / `into name`) on standalone runtime scopes, loops and statement conditionals/matches, with a fresh region per entered body or loop iteration
 - mandatory lifetime-region and escape validation
 - nested patterns and recursive Custom Types as separate later work, outside Custom Types V1
 - generic external package functions and types

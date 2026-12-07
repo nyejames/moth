@@ -22,7 +22,7 @@ common-field patterns:
 ### Block form
 
 [codeblock, $code "moth":
-    label = if {ready:
+    label = if ready {
         then "ready"
     else:
         then "waiting"
@@ -31,8 +31,8 @@ common-field patterns:
 
 `then` sends one or more values from the active branch to the receiver.
 
-A single brace pair encloses the head and both branches. The line-initial
-`else:` starts the second branch. See
+A single brace pair follows the condition and encloses both branches. The
+line-initial `else:` starts the second branch. See
 @../language-overview/#blocks-and-statements (Blocks and statements).
 
 The block form with `then` is supported at the same closed receiving sites as the inline form: declarations, assignments, multi-bind and returns.
@@ -42,13 +42,13 @@ The block form with `then` is supported at the same closed receiving sites as th
 The block form supports the same option and Custom Type patterns:
 
 [codeblock, $code "moth":
-    label = if {maybe_name is |name|:
+    label = if maybe_name is |name| {
         then name
     else:
         then "guest"
     }
 
-    score = if {status is Ready:
+    score = if status is Ready {
         then 1
     else:
         then 0
@@ -70,7 +70,7 @@ Value-producing control flow is accepted only at these closed receiving sites:
 
 An assignment receiving a branch result prefixes its existing target with `~`.
 In a multi-bind, prefix each existing target and leave each new binding
-unmarked, as in `~count, message = if {ready: ... }`. The results are read before
+unmarked, as in `~count, message = if ready { ... }`. The results are read before
 existing targets are written. See @../functions/#returns-and-multiple-values
 (Returns and multiple values) for the receiving rules.
 
@@ -103,11 +103,13 @@ A standalone Never call may complete a block-form branch because that branch
 diverges rather than producing a value:
 
 [codeblock, $code "moth":
-    fatal {message String -> !:
+    fatal {
+        message String -> !
+    :
         assert(false, message)
     }
 
-    name = if {ready:
+    name = if ready {
         then "Priya"
     else:
         fatal("name unavailable")
@@ -130,7 +132,7 @@ An all-diverging producer keeps the existing no-producing-path diagnostic.
 Both branches must satisfy normal completeness, receiving arity and type rules first. A known Bool then selects one validated branch, so no runtime branch or hidden merge value is needed. Runtime conditions retain the existing value-producing behavior.
 
 [codeblock, $code "moth":
-    label = if {enabled:
+    label = if enabled {
         then "on"
     else:
         then "off"
@@ -150,7 +152,7 @@ each producing branch:
 [codeblock, $code "moth":
     size ~= (width = 1280, height = 720)
 
-    ~size = if {wide:
+    ~size = if wide {
         then (width = 1920, height = 1080)
     else:
         then (width = 1280, height = 720)

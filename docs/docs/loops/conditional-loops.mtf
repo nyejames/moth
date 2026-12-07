@@ -7,7 +7,7 @@ its body while that condition remains `true`.
 [codeblock, $code "moth":
     count ~= 0
 
-    loop {count < 3:
+    loop count < 3 {
         io.line([: [count]])
         ~count += 1
     }
@@ -15,7 +15,7 @@ its body while that condition remains `true`.
 
 ### Conditional loop contract
 
-- Write `loop {condition: ... }`. A pair of braces encloses the statements in each iteration. See @../language-overview/#blocks-and-statements (Blocks and statements).
+- Write `loop condition { ... }`. A pair of braces encloses the statements in each iteration. See @../language-overview/#blocks-and-statements (Blocks and statements).
 - The condition must resolve to `Bool`.
 - The condition is checked before the first iteration, so the body may run zero times.
 - It is checked again after each completed iteration.
@@ -24,16 +24,16 @@ its body while that condition remains `true`.
 - `break` exits the nearest active loop.
 - `continue` skips the rest of the current body and starts the next condition check.
 
-### Empty statement head
+### Unconditional statement loop
 
-`loop {: ... }` is the empty-head spelling of `loop {true: ... }`:
+`loop { ... }` omits the condition and means `loop true { ... }`:
 
 [codeblock, $code "moth":
     count ~= 0
 
-    loop {:
+    loop {
         ~count += 1
-        if {count is 3:
+        if count is 3 {
             break
         }
     }
@@ -42,7 +42,7 @@ its body while that condition remains `true`.
 It has the same body scope, exits and scheduling behaviour as the explicit
 true condition. It adds no implicit task yield. Only an entirely empty head
 gets this meaning. Missing sources, incomplete ranges and capture-only heads
-remain invalid. `loop {}` is invalid because the body colon is required.
+remain invalid. `loop {}` is a valid empty-body infinite loop.
 
 Required const execution uses its ordinary work and memory limits, including
 for an empty-body spin. A terminating const loop may use `break`. This does
@@ -53,7 +53,7 @@ in @../constants/#const-templates (Const templates).
 ### Repeated pattern predicates
 
 [codeblock, $code "moth":
-    loop {~scanner.next_token() is |token|:
+    loop ~scanner.next_token() is |token| {
         inspect(token)
     }
 ]
@@ -67,7 +67,7 @@ channel can use the same header to drain a reader. See @../async
 A Custom Type predicate uses the same execution model:
 
 [codeblock, $code "moth":
-    loop {next_event() is Message |text|:
+    loop next_event() is Message |text| {
         io.line(text)
     }
 ]
@@ -122,3 +122,9 @@ collection loop.
 
 The body is a child scope. Names declared inside it are not visible after the
 loop.
+
+A `$region name` annotation gives each entered iteration its own declared
+region. The source, condition or pattern attempt executes before that region
+begins. Region cleanup precedes the next step or condition check, including
+after `continue`. Header values retain their ordinary ownership. See
+@../memory/#declared-regions (Declared regions) for placement and escape rules.

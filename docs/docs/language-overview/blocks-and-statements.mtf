@@ -1,13 +1,17 @@
-Braces enclose callable signatures and executable scopes. A colon separates a
-head from its body. The surrounding construct determines the head's meaning
-and the scope's control-flow targets. Statements run in source order until
-control flow exits or redirects execution.
+Braces enclose executable scopes, callable signatures and trait requirements.
+Control-flow headers precede their bodies. A callable places its signature
+inside the braces and separates it from the implementation with a colon.
+Plain scopes contain statements directly. The surrounding construct determines
+the scope's control-flow targets. Statements run in source order until control
+flow exits or redirects execution.
 
 [codeblock, $code "moth":
     Status = (: Ready, Busy )
 
-    report {status Status:
-        if {status:
+    report {
+        status Status
+    :
+        if status {
             case Ready:
                 io.line("ready")
 
@@ -24,10 +28,18 @@ and @../traits (Traits).
 
 ### Block layout
 
-The opening brace stays on the same logical line as its introducer. Newlines
-within a head are whitespace and do not replace the commas separating its
-members. Its colon may occupy a separate line. Every executable body requires
-the colon, even when the head or body is empty.
+A callable or control's opening brace stays on its introducer's logical line.
+An external control header follows ordinary expression-continuation rules.
+Its opening body brace ends the header at that construct's own nesting depth.
+Braces inside a nested call, constructor, collection or template belong to that
+nested construct.
+
+Callable, callback and trait heads treat newlines as whitespace and use commas
+between members. A callable's colon may occupy its own line and is required
+even when its head or body is empty. Prefer placing callable head content on a
+new line after the opening brace, including short named functions. Small
+head-only callback signatures may remain inline. Control bodies and plain
+scopes have no opening head/body colon.
 
 Newlines separate ordinary statements. A body can be empty or contain a
 single statement inline. Nested blocks and their closing braces may share a
@@ -37,20 +49,41 @@ logical line. Formatting multiline blocks with a separate aligned closer is a
 convention rather than a grammar requirement.
 
 [codeblock, $code "moth":
-    tick {:}
-    run {: if {ready: update()} }
+    run {
+    :
+        if ready { update() }
+    }
 ]
 
 Each example has its own required declarations or receiving context.
 
+A contextual closure passed inside a control header's call retains its own
+braces and colon:
+
+[codeblock, $code "moth":
+    if accepts(
+        value,
+        {candidate:
+            return check(candidate)
+        },
+    ) {
+        publish()
+    }
+]
+
+Here `accepts` declares a callback parameter. The body brace follows the call's
+closing parenthesis. Contextual closure admission and the existing expression
+rules determine which operands are valid. Braces alone never create a general
+block expression.
+
 ### Branch scopes
 
-A binary `if {condition: ... }` encloses both branches in one brace pair. Its
+A binary `if condition { ... }` encloses both branches in one brace pair. Its
 optional line-initial `else:` ends the first branch's scope and starts the
 second. Each branch's declarations stay local to that branch. A nested
 conditional closes before the enclosing one resumes.
 
-A full match uses `if {subject:` followed on the next logical line by a
+A full match uses `if subject {` followed on the next logical line by a
 `case`. Each case header starts a logical line and ends with a colon. Its
 nonempty body continues until the next arm at that match depth or the closing
 brace. A final statement `else:` may be empty. Captures belong to their arm's
@@ -58,7 +91,7 @@ guard and body. Case and fallback headers are canonically indented one level,
 with body statements another level. Binary `else:` aligns with its `if`.
 Indentation does not determine parsing.
 
-A subjectless `if {: ... }` requires at least one case and uses either ordered
+A subjectless `if { ... }` requires at least one case and uses either ordered
 ordinary predicates or channel-readiness offers throughout. The first form
 requires a final fallback. Readiness has its own fair selection and optional
 fallback contract. See @../branching/#pattern-matching (Pattern matching) and
@@ -71,8 +104,10 @@ or scope. Commas do not separate statements or match arms.
 ### Producing a result
 
 [codeblock, $code "moth":
-    caption {ready Bool -> String:
-        label = if {ready:
+    caption {
+        ready Bool -> String
+    :
+        label = if ready {
             then "Ready"
         else:
             then "Waiting"
@@ -88,10 +123,10 @@ result. Value-producing controls retain their closed receiving sites in
 
 ### Plain scopes
 
-In statement context, `{: ... }` creates a plain lexical scope:
+In statement context, `{ ... }` creates a plain lexical scope:
 
 [codeblock, $code "moth":
-    {:
+    {
         temporary = calculate()
         inspect(temporary)
     }
@@ -102,7 +137,9 @@ preserves the surrounding callable, loop and value-production targets for
 `return`, `break`, `continue` and `then`. A closure creates its own callable
 boundary instead. Plain scopes are statement forms, including inside eligible
 const bodies. They are not values and do not enable nested named definitions
-or runtime work in configuration files. Bare `{}` is not a plain scope.
+or runtime work in configuration files. `{}` is an empty plain scope. A
+contextual closure still requires its head/body colon and a receiving callback
+signature.
 
 A plain scope creates no declared lifetime region, bulk-allocation domain or
 child-task join. Inferred storage may outlive a local binding when ordinary
@@ -112,11 +149,16 @@ declared region. See @../memory/#declared-regions (Declared regions).
 
 ### Named regions and construction
 
-In runtime statement context, `{scratch: ... }` declares a named lifetime
-region. Explicit `into scratch` places eligible storage in it. An empty head
-always means a plain scope in this context, not an anonymous region. There is
-no `into _` or labelled control flow.
+In runtime statement context, `$region scratch` annotates a following plain
+scope, loop or statement conditional/match. Each directly owned executable
+body gets a declared region, with a fresh activation per loop iteration.
+Explicit `into scratch` places eligible storage in that body's region. The
+directive does not label control-flow exits or place ordinary declarations
+implicitly. There is no anonymous declared region or `into _`. See
+@../memory/#declared-regions (Declared regions) for targets, lifetime boundaries
+and placement.
 
-Square brackets construct values. In a template, a colon separates the head
-from the body. Braces, semicolons and arm-like words in template text, quoted
-strings or embedded languages remain literal content.
+Square brackets appear in collection and map types and construct String,
+sequence or map values. In a template, a colon separates the head from the
+body. Braces, semicolons and arm-like words in template text, quoted strings or
+embedded languages remain literal content.

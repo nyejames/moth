@@ -1,11 +1,14 @@
 ### Declared region syntax
 
-`{name: ... }` creates a declared hard lifetime region in runtime statement position. Values placed into a declared region belong to that declared region for their full lifetime. No declared-region-owned value, projection or alias may outlive the declared region.
+`$region name` gives an eligible runtime statement's bodies declared hard
+lifetimes. Values explicitly placed into a region belong to it for their full
+lifetime. No region-owned value, projection or alias may outlive that region.
 
 A declaration targets the declared region with the `into` keyword:
 
 [codeblock, $code "moth":
-    {request:
+    $region request
+    {
         parsed ParsedPost into request = parse_post(post)
         html String into request = render_post(parsed)
     }
@@ -15,8 +18,60 @@ A declaration targets the declared region with the `into` keyword:
     name [access/type] into region_name = expression
 ]
 
-The declared region name is the `snake_case` identifier in the brace head.
-There is no region keyword.
+The directive takes one bare `snake_case` identifier. It declares the name,
+without looking up a constant or evaluating a String. `_` cannot name a
+region. The ordinary word `region` remains an identifier.
+
+### Which bodies get a region
+
+`$region` attaches to the immediately following standalone runtime plain
+scope, loop or statement conditional/match:
+
+[table:
+    [th: [: Target] [: Region lifetime]]
+    [td: [: Plain scope] [: One activation when the scope runs]]
+    [td: [: Statement loop] [: Fresh activation for each entered iteration]]
+    [td: [: Binary statement `if`] [: The selected branch only]]
+    [td: [: Statement match or subjectless selection] [: The selected arm only]]
+]
+
+Each directly owned body gets its own region. Nested bodies do not receive
+additional regions automatically. Conditions, loop sources, pattern tests,
+guards and channel-offer preparation run before entry and cannot name the new
+region. Header values and captures keep their ordinary ownership and remain
+alive as required by any references retained in the selected body.
+
+[codeblock, $code "moth":
+    $region scratch
+    loop posts |post| {
+        html String into scratch = render_post(post)
+        use(html)
+    }
+]
+
+The iteration region closes before the loop advances or checks its next
+condition. A zero-iteration loop enters no region. To retain storage across
+the entire loop, annotate a plain scope containing that loop instead.
+
+The directive follows the ordinary @../directives (attachment rules). It
+cannot attach directly to `case`, `else`, functions, closures, catches or
+value-producing controls, and never searches inside an initializer for a
+body. Those runtime bodies can contain an annotated plain scope:
+
+[codeblock, $code "moth":
+    amount I32 = cast text catch |err| {
+        $region scratch
+        {
+            message String into scratch = [: Invalid input: [err.message]]
+            io.warn(message)
+            then 0
+        }
+    }
+]
+
+The inner scope preserves the handler's `then` target. Declared regions remain
+runtime-only. They are invalid in constants, const bodies, configuration,
+types, traits, signatures and templates.
 
 ### Bulk cleanup and cycles
 
@@ -26,43 +81,49 @@ Count-free is a property of what the declared region owns, not of every referenc
 
 The rule that direct source-created cycles require one declared region follows from that bulk lifetime. A declared region provides the only source mechanism for constructing a direct reference cycle. Every member of the cycle must belong to the same declared region. Inferred regions never become cyclic, and a copied cyclic graph must enter one declared region as a whole.
 
-### Declared region header and placement rules
+### Names, membership and exits
 
-- `{name: ... }` is valid only in runtime executable bodies
-- The declared region name follows normal `snake_case` value-name policy
-- Exact `{_: ... }` is invalid and does not create an anonymous declared region
 - `into region_name` appears only on declaration receiving boundaries in V1
 - Placement may target the current declared region or a lexically enclosing ancestor declared region
 - Placement may not target a sibling, child, unrelated declared region or builder lifecycle root by spelling its name
 - Declared regions cannot be passed, returned, stored, imported, exported, compared or used as values
 - Declared-region identity is not a type, field, parameter, generic argument, trait, allocator object or lifetime annotation
 - Declared-region identity must not enter `TypeId` or a source signature
-- Declared region closure occurs on every exit: fallthrough, `return`, `return!`, `break`, recovery exit and checked-operation failure path
+- Region closure occurs on fallthrough, `continue`, `break`, return, recovery exit, recoverable failure and cooperative cancellation
 
-The declared region name is local to the current executable body scope. It cannot collide with a visible value, type, dependency binding, constant or active declared region.
+The name is local to each body and cannot collide with a visible value, type,
+dependency binding, constant or active region. This includes captures from
+the target's header. Separate alternatives may use the annotation's same name
+without sharing a lifetime. Re-entering a loop body starts a fresh lifetime,
+so storage from an earlier iteration cannot survive by reusing the label.
 
 Ordinary declarations written inside the declared region are not implicitly declared-region-owned. Only a declaration that uses `into region_name` places its result into that declared region.
 
-A declared region with no direct or nested placement targeting it produces an unused-region warning. This discourages treating declared regions as labels or general lexical blocks.
+One unused-region warning appears at the directive only if none of its bodies
+has a valid authored placement targeting it, including permitted nested
+placements. An alternative needing no storage produces no separate warning.
 
 ### Plain scopes and task lifetimes
 
-An empty head `{: ... }` in statement context creates a plain lexical scope.
+A bare `{ ... }` in statement context creates a plain lexical scope.
 It creates no declared lifetime identity, allocation domain or bulk cleanup.
 Ordinary inferred storage can outlive its local binding when lifetime proof
-permits it. Bare `{}` is invalid. See
+permits it. Empty `{}` is valid too. See
 @../language-overview/#blocks-and-statements (Blocks and statements) for
 visibility and control-flow rules.
 
-`{block: ... }` declares a region named `block`, since `block` is an ordinary
-identifier. `{_: ... }` does not declare an anonymous region, and `into _`
-is invalid. Loop control remains unlabelled.
+`$region block` declares a region named `block`, since `block` is an ordinary
+identifier. Anonymous declared regions and `into _` are invalid. Loop control
+remains unlabelled.
 
 Child tasks belong to their callable invocation. Neither a plain scope nor a
 declared region joins them. Plain scopes still release their logical endpoint
 obligations on source-scope exit. Declared regions perform their normal bulk
 cleanup, with live child obligations governed by the ordinary lifetime proof.
-See @../async (Channels and readiness).
+A child cannot extend a region to keep its storage alive. Fatal traps retain
+their execution-instance invalidation contract, without a new source-unwinding
+guarantee. See @../async (Channels and readiness) and
+@../directives/#constraints (Constraints).
 
 ### `into` declaration position
 
@@ -96,8 +157,9 @@ Placement stays attached to closed receiving boundaries.
 A declaration targeting an ancestor declared region is a narrow V1 escape mechanism, not a general definite-assignment system.
 
 - A declaration targeting an ancestor declared region is legal through straight-line nested declared regions and plain lexical scopes that execute at most once
-- It is invalid when a conditional, repeated or callable boundary lies between the declaration and the destination region, including `if` branches, match arms, `catch` branches, loops and closure bodies
-- A statically known `if {true: ... }` is still conditional syntax for this rule and does not make ancestor placement legal
+- A declaration may target its current body region, including an annotated loop body or selected branch
+- Ancestor placement is invalid when a conditional, repeated or callable boundary lies strictly between the declaration and the destination body, including intervening `if` branches, match arms, `catch` branches, loops and closure bodies
+- A statically known `if true { ... }` is still conditional syntax for this rule and does not make ancestor placement legal
 - Conditional production must use one declaration in the destination scope whose initializer is a value-producing `if`, match or `catch`
 - A statement loop can fill a collection already owned by the destination region through ordinary exclusive access
 - Name collisions and definite initialization are checked in the destination scope
@@ -106,8 +168,9 @@ A declaration targeting an ancestor declared region is a narrow V1 escape mechan
 Ordinary declarations without `into` retain normal lexical visibility.
 
 [codeblock, $code "moth":
-    {request:
-        {:
+    $region request
+    {
+        {
             label String into request = [: retained in request]
         }
 
@@ -131,10 +194,12 @@ A fresh result root may retain parameters or other pre-existing values only when
 Nested declared regions are valid.
 
 [codeblock, $code "moth":
-    {request:
+    $region request
+    {
         settings Settings into request = load_settings()
 
-        {scratch:
+        $region scratch
+        {
             parsed ParsedPost into scratch = parse_post(post)
             html String into request = render_post(parsed, settings)
         }

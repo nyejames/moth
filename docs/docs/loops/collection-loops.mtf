@@ -4,7 +4,7 @@ from the first item to the last.
 [codeblock, $code "moth":
     names [String] = ["Priya", "Rob", "Emmy"]
 
-    loop {names |name, index|:
+    loop names |name, index| {
         io.line([: [index]: [name]])
     }
 ]
@@ -12,23 +12,23 @@ from the first item to the last.
 ### Forms of collection loops
 
 [codeblock, $code "moth":
-    loop {items:
+    loop items {
         ~count += 1
     }
 
-    loop {items |item|:
+    loop items |item| {
         inspect(item)
     }
 
-    loop {items by step:
+    loop items by step {
         ~count += 1
     }
 
-    loop {items by step |item|:
+    loop items by step |item| {
         inspect(item)
     }
 
-    loop {items by step |item, index|:
+    loop items by step |item, index| {
         inspect(item)
     }
 ]
@@ -74,11 +74,11 @@ the empty-source check.
 [codeblock, $code "moth":
     stride_items = [10, 20, 30, 40, 50]
 
-    loop {stride_items by 2 |item, index|:
+    loop stride_items by 2 |item, index| {
         io.line([: [index]: [item]])
     }
 
-    loop {stride_items by -2 |item, index|:
+    loop stride_items by -2 |item, index| {
         io.line([: [index]: [item]])
     }
 ]
@@ -92,7 +92,9 @@ index `0`.
 A statement loop executes the statements inside braces. To collect output, place the loop in a bracket head and separate it from the body with a colon.
 
 [codeblock, $code "moth":
-    positives {items [I32] -> [I32]:
+    positives {
+        items [I32] -> [I32]
+    :
         return [loop items |item|:
             [if item > 0:[item]]
         ]

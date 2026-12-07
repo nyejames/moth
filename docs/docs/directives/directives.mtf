@@ -24,7 +24,9 @@ Source directives attach to one following construct:
     greeting #= "Hello"
 
     $doc [: Parses input text.]
-    parse_text {source String -> String:
+    parse_text {
+        source String -> String
+    :
         $todo [: Add Unicode escapes.]
         return source
     }
@@ -41,12 +43,16 @@ instead:
     root_value #= "root"
 
     $export @forms
-    button #{label String -> String:
+    button #{
+        label String -> String
+    :
         return label
     }
 
     $export @forms/validation
-    validate {value String -> String:
+    validate {
+        value String -> String
+    :
         return value
     }
 ]
@@ -104,6 +110,33 @@ constraints. They attach like other source modifiers and each owns an
 independent semantic guarantee. See @./#constraints (Constraints) for
 placement, reach, proof policy and trap behaviour.
 
+### Region directive
+
+`$region name` declares a named lifetime for each directly owned executable
+body of the following standalone runtime plain scope, loop or statement
+conditional/match. It takes exactly one bare `snake_case` identifier, not a
+constant expression. The identifier introduces the label rather than looking
+up a value. `_`, quoted strings, calls, named operands and extra operands are
+invalid. The ordinary word `region` remains an identifier.
+
+[codeblock, $code "moth":
+    $region scratch
+    loop posts |post| {
+        html String into scratch = render_post(post)
+        use(html)
+    }
+]
+
+Each entered iteration has a fresh region. A conditional or match enters only
+its selected body's region. Headers run before entry, and membership requires
+explicit `into name`. The directive cannot attach directly to a function,
+closure, catch, value-producing control, individual `case` or `else`, type, trait or
+template. It never searches inside an unsuitable target for eligible braces.
+An annotated plain scope inside a runtime body provides a local region there.
+Regions remain unavailable in const bodies, config and other non-runtime
+contexts. See @../memory/#declared-regions (Declared regions) for label scope,
+placement, cleanup and the single unused-region warning per annotation.
+
 ### Attachment and stacking
 
 A contiguous run of source directives attaches to the **immediately following**
@@ -115,7 +148,9 @@ separated by whitespace. Commas are not used:
 
 [codeblock, $code "moth":
     $doc [: Returns a greeting.] $todo [: Consider localisation.]
-    greeting {-> String:
+    greeting {
+        -> String
+    :
         return "Hello"
     }
 ]
@@ -151,11 +186,13 @@ The general directive surface is:
 ]
 
 The directive contract selects which of these forms is legal. A named operand
-has exactly one key and value, without a type annotation. Operands use the
-ordinary compile-time expression rules and may contain balanced nested
-templates. `$config` accepts no operand. `$export` accepts no operand or one
-bare `@route` path after its name. The target construct still starts on a later
-line. Parenthesized calls such as `$name(...)` are not directive syntax.
+has exactly one key and value, without a type annotation. Expression operands
+use ordinary compile-time rules and may contain balanced nested templates.
+`$config` accepts no operand. `$export` accepts no operand or one bare `@route`
+path. `$region` requires one bare identifier declaring its label. Route and
+label operands are not evaluated expressions. The target construct still
+starts on a later line. Parenthesised calls such as `$name(...)` are not
+directive syntax.
 
 A route operand names a public suffix under the declaring facade. It uses
 slash-separated path components, not a file path. A bare `@` is an empty path

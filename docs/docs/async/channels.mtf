@@ -42,7 +42,7 @@ Multiple producers and consumers may use one channel. Every message is delivered
 
 Each live sending or receiving capability contributes a logical endpoint obligation. Ordinary calls and child-task dispatch may establish scoped endpoint obligations for their receiving parameters. An invocation cannot release an obligation still needed by another invocation. An endpoint can be forwarded to a compatible parameter, including a child task. Creating, passing, explicitly releasing and automatically releasing these obligations are compiler-known operations, not general reference counting.
 
-`writer.close()` releases the writer's obligation. `reader.close()` releases the reader's obligation. Neither forcibly closes another task's endpoint. A helper that accepts a scoped writer and calls `writer.close()` releases its own parameter obligation. Its caller can still use the original writer. Using a released endpoint is an error. Automatic release follows the source scope exit, including an authored plain `{: ... }` scope. An optimiser or garbage collector cannot close an endpoint early just because the local has had its last use. Closing the last writer prevents further sends and wakes receivers. Already accepted messages remain available until drained. Closing the last reader prevents further delivery, wakes blocked senders with a recoverable error and releases undeliverable queued values.
+`writer.close()` releases the writer's obligation. `reader.close()` releases the reader's obligation. Neither forcibly closes another task's endpoint. A helper that accepts a scoped writer and calls `writer.close()` releases its own parameter obligation. Its caller can still use the original writer. Using a released endpoint is an error. Automatic release follows the source scope exit, including an authored plain `{ ... }` scope. An optimiser or garbage collector cannot close an endpoint early just because the local has had its last use. Closing the last writer prevents further sends and wakes receivers. Already accepted messages remain available until drained. Closing the last reader prevents further delivery, wakes blocked senders with a recoverable error and releases undeliverable queued values.
 
 The memory and compiler authorities must preserve this logical release behavior independently of physical representation. The endpoint obligation representation and exact parameter/local-position rules are a pre-implementation checkpoint: the conservative V1 baseline is scoped local and parameter capabilities, separate obligations on calls and dispatch, no endpoint escape through ordinary aggregates, return slots, retained callback environments or messages. Ordinary payload graphs are not granted these capabilities. The implementation plan must confirm the precise release sites and alias behavior before executable support.
 
@@ -59,7 +59,7 @@ Ordinary allocation graphs must be independently transferable. On success the se
 Failure before commitment preserves the sender's responsibility. Sending when no receiver remains is recoverable builtin failure. The ordinary implicit failure and error-boundary rules apply, extended to channel operations:
 
 [codeblock, $code "moth":
-    message >> writer catch {|err|:
+    message >> writer catch |err| {
         io.line(err.message)
         save_locally(message)
     }
@@ -78,7 +78,7 @@ Receive is a prefix value-producing operation, not a declaration operator. It re
 The ordinary binding, assignment, option inspection and postfix `?` rules apply. A receive can occur in an ordinary call argument, such as `handle(<< reader)`, or an otherwise eligible runtime template expression. In `message = << reader?`, postfix `?` applies to the received optional value, as in `(<< reader)?`. A standalone receive may discard its result. There is no second receive-binding spelling. Repeated option capture gives a natural way to drain a channel:
 
 [codeblock, $code "moth":
-    loop {<< reader is |message|:
+    loop << reader is |message| {
         process(message)
     }
 ]
@@ -89,13 +89,13 @@ A top-level optional payload needs two independently representable states of abs
 
 ### Selecting a ready operation
 
-A subjectless `if {: ... }` whose cases offer channel operations selects one
+A subjectless `if { ... }` whose cases offer channel operations selects one
 ready operation. It is a statement form. Subjectless ordinary-predicate cases
 instead use ordered first-success selection with a required fallback. The
 modes cannot mix. See @../branching/#pattern-matching (Pattern matching).
 
 [codeblock, $code "moth":
-    if {:
+    if {
         case incoming = << reader:
             handle(incoming)
         case pending >> writer:
@@ -106,7 +106,7 @@ modes cannot mix. See @../branching/#pattern-matching (Pattern matching).
 ]
 
 A readiness block requires at least one `case`. The first case begins on the
-next logical line after the empty head's colon. Each arm starts a logical line
+next logical line after the opening brace. Each arm starts a logical line
 with `case` and offers one send or receive followed by a nonempty body. A
 final fallback may have an empty body. A colon ends the operation and its
 optional Boolean guard. The body can start on that line or continue on later
@@ -117,7 +117,7 @@ another level. Commas do not separate arms.
 A winning receive binds its optional result in that arm's body. Write `case << reader:` to receive and discard it. A trailing `if` guard enables a candidate when its Bool is true. The guard reads existing bindings. The prospective receive binding first exists after its operation wins. A Boolean expression or value pattern alone cannot serve as a readiness arm.
 
 [codeblock, $code "moth":
-    if {:
+    if {
         case incoming = << reader if listening:
             handle(incoming)
         case pending >> writer:
@@ -138,17 +138,21 @@ Selection commits at most one operation. Readiness and commit form one scheduler
 ### Function-scoped concurrency
 
 [codeblock, $code "moth":
-    produce {writer ChannelWriter of String -> Error!:
+    produce {
+        writer ChannelWriter of String -> Error!
+    :
         "Priya" >> writer
         "Rob" >> writer
     }
 
-    run {-> Error!:
+    run {
+        -> Error!
+    :
         reader, writer Channel of String = Channel()
         >> produce(writer)
         writer.close()
 
-        loop {<< reader is |name|:
+        loop << reader is |name| {
             io.line(name)
         }
     }
@@ -161,6 +165,14 @@ Every function invocation owns the child tasks it starts, including tasks starte
 Plain lexical scopes and named regions do not introduce another task owner
 or join. They preserve the enclosing invocation's ownership while performing
 their ordinary source-scope releases and region cleanup where applicable.
+
+`$region name` on a readiness selection creates a region only for the winning
+arm or selected fallback. Guards, enabled-operand preparation, waiting and
+commit happen before body-region entry. A received message keeps its ordinary
+ownership rather than becoming region-owned implicitly. A loop annotation
+likewise creates a fresh region per entered iteration. Neither form permits
+children or retained values to extend a declared lifetime. See
+@../memory/#declared-regions (Declared regions).
 
 Logical endpoint release and cleanup are ordered around joining. Release the parent's no-longer-needed endpoint obligations before waiting, while preserving all resources still needed by children, pending returns and valid retained capabilities. In the example the parent closes its own writer before draining the channel. The child retains its own writer. The last sender closes the stream. The owner must not destroy storage a child can still legally observe.
 

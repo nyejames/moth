@@ -31,9 +31,9 @@ Moth is reference-semantic. Existing values use shared, read-only access by defa
 
 Garbage collection is a permitted physical representation of a topology that has already been proven legal. It is not the semantic correctness baseline. GC cannot legalise an invalid or unproven topology, and a release build on a backend that advertises full memory control must not fall back to a tracing collector.
 
-**Region** is Moth's general semantic lifetime-owner concept. An **inferred region** is chosen by the compiler. A **declared region** is a hard source-declared `{name: ... }` region whose membership is explicit through `into name`. A declared region is not necessarily a physical arena.
+**Region** is Moth's general semantic lifetime-owner concept. An **inferred region** is chosen by the compiler. A **declared region** is a hard lifetime introduced by `$region name`, with explicit membership through `into name`. The directive labels each directly owned body of a standalone runtime scope, loop or statement conditional/match. A selected body gets its own region and each loop iteration starts a fresh activation. A declared region is not necessarily a physical arena.
 
-A plain statement scope `{: ... }` controls binding visibility and preserves
+A plain statement scope `{ ... }` controls binding visibility and preserves
 enclosing control-flow targets. It creates no declared region or task join.
 Its inferred storage may outlive a local binding when ordinary proof permits
 it. Straight-line plain scopes are transparent to ancestor placement under
@@ -331,7 +331,7 @@ Local module compilation produces local lifetime constraints and exported summar
     ]
 
     [td:
-        [: `{name: ... }` / `into name`, destination scope, hard declared-region exits, nested declared regions]
+        [: `$region name` / `into name`, body activation, destination scope, hard declared-region exits, nested declared regions]
         [:
             - `docs/developer-docs/memory-management/declared-regions/overview.mtf`
             - `docs/developer-docs/memory-management/lifetime-regions-and-escape-validation/overview.mtf`

@@ -669,6 +669,13 @@ classifies the source and retains its ranges. Neither token storage nor
 diagnostic rendering reparses a member list to decide whether it is a type,
 signature or value. This adds no common token payload or layout change.
 
+External control headers and their body braces retain separate bounded ranges
+through the existing owners. Source `$region` attachment retains one bare label
+and its authored span in the directive operand data. The label is not a constant
+expression or a token-level lifetime identity. AST resolves its body-local
+declared-region identities, and diagnostics retain the annotation as their
+shared source site without duplicating the directive for every alternative.
+
 ### Source-owned token store
 
 ```rust

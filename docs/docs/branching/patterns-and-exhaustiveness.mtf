@@ -5,7 +5,7 @@ Match patterns describe the values an arm accepts.
 A literal pattern must be compatible with the scrutinee type.
 
 [codeblock, $code "moth":
-    if {value:
+    if value {
         case 1:
             io.line("one")
         case 2:
@@ -22,7 +22,7 @@ literal patterns.
 ### Custom Type variants
 
 [codeblock, $code "moth":
-    if {status:
+    if status {
         case Ready:
             io.line("ready")
         case Status::Waiting:
@@ -38,7 +38,7 @@ subject uses its contextual variant name and has no synthetic type qualifier.
 ### Named selective captures
 
 [codeblock, $code "moth":
-    if {response:
+    if response {
         case Success:
             io.line("done")
         case Err |message|:
@@ -66,7 +66,7 @@ children. A computed temporary can supply shared captures but doesn't gain
 mutation authority from being stored in a compiler-generated local.
 
 [codeblock, $code "moth":
-    if {response is Pending |~retry_count as attempts|:
+    if response is Pending |~retry_count as attempts| {
         ~attempts += 1
     }
 ]
@@ -81,11 +81,11 @@ prevent whole-value replacement. See @../custom-types/#mutable-receivers
 An unqualified capture list selects common fields from the exact Custom Type:
 
 [codeblock, $code "moth":
-    if {position is |x, y|:
+    if position is |x, y| {
         io.line([: [x], [y]])
     }
 
-    if {request is |url|:
+    if request is |url| {
         io.line(url)
     }
 ]
@@ -117,7 +117,7 @@ An option match may omit `else:` only when it has both:
 - an unguarded `|name|` present-value capture
 
 [codeblock, $code "moth":
-    if {maybe_name:
+    if maybe_name {
         case none:
             io.line("missing")
         case |name|:
@@ -148,7 +148,7 @@ pattern position is treated as an unknown or invalid variant. A bare name in
 other full-match pattern positions is invalid syntax.
 
 [codeblock, $code "moth":
-    if {value:
+    if value {
         case 0:
             io.line("zero")
         else:

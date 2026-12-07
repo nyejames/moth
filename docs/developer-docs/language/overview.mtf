@@ -28,7 +28,8 @@ observable semantics for their topics.
 - `docs/docs/language-overview/strings-and-characters.mtf`
 - `docs/docs/language-overview/mon-syntax.mtf`
 
-Blocks and statements owns the shared head/body delimiters and ordinary scopes.
+Blocks and statements owns enclosing-pair roles, callable head/body separators,
+external control headers and ordinary scopes.
 Comments and naming owns hard source-category naming after structural
 classification, including `snake_case` for every ordinary value constant.
 
@@ -135,8 +136,8 @@ materialisation.
 Contributor routing for compiler and build handoffs lives in
 `docs/docs/directives/overview.mtf`. That file is not a public page import.
 The Template directives references above own template head syntax and the
-individual directives. `docs/docs/directives/directives.mtf` owns independent same-line source annotation stacking, unique directive names
-and `$doc`/`$todo` declaration or statement attachment.
+individual directives. `docs/docs/directives/directives.mtf` owns independent same-line source annotation stacking, unique directive names,
+`$doc`/`$todo` declaration or statement attachment and `$region`'s bare label operand and eligible direct targets.
 `docs/docs/directives/constraints.mtf` owns `$fast_math`, `$safe_math` and
 `$infallible` placement, meanings, proof policy, trusted external evidence and
 the trap boundary. `docs/developer-docs/numeric-backend-contract/` owns the

@@ -92,7 +92,11 @@ For valid Moth source, formatting preserves program semantics. The formatter mus
 
 Formatting must be deterministic and idempotent. After one successful run, another run with the same settings produces no further changes. Input alternatives always produce the same canonical result as typing the canonical character directly.
 
-In the accepted grammar, every executable braced body has a head/body colon. Its opening brace stays on the introducer's logical line, while the colon may occupy its own line. A binary conditional keeps line-initial `else:` inside the same brace pair, aligned with `if`. Arm headers in matches and subjectless selections start logical lines, canonically indented one level, with their statements another level. Head-only callback and trait signatures have no implementation colon. A bracket-body colon belongs to its construction. Preserve literal braces and semicolons in strings, raw bodies and embedded languages.
+Braces enclose executable scopes or signatures. Canonical formatting puts a named callable's head on a new line after the opening brace, including short declarations, with a separate implementation colon aligned with the declaration. The grammar also accepts the head and colon on the opening line. Short callback signatures may remain inline. Callable, callback and trait heads treat internal newlines as whitespace and use commas between members. A signature-only form has no implementation colon.
+
+Control headers precede their body braces and use ordinary logical-line continuation. The opening brace stays on the control header's logical line. Plain scopes contain statements directly, including an empty `{}`. A binary conditional keeps line-initial `else:` inside the same brace pair, aligned with `if`. Arm headers in matches and subjectless selections start logical lines, canonically indented one level, with their statements another level. The first case starts the next logical line after the opening brace.
+
+`$region name` follows ordinary source-directive attachment, with its target beginning on a later line. A plain-scope target therefore starts with `{` on its own line. The formatter preserves that attachment and does not move the directive onto its target's line. A bracket-body colon belongs to its construction. Preserve literal braces and semicolons in strings, raw bodies and embedded languages.
 
 These requirements constrain future style decisions without choosing a line width, indentation width, blank-line policy or comment-reflow policy now.
 
