@@ -121,7 +121,7 @@ There is no `entry_root`: the selected directory is both the build root and the 
 
 ### Bootstrap `$config` declarations
 
-`$config` takes no operand and modifies exactly one following explicitly typed top-level compile-time `#` binding. Its name is the input name, its type is the contract and its initialiser is the fallback; only a marked binding may omit an initialiser. The modifier occupies its own line, and comment-only lines may separate it from the declaration, but a blank physical line, another source item or a block boundary may not. Duplicate or dangling modifiers are errors.
+`$config` takes no operand and modifies exactly one following explicitly typed top-level compile-time `#` binding. Its name is the input name, its type is the contract and its initialiser is the fallback. Only a marked binding may omit an initialiser. It follows ordinary [source-directive attachment and stacking](docs/directives/directives.mtf), with the binding on a later line and each directive validating its own eligible target.
 
 The domain is `String`, `Bool`, `Char`, `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`, `F16`, `F32`, `F64` and one optional layer around a supported primitive. `Byte`, `Dec`, aliases, inferred types, collections and records are excluded. Runtime/mutable bindings, parameters, fields, locals and multi-bind targets are ineligible. Ordinary constants still require initialisers.
 

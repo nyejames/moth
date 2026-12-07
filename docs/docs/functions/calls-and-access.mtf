@@ -125,7 +125,7 @@ their exact field types and defaults, while an independently inferred literal
 supplies every field's value. See @../custom-types/#construction-and-fields
 (Construction and fields).
 
-Sharing notation adds no structural conversion, record spreading or tuple
+Sharing notation adds no structural conversion, field spreading or tuple
 values. Named field-only types use their named constructor. A type with variants
 requires a selected variant, even when it has only one.
 

@@ -271,7 +271,7 @@ template comment, valid only as a template-body child. Presentation roles includ
             [: Planned]
             [: Accepted contract and implementation acceptance families are documented. No new grammar or semantic execution coverage is claimed by the documentation checkpoint.]
             [: Frontend / HIR / JS / HTML / MON]
-            [$md: One nominal type model replaces separate structs, choices and const/runtime anonymous records. Pending work includes parenthesised declarations and parameters, common and payload defaults, declaration-owned anonymous children, contextual literals, whole-value constant materialisation, exported hidden identities, selective mutable captures, guard access and shared equality/copy rules. The standalone codec consumes prepared common/payload schemas. See @../custom-types (Custom Types) and @../constants/#constant-custom-values (Constant Custom Type values).]
+            [$md: One nominal type model replaces separate structs, choices and const/runtime anonymous records. Pending work includes parenthesised Custom Type declarations and braced callable heads, common and payload defaults, declaration-owned anonymous children, contextual literals, whole-value constant materialisation, exported hidden identities, selective mutable captures, guard access and shared equality/copy rules. The standalone codec consumes prepared common/payload schemas. See @../custom-types (Custom Types) and @../constants/#constant-custom-values (Constant Custom Type values).]
         ]
 
         [data:
