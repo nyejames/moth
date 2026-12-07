@@ -15,7 +15,7 @@ Lifetime-region and escape validation is the mandatory runtime semantic proof th
 - cycle legality
 - external-boundary legality
 
-User-authored topology that is invalid or cannot be proven legal produces a typed `DiagnosticDraft`. Missing or inconsistent compiler-owned summaries, boundary classifications, lifecycle roots, or metadata produce `InfrastructureFailure`.
+User-authored topology that is invalid or cannot be proven legal produces a typed `DiagnosticDraft`. Missing or inconsistent compiler-owned summaries, boundary classifications, lifecycle roots or metadata produce `InfrastructureFailure` unless an earlier validated guard proves the state impossible. Only that proven invariant violation uses `compiler_bug!`.
 
 It also owns compiler-generated non-lexical intervals, retained-edge liveness and final cleanup frontiers. These decide how precisely a legal topology can be reclaimed, not whether it is legal.
 
@@ -268,7 +268,7 @@ Field-sensitive allocation splitting may prove that a projected field is an inde
 
 Mandatory source topology must already be valid without field-sensitive splitting. Splitting is a physical refinement of an accepted topology, never a way to make invalid source legal.
 
-Because splitting depends on physical layout, target/layout-aware splitting happens after build-owned target partition and target-contract validation, once a candidate physical variant exists. For each candidate variant, field-sensitive family refinement rebuilds the affected direct family graph and revalidates affected outlives, family-base and may-coexist SCC facts:
+Because splitting depends on physical layout, target/layout-aware splitting happens after build-owned target partition and compiler-owned target-contract validation, once a candidate physical variant exists. For each candidate variant, field-sensitive family refinement rebuilds the affected direct family graph and revalidates affected outlives, family-base and may-coexist SCC facts:
 
 [codeblock, $code "text":
     validated unsplit topology
@@ -483,7 +483,12 @@ It reads validated HIR and read-only borrow/effect facts. It writes immutable si
 
 ### Project and link work
 
-Build/link analysis instantiates those summaries over the reachable call graph and builder-supplied lifecycle roots. Local module compilation cannot validate every cross-module or builder-lifecycle relationship by itself.
+Compiler-owned link lifetime analysis instantiates those summaries over the
+reachable call graph and builder-supplied lifecycle roots. Local module
+compilation cannot validate every cross-module or builder-lifecycle relationship
+by itself. Build orchestration supplies compiled facts and supported roots,
+invokes the compiler service and stores its validated result. It does not solve
+lifetime constraints, mutate HIR or install semantic summaries.
 
 Backends receive a validated topology and may not reconsider source legality.
 
@@ -501,7 +506,7 @@ Lifetime diagnostics are part of the memory model, not an afterthought. They mus
 
 High-quality diagnostics are a central reason Moth can reject hidden dynamic shared ownership without exposing source-level RC.
 
-Lifetime diagnostics must distinguish:
+Lifetime analysis distinguishes:
 
 - topology proven invalid
 - topology not proven legal by conservative analysis
@@ -510,7 +515,12 @@ Lifetime diagnostics must distinguish:
 - unsupported external boundary profile
 - missing or inconsistent compiler-owned metadata
 
-User-facing diagnostics use stable codes and structured reason payloads. Internal impossible or inconsistent metadata uses `InfrastructureFailure`.
+User-caused failures use typed `DiagnosticDraft` values with stable codes and
+structured facts, published through the `Diagnosed` lane. Operational failures
+and internal states not proven impossible use typed `InfrastructureFailure`.
+Only a proven invariant violation uses `compiler_bug!`, with the earlier guard
+that makes it unreachable from source, provider or builder input. These lanes
+follow `docs/compiler-data-layout-design.md` and are not interchangeable.
 
 Every lifetime diagnostic should identify, where applicable:
 

@@ -123,7 +123,11 @@ REC counts only runtime-dependent persistent retained edges that survive the sta
 
 ### Physical memory planning
 
-The compiler-owned memory planner chooses stack placement, static drops, individual heap allocations, inferred arenas, declared-region arenas and REC layouts for a topology already proven legal. It runs after build-owned target partition and target-contract validation, once per candidate physical variant, and the backend only realises the resulting `ValidatedMemoryPlan`. The backend never chooses a memory strategy.
+The compiler-owned memory planner chooses stack placement, static drops, individual heap allocations, inferred arenas, declared-region arenas and REC layouts for a topology already proven legal. It runs after build-owned target partition and compiler-owned target-contract validation, once per candidate physical variant, and the backend only realises the resulting `ValidatedMemoryPlan`. The backend never chooses a memory strategy.
+
+Source `into name` membership and destination visibility are already fixed by
+the declared-region contract. REC selection consumes those facts and cannot
+add, remove or reinterpret source region membership.
 
 REC is therefore a precision mechanism inside a statically safe collector-free system. It is not the correctness fallback.
 
@@ -141,7 +145,7 @@ A temporary local alias or call borrow is not a retained edge.
 
 ### Retention domain
 
-A place or aggregate family that can store one or more retained edges, such as a collection, map, struct field set, choice payload or future recursive aggregate.
+A place or aggregate family that can store one or more retained edges, such as a collection, map or Custom Type field set, including an active payload.
 
 ### Dynamic retained multiplicity
 
@@ -350,7 +354,7 @@ backend-neutral memory requirements
 target-affinity analysis and partition        (build-owned)
     |
     v
-target-contract validation                    (build-owned roots)
+target-contract validation                    (compiler-owned, build-supplied roots)
     |
     v
 candidate physical variant scope
@@ -408,18 +412,15 @@ pub enum RetentionKill {
     OneEdge,
     WholeDomain,
 }
-
-pub enum MemoryStrategy {
-    Affine,
-    InferredRegion,
-    DeclaredRegion,
-    Rec,
-}
 ```
 
 `Fixed` does not automatically require REC. A statically bounded edge set can often remain affine or inferred-region-owned.
 
 `RuntimeMany` means REC-eligible, not REC-selected.
+
+Physical strategies belong to the shared memory planner, outside these
+backend-neutral facts. Its complete outcomes and validation rules are defined
+by the [ValidatedMemoryPlan contract](../../developer-docs/memory-management/runtime-and-backend-lowering/runtime-and-backend-lowering.mtf).
 
 ## Public function and package summaries
 
@@ -447,7 +448,7 @@ They must not express:
 - selected physical strategy
 - backend helper names
 
-A package consumer instantiates these summaries into its project topology. Strategy selection occurs after linking against concrete lifecycles and call roots, and after build-owned target partition and target-contract validation. REC strategy is selected independently per physical variant, so public semantic interfaces stay REC-free and identical across variants.
+Compiler-owned link analysis instantiates these summaries with the consumer's reachable call graph and builder-supplied lifecycle roots. Strategy selection follows validated topology, build-owned target partition and compiler-owned target-contract validation. REC strategy is selected independently per physical variant, so public semantic interfaces stay REC-free and identical across variants.
 
 ## Builtin collection retention vocabulary
 
@@ -1429,6 +1430,12 @@ These are deferred implementation stages, not permission to design a collection-
 
 Each phase ends with an audit before the next phase starts. Do not implement a parallel memory model or preserve GC fallback as the release answer.
 
+The parent memory plan supplies the shared analysis, summary, frontier, planner
+and handle owners through its Phases 2-10. Phases 1-4 below verify and extend
+those owners for REC. Record already delivered requirements as verified at the
+activation baseline and add only missing facts with a concrete REC consumer.
+Do not recreate an analysis pass, strategy enum, public summary or handle ABI.
+
 ## Phase 0: Lock documentation authority and migration boundaries
 
 ### Summary and reasoning
@@ -1463,17 +1470,16 @@ REC planning requires precise semantic effects before any counter can be emitted
 
 ### Tasks
 
-- [ ] Define allocation-family identity after current aggregate-family analysis.
-- [ ] Define retained-edge creation, destruction and whole-domain kill facts as summaries contributed by stored values rather than one-edge operation shorthands.
-- [ ] Define retention cardinality, including `RuntimeMany`.
-- [ ] Add `DetachedStoredValue` provenance for container-detached results.
-- [ ] Add result-to-result family alias relationships where missing.
+- [ ] Consume allocation-family identity from the shared aggregate-family analysis.
+- [ ] Verify retained-edge creation, destruction and whole-domain kill facts describe stored values rather than one-edge operation shorthands. Extend their existing owner only where a required REC consumer lacks evidence.
+- [ ] Verify the shared retention cardinality includes `RuntimeMany`.
+- [ ] Verify container-detached results retain `DetachedStoredValue` provenance.
+- [ ] Preserve the shared result-to-result family alias relationships.
 - [ ] Key result effects by the delivered native result positions and CFG outcomes. Do not count a result position or compiler node ID as a retained edge.
-- [ ] Add retained receiver and parameter relationships.
+- [ ] Consume retained receiver and parameter relationships.
 - [ ] Preserve successful and error-path retention effects as separate exits.
-- [ ] Add cleanup-frontier candidate facts.
-- [ ] Extend public interface fingerprints to cover the new summaries.
-- [ ] Extend generated-function sidecars with the same summary vocabulary.
+- [ ] Consume the shared cleanup-frontier candidate facts.
+- [ ] Cover any new semantic summary facts in the existing public interface fingerprints and generated-function sidecars.
 - [ ] Keep donor-local region and family IDs out of exported interfaces.
 
 ### Audit and validation
@@ -1488,18 +1494,18 @@ REC planning requires precise semantic effects before any counter can be emitted
 
 ### Summary and reasoning
 
-The compiler must prove when runtime-many aliases disappear together before it considers counting. This phase provides the main REC-elision mechanism.
+The shared lifetime analysis proves when runtime-many retained edges disappear
+together before the planner considers counting. Verify its delivered frontiers
+against the REC cases and complete any missing proof in that existing owner.
 
 ### Tasks
 
-- [ ] Track retained-edge liveness separately from aggregate binding lifetime.
-- [ ] Recognize builtin `clear` as a whole-domain kill.
-- [ ] Recognize aggregate destruction as a whole-domain kill.
-- [ ] Recognize whole-value replacement when old contents are definitely discarded.
-- [ ] Support path-sensitive frontiers across branches.
-- [ ] Support loop and repeated-population region epochs.
+- [ ] Consume retained-edge liveness separately from aggregate binding lifetime.
+- [ ] Verify builtin `clear`, aggregate destruction and whole-value replacement publish their successful whole-domain kills when old contents are definitely discarded.
+- [ ] Verify path-sensitive frontiers across branches.
+- [ ] Verify loop and repeated-population region epochs.
 - [ ] Reject a frontier when a future surviving alias can recreate retention.
-- [ ] Export complete-domain kill summaries through user wrappers.
+- [ ] Preserve complete-domain kill summaries through user wrappers.
 - [ ] Add topology fixtures where collections survive beyond their retained-value regions.
 
 ### Audit and validation
@@ -1510,16 +1516,18 @@ The compiler must prove when runtime-many aliases disappear together before it c
 - [ ] Frontiers are CFG facts, not method-name guesses.
 - [ ] Every frontier is safe on every represented path.
 
-## Phase 3: Add memory-strategy planning and REC decision reporting
+## Phase 3: Extend memory-strategy planning with REC decisions
 
 ### Summary and reasoning
 
-Eligibility and physical selection must remain separate. This phase chooses strategies without changing pointer layout yet.
+Eligibility and physical selection remain separate. Extend the delivered
+compiler-owned planner with REC selection and reporting without changing
+pointer layout yet.
 
 ### Tasks
 
-- [ ] Add `Affine`, `InferredRegion`, `DeclaredRegion` and `Rec` strategy facts.
-- [ ] Run strategy selection only after complete topology validation.
+- [ ] Reuse the shared planner's complete strategy vocabulary and add REC decisions there. Preserve stack/inline, affine, inferred-region, declared-region and permitted host-GC outcomes.
+- [ ] Select REC only after complete topology validation, target partition and compiler-owned target-contract validation, once per candidate target/profile physical variant.
 - [ ] Implement the deterministic elision order in this plan.
 - [ ] Add `RecDecisionReason` as structured data.
 - [ ] Add `rec_debug` compile-time gating.
@@ -1536,17 +1544,19 @@ Eligibility and physical selection must remain separate. This phase chooses stra
 - [ ] Decision output is deterministic.
 - [ ] Tests assert enums and IDs rather than prose.
 
-## Phase 4: Scaffold the two-bit allocation-family handle ABI
+## Phase 4: Complete REC support in the shared handle ABI
 
 ### Summary and reasoning
 
-The runtime needs one compact representation that carries affine responsibility and counted state without function-family duplication.
+Reuse the parent memory implementation's two-bit allocation-family handle and
+helpers. Complete counted-state handling at retention-sensitive operations
+without another representation or function-family duplication.
 
 ### Tasks
 
-- [ ] Reserve bit 0 for `OWNED` and bit 1 for `REC` on full-control heap family handles.
+- [ ] Verify the shared full-control heap family handle reserves bit 0 for `OWNED` and bit 1 for `REC`.
 - [ ] Enforce four-byte alignment for taggable family handles.
-- [ ] Centralize tag masking and construction helpers.
+- [ ] Extend the existing tag masking and construction helpers for REC.
 - [ ] Ensure ordinary dereference masks both bits.
 - [ ] Define projection representation that retains family-base recovery.
 - [ ] Preserve tags across Moth function and package calls.
@@ -1706,9 +1716,9 @@ The initial implementation is collection-first, but the semantic mechanism must 
 
 ### Tasks
 
-- [ ] Represent retained edges through ordinary struct fields.
+- [ ] Represent retained edges through Custom Type common fields and active payloads in the existing shared nominal model.
 - [ ] Propagate transitive retention summaries through values stored in collections.
-- [ ] Reserve REC planning for choice payloads and recursive acyclic aggregates.
+- [ ] Preserve that field mapping for variant-bearing Custom Types and any separately delivered recursive acyclic aggregate support. REC does not introduce another payload representation or enable recursive source types.
 - [ ] Require direct source-created cycles to use one declared region.
 - [ ] Define the handoff from field-sensitive family splitting into strategy planning.
 - [ ] Rerun cardinality and REC selection after a split.
@@ -1735,7 +1745,7 @@ The feature is not complete until capable release backends prove collector-free 
 - [ ] Verify all REC families have valid count and destruction plans.
 - [ ] Verify all inferred-region families have complete cleanup plans.
 - [ ] Verify all declared-region families have hard bulk exits.
-- [ ] Reject missing strategy data as `CompilerError`.
+- [ ] Return typed `InfrastructureFailure` for missing strategy data after topology validation. Reserve `compiler_bug!` for separately proven impossible states. Missing physical strategy cannot become a source diagnostic or collector fallback.
 - [ ] Verify no tracing collector dependency remains in capable release output.
 - [ ] Keep debug and GC-native backends semantically equivalent.
 - [ ] Add cross-backend acceptance and observable-behavior fixtures.
@@ -1789,7 +1799,7 @@ Close REC only after semantic, ABI, runtime, package and documentation gates pas
 
 ### Tasks
 
-- [ ] Run the repository validation command.
+- [ ] Follow the [validation guide](../../developer-docs/style-guide/validation.mtf): use targeted checks during iteration, `just validate` at integration boundaries and `just validate-full` on the final integrated tree before merge into main.
 - [ ] Run native and Wasm-specific compiler tests.
 - [ ] Run direct collection REC fixtures.
 - [ ] Run scalar-zero, direct-one, aggregate-several and transitive-retention fixtures.
