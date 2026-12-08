@@ -27,12 +27,14 @@
 
 Moth is a programming language focused on reliability, memory safety and readability. 
 
-The goal is to provide everything you need for modern software workflows.
 This means high local reasoning, low complexity and strict trust-worthy control flow.
 
-Modern agentic workflows require programmers to do more reading, reasoning about architecture and for more trust to be placed on the correctness of AI generated code. Moth is a strict, opinionated language that enforces predictable constraints on code with high local reasoning and ergonomics. 
+### Designed for modern workflows
 
-The goal is to be the ideal language to write by hand or for agents to collaborate on. 
+Programmers are doing more reading, reasoning about architecture and placing more trust on the correctness of AI generated code. 
+Moth is a strict, opinionated language that enforces predictable constraints on code with high local reasoning and ergonomics. 
+
+Moth is ideal for writing by hand or for agents to collaborate on.
 
 Web development is the current focus. The built-in HTML project builder creates static web pages using core compiler tooling.
 
