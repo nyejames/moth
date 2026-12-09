@@ -256,7 +256,7 @@ There is no deletion obligation for repeated Phase 5 const-default parsing becau
 | Can diagnostic ordering change usefully? | Body capture and graph discovery have identifiable current owners. Deterministic helpful diagnostics are an accepted requirement | Exact producer precedence and malformed-source comparison |
 | Does a stack-depth problem remain? | The declaration scheduler is already heap-based and typed roots resume without token replay | A specific remaining call chain or executable witness before designing another mechanism |
 
-The investigation plan owns experiments, acceptance cases and the Slice review. This report supplies the source evidence and deletion targets. The semantic rules catalogue supplies the language proofs and compatibility limits.
+The pre-syntax investigation plan owned its experiments, acceptance cases and Slice review. This report supplies the source evidence and deletion targets, and the [post-syntax plan](../plans/frontend-preparation-after-syntax-plan.md) owns the remaining experiments. The semantic rules catalogue supplies the language proofs and compatibility limits.
 
 ### Recorded Phase 5 capacity witness
 
@@ -849,11 +849,200 @@ This read-only review at `a5302da04a1d90fb54f5b46d527fde18d4680718` reuses the p
 
 The proposed first deletion uses types and callable contracts already available when AST consumes an operand. It needs no change to when an unpublished alias, capacity value, default or const body completes. It does not resolve the ordered pre-trait prefix or the parked Task 1 continuation. A successful local handoff would still leave the broader decision about shared expression and body syntax, malformed-input recovery, cross-stage lifetimes and reuse by generic and provider consumers.
 
+## Pre-syntax closeout and syntax activation handoff
+
+This record closes bounded pre-syntax preparation, not syntax activation.
+The [semantic rules catalogue](frontend-preparation-semantic-rules.md) retains
+the authored witnesses. The [post-syntax plan](../plans/frontend-preparation-after-syntax-plan.md)
+remains required immediately after the coordinated cutover and before the
+remaining const work.
+
+### Verified tree and configuration
+
+| Item | Recorded value |
+| --- | --- |
+| Branch and checkpoint | `feature/frontend-preparation-closeout`; preparation `a48f09b27054ba6089900b088f67124a58126928` merged with `--no-ff` as `b4930f0e3f601b0778c2bef72f9ed35e03ad827b` into `d5a24aac27241e667bdb7d5b18ccfc1a728d30e0`; common base `5ead3f849908de5c4627347576f0d5a7ec3ae490` |
+| Worktree before the merge | clean, no staged or unstaged changes |
+| Retained binding implementation | `8a755a94478347683511ab39725c891d0b774cc8`; the preparation branch's older `773329c18e455e5f5e8536ca2ee5513bfe995d2e` variant of that patch was not replayed |
+| Toolchain | rustc 1.99.0 (`b940084d7`, 2026-09-28), cargo 1.99.0, dev profile, macOS arm64 |
+| Cargo lanes | No explicit feature flags. The focused `cargo test -p moth --lib` lane uses `moth`'s default features. The workspace test lane also enables `moth/timers` through `xtask` |
+| Saved CLI runs | The CLI build receipt is for the dev profile. Saved CLI witnesses and corrected docs check/build receipts show stage timings. The receipts do not establish a single effective feature set for every saved CLI invocation |
+| Reverted prototypes | Task 1 default completion, Task 2.2 capacity demand, whole-body fragments and the collection-item/map-key operand handoff have no production owner, no probe switch, no new Cargo feature and no second declaration scheduler on this tree |
+
+### Merge conflict resolutions
+
+| File | Resolution | Reason |
+| --- | --- | --- |
+| `headers/dependency_canonicalization.rs`, `headers/constant_dependencies.rs`, `ast/type_resolution/lookup.rs`, `ast/module_ast/scope_context/lookup.rs` | this branch's `8a755a94` content | both sides carry the same slot mechanism; the retained side keeps the review-corrected comments that slot positions are consumed before classification and that an applied subtree contributes one empty position per inner bare capacity, while the preparation side's comment described a paired pass |
+| `tests/module_dependencies_tests.rs` | this branch's field-by-name and repeated-occurrence coverage plus the preparation side's authored-span patterns | restores span evidence on the bare capacity, the nested `Row` occurrence and the named `Grid` field without dropping the second `cols` occurrence |
+| `declaration_syntax/tests/type_syntax_tests.rs` | this branch's exhaustive `GenericInstantiationShape` patterns | the preparation side's `..` was redundant against this tree's variant definitions |
+
+### Retained-slice verification
+
+Each command ran on the merged tree with its own exit status.
+
+| Command | Exit | Selected result |
+| --- | --- | --- |
+| `cargo fmt --check -p moth -p moth-builder-fixture -p moth-cli -p moth-host -p moth-lexical -p moth-mon` | 0 | no diff |
+| `cargo clippy -p moth -p moth-builder-fixture -p moth-cli -p moth-host -p moth-lexical -p moth-mon` | 0 | no warnings |
+| `cargo test --workspace --quiet -- --format terse` | 0 | 9918 passed, 0 failed |
+| `cargo test -p moth --lib -- module_dependencies_tests` | 0 | 35 passed, 0 failed, 8473 filtered out |
+| `cargo test -p moth --lib -- source_snapshot_tests` | 0 | 23 passed, 0 failed |
+| `cargo test -p moth --lib -- type_resolution_tests` | 0 | 32 passed, 0 failed |
+| `cargo test -p moth --lib -- parse_file_headers_tests` | 0 | 320 passed, 0 failed |
+| `cargo test -p moth --lib -- type_syntax_tests` | 0 | 53 passed, 0 failed |
+| `cargo test -p moth --lib -- parsed_remap_tests` | 0 | 6 passed, 0 failed |
+| `cargo test -p moth --lib -- shell_remap_tests` | 0 | 3 passed, 0 failed |
+| `moth tests --list --tag const --tag receivers` | 0 | 26 cases listed |
+| `moth tests --tag const --tag receivers --backend html --terse` | 0 | 26/26 correct |
+| `moth check docs --terse` | 0 | no errors or warnings; this is a check, not the documentation completion gate |
+| `moth build docs --release` | 0 | 95 output files built in the saved run |
+
+Twelve singleton `--case ... --backend html --terse` runs each exited 0 with
+`1/1 correct`. All twelve forbid warnings. Their checked-in facts:
+
+| Case | Checked fact |
+| --- | --- |
+| `fixed_collection_alias_success` | success, `rendered_output_contains = ["fixed_collection_alias_success first=b length=2"]` |
+| `fixed_collection_same_file_forward_capacity_rejected` | failure, `MOTH-SYNTAX-0016`, reason `invalid_collection_type.capacity_not_constant` |
+| `trait_requirement_capacity_alias_success` | success, `rendered_output_contains = ["named count 1"]` |
+| `type_alias_cycle_rejected` | failure, two `MOTH-RULE-0033` |
+| `constant_same_file_forward_reference_rejected` | failure, `MOTH-RULE-0053` |
+| `const_receiver_signature_cycle` | failure, `MOTH-RULE-0033`, message contains `next declaration in the dependency cycle` |
+| `const_receiver_same_name_order` | success, `rendered_output_exact = "11"` |
+| `const_receiver_carried_import_success` | success, `rendered_output_exact = "bounds=12,13 choice=8 shared=22"` |
+| `const_function_folded_graph_import_success` | success, `rendered_output_exact = "folded=21,21,11,11\nconstructed=21,21,11,11\nprivate=21,11\nindependent=21"` |
+| `struct_default_supplied_const_body_success` | success, `rendered_output_exact = "supplied=7 default=7"` |
+| `struct_default_pending_constructor_success` | success, `rendered_output_exact = "struct_default_pending_constructor x=1 y=2"` |
+| `body_local_file_visible_names_rejected` | failure, four `MOTH-RULE-0002` primaries at `2:5` with first secondary labels at `6:1` in `input/{later_type,later_value,source_alias,source_trait}/@mod.moth`. One `MOTH-RULE-0039` at `input/core_trait/@mod.moth:2:5` has no secondary-label assertion. The separate backend message check looks for `'CASTABLE_TO_I32'` and `reserved core trait` |
+
+`binds_each_supported_type_capacity_occurrence_before_edge_deduplication`
+passes with the restored patterns, so authored spans survive on the bare
+capacity, the nested `Row` occurrence and the named `Grid` field. Source-order
+checking remains proven by
+`capacity_reference_same_file_forward_reference_is_rejected` and
+`same_file_backward_constant_reference_is_accepted`. The dependency tests
+`qualified_alias_target_orders_provider_declaration_before_alias` and
+`qualified_alias_transitively_waits_for_fixed_capacity_constant` pin provider
+selection and ordering separately from the local alias and trait cases.
+
+### Selected-receiver and cycle witness handoff
+
+Both programs are the recorded Phase 5 witnesses, checked from the repository
+root on this tree.
+
+| Program | Merged-tree `check --terse` result |
+| --- | --- |
+| Acyclic `capacity_a -> calculate -> Point.size_b signature -> capacity_b` | Exit 1, one `MOTH-RULE-0047` at `8:21` on `size_b` and no warnings: the accepted selected-signature implementation gap |
+| The same program selecting `size_a` | Exit 1, one `MOTH-RULE-0033` at `3:1` on `capacity_a` and no warnings: the genuine cycle stays rejected |
+
+The earlier full-renderer probe recorded related declarations at `6:1` then
+`11:1` for that cycle. The merged-tree terse run records the primary only.
+
+Post-syntax Task 2 must make the acyclic program render `2` while the `size_a`
+variant keeps its cycle diagnostic and authored sites. Correcting the gap before
+syntax would need a suspension point inside the current synchronous typed body
+parser, and the numeric continuation path already requires a resolved signature.
+
+### Syntax activation and cutover checks
+
+These handoff checks do not gate pre-syntax closeout. G5 is a Custom Type
+cutover exit check, not an activation prerequisite. The evidence is a
+read-only source and case-contract survey except for the runs recorded above.
+
+| Gate | Assigned owner | Evidence on this tree | Gap |
+| --- | --- | --- | --- |
+| G1. Hard Wiring/Route removal, with surviving ordinary calls, constructors, target checks and diagnostic controls | foundation/removal owner on the activation tree, verified by the syntax coordinator | The bounded Wiring foundation is still implemented, not the whole Wiring surface: `ParameterContract::{Wire, Route}` in `ast/statements/functions.rs`, `ParsedParameterContractSyntax` in `declaration_syntax/type_syntax/parse.rs`, `ExpressionOp::RouteConstruct` and `HirExpressionKind::RouteConstruct`, JS lowering, `PublicParameterContract` host-ABI rejection, the Wasm constructor-route gate and 97 `tests/cases/wiring_*` case directories. The progress matrix records Wiring parameter contracts as supported on JS/HTML with HTML-Wasm for `Wire` only, and places route application or composition, subscriptions, event delivery, channels and async outside that foundation | Removal is not integrated here; the surviving-call, constructor, target-check and diagnostic controls are unverified after removal |
+| G2. Profile-independent semantic compilation and bounded required const execution, with unchanged work/memory limits, live access checks and graph-preserving publication | const foundation owner under the [const plan](../plans/const-functions-evaluation-foundation-and-semantics-plan.md) | `compile_project_frontend_with_inputs` takes no build profile; `profile_parity_tests.rs::{accepted_project_hands_identical_semantics_to_debug_and_release_backends, rejected_project_reports_identical_diagnostics_in_debug_and_release, local_and_package_const_graphs_keep_shared_allocations_without_const_runtime_links}`; work/memory bounds in `const_execution/budget.rs`, attempt-local storage and generations in `const_execution/storage.rs`, graph publication in `folded_value.rs` | Verify parity and unchanged bounds on the activation tree. Snapshot parity covers the HTML handoff. Separate Wasm target controls in debug and release expect `7/3` (`const_runtime_scalar_slots_wasm_success` and its `_release` variant), or reject non-empty folded graphs at compile time with `MOTH-RULE-0064`, reason `unsupported_backend_feature.non_empty_collections`, at `input/@entry.moth:7:37` (`const_runtime_graph_wasm_rejected` and its `_release` variant). These are target controls, not Wasm semantic snapshot parity or a runtime rejection |
+| G3. Production provenance and access controls through calls, joins, shared children, disjoint children, replacement and last use, with invalid shared access rejected in both profiles | const execution and HIR borrow owners | The const interpreter's live checks are in `const_execution/storage.rs`. For runtime materialisation, `module_compilation/stages.rs::stabilize_call_metadata` calls `stabilize_allocation_facts`; the HIR borrow checker owns runtime joins and last use. Existing controls include `const_function_stale_retained_projection_rejected`, `const_function_stale_reinstalled_projection_rejected`, `const_receiver_disjoint_argument_success`, `const_runtime_folded_join_h1_rejected` and `const_runtime_folded_join_h3_success` | Verify the production controls above and invalid shared-access rejection in both profiles on the activation tree |
+| G4. Supported imported and re-exported const callables returning named aggregates, with consumer-local evaluation and sharing-aware runtime materialisation, plus public folded-graph transport through supported exported collection values | const foundation and public-interface owners | `const_receiver_carried_import_success` imports `parcel()` returning a struct with scalar `size` and `status()` returning a choice. The fixture observes sharing from a separate `Parcel.shared()` call inside const execution. `const_function_facade_private_helper_success` tests a scalar-return facade re-export. `const_function_folded_graph_import_success` (`1/1` here) transports exported collection graphs but checks sharing inside const execution and publishes scalar observations to runtime | Direct import and facade re-export of named-return callables still need the combined consumer-local evaluation and sharing-aware runtime materialisation controls on the activation tree. Verify public folded collection transport separately. No collection re-export gate |
+| G5. Whole exported nominal constant transport through direct import and re-export | coordinated Custom Type delivery | Field projection of an exported nominal const works (`facade_export_public_inferred_constant_success`). `const_record_imported_nominal_copy_rejected` rejects a projected copy (`copy record.nested`) with `MOTH-RULE-0068`; it does not exercise whole-value use of the exported nominal constant | A cutover output rather than an activation prerequisite. Direct whole-value transport and re-exported whole-value transport remain separate Custom Type exit checks |
+| G6. Compact typed expressions, numeric-origin completion and ordinary nominal construction as activation inputs, and the primary-development-branch switch | syntax coordinator | The compact typed-expression representation is a delivered input: the compact expression store exists and the progress matrix records it. Numeric continuation owners exist (`ast/statements/numeric_body_completion.rs`, `ast/templates/tir/numeric_intake.rs`, `ast/generic_functions/numeric_origins.rs`). Ordinary nominal construction is covered by `struct_default_pending_constructor_success` (executed here) and `constant_generic_nominal_constructor_success` (a checked-in contract, not run in this checkpoint) | The new source grammar is a separate deliverable from the delivered representation. The syntax coordinator already owns the primary-development-branch switch and must perform it before executable source conversion |
+| G7. D1, D2, the selected-capacity witness, exact-field cases and mixed-error controls carried into the syntax migration ledger | syntax coordinator with the post-syntax preparation owner | The witness results above, plus `struct_default_supplied_const_body_success` and `struct_default_pending_constructor_success` passing `1/1` here | Reconcile these obligations against the migration ledger on the activation tree. This closeout did not verify that ledger. An old spelling rejected by the new parser is not evidence that a semantic gap is fixed |
+
+### Witnesses for the syntax migration ledger
+
+The [semantic rules catalogue](frontend-preparation-semantic-rules.md) records
+the eight D1 examples and the D2 pair. The canonical language and compiler
+references own the rules. Historical diagnostic winners describe their
+inspected trees, not the migrated order.
+
+- **D1 lexical binding.** Historical owner: `ScopeArena` lookup,
+  `ScopeContext::get_reference`, `parse_symbol_statement` and
+  `check_body_binding_visibility`. Stage 4 owns lexical occurrence binding
+  inside typed body construction. Post-syntax Task 5 completes the missing
+  diagnostics for a forward read, a self-initialiser read and a child-scope
+  escape, using only proven binding and scope facts. Preserve activation after
+  the initialiser, earlier-child/later-parent reuse, visible-parent collision,
+  sibling reuse and complete file-visible reservation. Same-file constant
+  source order is separate: Stage 2 classifies header references in
+  `headers/constant_dependencies.rs`, and Stage 3 orders the declarations.
+- **D2 default completion.** Stage 2's header collector merges body and default
+  references today. Stage 3 `module_dependencies.rs::visit_node` rejects the
+  historical function pair as a declaration cycle before the AST scheduler
+  runs. Post-syntax Task 1 keeps the demand reason and call occurrence, then
+  uses Stage 4's existing `const_declaration_schedule.rs`, callable
+  signature/default/body owners and typed required-call collector to track
+  omitted slots separately. The supplied function call through `make_default`
+  must render `1`. The omitted call must report the actual default cycle with
+  the omission and default sites. Current executable const recursion remains
+  forbidden. Tasks 1 and 3 keep `struct_default_supplied_const_body_success`
+  valid and its omitted dependency cycle invalid.
+- **Selected-signature admission and completion.** Historical owner: selected
+  receiver lookup (`ast/field_access/receiver_calls/*` and
+  `pending_const_receiver_diagnostic` in `ast/module_ast/scope_context/lookup.rs`)
+  plus typed body construction. Stage 4 owns the exact signature/type facts
+  and their scheduling. Post-syntax Task 2 resumes the selected call before
+  typing operands, without demanding unrelated signatures. The acyclic
+  `size_b` witness must render `2` and `size_a` must keep the authored
+  `MOTH-RULE-0033` cycle. Preserve same-name, forward-dependency and
+  carried-import receiver controls.
+- **Exact field contracts.** Stage 4 canonical nominal/alias resolution,
+  member/default construction and constructor slot routing own these facts
+  (post-syntax Task 3). Early and late constructors with pretyped fixed-capacity
+  operands must use the same exact contract. The unpublished capacity alias
+  must display its exact target rather than `None`, without demanding an
+  unrelated element default.
+- **Mixed validation checkpoints.** Stage 4 exact field/default owners and
+  pre-trait/ordinary validation traversal (Tasks 3 and 4) must keep a failed own
+  type prerequisite before its dependent validation without skipping an
+  earlier independently checkable field error. Separately, Task 4 may let a
+  bad trait follow a successful capacity and precede the unrelated invalid
+  constant. Repairing either failure must expose the other.
+
+### Documentation checkpoint
+
+Independent review verified the test facts, stage owners, link targets and
+handoff scope before plan retirement. The docs gate used the current compiler:
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `cargo run --locked --quiet -p moth-cli --bin moth -- check docs --terse` | 0 | no errors or warnings |
+| `cargo run --locked --quiet -p moth-cli --bin moth -- build docs --release` | 0 | 95 output files built |
+
+Compared with the clean merge's release build, only `/moth/docs/progress/`
+changed. Shell inspection confirmed three changed cells, unchanged table shape
+and anchors and three new rendered fixture links resolving at the merge revision.
+
+### Limitations
+
+- No instrumented re-measurement ran in this closeout. The archived Linux counts
+  stay historical: the merge retains the same capacity-slot mechanism as
+  `773329c18` and corrects its comments, so the difference is documentation and
+  test coverage rather than the binding mechanism. Whether this branch's later
+  integration changes invalidate the recorded lookup attribution was not
+  measured. A lower lookup count is not a compile-time speedup claim.
+- The activation survey is source and case-contract evidence, not activation
+  verification. Executed evidence on the merged tree is limited to the
+  verification table, the twelve singleton runs and the two witness checks.
+- One optional efficiency lead from the independent QA pass is recorded in
+  [bug reports](../../bug-reports.md).
+
 ## Initial source review record
 
 This review checked source ownership, repeated parser entry, retained Phase 5 roots, declaration scheduling and the preparation/publication boundaries against the stated baseline. It also checked the report's relative implementation links, reference labels, ASCII text and trailing whitespace. No implementation or test fixture was changed.
 
-`command -v cargo rustc moth just` found none of those executables on the review environment's `PATH`. The capacity witness, proposed cycle and compiler or documentation builds were not executed by this source review. The investigation plan's review record owns the documentation-gate command attempt and its result. Source inspection and document checks do not replace that gate or establish a passing compiler result.
+`command -v cargo rustc moth just` found none of those executables on the review environment's `PATH`. The capacity witness, proposed cycle and compiler or documentation builds were not executed by this source review. The documentation-gate command and its result are recorded in [Retained-slice verification](#retained-slice-verification). Source inspection and document checks do not replace that gate or establish a passing compiler result.
 
 ## Implementation references
 

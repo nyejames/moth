@@ -6,6 +6,13 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Duplicate-declaration label wording resolves the primary site per label
+
+- Found: frontend preparation merge QA pass, 2026-12. Read from source; not measured.
+- Where: `resolved_labels` in `src/compiler_frontend/compiler_messages/render/subject.rs`.
+- Observed: the same-source ordering check for a `PreviousDeclaration` label calls `context.site_position(primary_site)` once per comparable label, rebuilding that site's display path and line geometry, while terminal and dev-server rendering already resolve the primary site before formatting labels.
+- Investigate: pass the resolved primary position into label rendering so the wording check does not repeat that work. Measure only if a duplicate-declaration report with many comparable labels becomes common.
+
 ### An imported generic body loses its private free const helper
 
 A provider with a private `read_value #|box Box| -> I32` and an exported ordinary generic function calling `read_value(Box(6))` checks locally. Instantiating the generic from a consumer reports `MOTH-RULE-0034` for `read_value`. Reproduced with the pre-Phase 5 compiler. Trace the provider's private free callable binding through generic-body materialisation.
