@@ -12,8 +12,11 @@ The existing String terminology, concatenation examples and operation limits
 below preserve the superseded comparison baseline pending reconciliation.
 Whether the old `String` spelling disappears or remains reserved with a
 diagnostic is still open. No compatibility alias is approved. Future body
-literal representations and shared structural construction are under review.
-This checkpoint does not activate compiler implementation.
+literal representations remain under review. Shared typed structural
+construction is approved, with compiler-owned deferred producers limited to
+`Char`. An empty or layout-only colon template requires an established
+receiving type and has no implicit `["[Char]"]` default. This checkpoint does
+not activate compiler implementation.
 
 Moth has two string source forms and one character form. Both string forms share one semantic `String` type at ordinary typed boundaries.
 

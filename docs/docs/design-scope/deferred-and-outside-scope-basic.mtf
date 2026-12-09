@@ -12,6 +12,15 @@ time and runtime. Their V1 design includes common fields, one variant set,
 declared anonymous children and named selective captures. Nested patterns and
 recursive type declarations remain separate later work.
 
+The bracket direction uses element-preserving collections, compositional
+bodies, explicit `...` spreading and an empty colon body that supplies no
+contribution. Text canonically uses `["[Char]"]`, sharing character-collection
+semantics with compiler specialisation. Structural construction is shared
+across typed collections. Deferred producers remain compiler-owned and limited
+to `Char`. An empty or whitespace-only colon template has no default type and
+needs an explicit receiving contract, such as a binding annotation or a
+declared parameter type.
+
 ### Still being considered
 
 Some ideas have no final contract. Moth may consider distinct primitive-backed
@@ -19,15 +28,11 @@ nominal wrappers, narrow named function references and checked proof-budget
 blocks. Default-variant syntax for inline anonymous fields may be revisited if
 real usage demonstrates a need. V1 requires an explicit variant selection.
 
-The bracket direction now uses element-preserving collections, compositional
-bodies, explicit `...` spreading and an empty colon body that supplies no
-contribution. Text canonically uses `["[Char]"]`, sharing character-collection
-semantics with compiler specialisation. Remaining source details include
-unconstrained colon defaults, body shorthand, open-wrapper application and
-whether `String` is removed or reserved and rejected. A common structural
-representation and body literal forms beyond `Char`, such as `Byte`, are
-still being explored. Earlier detailed examples remain a superseded comparison
-baseline, and implementation needs explicit approval. Channel readiness also needs a distinct
+Remaining bracket source details include body shorthand, open-wrapper
+application and whether `String` is removed or reserved and rejected. Body
+literal forms beyond `Char`, such as `Byte`, are still being explored. Earlier
+detailed examples remain a superseded comparison baseline, and implementation
+needs explicit approval. Channel readiness also needs a distinct
 source form. `select` is the leading candidate, but its spelling is undecided
 and parser work is blocked. Readiness semantics remain accepted.
 

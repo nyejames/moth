@@ -16,6 +16,7 @@ deferred-feature diagnostic. A roadmap plan owns sequencing, not semantics.
 - @../closures/ (constrained closures) with complete callable bodies at callback parameters and declared Custom Type fields
 - braced callable heads/bodies, external control headers, hard category-based naming and plain lexical scopes `{ ... }`
 - canonical `["[Char]"]` text, sharing character-collection semantics with compiler specialisation
+- shared typed structural construction, with compiler-owned deferred producers limited to `Char` and no default type for an empty or whitespace-only colon template. An explicit receiving contract supplies that type
 - declared regions (`$region name` / `into name`) on standalone runtime scopes, loops and statement conditionals/matches, with a fresh region per entered body or loop iteration
 - mandatory lifetime-region and escape validation
 - nested patterns and recursive Custom Types as separate later work, outside Custom Types V1
@@ -147,8 +148,8 @@ compiler needn't provide a "coming later" diagnostic.
 
 Current open questions include:
 
-- remaining bracket source details, including unconstrained colon defaults, body shorthand or open-wrapper application and whether the `String` spelling is removed or remains reserved and rejected. Element-preserving collections, compositional bodies, explicit `...` spread, empty-wrapper absence and canonical `["[Char]"]` text are approved. Existing detailed examples remain a superseded comparison baseline pending reconciliation
-- whether and how structural text representation generalises to other collection element types, and future compiler-supported body literal representations such as `["[Byte]"]`. These remain explorations rather than accepted features
+- remaining bracket source details, including body shorthand or open-wrapper application and whether the `String` spelling is removed or remains reserved and rejected. Element-preserving collections, compositional bodies, explicit `...` spread, empty-wrapper absence, canonical `["[Char]"]` text and shared typed structural construction are approved. Empty or whitespace-only colon templates need an explicit receiving type. Existing detailed examples remain a superseded comparison baseline pending reconciliation
+- future compiler-supported body literal representations such as `["[Byte]"]`. These remain explorations rather than accepted features. Deferred producers remain compiler-owned and limited to `Char`
 - channel readiness source syntax, with `select` the leading candidate and any inclusion of `if` still undecided. Its parser implementation and keyword reservation are blocked, while readiness semantics stay accepted
 
 - default-variant syntax for inline anonymous fields, to revisit only if real usage shows useful demand

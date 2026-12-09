@@ -1,6 +1,6 @@
 # Unified Bracket Construction for Moth
 
-**Status:** Approved decision checkpoint for element-preserving collections, compositional template bodies, empty-wrapper presence, explicit `...` spreading and canonical `[Char]` strings. Remaining source details and structural generalisation are still open. The detailed construction rules and examples in Parts I-III remain a superseded comparison baseline until fully reconciled. This checkpoint does not activate implementation. The syntax migration also follows hard removal of Wire and Route and the settled const publication and access contracts in section 15. Closure execution follows the coordinated syntax migration.
+**Status:** Approved decision checkpoint for element-preserving collections, compositional template bodies, empty-wrapper presence, explicit `...` spreading, canonical `[Char]` strings and shared typed structural construction. Deferred producers are compiler-owned and limited to `Char`. Empty colon templates require an established receiving type and have no implicit text default. Remaining source details and future body literal representations are still open. The detailed construction rules and examples in Parts I-III remain a superseded comparison baseline until fully reconciled. This checkpoint does not activate implementation. The syntax migration also follows hard removal of Wire and Route and the settled const publication and access contracts in section 15. Closure execution follows the coordinated syntax migration.
 
 **Date:** Updated 9 December 2026. The earlier bracket review is dated 25 November. Surrounding syntax follows the confirmed surface decisions and explicitly marked open choices.
 
@@ -25,6 +25,20 @@ The approved direction is Version 2, with compositional template bodies. These d
 - Route each whole contribution to its slot before expansion. A spread does not turn its elements into separate positional arguments or choose destinations by its resulting length.
 - Evaluate each contribution once at its authored position. Expansion observes membership and element values there, before later effects. Preserve ordinary access, sharing, lifetime and failure rules, along with capacity proofs and repeated-slot evaluation guarantees.
 
+### Empty colon templates
+
+`[:]` has no default element type. An empty or layout-only colon body requires an established receiving type, such as an explicit binding annotation or a declared parameter, return, field or slot contract. Existing compatible formatter, wrapper and entry-sink contracts retain their type evidence. The colon itself never selects `[Char]`, and no new local binding annotation is required when the receiver already supplies the type.
+
+```moth
+unknown = [:]             -- diagnostic: no receiving type
+also_unknown = [:   ]     -- diagnostic: layout supplies no type
+text [Char] = [:]         -- empty character collection
+bytes [Byte] = [:]        -- empty byte collection
+quoted = ""               -- [Char] from the quoted literal form
+```
+
+This rule does not change `[wrapper:]`: its known contract supplies type evidence, while the empty application still supplies no default-slot contribution. A typed empty `[Byte]` body requires neither a Byte literal grammar nor a deferred Byte producer. Nonempty contributions retain their own type evidence under the resolved construction rules.
+
 ### Approved text identity
 
 `[Char]` is the canonical string type. This unifies string and collection semantics rather than introducing a conversion between two types. Quoted text, completed text templates and ordinary character collections share that identity. The compiler may specialise their storage and operations without changing their element type or observable collection behaviour.
@@ -42,11 +56,19 @@ Raw text in a `[Char]` template body contributes characters. Text formatting sti
 
 The canonical source spelling is `[Char]`. A distinct `String` type or compatibility alias is not part of this direction. Whether the old spelling disappears completely or remains reserved with a diagnostic is still open.
 
+### Shared structural construction
+
+All `[T]` template outputs share typed construction from individual elements, element runs and sequence contributions, with common slot, wrapper and control-flow semantics. Completed constructions produce ordinary collections. Preserve compact text storage and cheap flat-collection paths without requiring a tree representation for every value.
+
+Deferred producers remain compiler-owned and are limited to `Char` for now. Existing resource and site-root anchors produce deferred character segments, never placeholder `Char` elements. Other element types can use ordinary const or runtime composition, but gain no deferred producer or custom body parser from this generalisation.
+
+Composition, storage, forwarding and spreading preserve supported deferred segments without demanding their concrete characters. Preserve authored evaluation order and capture each contribution once. Observation requires only the information the operation actually reads. For example, a `[[Char]]` containing two resource values has a known outer length of two, while either inner collection's character length requires resolution. Required const observations of unavailable characters remain diagnostics, with no implicit runtime fallback.
+
+Keep resource resolution in its existing output-placement owner and consuming artefact context. Ordinary runtime consumers observe materialised values. TIR remains AST-local, and later consumers receive owned folded values or neutral runtime operations. Shared construction does not create runtime lazy collections, permit open helpers as ordinary elements or make suppliedness depend on output length.
+
 ### Decisions still open
 
-The default type of an unconstrained colon template and remaining body shorthand or open-wrapper application details are undecided. The empty-wrapper rule and `[Char]` identity do not settle those broader questions.
-
-Generalising structural construction and deferred segments beyond text is under exploration. Preserve the existing distinction between composing resource-bearing values and operations that require their final characters. A shared construction model does not by itself approve arbitrary deferred values, runtime lazy collections or open structural helpers as ordinary elements.
+Remaining body shorthand and open-wrapper application details are undecided. The empty-wrapper rule, explicit receiving requirement for empty colon templates and `[Char]` identity do not settle those broader questions.
 
 Future compiler-supported body literal representations are also under exploration. One example is a `[Byte]` body that reads binary-number tokens and ignores layout whitespace. This approves neither a Byte body grammar nor user-defined body parsers. The supported element types, literal syntax, type-selection rules and diagnostics still need a separate decision.
 
@@ -778,11 +800,12 @@ Run the current `AGENTS.md`-routed format, lint, architecture, test, documentati
 
 ### 34. Open design/implementation edges
 
-The opening checkpoint approves element-preserving collection heads, compositional bodies, the empty-wrapper presence rule, explicit `...` spreading and canonical `[Char]` strings. Sections 1-33 still contain superseded construction rules and examples, including the distinct String type, earlier all-String head default and implicit head splicing. Reconcile them rather than treating either a local example or an old acceptance row as current authority. The default type of an unconstrained colon template, remaining body shorthand or open-wrapper application details and retirement policy for the `String` spelling remain open. Structural generalisation and future body literal representations are exploration only. Retain the bounds, positional routing, declaration-owned slot types and directive obligations in sections 8 and 10-12 when revising affected source rules.
+The opening checkpoint approves element-preserving collection heads, compositional bodies, the empty-wrapper presence rule, explicit `...` spreading, canonical `[Char]` strings and shared typed structural construction. Deferred producers remain compiler-owned and limited to `Char`. Empty colon templates require an established receiving type and have no implicit text default. Sections 1-33 still contain superseded construction rules and examples, including the distinct String type, earlier all-String head default and implicit head splicing. Reconcile them rather than treating either a local example or an old acceptance row as current authority. Remaining body shorthand or open-wrapper application details and retirement policy for the `String` spelling remain open. Future body literal representations remain exploration only. Retain the bounds, positional routing, declaration-owned slot types and directive obligations in sections 8 and 10-12 when revising affected source rules.
 
 After the remaining decisions receive explicit approval, reconcile these checks with the selected source rules before implementation:
 
-- Exercise empty and whitespace-only bodies with no receiver, a String receiver and a sequence receiver. Preserve String formatting and the distinction between selected empty output and structurally absent output.
+- Reject empty and whitespace-only bodies with no receiving type. Exercise explicitly declared `[Char]` and other sequence receivers, including parameter, return, field and slot contexts. Preserve text formatting and the distinction between selected empty output and structurally absent output.
+- Preserve deferred character segments through structural composition and spreading. Verify known outer collection observations independently of unresolved inner characters, reject required const character observations before placement and keep resolution specific to the consuming artefact. Other element types gain no deferred producers.
 - Prove the nesting and routing roles with grouped plain heads, independent String/map children, incompatible mixed row/scalar contributions, wrapper arguments and directive operands. Retain one owner of the resolved contribution role.
 - Verify repeated slot and wrapper bounds and profile-independent fixed-capacity acceptance.
 - Benchmark and inspect actual owners before widening TIR, introducing HIR operations or extracting shared components. The cheap literal path and deletion of obsolete chain handling are required outcomes.
