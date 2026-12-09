@@ -21,8 +21,13 @@ real usage demonstrates a need. V1 requires an explicit variant selection.
 
 The bracket direction now uses element-preserving collections, compositional
 bodies, explicit `...` spreading and an empty colon body that supplies no
-contribution. String equivalence with character collections and remaining
-source details are still being explored before the syntax migration. Channel readiness also needs a distinct
+contribution. Text canonically uses `["[Char]"]`, sharing character-collection
+semantics with compiler specialisation. Remaining source details include
+unconstrained colon defaults, body shorthand, open-wrapper application and
+whether `String` is removed or reserved and rejected. A common structural
+representation and body literal forms beyond `Char`, such as `Byte`, are
+still being explored. Earlier detailed examples remain a superseded comparison
+baseline, and implementation needs explicit approval. Channel readiness also needs a distinct
 source form. `select` is the leading candidate, but its spelling is undecided
 and parser work is blocked. Readiness semantics remain accepted.
 

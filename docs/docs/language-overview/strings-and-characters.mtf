@@ -1,8 +1,19 @@
-The approved bracket direction separates element-preserving collection
-expressions from colon-delimited template composition. The concatenation
-examples below still show the superseded baseline pending reconciliation.
-String equivalence with character collections is being explored, with no
-approved change to its existing type identity.
+The approved direction makes `["[Char]"]` the canonical string type. Quoted
+text, completed text templates and ordinary character collections share one
+type and ordinary collection semantics. The compiler may specialise storage
+and operations while preserving element, access and lifetime contracts.
+
+Ordinary collection expressions preserve each unspread element. A collection
+of quoted strings therefore has type `["[[Char]]"]`. Colon-delimited templates
+compose contributions under their receiving type, and explicit `...` expands
+one collection level.
+
+The existing String terminology, concatenation examples and operation limits
+below preserve the superseded comparison baseline pending reconciliation.
+Whether the old `String` spelling disappears or remains reserved with a
+diagnostic is still open. No compatibility alias is approved. Future body
+literal representations and shared structural construction are under review.
+This checkpoint does not activate compiler implementation.
 
 Moth has two string source forms and one character form. Both string forms share one semantic `String` type at ordinary typed boundaries.
 

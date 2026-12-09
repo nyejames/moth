@@ -1,33 +1,54 @@
 # Unified Bracket Construction for Moth
 
-**Status:** Approved decision checkpoint for element-preserving collections, compositional template bodies, empty-wrapper presence and explicit `...` spreading. String identity and remaining source details are still open. The detailed construction rules and examples in Parts I-III remain a superseded comparison baseline until fully reconciled. This checkpoint does not activate implementation. The syntax migration also follows hard removal of Wire and Route and the settled const publication and access contracts in section 15. Closure execution follows the coordinated syntax migration.
+**Status:** Approved decision checkpoint for element-preserving collections, compositional template bodies, empty-wrapper presence, explicit `...` spreading and canonical `[Char]` strings. Remaining source details and structural generalisation are still open. The detailed construction rules and examples in Parts I-III remain a superseded comparison baseline until fully reconciled. This checkpoint does not activate implementation. The syntax migration also follows hard removal of Wire and Route and the settled const publication and access contracts in section 15. Closure execution follows the coordinated syntax migration.
 
 **Date:** Updated 9 December 2026. The earlier bracket review is dated 25 November. Surrounding syntax follows the confirmed surface decisions and explicitly marked open choices.
 
 **Repository evidence:** The review independently verified `main` at `d6b323082777e73663c8eacd6e03852f97d7e769` and `docs/const-foundation-profile-independent-semantics` at `e235a04c5d282e6cd41c0ec86b77a31c60055101`. These are historical review anchors, not a future implementation baseline. The branches had different const-evaluation and roadmap contracts (Part II). Reconfirm the activation tree.
 
-**Scope:** Collection and map syntax, String templates, typed sequence construction, slots and wrappers, constant evaluation, semantic interfaces, memory semantics, backend lowering, MON and affected documentation.
+**Scope:** Collection and map syntax, text templates, typed sequence construction, slots and wrappers, constant evaluation, semantic interfaces, memory semantics, backend lowering, MON and affected documentation.
 
 ## Purpose
 
-Unify String templates, collection literals and map literals around square brackets. Ordered construction gains typed splicing, structural control flow and slots without creating a new runtime value category. Maps keep their separate keyed semantics.
+Unify text templates, collection literals and map literals around square brackets. Ordered construction gains typed splicing, structural control flow and slots without creating a new runtime value category. Maps keep their separate keyed semantics.
 
-The motivating uses are binary data, ordinary sequence construction and package-defined UI trees. A package can choose its component representation and explicitly render it to String. The compiler does not privilege a component system.
+The motivating uses are binary data, ordinary sequence construction and package-defined UI trees. A package can choose its component representation and explicitly render it to `[Char]`. The compiler does not privilege a component system.
 
 ### Approved construction checkpoint
 
 The approved direction is Version 2, with compositional template bodies. These decisions override conflicting baseline rules below:
 
-- Ordinary `[a, b]` constructs a collection with one element per unspread item. String items remain separate Strings, and collection items retain their nesting. A String receiver does not turn an ordinary collection head into concatenation.
-- A colon selects template composition. In a body receiving `[T]`, a contribution of type `T` appends one element and a contribution of type `[T]` composes its elements. Resolve those roles from declared types and receiving contracts before generic specialisation. A `T` contribution remains one element when `T` later becomes a collection or String.
-- The colon supplies no contribution by itself. `[wrapper:]` leaves the default slot absent, so its ordinary default remains available. `[wrapper:[""]]` explicitly supplies an empty String and suppresses that default. Empty output and absent contribution remain distinct.
+- Ordinary `[a, b]` constructs a collection with one element per unspread item. Text items remain separate `[Char]` values, and collection items retain their nesting. A `[Char]` receiver does not turn an ordinary collection head into concatenation.
+- A colon selects template composition. In a body receiving `[T]`, a contribution of type `T` appends one element and a contribution of type `[T]` composes its elements. Resolve those roles from declared types and receiving contracts before generic specialisation. A `T` contribution remains one element when `T` later becomes a collection, including `[Char]`.
+- The colon supplies no contribution by itself. `[wrapper:]` leaves the default slot absent, so its ordinary default remains available. `[wrapper:[""]]` explicitly supplies empty text and suppresses that default. Empty output and absent contribution remain distinct.
 - Explicit `...` spreading expands exactly one collection level in source order. For example, `[...first, ...second]` expands the two collections, while `[first, second]` stores two collection values. Spreading does not recursively flatten or perform an implicit deep copy.
 - Route each whole contribution to its slot before expansion. A spread does not turn its elements into separate positional arguments or choose destinations by its resulting length.
 - Evaluate each contribution once at its authored position. Expansion observes membership and element values there, before later effects. Preserve ordinary access, sharing, lifetime and failure rules, along with capacity proofs and repeated-slot evaluation guarantees.
 
+### Approved text identity
+
+`[Char]` is the canonical string type. This unifies string and collection semantics rather than introducing a conversion between two types. Quoted text, completed text templates and ordinary character collections share that identity. The compiler may specialise their storage and operations without changing their element type or observable collection behaviour.
+
+```moth
+letters = ['H', 'i']       -- [Char]
+text = "Hi"               -- [Char]
+words = ["Hello", "Hi"]    -- [[Char]], two elements
+joined = [...words]       -- [Char], one-level spread
+```
+
+Ordinary generic collection operations apply when `T` is `Char`, under the same access and lifetime rules. Logical length counts `Char` elements. Construction origin cannot create hidden type, equality or call-compatibility differences. Fixed-capacity character collections retain their distinct capacity contract.
+
+Raw text in a `[Char]` template body contributes characters. Text formatting still has its own conversion contract: formatting an integer produces characters, not an integer element or an implicit character-code conversion. Reconciliation must cover collection operations, text APIs, equality and map keys, casts, IO, MON and resource-bearing values together.
+
+The canonical source spelling is `[Char]`. A distinct `String` type or compatibility alias is not part of this direction. Whether the old spelling disappears completely or remains reserved with a diagnostic is still open.
+
 ### Decisions still open
 
-String type identity is actively being explored. Keeping a distinct `String`, using `[Char]` or introducing a possible `[Utf8]` model are alternatives, not approved changes. This checkpoint also leaves the default type of an unconstrained colon template and remaining body shorthand or open-wrapper application details undecided. The empty-wrapper rule does not settle those broader questions.
+The default type of an unconstrained colon template and remaining body shorthand or open-wrapper application details are undecided. The empty-wrapper rule and `[Char]` identity do not settle those broader questions.
+
+Generalising structural construction and deferred segments beyond text is under exploration. Preserve the existing distinction between composing resource-bearing values and operations that require their final characters. A shared construction model does not by itself approve arbitrary deferred values, runtime lazy collections or open structural helpers as ordinary elements.
+
+Future compiler-supported body literal representations are also under exploration. One example is a `[Byte]` body that reads binary-number tokens and ignores layout whitespace. This approves neither a Byte body grammar nor user-defined body parsers. The supported element types, literal syntax, type-selection rules and diagnostics still need a separate decision.
 
 Reconcile the detailed design, canonical references and coordinator acceptance cases together after those choices close. Preserve nominal identities, wrapper and slot contracts, source origins and access guarantees. Neither the superseded baseline nor this bounded checkpoint authorises implementation or a full corpus migration.
 
@@ -757,7 +778,7 @@ Run the current `AGENTS.md`-routed format, lint, architecture, test, documentati
 
 ### 34. Open design/implementation edges
 
-The opening checkpoint approves element-preserving collection heads, compositional bodies, the empty-wrapper presence rule and explicit `...` spreading. Sections 1-33 still contain superseded construction rules and examples, including the earlier all-String head default and implicit head splicing. Reconcile them rather than treating either a local example or an old acceptance row as current authority. String identity, the default type of an unconstrained colon template and remaining body shorthand or open-wrapper application details remain open. Retain the bounds, positional routing, declaration-owned slot types and directive obligations in sections 8 and 10-12 when revising affected source rules.
+The opening checkpoint approves element-preserving collection heads, compositional bodies, the empty-wrapper presence rule, explicit `...` spreading and canonical `[Char]` strings. Sections 1-33 still contain superseded construction rules and examples, including the distinct String type, earlier all-String head default and implicit head splicing. Reconcile them rather than treating either a local example or an old acceptance row as current authority. The default type of an unconstrained colon template, remaining body shorthand or open-wrapper application details and retirement policy for the `String` spelling remain open. Structural generalisation and future body literal representations are exploration only. Retain the bounds, positional routing, declaration-owned slot types and directive obligations in sections 8 and 10-12 when revising affected source rules.
 
 After the remaining decisions receive explicit approval, reconcile these checks with the selected source rules before implementation:
 

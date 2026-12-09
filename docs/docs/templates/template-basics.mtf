@@ -1,7 +1,9 @@
 Element-preserving ordinary collections, compositional template bodies,
-explicit `...` spreading and empty-wrapper absence are approved. Remaining
-source details are under review. The examples below preserve the superseded
-comparison baseline pending reconciliation. See @../design-scope (Design scope).
+explicit `...` spreading, empty-wrapper absence and canonical `["[Char]"]`
+text are approved. Text and character collections share one semantic type
+with compiler specialisation. Remaining source and structural-representation
+details are under review. The examples below preserve the superseded comparison
+baseline pending reconciliation. See @../design-scope (Design scope).
 
 Square brackets construct text or sequences and can compose contributions
 through slots, wrappers and control flow. Non-whitespace raw body text establishes
