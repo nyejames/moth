@@ -297,6 +297,14 @@ impl ScopeContext {
         }
     }
 
+    /// Read an occurrence already bound in the defining header's file visibility.
+    ///
+    /// WHY: header binding proved this path against that file's visibility, so this read must not
+    ///      repeat a visibility check. Callers may only pass a path the binder already selected.
+    pub(crate) fn bound_module_declaration(&self, path: &PathId) -> Option<&Declaration> {
+        self.shared.top_level_declarations.get_by_path(path)
+    }
+
     /// Source-visible spelling of a declaration, for diagnostic text.
     ///
     /// WHY: a dependency alias is the spelling the user imported under, so rendered names must

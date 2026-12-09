@@ -107,6 +107,7 @@ pub(super) fn collect_named_type_ordering_hint(
         ParsedNamedTypeReference::Bare {
             name: type_name,
             span,
+            ..
         } => {
             if is_reserved_builtin_symbol(string_table.resolve(type_name))
                 || is_reserved_parameter_contract_symbol(string_table.resolve(type_name))
@@ -139,7 +140,7 @@ pub(super) fn collect_named_type_ordering_hint(
             };
             hints.insert(hint);
         }
-        ParsedNamedTypeReference::Qualified { path, span } => {
+        ParsedNamedTypeReference::Qualified { path, span, .. } => {
             if path.is_empty() {
                 return Ok(());
             }

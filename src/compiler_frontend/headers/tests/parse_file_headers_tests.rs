@@ -1423,10 +1423,10 @@ fn collect_parsed_type_anchor_snapshots(
 ) {
     match parsed_type {
         ParsedTypeRef::Inferred => {}
-        ParsedTypeRef::Named { name, span } => {
+        ParsedTypeRef::Named { name, span, .. } => {
             push_parsed_type_anchor(*span, string_table.resolve(*name).to_owned(), snapshots)
         }
-        ParsedTypeRef::Qualified { path, span } => {
+        ParsedTypeRef::Qualified { path, span, .. } => {
             push_parsed_type_anchor(*span, string_table.resolve(path[0]).to_owned(), snapshots)
         }
         ParsedTypeRef::Applied {
@@ -1469,7 +1469,7 @@ fn collect_parsed_type_anchor_snapshots(
                     ParsedCollectionCapacity::Literal { value, span } => {
                         push_parsed_type_anchor(*span, value.to_string(), snapshots)
                     }
-                    ParsedCollectionCapacity::BareConstant { name, span } => {
+                    ParsedCollectionCapacity::BareConstant { name, span, .. } => {
                         push_parsed_type_anchor(
                             *span,
                             string_table.resolve(*name).to_owned(),

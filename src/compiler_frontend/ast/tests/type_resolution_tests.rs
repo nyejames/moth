@@ -244,11 +244,13 @@ fn callable_shell_type_lookup_rejects_bare_and_qualified_annotations() {
             ParsedTypeRef::Qualified {
                 path: vec![namespace_name, callable_name],
                 span,
+                local_binding: None,
             }
         } else {
             ParsedTypeRef::Named {
                 name: callable_name,
                 span,
+                local_binding: None,
             }
         };
         let diagnostic = resolve_parsed_type_annotation(
@@ -293,6 +295,7 @@ fn parsed_annotation_resolution_preserves_unresolved_authored_name() {
     let annotation = ParsedTypeRef::Named {
         name: missing,
         span: None,
+        local_binding: None,
     };
 
     let diagnostic =
@@ -328,6 +331,7 @@ fn parsed_annotation_resolution_prefers_inner_spans_for_nested_unknown_types() {
         element: Box::new(ParsedTypeRef::Named {
             name: collection_name,
             span: Some(expected_source_span(source, "MissingCollection")),
+            local_binding: None,
         }),
         span: Some(expected_source_span(source, "{MissingCollection}")),
         fixed_capacity: None,
@@ -361,6 +365,7 @@ fn parsed_annotation_resolution_prefers_inner_spans_for_nested_unknown_types() {
         value: Box::new(ParsedTypeRef::Named {
             name: map_value_name,
             span: Some(expected_source_span(source, "MissingMap")),
+            local_binding: None,
         }),
         span: Some(expected_source_span(source, "{String = MissingMap}")),
     };
@@ -414,6 +419,7 @@ fn parsed_annotation_resolution_rejects_unknown_qualified_type_name() {
     let annotation = ParsedTypeRef::Qualified {
         path: vec![namespace_name, missing_name],
         span: Some(expected_source_span(source, "source.QualifiedMissing")),
+        local_binding: None,
     };
 
     let diagnostic =
@@ -490,6 +496,7 @@ fn namespaced_type_member_candidates_exclude_values_and_child_namespaces() {
     let annotation = ParsedTypeRef::Qualified {
         path: vec![math_name, poin_name],
         span: Some(expected_source_span(source, "math.Poin")),
+        local_binding: None,
     };
 
     let diagnostic =
@@ -540,6 +547,7 @@ fn namespaced_type_member_skips_candidates_when_requested() {
     let annotation = ParsedTypeRef::Qualified {
         path: vec![math_name, poin_name],
         span: Some(expected_source_span(source, "math.Poin")),
+        local_binding: None,
     };
 
     let diagnostic =
@@ -581,6 +589,7 @@ fn namespaced_nested_type_member_names_the_walked_path() {
     let annotation = ParsedTypeRef::Qualified {
         path: vec![math_name, tools_name, missing_name],
         span: Some(expected_source_span(source, "math.tools.Missing")),
+        local_binding: None,
     };
 
     let diagnostic =
@@ -619,6 +628,7 @@ fn namespaced_intermediate_member_candidates_are_child_namespaces_only() {
     let annotation = ParsedTypeRef::Qualified {
         path: vec![math_name, toolz_name, point_name],
         span: Some(expected_source_span(source, "math.toolz.Point")),
+        local_binding: None,
     };
 
     let diagnostic =
@@ -748,6 +758,7 @@ fn unknown_type_name_does_not_suggest_invisible_local_types() {
     let annotation = ParsedTypeRef::Named {
         name: unknown_name,
         span: None,
+        local_binding: None,
     };
 
     let diagnostic =
@@ -879,6 +890,7 @@ fn constant_capacity_resolves_to_fixed_collection() {
         fixed_capacity: Some(ParsedCollectionCapacity::BareConstant {
             name: capacity_name,
             span: None,
+            local_binding: None,
         }),
     };
 
