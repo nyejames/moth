@@ -3,11 +3,11 @@ Trait incompatibility records that two traits cannot both be claimed by the same
 ### Trait incompatibility syntax
 
 [codeblock, $code "moth":
-    TEXT {
+    TEXT = {
         text {This -> String},
     }
 
-    FALLIBLE_TEXT {
+    FALLIBLE_TEXT = {
         try_text {This -> String, Error!},
     }
 

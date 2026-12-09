@@ -1,3 +1,7 @@
+Bracket default construction, String composition and spreading are under
+renewed design review. The examples below preserve the previous comparison
+baseline until a replacement is approved. See @../design-scope (Design scope).
+
 Square brackets construct text, a homogeneous sequence or a map. A binding,
 assignment, parameter, return, field, field default or collection entry can
 supply the immediate receiving type.

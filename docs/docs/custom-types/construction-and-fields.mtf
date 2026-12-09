@@ -101,7 +101,7 @@ required too. An omission reports the relevant nested path, such as
 A supplied nested literal uses its own field defaults. It replaces the
 field's default rather than deep-merging an authored parent value into it.
 This derivation applies to inline declaration-owned anonymous types.
-Independently inferred literals and named child fields do not gain it.
+Const-inferred literals and named child fields do not gain it.
 
 ### Defaults and generics
 

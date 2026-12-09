@@ -10,10 +10,10 @@ A range loop counts through numbers.
 
 This produces `0`, `1`, `2`, `3` and `4`.
 
-Use `to &` when the end value should be included:
+Use `through` when the end value should be included:
 
 [codeblock, $code "moth":
-    loop 0 to & 5 |value| {
+    loop 0 through 5 |value| {
         io.line([: [value]])
     }
 ]
@@ -29,6 +29,8 @@ You can leave out the first `0`.
         io.line([: [value]])
     }
 ]
+
+`loop through 5` also starts from zero and includes `5`.
 
 ### Change the step
 
@@ -55,7 +57,7 @@ Use a negative step:
 This produces `5`, `4`, `3`, `2` and `1`.
 
 The step's sign chooses direction. The bounds never do, so a `5 to 0` head
-visits nothing and `5 to & 0 by -1` includes `0`. You do not need a `reverse`
+visits nothing and `5 through 0 by -1` includes `0`. You do not need a `reverse`
 keyword.
 
 Any range using `F16`, `F32` or `F64` needs an explicit float step:

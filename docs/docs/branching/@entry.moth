@@ -32,10 +32,10 @@ listed = sync_navigation(sidebar_id)!
     `else:` catches the cases that remain. Unguarded patterns can instead cover
     every variant, both option shapes or the common fields of an exact Custom Type.
 
-    A subjectless `if { ... }` selects among independent predicates in order,
-    or among ready channel operations. Each decision uses one mode. See
-    @#pattern-matching (Pattern matching) for ordered predicates and
-    @../async (Channels and readiness) for channel offers.
+    A subjectless `if { ... }` selects among independent predicates in order.
+    See @#pattern-matching (Pattern matching).
+    @../async (Channels and readiness) owns fair channel selection, whose
+    enclosing syntax remains open.
 ]
 
 [section:

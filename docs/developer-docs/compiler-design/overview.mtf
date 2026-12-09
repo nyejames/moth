@@ -37,7 +37,8 @@ greet {
 
 visitor = "Priya"
 
-~[$html:
+$runtime
+[$html:
     <p>[greet(visitor)]</p>
 ]
 ]

@@ -17,20 +17,21 @@ The declaration gives `bounds` a hidden nominal type. The fresh literal
 constructs that type because the receiving field already establishes it.
 Every `Window` uses the same declared type for its bounds.
 
-A value literal can also create its own hidden type:
+A constant can establish a hidden type and supply a runtime value:
 
 [codeblock, $code "moth":
-    size ~= (width = 1280, height = 720)
+    default_size #= (width = 1280, height = 720)
+    size ~= default_size
     ~size.width = 1920
     ~size = (width = 800, height = 600)
 ]
 
-The replacement receives the established type of `size`. An independently
-bound value from another literal site has its own type, even with matching
-fields.
+The replacement receives the established type of `size`. A separately authored
+constant literal has its own type, even with matching fields.
 
-An empty runtime literal needs an established anonymous receiving type, even
-inside another literal:
+Every runtime anonymous literal needs an established receiving type, even
+inside another literal and even when all its fields are constants. A new
+runtime shape needs a named Custom Type. This rule also covers empty literals:
 
 [codeblock, $code "moth":
     Container = (child = ())
@@ -38,8 +39,9 @@ inside another literal:
 ]
 
 The declaration supplies the child's type. Within an executable body,
-`empty = ()` and `holder = (child = ())` have no receiving type for their empty
-literals and are rejected.
+`size = (width = 1280)`, `empty = ()` and `holder = (child = ())` have no
+receiving anonymous type and are rejected. Ordinary `=` does not become a
+const context just because its values could fold.
 Named empty types and constants such as `empty #= ()` remain valid.
 
 Named values can carry anonymous children through functions and modules.

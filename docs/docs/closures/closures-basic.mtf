@@ -76,7 +76,8 @@ exactly when each step happens.
 
 Callback fields can also belong to a declared anonymous child or a variant
 payload. Their declarations still supply the signature. A bare closure inside
-an independently inferred anonymous literal has no receiving signature.
+an anonymous literal needs that declared signature. Every runtime anonymous
+literal also needs an established anonymous receiving type.
 
 A closure body can contain ordinary statements, including locals, loops and
 early returns. The receiving signature supplies every argument type and result.

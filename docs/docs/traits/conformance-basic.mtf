@@ -3,7 +3,7 @@ A type does not satisfy a trait because it happens to have the right methods. It
 ### Method plus conformance
 
 [codeblock, $code "moth":
-    DISPLAY_TEXT {
+    DISPLAY_TEXT = {
         display {This -> String},
     }
 

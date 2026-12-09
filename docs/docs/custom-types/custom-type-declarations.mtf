@@ -88,8 +88,9 @@ An inline anonymous field declares its own complete Custom Type:
 Here `bounds = (...)` declares the field's type. It is not a default value.
 The scalar member `count = 1` is invalid because an ordinary field needs
 its type. In a value expression, `(width = 1280, height = 720)` instead
-supplies field values. See @#anonymous-custom-types (Anonymous Custom Types)
-for that receiving context.
+supplies field values. Runtime literals require an established anonymous
+receiver. Const literals may establish their own identity. See
+@#anonymous-custom-types (Anonymous Custom Types) for those rules.
 
 A callback field declares a head-only braced signature:
 
@@ -130,8 +131,9 @@ select a runtime value interpretation.
 
 Inside a declaration, the colon decides whether a member is a field or
 variant. An uppercase field before the colon is a naming error. Case cannot
-turn it into an implicit variant. In an executable body, empty value literals
-follow the receiving rules in @#anonymous-custom-types (Anonymous Custom Types).
+turn it into an implicit variant. In runtime value positions, all anonymous
+literals follow the receiving rules in
+@#anonymous-custom-types (Anonymous Custom Types).
 
 Common field names are unique. Each variant has a unique name and unique
 payload field names. A payload field cannot reuse a common field name, though

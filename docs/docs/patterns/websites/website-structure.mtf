@@ -55,9 +55,10 @@ Direct top-level `["[...]"]` fragments must fold at compilation. The compiler
 keeps their source order and the builder assembles them into the final document,
 so startup never builds static content.
 
-A direct `["~[...]"]` fragment opts into runtime output. The page's entry runs
-once when selected. The builder publishes runtime fragments only after a
-successful start, so a failed start cannot publish half of that invocation.
+Put `$runtime` on the preceding line to make one direct entry template a
+runtime body fragment. The page's entry runs once when selected. The builder
+publishes runtime fragments only after a successful start, so a failed start
+cannot publish half of that invocation.
 Earlier static fragments remain.
 
 Use `#=` when a folded template needs a name, a field or an importable value.

@@ -3,7 +3,7 @@ Trait requirements describe the methods a conforming type must have. The receive
 ### `This` means the implementing type
 
 [codeblock, $code "moth":
-    DISPLAY_TEXT {
+    DISPLAY_TEXT = {
         display {This -> String},
     }
 ]
@@ -13,7 +13,7 @@ Trait requirements describe the methods a conforming type must have. The receive
 ### Mutable receiver
 
 [codeblock, $code "moth":
-    RESETTABLE {
+    RESETTABLE = {
         reset {~This},
     }
 ]
@@ -23,7 +23,7 @@ Trait requirements describe the methods a conforming type must have. The receive
 ### Named `This` parameters
 
 [codeblock, $code "moth":
-    SAME {
+    SAME = {
         equals {This, other This -> Bool},
     }
 ]

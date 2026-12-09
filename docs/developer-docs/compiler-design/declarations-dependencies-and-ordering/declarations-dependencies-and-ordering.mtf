@@ -140,9 +140,9 @@ Final prose and rendering of diagnostics wait for the diagnostics article. Here 
 
 ## Roadmap and current status
 
-- **Accepted design:** `PreparedHeaderSyntax`, `BoundModuleHeaders` and distinct relationship classes.
+- **Accepted design:** `PreparedHeaderSyntax`, `BoundModuleHeaders` and distinct relationship classes. The parameterless source directive `$runtime` on the preceding line selects one direct entry body fragment for runtime evaluation.
 - **Current implementation:** header and dependency progress rows.
-- **Delivered:** `$config`, `$export`, `$doc` and `$todo` source modifiers attach through one contiguous directive run to their eligible targets, with retained input, visibility and declaration documentation facts. Bare direct entry templates are const-required and explicit `~` templates are runtime fragments. Use the progress matrix for current support.
+- **Delivered:** `$config`, `$export`, `$doc` and `$todo` source modifiers attach through one contiguous directive run to their eligible targets, with retained input, visibility and declaration documentation facts. Bare direct entry templates are const-required. The current Alpha still uses the `~` prefix for runtime fragments rather than the accepted `$runtime` directive. Use the progress matrix for current support.
 - **Deferred or outside scope:** this page does not teach body type checking.
 
 ## Compiler references

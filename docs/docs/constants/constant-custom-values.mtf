@@ -41,14 +41,16 @@ field type unless an established anonymous receiving type supplies one.
 Labels create fields, not local declarations. Initialisers use the
 surrounding scope and cannot refer to earlier labels as new bindings.
 
-Const empty literals may establish their own hidden identity. Their eligible
-runtime materialisation preserves that identity. An independently authored
-empty runtime literal instead needs a receiving type at every empty node.
+Const literals may establish their own hidden identity, including empty
+literals. Their eligible runtime materialisation preserves that identity.
+Every runtime anonymous literal instead needs an established anonymous
+receiving type, recursively, whether its fields happen to fold or not.
 See @../custom-types/#anonymous-custom-types (Anonymous Custom Types).
 
 Ordinary `=` does not become a constant binding merely because its
-initialiser could fold. The value still belongs to the same source type
-family.
+initialiser could fold. `settings = (width = 1280)` cannot invent a runtime
+type, while `settings #= (width = 1280)` establishes a const-owned type.
+The value still belongs to the same source type family.
 
 ### Nested values
 
@@ -101,7 +103,8 @@ An eligible constant can supply an ordinary runtime value:
 ]
 
 `first` and `second` have the constant's same nominal type but independent
-runtime graphs. The write changes only `first`. `alias` is an ordinary
+runtime graphs. Their types come from `defaults` rather than new runtime
+literal sites. The write changes only `first`. `alias` is an ordinary
 shared alias of `first`, with no additional materialisation.
 
 Each independent runtime occurrence of the completed constant creates its

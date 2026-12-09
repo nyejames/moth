@@ -3,7 +3,7 @@ A generic bound says: this placeholder type must provide a specific trait.
 ### One bound
 
 [codeblock, $code "moth":
-    DISPLAY_TEXT {
+    DISPLAY_TEXT = {
         display {This -> String},
     }
 
@@ -19,7 +19,7 @@ Inside `render`, `Item` is known to have a `display` method.
 ### Several bounds
 
 [codeblock, $code "moth":
-    NAMED {
+    NAMED = {
         name {This -> String},
     }
 

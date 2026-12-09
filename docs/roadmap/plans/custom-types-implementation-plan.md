@@ -76,7 +76,7 @@ Check active findings and bugs. Section 11 names inspected owners, not APIs to r
 
 A **Custom Type** is one nominal compound type with ordered common fields and an optional closed variant set. A **variant** selects a representation and owns its payload, not a separate type or method namespace. External receiver methods belong to the named type under ordinary same-file rules.
 
-An **anonymous custom type** has the same semantics but no independently writable type name. Its origin is an inline declaration or a literal site. `#` selects compile-time evaluation, not another type family. Replace source-language "const record" and "runtime anonymous record" with "anonymous custom type/value", qualifying evaluation time when useful. MON data records and physical compiler records may retain their technical names.
+An **anonymous custom type** has the same semantics but no independently writable type name. Its origin is an inline declaration or a literal site in a const context. Runtime construction requires an established anonymous receiver and cannot invent a type, even when its values could fold. `#` selects compile-time evaluation, not another type family. Replace source-language "const record" and "runtime anonymous record" with "anonymous custom type/value", qualifying evaluation time when useful. MON data records and physical compiler records may retain their technical names.
 
 Parentheses enclose Custom Type members or supplied arguments. Braces enclose callable heads/bodies, controls, scopes and traits. Pipes enclose contextual loop, pattern and catch captures. A mandatory colon separates variants. Structure and receiving context classify declarations before category naming is validated.
 
@@ -133,7 +133,7 @@ Preserve shared Unicode lexical and reserved-name rules. Casing checks apply to 
 
 Declaration context makes `bounds = (width I32, height I32)` an anonymous field type, not a default. `count = 1` is invalid because an ordinary field needs its type. Value context makes `(width = 1280, height = 720)` a named-entry literal, without type annotations or field access qualifiers.
 
-An empty `name = ()` in declaration context is a type shell before naming validation. A wrong-case type name cannot reinterpret it as a runtime binding. Empty literals in runtime value positions instead follow section 4.3's receiving rule.
+An empty `name = ()` in declaration context is a type shell before naming validation. A wrong-case type name cannot reinterpret it as a runtime binding. All anonymous literals in runtime value positions instead follow section 4.3's receiving rule.
 
 ### 3.4 Functions, methods and traits
 
@@ -162,12 +162,12 @@ reset {
     ~this.count = 0
 }
 
-DISPLAY_TEXT {
+DISPLAY_TEXT = {
     display {This -> String},
 }
 ~~~
 
-The shared callable owner supplies braced heads, mandatory callable head/body colons and comma-separated parameter/result lists with permitted trailing commas. Head newlines are whitespace. Follow the canonical layout in [Function declarations](../../docs/functions/function-declarations.mtf), including `name {:` for an empty head with no parameters and no return contract. Small receiving signatures may remain inline. Trait requirements and restricted foreign annotations use head-only braces. Preserve generic semantics, ordinary result/error slots, whole Never `-> !`, access and declaration placement. Calls keep parentheses. Trait conformance keeps `must`, while trait declarations omit it.
+The shared callable owner supplies braced heads, mandatory callable head/body colons and comma-separated parameter/result lists with permitted trailing commas. Head newlines are whitespace. Follow the canonical layout in [Function declarations](../../docs/functions/function-declarations.mtf), including `name {:` for an empty head with no parameters and no return contract. Small receiving signatures may remain inline. Trait requirements and restricted foreign annotations use head-only braces. Preserve generic semantics, ordinary result/error slots, whole Never `-> !`, access and declaration placement. Calls keep parentheses. A trait declaration binds its static contract with `=`, including `MARKER = {}`. Trait conformance keeps `must`.
 
 ### 3.5 Callback heads and contextual captures
 
@@ -186,7 +186,9 @@ An immediate declared callback slot supplies the literal's types, access and res
 
 ### 3.6 Shared control syntax
 
-Consume the shared [block grammar](../../docs/language-overview/blocks-and-statements.mtf). Control headers precede their body braces, with no opening head/body colon. Binary conditionals use `if condition { ... }`, full matches use `if subject { ... }` without outer `is` and subjectless selection uses `if { ... }`. Single-pattern predicates keep `is`. The first case starts on the next logical line after the opening brace. Later case headers and `else:` start logical lines. Binary `else:` stays inside the same brace pair. Statement loops use `loop source |captures| { ... }`, and `loop { ... }` has the same semantics as `loop true { ... }`. Recovery uses `catch |err| { ... }` or `catch { ... }`. Inline if/catch and bracket controls retain their host grammar.
+Consume the shared [block grammar](../../docs/language-overview/blocks-and-statements.mtf). Control headers precede their body braces, with no opening head/body colon. Binary conditionals use `if condition { ... }`, full matches use `if subject { ... }` without outer `is` and ordered subjectless predicates use `if { ... }` with a required fallback. Single-pattern predicates keep `is`. The first case starts on the next logical line after the opening brace. Later case headers and `else:` start logical lines. Binary `else:` stays inside the same brace pair. Statement loops use `loop source |captures| { ... }`, and `loop { ... }` has the same semantics as `loop true { ... }`. Ranges use exclusive `to` and inclusive `through`. Recovery uses `catch |err| { ... }` or `catch { ... }`. Inline if/catch and bracket controls retain their host grammar.
+
+Channel-readiness selection needs a distinct enclosing form. `select` is the leading keyword candidate, while whether to combine it with `if` remains undecided. The former readiness use of bare `if { ... }` and the symbolic `if <>` proposal are superseded. Readiness syntax implementation stays blocked until explicit approval. Preserve the accepted offer, guard, fairness and lifetime semantics in [Channels](../../docs/async/channels.mtf) without selecting an opener here.
 
 Plain `{ ... }` scopes preserve enclosing control targets and create no declared region or task join. The shared directive owner supplies `$region name` on eligible standalone runtime scopes, loops and statement conditionals/matches. Each directly owned body has its own declared identity, with a fresh activation per loop iteration. Conditions, loop sources, subjects, pattern tests, guards and offers precede body entry, while captures keep their ordinary ownership and backing lifetimes. [Declared regions](../../docs/memory/declared-regions.mtf) owns placement and lifetime rules. This plan preserves that handoff without enabling region execution or duplicating its grammar tests. `::` selects variants in values/patterns, never declarations. Parentheses introduce neither tuples nor a universal unit type.
 
@@ -205,30 +207,33 @@ Window = (title String, bounds = (width I32, height I32))
 window = Window("Game", bounds = (width = 1280, height = 720))
 bounds = window.bounds
 
-other_bounds = (width = 1280, height = 720)
--- Rejected: independently inferred nominal type.
+other_bounds #= (width = 1280, height = 720)
+-- Rejected: the constant has a distinct nominal type.
 invalid_window = Window("Game", bounds = other_bounds)
 ~~~
 
 Every `Window` uses the hidden identity owned by its `bounds` declaration. A fresh received literal constructs that exact type. Existing same-shaped values never convert structurally.
 
-### 4.3 Literal-owned anonymous types
+### 4.3 Runtime receivers and const-owned identities
 
-Without an established hidden receiver, each eligible nonempty runtime literal site owns a distinct nominal identity. Repeated execution, aliases and copies preserve it. Concrete materialisations of an enclosing generic body specialise it.
+Every runtime anonymous literal requires an established hidden receiver, recursively, whether empty or nonempty. Runtime values may construct that existing type but never introduce a new anonymous identity. Source context determines this rule, not constant folding, optimisation profile or whether the supplied expressions happen to be literals. Reject unreceived forms such as `value = (count = 3)`, `empty = ()` and `holder = (child = ())` at the unsupported literal. Later uses and sibling expressions cannot supply a missing receiver.
 
-Every empty runtime literal node requires an established anonymous receiver, including a child inside a nonempty literal. In runtime value positions, reject `empty = ()` and `holder = (child = ())` at the unsupported empty node. Later uses cannot supply its missing receiver. Named empty declarations, inline empty declarations, contextual construction and const empty values remain valid. Independent const empty sites have distinct identities and eligible runtime materialisation preserves them. Ordinary no-value completion remains separate.
+A const-context literal may own a distinct static-site identity when no receiver supplies one. Repeated evaluation, aliases, copies and eligible runtime materialisation preserve that identity. Enclosing concrete identities qualify const origins where applicable. Thus `defaults #= (count = 3)` followed by `value ~= defaults` remains valid, and `~value = (count = 4)` receives the already established type.
+
+Named empty declarations, inline empty declarations, contextual empty construction and const empty values remain valid. Independent const empty sites have distinct identities. Ordinary no-value completion remains separate, with no universal unit type.
 
 ### 4.4 Context propagation
 
 An established hidden receiver propagates through nested literals and supported value-producing receiving sites, including both branches of a value-producing assignment to an existing hidden-typed place.
 
-Without that receiver, separate branch literals remain nominally distinct. Never adopt the first branch's type, infer missing fields/variants from siblings or use anonymous literals to construct named types. Named field-only types require their named constructor.
+Without that receiver, runtime branch literals are rejected. Const branch literals may own distinct identities and do not unify by shape. Never adopt the first branch's type, infer missing fields/variants from siblings or use anonymous literals to construct named types. Named field-only types require their named constructor.
 
 ### 4.5 Visibility and permitted boundaries
 
 | Use | V1 rule |
 | --- | --- |
-| Local construction, projection, compatible assignment and copy | Ordinary access and exact-type rules |
+| Runtime construction of a fresh anonymous literal | Requires an established hidden receiver at every node |
+| Projection, compatible assignment, materialisation and copy | Ordinary access and exact-type rules preserve the existing identity |
 | Hidden descendants inside a named value crossing a function/module boundary | Allowed transitively, with local projection afterwards |
 | Anonymous constants exported, imported, re-exported or materialised at runtime | Allowed when value-eligible, preserving original identity |
 | Standalone authored parameter/return type, alias or conformance naming a hidden type | No source spelling |
@@ -299,7 +304,7 @@ third = Window("Game", settings = (bounds = (width = 1920)))
 
 During declaration completion, derive an inline field-only default exactly when every child has an explicit or recursively derived default. Work children-before-parent. A missing descendant makes dependent ancestors required, with a useful omission path such as `settings.bounds.width`.
 
-This applies only to declaration-owned anonymous fields, not named child fields or independently inferred literals. The constructions above yield bounds 1280x720, 1280x720 and 1920x720.
+This applies only to declaration-owned anonymous fields, not named child fields or const-inferred literals. The constructions above yield bounds 1280x720, 1280x720 and 1920x720.
 
 ### 5.5 Defaults and generics
 
@@ -486,6 +491,7 @@ These boundaries remain deliberate:
 - Anonymous default-variant syntax, multiple variant sets, variant subtypes or nested variant families.
 - General nested patterns, recursive coverage, destructuring assignment or pattern parameters.
 - Structural typing, spreading, shape conversion or branch-order inference.
+- Runtime inference of a new anonymous type from a value literal. Contextual runtime construction and const-owned materialisation remain supported.
 - General anonymous type expressions, standalone hidden signatures/conformances or hidden methods.
 - Generic-dependent defaults, generic const evaluation or new recursive/mutually recursive type acceptance. The earlier phrase "mutual types" did not approve recursion.
 - A new function-value type, standalone closure inference, const closures or foreign callbacks.
@@ -507,7 +513,7 @@ Consolidate `generic_instance_fields_for`/`generic_instance_variants_for` into o
 
 ### 11.2 Identity and publication
 
-Use existing semantic/canonical origin owners. Declaration-owned hidden origins combine the owning nominal origin and semantic member route, distinguishing common and variant payload membership. Concrete enclosing arguments qualify that origin. Literal origins belong to static sites/concrete bodies, rooted in the owning constant's stable origin when exported.
+Use existing semantic/canonical origin owners. Declaration-owned hidden origins combine the owning nominal origin and semantic member route, distinguishing common and variant payload membership. Concrete enclosing arguments qualify that origin. Literal origins belong only to const-context static sites and their owning concrete context, rooted in the owning constant's stable origin when exported. A runtime literal receives an existing origin and never registers a new one.
 
 Origins never derive from field shape, source offsets, display names, export aliases, thread order or donor-local IDs. Preserve existing same-module file-move and re-export identity rules.
 
@@ -621,9 +627,9 @@ Each task must leave its producer/consumer handoff testable. Phases 2-5 include 
 
 - [ ] Resolve eligible declaration/import bindings before type shape. Preserve nominal alias rejections and constructor import aliases. Enforce section 5.1, resolving contextual variants only from an established receiver.
 - [ ] Replace immediate struct/choice finishers and `DeferredStructCall`/`DeferredChoiceCall` with the unified target/view. Adapt `DeferredCall`, `GenericNominalConstructor` and `GenericNominalTemplate` through shared nominal inference/retention. Keep concrete and unresolved-generic state distinct where needed. Reuse parser slots, `resolve_call_arguments` and authored ordinals without reparsing/rerouting. Use `expectations_from_constructor_fields_with_substitution` instead of cloning another substituted field list.
-- [ ] Register declaration-owned hidden origins from retained member routes with this first consumer. Implement named-entry literals through the existing argument parser. Reuse an expected hidden type or register a static-site type after exact field/numeric completion. Land Task 4A's marker removal with this producer wherever shared literal completion requires it, without a temporary const-flavoured type or parallel literal path.
+- [ ] Register declaration-owned hidden origins from retained member routes with this first consumer. Implement named-entry literals through the existing argument parser. Reuse an expected hidden type. Register a new static-site type only in a const context after exact field/numeric completion. Keep source evaluation context separate from foldability and reject unreceived runtime literals without inventing identities. Land Task 4A's marker removal with this producer wherever shared literal completion requires it, without a temporary const-flavoured type or parallel literal path.
 - [ ] Extend existing substitution and generic-use visitors for hidden descendants. Count actual recursive member use separately from enclosing identity arguments. Refresh specialised hidden views at the same completion boundary.
-- [ ] Propagate established hidden receivers through supported receiving sites and nested literals. Require one at every empty runtime literal node and diagnose the exact missing receiver before hidden-type registration. Preserve contextual empties, named/inline empty declarations and const empty identities. Reject independent same-shaped values and branch-order inference, retaining duplicate/missing-field and nominal-origin diagnostics.
+- [ ] Propagate established hidden receivers through supported receiving sites and every nested runtime anonymous literal, including nonempty children and branches. Diagnose the exact missing receiver before new hidden-type registration. Preserve contextual construction, named/inline empty declarations and const-owned identities/materialisation. Reject independent same-shaped values and branch-order inference. Exercise duplicate/missing-field and nominal-origin diagnostics with valid receivers so the new admission check does not mask those controls.
 - [ ] Replace `resolve_or_register_generic_struct`/`resolve_or_register_generic_choice` and their split maps with one HIR nominal registration/query consuming the completed `TypeId` and member view. Delete `GenericInstantiationKey` reconstruction and re-interning at this boundary. Retain only lowering IDs/selectors required by consumers, without choosing physical layout. Ordinary common-field projection consumes the AST selector, replacing `resolve_field_id_for_type_or_error`'s path/name scan.
 - [ ] Deliver construction/projection HIR and JS with the producer, including collision-free discriminant encoding. Extend CT-04/06 with two instances of one generic declaration whose hidden children have different exact types. Validate resolved member/type agreement and preserve numeric completion. Tasks 4B/4C qualify these reads/writes through new hidden public transport. No anonymous-only runtime path remains.
 - [ ] Extend existing HIR validation coverage so repeated uses of one completed `TypeId` share its derived nominal view, distinct types stay distinct and selectors survive remapping. Assert those relationships rather than exact IDs or table shape. CT-07 later pairs dot and named-capture access to the same common field.
@@ -659,7 +665,7 @@ Each task must leave its producer/consumer handoff testable. Phases 2-5 include 
 
 #### Task 4C: Qualify generic materialisation and methods
 
-- [ ] Tasks 3B/3C deliver local hidden inference and concrete default rebinding. Exercise that same inference/substitution path through generated and imported generic consumers, refreshing descendants before immutable generated/public closure consumption. Add no second generic completion path.
+- [ ] Tasks 3B/3C deliver contextual hidden completion, const-site typing and concrete default rebinding. Exercise that same inference/substitution path through generated and imported generic consumers, refreshing descendants before immutable generated/public closure consumption. Add no second generic completion path.
 - [ ] Pair a valid concrete hidden default inside a genuinely used generic declaration with an unused-parameter rejection where only hidden-origin identity mentions the parameter. Exercise immediate and retained numeric constructor inference.
 - [ ] Verify same-file/aligned-generic methods, field-name collision rejection and explicit conformance, including materialised named constants.
 - [ ] Run CT-04/05/06 and profile parity. No pending numeric state, donor-local identity or interpreter handle may escape.
@@ -690,7 +696,7 @@ Declared-region delivery consumes the existing arm boundaries established here. 
 
 #### Task 5C: Reuse patterns in hosts and receiver replacement
 
-- [ ] Route statement/value predicates, full matches, ordered subjectless predicate arms and conditional template heads through shared resolution/capture lowering. Preserve each host's admission, authored evaluation order and effects. Keep TIR local and consume the control owner's ordered/readiness mode distinction.
+- [ ] Route statement/value predicates, full matches, ordered subjectless predicate arms and conditional template heads through shared resolution/capture lowering. Preserve each host's admission, authored evaluation order and effects. Keep TIR local and preserve the distinction between ordered predicates and fair channel-readiness selection. Readiness opener parsing remains blocked under section 3.6.
 - [ ] Consume the coordinator's retained external repeated-predicate header. Its depth-aware classification distinguishes `is` pattern captures from collection suffixes and retains nested expressions. The control's own body brace ends the header, while a closure nested inside a call keeps its own delimiters. Keep `loop { ... }` / `loop true { ... }` equivalence, range/collection syntax and bracket-loop restrictions with that shared grammar/control owner.
 - [ ] Reuse `lower_while_with_body_emitter`, nearest-loop targets and normal return/error edges. Each success defines new bindings, not updates to prior aliases. Reuse prepared const frames for eligible const loops. Add no predicate-loop backend instruction, capture-retirement pass or separate evaluator.
 - [ ] Route mutable `this` through existing assignment receiving/access validation and `HirWriteTarget::AssignPlace`. Reuse JS write-through and ordinary fallible RHS-before-write lowering, without a receiver-specific replacement/copy-back operation.
@@ -760,7 +766,7 @@ The interview closed after 14 questions. These are accepted decisions, not quest
 | Q5. Anonymous variants | Full inline Custom Type grammar, including variants and further anonymous children | Sections 3-5, coordinated shell owner and Tasks 3A/3B |
 | Q6. Const/runtime anonymous unification | Preserve nominal identity and allow eligible whole runtime materialisation, including imported/exported constants | Section 8, Phase 4 |
 | Q7. Mutable option captures | Shared capture/access machinery with ordinary option-inner validity | Section 7, Phase 5 |
-| Q8. Anonymous branch receivers | Established receiver propagates. Independent branch literals do not unify by shape or source order | Section 4, Task 3B |
+| Q8. Anonymous branch receivers | Established receiver propagates. Unreceived runtime literals are rejected. Const branch identities do not unify by shape or source order | Section 4, Task 3B |
 | Q9. Pattern hosts | Extend the shared single-pattern model to loops and template heads | Section 7, Task 5C |
 | Q10. Callback captures | Borrow callable slots under existing closure constraints. Deliver with closures | Sections 7.7 and 16.3 |
 | Q11. Guard mutation | Allow proved disjoint mutations. Captures are read-only until guard success and subject/tag validity is protected | Section 7.4, Task 5B |
@@ -778,16 +784,19 @@ The earlier accepted decisions also remain binding: one common-field/variant typ
 | Braced Custom Type declarations | Parenthesised declarations with the mandatory variant colon |
 | `::`, a leading pipe or a keyword marking variant declarations | Bare variant name or `Variant = (...)` after the colon |
 | Pipe-delimited or parenthesised declared function parameters | Braced function/method heads and head-only trait/foreign signatures |
+| Trait declarations without `=` | `TRAIT = {requirements}`, including empty marker traits |
 | Pipe-delimited or parenthesised callback signatures, or `=` before a callback type | Head-only braced receiving signatures |
 | Expression-only `\|names\| => expression` closures | Contextual `{names: statements}` with full ordinary bodies and explicit results |
 | Colon/semicolon callable bodies or callable implementations without a head/body colon | Braced callable heads with a mandatory implementation colon |
 | All-braced control heads such as `if {condition: ... }` or `loop {source: ... }` | External control headers followed by body braces, with no opening colon |
+| Inclusive ranges written `to and` or `to &` | `through` for inclusive bounds, with exclusive `to` unchanged |
+| Readiness inferred from cases inside bare `if { ... }` or proposed `if <>` | Distinct readiness opener undecided and blocked. `select` leads, with any `if` combination still open. Ordered subjectless `if` remains accepted |
 | Colon-prefixed plain scopes or named-region brace syntax | Plain `{ ... }` scopes and `$region name` on an eligible following statement |
 | Positional, all-fields, declaration-order payload captures | Named selective pipe captures |
 | Choice payloads are always immutable | Ordinary shared/mutable projection access |
 | Any guarded variant match requires `else` | Coverage counts unguarded arms only |
 | Direct assignment to mutable `this` is always rejected | Ordinary write-through whole-value replacement |
-| Blanket rejection or unconditional inference of empty runtime values | Each empty runtime literal node needs an established anonymous receiver. Named/inline empty declarations, const empties and their runtime materialisation remain valid |
+| Inferred nonempty runtime records or an empty-only receiver requirement | Every runtime anonymous literal node needs an established anonymous receiver, independently of foldability. Inline declarations, contextual construction, const-owned identities and their runtime materialisation remain valid |
 | Uppercase ordinary constants or case-driven declaration classification | Structural classification followed by category casing, with `snake_case` for every ordinary constant |
 | Anonymous constants share a marker and cannot materialise whole at runtime | Real nominal identity and eligible graph materialisation |
 | Hidden anonymous identity is rejected through every public or function boundary | The explicit allowed-boundary matrix in section 4.5 |
@@ -803,8 +812,8 @@ The anonymous-record and repeated option-capture work items have been retired af
 
 | Former work | Surviving obligation and owner |
 | --- | --- |
-| Runtime anonymous records: parsing and nesting | Task 3B reuses the shared named-entry parser and completed constructor handoff. Nested literals, explicit named children and references to existing hidden children are required together, through ordinary Custom Type HIR. |
-| Runtime anonymous records: identity and inference | Tasks 3B and 4B preserve static-site and concrete-body identity, alias/copy identity and recursive allowed-boundary checks. Task 3B resolves bounded numeric leaves before registering completed hidden types. CT-04 covers distinct sites and both legal named-parent transport and unsupported standalone uses. |
+| Runtime anonymous records: parsing and nesting | Task 3B reuses the shared named-entry parser and completed constructor handoff. Runtime literals need established receivers. Contextual nested literals, explicit named children and references to existing hidden children use ordinary Custom Type HIR. |
+| Runtime anonymous records: identity and inference | Tasks 3B and 4B preserve declaration-owned and const-site identity, alias/copy identity and recursive allowed-boundary checks. Runtime literals receive an existing type rather than infer one. Task 3B resolves bounded numeric leaves before completing hidden types. CT-04 covers const-site distinctions, runtime receiver requirements and legal named-parent transport. |
 | Runtime anonymous records: access and values | Tasks 3B, 5B and 5D preserve incoming child permissions, ordinary projection lookup, retained aliases, exact numeric identities and explicit graph-copy topology. CT-04, CT-05 and CT-10 cover those contracts without a second runtime representation. |
 | Runtime anonymous records: targets and diagnostics | Task 6B uses ordinary supported aggregate lowering and exact reachable-target diagnostics, including unsupported Dec or aggregate representations. CT-04 and CT-11 retain nested duplicate-label locations, useful hidden-origin diagnostics and legal extracted ordinary leaves. |
 | Repeated option capture: header and lowering | The syntax coordinator owns retained predicate headers. Task 5C consumes them for option-inner selection, ordinary loop CFG/error edges and nearest-loop targets. The subject runs once per attempt, `none` or a pattern mismatch exits and each body has fresh capture bindings. |
@@ -812,7 +821,7 @@ The anonymous-record and repeated option-capture work items have been retired af
 | Repeated option capture: host boundary | Conditional template heads reuse the accepted single-pattern resolver. Bracket collection loops keep their own permitted headers and effects. This transfer does not add repeated optional producers to bracket loops or collection results to statement loops. |
 | Channels integration | This plan delivers the ordinary repeated statement option loop. The Channels runtime owner supplies actual channel receive, suspension, exhaustion, endpoint release and invocation joins, then verifies stream draining with that delivered loop. |
 
-Empty runtime admission follows section 4.3's recursive receiver rule, replacing both blanket rejection and unconditional inference. The const-only marker split and blanket transitive hidden-type escape ban remain superseded. Ordinary capture access and section 7.6 replace immutable-only option captures and the prohibition on Custom Type predicate loops. Keep unrelated boundary, numeric, alias, copy and target controls.
+All runtime anonymous admission follows section 4.3's recursive receiver rule, replacing inferred runtime records and the earlier empty-only restriction. The const-only marker split and blanket transitive hidden-type escape ban remain superseded. Ordinary capture access and section 7.6 replace immutable-only option captures and the prohibition on Custom Type predicate loops. Keep unrelated boundary, numeric, alias, copy and target controls.
 
 The syntax coordinator owns the complete retained grammar, naming and whole-corpus cutover, with all seven assigned bug closures. This plan owns compound-type completion, defaults, nominal identity/publication, mutation, pattern places, repeated predicate execution and nominal MON schemas. Ordered subjectless predicate arms consume the same pattern owner. Both meet at one primary-branch public cutover behind the const graph and provenance gates. Closure runtime delivery remains later.
 
@@ -833,12 +842,12 @@ Map families to actual case IDs, module filters and targets at activation. Selec
 | CT-01 | Coordinator-owned shell tests distinguish `Marker = ()`, `marker = Marker()`, `empty_value #= ()`, zero-input callable heads/calls and nested braced callback heads. Declaration-context `name = ()` is a type shell before case validation. Check Unicode/uncased names, exact spans, colon depth and declarations after multiline dependencies | Wrong-case empty type names stay naming errors rather than runtime reinterpretation. Runtime empty value positions reach CT-04's receiving check. Retain missing/duplicate/empty variant sections, duplicate variants, variant defaults, variants before the colon, common members after it, `Variant = ()`, wrong-case fields/variants/constants, `field = 1`, `field ~Type`, typed literal entries and malformed callbacks | Coordinated grammar, 3A consumer |
 | CT-02 | `custom_type_construction_order`: common fields precede payload slots, while supplied named arguments produce an exact authored-order trace and execute once. Check all completed values and every constructor-parenthesis shape | Missing required common/payload field, duplicate supply, common/payload name collision, unknown label, positional-after-named, excess args, `Type()` with variants, `Type::Variant` without variants and transparent alias constructor/qualifier misuse | 3B |
 | CT-03 | `custom_type_nested_defaults`: verify the three Window constructions produce 1280x720, 1280x720 and 1920x720. Mutating one default application leaves another unchanged. Deliberate sharing inside one default survives | Missing deep width names the full path, optional without default remains required, named Size field remains required, inline single variant remains required, invalid unused default, generic-dependent empty/none default, nested/inactive default dependencies and bounded deep/shared graph failure | 3C derivation, 4B import |
-| CT-04 | `custom_type_anonymous_identity`: contextual assignment and recursively received empties succeed, repeated execution keeps each nonempty site's identity, aliases/copies retain type and named parents cross functions/modules with projectable hidden children. Named/inline empty declarations and materialised const empties remain valid | Unreceived runtime empties fail at each empty node, including inside nonempty literals. Independent same-shaped values and const empty sites mismatch, branch-only shape agreement fails, distinct variant-member paths/specialisations stay distinct and unsupported standalone exposure/generic uses fail | 3B local, 4B public, 4C generic |
+| CT-04 | `custom_type_anonymous_identity`: contextual runtime construction, assignment and branch results preserve established identities, including recursively received empties. Const sites retain identity across materialisation, aliases and copies. Named parents cross functions/modules with projectable hidden children. Named/inline empty declarations remain valid | Unreceived runtime literals fail at each node whether empty, nonempty or wholly foldable. Ordinary bindings do not become const contexts. Separate const sites, declaration paths and concrete specialisations remain incompatible, runtime branch-only shape agreement supplies no receiver and unsupported standalone exposure/generic uses fail | 3B local, 4B public, 4C generic |
 | CT-05 | `custom_type_constant_materialisation`: whole local/imported/re-exported constants preserve type identity. Separate runtime occurrences are independent, while repeated children within one occurrence share. Verify values and alias-sensitive borrow behaviour | Runtime-ineligible nested content names its path, readonly runtime inputs cannot gain authority, equal independent allocations do not merge, producer-local handles do not escape and graph expansion fails boundedly | 4A graphs, 4B import |
 | CT-06 | `custom_type_generic_members`: nested declared payload infers String, concrete defaults survive specialisation, early shell completion refreshes generic views, retained numeric constructors complete once, named methods and explicit conformance behave normally | Unused parameter even when carried in hidden identity, independent hidden child mismatch, generic-dependent defaults, per-variant generics/methods, imported extension method and any field/method name collision | 2B refresh, 3B/4C inference and methods |
 | CT-07 | `custom_type_state_machine`: use common fields, two variants, bare tag tests, out-of-order/renamed captures, common-only destructuring, mutable payload writes and whole receiver replacement. Assert final state and preserved/defaulted fields | Unknown/repeated capture field, duplicate local name, shadowing, direct payload dot access, immutable capture write, mutable temporary capture, shared receiver replacement and a live capture invalidated by replacement | 5A resolution, 5B places, 5C replacement |
 | CT-08 | `custom_type_guard_access`: subject call count is one, only matching guards run, false-guard effects persist, a later unguarded arm completes coverage and mutable captures activate only on success. Include a proved disjoint common-field mutation | Guard writes through a requested mutable capture, captured-field mutation, shared-child overlap through another route, subject/tag replacement during guard, missing unguarded coverage and invalid const generation witness at the guarded-selection boundary | 5A coverage, 5B guard/access |
-| CT-09 | `custom_type_pattern_hosts`: option capture writes through, ordered subjectless arms share capture/guard semantics and skip later subjects after success, predicate loops stop on mismatch, continue reevaluates once, retained provenance outlives a binding and template heads produce expected text/no-output | Nested patterns, full template multiarm match, wrong option/custom capture interpretation, premature loan retirement, forbidden const/template effect and computed-subject mutable capture. Shared control tests retain required ordered fallback and mixed-mode rejection | 5C with shared control owner |
+| CT-09 | `custom_type_pattern_hosts`: option capture writes through, ordered subjectless arms share capture/guard semantics and skip later subjects after success, predicate loops stop on mismatch, continue reevaluates once, retained provenance outlives a binding and template heads produce expected text/no-output | Nested patterns, full template multiarm match, wrong option/custom capture interpretation, premature loan retirement, forbidden const/template effect and computed-subject mutable capture. Shared control tests require the ordered fallback and reject channel-offer arms in ordered predicates. Readiness opener tests await the section 3.6 decision | 5C with shared control owner |
 | CT-10 | `custom_type_value_operations`: equality varies independently with tag, common field and active payload. Same-identity anonymous/empty values compare normally. Explicit copy preserves internal sharing and separates mutable source storage | Different nominal types, unsupported inactive field, collection/map equality and recursive equality extension. Closure delivery later adds inactive callback/noncopyable whole-type controls | 5D |
 | CT-11 | `custom_type_backend_layout`: execute common/payload writes, aliases, replacement and equality with an authored `tag` field and any permitted backend-sensitive key. Confirm exact result/order | Reachable unsupported Wasm aggregate/access has the precise target diagnostic, unreachable unsupported code does not poison a supported entry and builtin Error/option/value channels retain their established representation | 6B |
 | CT-12 | Existing `mon_syntax_parity` and codec API tests decode, complete, encode and round-trip common-plus-payload defaults. Include anonymous variant schemas, received empty records, explicit none, bare-with-common fields, exact numerics and lexical names unrestricted by source category casing | Unknown/duplicate label, duplicate schema variant, common/payload collision, wrong qualifier, missing deep field, expression in literal data, default budget exhaustion, host `Field::required` remains required and a bare variant is not a document root | 6A |
@@ -849,7 +858,7 @@ Keep diagnostics near their owning source. A constructor omission points to the 
 ### 14.3 Cross-cutting assertions
 
 - Use field-only, variant-only and mixed shapes. Cover bare variants with common fields and all-default payloads to distinguish total-field parentheses from payload arity.
-- Preserve anonymous nested construction, explicit named children, existing child references, duplicate inner labels and extracted leaves. Cover every exact integer and binary-float width, Byte and scale-specific Dec through construction/projection/mutation without carrier-based retyping or new arithmetic.
+- Preserve contextually typed anonymous nested construction, explicit named children, const materialisation, existing child references, duplicate inner labels and extracted leaves. Supply valid receivers to semantic negatives so the missing-receiver rule cannot mask their purpose. Cover every exact integer and binary-float width, Byte and scale-specific Dec through construction/projection/mutation without carrier-based retyping or new arithmetic.
 - Pair runtime overlap rejections with valid disjoint/last-use cases. Verify replacement on success and failure, including earlier RHS effects that remain committed.
 - Distinguish const static eligibility from executed generation failure. Preserve never-called/unselected checking policy. Exercise finite budgets through derivation, freeze, import and lowering, since a bounded store can still feed an exponential consumer.
 - Reuse profile-parity evidence for exact types, public interfaces and validated HIR. Execute supported-target access/value tests. Parser acceptance, highlighting and rendered docs cannot prove runtime semantics.

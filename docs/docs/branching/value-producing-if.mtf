@@ -150,7 +150,8 @@ An established anonymous receiving type propagates into fresh literals in
 each producing branch:
 
 [codeblock, $code "moth":
-    size ~= (width = 1280, height = 720)
+    default_size #= (width = 1280, height = 720)
+    size ~= default_size
 
     ~size = if wide {
         then (width = 1920, height = 1080)
@@ -159,7 +160,8 @@ each producing branch:
     }
 ]
 
-Without that receiver, separately authored anonymous literals keep distinct
-nominal identities. Matching field names do not unify them and the first branch
-does not establish the other branch's type. See
+Without that receiver, runtime anonymous branch literals are rejected.
+Const literal sites can establish distinct nominal identities, and matching
+field names do not unify them. The first branch does not establish the other
+branch's type. See
 @../custom-types/#anonymous-custom-types (Anonymous custom types).

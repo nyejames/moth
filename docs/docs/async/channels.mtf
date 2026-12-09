@@ -1,6 +1,10 @@
 ## Channels V1 reference @#channel-reference
 
-Channels V1 defines the following accepted end-state behaviour. Compiler and runtime delivery are pending. See @#channel-guide (the short guide) for an introduction and @../progress (Progress) for target support.
+Channels V1 defines the following accepted end-state behaviour. Compiler and
+runtime delivery are pending. Readiness selection's enclosing syntax is an
+open decision and its syntax implementation is blocked until that choice is
+explicitly approved. See @#channel-guide (the short guide) for an introduction
+and @../progress (Progress) for target support.
 
 Moth uses cooperative tasks and typed channels for concurrent work. Like Go, ordinary functions can wait for communication or IO without a separate async function type. Unlike detached goroutines, Moth tasks belong to the function invocation that starts them. Static access and lifetime validation apply across every task boundary.
 
@@ -89,20 +93,29 @@ A top-level optional payload needs two independently representable states of abs
 
 ### Selecting a ready operation
 
-A subjectless `if { ... }` whose cases offer channel operations selects one
-ready operation. It is a statement form. Subjectless ordinary-predicate cases
-instead use ordered first-success selection with a required fallback. The
-modes cannot mix. See @../branching/#pattern-matching (Pattern matching).
+A readiness statement selects one ready channel operation. Its fair
+arbitration is distinct from ordered subjectless predicate selection. The
+enclosing syntax must make that distinction explicit before the cases are
+read. The former readiness use of bare `if { ... }` is superseded. Ordinary
+subjectless `if` retains first-success predicates and a required fallback.
+See @../branching/#pattern-matching (Pattern matching).
+
+**Open syntax decision:** `select` is the leading keyword candidate. Whether
+the final form also includes `if` remains undecided. The symbolic `if <>`
+proposal is rejected. No candidate is accepted source syntax, and readiness
+syntax implementation is blocked pending an explicit final choice. The offer,
+guard, commitment and lifetime contracts below remain accepted.
+
+These are arm fragments only. The unsettled statement opener is deliberately
+omitted:
 
 [codeblock, $code "moth":
-    if {
-        case incoming = << reader:
-            handle(incoming)
-        case pending >> writer:
-            io.line("sent")
-        else:
-            io.line("nothing ready")
-    }
+    case incoming = << reader if listening:
+        handle(incoming)
+    case pending >> writer:
+        io.line("sent")
+    else:
+        io.line("nothing ready")
 ]
 
 A readiness block requires at least one `case`. The first case begins on the
@@ -116,20 +129,12 @@ another level. Commas do not separate arms.
 
 A winning receive binds its optional result in that arm's body. Write `case << reader:` to receive and discard it. A trailing `if` guard enables a candidate when its Bool is true. The guard reads existing bindings. The prospective receive binding first exists after its operation wins. A Boolean expression or value pattern alone cannot serve as a readiness arm.
 
-[codeblock, $code "moth":
-    if {
-        case incoming = << reader if listening:
-            handle(incoming)
-        case pending >> writer:
-            io.line("sent")
-    }
-]
-
 Without `else:`, selection waits for an enabled operation. With `else:`, it takes the fallback immediately if none are ready. If every guard is false and there is no fallback, the task has no channel operation to wake it. Its owner can still cancel it. Deadlock is reported when the whole execution can no longer make progress.
 
-A complete offer form determines readiness mode. A condition such as
-`case (<< reader) is |message|:` belongs to ordinary predicate mode. It
-executes a receive when reached and may wait. It is not a readiness probe.
+A readiness case requires a complete send or receive offer. An ordinary
+subjectless `if` case such as `case (<< reader) is |message|:` instead executes
+a receive when reached and may wait. It is not a readiness probe. An offer
+cannot silently change an ordinary predicate selection into readiness.
 
 Selection arbitrates fairly among ready arms. A live reader becomes ready with `none` once the last writer releases its endpoint and the buffer drains. Handle or disable that arm in a repeated selection. Using a reader after `reader.close()` is an error. A live writer with no remaining receivers is ready with a failed send.
 

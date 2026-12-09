@@ -3,11 +3,11 @@ Trait requirements describe the method shapes a conforming type must provide. Th
 ### Receiver syntax
 
 [codeblock, $code "moth":
-    RESETTABLE {
+    RESETTABLE = {
         reset {~This},
     }
 
-    COMPARABLE_WITH_SELF {
+    COMPARABLE_WITH_SELF = {
         same {This, other This -> Bool},
         clone_value {This -> This},
     }
@@ -41,7 +41,7 @@ separate requirements. See @../language-overview/#blocks-and-statements
 (Blocks and statements).
 
 [codeblock, $code "moth":
-    NAMED {
+    NAMED = {
         name {This -> String},
         id {This -> I32},
     }
@@ -50,7 +50,7 @@ separate requirements. See @../language-overview/#blocks-and-statements
 ### Non-receiver `This`
 
 [codeblock, $code "moth":
-    SAME {
+    SAME = {
         equals {This, other This -> Bool},
     }
 ]

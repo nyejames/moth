@@ -21,10 +21,11 @@ Every supplied anonymous field has a name and a value. Anonymous custom types ca
 Commas separate entries, and a final comma is optional. Moth has no tuple values.
 The label and `=` share one logical line. The value may start on the next line.
 
-An empty runtime `()` needs an established anonymous receiving type, including
-when it appears inside another literal. A constant such as `empty #= ()` can
-establish its own type. See @../custom-types/#anonymous-custom-types (Anonymous
-custom types).
+Every runtime anonymous literal needs an established anonymous receiving type,
+including empty `()` and nested literals. A constant such as `empty #= ()` can
+establish its own type. Ordinary `=` cannot invent one even when all field
+values could fold. See @../custom-types/#anonymous-custom-types (Anonymous custom
+types).
 
 Named types still need their constructors. An anonymous custom value with matching
 fields does not become a `Size`.

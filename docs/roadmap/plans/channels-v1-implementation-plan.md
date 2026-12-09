@@ -1,9 +1,9 @@
 # Channels V1 implementation plan
 
-- **Status** Queued, accepted V1 design
+- **Status** Queued, accepted V1 semantics with readiness syntax undecided
 - **Current slice** None
-- **Blockers** Delivered post-retirement grammar, unified Custom Type construction/pattern places and constrained-closure foundations, final memory compatibility brief, production memory safety foundations and shared repeated statement predicate loops with option capture
-- **Next action** Verify the activation evidence below, then review the Phase 0 decisions
+- **Blockers** Delivered post-retirement grammar, unified Custom Type construction/pattern places and constrained-closure foundations, final memory compatibility brief, production memory safety foundations and shared repeated statement predicate loops with option capture. Readiness syntax also needs an explicit final choice before its dependent slices.
+- **Next action** Verify the activation evidence below, then review the Phase 0 decisions. Keep readiness syntax implementation blocked until its outer spelling is approved.
 
 Deliver function-owned cooperative tasks and host-integrated Channels on HTML-JS.
 The [Channels reference](../../docs/async/channels.mtf) owns source semantics.
@@ -13,10 +13,25 @@ own the handoffs. V1 includes a tested portable Wasm handoff. Collector-free
 physical memory implementation and full Wasm execution follow on the roadmap.
 
 Consume the shared [block grammar](../../docs/language-overview/blocks-and-statements.mtf)
-for external control headers, subjectless cases and plain `{ ... }` scopes.
+for external control headers, line-initial cases and plain `{ ... }` scopes.
 The syntax cutover owns `$region` binding and direct-target admission.
 [Declared-region](../../docs/memory/declared-regions.mtf) metadata, activation
 and cleanup retain their separate memory delivery gate.
+
+## Readiness syntax gate
+
+Readiness will have an explicit enclosing form distinct from ordered subjectless
+`if`. Its outer spelling is undecided. `select` is the leading keyword
+candidate, and whether it includes `if` remains open. The `if <>` proposal is
+rejected. The former readiness interpretation of bare `if { ... }` is
+superseded.
+
+Candidate keyword reservation, opener implementation and executable readiness
+examples remain blocked until an explicit final choice. The ordinary case
+grammar and accepted readiness semantics remain available for planning.
+Independent channel foundations may proceed without selecting an opener.
+Record the chosen opener and nearest rejected forms in the canonical Channels
+reference before closing this gate.
 
 ## Before activation
 
@@ -54,7 +69,7 @@ memory and runtime owners accept them.
 | --- | --- |
 | Language and memory | Apply the settled non-negative compile-time `I32` capacity rule. Cover zero, omitted, positive, negative, out-of-range, runtime-dependent and already-typed unsigned arguments under the ordinary numeric receiving rules. Set exact endpoint type positions, whether local aliasing is allowed and whether supplying the same endpoint to two formals acquires one or two obligations or is rejected. Start with constructor locals and scoped parameters only. Write expected results for forwarding, early close, partial argument evaluation and attempted escape through results, aggregates, messages or retained callback captures. |
 | Memory | Start dispatch arguments with scalars, independent graphs and proven transfers. Admit a scoped immutable loan only with a demonstrated use case and a production lifetime proof that covers joins, cancellation and retained children. Ordinary cross-task mutable loans and independent transfers from declared regions are excluded. Record allowed message types, including nominal wrappers for optional payloads and the rejection of top-level optional payloads. |
-| Language and compiler | Apply the canonical Channels operator and arm rules. Accept receive arguments and eligible runtime template expressions, apply postfix `?` to the received optional value and `catch` to a send, reject chained sends and Never dispatch. Pin the accepted guard-then-enabled-operands order with effects, a preparation error and non-suspending proof. Check direct receiver calls and ordinary mutable argument access. Consume `if { ... }` with its first `case` on the next logical line and line-initial `case ...:` and `else:` arms. Homogeneous complete channel offers select readiness mode, with fair atomic at-most-one commitment and an optional fallback. Ordinary predicates retain ordered first-success selection and a required fallback. Reject mixed modes. |
+| Language and compiler | Close the readiness syntax gate with an explicit approved opener. Reuse line-initial `case ...:` and `else:` arms, with the first case on the next logical line. Preserve fair atomic at-most-one commitment and an optional fallback. Ordinary subjectless predicates retain ordered first-success selection and a required fallback, and channel offers cannot select readiness implicitly. Apply the other canonical Channels operator rules: receive arguments and eligible runtime template expressions, postfix `?` on the received optional value and `catch` on a send. Reject chained sends and Never dispatch. Pin the guard-then-enabled-operands order with effects, a preparation error and non-suspending proof. Check direct receiver calls and ordinary mutable argument access. |
 | Runtime and host | Write one turn-by-turn trace for immediate success, a waiting operation, child failure during join, cancellation racing commit and two simultaneously ready arms. Specify which operations yield, fairness between continuously ready arms/tasks and how a yielding guest gives the host a turn. For timer, browser event and asynchronous request completion, fix public names, exact types, host capability, registration lifetime, bounded ingress and overflow behaviour. |
 | Compiler, memory and backend | Compare explicit resumable frames with scheduler-driven JS generators on nested calls, deep recursion, synchronous cost, retained bytes and cancellation. Validate a portable suspend/return/resume mechanism with authored Wasm. Optional stack switching can be compared where available. Record the chosen continuation and versioned host handoff, supported target edges and measurements. |
 
@@ -91,15 +106,15 @@ Paths below `src/compiler_frontend/` are relative to that directory.
   `hir/hir_expression/calls.rs` and the fallible path. An out-of-order named
   dispatch such as `>> worker(second = record(2), first = record(1))` records
   2 then 1. A failure in the latter argument publishes no child or new lease.
-- [ ] Extend the delivered subjectless `if { ... }` readiness statement from
-  the syntax migration. Consume the shared homogeneous-mode classification
-  and require at least one case. Complete send/receive offers use fair readiness
-  selection, while ordinary Bool and single-pattern predicates keep ordered
-  selection with a required final `else:`. Reject a mixture. A receive inside
-  an ordinary predicate executes when reached and may wait, rather than
-  registering an offer. Reuse the migrated line-initial `case` and colon
-  arm-boundary owner, ordinary arm scopes and loop targets. Keep readiness
-  statement-only. Preserve the existing statement option-capture loop,
+- [ ] After the readiness syntax gate closes, implement only the explicitly
+  approved readiness opener through the shared statement parser. Its outer
+  form establishes readiness before checking its at-least-one case. Each case
+  must be a complete send/receive offer. Ordinary subjectless Bool and
+  single-pattern predicates keep ordered selection with a required final
+  `else:`. A receive inside an ordinary predicate executes when reached and
+  may wait, rather than registering an offer. Reuse the migrated line-initial
+  `case` and colon arm-boundary owner, ordinary arm scopes and loop targets.
+  Keep readiness statement-only. Preserve the existing statement option-capture loop,
   `loop << reader is |message| { ... }`, including break, continue, early
   return and stream exhaustion. Reuse external `catch |err| { ... }` or
   `catch { ... }` for send recovery. Reject mixed header forms, malformed guards,
@@ -238,6 +253,9 @@ Paths below `src/compiler_frontend/` are relative to that directory.
   messages, absence and failure codes in debug and release.
 
 ## Phase 6. Select atomically and diagnose global deadlock
+
+Source-level acceptance for this phase requires the readiness syntax gate to
+be closed. Scheduler-model evidence alone does not approve a source spelling.
 
 Declared-region delivery consumes the selection boundaries established here.
 With `$region` on a readiness statement, guards, enabled-operand preparation,

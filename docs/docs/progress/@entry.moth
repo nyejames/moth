@@ -20,7 +20,7 @@ listed = sync_navigation(sidebar_id)!
     compiler, build-system and backend design. Package APIs and project-builder-specific behaviour
     are tracked separately in @./packages-and-builders (Packages and Builders Progress).
 
-    The language reference uses the accepted syntax, including Custom Types, braced callable heads and pipe-based field captures. The compiler and standalone MON reader on this branch still use the preceding grammar. Rows marked implemented describe capabilities on that compiler. The coordinated syntax and Custom Types cutover is pending and follows the integrated const and borrow foundations when this branch becomes primary.
+    The language reference uses the accepted syntax, including Custom Types, braced callable heads and pipe-based field captures. The compiler and standalone MON reader on this branch still use the preceding grammar. Rows marked implemented describe capabilities on that compiler. The coordinated syntax and Custom Types cutover is pending and follows the integrated const and borrow foundations when this branch becomes primary. The reopened bracket composition design must also be settled before cutover. Accepted changes to trait declarations, inclusive ranges, runtime record construction and the source `$runtime` fragment directive remain design-only until that migration.
 
     Accepted deferred surfaces may appear here. Open design questions and outside-scope
     mechanisms do not. Permanent language exclusions live in @../design-scope (Design scope).
@@ -495,7 +495,7 @@ template comment, valid only as a template-body child. Presentation roles includ
             [: Deferred]
             [: None]
             [: Async / lifetime planning / full-control backends]
-            [$md: Accepted V1 design, no compiler or runtime implementation. Directional `Channel()` results, symbolic dispatch/send/receive, function-owned join/cancellation, inferred suspension, bounded buffering, logical closure, selection and host-integrated HTML-JS. Mandatory memory safety foundations precede runtime delivery. The later full Wasm backend must implement the common validated execution and memory handoff. See @../async (Channels).]
+            [$md: Accepted V1 semantics, no compiler or runtime implementation. Directional `Channel()` results, symbolic dispatch/send/receive, function-owned join/cancellation, inferred suspension, bounded buffering, logical closure, selection and host-integrated HTML-JS. Readiness source syntax is undecided and parser work is blocked until approval. Mandatory memory safety foundations precede runtime delivery. The later full Wasm backend must implement the common validated execution and memory handoff. See @../async (Channels).]
         ]
 
         [data:
@@ -656,7 +656,7 @@ See @../directives (Directives).]
             [: Deferred]
             [: None]
             [: Frontend]
-            [: Channels V1 specifies invocation-owned tasks and channel readiness. The runtime is deferred. The separate proof-budget directive remains a research proposal.]
+            [: Channels V1 specifies invocation-owned tasks and channel readiness semantics. The runtime is deferred and readiness source parsing is blocked pending design approval. The separate proof-budget directive remains a research proposal.]
         ]
 
         [data:

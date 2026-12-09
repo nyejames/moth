@@ -279,5 +279,6 @@ routes into the slot:
 
     card #= [:<article style="[$slot style]">[$slot]</article>]
 
-    ~[card: [$in style: [style_for("red")]] body]
+    $runtime
+    [card: [$in style: [style_for("red")]] body]
 ]

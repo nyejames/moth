@@ -59,7 +59,8 @@ greetings [String] = [loop names |name|:
 ]
 
 -- In @entry.moth, render the HTML page at startup
-~[$md:
+$runtime
+[$md:
     # Greetings Website
 
     **List of hellos:**
@@ -69,7 +70,7 @@ greetings [String] = [loop names |name|:
 ]
 ```
 
-The first loop constructs a collection containing two greeting Strings. The second renders each String as a paragraph. These ordinary bindings run at page startup, and `~` explicitly selects a runtime page fragment. The [language basics](./docs/docs/language-overview/@entry.moth) and [cheatsheet](./docs/docs/cheatsheet/moth-language-cheatsheet.mtf) describe the accepted final design. Its coordinated syntax cutover is pending. The [progress matrix](./docs/docs/progress/@entry.moth) records current compiler support.
+The first loop constructs a collection containing two greeting Strings. The second renders each String as a paragraph. These ordinary bindings run at page startup, and the source `$runtime` directive explicitly selects a runtime page fragment. The [language basics](./docs/docs/language-overview/@entry.moth) and [cheatsheet](./docs/docs/cheatsheet/moth-language-cheatsheet.mtf) describe the accepted target design. Its coordinated syntax cutover is pending, with bracket composition and spreading reopened for review. The example preserves that bracket comparison baseline. The [progress matrix](./docs/docs/progress/@entry.moth) records current compiler support.
 
 Moth's custom flavour of Markdown can live inside normal templates, so content can capture values, compose styles and fold straight into HTML at compile time. Note the $md directive in the example above.
 

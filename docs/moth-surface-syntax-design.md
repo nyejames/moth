@@ -1,8 +1,10 @@
 # Moth Final Surface Syntax
 
-**Accepted design | Updated 7 December 2026**
+**Accepted surface with bracket composition and readiness syntax reopened | Updated 9 December 2026**
 
 This record describes the final language surface for the coordinated syntax migration. The canonical topic references linked below own each feature's complete semantics. [Unified Bracket Construction](unified-bracket-construction-design.md) owns construction, splicing, slots and wrappers. Examples here use the accepted target grammar and are independent unless a later example explicitly uses an earlier declaration.
+
+Bracket default construction, String composition and explicit spreading are under renewed design review. Their existing examples remain the comparison baseline, not permission to implement a reopened rule. Channel readiness also needs a distinct source form. Its opener is undecided, with `select` the leading candidate. These choices must be resolved before their source grammar is implemented.
 
 The public source cutover follows hard removal of Wire and Route, completed profile-independent const publication and production provenance/access prerequisites. It starts after the integrated syntax branch becomes the primary development branch. Closure execution, Channels and physical memory delivery retain their own capability gates. Publishing this design does not claim compiler support.
 
@@ -15,13 +17,13 @@ The [task dashboard worked example](moth-final-syntax-worked-example.md) combine
 | `name {parameters -> results: statements}` | Named callable declaration |
 | `callback {parameters -> results}` | Receiving callback signature |
 | `{names: statements}` in a callback receiving position | Contextual closure body |
-| `TRAIT {method {This -> Result},}` | Trait containing method requirements |
+| `TRAIT = {method {This -> Result},}` | Trait containing method requirements |
 | `if condition { ... }`, `loop source \|names\| { ... }`, `catch \|err\| { ... }` | Control header followed by its executable body |
 | `{statements}` in statement position | Plain lexical scope |
 | `$region scratch` before an eligible statement | Declared lifetime regions for that statement's directly owned bodies |
 | `Name = (fields : variants)` | Custom Type declaration |
 | `f(...)`, `Type(...)`, `Type::Variant(...)` | Call or named construction |
-| `(field = value)` | Anonymous custom value |
+| `(field = value)` | Const anonymous value or runtime construction under an established anonymous receiver |
 | `[T]`, `[N T]`, `[K = V]` | Sequence and map types |
 | `[...]`, `[head: body]` | String, sequence or map construction under its receiving contract |
 | `\|names\|` | Contextual loop, pattern or catch captures |
@@ -139,7 +141,7 @@ The [closure reference](docs/closures/closures.mtf) owns contextual admission, s
 ## 4. Traits
 
 ```moth
-DISPLAYABLE {
+DISPLAYABLE = {
     display {This -> String},
 }
 
@@ -153,10 +155,10 @@ display {
 
 Label must DISPLAYABLE
 
-MARKER {}
+MARKER = {}
 ```
 
-A trait is a head-only, comma-separated set of method requirements. Empty marker traits remain valid. Remove the declaration-opening `must`, while retaining conformance `Type must TRAIT` and incompatibility `A must not B`. Existing `This` and `~This` requirement rules remain. [Traits](docs/traits/trait-declarations.mtf)
+A trait declaration uses `=` followed by a head-only, comma-separated set of method requirements. Empty marker traits use `MARKER = {}`. This remains a static declaration, with no runtime trait value or assignable trait object. Remove the declaration-opening `must`, while retaining conformance `Type must TRAIT` and incompatibility `A must not B`. Structural classification precedes naming validation. Existing `This` and `~This` requirement rules remain. [Traits](docs/traits/trait-declarations.mtf)
 
 ## 5. Custom Types and anonymous values
 
@@ -179,11 +181,11 @@ failed Request = ::Failed(url = "/home", message = "offline")
 
 Common fields exist in every variant. A variant section requires its colon and at least one variant. Common fields precede selected payload fields in constructor routing. Supplied expressions run once in authored order. A field-only type uses `Type(...)`, while any variant-bearing type requires variant selection. Count common and payload fields together: zero fields use bare `Type::Variant`, otherwise parentheses are required even when every field defaults. A zero-payload declaration is a bare variant name, not `Variant = ()`.
 
-Named and anonymous Custom Types remain nominal. Inline children derive stable hidden identities from their owning declaration. Independent literal sites have their own identities. A fresh literal under a known anonymous receiver constructs that exact type, while an existing equal-shaped value never converts implicitly. Named types retain named constructors.
+Named and anonymous Custom Types remain nominal. Inline children derive stable hidden identities from their owning declaration. Const literal sites may establish their own identities. Runtime values cannot invent anonymous types, even when their initialisers could be folded. A fresh runtime literal under a known anonymous receiver constructs that exact type, while an existing equal-shaped value never converts implicitly. Named types retain named constructors.
 
 Recursive inline field-only defaults remain available when every leaf defaults. Named child fields need explicit defaults. Inline variant-bearing fields remain required in V1 and no variant is selected implicitly. Defaults cannot depend on generic parameters. A supplied nested literal uses its child's defaults, without deep-merging a parent default.
 
-Every empty runtime literal node needs an established receiving type, recursively:
+Every runtime anonymous literal node needs an established receiving type, recursively:
 
 ```moth
 Marker = ()
@@ -194,13 +196,14 @@ empty_value #= ()
 runtime_empty = empty_value
 
 check_empty_values {:
-    -- Invalid: neither empty literal has a receiving type.
+    -- Invalid: these runtime literals have no receiving type.
     empty = ()
     holder = (child = ())
+    person = (name = "Priya", age = 30)
 }
 ```
 
-Nonempty anonymous values such as `(name = "Priya", age = 30)` may still infer their hidden identity. Const empty values and config `html #= ()` remain valid. `#` changes evaluation time, not type family.
+Contextual anonymous child construction remains available. Const empty values and config `html #= ()` remain valid, and a whole const anonymous value may still be materialised at runtime with its existing identity. `#` changes evaluation time, not type family.
 
 [Custom Types](docs/custom-types/overview.mtf) owns mutation, field/payload access, default completion, equality and copy. [Constant custom values](docs/constants/constant-custom-values.mtf) owns graph publication and materialisation. The new callable surface does not change those contracts.
 
@@ -241,7 +244,7 @@ The first case begins on the next logical line after the opening brace. Later `c
 
 Named selective captures, renaming, mutable activation after successful guards, persistent false-guard effects and exhaustiveness retain their existing semantics. A reserved `case` at the active match depth starts an arm even when malformed, supporting a diagnostic at the missing separator without consuming the next arm. [Pattern matching](docs/branching/pattern-matching.mtf)
 
-### Subjectless selection
+### Ordered subjectless selection
 
 ```moth
 action = if {
@@ -256,29 +259,13 @@ action = if {
 }
 ```
 
-There are two homogeneous modes:
+Ordinary Bool or single-pattern predicates run in source order and select the first successful arm. Each reached subject is evaluated once. Existing capture and guard rules apply. At least one case and a final `else:` are required, with an empty fallback permitted only for statements. An ordinary receive expression used within a predicate remains an actual, potentially waiting receive, not an offer.
 
-| Mode | Evaluation and fallback |
-|---|---|
-| Ordinary Bool or single-pattern predicates | Test in source order and select the first successful arm. Each reached subject is evaluated once. Existing capture/guard rules apply. Final `else:` is required, with an empty fallback permitted only for statements. |
-| Complete channel send/receive offers | Preserve enabled-operand preparation, fair arbitration and atomic at-most-one commitment. `else:` is an immediate fallback, while omission waits. Readiness is statement-only. |
+### Channel readiness selection: source form undecided
 
-Both require at least one case. Mixed modes are rejected. An ordinary receive expression used within a predicate remains an actual, potentially waiting receive, not an offer.
+Readiness will have a distinct source form. `select` is the leading candidate, while whether its form also includes `if` is undecided. Neither the former overloaded subjectless `if` nor `if <>` is an accepted readiness opener. Parser implementation and source acceptance cases are blocked until the opener is approved.
 
-```moth
-if {
-    case incoming = << reader if listening:
-        handle_optional(incoming)
-
-    case pending >> writer:
-        io.line("Sent")
-
-    else:
-        io.line("Nothing ready")
-}
-```
-
-Here `handle_optional` accepts the optional receive result. Prospective receive bindings are visible only in the winning body, not in the enabling guard. Losing offers do not commit operations. Dispatch, channels, cancellation and invocation-owned task joins retain the [Channels contract](docs/async/channels.mtf).
+The semantic contract stays settled: enabled send and receive operands are prepared once, arbitration is fair and at most one offer commits atomically. Readiness is statement-only and requires at least one offer. A final fallback is immediate, while omitting it waits. Prospective receive bindings are visible only in the winning body, not in enabling guards. Losing offers do not commit operations, and ordinary predicate arms cannot be mixed with offers. Dispatch, channels, cancellation and invocation-owned task joins retain the [Channels contract](docs/async/channels.mtf).
 
 ## 7. Loops and recovery
 
@@ -311,7 +298,7 @@ value I32 = cast text catch |err| {
 
 An omitted statement loop header means `true`. `loop { ... }` has the same control, scope, scheduling and const execution behaviour as `loop true { ... }`. Without a reachable break targeting it, execution cannot resume after the loop. Body returns and error propagation still escape their callable and do not establish Never. Even an empty const spin consumes the ordinary interpreter work budget.
 
-Existing collection/range evaluation, `to`, inclusive `to &`, signed steps and repeated predicate semantics remain. Template loops keep their separate grammar and const restrictions. `[loop: ...]` remains invalid.
+Exclusive ranges use `to` and inclusive ranges use `through`, for example `loop 0 through 10 by 2 |number| { ... }`. Collection/range evaluation, signed steps and repeated predicate semantics remain. This removes the range use of `&`, leaving that symbol unassigned. Template loops keep their separate grammar and const restrictions. `[loop: ...]` remains invalid.
 
 A catch without a binding uses `catch { ... }`. Inline `catch then ...` and `catch |err| then ...` remain. Recovery covers its selected whole expression and preserves earlier effects. [Loops](docs/loops/conditional-loops.mtf) and [catch](docs/errors/catch-and-recovery.mtf)
 
@@ -340,7 +327,7 @@ loop names |name| {
 
 Plain scopes reuse lexical visibility and no-shadowing. They preserve surrounding return, loop and `then` targets, produce no implicit result and create no declared lifetime region or task join. Inferred storage can outlive a local binding when normal proof permits. Existing endpoint release obligations still apply at source-scope exit.
 
-`$region` takes one bare `snake_case` name and follows ordinary source-directive attachment. It introduces a label, rather than evaluating an operand. Its immediate target must be a standalone runtime plain scope, loop or statement conditional/match, including readiness selection. It does not search inside a declaration, assignment or expression for a body. Functions, closures, catches, value-producing controls, individual arms, types and templates are not direct targets. An eligible annotated plain scope inside an executable body remains available.
+`$region` takes one bare `snake_case` name and follows ordinary source-directive attachment. It introduces a label, rather than evaluating an operand. Its immediate target must be a standalone runtime plain scope, loop, statement conditional/match or readiness selection under its separate source-design gate. It does not search inside a declaration, assignment or expression for a body. Functions, closures, catches, value-producing controls, individual arms, types and templates are not direct targets. An eligible annotated plain scope inside an executable body remains available.
 
 Each directly owned body gets its own declared-region identity. A plain scope enters once, a loop enters a fresh activation on each iteration and a conditional or match enters only its selected body. Header, source, subject, pattern, guard and offer evaluation happen before entry and cannot name the new region. Their values keep ordinary ownership and any required backing lifetimes. The annotation does not recursively turn nested bodies into regions. For a lifetime spanning an entire loop, annotate an enclosing plain scope.
 
@@ -367,21 +354,23 @@ MON remains literal data decoded against a prepared schema. Its Custom Type sche
 
 One retained grammar owner handles each delimiter/head. Reuse ordinary callable bodies, signature members and lexical scopes. A closure resets callable control/numeric ownership, while a plain scope preserves surrounding control. Keep the foreign ABI parser bounded. Later stages consume resolved types, places, operation modes and lifetime facts without reparsing source.
 
-The coordinated implementation removes old collection delimiters, colon/semicolon bodies, parenthesised declared parameters, callback pipes, Moth `=>`, outer-match `is`, declaration `must` and both earlier named-region brace spellings. The superseded all-braced control heads and colon-prefixed plain scopes are not alternate syntax. Keep contextual pipes, callable head/body colons, conformance `must`, inline if/catch and bracket template controls. Raw content and embedded languages retain their bytes. The shared lexical cutover reserves `case` and `into` and releases obsolete bare `async`, `yield` and `checked` reservations without enabling their old grammar. `$region` adds no bare `region` keyword.
+The coordinated implementation removes old collection delimiters, colon/semicolon bodies, parenthesised declared parameters, callback pipes, Moth `=>`, outer-match `is`, declaration `must`, trait declarations without `=`, inclusive `to &`, runtime fragment `~[...]` and both earlier named-region brace spellings. Runtime entry fragments instead use the parameterless source directive `$runtime` on the preceding line. Bare fragments stay const-required and mixed fragments retain source-order assembly. The superseded all-braced control heads and colon-prefixed plain scopes are not alternate syntax. Keep contextual pipes, callable head/body colons, conformance `must`, inline if/catch and bracket template controls. Raw content and embedded languages retain their bytes. The shared lexical cutover reserves `case`, `into` and `through` and releases obsolete bare `async`, `yield` and `checked` reservations without enabling their old grammar. Neither `$region` nor `$runtime` adds a bare keyword. Readiness keyword reservation waits for its approved source form.
 
 | Accepted case | Nearest rejected case or required distinction |
 |---|---|
 | `work {:}` and `work()` | A declaration body without its colon, or call syntax used to declare parameters |
-| `TRAIT {method {This},}` and `MARKER {}` | A trait implementation body, missing requirement comma or wrong category case |
+| `TRAIT = {method {This},}` and `MARKER = {}` | A trait implementation body, omitted `=`, missing requirement comma or wrong category case |
 | A contextual `{value: return value}` | An independently inferred closure binding, missing receiving signature or implicit tail result |
 | Nested callbacks and ordinary input defaults | Callback-slot default literal, nonlocal control exit or inherited formation-site fast mode |
 | Full match with logical-line cases | Missing case colon, nested case stealing an outer arm or a nested closure brace ending the outer control header |
 | Ordered subjectless predicates | Missing fallback, no cases or mixed channel offers |
-| Fair readiness with optional fallback | Treating it as ordered predicates or exposing a prospective binding to its guard |
+| Fair readiness semantics with optional fallback | Source opener and parser cases remain blocked pending design approval |
 | `loop {}` and `loop true {}` | Captures without a source, malformed range or `[loop: ...]` |
 | Plain `{}` and `$region scratch` on an eligible following statement | Old `{scratch: ...}` regions, statement `{: ...}`, `into _`, unsuitable direct targets or ancestor placement across an intervening conditional/repeated/callable boundary |
 | One `$region` on a statement loop or match | Cross-iteration retention, header access to its new label, capture collisions or one warning per unused alternative |
-| Contextual runtime `()` and const empty values | Any independently inferred empty runtime literal, including a nested leaf |
+| Contextual runtime anonymous construction and const anonymous values | Any runtime anonymous literal without an established receiver, including a nested leaf |
+| Inclusive `through` and exclusive `to` | Superseded `to &` or an invented new use of `&` |
+| `$runtime` before a direct entry body fragment | Inline `~[...]`, runtime named `$in` or silent runtime promotion of a bare fragment |
 | Nested callback inside a call inside a bracket head | Its colon/newlines must not switch the surrounding bracket into text mode |
 | Source naming diagnostics | MON names remain governed by lexical/schema rules and embedded host names remain unchanged |
 

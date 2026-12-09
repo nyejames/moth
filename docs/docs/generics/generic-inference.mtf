@@ -107,7 +107,7 @@ Known inline declarations can supply immediate generic evidence:
 The declaration relates `payload.value` to `T`, so the supplied String solves
 `T` as `String`. The literal constructs the declared hidden child type. This
 uses known structure rather than inferring a shape from another value or
-inspecting a function body. A separately inferred same-shaped anonymous value
+inspecting a function body. A same-shaped anonymous value from a distinct const origin
 does not convert to that child type.
 
 Defaults do not supply missing generic evidence. A default whose typing,

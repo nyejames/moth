@@ -1,4 +1,4 @@
-Write a source directive above the declaration or statement it affects. In a
+Write a source directive above the construct it affects. In a
 package facade, you can use `$export` to publish a name and `$doc` to record
 what it means.
 
@@ -27,6 +27,21 @@ In this example `"en"` supplies the fallback value.
 declaration or a complete statement. The compiler checks the text without
 emitting any output for the annotation. `$doc` keeps its text as declaration
 documentation.
+
+### Runtime page fragments
+
+Bare direct templates in `@entry.moth` finish at compile time. Put `$runtime`
+above one direct body fragment to make it run at page startup:
+
+[codeblock, $code "moth":
+    $runtime
+    [:Welcome, [current_user()]]
+]
+
+The directive takes no operand and affects exactly the following fragment,
+even if its content could fold. Keep its target on a later line with no blank
+line between them. Named builder `$in` destinations remain const-required.
+See @../project-structure/#entry-runtime-and-fragments (Entry fragments).
 
 ### Region labels
 

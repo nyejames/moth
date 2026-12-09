@@ -3,21 +3,21 @@ A trait names a behaviour that a type can promise to provide.
 ### A trait with one requirement
 
 [codeblock, $code "moth":
-    DISPLAY_TEXT {
+    DISPLAY_TEXT = {
         display {This -> String},
     }
 ]
 
 This says: any type that claims to be `DISPLAY_TEXT` must provide a `display` method that returns a `String`.
 
-Requirements use head-only braces and are separated by commas. A trailing comma
-is allowed. Trait names use `UPPER_CASE`.
+The `=` connects the trait name to its requirements. Requirements use head-only
+braces and are separated by commas. A trailing comma is allowed. Trait names
+use `UPPER_CASE`.
 
 ### A marker trait
 
 [codeblock, $code "moth":
-    SERIALIZABLE {
-    }
+    SERIALIZABLE = {}
 ]
 
 A marker trait has no methods. It is still a real contract that a type can explicitly adopt.

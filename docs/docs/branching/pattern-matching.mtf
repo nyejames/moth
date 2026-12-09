@@ -147,9 +147,9 @@ An `if` without a subject selects among independent conditions:
     }
 ]
 
-Every subjectless decision requires at least one `case`. Ordered predicate
-mode requires a final `else:` even when a condition is statically true. A
-statement fallback may be empty. Value-producing forms keep the closed
+Every subjectless decision requires at least one `case`. This form requires
+a final `else:` even when a condition is statically true. A statement fallback
+may be empty. Value-producing forms keep the closed
 receiving sites and completeness rules in @#value-producing-if
 (Value-producing if).
 
@@ -161,10 +161,11 @@ the same read-only guard views, delayed mutable activation and false-guard
 effect rules described above. Ordinary failures propagate rather than
 counting as false conditions.
 
-Subjectless decisions admit one homogeneous mode. Complete send and receive
-offers select channel-readiness mode instead, with fair selection and its
-own optional-fallback rule. Mixing channel offers with ordinary predicates
-is invalid. See @../async (Channels and readiness).
+Channel readiness is a separate selection contract with fair arbitration,
+at most one committed operation and an optional immediate fallback. Its
+enclosing syntax remains open. Send and receive offers cannot change an
+ordinary subjectless `if` into a readiness selection. See
+@../async (Channels and readiness).
 
 A receive inside an ordinary condition, such as
 `case (<< reader) is |message|:`, is an ordinary potentially waiting receive.

@@ -121,8 +121,9 @@ argument routing with context-specific policies.
 Calls route supplied values into a declared signature. A selected Custom Type
 variant receives common fields first, followed by its payload fields. Anonymous
 value literals use named entries. An established anonymous receiver supplies
-their exact field types and defaults, while an independently inferred literal
-supplies every field's value. See @../custom-types/#construction-and-fields
+their exact field types and defaults. A const literal without a receiver
+supplies every field's value. Runtime anonymous literals require an established
+receiver at every node. See @../custom-types/#construction-and-fields
 (Construction and fields).
 
 Sharing notation adds no structural conversion, field spreading or tuple

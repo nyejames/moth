@@ -73,7 +73,8 @@ Only a direct, top-level compile-time insert in an active entry routes to a
 builder destination. Nested, stored and aliased inserts keep ordinary
 template routing. The HTML builder recognises `title`, `description`, `lang`,
 `favicon`, `body_style`, `stylesheets` and `head`. An entry cannot send a
-runtime fragment to a named builder destination.
+runtime fragment to a named builder destination. `$runtime` therefore cannot
+annotate a direct named `$in` contribution.
 
 [codeblock, $code "moth":
     [$in stylesheets:[@assets/site.css]]

@@ -41,10 +41,10 @@ selects anonymous custom value construction, even with just one field.
 
 A comma separates entries. It does not create a tuple or infer a field name.
 `(value,)`, `(first, second)` and `(,)` are invalid value constructions.
-At runtime, expression-position `()` requires an established anonymous
-receiving type at every empty node. Const empty literals can instead establish
-their own hidden nominal identity. These are ordinary Custom Type values,
-with no universal unit type. See
+At runtime, every anonymous literal requires an established anonymous
+receiving type, including nonempty literals and nested children. Const literals
+can instead establish their own hidden nominal identity. These are ordinary
+Custom Type values, with no universal unit type. See
 @../custom-types/#anonymous-custom-types (Anonymous Custom Types).
 
 `(calculate(x = 1, y = 2))` groups a call. Names and commas inside that inner
@@ -55,8 +55,11 @@ precedence, place access, postfix operations and immediate cast-target rules.
 
 Every anonymous entry has a unique identifier and an explicit
 `label = expression` entry. It requires at least one horizontal whitespace
-character before `=` and whitespace immediately after it. A known anonymous receiving type supplies the field type. Without one, the field type is inferred from its expression. Entries have no type annotation, declaration qualifier,
-default, omitted value or field-level mutable declaration. There are no
+character before `=` and whitespace immediately after it. A known anonymous
+receiving type supplies the field type. Only a const context may infer a new
+anonymous type from the supplied fields. An unreceived runtime literal is
+rejected even when every field could fold. Entries have no type annotation,
+declaration qualifier, default, omitted value or field-level mutable declaration. There are no
 positional anonymous fields or implicit name shorthands.
 
 Use commas between entries. One trailing comma is allowed. Blank lines and
@@ -87,10 +90,10 @@ The two `title` labels belong to different anonymous values and do not conflict.
 Duplicate labels within the same value are invalid.
 
 Each initializer supplies one value. Multiple return slots cannot become a tuple
-field or expand into several entries. Without a known anonymous receiver, a
-field label supplies no expected type for an otherwise untyped `none`, empty
-runtime aggregate or `cast`. Use an earlier typed value when its type cannot
-be inferred. With a known receiver, its declared field type supplies the
+field or expand into several entries. When a const literal has no known
+anonymous receiver, a field label supplies no expected type for an otherwise
+untyped `none`, empty collection or `cast`. Use an earlier typed value when its
+type cannot be inferred. With a known receiver, its declared field type supplies the
 ordinary receiving context and permits its own defaults.
 
 ### Recursive construction
@@ -125,7 +128,7 @@ permitted argument and value categories.
 
 - User calls and named constructors keep positional-then-named signature routing.
 - Host calls and builtin members keep their positional-only contracts.
-- Anonymous custom values require named entries. A known hidden receiver supplies fields and defaults. Otherwise an eligible nonempty runtime literal or const literal site establishes its own type.
+- Anonymous custom values require named entries. A known hidden receiver supplies fields and defaults. Only a const literal site may establish its own type without that receiver. Runtime literals require one regardless of whether their values could fold.
 
 A known signature supplies parameter names, types and defaults. An anonymous literal under a known hidden receiver uses that declaration's fields and defaults. An unconstrained literal has no callee signature or omitted default slots. Shared syntax changes
 neither evaluation order nor the ordinary access, coercion and error rules.
@@ -162,10 +165,10 @@ Common invalid forms must fail in both parsers for the expected reason.
 Intentional data/source differences include:
 - MON frames one root record, including implicit and empty roots. Source
   receivers also accept expression fragments.
-- A MON schema supplies field and nominal shape. Source may infer a new anonymous identity or use an existing hidden receiver, while named types require explicit nominal constructors.
+- A MON schema supplies field and nominal shape. Source const contexts may infer a new anonymous identity. Runtime source uses an established hidden receiver, while named types require explicit nominal constructors.
 - MON accepts empty records at every depth and validates them against its
-  receiving schema. Source empty runtime literals require an established
-  anonymous receiver at each empty node.
+  receiving schema. Every source runtime anonymous literal requires an
+  established anonymous receiver, including empty and nested nodes.
 - MON shares lexical identifier validity and reserved names, while source
   declarations additionally enforce their category's casing.
 - MON contains literal values only. Expressions, bindings, imports, mutable

@@ -20,7 +20,7 @@ Unconstrained generic code can move values around but cannot assume type-specifi
 A trait bound may enable the unique receiver behaviour provided by its static contract.
 
 [codeblock, $code "moth":
-    DISPLAY_TEXT {
+    DISPLAY_TEXT = {
         display {This -> String},
     }
 

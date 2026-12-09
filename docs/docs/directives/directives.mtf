@@ -1,6 +1,7 @@
 Directives modify existing constructs. Template-head directives modify the containing
-template. Source directives annotate the following declaration or statement when
-their own target contract permits it. The compiler owns all directives.
+template. Source directives annotate the following construct when their own
+target contract permits it. Targets include declarations, statements and direct
+entry fragments. The compiler owns all directives.
 
 ### Template-head directives
 
@@ -110,13 +111,45 @@ constraints. They attach like other source modifiers and each owns an
 independent semantic guarantee. See @./#constraints (Constraints) for
 placement, reach, proof policy and trap behaviour.
 
+### Runtime entry fragments
+
+`$runtime` takes no operand and annotates exactly one following direct
+top-level template fragment in `@entry.moth`:
+
+[codeblock, $code "moth":
+    [:Static introduction]
+
+    $runtime
+    [:Welcome, [current_user()]]
+
+    [:Static footer]
+]
+
+Bare direct fragments stay const-required. `$runtime` explicitly selects the
+runtime body lane even when the fragment's content can fold. It uses ordinary
+source-directive attachment, so the fragment begins on a later line and a
+blank physical line breaks attachment. The directive does not change the
+default for later fragments.
+
+The target must be a direct entry fragment without a named builder `$in`
+destination. Assigned, returned or nested templates, ordinary declarations,
+functions and fragments outside `@entry.moth` are unsuitable targets. A
+template-head `$runtime` is a placement error. A nested construct cannot
+override a const-required parent's evaluation context.
+
+Static and runtime fragments retain their authored order. Runtime fragments
+publish only after successful entry startup, under the unchanged
+@../project-structure/#entry-runtime-and-fragments (entry-fragment contract).
+This directive changes evaluation placement, not mutability or access.
+
 ### Region directive
 
 `$region name` declares a named lifetime for each directly owned executable
-body of the following standalone runtime plain scope, loop or statement
-conditional/match. It takes exactly one bare `snake_case` identifier, not a
-constant expression. The identifier introduces the label rather than looking
-up a value. `_`, quoted strings, calls, named operands and extra operands are
+body of the following standalone runtime plain scope, loop, statement
+conditional/match or readiness selection. It takes exactly one bare
+`snake_case` identifier, not a constant expression. The identifier introduces
+the label rather than looking up a value. `_`, quoted strings, calls, named
+operands and extra operands are
 invalid. The ordinary word `region` remains an identifier.
 
 [codeblock, $code "moth":
@@ -140,8 +173,8 @@ placement, cleanup and the single unused-region warning per annotation.
 ### Attachment and stacking
 
 A contiguous run of source directives attaches to the **immediately following**
-declaration or statement. All directives in the run attach to that same
-construct independently. Their order does not change the target or meaning.
+construct. All directives in the run attach to that same construct
+independently. Their order does not change the target or meaning.
 
 Different directives may occupy separate consecutive lines or share a line,
 separated by whitespace. Commas are not used:
@@ -188,9 +221,9 @@ The general directive surface is:
 The directive contract selects which of these forms is legal. A named operand
 has exactly one key and value, without a type annotation. Expression operands
 use ordinary compile-time rules and may contain balanced nested templates.
-`$config` accepts no operand. `$export` accepts no operand or one bare `@route`
-path. `$region` requires one bare identifier declaring its label. Route and
-label operands are not evaluated expressions. The target construct still
+`$config` and `$runtime` accept no operand. `$export` accepts no operand or one
+bare `@route` path. `$region` requires one bare identifier declaring its label.
+Route and label operands are not evaluated expressions. The target construct still
 starts on a later line. Parenthesised calls such as `$name(...)` are not
 directive syntax.
 

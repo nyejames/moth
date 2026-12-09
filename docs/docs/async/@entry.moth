@@ -11,7 +11,7 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Channels and readiness @#channel-guide
 
-    A typed channel lets one task send a value to another. A function invocation owns the child tasks it starts and joins them before it returns. These examples describe the accepted Channels V1 design. The compiler and runtime still need to implement it. Read the @#channel-reference (full Channels V1 reference) for the complete contract.
+    A typed channel lets one task send a value to another. A function invocation owns the child tasks it starts and joins them before it returns. These examples describe the accepted Channels V1 behaviour. The compiler and runtime still need to implement it. Readiness selection's enclosing syntax remains undecided. Read the @#channel-reference (full Channels V1 reference) for the complete contract and its syntax gate.
 
     ## Send and receive
 
@@ -50,18 +50,9 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     ## Choose a ready operation
 
-    [codeblock, $code "moth":
-        if {
-            case incoming = << reader if listening:
-                handle(incoming)
-            case pending >> writer:
-                io.line("sent")
-            else:
-                io.line("nothing ready")
-        }
-    ]
+    A readiness statement offers several possible communications and commits one ready operation. Its outer spelling is still an open decision. `select` is the leading keyword candidate, while whether it includes `if` remains undecided. Implementation of readiness syntax is blocked until that choice is explicit. Bare subjectless `if` belongs to ordered predicate selection, and the `if <>` proposal is rejected.
 
-    Each `case` offers one send or receive. The optional Boolean guard enables the operation. Here the receive guard can use `listening`. The prospective binding `incoming` first exists in the winning body, where `handle` receives the optional result. Write `case << reader:` to discard the received value.
+    Each `case` offers one send or receive. An optional Boolean guard enables the operation. For example, the arm header `case incoming = << reader if listening:` can use the existing `listening` binding. The prospective binding `incoming` first exists in the winning body and holds the optional result. Write `case << reader:` to discard the received value. These arm spellings do not settle their enclosing statement syntax.
 
     The scheduler selects fairly among ready operations and commits at most one. A losing receive consumes nothing and a losing send retains its payload. The final `else:` runs immediately when no enabled operation is ready. Omit it to wait. For an unconditional operation, write the send or receive directly.
 

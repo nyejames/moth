@@ -13,7 +13,7 @@ A range loop generates numeric values directly from its loop header.
         -- loop body
     }
 
-    loop start to & end |value| {
+    loop start through end |value| {
         -- loop body
     }
 
@@ -21,7 +21,7 @@ A range loop generates numeric values directly from its loop header.
         -- loop body
     }
 
-    loop start to & end by step |value, ordinal| {
+    loop start through end by step |value, ordinal| {
         -- loop body
     }
 
@@ -29,7 +29,7 @@ A range loop generates numeric values directly from its loop header.
         -- loop body
     }
 
-    loop to & end by step {
+    loop through end by step {
         -- loop body
     }
 ]
@@ -37,11 +37,11 @@ A range loop generates numeric values directly from its loop header.
 ### Bounds
 
 - `to` uses an exclusive end bound.
-- `to &` uses an inclusive end bound.
+- `through` uses an inclusive end bound.
 - An omitted start is `0`.
 - The bounds alone select the counter type.
 - There is no `reverse` keyword.
-- When start and end are equal, `to` produces no iterations and `to &` produces one.
+- When start and end are equal, `to` produces no iterations and `through` produces one.
 
 ### Steps
 
@@ -81,7 +81,7 @@ never selects or widens that counter.
         io.line([: [amount]])
     }
 
-    loop 1.0 to & 0.0 by -0.5 |amount| {
+    loop 1.0 through 0.0 by -0.5 |amount| {
         io.line([: [amount]])
     }
 ]
@@ -144,7 +144,7 @@ authors no step.
 [codeblock, $code "moth":
     near_max U8 = 254
     maximum U8 = 255
-    loop near_max to & maximum by 1 |value, ordinal| {
+    loop near_max through maximum by 1 |value, ordinal| {
         io.line([: [ordinal]: [value]])
     }
 ]

@@ -26,7 +26,11 @@ HTML also accepts `description`, `lang`, `favicon`, `body_style` and `head`. Rep
 
 `head` inserts raw HTML after built-in head content. Identical complete head contributions render once. Old `page_*` constants have no implicit metadata effect. JavaScript and HTML-Wasm documents use the same slot plan.
 
-A metadata-only entry still produces a page. Explicit [$html:<code>~&#91;...&#93;</code>] runtime top-level templates contribute only to the body; bare direct [$html:<code>&#91;...&#93;</code>] must fold. Runtime named builder slots are not supported. Only direct inserts in `@entry.moth` reach the builder. API facades, helper files and imported modules cannot contribute.
+A metadata-only entry still produces a page. Put `$runtime` on the preceding
+line to make one direct entry template a runtime body fragment. Bare direct
+[$html:<code>&#91;...&#93;</code>] must fold. `$runtime` cannot annotate a named
+builder contribution. Only direct inserts in `@entry.moth` reach the builder.
+API facades, helper files and imported modules cannot contribute.
 
 ### Entry selection
 

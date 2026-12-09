@@ -69,9 +69,10 @@ Inline anonymous field declarations and contextual construction are accepted.
 They preserve nominal identity and do not introduce structural conversion,
 general anonymous type expressions or tuple values.
 
-Each empty runtime literal node requires an established anonymous receiving
-type, including nested nodes. Const empty values can establish their own hidden
-identity and materialise at runtime. Named and inline empty type declarations
+Each runtime anonymous literal node requires an established receiving type,
+including nonempty and nested nodes. Runtime values cannot invent anonymous
+types, even when their initialisers could fold. Const literals can establish
+their own hidden identity and materialise at runtime. Named and inline empty type declarations
 remain valid. See @../custom-types/#anonymous-custom-types
 (Anonymous Custom Types).
 
@@ -144,6 +145,9 @@ roadmap document or discussion doesn't make it accepted design, and the
 compiler needn't provide a "coming later" diagnostic.
 
 Current open questions include:
+
+- bracket default construction, String composition and explicit spreading, reopened before the coordinated syntax cutover. Existing examples remain a comparison baseline until approval
+- channel readiness source syntax, with `select` the leading candidate and any inclusion of `if` still undecided. Its parser implementation and keyword reservation are blocked, while readiness semantics stay accepted
 
 - default-variant syntax for inline anonymous fields, to revisit only if real usage shows useful demand
 - distinct primitive-backed nominal wrapper or newtype syntax

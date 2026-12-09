@@ -343,10 +343,12 @@ Concrete argument types alone no longer supply the generic nominal application. 
 
 The receiver need not be repeated in the constructor's spelling. `Pair(...)` and `Maybe::Empty` remain ordinary construction syntax. `Pair of I32, String(...)` is not new call syntax. Concrete aliases are type names, not new constructors.
 
-Preserve the earlier rule that every empty anonymous runtime literal node
-needs an established receiving type, including nested empty leaves. Const
-empty values and runtime materialisation of existing constants remain valid.
-G12 changes generic nominal inference, not those anonymous-value rules.
+Preserve the rule that every runtime anonymous literal node needs an
+established anonymous receiving type, including nonempty literals and nested
+children. Foldable field values do not make a runtime source context const.
+Const literal sites may establish hidden identities, and runtime
+materialisation of existing constants preserves them. G12 changes generic
+nominal inference, not those anonymous-value rules.
 
 A concrete typed parameter can supply context to `consume_pair(Pair(...))`. An unresolved generic outer parameter cannot do so until independent receiving or sibling evidence resolves it. A constructor's own arguments cannot break that cycle. A typed collection element can provide the same context. Both empty and payload-bearing choice variants obey the rule.
 

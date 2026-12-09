@@ -68,7 +68,7 @@ A generic type declared in the same file may declare conformance. The trait requ
         value A,
     )
 
-    DISPLAY_TEXT {
+    DISPLAY_TEXT = {
         display {This -> String},
     }
 

@@ -3,7 +3,7 @@ A trait forms an explicit nominal method contract. A type satisfies a trait only
 ### Trait declaration syntax
 
 [codeblock, $code "moth":
-    DISPLAY_TEXT {
+    DISPLAY_TEXT = {
         display {This -> String},
     }
 ]
@@ -13,7 +13,7 @@ A trait forms an explicit nominal method contract. A type satisfies a trait only
 - A trait is an explicit nominal method contract.
 - Trait names use `UPPER_CASE` identifiers.
 - Trait declarations are top-level.
-- Write the trait name followed by a braced, comma-separated list of requirements.
+- Write `TRAIT = {requirements}` with a required `=` and a comma-separated list of requirements.
 - The outer declaration has no implementation colon.
 - Requirements are method signatures only.
 - Marker traits with no requirements are valid.
@@ -24,16 +24,17 @@ A trait forms an explicit nominal method contract. A type satisfies a trait only
 
 Declaration placement follows @../language-overview/#blocks-and-statements (Blocks and statements).
 
-The compiler classifies the head-only method set structurally, then enforces
-the trait naming rule. Capitalisation may improve a malformed declaration's
-diagnostic but does not replace structural classification. Conformance still
-uses `Type must TRAIT`, and incompatibility retains `must not`.
+The compiler classifies the assigned head-only method set structurally, then
+enforces the trait naming rule. An empty set is a marker trait. Capitalisation
+may improve a malformed declaration's diagnostic but does not replace
+structural classification. The `=` binds a static contract, not a runtime
+value or a first-class trait expression. Conformance still uses
+`Type must TRAIT`, and incompatibility retains `must not`.
 
 ### Marker traits
 
 [codeblock, $code "moth":
-    SERIALIZABLE {
-    }
+    SERIALIZABLE = {}
 ]
 
 A marker trait carries no requirements but still represents a deliberate contract that a type may declare.

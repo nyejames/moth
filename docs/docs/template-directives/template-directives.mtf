@@ -46,6 +46,8 @@ The note can contain balanced brackets. This example produces `Run tests`
 without looking up `old_command`.
 
 Source code uses `$doc` to document a declaration and `$todo` to annotate
-a following declaration or statement. Source files and packages cannot add
+a following declaration or statement. `$runtime` is also a source directive.
+It annotates a following direct entry body fragment and cannot appear in a
+template head. Source files and packages cannot add
 template directives. Builders can register destination names for root inserts.
 See @../directives (Source directives) for source attachment and diagnostics.

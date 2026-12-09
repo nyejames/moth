@@ -17,8 +17,9 @@ needs one. This formatter turns a Markdown heading into HTML.
 ]
 
 An ordinary binding stores the result. In an HTML `@entry.moth`, a bare
-top-level template instead contributes a compile-time page fragment. Prefix a
-top-level template with `~` to produce its body fragment at runtime. See
+top-level template instead contributes a compile-time page fragment. Put
+`$runtime` on the preceding line to produce that direct body fragment at
+runtime. The directive takes no operand and affects only the next fragment. See
 @../project-structure/#entry-config (Entry metadata and builder slots).
 
 A receiving type can also ask a construction to collect a sequence. For how

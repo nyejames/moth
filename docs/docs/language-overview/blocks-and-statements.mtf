@@ -91,11 +91,12 @@ guard and body. Case and fallback headers are canonically indented one level,
 with body statements another level. Binary `else:` aligns with its `if`.
 Indentation does not determine parsing.
 
-A subjectless `if { ... }` requires at least one case and uses either ordered
-ordinary predicates or channel-readiness offers throughout. The first form
-requires a final fallback. Readiness has its own fair selection and optional
-fallback contract. See @../branching/#pattern-matching (Pattern matching) and
-@../async (Channels and readiness).
+A subjectless `if { ... }` requires at least one ordinary predicate case and
+a final fallback. It selects the first successful case in source order.
+Channel readiness is a separate statement with fair selection and an optional
+fallback. Its enclosing syntax remains undecided and syntax implementation is
+blocked until an explicit choice. See @../branching/#pattern-matching (Pattern
+matching) and @../async (Channels and readiness).
 
 A missing closing brace belongs to its opener. A brace or colon in quoted
 text, a nested template or an embedded language does not close an outer head
@@ -150,8 +151,9 @@ declared region. See @../memory/#declared-regions (Declared regions).
 ### Named regions and construction
 
 In runtime statement context, `$region scratch` annotates a following plain
-scope, loop or statement conditional/match. Each directly owned executable
-body gets a declared region, with a fresh activation per loop iteration.
+scope, loop, statement conditional/match or readiness selection. Each directly
+owned executable body gets a declared region, with a fresh activation per loop
+iteration.
 Explicit `into scratch` places eligible storage in that body's region. The
 directive does not label control-flow exits or place ordinary declarations
 implicitly. There is no anonymous declared region or `into _`. See

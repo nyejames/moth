@@ -19,6 +19,11 @@ nominal wrappers, narrow named function references and checked proof-budget
 blocks. Default-variant syntax for inline anonymous fields may be revisited if
 real usage demonstrates a need. V1 requires an explicit variant selection.
 
+Bracket default construction, String composition and spreading are reopened
+for review before the syntax migration. Channel readiness also needs a distinct
+source form. `select` is the leading candidate, but its spelling is undecided
+and parser work is blocked. Readiness semantics remain accepted.
+
 The proposed `$checked` directive would change the proof budget for a block. Its limits and soundness evidence remain open. Code inside or outside any eventual block would still
 follow the same mandatory safety rules.
 

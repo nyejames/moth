@@ -39,9 +39,10 @@ own nesting depth.
 A closure literal requires an immediate receiving signature, even when it
 captures nothing. It cannot initialise a standalone inferred callback binding
 or be returned as a bare callback. Moth has no general function type, callable
-trait or const closure. An independently inferred anonymous literal cannot
-infer a callback signature from a bare closure. A declared anonymous field
-slot can receive one under the same contextual rule as a named type's field.
+trait or const closure. Runtime anonymous literals require an established
+anonymous receiver and cannot infer fields from bare closures. A declared
+anonymous field slot can receive one under the same contextual rule as a
+named type's field.
 This adds no callback support to the restricted foreign-function ABI.
 
 ### Ordinary callable bodies and results

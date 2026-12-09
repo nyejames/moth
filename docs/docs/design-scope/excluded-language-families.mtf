@@ -94,11 +94,11 @@ define ordinary Custom Types with variants for explicit result-like domain value
 Custom Types preserve nominal identity. Matching labels and field types do not
 create structural compatibility, shape conversion or record spreading. A fresh
 anonymous literal can construct an already established hidden receiving type,
-but an existing same-shaped value does not convert to it. Separate literals
-also keep separate identities when a branch has no established receiver.
-
-An empty runtime literal `()` needs an established anonymous receiving type
-at every empty node. Const empty values may establish a hidden nominal identity.
+but an existing same-shaped value does not convert to it. Every runtime
+anonymous literal needs an established receiving type, including nonempty
+literals, branch values and nested nodes. Foldable initialisers do not create
+an exception. Const literals may establish hidden nominal identities that
+later materialise at runtime. Distinct const origins never unify by shape.
 Neither form introduces a universal unit or tuple type, and ordinary no-value
 function completion remains separate.
 

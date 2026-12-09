@@ -15,7 +15,7 @@ Generic code can move an unknown type around, but it needs a bound before callin
 ### Needing a bound
 
 [codeblock, $code "moth":
-    DISPLAY_TEXT {
+    DISPLAY_TEXT = {
         display {This -> String},
     }
 

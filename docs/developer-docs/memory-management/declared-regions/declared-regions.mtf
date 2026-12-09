@@ -134,7 +134,7 @@ directive attachment and duplicate rules apply. `region` remains an ordinary
 identifier outside the directive. See @../../../docs/directives (Directives).
 
 V1 targets only the immediately following standalone runtime plain scope,
-statement loop or statement conditional/match. Each directly owned executable
+statement loop, statement conditional/match or readiness selection. Each directly owned executable
 body receives a separate declared region:
 
 [table:
@@ -142,7 +142,8 @@ body receives a separate declared region:
     [td: [: Plain `{ ... }` scope] [: One activation when the scope runs]]
     [td: [: Statement loop] [: Fresh activation for each entered iteration]]
     [td: [: Binary statement `if`] [: The selected branch only]]
-    [td: [: Subject or subjectless statement match] [: The selected arm only, including channel readiness]]
+    [td: [: Subject or subjectless statement match] [: The selected arm only]]
+    [td: [: Readiness selection, with source form still undecided] [: The selected offer or fallback body only]]
 ]
 
 An annotation does not recursively label nested bodies. It does not attach to

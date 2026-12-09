@@ -1,4 +1,4 @@
-This cheatsheet describes Moth's accepted target syntax. The @../progress (progress matrix) lists the forms the current compiler accepts. Examples are independent unless explicitly connected. For a first reading, start with @../language-overview (Language basics).
+This cheatsheet describes Moth's accepted target syntax. Bracket default construction, String composition and spreading are under renewed review, so their examples preserve the previous comparison baseline. Channel readiness source syntax is also explicitly undecided. The @../progress (progress matrix) lists the forms the current compiler accepts. Examples are independent unless explicitly connected. For a first reading, start with @../language-overview (Language basics).
 
 ## Read the building blocks
 
@@ -596,7 +596,7 @@ Use `if { ... }` to select the first successful independent condition:
 
 Each reached case checks a Bool or single-pattern predicate, such as `request is Complete |response|`. Captures and guards follow ordinary pattern rules. Later predicates don't run after a winner. At least one case and a final `else:` are required. Only a statement fallback may be empty.
 
-Channel offers use the separate fair readiness mode described below. A decision cannot mix ordinary predicates and offers. A receive inside an ordinary predicate still executes that receive and may wait.
+Channel offers belong to a distinct fair readiness statement whose source form remains undecided, as described below. A decision cannot mix ordinary predicates and offers. A receive inside an ordinary predicate still executes that receive and may wait.
 
 ## Loops
 
@@ -620,7 +620,7 @@ Channel offers use the separate fair readiness mode described below. A decision 
 Collection loops capture their source and length once, then evaluate an optional signed step once. The item binding is immutable, the optional second binding is the actual `I32` source index and a map is not a collection-loop source.
 `break` exits the nearest loop, `continue` advances it and neither takes values or labels.
 
-Ranges exclude the endpoint with `to` and include it with `to &`. `loop to n { ... }` begins at zero.
+Ranges exclude the endpoint with `to` and include it with `through`. `loop to n { ... }` begins at zero.
 `by` supplies a signed `I8` through `I64` step whose sign chooses direction, so a wrong-direction range is empty. An omitted step is one, while a range using a binary float needs a float step.
 Bounds and steps evaluate once. A literal zero step is rejected during compilation, and any other zero step fails before the first iteration. Floating steps that can't make progress also fail.
 Inclusive endpoints and descending ranges stop without overflowing. `Byte` and `Dec` have no range iteration.
@@ -728,16 +728,17 @@ Common fields support dot access. Patterns select common and active payload fiel
 
     window = Window("Moth")
     wide = Window("Moth", size = (width = 1280))
-    local = (name = "Priya", details = (active = true))
+    settings #= (name = "Priya", details = (active = true))
+    local = settings
     Container = (child = ())
     container = Container(child = ())
 ]
 
 The inline `size` declaration owns a hidden nominal type. Because all its leaves have defaults, the field may be omitted. A named child field still requires an explicit default. An inline child with variants remains required in V1. Supplying a nested literal applies that child's own defaults, never a deep merge with a parent default. Defaults cannot depend on generic parameters.
 
-A fresh literal under a known anonymous receiver constructs that receiver's exact type. Without one, a nonempty runtime literal site owns its identity. Equal-shaped existing values never coerce and named types still require named constructors.
+A fresh literal under a known anonymous receiver constructs that receiver's exact type. Runtime values cannot invent anonymous types, even when their initialisers could fold. Const literal sites can establish hidden identities that later materialise at runtime. Equal-shaped existing values never coerce and named types still require named constructors.
 
-Every empty runtime literal node requires an established anonymous receiver, including empty descendants of nonempty literals. Within an executable body, `empty = ()` and `holder = (child = ())` lack that receiving type and are invalid. Named empty declarations such as `Marker = ()`, inline empty declarations, contextual `()` construction and const empty values remain valid. `Marker()` constructs the named type and materialising an existing empty constant preserves its hidden type. There is no universal unit type.
+Every runtime anonymous literal node requires an established receiver, including nested nodes. Within an executable body, `empty = ()`, `holder = (child = ())` and `person = (name = "Priya")` lack that receiving type and are invalid. Named empty declarations such as `Marker = ()`, inline empty declarations, contextual `()` construction and const empty values remain valid. `Marker()` constructs the named type and materialising an existing empty constant preserves its hidden type. There is no universal unit type.
 
 Hidden children travel inside named enclosing values across function and module boundaries. Exported anonymous constants retain their defining identity. A hidden type has no independently authored signature, method, conformance or generic argument spelling. See @../custom-types/#anonymous-custom-types (Anonymous custom types) for boundary details.
 
@@ -828,7 +829,7 @@ The braced callable head preserves this `type`/`of` model. The later generic red
 ## Traits and conformance
 
 [codeblock, $code "moth":
-    DISPLAY_TEXT {
+    DISPLAY_TEXT = {
         display {This -> String},
     }
 
@@ -850,7 +851,7 @@ The braced callable head preserves this `type`/`of` model. The later generic red
 ]
 
 Traits are **compile-time contracts**. A type conforms with `Type must TRAIT` beside its declaration and matching methods.
-Requirements are comma-separated head-only signatures. Trailing commas and empty marker traits such as `MARKER {}` are valid. Generic bounds use `is`, as in `type Item is DISPLAY_TEXT and NAMED`.
+Declarations require `=` before the outer braces. Requirements are comma-separated head-only signatures. Trailing commas and empty marker traits such as `MARKER = {}` are valid. Generic bounds use `is`, as in `type Item is DISPLAY_TEXT and NAMED`.
 Conformance travels with the type, so callers can use bounded functions without importing the trait separately.
 
 Requirements use `This` or `~This` receivers and may return `This` directly, but can't wrap `This` in another type.
@@ -1106,27 +1107,19 @@ See @../templates (Templates).
 
 ## Channels and readiness
 
-Channels V1 is accepted design awaiting compiler and runtime support.
+Channels V1 semantics are accepted design awaiting compiler and runtime support. Readiness source syntax is undecided, with `select` the leading candidate. Whether the form also includes `if` remains open. Readiness parsing and candidate keyword reservation are blocked until approval.
 
 [codeblock, $code "moth":
     reader, writer Channel of String = Channel()
     >> produce(writer)
-
-    if {
-        case incoming = << reader if listening:
-            handle_optional(incoming)
-        case pending >> writer:
-            io.line("sent")
-        else:
-            io.line("nothing ready")
-    }
+    incoming = << reader
 ]
 
 Prefix `>>` dispatches a direct call as a child task. Infix `>>` sends a value, and prefix `<<` receives an optional result. Ordinary calls remain on the current task and can suspend. Each invocation joins its children on exit.
 
-A subjectless `if { ... }` with complete channel offers uses fair readiness selection. It is statement-only and requires at least one case. Guards enable candidates and enabled operands prepare once in source order. A receive binding holds an optional result and belongs only to the winning body, so `handle_optional` above accepts `String?`. The guard cannot read that prospective binding.
+Readiness will have a distinct source form. The former overloaded subjectless `if` and the proposed `if <>` are superseded. The accepted semantic contract is statement-only and requires at least one offer. Guards enable candidates and enabled operands prepare once in source order. A receive binding holds an optional result and belongs only to the winning body. The guard cannot read that prospective binding.
 
-One fair selection atomically commits at most one operation. Losing arms leave their channels alone. A final `else:` runs immediately if none is ready. Omit it to wait. After the last writer closes and the buffer drains, receives stay ready with `none`. Ordinary predicate cases use ordered selection instead and cannot mix with offers. See @../async (Channels and readiness) for endpoint release, failed sends and task lifetimes.
+One fair selection atomically commits at most one operation. Losing arms leave their channels alone. A final fallback runs immediately if none is ready. Omit it to wait. After the last writer closes and the buffer drains, receives stay ready with `none`. Ordinary predicate cases use ordered selection instead and cannot mix with offers. See @../async (Channels and readiness) for endpoint release, failed sends and task lifetimes.
 
 ## Closures
 
@@ -1421,7 +1414,8 @@ For an HTML page:
     ]
 
     name = "Moth"
-    ~[: Hello, [name].]
+    $runtime
+    [: Hello, [name].]
 ]
 
 Direct top-level const `$in` inserts route to builder-registered destinations. The HTML builder registers `title`, `description`, `lang`, `favicon`, `body_style`, `stylesheets` and `head`.
@@ -1429,8 +1423,8 @@ The HTML body receives String output. A sequence, map or nominal node needs expl
 Only direct root inserts route. Nested, stored and aliased inserts remain template composition. Runtime top-level named builder inserts are not supported. Old `page_*` names are ordinary constants with no implicit metadata effect.
 Helpers, `@mod.moth` and `@package.moth` facades and `@config.moth` cannot supply entry contributions.
 
-Bare direct [$html:<code>&#91;...&#93;</code>] is const-required and becomes static HTML. [$html:<code>~&#91;...&#93;</code>] is a runtime fragment even when foldable. Runtime-dependent bare
-entry fragments are errors, not runtime fallbacks. The former direct [$html:<code>#&#91;...&#93;</code>] spelling is removed. Ordinary assigned or nested templates keep
+Bare direct [$html:<code>&#91;...&#93;</code>] is const-required and becomes static HTML. A parameterless source `$runtime` directive on the preceding line makes one direct body fragment runtime even when foldable. Ordinary source-directive attachment applies and runtime named builder `$in` contributions remain invalid. Runtime-dependent bare
+entry fragments are errors, not runtime fallbacks. The former direct [$html:<code>#&#91;...&#93;</code>] and [$html:<code>~&#91;...&#93;</code>] spellings are removed. Ordinary assigned or nested templates keep
 their own const/runtime rules. Runtime work runs once at page startup and publishes runtime fragments only after success.
 An error leaves static fragments in place but doesn't roll back earlier side effects.
 The release page shows a generic failure notice, not application error text.

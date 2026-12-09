@@ -1,3 +1,7 @@
+Bracket default construction, String composition and spreading are under
+renewed design review. The examples below preserve the previous comparison
+baseline until a replacement is approved. See @../design-scope (Design scope).
+
 Square brackets construct text or sequences and can compose contributions
 through slots, wrappers and control flow. Non-whitespace raw body text establishes
 String evidence. Formatting whitespace alone supplies no type evidence. A concrete receiver or formatter can establish the type before the
@@ -118,9 +122,9 @@ Unevaluated template syntax is not a MON string literal. A folded compile-time t
 A direct top-level template contributes output only in `@entry.moth`.
 
 - direct bare [$html:<code>&#91;...&#93;</code>] must be compile-time foldable and becomes a static fragment
-- direct [$html:<code>~&#91;...&#93;</code>] reserves a runtime fragment slot, even if its content can fold
+- a direct fragment with the source directive `$runtime` reserves a runtime fragment slot, even if its content can fold
 - a bare direct fragment with runtime-dependent content is an error rather than an implicit runtime fallback
-- a direct bare [$html:<code>&#91;$in name: ...&#93;</code>] insert routes to a builder-registered destination; a runtime-marked named insert is invalid
+- a direct bare [$html:<code>&#91;$in name: ...&#93;</code>] insert routes to a builder-registered destination, and `$runtime` on a named insert is invalid
 - ordinary direct const fragments and runtime body fragments render into the page body
 - an assigned or returned construction retains its resolved type
 - a direct HTML fragment supplies a String receiver. Render a typed sequence explicitly before emitting it
@@ -131,7 +135,10 @@ part of the contract.
 
 A [$html:<code>&#91;$note: ...&#93;</code>] child in a template body discards its balanced body without creating a fragment. Ordinary
 assigned, returned and nested templates keep their own const/runtime rules.
-The old direct [$html:<code>#&#91;...&#93;</code>] entry-fragment spelling is removed.
+`$runtime` takes no operand and follows ordinary source-directive attachment
+to exactly one following direct entry fragment. It belongs above the fragment,
+not inside its template head. The former `~` and `#` fragment prefixes are
+invalid.
 
 Page assembly is owned by Project Structure. Const-template rules, including
 builder slot contributions, are owned by @../constants/#const-templates (Const

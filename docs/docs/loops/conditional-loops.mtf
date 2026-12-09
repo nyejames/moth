@@ -110,7 +110,7 @@ belong to that pattern, rather than marking a collection iteration suffix.
 An entirely empty statement head is classified as the true conditional loop
 before source or binding checks.
 
-A top-level `to` marker makes the header a range loop.
+A top-level `to` or `through` marker makes the header a range loop.
 
 For the remaining headers, a top-level `by` step or an explicit `|...|` suffix marks
 a collection loop. Without bindings or a step, a collection-typed header is still

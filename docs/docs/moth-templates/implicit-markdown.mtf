@@ -29,7 +29,7 @@ In `$md`, backticks delimit inline code, not raw strings. Empty spans, repeated 
 
 Backticks do not escape Moth template brackets. To display literal template
 syntax in inline code, insert a quoted String. For example,
-`["~[...]"]` displays the runtime-fragment syntax. See
+`["[...]"]` displays the fragment syntax. See
 @../templates/#markdown-formatting (Markdown formatting) for the full example.
 
 ### Links use Moth-aware syntax

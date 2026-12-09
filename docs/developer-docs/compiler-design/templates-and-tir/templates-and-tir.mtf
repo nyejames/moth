@@ -3,7 +3,8 @@
 Look at the page fragment again:
 
 [codeblock, $code "moth":
-~[$html:
+$runtime
+[$html:
     <p>[greet(visitor)]</p>
 ]
 ]

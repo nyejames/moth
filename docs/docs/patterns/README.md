@@ -43,9 +43,11 @@ page, docs index, sidebar, pager and this map together.
   and explicit resource dependencies. An `html_page()`-style const function
   composes these records. The helper names and exact signatures are
   **illustrative proposals**, not fixed shipped `@core/html` API.
-- Direct entry templates `[...]` are const-required by default. Only
-  `~[...]` creates a runtime top-level fragment. `#[]` is removed. An
-  ordinary `#=` binding still declares a compile-time value.
+- Direct entry templates `[...]` are const-required by default. The
+  parameterless source directive `$runtime` on the preceding line makes one
+  direct entry template a runtime body fragment. It cannot annotate a named
+  builder contribution. An ordinary `#=` binding still declares a compile-time
+  value.
 - Use plain `.mtf` content assets for authored Markdown and reusable
   static text. Their implicit `content` constant uses the fixed HTML template
   prelude. They do not inherit declarations from a containing entry.
@@ -159,7 +161,7 @@ do not imply it compiles on the current alpha. Avoid offering two equally
 prominent ways to do the same common task.
 
 Show literal fragment syntax in prose as a quoted String, such as
-`["~[...]"]` or `["[$in title:...]"]`. Backticks don't protect square brackets
+`["[...]"]` or `["[$in title:...]"]`. Backticks don't protect square brackets
 from the template parser, so a bare fragment in prose runs as a nested template
 instead of reading as an example.
 
@@ -190,7 +192,8 @@ design review. Never silently change a language rule in an illustrative guide.
 
 Before publishing changes, confirm:
 
-1. Syntax uses `[...]` / `~[...]` for direct entry fragments,
+1. Syntax uses bare `[...]` for const-required direct entry fragments and
+   preceding-line `$runtime` for runtime body fragments,
    `name #{parameters -> results: body}` for const functions and `$export`
    with the three current roots. Callback slots use head-only braces and
    contextual literals use `{names: body}` with explicit returns.

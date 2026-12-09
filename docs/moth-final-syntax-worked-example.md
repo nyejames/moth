@@ -4,7 +4,8 @@ This worked example targets the accepted end state of `moth-new-syntax`,
 including the queued Custom Types, constrained closures and declared-region
 work. It is a design example, not an executable Alpha fixture. Generic
 declarations keep the accepted `type` spelling. The separate generic redesign
-is not assumed here.
+is not assumed here. Bracket composition examples preserve the previous baseline
+while default construction and spreading are reopened for review.
 
 The program imports time entries into an active task, keeps an independent
 before snapshot and builds an HTML report. Invalid entries become report
@@ -58,7 +59,7 @@ Task = (
     Done = (spent I32),
 )
 
-SUMMARY {
+SUMMARY = {
     summary {This -> String},
 }
 
@@ -250,8 +251,10 @@ page = render_report(
     run_settings.show_problems,
 )!
 
-~[$html:<p>Before import: [before.logged_minutes()] minutes.</p>]
-~[page]
+$runtime
+[$html:<p>Before import: [before.logged_minutes()] minutes.</p>]
+$runtime
+[page]
 ```
 
 ## Expected result
@@ -300,7 +303,7 @@ The report contains these rows, apart from HTML layout:
   `updated` is calculated, before `set` mutates the map. The before snapshot
   uses `copy` because it must survive later task mutation independently.
 - **Entry output is explicit.** Returned templates are ordinary values. The
-  two direct `~[...]` entry fragments publish the runtime result in source
+  two direct entry fragments annotated with source `$runtime` publish the runtime result in source
   order after successful entry completion.
 
 The [final syntax](moth-surface-syntax-design.md) links the canonical references
