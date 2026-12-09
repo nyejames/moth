@@ -18,8 +18,17 @@ The owner accepted D1, D2 and the recommended diagnostic principles after the
 source survey. The canonical binding, shadowing, function/default and compiler
 references now record those rules. This follow-up changes design documentation,
 not the paused implementation or its recorded behaviour. Historical stage
-placement, internal readiness and diagnostic order remain open to the approved
-investigation direction.
+placement and internal readiness follow the accepted
+[declaration completion contract](../../compiler-design-overview.md#declaration-readiness-and-validation-order).
+Meaningful dependency and local validation order remain required. Historical
+precedence between independent phases may change deliberately and deterministically.
+The recorded diagnostic winners below describe their inspected trees.
+
+The [roadmap](../roadmap.md) bounds pre-syntax preparation to retained-work
+verification and handoff. Required readiness, selected-signature, default and
+remaining D1/D2 work resumes immediately after the coordinated syntax cutover.
+Both syntax-fragment experiments wait until then. The refactor guidance below
+applies to that resumption, not a new pre-syntax implementation slice.
 
 ## D1: when a local name becomes visible
 
@@ -401,7 +410,7 @@ prepared representation, reconcile those accepted forms with the selected
 implementation baseline. The absence of type-level programming and the
 literal-or-bare-constant capacity restriction remain usable simplifications.
 
-## Consequences for the first refactor slice
+## Consequences for the post-syntax resumption
 
 1. Generalise Phase 5's default lifecycle through the existing canonical token
    ranges and retained typed roots first. One owner should parse/check a

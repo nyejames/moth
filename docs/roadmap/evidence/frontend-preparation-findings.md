@@ -10,7 +10,58 @@ The [executable baseline](#executable-baseline) records the subsequent Cloud run
 
 The [semantic rules catalogue](frontend-preparation-semantic-rules.md) owns the language restrictions, proof opportunities and compatibility review for separately developing syntax work. In particular, restrictions on callable values observed in this baseline are not permanent assumptions for the new architecture. This report does not merge that syntax branch or claim its implementation is present here.
 
-The [compiler authority](../../compiler-design-overview.md), [build authority](../../build-system-design.md) and [data-layout authority](../../compiler-data-layout-design.md) remain the permanent owners. The accepted D1/D2 clarification is now recorded in the canonical language and compiler references. Broader syntax placement and exact diagnostic scheduling remain investigation work. Required evaluation, typed bodies and publication keep their existing owners until an implementation explicitly replaces a handoff.
+The [compiler authority](../../compiler-design-overview.md), [build authority](../../build-system-design.md) and [data-layout authority](../../compiler-data-layout-design.md) remain the permanent owners. The accepted D1/D2 clarification is recorded in the canonical language and compiler references. The decisions below supersede the earlier open sequencing and diagnostic-precedence questions. Required evaluation, typed bodies and publication keep their existing owners until an implementation explicitly replaces a handoff.
+
+## Accepted direction and sequencing
+
+On 9 December 2026, Nye accepted fact-specific semantic readiness through the
+existing scheduler and owners. Preserve meaningful dependency and local
+validation order while allowing historical phase precedence to change. Keep
+required validation checkpoints, remove redundant readiness work and require only
+the selected const receiver signature's prerequisites. The permanent contract is
+[Declaration readiness and validation order](../../compiler-design-overview.md#declaration-readiness-and-validation-order).
+
+Pre-syntax preparation ends with verification and closeout of the retained Task
+2.1 type-use binding work. The coordinated syntax, bracket, Custom Type and MON
+cutover follows its required foundation integration gates. Required preparation
+resumes immediately afterward under the [roadmap](../roadmap.md), before the
+remaining const feature work. Exact members, aliases, defaults, selected
+signatures and the remaining D1/D2 obligations stay explicit work.
+
+Both whole-body fragments and the smaller collection-item/map-key handoff wait
+until after syntax. The later Task 3 recommendations below describe their
+historical investigation, not permission to implement either before the cutover.
+Necessary grammar consolidation remains with the syntax coordinator. The resumed
+investigation can reject either representation if the new grammar removes its
+benefit or it cannot delete the overlapping work.
+
+This follow-up inspected preparation commit
+`d37573aa7da7c3a9a7d763086235cc8bee15796b` and syntax documentation at
+`e65a1db8b26d504b8bad4c271e403a0f4d24e928`. It ran no compiler, reproduction or
+performance measurement. Its source conclusions are:
+
+- The [scheduler][const-schedule] retains completed typed roots. The selected
+  receiver's missing signature arises inside synchronous body construction,
+  before argument typing. Existing numeric continuations already need a resolved
+  signature. Reordering the initial signature queue does not solve this nested
+  readiness boundary.
+- [Constant dependency preparation][constant-dependencies] merges const-body
+  and default references before [Stage 3][module-dependencies] retains paths.
+  Required-fact reasons and authored occurrences must survive that reduction to
+  distinguish legal supplied-default re-entry from an actual omission cycle.
+- The ordered pre-trait walk does more than establish exact alias targets. The
+  resumed work can replace that readiness replay while keeping alias completeness
+  before traits and all required declaration validation before publication.
+  Earlier mixed-error observations remain valid measurements of their old trees.
+  Their exact phase winner is no longer a blanket acceptance requirement.
+- The accepted Custom Type design can retain the existing authored-default
+  scaffold while ordering still needs it. Its own strict completion, derived
+  defaults and canonical member publication remain cutover obligations. They do
+  not require completing the parked preparation rewrite first.
+- Supported imported const callables returning named aggregates and supported
+  exported collection graphs establish different foundation paths. Whole
+  exported nominal constant transport remains a Custom Type delivery obligation.
+  A consumer-evaluated callable does not prove that donor-side transport path.
 
 ## Findings at a glance
 
