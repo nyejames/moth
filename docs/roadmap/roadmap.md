@@ -44,6 +44,8 @@ The syntax links point to its companion planning branch until integration. Repla
 
 - [Resource-only roots](./plans/resource-only-roots-plan.md) - Queued after the profile-independent semantic foundation gates: Add comment-only `@resources.moth` markers that expose scoped, explicitly extended file resources without a package facade, preserving source ownership and the existing resource pipeline.
 
+- [Project package libraries and exact build selection](./plans/project-package-libraries-and-build-selection-plan.md) - **Phase 0 design only.** Phase 1 retained config dependency declarations come next for this plan, before validated project-local library roots, exact ObVer lookup and isolated package graphs. Complete before Lappet package work or native readiness milestones resume.
+
 - [Core Math fast counterparts](./plans/core-math-fast-counterparts-plan.md) - Queued after resource-only roots: Evaluate and implement a small, benchmark-justified set of explicit `fast_*` Core Math helpers, including the distinct `fast_hypot` algorithm. Reuse trusted package contracts and existing lowering machinery without changing ordinary Math.
 
 - [Runtime anonymous records](./plans/runtime-anonymous-records-plan.md) - **Superseded by coordinated Custom Types.** Reconcile any unique obligation during branch integration and retire this older work item. Do not activate a separate anonymous-record implementation.
